@@ -7,6 +7,12 @@
  *
  * 贴图键统一为 `srw_<文件名>`，与 generate-maps.mjs 地图对象里的 sprite 字段同名。
  */
+export const SRW_ASSET_VERSION = 'fc46830f46' as const;
+export function withWorldAssetVersion(path: string): string {
+  if (!path.startsWith('/assets/pixel/') && !path.startsWith('/assets/maps/')) return path;
+  return path.includes('?') ? `${path}&v=${SRW_ASSET_VERSION}` : `${path}?v=${SRW_ASSET_VERSION}`;
+}
+
 export const SRW_TILESET_KEY = 'srw_town' as const;
 export const SRW_TILESET_URL = '/assets/pixel/tilesets/super-retro-world/town_tiles.png' as const;
 export const SRW_WATER_ANIM_URL = '/assets/pixel/tilesets/super-retro-world/water_anim.png' as const;

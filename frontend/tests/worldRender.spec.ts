@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import town from "../public/assets/maps/town_hub.json";
 import { mapCameraBounds, mapRenderBounds, withinWalkBounds, worldConfig, type WorldMapConfig } from "../src/game/config/worldConfig";
 import { mapPreviewLayout, mapTextureUrls, parseRenderMap, resolveMapAsset, tileSource } from "../src/game/config/worldRender";
+import { SRW_ASSET_VERSION, withWorldAssetVersion } from "../src/game/config/srwAssets.config";
 
 describe("shared authored map rendering and camera geometry", () => {
   it("supports a logical-map crop while keeping full exterior bounds as the backdrop default", () => {
@@ -56,5 +57,17 @@ describe("shared authored map rendering and camera geometry", () => {
   it("rejects external artwork URLs and incomplete collision data", () => {
     expect(() => resolveMapAsset("/assets/maps/map.json", "https://example.invalid/image.png")).toThrow();
     expect(() => parseRenderMap({ ...town, layers: town.layers.filter(layer => layer.name !== "collision") }, "/assets/maps/town_hub.json")).toThrow(/碰撞/);
+  });
+  it("appends the deterministic asset version only to unhashed public map and pixel URLs", () => {
+    expect(SRW_ASSET_VERSION).toMatch(/^[0-9a-f]{10}$/);
+    expect(withWorldAssetVersion("/assets/pixel/tilesets/super-retro-world/town_tiles.png")).toBe(
+      `/assets/pixel/tilesets/super-retro-world/town_tiles.png?v=${SRW_ASSET_VERSION}`,
+    );
+    expect(withWorldAssetVersion("/assets/maps/town_hub.json")).toBe(
+      `/assets/maps/town_hub.json?v=${SRW_ASSET_VERSION}`,
+    );
+    expect(withWorldAssetVersion("/api/teaching-roles/mayor/image/sprite?v=2")).toBe(
+      "/api/teaching-roles/mayor/image/sprite?v=2",
+    );
   });
 });

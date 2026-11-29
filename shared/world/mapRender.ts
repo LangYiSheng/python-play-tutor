@@ -1,4 +1,10 @@
-import { SRW_HOUSE_KEYS, SRW_PROP_GROUPS, SRW_TILE_COLUMNS, SRW_TILESET_URL } from "./srwAssets.config";
+import {
+  SRW_HOUSE_KEYS,
+  SRW_PROP_GROUPS,
+  SRW_TILE_COLUMNS,
+  SRW_TILESET_URL,
+  withWorldAssetVersion,
+} from "./srwAssets.config";
 import definition from "./world.json";
 
 export interface WorldBounds { x: number; y: number; width: number; height: number }
@@ -158,7 +164,7 @@ export async function paintMapPreview(
   mapKey: string,
   signal?: AbortSignal,
   previewBounds?: WorldBounds,
-  assetHref: (path: string) => string = (path) => path,
+  assetHref: (path: string) => string = withWorldAssetVersion,
 ): Promise<void> {
   const config = getMapPreviewConfig(mapKey);
   if (!config.asset) throw new Error("此地图尚未配置真实素材。");

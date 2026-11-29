@@ -11,6 +11,7 @@ import {
   SRW_TILESET_KEY,
   SRW_TILESET_URL,
   SRW_WATER_ANIM_URL,
+  withWorldAssetVersion,
 } from "../config/srwAssets.config";
 import type Phaser from "phaser";
 import { TOWN_HUB_META_URL, type SrwAtlasManifest, type TownMeta } from "./townMeta";
@@ -26,34 +27,47 @@ export function preloadWorld(
   callbacks: WorldCallbacks,
 ) {
   if (worldConfig.portal_marker) {
-    scene.load.image("portal-marker", worldConfig.portal_marker.asset);
+    scene.load.image(
+      "portal-marker",
+      withWorldAssetVersion(worldConfig.portal_marker.asset),
+    );
   }
   if (!scene.textures.exists("glow-soft")) {
-    scene.load.image("glow-soft", "/assets/pixel/effects/light/glow_soft.png");
+    scene.load.image(
+      "glow-soft",
+      withWorldAssetVersion("/assets/pixel/effects/light/glow_soft.png"),
+    );
   }
   scene.load.spritesheet(
     "chara_0",
-    "/assets/pixel/sprites/super-retro-world/characters/chara_0.png",
+    withWorldAssetVersion(
+      "/assets/pixel/sprites/super-retro-world/characters/chara_0.png",
+    ),
     SRW_CHARA_FRAME,
   );
   for (const key of TOWN_VILLAGER_CHARAS) {
     if (!scene.textures.exists(key)) {
       scene.load.spritesheet(
         key,
-        `/assets/pixel/sprites/super-retro-world/characters/${key}.png`,
+        withWorldAssetVersion(
+          `/assets/pixel/sprites/super-retro-world/characters/${key}.png`,
+        ),
         SRW_CHARA_FRAME,
       );
     }
   }
   if (!scene.textures.exists(SRW_TILESET_KEY)) {
-    scene.load.image(SRW_TILESET_KEY, SRW_TILESET_URL);
+    scene.load.image(SRW_TILESET_KEY, withWorldAssetVersion(SRW_TILESET_URL));
   }
   if (!scene.textures.exists(SRW_WATER_ANIM_KEY)) {
-    scene.load.image(SRW_WATER_ANIM_KEY, SRW_WATER_ANIM_URL);
+    scene.load.image(
+      SRW_WATER_ANIM_KEY,
+      withWorldAssetVersion(SRW_WATER_ANIM_URL),
+    );
   }
   for (const [key, spec] of Object.entries(SRW_DOORS)) {
     if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, spec.url, {
+      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
         frameWidth: spec.frameWidth,
         frameHeight: spec.frameHeight,
       });
@@ -61,7 +75,7 @@ export function preloadWorld(
   }
   for (const [key, spec] of Object.entries(SRW_ANIMS)) {
     if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, spec.url, {
+      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
         frameWidth: spec.frameWidth,
         frameHeight: spec.frameHeight,
       });
@@ -69,7 +83,7 @@ export function preloadWorld(
   }
   for (const [key, spec] of Object.entries(SRW_FARMERS)) {
     if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, spec.url, {
+      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
         frameWidth: spec.frameWidth,
         frameHeight: spec.frameHeight,
       });
@@ -77,7 +91,7 @@ export function preloadWorld(
   }
   for (const [key, spec] of Object.entries(SRW_ANIMALS)) {
     if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, spec.url, {
+      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
         frameWidth: spec.frameWidth,
         frameHeight: spec.frameHeight,
       });
@@ -91,7 +105,7 @@ export function preloadWorld(
     const queueUrl = (url: string | undefined) => {
       if (!url || scene.queuedTextures.has(url)) return;
       scene.queuedTextures.add(url);
-      scene.load.image(textureKey(url), url);
+      scene.load.image(textureKey(url), withWorldAssetVersion(url));
     };
     for (const b of meta.buildings) {
       queueUrl(manifest.houses[b.houseKey]?.url);
@@ -105,13 +119,13 @@ export function preloadWorld(
     }
   };
 
-  scene.load.json("srw-atlas-manifest", SRW_ATLAS_MANIFEST_URL);
+  scene.load.json("srw-atlas-manifest", withWorldAssetVersion(SRW_ATLAS_MANIFEST_URL));
   scene.load.once("filecomplete-json-srw-atlas-manifest", () => {
     scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
     queueTownMetaTextures();
   });
 
-  scene.load.json("town-hub-meta", TOWN_HUB_META_URL);
+  scene.load.json("town-hub-meta", withWorldAssetVersion(TOWN_HUB_META_URL));
   scene.load.once("filecomplete-json-town-hub-meta", () => {
     scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
     queueTownMetaTextures();
@@ -125,14 +139,14 @@ export function preloadWorld(
   for (const [mapKey, config] of Object.entries(worldConfig.maps)) {
     if (config.renderer !== "tiled" || !config.asset) continue;
     const cacheKey = `world-map-${mapKey}`;
-    scene.load.json(cacheKey, config.asset);
+    scene.load.json(cacheKey, withWorldAssetVersion(config.asset));
     scene.load.once(`filecomplete-json-${cacheKey}`, () => {
       const map = parseRenderMap(scene.cache.json.get(cacheKey), config.asset!);
       scene.renderMaps.set(mapKey, map);
       for (const url of mapTextureUrls(map)) {
         if (!scene.queuedTextures.has(url)) {
           scene.queuedTextures.add(url);
-          scene.load.image(textureKey(url), url);
+          scene.load.image(textureKey(url), withWorldAssetVersion(url));
         }
       }
     });
@@ -150,7 +164,7 @@ export function queueCharacterSprites(
     scene.queuedTextures.add(key);
     scene.load.spritesheet({
       key,
-      url: npc.sprite.url,
+      url: withWorldAssetVersion(npc.sprite.url),
       frameConfig: {
         frameWidth: npc.sprite.frame_width,
         frameHeight: npc.sprite.frame_height,

@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { withWorldAssetVersion } from "../game/config/srwAssets.config";
 export interface ArrivalCamera {
   x: number;
   y: number;
@@ -23,7 +24,9 @@ export function preloadWorld() {
           const image = new Image();
           image.onload = () => resolve();
           image.onerror = () => reject(new Error("角色资源加载失败，请重试"));
-          image.src = `/assets/pixel/sprites/super-retro-world/characters/${key}.png`;
+          image.src = withWorldAssetVersion(
+            `/assets/pixel/sprites/super-retro-world/characters/${key}.png`,
+          );
         }),
     ),
   ])

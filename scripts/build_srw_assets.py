@@ -24,6 +24,7 @@ mayor-hall,practice-hall,teaching-rooms}、ui/portal-chevron-up.png 及 bgm 资�
 """
 import argparse
 import colorsys
+import hashlib
 import json
 import re
 import shutil
@@ -469,7 +470,14 @@ def crop_tile(im: Image.Image, cx: int, cy: int) -> Image.Image:
     return im.crop((cx * T, cy * T, (cx + 1) * T, (cy + 1) * T))
 
 
-def emit_runtime_manifest(manifest: dict):
+def compute_asset_version() -> str:
+    digest = hashlib.sha256()
+    for name in ('town_tiles.png', 'water_anim.png', 'town_tiles.json'):
+        digest.update((OUT_TILESET / name).read_bytes())
+    return digest.hexdigest()[:10]
+
+
+def emit_runtime_manifest(manifest: dict, asset_version: str):
     def stems(directory: Path):
         return sorted(f.stem for f in directory.glob('*.png'))
 
@@ -490,6 +498,12 @@ def emit_runtime_manifest(manifest: dict):
         ' *',
         ' * 贴图键统一为 `srw_<文件名>`，与 generate-maps.mjs 地图对象里的 sprite 字段同名。',
         ' */',
+        f"export const SRW_ASSET_VERSION = '{asset_version}' as const;",
+        'export function withWorldAssetVersion(path: string): string {',
+        "  if (!path.startsWith('/assets/pixel/') && !path.startsWith('/assets/maps/')) return path;",
+        "  return path.includes('?') ? `${path}&v=${SRW_ASSET_VERSION}` : `${path}?v=${SRW_ASSET_VERSION}`;",
+        '}',
+        '',
         "export const SRW_TILESET_KEY = 'srw_town' as const;",
         "export const SRW_TILESET_URL = '/assets/pixel/tilesets/super-retro-world/town_tiles.png' as const;",
         "export const SRW_WATER_ANIM_URL = '/assets/pixel/tilesets/super-retro-world/water_anim.png' as const;",
@@ -859,7 +873,7 @@ def main():
         encoding='utf-8',
         newline='\n',
     )
-    emit_runtime_manifest(manifest)
+    emit_runtime_manifest(manifest, compute_asset_version())
 
     print(
         f'已生成绘本调色图集 {atlas_w}x{atlas_h} ({len(entries_raw)} 格), '
