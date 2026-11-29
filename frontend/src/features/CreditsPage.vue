@@ -1,7 +1,7 @@
 <template>
   <main class="credits-page">
     <RouterLink to="/world"><GameIcon name="arrowLeft" /> 返回小镇</RouterLink>
-    <h1>关于 Pythontopia</h1>
+    <h1>关于 游戏化Python教学智能体</h1>
     <LicenseContent heading-tag="h2" />
   </main>
 </template>

@@ -1,22 +1,25 @@
 <template>
   <main class="arrival-page">
 
-    <strong class="arrival-brand">PYTHONTOPIA</strong>
+    <div class="arrival-brand">
+      <strong class="arrival-brand-title">游戏化Python教学智能体</strong>
+      <span class="arrival-brand-subtitle">欢迎来到 青松学镇 ！</span>
+    </div>
     <section class="arrival-panel" :class="{ departing }" :inert="departing">
       <template v-if="passwordSetup">
-        <p class="eyebrow">欢迎来到小镇</p>
+        <p class="eyebrow">欢迎来到青松学镇</p>
         <h2>设置密码</h2>
-        <p class="muted arrival-intro">你已登录。设置自己的密码后，即可继续进入小镇。</p>
+        <p class="muted arrival-intro">你已登录。设置自己的密码后，即可继续进入青松学镇。</p>
         <PasswordForm v-if="session.user?.must_change_password" compact initial-setup @changed="continueAfterPassword" @busy-change="passwordBusy = $event" />
         <template v-else>
-          <p role="status">密码已设置，请继续进入小镇。</p>
+          <p role="status">密码已设置，请继续进入青松学镇。</p>
           <button class="primary" :disabled="busy" @click="continueAfterPassword">{{ busy ? "正在进入…" : "继续进入小镇" }}</button>
         </template>
         <p v-if="error || resourceError" class="error" role="alert">{{ error || resourceError }}</p>
         <button class="text-button" :disabled="busy || passwordBusy" @click="logout">换个账号？退出登录</button>
       </template>
       <template v-else>
-        <p class="eyebrow">欢迎来到小镇</p>
+        <p class="eyebrow">欢迎来到青松学镇</p>
         <h2>登录</h2>
         <form @submit.prevent="submit">
           <label

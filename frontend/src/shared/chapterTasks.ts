@@ -1,4 +1,15 @@
 import type {Npc} from "./types";
+import {
+  pickRoleAllDoneGreeting,
+  pickRoleEmptyGreeting,
+  pickRoleFarewellChapterComplete,
+  pickRoleFarewellPaused,
+  pickRoleFarewellTaskDone,
+  pickRoleFarewellUnlockNext,
+  pickRoleLockedGreeting,
+  pickRoleReadyGreeting,
+  type CopyContext,
+} from "./dialogueCopy";
 
 export type TaskKind = "reading" | "objective" | "programming" | "assessment";
 export interface ChapterTask {
@@ -59,23 +70,31 @@ export function readingRequirement(task: ChapterTask) {
     rule?.scope === "count" ? `任意 ${rule.count} 个不同页` : rule?.scope === "all" || (!rule?.minimum_seconds && !rule?.segments?.length && task.unit === "页") ? "整份阅读" : "";
   return [pages, rule?.minimum_seconds ? `累计 ${rule.minimum_seconds} 秒` : "", ...(rule?.segments ?? []).map(s => s.label)].filter(Boolean).join("，");
 }
-const greetings = {
-  reading: "来，给你留了个靠窗的位置。书架上的资料按章节放好了，你想先翻哪一份？",
-  objective: "欢迎来工坊。我们把读过的知识拿出来试一试，看看哪道题能说清其中的道理。",
-  programming: "练习台收拾好了。挑一组题，把自己的想法写成能跑的代码吧！",
-  assessment: "来得正好。把这章学过的本领带上，选一份测验，看看自己的收获吧。",
-};
-export function greeting(chapters: TaskChapter[], kind: TaskKind) {
+export function greeting(chapters: TaskChapter[], kind: TaskKind, ctx: CopyContext = {}) {
   const groups = chapters.map(chapter => ({ chapter, tasks: chapter.tasks.filter(t => t.kind === kind) })).filter(group => group.tasks.length);
   const tasks = groups.flatMap(group => group.tasks);
-  if (!tasks.length) return { text: `老师还没有发布${taskRoles[kind].label}，等有新安排时再来找我吧。`, open: false };
+  if (!tasks.length) return { text: pickRoleEmptyGreeting(kind, ctx), open: false };
   if (tasks.every(t => t.locked)) {
     const {chapter, tasks: first} = groups[0]!;
-    return { text: `《${chapter.title}》还差一步：${first[0]!.lock_reason || "先完成本章前置任务"}。做好了就回来找我。`, open: false };
+    return {
+      text: pickRoleLockedGreeting(kind, chapter.title, first[0]!.lock_reason || "先完成本章前置任务", ctx),
+      open: false,
+    };
   }
-  return { text: tasks.every(t => t.completed) ? "这一项你已经全部完成了。想再看看上回学到的内容吗？" : greetings[kind], open: true };
+  return {
+    text: tasks.every(t => t.completed)
+      ? pickRoleAllDoneGreeting(kind, ctx)
+      : pickRoleReadyGreeting(kind, ctx),
+    open: true,
+  };
 }
-export function farewell(before: TaskChapter[], after: TaskChapter[], kind: TaskKind, npcs: RoleNames = []) {
+export function farewell(
+  before: TaskChapter[],
+  after: TaskChapter[],
+  kind: TaskKind,
+  npcs: RoleNames = [],
+  ctx: CopyContext = {},
+) {
   const changed = after.flatMap(chapter => {
     const old = before.find(c => c.id === chapter.id);
     if (!old) return [];
@@ -83,9 +102,10 @@ export function farewell(before: TaskChapter[], after: TaskChapter[], kind: Task
     return done.length ? [{chapter, old, done}] : [];
   });
   const complete = changed.find(({chapter, old}) => chapter.completed && !old.completed);
-  if (complete) return `《${complete.chapter.title}》的必做任务都完成了。这一章的收获，带着它继续往前走吧！`;
+  if (complete) return pickRoleFarewellChapterComplete(kind, complete.chapter.title, ctx);
   const next = changed.flatMap(({chapter, old}) => chapter.tasks.filter(t => !t.completed && !t.locked && old.tasks.some(o => o.id === t.id && o.locked)).map(t => taskRoleName(t.kind, npcs)));
-  if (next.length) return `这一步完成了。接下来可以去找${[...new Set(next)].join("或")}了。`;
-  if (changed.length) return `《${changed[0]!.done[0]!.title}》完成了。剩下的内容，你可以按自己的步子来。`;
-  return after.some(c => c.tasks.some(t => t.kind === kind && !t.completed)) ? "今天先到这里。下次回来，我们从刚才的进度接着学。" : "今天就到这里。等老师有了新安排，再来找我吧。";
+  if (next.length) return pickRoleFarewellUnlockNext(kind, [...new Set(next)].join("或"), ctx);
+  if (changed.length) return pickRoleFarewellTaskDone(kind, changed[0]!.done[0]!.title, ctx);
+  const hasRemaining = after.some(c => c.tasks.some(t => t.kind === kind && !t.completed));
+  return pickRoleFarewellPaused(kind, hasRemaining, ctx);
 }

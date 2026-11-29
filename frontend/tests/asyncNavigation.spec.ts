@@ -237,7 +237,7 @@ describe("pending world interactions", () => {
     const { wrapper } = await canvas();
     expect(wrapper.find(".location-toggle").exists()).toBe(false);
     expect(wrapper.find(".world-location-directory").exists()).toBe(false);
-    expect(wrapper.get(".world-canvas").attributes("aria-label")).toBe("Pythontopia 像素小镇");
+    expect(wrapper.get(".world-canvas").attributes("aria-label")).toBe("青松学镇");
     await wrapper.setProps({ paused: true });
     expect(wrapper.findAll(".world-canvas")).toHaveLength(1);
   });

@@ -6,6 +6,7 @@ import QuestJournal from "../src/features/QuestJournal.vue";
 import GameHUD from "../src/features/GameHUD.vue";
 import ChapterActivityList from "../src/features/ChapterActivityList.vue";
 import {greeting, farewell, type TaskChapter, type ChapterTask, type TaskKind} from "../src/shared/chapterTasks";
+import {resetCopyHistory, roleChatLabel, roleSmallTalk} from "../src/shared/dialogueCopy";
 
 const task = (kind:TaskKind, id:string, changes: Partial<ChapterTask> = {}):ChapterTask => ({
   kind, id, title:"活动 " + id, activity_id:id, required:true, completed:false, locked:false, lock_reason:null,current:0,total:2,unit:"题",...changes,
@@ -102,4 +103,34 @@ it("uses the platform role name in goals, journal navigation and unlock dialogue
   expect(farewell(before, after, "reading", session.world.npcs)).toContain("接下来可以去找林老师了");
   journal.unmount();
   hud.unmount();
+});
+
+it("varies role greetings and small talk without immediate repeats while honoring atmosphere", () => {
+  resetCopyHistory();
+  const { session } = setup();
+  const seenGreetings = new Set<string>();
+  let previous = "";
+  for (let i = 0; i < 12; i += 1) {
+    const next = greeting(session.taskChapters, "objective", {
+      phase: "night",
+      raining: true,
+      rng: () => (i % 5) / 5,
+    }).text;
+    expect(next).not.toBe(previous);
+    previous = next;
+    seenGreetings.add(next);
+  }
+  expect(seenGreetings.size).toBeGreaterThanOrEqual(4);
+
+  const seenTips = new Set<string>();
+  let prevTip = "";
+  for (let i = 0; i < 10; i += 1) {
+    const tip = roleSmallTalk("assessment", { rng: () => (i % 4) / 4 });
+    expect(tip).not.toBe(prevTip);
+    prevTip = tip;
+    seenTips.add(tip);
+  }
+  expect(seenTips.size).toBeGreaterThanOrEqual(4);
+  expect(roleChatLabel("assessment", false)).toBe("聊聊青松学镇");
+  expect(roleChatLabel("assessment", true)).toContain("再听");
 });

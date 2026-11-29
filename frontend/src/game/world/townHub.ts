@@ -19,6 +19,13 @@ import {
   type TownWildlifeMeta,
 } from "./townMeta";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
+import {
+  pickAnimalLine,
+  pickChimeLine,
+  pickInteractableLine,
+  pickVillagerLine,
+  pickWishLine,
+} from "./townCopy";
 import type {
   TownDebugConfig,
   TownDebugSnapshot,
@@ -32,15 +39,6 @@ import type {
 
 const TILE = 16;
 const DIR_ROWS: Record<string, number> = { DOWN: 0, LEFT: 1, RIGHT: 2, UP: 3 };
-
-const PYTHON_WISHES = [
-  "“优美胜于丑陋，明了胜于晦涩。” —— 《Python 之禅》",
-  "“简单胜于复杂，复杂胜于凌乱。” —— 写代码的好习惯。",
-  "泉水泛起涟漪：遇到报错时先读最后一行提示，往往很快就能定位原因。",
-  "泉底传来清脆回声：给变量和函数起个见名知意的好名字吧。",
-  "“可读性很重要。” —— 让明天回看代码的自己也能一眼读懂。",
-  "微风拂过井口：多动手试跑小例子，是掌握循环与列表最快的方法。",
-];
 
 interface RuntimeDoor {
   buildingId: string;
@@ -1404,35 +1402,42 @@ export class TownHubController implements TownHubSurface {
       v.curRow = row;
       v.sprite.setFrame(row * 3 + 1);
       sfx.playUi();
-      this.callbacks.notice?.(`${v.name}：“${v.lines[0]}”`);
+      const line = pickVillagerLine(
+        v.id,
+        v.lines,
+        this.scene.atmosphere.phase,
+        this.scene.raining,
+      );
+      this.callbacks.notice?.(`${v.name}：“${line}”`);
       return;
     }
 
     const item = action.item;
+    const phase = this.scene.atmosphere.phase;
+    const raining = this.scene.raining;
     if (item.kind === "well") {
       sfx.playSplash();
       this.spawnWaterSplash(item.x, item.y - 6);
-      const wish = PYTHON_WISHES[Math.floor(Math.random() * PYTHON_WISHES.length)]!;
-      this.callbacks.notice?.(`投币许愿：${wish}`);
+      this.callbacks.notice?.(`投币许愿：${pickWishLine()}`);
     } else if (item.kind === "chime") {
       sfx.playChime();
       this.spawnHarmonicRing(item.x, item.y - 12, 0x8be4f5);
-      this.callbacks.notice?.("风铃晶柱响起清澈和弦，细碎星光在广场流转。");
+      this.callbacks.notice?.(pickChimeLine(phase, raining));
     } else if (item.kind === "campfire") {
       sfx.playCampfire();
       this.spawnCampfireSparks(item.x, item.y - 6, 12);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xffb85c);
-      this.callbacks.notice?.(item.message ?? "你在工坊篝火旁拨旺了火星，暖意融融。");
+      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
     } else if (item.kind === "rest") {
       sfx.playUi();
       this.scene.direction = "DOWN";
       this.scene.player.anims.stop();
       this.scene.player.setFrame(DIR_ROWS.DOWN! * 3 + 1);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xf2d180);
-      this.callbacks.notice?.(item.message ?? "在长椅上小憩片刻，感受小镇微风。");
+      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
     } else {
       sfx.playUi();
-      this.callbacks.notice?.(item.message ?? item.label);
+      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
     }
   }
 
@@ -1461,7 +1466,9 @@ export class TownHubController implements TownHubSurface {
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
       a.sprite.setFrame(row * 3 + 1);
     }
-    this.callbacks.notice?.(a.petMsg ?? `${a.name}开心地蹭了蹭你。`);
+    this.callbacks.notice?.(
+      pickAnimalLine(a, this.scene.atmosphere.phase, this.scene.raining),
+    );
   }
 
   private hitsCollider(px: number, py: number): boolean {

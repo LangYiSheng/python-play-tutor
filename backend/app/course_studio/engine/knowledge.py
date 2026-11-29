@@ -628,7 +628,7 @@ def export_knowledge_xmind(title: str, chapters: Sequence[dict[str, Any]]) -> by
         [{"id": sheet_id, "class": "sheet", "title": sheet_title, "rootTopic": _topic_to_json(root_topic)}],
         ensure_ascii=False,
     )
-    metadata_json = json.dumps({"creator": {"name": "Pythontopia Course Studio", "version": "0.1"}}, ensure_ascii=False)
+    metadata_json = json.dumps({"creator": {"name": "游戏化Python教学智能体 · 课程工作室", "version": "0.1"}}, ensure_ascii=False)
     manifest_json = json.dumps({"file-entries": {"content.json": {}, "metadata.json": {}}}, ensure_ascii=False)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:

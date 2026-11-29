@@ -1,6 +1,6 @@
-# Reborn world maps
+# 青松学镇地图说明
 
-The retained editable Tiled map is town_hub.json (50 x 40, 16px tiles).
+The retained editable Tiled map is town_hub.json (56 x 44, 16px tiles, 青松学镇).
 Source layout and atlas logic: scripts/generate-maps.mjs and build_srw_assets.py.
 Generate explicitly with node scripts/generate-maps.mjs; it is not a build hook.
 The library is library.json (18 x 14), authored by scripts/generate-library.mjs.

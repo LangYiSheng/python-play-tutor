@@ -8,7 +8,7 @@
   },
   "maps": {
     "town_hub": {
-      "label": "Pythontopia 小镇",
+      "label": "青松学镇",
       "width": 56,
       "height": 44,
       "renderer": "tiled",
@@ -21,7 +21,7 @@
           "id": "mayor_hall",
           "object_name": "building_mayor_hall",
           "label": "镇长办公室",
-          "purpose": "小镇接待、章节指引与学习总览。",
+          "purpose": "青松学镇接待、章节测验与学习里程碑总览。",
           "status": "open",
           "anchor": { "x": 28, "y": 15 },
           "portal_id": "mayor_hall_door"
@@ -30,7 +30,7 @@
           "id": "library",
           "object_name": "building_library",
           "label": "小镇图书馆",
-          "purpose": "查阅课程讲义与学习资料，与图书管理员交谈。",
+          "purpose": "查阅课程讲义与伴学资料，与图书管理员交流阅读。",
           "status": "open",
           "anchor": { "x": 12, "y": 23 },
           "portal_id": "library_door"
@@ -39,7 +39,7 @@
           "id": "workshop",
           "object_name": "building_workshop",
           "label": "教学工坊",
-          "purpose": "跟随教授学习知识点并完成互动练习。",
+          "purpose": "跟随教授辨析知识点并完成客观与互动练习。",
           "status": "open",
           "anchor": { "x": 43, "y": 22 },
           "portal_id": "workshop_door"
@@ -48,7 +48,7 @@
           "id": "arena",
           "object_name": "building_arena",
           "label": "练习会馆",
-          "purpose": "动手编写 Python 代码、运行样例并参加单元测验。",
+          "purpose": "动手编写 Python 代码、试跑公开样例并巩固编程实战。",
           "status": "open",
           "anchor": { "x": 36, "y": 34 },
           "portal_id": "arena_door"
@@ -57,7 +57,7 @@
           "id": "cottage_north",
           "object_name": "cottage_north",
           "label": "松岚小屋",
-          "purpose": "居民住所，室内暂未开放。",
+          "purpose": "青松环抱的山麓木屋，常有松风穿檐，室内暂未开放。",
           "status": "closed",
           "anchor": { "x": 36, "y": 12 }
         },
@@ -65,7 +65,7 @@
           "id": "cottage_west",
           "object_name": "cottage_west",
           "label": "书香小屋",
-          "purpose": "居民住所，室内暂未开放。",
+          "purpose": "临近图书馆的静谧民居，窗台常摆着几卷旧书，室内暂未开放。",
           "status": "closed",
           "anchor": { "x": 10, "y": 33 }
         },
@@ -73,7 +73,7 @@
           "id": "cottage_south",
           "object_name": "cottage_south",
           "label": "花篱小屋",
-          "purpose": "居民住所，室内暂未开放。",
+          "purpose": "南门花丛掩映的温馨小院，四季繁花不绝，室内暂未开放。",
           "status": "closed",
           "anchor": { "x": 19, "y": 35 }
         },
@@ -81,7 +81,7 @@
           "id": "cottage_lake",
           "object_name": "cottage_lake",
           "label": "听涛小屋",
-          "purpose": "居民住所，室内暂未开放。",
+          "purpose": "坐落镜湖畔的临水居所，推窗可闻湖风轻拍岸石，室内暂未开放。",
           "status": "closed",
           "anchor": { "x": 49, "y": 26 }
         }

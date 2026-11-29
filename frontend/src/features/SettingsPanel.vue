@@ -42,7 +42,7 @@
           <dl><div><dt>移动</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>或方向键，也可点击道路。</span></dd></div><div><dt>互动</dt><dd><kbd>E</kbd><span>也可点击附近人物，或使用触屏“互动”。</span></dd></div><div><dt>任务日志</dt><dd><kbd>J</kbd><span>查看和追踪当前任务。</span></dd></div><div><dt>返回</dt><dd><kbd>Esc</kbd><span>返回上一级；在小镇中打开设置。</span></dd></div></dl>
           <p class="setting-description">打开学习内容或对话时，角色会暂停移动。</p>
         </section>
-        <section v-else class="town-section settings-about"><div class="about-product"><GameIcon name="building" /><strong>Pythontopia</strong><span>Python 学习小镇</span></div><LicenseContent /></section>
+        <section v-else class="town-section settings-about"><div class="about-product"><GameIcon name="building" /><strong>游戏化Python教学智能体</strong><span>青松学镇</span></div><LicenseContent /></section>
       </main>
     </div>
   </section>

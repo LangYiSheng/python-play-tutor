@@ -1,23 +1,23 @@
-# Pythontopia 美术资产 License 总声明
+# 游戏化Python教学智能体 美术资产 License 总声明
 
 ## 本机SRW源包补充记录（2026-11-05）
 
 用户提供D:\godot-one并确认已购、可用于项目。技术比对确认现有184个SRW运行PNG可从该目录重现；已支持只读source预检，没有整包复制或扩大分发。作者官方产品页为 https://store.godotengine.org/asset/gif/super-retro-world/ ，页面标注Custom Commercial license。用户确认、官方来源与像素比对分别记录于assets/inbox/super-retro-world/SOURCES.md，不把用户确认写成找到了上游许可原文，也不把整包其他风格图标归为同一来源。下方2026-11-03“tracked仓库未附源包”的描述保留为当时记录；运行和部署继续只依赖仓库内切片。
 
-## Reborn 当前使用范围（2026-11-03）
+## 当前版本使用范围（2026-11-03）
 
-Reborn 保留原 town_hub、Super Retro World 运行时图集/角色/房屋/道具、Galgame 立绘、部分音乐/交互音和字体，并删除已确认未使用的旧功能素材二进制。仍使用的素材源与原许可证/署名记录保留；下文历史清单并不表示所有旧素材仍被打包。
+当前版本（青松学镇）保留原 town_hub、Super Retro World 运行时图集/角色/房屋/道具、Galgame 立绘、部分音乐/交互音和字体，并删除已确认未使用的旧功能素材二进制。仍使用的素材源与原许可证/署名记录保留；下文历史清单并不表示所有旧素材仍被打包。
 
 本次没有重新取得或扩大上游授权。Super Retro World 的历史记录为作者 Gif 的商用条款，仓库未附源包及书面条款存档；该凭据缺口仍存在，不能把它表述为本次已完成的 CC 授权审计。项目整体许可仍以根 LICENSE 为准，其他素材各自的既有权利不变。
 
 > 本文件覆盖 `assets/inbox/` 与最终集成到 `frontend/public/assets/` 的全部美术、音效、字体资源。
-> Pythontopia 原创代码、文档、产品设计、品牌、原创美术、生成媒体、课程集成与演示材料见仓库根 `LICENSE` 文件；当前阶段不开放外部复用。
+> 游戏化Python教学智能体原创代码、文档、产品设计、品牌、原创美术、生成媒体、课程集成与演示材料见仓库根 `LICENSE` 文件；当前阶段不开放外部复用。
 
 ## 当前授权边界（2026-06-29 更新）
 
-本仓库目前是 **Source-Available Preview**，仅供评审、演示、课程验收与团队协作查看，不是开源素材包或可复用项目模板。除非项目维护者另行书面授权，外部不得复制、复用、再发布、商用、部署或二次创作 Pythontopia 的原创美术、截图、生成媒体、角色设计、世界观、品牌识别、课程集成与产品编排。
+本仓库目前是 **Source-Available Preview**，仅供评审、演示、课程验收与团队协作查看，不是开源素材包或可复用项目模板。除非项目维护者另行书面授权，外部不得复制、复用、再发布、商用、部署或二次创作本项目（游戏化Python教学智能体）的原创美术、截图、生成媒体、角色设计、世界观、品牌识别、课程集成与产品编排。
 
-下文列出的第三方素材、字体、音效与 JS 库仍由其各自上游 license 管理；本声明不会收回上游作者已经授予的 CC0 / CC-BY / CC-BY-SA / OFL / MIT 等权利，也不会把这些上游权利扩展为对 Pythontopia 原创内容或项目整体的授权。
+下文列出的第三方素材、字体、音效与 JS 库仍由其各自上游 license 管理；本声明不会收回上游作者已经授予的 CC0 / CC-BY / CC-BY-SA / OFL / MIT 等权利，也不会把这些上游权利扩展为对本项目原创内容或项目整体的授权。
 
 ## License 分布矩阵（2026-05-22 更新）
 
@@ -39,7 +39,7 @@ R-12 原生安卓化把 `:game`（LibGDX）从「色块占位」升级为真实�
 | --- | --- | --- |
 | `tilesets/town.png` | Kenney Tiny Town `tilemap_packed.png` | CC0 1.0 |
 | `tilesets/dungeon.png` | Kenney Tiny Dungeon `tilemap_packed.png` | CC0 1.0 |
-| `maps/{town_hub,farm_north,mine_south,campus_east,port_west}.json` | 项目程序化生成（`frontend/scripts/generate-maps.mjs`） | Pythontopia 原创集成内容，见根 `LICENSE`（当前不开放复用） |
+| `maps/{town_hub,farm_north,mine_south,campus_east,port_west}.json` | 项目程序化生成（`frontend/scripts/generate-maps.mjs`） | 游戏化Python教学智能体原创集成内容，见根 `LICENSE`（当前不开放复用） |
 | `sprites/player.png` | LPC walk9 主角行走表（9×4，64px），由 Universal-LPC-Spritesheet-Character-Generator 图层合成（body+pants+longsleeve+cowlick） | CC-BY-SA 3.0+ / GPL 3.0+（传染） |
 | `sprites/player_sara2.png` | ULPC「Expanded」主角整表（13×42，合成自 Universal-LPC 库） | CC-BY-SA 3.0+ / GPL 3.0+（传染） |
 | `sprites/npc/npc_*.png`（16 个） | LPC walk9 NPC 合成图（9×4，64px，按角色配色合成自 Universal-LPC 库） | CC-BY-SA 3.0+ / GPL 3.0+（传染） |
@@ -48,7 +48,7 @@ R-12 原生安卓化把 `:game`（LibGDX）从「色块占位」升级为真实�
 > （Stephen Challener "Redshrike"、Johannes Sjölund "wulax"、bluecarrot16、JaidynReiman、ElizaWy 等），
 > 源 https://github.com/LiberatedPixelCup/Universal-LPC-Spritesheet-Character-Generator ，CC-BY-SA 3.0+。
 > 兜底安全网：缺上述任一二进制图集时，`:game/ProceduralArt` + `GameAssets` 在运行时**程序化生成**
-> 等价配色瓦片与简易像素角色由项目运行时程序化生成，作为 Pythontopia 原创集成内容，见根 `LICENSE`。
+> 等价配色瓦片与简易像素角色由项目运行时程序化生成，作为本项目（游戏化Python教学智能体）原创集成内容，见根 `LICENSE`。
 > 程序化软阴影 / 1×1 纯白像素（`GameAssets` 内 `Pixmap` 运行时生成）不引入外部素材，仍随项目当前授权边界管理。
 
 ## 代码层音视觉库（2026-05-24 R-13 新增，不属于资产层）
@@ -87,7 +87,7 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 
 | 运行时路径（计划） | 来源 | License | 用途 | 状态 |
 | --- | --- | --- | --- | --- |
-| `frontend/public/assets/pixel/rive/mascot_loop.riv` | 待定：优先使用可审计第三方素材，或由 Pythontopia 原创并按根 `LICENSE` 保留所有权利 | **待补（占位）** | 闭环吉祥物表情反馈（按 critic 结果 idle / celebrate / fail） | 待补 |
+| `frontend/public/assets/pixel/rive/mascot_loop.riv` | 待定：优先使用可审计第三方素材，或由本项目原创并按根 `LICENSE` 保留所有权利 | **待补（占位）** | 闭环吉祥物表情反馈（按 critic 结果 idle / celebrate / fail） | 待补 |
 
 **引入时必办**：①确认许可、作者与来源；②落盘上述路径；③把本表与
 `frontend/public/assets/pixel/LICENSE.md` 的占位条目改为正式条目（补作者 / 来源链接 / 署名）；
@@ -100,8 +100,8 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 
 项目中存在 LPC 等 CC-BY-SA 3.0+ 第三方素材及衍生文件。对这些具体素材文件，项目继续遵守上游署名与 share-alike 要求；必要的署名、来源与 CREDITS 文件必须随分发保留。
 
-这不等于把 Pythontopia 原创代码、品牌、课程集成、产品设计、世界观、AI 工作流、原创美术或项目整体开放授权。当前阶段：
-- Pythontopia 原创层：All rights reserved / Source-Available Preview（见根 `LICENSE`）
+这不等于把本项目（游戏化Python教学智能体）的原创代码、品牌、课程集成、产品设计、世界观、AI 工作流、原创美术或项目整体开放授权。当前阶段：
+- 本项目原创层：All rights reserved / Source-Available Preview（见根 `LICENSE`）
 - 第三方素材层：按分文件标识的 CC-BY-SA 3.0+ / OFL-1.1 / CC-BY 4.0 / CC-BY 3.0 / CC0 执行
 
 ## 强制署名清单（CC-BY / CC-BY-SA 必读）
@@ -166,15 +166,15 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 
 | 运行时路径 | 来源 | License | 用途 |
 | --- | --- | --- | --- |
-| `frontend/public/assets/pixel/ui/login-hero-stardew.png` | Pythontopia 原创（AI 辅助生成 + 人工审核） | Pythontopia-Proprietary / All rights reserved | 登录背景的原始 PNG |
-| `frontend/public/assets/pixel/ui/login-hero-stardew.webp` | Pythontopia 原创（AI 辅助生成 + 人工审核；WebP 格式优化） | Pythontopia-Proprietary / All rights reserved | LoginPage 暖色像素小镇运行时背景；由原始 PNG 编码，场景内容不变 |
-| `frontend/public/assets/pixel/bosses/boss-{1..7}-*.png` (7 张) | Pythontopia 原创（AI 辅助生成 + 人工审核 + 原创主题设计） | Pythontopia-Proprietary / All rights reserved | BossPage / Endless / Arena 第 10 关 Boss 立绘；7 章主题：算盘灵 / 解释器学徒 / 二进制独眼 / 流程钟楼 / 集合棱镜 / 文档守护神 / 归纳之镜；风格统一暖色像素，与 hero 同调 |
+| `frontend/public/assets/pixel/ui/login-hero-stardew.png` | 本项目原创（AI 辅助生成 + 人工审核） | Project-Proprietary / All rights reserved | 登录背景的原始 PNG |
+| `frontend/public/assets/pixel/ui/login-hero-stardew.webp` | 本项目原创（AI 辅助生成 + 人工审核；WebP 格式优化） | Project-Proprietary / All rights reserved | LoginPage 暖色像素小镇运行时背景；由原始 PNG 编码，场景内容不变 |
+| `frontend/public/assets/pixel/bosses/boss-{1..7}-*.png` (7 张) | 本项目原创（AI 辅助生成 + 人工审核 + 原创主题设计） | Project-Proprietary / All rights reserved | BossPage / Endless / Arena 第 10 关 Boss 立绘；7 章主题：算盘灵 / 解释器学徒 / 二进制独眼 / 流程钟楼 / 集合棱镜 / 文档守护神 / 归纳之镜；风格统一暖色像素，与 hero 同调 |
 | `frontend/public/assets/pixel/vendor/ansimuz-mountain-dusk/{5×PNG,LICENSE-CC0.txt}` | ansimuz "Mountain at Dusk Background" (https://opengameart.org/content/mountain-at-dusk-background) | **CC0-1.0** | 备用：4 层 parallax 远山日落剪影，预留 boss 终局 / 章末过场使用 |
 | `frontend/public/assets/pixel/portraits/heads/portrait_*_head.png` (29 张) | `frontend/public/assets/pixel/portraits/portrait_*.png` 子裁切；9 个 R-14 demo NPC 从 `sprites/npc-composites/npc_*.png` 的 down idle 正面帧裁切，由 `scripts/crop_portrait_heads.py` 输出 | 继承原 portrait / composite（CC0 / CC-BY 4.0 / OGA-BY 3.0 分文件） | DialogModal / DialogTree 单帧头像，每张 32×48 |
 | `assets/inbox/r13-overworld/pastoral-tileset-db32.png` | Ragnar Random Hat (https://opengameart.org/content/pastoral-overworld) | **CC0-1.0** | 备用：DawnBringer db32 32×32 乡村瓦片，未集成到运行时 |
 | `assets/inbox/r13-lpc-lamp/lpc_lamp_posts_rework-1.0.zip` | Curt, Sharm, William.Thompsonj, mold (LPC) | CC-BY 3.0 / OGA-BY 3.0 / GPL 3.0 | 备用：32×32 路灯柱多色，未集成到运行时；引入时需署名 4 位作者 |
 
-**AI 原创素材声明**：`login-hero-stardew.png`、其 WebP 运行时副本与 `boss-{1..7}-*.png` 由项目以 GenerateImage 等工具辅助生成，prompt 与生成结果由维护者人工审核确认不包含任何受版权保护角色 / 建筑布局。它们作为 Pythontopia 原创项目资产，当前阶段不开放外部复用；如后续决定开放，将另行发布明确授权文件。
+**AI 原创素材声明**：`login-hero-stardew.png`、其 WebP 运行时副本与 `boss-{1..7}-*.png` 由项目以 GenerateImage 等工具辅助生成，prompt 与生成结果由维护者人工审核确认不包含任何受版权保护角色 / 建筑布局。它们作为本项目原创资产，当前阶段不开放外部复用；如后续决定开放，将另行发布明确授权文件。
 
 ## R-12 Web 运行时补充索引（2026-05-24）
 
@@ -182,17 +182,17 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 
 | 运行时路径 | 来源 | License | 备注 |
 | --- | --- | --- | --- |
-| `tilesets/town_tiles.svg`, `buildings/town_buildings.svg`, `characters/student_default.svg` | Pythontopia 自绘占位（见 `assets/pixel/LICENSE.md`） | Pythontopia-Proprietary / All rights reserved | 早期占位与 fallback，不含商业像素游戏素材 |
+| `tilesets/town_tiles.svg`, `buildings/town_buildings.svg`, `characters/student_default.svg` | 本项目自绘占位（见 `assets/pixel/LICENSE.md`） | Project-Proprietary / All rights reserved | 早期占位与 fallback，不含商业像素游戏素材 |
 | `fonts/ark-pixel-12px-{mono,prop}-*.woff2`, `fonts/OFL.txt` | TakWolf Ark Pixel Font (`assets/inbox/github_extra/ark_pixel_font/`) | OFL-1.1 | 运行时短文件名，与 OFL 原文一并分发 |
 | `sfx/success.ogg`, `sfx/error.ogg` | Kenney Digital Audio (`assets/inbox/sfx_extra/digital-audio/`) | CC0-1.0 | 正误反馈提示音 |
 | `sfx/jump/kenney_jump_soft_000.ogg`, `sfx/jump/kenney_land_wood_000.ogg` | Kenney "Impact Sounds" (https://kenney.nl/assets/impact-sounds)，通过本机代理 7892 下载；源文件与协议保留在 `assets/inbox/sfx_jump/kenney_impact-sounds/` | CC0-1.0 | 低障碍跳跃起跳/落地反馈音效 |
 | `sfx/boss/impactSoft_medium_000.ogg` | Kenney "Impact Sounds" (https://kenney.nl/assets/impact-sounds)，源文件与协议保留在 `assets/inbox/sfx_jump/kenney_impact-sounds/` | CC0-1.0 | 无尽远征 Boss 判题通过后的命中反馈音效 |
 | `props/fantastic-fence/fence_00.png` | InThePixel "fantastic fence 16x16" (https://opengameart.org/content/fantastic-fence-16x16)，通过本机代理 7892 下载；源文件保留在 `assets/inbox/fantastic-fence-16x16/` | CC0-1.0 | 低障碍小路矮栅栏 / 木桩 spritesheet（16×16，含单木桩、横栏、竖栏） |
 | `assets/inbox/tree-stump/stump_agnaldo.png` | Agnaldo "Tree(Arvore) & stump" (https://opengameart.org/content/treearvore-stump)，通过本机代理 7892 下载 | CC0-1.0 | 未使用的源素材仅归档于 inbox；已移除对应 public 副本，不进入运行时 |
-| `effects/weather/` | Weather FX 审计池 (`assets/inbox/weather_fx/LICENSE.md`) + Pythontopia 粒子占位 | CC0-1.0 / Pythontopia-Proprietary | 云、雨滴、雪花来自已审计 CC0；项目运行时占位部分见根 `LICENSE` |<br>`cloud_fx.png` = 由 CC0 `cloud.png` 程序化派生（抠掉实心青底 + 裁成单朵云，脚本 `scripts/make_cloud_fx.py`），仍按 CC0-1.0 使用
+| `effects/weather/` | Weather FX 审计池 (`assets/inbox/weather_fx/LICENSE.md`) + 本项目粒子占位 | CC0-1.0 / Project-Proprietary | 云、雨滴、雪花来自已审计 CC0；项目运行时占位部分见根 `LICENSE` |<br>`cloud_fx.png` = 由 CC0 `cloud.png` 程序化派生（抠掉实心青底 + 裁成单朵云，脚本 `scripts/make_cloud_fx.py`），仍按 CC0-1.0 使用
 | `portraits/` | isaiah658 Pixel Pack #1 + Pepper&Carrot 24x32 + LPC Medieval Fantasy npc-composites | CC0-1.0 / CC-BY-4.0 / OGA-BY-3.0 | 29 NPC 对话立绘；Pepper&Carrot 必须署名 Cabbit 与 David Revoy，LPC composite 必须署名 Johannes Sjolund ("wulax") 与 base contributors |
-| `portraits/galgame/` | AI 生成（用户自备生成模型，提示词见 `docs/art/portrait-prompts.md`），背景由 `scripts/portraits.py` 自动抠除 | Pythontopia-Proprietary / All rights reserved | R-14 galgame 对话版式立绘（768×1024 框内等比缩放）；不含任何商业像素游戏素材 |
-| `effects/light/glow_soft.png` | Pythontopia 程序生成（脚本 `scripts/make_glow.py`，纯白径向渐变） | Pythontopia-Proprietary / All rights reserved | 火把/路灯「假光晕」贴图，运行时 ADD 混合 + setTint 着色，昼夜联动调 alpha；不含第三方素材 |
+| `portraits/galgame/` | AI 生成（用户自备生成模型，提示词见 `docs/art/portrait-prompts.md`），背景由 `scripts/portraits.py` 自动抠除 | Project-Proprietary / All rights reserved | R-14 galgame 对话版式立绘（768×1024 框内等比缩放）；不含任何商业像素游戏素材 |
+| `effects/light/glow_soft.png` | 本项目程序生成（脚本 `scripts/make_glow.py`，纯白径向渐变） | Project-Proprietary / All rights reserved | 火把/路灯「假光晕」贴图，运行时 ADD 混合 + setTint 着色，昼夜联动调 alpha；不含第三方素材 |
 | `vendor/opengameart/crates_and_sacks.png` | ScratchIO "Crates And Sacks" on OpenGameArt | CC0-1.0 | 港口/农场货箱与麻袋装饰 |
 
 ## 已删除的违规素材（不在本仓库分发）
@@ -256,7 +256,7 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 | 讯飞 Spark TTS API | v2 WebSocket | [讯飞服务条款](https://www.xfyun.cn/doc/tts/online_tts/API.html) | 语音合成（后端中继，失败降级 speechSynthesis） |
 | [bilibili-api-python](https://pypi.org/project/bilibili-api-python/) | >=17.4,<18 | **GPL-3.0-or-later** | 「B站精选讲解」方案 A：在 `services/pythontopia-graph` 微服务内检索 B 站视频（取数），后端 Spring 仅 HTTP 代理 |
 
-> reveal.js MIT License 仅说明该第三方库的上游授权，不改变 Pythontopia 当前未开放复用的项目授权边界。
+> reveal.js MIT License 仅说明该第三方库的上游授权，不改变本项目当前未开放复用的项目授权边界。
 > 讯飞 TTS 为商用 API 调用，不包含可再分发代码，仅需遵守讯飞服务条款。
 
 ### 方案 A · B站精选讲解（2026-06-04 R-14 新增）
@@ -264,7 +264,7 @@ Rive `.riv` 二进制动画属**素材层**，必须同步登记本文件与
 - **GPL 隔离**：`bilibili-api-python`（GPL-3.0-or-later）**仅**作为 Python 微服务
   `services/pythontopia-graph` 的依赖（`routes/video.py` 内**惰性 import**），不进入 Spring 后端
   与 Vue 前端代码层；后端 `com.pythontopia.video.*` 只通过 HTTP 代理调用该微服务。第三方 GPL 依赖不改变
-  Pythontopia 项目自身当前 Source-Available / All rights reserved 的授权边界。
+  游戏化Python教学智能体项目自身当前 Source-Available / All rights reserved 的授权边界。
 - **B 站缩略图 / 外链为外部资源，不随仓库分发**：前端「B站精选讲解」卡片仅展示 B 站返回的封面
   缩略图（`<img referrerpolicy="no-referrer">` 实时加载，规避防盗链）并跳转
   `https://www.bilibili.com/video/{bvid}` 官方页面——**不下载、不转存、不打包**任何 B 站视频或图片，
@@ -357,7 +357,7 @@ R-14「世界收缩方案 A」之后，用户判定原 Kenney tiny-town + ULPC �
 | `pixel/buildings/super-retro-world/house_{01..12}.png`（12 张） | 同上 | 同上 | 整栋房屋精灵（63×48 ~ 80×64），一文件一栋，取代旧「瓦片拼房」 |
 | `pixel/props/super-retro-world/{trees,rocks,lamps,barrels,crates,potted_plants,pots,torches}/`（139 张） | 同上 | 同上 | 树 / 石 / 路灯 / 木桶 / 木箱 / 盆栽 / 陶罐 / 火把；源包编号不连续，切片时统一重命名为 `{stem}_{01..NN}` |
 
-| `pixel/portraits/galgame/<npcKey>.png`（11 张） | 占位图 = SRW 角色表 16×20 站立帧 ×6 放大（96×120）；**成品图由团队生图模型产出**，属 Pythontopia 原创层（同「登录页原创背景」口径） | 占位图随 SRW；成品图 All rights reserved | galgame 对话版式的左侧立绘，768×1024；提示词见 `docs/art/portrait-prompts.md` |
+| `pixel/portraits/galgame/<npcKey>.png`（11 张） | 占位图 = SRW 角色表 16×20 站立帧 ×6 放大（96×120）；**成品图由团队生图模型产出**，属本项目原创层（同「登录页原创背景」口径） | 占位图随 SRW；成品图 All rights reserved | galgame 对话版式的左侧立绘，768×1024；提示词见 `docs/art/portrait-prompts.md` |
 
 > 换源后仍未替换的遗留素材（**不删**，仍被其它入口引用）：
 > `pixel/tilesets/kenney-tiny-town/`、`pixel/sprites/ulpc/`、`pixel/props/fantastic-fence/`、

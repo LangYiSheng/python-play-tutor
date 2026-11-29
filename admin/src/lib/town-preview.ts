@@ -8,7 +8,7 @@ export async function openTownPreview(classroomId: number) {
   try {
     tab.opener = null;
     tab.sessionStorage.removeItem(TOKEN_KEY);
-    tab.document.title = "教师体验 · Pythontopia";
+    tab.document.title = "教师体验 · 游戏化Python教学智能体";
     tab.document.body.textContent = "正在进入小镇体验存档…";
     const result = await api.post<{ access_token: string }>(`/teacher/classrooms/${classroomId}/town-session`, {});
     if (teacherToken !== token()) throw new Error("教师账号已切换，请重新进入小镇");

@@ -625,7 +625,7 @@ function Workbench() {
   const brand = (<a
           href="/teacher/"
           className="brand"
-          aria-label="Pythontopia 教学工作台" title={!sidebar && !hub ? "教学工作台" : undefined}
+          aria-label="游戏化Python教学智能体 教学工作台" title={!sidebar && !hub ? "游戏化Python教学智能体 · 教学工作台" : undefined}
           onClick={(e) => {
             e.preventDefault();
             navigate("courses");
@@ -635,7 +635,7 @@ function Workbench() {
             <GraduationCap size={22} />
           </span>
           <span>
-            Pythontopia<small>教学工作台</small>
+            游戏化Python教学智能体<small>教学工作台</small>
           </span>
         </a>);
   const accountMenu = (<DropdownMenu>

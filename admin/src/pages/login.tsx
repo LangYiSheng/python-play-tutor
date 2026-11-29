@@ -39,7 +39,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
       <div className="login-intro">
         <div className="brand">
           <GraduationCap size={29} />
-          <span>Pythontopia</span>
+          <span>游戏化Python教学智能体</span>
         </div>
         <h1>
           把课程，

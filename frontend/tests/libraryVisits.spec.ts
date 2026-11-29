@@ -36,13 +36,20 @@ it("opens the library through the librarian and ignores a retired shelf target",
     await flushPromises();
     const dialogue = wrapper.getComponent({name: "DialogueLayer"});
     expect(dialogue.props("line").choices[0].label).toBe("查看学习资料");
+    expect(dialogue.props("line").choices[1].label).toBe("听听阅读小贴士");
+    const firstText = dialogue.props("line").text;
+    dialogue.vm.$emit("advance", "chat");
+    await flushPromises();
+    expect(dialogue.props("line").text).not.toBe(firstText);
+    expect(dialogue.props("line").choices[0].label).toBe("查看学习资料");
     dialogue.vm.$emit("advance", "open");
     await flushPromises();
     expect(session.workspace?.kind).toBe("library");
     wrapper.getComponent({name: "OverlayHost"}).vm.$emit("close");
     await flushPromises();
     expect(session.workspace).toBeNull();
-    expect(wrapper.getComponent({name: "DialogueLayer"}).props("line").text).toContain("从刚才的进度接着学");
+    const farewellText = wrapper.getComponent({name: "DialogueLayer"}).props("line").text;
+    expect(farewellText).toMatch(/书签|继续|下次|接着|原进度/);
   } finally {
     wrapper.unmount();
   }

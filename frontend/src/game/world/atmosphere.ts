@@ -1,5 +1,5 @@
 /**
- * Pure day/night and weather math for Pythontopia's storybook town.
+ * Pure day/night and weather math for 青松学镇's storybook town.
  *
  * Kept free of Phaser and Vue so lighting stays testable and scenes read a
  * lightweight value object on a low-frequency clock or when user overrides change.

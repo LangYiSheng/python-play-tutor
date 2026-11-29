@@ -2,10 +2,10 @@
   <div class="license-content">
     <section>
       <component :is="headingTag">素材与许可</component>
-      <p>Pythontopia 的代码与美术分别保留许可。代码许可见 LICENSE；商业游戏仅作为体验参考，未使用其官方素材。</p>
-      <p>小镇地图、角色与道具沿用原仓库的 Super Retro World 素材。历史记录中的作者商用条款和书面许可证明尚需补全，不能据此宣称整套素材属于 CC 许可。背景音乐、字体和立绘分别遵循来源记录中的许可。</p>
+      <p>游戏化Python教学智能体的代码与美术分别保留许可。代码许可见 LICENSE；商业游戏仅作为体验参考，未使用其官方素材。</p>
+      <p>青松学镇地图、角色与道具沿用原仓库的 Super Retro World 素材。历史记录中的作者商用条款和书面许可证明尚需补全，不能据此宣称整套素材属于 CC 许可。背景音乐、字体和立绘分别遵循来源记录中的许可。</p>
       <p>完整署名与使用限制见 LICENSE-ART.md 和 assets/pixel/LICENSE.md。</p>
-      <a href="https://github.com/cypre5s/Pythontopia/blob/reborn/LICENSE-ART.md" target="_blank" rel="noopener noreferrer">
+      <a href="https://github.com/LangYiSheng/python-play-tutor/blob/main/LICENSE-ART.md" target="_blank" rel="noopener noreferrer">
         查看完整美术授权记录 <GameIcon name="external" />
       </a>
     </section>

@@ -26,7 +26,10 @@
     /></template>
     <section v-else class="arrival-page">
 
-      <strong class="arrival-brand">PYTHONTOPIA</strong>
+      <div class="arrival-brand">
+        <strong class="arrival-brand-title">游戏化Python教学智能体</strong>
+        <span class="arrival-brand-subtitle">欢迎来到 青松学镇 ！</span>
+      </div>
       <div class="arrival-panel">
       <h1>加入班级</h1>
       <p>向老师领取班级加入码。</p>
@@ -58,6 +61,9 @@ import { api, notify } from "../shared/api";
 import type { Player, StoryDialogue } from "../shared/types";
 import { isTextFocus } from "../game/pathfinding";
 import { greeting, farewell, taskKinds, taskRoles, type TaskKind, type TaskChapter } from "../shared/chapterTasks";
+import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
+import { useUiPreferences } from "../shared/uiPreferences";
+import { resolveWeatherRain } from "../game/world/atmosphere";
 import { arrivalActive, arrivalCamera, arrivalFinished, backdropReady, startArrival, endArrival, type ArrivalCamera } from "../app/arrival";
 import ArrivalWelcome from "./ArrivalWelcome.vue";
 const welcome = ref(true);
@@ -82,11 +88,20 @@ function finishArrival() {
   arrivalCamera.value = playerCamera.value;
 }
 const session = useSession(),
+  preferences = useUiPreferences(),
   router = useRouter(),
   loading = ref(true),
   error = ref(""),
   joinCode = ref(""),
   canvas = ref<InstanceType<typeof WorldCanvas>>();
+
+function currentCopyContext(): CopyContext {
+  const now = new Date();
+  return {
+    phase: resolveTimePhase(now, preferences.townTimeOverride),
+    raining: resolveWeatherRain(now, preferences.townWeatherOverride),
+  };
+}
 
 let unregisterRestart: (() => void) | undefined;
 watch(() => session.restartCompleted, () => {
@@ -96,20 +111,39 @@ watch(() => session.restartCompleted, () => {
 const line = ref<StoryDialogue>();
 const busy = ref(false);
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
+let activeTalk: { kind: TaskKind; offer: boolean; chatted: boolean } | undefined;
 let visitGeneration = 0;
 watch(() => [session.classroomId, session.user?.id], () => {
-  visitGeneration++; visit = undefined; line.value = undefined; busy.value = false;
+  visitGeneration++; visit = undefined; activeTalk = undefined; line.value = undefined; busy.value = false;
 });
-function say(kind: TaskKind, text: string, offer = false) {
+function say(kind: TaskKind, text: string, options: { offer?: boolean; allowChat?: boolean; chatted?: boolean } = {}) {
   const npc = session.world?.npcs.find(n => n.key === taskRoles[kind].key);
-  line.value = {id: String(++visitGeneration), speaker: npc?.name ?? taskRoles[kind].name, portrait: npc?.portrait,
-    text, choices: offer ? [{id:"open", label: "查看" + taskRoles[kind].label}] : []};
+  const choices: { id: string; label: string }[] = [];
+  if (options.offer) choices.push({ id: "open", label: "查看" + taskRoles[kind].label });
+  if (options.allowChat) choices.push({ id: "chat", label: roleChatLabel(kind, Boolean(options.chatted)) });
+  line.value = {
+    id: String(++visitGeneration),
+    speaker: npc?.name ?? taskRoles[kind].name,
+    portrait: npc?.portrait,
+    text,
+    choices,
+  };
 }
-function dismissDialogue() {line.value = undefined; visit = undefined;}
+function dismissDialogue() { line.value = undefined; visit = undefined; activeTalk = undefined; }
 function advanceDialogue(choice?: string) {
+  if (choice === "chat" && activeTalk) {
+    activeTalk.chatted = true;
+    say(activeTalk.kind, roleSmallTalk(activeTalk.kind, currentCopyContext()), {
+      offer: activeTalk.offer,
+      allowChat: true,
+      chatted: true,
+    });
+    return;
+  }
   line.value = undefined;
-  if (choice !== "open" || !visit) {visit = undefined; return;}
-  session.open(visit.kind === "reading" ? {kind:"library"} : {kind:"taskList", category: visit.kind});
+  activeTalk = undefined;
+  if (choice !== "open" || !visit) { visit = undefined; return; }
+  session.open(visit.kind === "reading" ? { kind: "library" } : { kind: "taskList", category: visit.kind });
 }
 async function closeWorkspace() {
   if (busy.value) return;
@@ -121,11 +155,11 @@ async function closeWorkspace() {
     if (generation !== visitGeneration) return;
     session.open(null);
     if (visit) {
-      const old = visit; visit = undefined;
-      say(old.kind, farewell(old.before, session.taskChapters, old.kind, session.world?.npcs));
+      const old = visit; visit = undefined; activeTalk = undefined;
+      say(old.kind, farewell(old.before, session.taskChapters, old.kind, session.world?.npcs, currentCopyContext()));
     }
-  } catch (failure) {notify(failure instanceof Error ? failure.message : "无法保存学习进度，请重试。");}
-  finally {busy.value = false;}
+  } catch (failure) { notify(failure instanceof Error ? failure.message : "无法保存学习进度，请重试。"); }
+  finally { busy.value = false; }
 }
 watch(() => session.navigationTarget, async target => {
   if (!target) return;
@@ -185,9 +219,10 @@ async function interact(target: string, type: "npc" | "object") {
   try {
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
-    const reply = greeting(session.taskChapters, kind);
-    visit = reply.open ? {kind, before: JSON.parse(JSON.stringify(session.taskChapters))} : undefined;
-    say(kind, reply.text, reply.open);
+    const reply = greeting(session.taskChapters, kind, currentCopyContext());
+    visit = reply.open ? { kind, before: JSON.parse(JSON.stringify(session.taskChapters)) } : undefined;
+    activeTalk = { kind, offer: reply.open, chatted: false };
+    say(kind, reply.text, { offer: reply.open, allowChat: true, chatted: false });
   } catch (failure) {notify(failure instanceof Error ? failure.message : "无法加载章节任务");}
   finally {busy.value = false;}
 }

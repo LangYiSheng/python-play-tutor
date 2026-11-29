@@ -1,6 +1,6 @@
-# Pythontopia Reborn 协作约定
+# 游戏化Python教学智能体 协作约定
 
-面向 Python 初学者的 Web 学习 RPG。学生端使用 Vue、TypeScript、Phaser，教师后台使用 React、TypeScript、shadcn/ui，后端使用 FastAPI、SQLAlchemy、PostgreSQL。
+面向高校 Python 初学者的游戏化教学智能体系统（学生端学习世界为「青松学镇」）。学生端使用 Vue、TypeScript、Phaser，教师后台使用 React、TypeScript、shadcn/ui，后端使用 FastAPI、SQLAlchemy、PostgreSQL。
 
 ## 协作与提交
 

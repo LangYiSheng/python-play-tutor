@@ -3,7 +3,10 @@
   <div class="arrival-welcome" role="dialog" aria-modal="true" aria-label="欢迎回到小镇" tabindex="-1" ref="panel" @click="proceed">
 
     <footer v-if="ready" class="welcome-footer">
-    <strong class="arrival-brand">PYTHONTOPIA</strong>
+    <div class="arrival-brand">
+      <strong class="arrival-brand-title">游戏化Python教学智能体</strong>
+      <span class="arrival-brand-subtitle">欢迎来到 青松学镇 ！</span>
+    </div>
     <section class="welcome-panel">
       <h1>欢迎回到小镇，{{ name }}。</h1>
       <button @click.stop="proceed">按任意键继续</button>
@@ -43,20 +46,31 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keydown,true));
 .welcome-footer .arrival-brand {
   position: static;
   flex-shrink: 0;
-  margin: 0 0 12px;
-  font-size: clamp(.9rem, 1.6vw, 1.3rem);
-  letter-spacing: .08em;
-  text-shadow: none;
+  max-width: 52%;
+  margin: 0 0 8px;
+  gap: 4px;
+  text-shadow: 0 2px 6px #10282099;
 }
-.welcome-panel { min-width: 0; max-width: 60%; text-align: right; }
+.welcome-footer .arrival-brand-title {
+  font-size: clamp(.95rem, 1.7vw, 1.4rem);
+  letter-spacing: .06em;
+}
+.welcome-footer .arrival-brand-subtitle {
+  font-size: clamp(.78rem, 1.05vw, .95rem);
+  letter-spacing: .05em;
+  color: #eed39b;
+}
+.welcome-panel { min-width: 0; max-width: 48%; text-align: right; }
 .welcome-panel h1 { font-size: clamp(1rem, 1.5vw, 1.2rem); line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
 .welcome-panel button { min-height: 44px; padding: 6px 0; color: #eed39b; background: none; border: 0; border-radius: 0; text-decoration: underline; text-underline-offset: 4px; font-size: 1rem; }
 @keyframes welcome-rise { from {opacity: 0; transform: translateY(8px)} to {opacity: 1; transform: translateY(0)} }
 @media(max-width: 560px) {
   .welcome-footer { gap: 12px; padding-inline: var(--safe-left) var(--safe-right); }
-  .welcome-footer .arrival-brand { font-size: .75rem; letter-spacing: .04em; }
-  .welcome-panel { max-width: 62%; }
-  .welcome-panel h1, .welcome-panel button { font-size: .9rem; }
+  .welcome-footer .arrival-brand { max-width: 54%; gap: 2px; }
+  .welcome-footer .arrival-brand-title { font-size: .85rem; letter-spacing: .03em; }
+  .welcome-footer .arrival-brand-subtitle { font-size: .72rem; letter-spacing: .03em; }
+  .welcome-panel { max-width: 46%; }
+  .welcome-panel h1, .welcome-panel button { font-size: .88rem; }
 }
 @media(prefers-reduced-motion: reduce) { .welcome-footer { animation: none; } }
 :global([data-reduced-motion="true"]) .welcome-footer { animation: none; }

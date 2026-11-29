@@ -4,6 +4,14 @@ import { findPath, isTextFocus } from "../src/game/pathfinding";
 import { findSafeTownTile, resolveSafeSpawn } from "../src/game/world/safeSpawn";
 import { findRoadWeightedPath } from "../src/game/world/townPathfinding";
 import { birdStandingFrame, type TownMeta } from "../src/game/world/townMeta";
+import {
+  pickAnimalLine,
+  pickChimeLine,
+  pickInteractableLine,
+  pickVillagerLine,
+  pickWishLine,
+  resetTownCopyHistory,
+} from "../src/game/world/townCopy";
 
 const meta = townMeta as unknown as TownMeta;
 
@@ -154,5 +162,35 @@ describe("V2 town metadata invariants and color-locked wildlife", () => {
     const tuanzi = meta.wildlife.find((w) => w.id === "cat_tuanzi");
     expect(tuanzi).toBeDefined();
     expect(tuanzi?.sleepFrame).toBe(0);
+  });
+
+  it("uses 青松学镇 branding and provides non-repeating varied outdoor copy for villagers, animals and props", () => {
+    resetTownCopyHistory();
+    expect(meta.label).toBe("青松学镇");
+    expect(JSON.stringify(meta).toLowerCase()).not.toContain("pythontopia");
+    expect(meta.villagers.length).toBeGreaterThanOrEqual(6);
+    for (const villager of meta.villagers) {
+      expect(villager.lines.length).toBeGreaterThanOrEqual(5);
+      const a = pickVillagerLine(villager.id, villager.lines, "day", false, () => 0);
+      const b = pickVillagerLine(villager.id, villager.lines, "day", false, () => 0);
+      expect(a).not.toBe(b);
+    }
+    const pettable = meta.wildlife.filter((w) => w.species !== "bird");
+    expect(pettable.length).toBeGreaterThanOrEqual(5);
+    for (const animal of pettable) {
+      expect(animal.petMsgs?.length).toBeGreaterThanOrEqual(5);
+      const first = pickAnimalLine(animal, "night", true, () => 0);
+      const second = pickAnimalLine(animal, "night", true, () => 0);
+      expect(first).not.toBe(second);
+    }
+    const sign = meta.interactables.find((it) => it.id === "south_welcome_sign")!;
+    expect(sign.messages?.length).toBeGreaterThanOrEqual(4);
+    expect(pickInteractableLine(sign, "day", false, () => 0)).not.toBe(
+      pickInteractableLine(sign, "day", false, () => 0),
+    );
+    expect(pickWishLine(() => 0)).not.toBe(pickWishLine(() => 0));
+    expect(pickChimeLine("night", true, () => 0)).not.toBe(
+      pickChimeLine("night", true, () => 0),
+    );
   });
 });

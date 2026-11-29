@@ -147,7 +147,7 @@ describe("the map previews places and navigates only on request", () => {
   it("allows walking to a closed building's exterior and does not use movement keys to choose targets", async () => {
     const wrapper = await map(), session = useSession();
     await wrapper.get('[aria-label="选择花篱小屋"]').trigger("click");
-    expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("居民住所");
+    expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("南门花丛掩映的温馨小院");
     await wrapper.trigger("keydown", { key: "ArrowDown" });
     await wrapper.trigger("keydown", { key: "w" });
     expect(wrapper.get('[aria-label="选择花篱小屋"]').attributes("aria-pressed")).toBe("true");

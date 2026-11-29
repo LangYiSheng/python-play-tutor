@@ -71,7 +71,7 @@ def health():
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Pythontopia Reborn", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="游戏化Python教学智能体", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):

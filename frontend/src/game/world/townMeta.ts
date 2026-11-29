@@ -145,6 +145,7 @@ export interface TownWildlifeMeta {
   homeY?: number;
   roamRadius?: number;
   petMsg?: string;
+  petMsgs?: string[];
 }
 
 export interface TownInteractableMeta {
@@ -158,6 +159,7 @@ export interface TownInteractableMeta {
   tileY: number;
   radius: number;
   message?: string;
+  messages?: string[];
 }
 
 export interface TownDistrictMeta {

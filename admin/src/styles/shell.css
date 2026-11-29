@@ -31,6 +31,10 @@
 }
 .sidebar .brand {
   min-height: 44px;
+  font-size: 13.5px;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: normal;
 }
 .sidebar-scroll {
   flex: 1;

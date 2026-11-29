@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="world-canvas" tabindex="-1" aria-label="Pythontopia 像素小镇">
+  <div ref="root" class="world-canvas" tabindex="-1" aria-label="青松学镇">
     <div v-if="progress < 1" class="world-loading">
       正在进入小镇 {{ Math.round(progress * 100) }}%
     </div>
