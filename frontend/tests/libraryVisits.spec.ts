@@ -36,7 +36,7 @@ it("opens the library through the librarian and ignores a retired shelf target",
     await flushPromises();
     const dialogue = wrapper.getComponent({name: "DialogueLayer"});
     expect(dialogue.props("line").choices[0].label).toBe("查看学习资料");
-    expect(dialogue.props("line").choices[1].label).toBe("听听阅读小贴士");
+    expect(dialogue.props("line").choices[1].label).toBe("和她多聊两句");
     const firstText = dialogue.props("line").text;
     dialogue.vm.$emit("advance", "chat");
     await flushPromises();

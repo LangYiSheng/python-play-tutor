@@ -131,6 +131,12 @@ it("varies role greetings and small talk without immediate repeats while honorin
     seenTips.add(tip);
   }
   expect(seenTips.size).toBeGreaterThanOrEqual(4);
-  expect(roleChatLabel("assessment", false)).toBe("聊聊青松学镇");
+  expect(roleChatLabel("assessment", false)).toBe("跟镇长闲聊几句");
   expect(roleChatLabel("assessment", true)).toContain("再听");
+  const named = greeting(session.taskChapters, "assessment", {
+    phase: "dawn",
+    studentName: "林同学",
+    rng: () => 0,
+  }).text;
+  expect(named).toContain("林同学");
 });

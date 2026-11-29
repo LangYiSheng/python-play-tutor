@@ -100,6 +100,7 @@ function currentCopyContext(): CopyContext {
   return {
     phase: resolveTimePhase(now, preferences.townTimeOverride),
     raining: resolveWeatherRain(now, preferences.townWeatherOverride),
+    studentName: session.user?.name,
   };
 }
 
