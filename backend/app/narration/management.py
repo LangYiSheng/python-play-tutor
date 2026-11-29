@@ -1,9 +1,10 @@
 """Class-scoped active tasks and durable execution history."""
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import ColumnElement, Row, Select, String, case, cast, func, literal, select, union_all
 from sqlalchemy.orm import Session, load_only
 
@@ -15,8 +16,8 @@ from ..course_studio.models import CourseStudioJob
 from ..models import Chapter, CourseInstance, Material, User, now
 from ..teacher_scope import teacher_instance_id
 from . import repository, task_progress
-from .request_contracts import GenerateInput, PageGenerateInput, RangeInput
-from .task_commands import (calibrate_deck, digest_deck, generate_narration, generate_range, pipeline_deck,
+from .request_contracts import AudioBatchInput, GenerateInput, PageAudioInput, PageGenerateInput
+from .task_commands import (PIPELINE, calibrate_deck, digest_deck, generate_narration, generate_range, pipeline_deck,
                             synthesize_audio, synthesize_audio_batch)
 from .models import NarrationJob, NarrationRun
 
@@ -27,20 +28,26 @@ WORKER_OPERATIONS = OPERATIONS - {"generate_page", "audio_page"}
 RunRow = tuple[NarrationRun, Material, str, int, str, int]
 
 
+def _can_retry(status: str, progress: dict[str, Any], operation: object) -> bool:
+    can_resume = status == "cancelled" or (status == "interrupted" and progress.get("never_started"))
+    if status == "failed" and operation in {"generate_range", "audio_batch"} and not progress.get("retry_pages"):
+        return False
+    return bool(not progress.get("queue_dismissed") and (status == "failed" or can_resume)
+                and isinstance(operation, str) and operation in OPERATIONS and progress.get("retry_fingerprint"))
+
+
 def snapshot(material: Material, job: NarrationJob | NarrationRun | None, *, cancel_requested: bool = False,
              latest_db: Session | None = None) -> dict[str, Any]:
     progress = (job.progress or {}) if job else {}
-    request = progress.get("request") or {}
+    raw_request = progress.get("request")
+    request = raw_request if isinstance(raw_request, dict) else {}
     running = bool(job and repository.job_running(job))
     status = repository.displayed_status(job)
     if running and (cancel_requested or isinstance(job, NarrationRun) and job.cancel_requested_at):
         status = "cancelling"
-    can_resume = status == "cancelled" or (status == "interrupted" and progress.get("never_started"))
-    retryable = bool(job and not progress.get("queue_dismissed") and (status == "failed" or can_resume) and request.get("operation") in OPERATIONS
-                     and progress.get("retry_fingerprint"))
-    if status == "failed" and request.get("operation") in {"generate_range", "audio_batch"} and not progress.get("retry_pages"):
-        retryable = False
-    cancellable = bool(status == "running" and request.get("operation") in WORKER_OPERATIONS and job and job.started_at)
+    operation = request.get("operation", "")
+    retryable = _can_retry(status, progress, operation)
+    cancellable = bool(status == "running" and isinstance(operation, str) and operation in WORKER_OPERATIONS and job and job.started_at)
     dismissed = bool(progress.get("queue_dismissed"))
     if job and job.status in {"failed", "interrupted"} and job.started_at:
         cancellable = not dismissed
@@ -93,10 +100,19 @@ def history_item(row: Row[*RunRow], db: Session, *, course_view: bool) -> dict[s
     if not (course_view and current_job_id) or material.deleted_at is not None:
         item.update(retryable=False, cancellable=course_view and record.status in {"failed", "interrupted"}
                     and not item["queue_dismissed"], retry_note="")
-    request = (record.progress or {}).get("request") or {}
-    body = request.get("body") or {}
-    item["scope"] = (f"第 {request['page_no']} 页" if request.get("page_no") else
-                     f"第 {body.get('first_page') or 1}–{body['last_page']} 页" if body.get("last_page") else "整份资料")
+    raw_request = (record.progress or {}).get("request")
+    request = raw_request if isinstance(raw_request, dict) else {}
+    only_pages = request.get("only_pages")
+    if isinstance(only_pages, list) and only_pages and all(type(page) is int and page >= 1 for page in only_pages):
+        ordered = sorted(set(only_pages))
+        label = task_progress.page_label(ordered[:6])
+        suffix = f"（共 {len(ordered)} 页）" if len(ordered) > 6 else ""
+        item["scope"] = f"重试失败页 · {label}{suffix}"
+    else:
+        body = request.get("body")
+        item["scope"] = (f"第 {request['page_no']} 页" if request.get("page_no") else
+                         f"第 {body.get('first_page') or 1}–{body['last_page']} 页"
+                         if isinstance(body, dict) and body.get("last_page") else "整份资料")
     return item
 
 
@@ -262,30 +278,69 @@ def retry_task(course_id: int, material_id: int, body: RetryInput,
                db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]) -> dict[str, Any]:
     material = visible_material(db, user, material_id, instance_id=teacher_instance_id(db, user, course_id))
     job = repository.job_of(db, material_id)
-    if (not job or not snapshot(material, job)["retryable"] or not job.started_at
-            or not repository.same_attempt(job.started_at, body.expected_started_at)):
-        raise HTTPException(409, "任务状态已变化或不支持直接重试，请刷新并打开资料核查")
+    unavailable = "任务状态已变化或不支持直接重试，请刷新并打开资料核查"
+    if not job or not job.started_at or not repository.same_attempt(job.started_at, body.expected_started_at):
+        raise HTTPException(409, unavailable)
     progress = job.progress or {}
-    request = progress["request"]
-    db.info["narration_retry_expected"] = body.expected_started_at
-    db.info["narration_retry_pages"] = progress.get("retry_pages") or request.get("only_pages")
-    operation = request["operation"]
     args: dict[str, Any] = {"course_id": course_id, "material_id": material_id, "db": db, "user": user}
+    command: Callable[..., object]
     try:
+        request = progress["request"]
+        if not isinstance(request, dict) or not isinstance(request.get("operation"), str):
+            raise TypeError("invalid retry request")
+        operation = request["operation"]
+        if operation not in OPERATIONS:
+            raise TypeError("invalid retry operation")
+        if not _can_retry(repository.displayed_status(job), progress, operation):
+            raise HTTPException(409, unavailable)
+        saved_body = request.get("body")
+        if saved_body is not None and not isinstance(saved_body, dict):
+            raise TypeError("invalid retry body")
+        for pages in (progress.get("retry_pages"), request.get("only_pages")):
+            if pages is not None and (not isinstance(pages, list) or any(type(page) is not int or page < 1 for page in pages)):
+                raise TypeError("invalid retry pages")
+        if operation in {"generate_page", "audio_page"}:
+            page_no = request["page_no"]
+            if type(page_no) is not int or page_no < 1:
+                raise TypeError("invalid retry page")
+            args["page_no"] = page_no
         if operation == "generate_page":
-            generate_narration(page_no=request["page_no"], body=PageGenerateInput(**request["body"]), **args)
+            command = generate_narration
+            args["body"] = PageGenerateInput(**request["body"])
         elif operation == "generate_range":
-            generate_range(body=GenerateInput(**request["body"]), **args)
+            command = generate_range
+            generate_body = GenerateInput(**request["body"])
+            if not 1 <= generate_body.first_page <= generate_body.last_page:
+                raise TypeError("invalid retry range")
+            args["body"] = generate_body
         elif operation == "audio_page":
-            synthesize_audio(page_no=request["page_no"], **args)
+            command = synthesize_audio
+            args["force"] = PageAudioInput(**(saved_body or {})).force
         elif operation == "audio_batch":
-            synthesize_audio_batch(body=RangeInput(**request["body"]), **args)
+            command = synthesize_audio_batch
+            args["body"] = AudioBatchInput(**(saved_body or {}))
         elif operation == "pipeline":
-            pipeline_deck(resume={"chain": progress.get("chain"), "body": request.get("body")}, **args)
-        elif operation == "digest":
-            digest_deck(**args)
+            for saved in (progress, request):
+                if "chain" in saved:
+                    chain = saved["chain"]
+                    if not isinstance(chain, list) or not chain or any(stage not in PIPELINE for stage in chain):
+                        raise TypeError("invalid retry chain")
+            if saved_body:
+                GenerateInput(**saved_body)
+            command = pipeline_deck
+            args["resume"] = {"chain": progress.get("chain") or request.get("chain"), "body": saved_body}
         else:
-            calibrate_deck(**args)
+            if saved_body:
+                raise TypeError("unexpected retry body")
+            command = digest_deck if operation == "digest" else calibrate_deck
+    except (ValidationError, KeyError, TypeError) as exc:
+        raise HTTPException(409, "任务参数不兼容或已损坏，请打开资料审校后重新发起") from exc
+
+    raw_retry_pages = progress.get("retry_pages") or request.get("only_pages")
+    db.info["narration_retry_expected"] = body.expected_started_at
+    db.info["narration_retry_pages"] = sorted(set(raw_retry_pages)) if raw_retry_pages else None
+    try:
+        command(**args)
         return snapshot(material, repository.job_of(db, material_id))
     finally:
         db.info.pop("narration_retry_expected", None)

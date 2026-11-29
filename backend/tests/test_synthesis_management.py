@@ -1,13 +1,20 @@
 import json
+from collections.abc import Callable, Collection
+from concurrent.futures import Future, wait
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.course_studio.models import CourseStudioJob
-from app.models import Chapter, Classroom, now
-from app.narration import repository, service
+from app.models import Chapter, Classroom, Material, User, now
+from app.narration import management, repository, service, task_commands, tts
 from app.narration.models import NarrationRun
 from app.narration.tts import endpoint
 from test_narration import material_fixture, url
@@ -74,7 +81,6 @@ def test_explicit_retry_uses_saved_request_and_cannot_repeat(client, db, classro
 
 
 def test_live_progress_and_takeover_retain_previous_attempt(db, client, classroom, teacher):
-    from app.models import User
     material = material_fixture(db, classroom, ["正文"])
     db.commit()
     user = db.get(User, teacher["id"])
@@ -141,6 +147,227 @@ def test_batch_retry_repeats_the_failed_window(client, db, classroom, teacher, r
     assert repository.job_of(db, material.id).progress.get("queued") is True, "重试也要排队，由后台执行"
     run_jobs()
     assert attempts == [[1, 2], [1, 2]]
+
+
+@pytest.fixture
+def speech_material(client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+                    monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Material, list[int], set[int]]:
+    monkeypatch.setenv("REBORN_TTS_PROTOCOL", "openai")
+    monkeypatch.setenv("REBORN_TTS_BASE_URL", "http://tts.local")
+    monkeypatch.setenv("REBORN_TTS_FORMAT", "wav")
+    monkeypatch.setenv("REBORN_TTS_TRANSCODE", "none")
+    monkeypatch.setenv("REBORN_TTS_WORKERS", "3")
+    monkeypatch.setenv("REBORN_TTS_VOICE", "default-test-voice")
+    monkeypatch.setenv("REBORN_STORAGE_ROOT", str(tmp_path / "storage"))
+    material = material_fixture(db, classroom, ["课件正文"] * 3)
+    db.commit()
+    for page_no in range(1, 4):
+        path = url(classroom, material, f"/{page_no}")
+        assert client.put(path, json={"text": f"{page_no} 页讲稿。"}, headers=teacher["headers"]).status_code == 200
+        assert client.post(path + "/accept", headers=teacher["headers"]).status_code == 200
+
+    calls: list[int] = []
+    failing: set[int] = set()
+
+    def synthesize(text: str, **kwargs: Any) -> bytes:
+        page_no = int(text.split()[0])
+        calls.append(page_no)
+        if page_no in failing:
+            raise tts.SpeechFailed("语音合成请求未成功（HTTP 429）")
+        return b"RIFF" + b"\x00" * 1200
+
+    monkeypatch.setattr(tts, "synthesize", synthesize)
+    return material, calls, failing
+
+
+@pytest.mark.parametrize(("batch_body", "legacy_fields"), [
+    pytest.param(None, None, id="stored-empty"),
+    pytest.param({}, None, id="current-defaults"),
+    pytest.param({"first_page": 1, "last_page": 3, "force": True, "regenerate_mismatch": True}, None, id="force"),
+    pytest.param({"first_page": 1, "last_page": 3, "regenerate_mismatch": True}, None, id="voice-mismatch"),
+    pytest.param({}, {"body": {"first_page": 1, "last_page": 3}}, id="legacy-range"),
+    pytest.param({}, {"body": None}, id="null-body"),
+    pytest.param({}, {}, id="missing-body"),
+])
+def test_audio_batch_retries_only_failed_pages(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    run_jobs: Callable[[], None], monkeypatch: pytest.MonkeyPatch, speech_material: tuple[Material, list[int], set[int]],
+    batch_body: dict[str, Any] | None, legacy_fields: dict[str, Any] | None,
+) -> None:
+    material, calls, failing = speech_material
+    headers = teacher["headers"]
+    options = batch_body or {}
+    if options.get("regenerate_mismatch"):
+        for page_no in (2, 3):
+            assert client.post(url(classroom, material, f"/{page_no}/audio"), headers=headers).status_code == 200
+        if not options.get("force"):
+            monkeypatch.setenv("REBORN_TTS_VOICE", "new-test-voice")
+
+    # Collect the highest page first so the worker must sort out-of-order failures.
+    def wait_for_last(
+        futures: Collection[Future[Any]], *, return_when: str,
+    ) -> tuple[set[Future[Any]], set[Future[Any]]]:
+        done, _ = wait([list(futures)[-1]], return_when=return_when)
+        return done, set(futures) - done
+
+    monkeypatch.setattr(task_commands, "wait", wait_for_last)
+    failing.update({2, 3})
+    calls.clear()
+    response = client.post(url(classroom, material, "/audio-batch"), json=batch_body, headers=headers)
+    assert response.status_code == 202, response.text
+    run_jobs()
+    job = repository.job_of(db, material.id)
+    assert job.status == "failed" and sorted(calls) == [1, 2, 3]
+    assert job.progress["retry_pages"] == [2, 3]
+    assert [failure["page_no"] for failure in job.progress["failed"]] == [2, 3]
+    key_one = repository.row(db, material.id, 1).audio_key
+    assert key_one
+    if legacy_fields is not None:
+        request = {k: v for k, v in job.progress["request"].items() if k != "body"}
+        job.progress = {**job.progress, "request": {**request, **legacy_fields}}
+        db.commit()
+
+    retry_url = f"{overview(classroom)}/{material.id}/retry"
+    expected = {"expected_started_at": job.started_at.isoformat()}
+    failing.remove(2)
+    calls.clear()
+    retry = client.post(retry_url, json=expected, headers=headers)
+    assert retry.status_code == 200 and retry.json()["queued"], retry.text
+    assert client.post(retry_url, json=expected, headers=headers).status_code == 409
+    job = repository.job_of(db, material.id)
+    request = job.progress["request"]
+    assert request["only_pages"] == [2, 3]
+    saved_options = options if legacy_fields is None else legacy_fields.get("body") or {}
+    assert request["body"] == {"first_page": None, "last_page": None, "force": False,
+                               "regenerate_mismatch": False, **saved_options}
+    run_jobs()
+    assert sorted(calls) == [2, 3]
+    job = repository.job_of(db, material.id)
+    assert job.status == "failed" and job.progress["retry_pages"] == [3]
+    key_two = repository.row(db, material.id, 2).audio_key
+    assert key_two
+
+    failing.clear()
+    calls.clear()
+    retry = client.post(retry_url, json={"expected_started_at": job.started_at.isoformat()}, headers=headers)
+    assert retry.status_code == 200, retry.text
+    assert repository.job_of(db, material.id).progress["request"]["only_pages"] == [3]
+    run_jobs()
+    assert calls == [3] and repository.job_of(db, material.id).status == "done"
+    assert repository.row(db, material.id, 1).audio_key == key_one
+    assert repository.row(db, material.id, 2).audio_key == key_two
+    assert repository.row(db, material.id, 3).audio_key
+    history = client.get(overview(classroom), headers=headers).json()["items"]
+    assert [item["scope"] for item in history[:2]] == ["重试失败页 · 第 3 页", "重试失败页 · 第 2–3 页"]
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["forced-retry", "legacy-no-body"])
+def test_audio_page_retry_restores_force(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    speech_material: tuple[Material, list[int], set[int]], legacy: bool,
+) -> None:
+    material, calls, failing = speech_material
+    headers = teacher["headers"]
+    path = url(classroom, material, "/1/audio")
+    original = client.post(path, headers=headers)
+    assert original.status_code == 200, original.text
+    original_key = original.json()["key"]
+
+    failing.add(1)
+    failed = client.post(path, json={"force": True}, headers=headers)
+    assert failed.status_code == 502 and calls == [1, 1]
+    job = repository.job_of(db, material.id)
+    assert job.progress["request"]["body"] == {"force": True}
+    assert repository.row(db, material.id, 1).audio_key == original_key
+    if legacy:
+        job.progress = {**job.progress, "request": {"operation": "audio_page", "page_no": 1}}
+        db.commit()
+
+    failing.clear()
+    retry = client.post(f"{overview(classroom)}/{material.id}/retry", headers=headers,
+                        json={"expected_started_at": job.started_at.isoformat()})
+    assert retry.status_code == 200 and retry.json()["status"] == "done", retry.text
+    assert calls == ([1, 1] if legacy else [1, 1, 1])
+    assert (repository.row(db, material.id, 1).audio_key == original_key) is legacy
+
+
+@pytest.mark.parametrize(("only_pages", "scope"), [
+    pytest.param(list(range(1, 8)), "重试失败页 · 第 1–6 页（共 7 页）", id="truncated"),
+    pytest.param([3, 2, 3], "重试失败页 · 第 2–3 页", id="unsorted-legacy"),
+    pytest.param([True], "第 1–8 页", id="bool-is-not-a-page"),
+    pytest.param([0], "第 1–8 页", id="zero-is-not-a-page"),
+    pytest.param([], "第 1–8 页", id="empty-uses-range"),
+])
+def test_history_formats_only_pages_scope(client: TestClient, db: Session, classroom: dict[str, Any],
+                                          teacher: dict[str, Any], only_pages: list[int | bool], scope: str) -> None:
+    material = material_fixture(db, classroom, ["课件正文"])
+    run = NarrationRun(material_id=material.id, kind="audio", status="done", started_at=now(),
+                       progress={"request": {"operation": "audio_batch", "only_pages": only_pages,
+                                             "body": {"first_page": 1, "last_page": 8}}})
+    db.add(run)
+    db.commit()
+    response = client.get(f"{overview(classroom)}/runs/{run.id}", headers=teacher["headers"])
+    assert response.status_code == 200 and response.json()["scope"] == scope, response.text
+
+
+@pytest.mark.parametrize(("saved_request", "saved_progress"), [
+    pytest.param(["audio_batch"], {}, id="request-shape"),
+    pytest.param({"operation": []}, {}, id="operation-shape"),
+    pytest.param({"operation": "unknown"}, {}, id="unknown-operation"),
+    pytest.param({"operation": "audio_batch", "body": []}, {"retry_pages": [1]}, id="body-shape"),
+    pytest.param({"operation": "audio_batch", "body": {"force": "bad"}}, {"retry_pages": [1]}, id="body-validation"),
+    pytest.param({"operation": "generate_page", "body": {}}, {}, id="missing-page"),
+    pytest.param({"operation": "generate_range", "body": {"first_page": 2, "last_page": 1}},
+                 {"retry_pages": [1]}, id="invalid-range"),
+    pytest.param({"operation": "audio_page", "page_no": True}, {}, id="invalid-page"),
+    pytest.param({"operation": "audio_batch", "only_pages": 1}, {"retry_pages": [1]}, id="invalid-only-pages"),
+    pytest.param({"operation": "pipeline", "chain": ["unknown"]}, {}, id="unknown-stage"),
+    pytest.param({"operation": "pipeline", "chain": ["script"]}, {"chain": []}, id="empty-progress-chain"),
+    pytest.param({"operation": "pipeline", "chain": ["script"], "body": {"force": True}}, {}, id="pipeline-body"),
+    pytest.param({"operation": "digest", "body": {"force": True}}, {}, id="unexpected-digest-body"),
+])
+def test_malformed_retry_returns_conflict_without_dispatch(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    saved_request: dict[str, Any] | list[str], saved_progress: dict[str, Any],
+) -> None:
+    material = material_fixture(db, classroom, ["课件正文"])
+    db.commit()
+    job = repository.acquire(db, material, "audio", db.get(User, teacher["id"]))
+    repository.release(db, material.id, status="failed", extra={"request": saved_request, **saved_progress})
+    started_at = job.started_at
+
+    def unexpected(**kwargs: Any) -> None:
+        pytest.fail("损坏的历史参数不能派发任务")
+
+    for name in ("synthesize_audio_batch", "synthesize_audio", "generate_narration", "generate_range", "pipeline_deck", "digest_deck"):
+        monkeypatch.setattr(management, name, unexpected)
+    response = client.post(f"{overview(classroom)}/{material.id}/retry", headers=teacher["headers"],
+                           json={"expected_started_at": started_at.isoformat()})
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "任务参数不兼容或已损坏，请打开资料审校后重新发起"
+    assert job.status == "failed" and job.started_at == started_at
+    assert len(db.scalars(select(NarrationRun).where(NarrationRun.material_id == material.id)).all()) == 1
+
+
+def test_retry_preserves_dispatch_errors(client: TestClient, db: Session, classroom: dict[str, Any],
+                                         teacher: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    material, started = fail_page(client, db, classroom, teacher, monkeypatch)
+    path = f"{overview(classroom)}/{material.id}/retry"
+
+    def provider_failed(**kwargs: Any) -> None:
+        raise HTTPException(502, "模型请求失败")
+
+    monkeypatch.setattr(management, "generate_narration", provider_failed)
+    response = client.post(path, json={"expected_started_at": started}, headers=teacher["headers"])
+    assert response.status_code == 502 and response.json()["detail"] == "模型请求失败"
+
+    def runtime_error(**kwargs: Any) -> None:
+        raise TypeError("dispatch error")
+
+    monkeypatch.setattr(management, "generate_narration", runtime_error)
+    with pytest.raises(TypeError, match="dispatch error"):
+        client.post(path, json={"expected_started_at": started}, headers=teacher["headers"])
+    assert "narration_retry_expected" not in db.info and "narration_retry_pages" not in db.info
 
 
 def test_legacy_failure_has_no_blind_retry(client, db, classroom, teacher):

@@ -1,10 +1,15 @@
 """一键链：梳理 → 校准 → 应用 → 讲解稿 → 抽取知识点；失败停在该段，重试从断点继续。"""
+from collections.abc import Callable
+from typing import Any
+
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from app.models import KnowledgePoint, MaterialChapter
 from app.narration import client as model_client
-from app.narration import repository
+from app.narration import repository, task_commands
 
 from test_narration import material_fixture, url
 
@@ -57,6 +62,8 @@ def fake_chat(monkeypatch, failing: dict[str, bool]):
                 "model": model,
             }
         calls["script"] += 1
+        if failing.get("script"):
+            raise model_client.ModelFailed("讲稿生成失败")
         pages = [{"page_no": 1, "text": "这一页讲变量。", "anchors": ["变量"]},
                  {"page_no": 2, "text": "这一页讲赋值。", "anchors": ["赋值"]}]
         return {"raw": {"pages": pages}, "text": "", "usage": {}, "model": model}
@@ -157,3 +164,41 @@ def test_pipeline_knowledge_failure_retries_only_knowledge_stage(client, db, cla
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
     assert calls == {"digest": 1, "calibrate": 1, "script": 1, "knowledge": 2}
+
+
+def test_pipeline_retry_after_queued_cancel_keeps_remaining_stages(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    run_jobs: Callable[[], None], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failing = {"script": True}
+    calls = fake_chat(monkeypatch, failing)
+    material = material_fixture(db, classroom, ["原始文本", "第二页原文"])
+    db.commit()
+    headers = teacher["headers"]
+    path = f"/api/teacher/courses/{classroom['course_id']}/synthesis/{material.id}"
+
+    response = client.post(url(classroom, material, "/pipeline"), json={"style_preset": "concise"}, headers=headers)
+    assert response.status_code == 202, response.text
+    run_jobs()
+    job = repository.job_of(db, material.id)
+    assert job.status == "failed" and job.progress["chain"] == ["script", "knowledge"]
+    first_retry = client.post(path + "/retry", json={"expected_started_at": job.started_at.isoformat()}, headers=headers)
+    assert first_retry.status_code == 200 and first_retry.json()["queued"], first_retry.text
+
+    cancelled = client.post(path + "/cancel", json={"expected_started_at": first_retry.json()["started_at"]}, headers=headers)
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled", cancelled.text
+    job = repository.job_of(db, material.id)
+    assert "chain" not in job.progress and job.progress["request"]["chain"] == ["script", "knowledge"]
+
+    def unexpected_apply(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("续跑不能再次应用校准结果")
+
+    monkeypatch.setattr(task_commands, "_apply_latest", unexpected_apply)
+    failing["script"] = False
+    retry = client.post(path + "/retry", json={"expected_started_at": cancelled.json()["started_at"]}, headers=headers)
+    assert retry.status_code == 200 and retry.json()["stages"] == ["script", "knowledge"], retry.text
+    assert repository.job_of(db, material.id).progress["request"]["body"]["style_preset"] == "concise"
+    run_jobs()
+    job = repository.job_of(db, material.id)
+    assert job.status == "done", job.message
+    assert calls == {"digest": 1, "calibrate": 1, "script": 2, "knowledge": 1}

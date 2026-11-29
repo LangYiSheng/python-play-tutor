@@ -506,7 +506,9 @@ def synthesize_audio(
     repository.sync_staleness(db, material)
     db.commit()
     engine, _ = voices.resolve_material_speech(db, material, user_id=user.id)
-    with repository.task(db, material, "audio", user, request={"operation": "audio_page", "page_no": page_no}):
+    with repository.task(db, material, "audio", user, request={
+        "operation": "audio_page", "page_no": page_no, "body": {"force": force},
+    }):
         try:
             result = audio.synthesize_page(
                 db,
@@ -670,6 +672,7 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
     else:
         pool.shutdown(wait=True)
 
+    failed.sort(key=lambda item: item["page_no"])
     repository.release(
         db,
         material.id,
@@ -679,6 +682,6 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
             "done": len(made) + len(reused) + len(failed),
             "total": total,
             "failed": failed,
-            "retry_pages": [item["page_no"] for item in failed],
+            "retry_pages": sorted({item["page_no"] for item in failed}),
         },
     )
