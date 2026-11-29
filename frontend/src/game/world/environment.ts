@@ -1,12 +1,33 @@
-import { rainyDay, lightingAt } from "./atmosphere";
+import { lightingAt, resolveWeatherRain } from "./atmosphere";
 import type { WorldSceneSurface, WorldState } from "./types";
 
 const RAIN_STREAKS = 48;
 
+export function applyCurrentAtmosphere(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  now = new Date(),
+) {
+  const raining = !scene.indoor && resolveWeatherRain(now, state.weatherOverride);
+  scene.raining = raining;
+  scene.atmosphere = lightingAt(now, {
+    indoor: scene.indoor,
+    rain: raining,
+    timeOverride: state.timeOverride,
+  });
+  if (scene.townHub) {
+    scene.townHub.applyAtmosphere(scene.atmosphere, raining);
+  } else if (scene.shade) {
+    scene.shade.setFillStyle(
+      scene.atmosphere.shadeColor,
+      scene.atmosphere.shadeAlpha,
+    );
+  }
+}
+
 /**
- * Per-frame environment work is deliberately cheap: camera drift and position
- * saving stay as before, lighting is recomputed once per second, lamp opacity at
- * 10Hz, and rain only draws while the current day is rainy.
+ * Per-frame environment work: camera drift, throttled server position save,
+ * 1Hz clock/weather lighting refresh, and legacy indoor/fallback effects.
  */
 export function updateEnvironment(
   scene: WorldSceneSurface,
@@ -28,21 +49,20 @@ export function updateEnvironment(
     if (Math.abs(offset.x) < 0.01) offset.x = 0;
     if (Math.abs(offset.y - 10) < 0.01) offset.y = 10;
   }
+
   if (time - scene.saveTimer > 1500) {
     scene.saveTimer = time;
     scene.save();
   }
+
   if (time - scene.lightingClock >= 1000) {
     scene.lightingClock = time;
-    const now = new Date();
-    const raining = rainyDay(now);
-    scene.raining = raining;
-    scene.atmosphere = lightingAt(now, { indoor: scene.indoor, rain: raining });
-    scene.shade.setFillStyle(
-      scene.atmosphere.shadeColor,
-      scene.atmosphere.shadeAlpha,
-    );
+    applyCurrentAtmosphere(scene, state);
   }
+
+  // Outdoor town_hub renders its own V2 lights, windows, petals, fireflies, and 2-segment rain.
+  if (scene.townHub) return;
+
   if (time - scene.lightStep >= 100) {
     scene.lightStep = time;
     updateLights(scene, state, time);

@@ -9,16 +9,21 @@ import {
   worldConfig,
 } from "../config/worldConfig";
 import { drawTileLayers, mapTextureUrls } from "../config/worldRender";
-import { lightingAt, rainyDay } from "./atmosphere";
+import { lightingAt, resolveWeatherRain } from "./atmosphere";
 import { textureKey } from "./assets";
 import { createEffectObjects, createLampGlow } from "./effects";
+import { resolveSafeSpawn } from "./safeSpawn";
+import { TownHubController } from "./townHub";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
+
 export function buildWorld(
   scene: WorldSceneSurface,
   state: WorldState,
   callbacks: WorldCallbacks,
 ) {
   scene.tweens.killAll();
+  scene.townHub?.destroy();
+  scene.townHub = null;
   scene.busy = false;
   scene.children.removeAll(true);
   scene.activeNpcs = [];
@@ -37,6 +42,7 @@ export function buildWorld(
   scene.lightingClock = Number.NEGATIVE_INFINITY;
   scene.lightStep = 0;
   callbacks.hint("");
+
   const config = getWorldMap(scene.mapKey);
   const indoor = mapCameraBounds(config) === null;
   scene.indoor = indoor;
@@ -48,6 +54,57 @@ export function buildWorld(
   );
   const data = scene.renderMaps.get(scene.mapKey);
   if (!data) throw new Error("地图素材尚未准备好。");
+  scene.collision = data.collision;
+
+  const now = new Date();
+  const raining = !indoor && resolveWeatherRain(now, state.weatherOverride);
+  scene.raining = raining;
+  scene.atmosphere = lightingAt(now, {
+    indoor,
+    rain: raining,
+    timeOverride: state.timeOverride,
+  });
+
+  // Outdoor town_hub uses the V2-Neon storybook TownHubController
+  if (scene.mapKey === "town_hub" && scene.townMeta && scene.atlasManifest) {
+    const meta = scene.townMeta;
+    const safe = resolveSafeSpawn(
+      scene.position(),
+      meta.width,
+      meta.height,
+      { x: meta.spawn.tileX, y: meta.spawn.tileY },
+      (x, y) => meta.navGrid[y * meta.width + x] === 9,
+      meta.navGrid,
+    );
+    if (safe.adjusted) {
+      scene.tileX = safe.player.tile_x;
+      scene.tileY = safe.player.tile_y;
+    }
+
+    const controller = new TownHubController(
+      scene,
+      state,
+      callbacks,
+      meta,
+      scene.atlasManifest,
+    );
+    scene.townHub = controller;
+    controller.build();
+
+    scene.cameras.main.removeBounds();
+    scene.cameras.main.setBackgroundColor(scene.atmosphere.bgHex);
+    scene.cameras.main.startFollow(scene.player, true, 0.14, 0.14, 0, 10);
+    scene.resize();
+    callbacks.mapPosition?.(scene.mapPosition());
+    if (safe.adjusted) {
+      scene.save();
+    }
+    scene.emitLabels(true);
+    return;
+  }
+
+  // Indoor maps (library / mayor_hall / workshop / arena): preserve classic grid room rendering
+  // with crisp DOM labels (no pixelated Phaser.Text).
   const bounds = mapRenderBounds(config);
   const groundKey = `${scene.mapKey}-ground`;
   if (!scene.textures.exists(groundKey)) {
@@ -74,14 +131,14 @@ export function buildWorld(
     .image(bounds.x * 16, bounds.y * 16, groundKey)
     .setOrigin(0)
     .setDepth(-1000);
-  scene.collision = data.collision;
+
   for (const prop of data.props) {
-    const key = textureKey(prop.textureUrl),
-      texture = scene.textures.get(key);
+    const key = textureKey(prop.textureUrl);
+    const texture = scene.textures.get(key);
     const frameKey = prop.frame
       ? `crop:${prop.frame.x}:${prop.frame.y}:${prop.frame.width}:${prop.frame.height}`
       : undefined;
-    if (prop.frame && frameKey && !texture.has(frameKey))
+    if (prop.frame && frameKey && !texture.has(frameKey)) {
       texture.add(
         frameKey,
         0,
@@ -90,6 +147,7 @@ export function buildWorld(
         prop.frame.width,
         prop.frame.height,
       );
+    }
     const image = scene.add
       .image(prop.x, prop.y, key, frameKey)
       .setOrigin(0.5, 1)
@@ -106,27 +164,8 @@ export function buildWorld(
         fromWorldCanvas(scene.game.canvas, () => scene.approach(building.id)),
       );
     }
-    if (building) {
-      const label = scene.add
-        .text(prop.x, prop.y - image.height - 3, building.label, {
-          fontSize: "8px",
-          fontFamily: "sans-serif",
-          resolution: 3,
-          color: "#fff2d1",
-          stroke: "#233a2b",
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5, 1)
-        .setDepth(80)
-        .setInteractive({ useHandCursor: true });
-      label.on(
-        "pointerdown",
-        fromWorldCanvas(scene.game.canvas, () =>
-          scene.approach(building.id),
-        ),
-      );
-    }
   }
+
   if (worldConfig.portal_marker && scene.textures.exists("portal-marker")) {
     for (const target of scene.objects.filter((item) => item.portal)) {
       const marker = worldConfig.portal_marker;
@@ -146,7 +185,6 @@ export function buildWorld(
             : 0.55,
         )
         .setDepth(target.y + 4);
-      // Enlarge only the invisible hit area; the source artwork remains a small unobtrusive chevron.
       arrow.setInteractive({
         useHandCursor: true,
         hitArea: new Phaser.Geom.Rectangle(
@@ -164,10 +202,11 @@ export function buildWorld(
       scene.portalMarkers.push({ image: arrow, portal: target.portal! });
     }
   }
+
   const available = state.npcs.filter((n) => n.map_key === scene.mapKey);
   available.forEach((npc) => {
-    const x = npc.tile_x,
-      y = npc.tile_y;
+    const x = npc.tile_x;
+    const y = npc.tile_y;
     const texture = textureKey(npc.sprite.url);
     if (!scene.textures.exists(texture)) return;
     const baseRow = Math.max(
@@ -183,17 +222,6 @@ export function buildWorld(
       .setOrigin(0.5, 1)
       .setDepth(y + 3)
       .setInteractive({ useHandCursor: true });
-    const label = scene.add
-      .text(x * 16 + 8, y * 16 - 12, npc.name, {
-        fontSize: "9px",
-        fontFamily: "sans-serif",
-        resolution: 3,
-        color: "#fff6d4",
-        backgroundColor: "#1e3927bb",
-        padding: { x: 3, y: 2 },
-      })
-      .setOrigin(0.5, 1)
-      .setDepth(90);
     sprite.on(
       "pointerdown",
       fromWorldCanvas(scene.game.canvas, () => scene.approach(npc.key)),
@@ -201,7 +229,6 @@ export function buildWorld(
     scene.activeNpcs.push({
       npc,
       sprite,
-      label,
       homeX: x,
       homeY: y,
       baseRow,
@@ -209,15 +236,32 @@ export function buildWorld(
       shadow,
     });
   });
+
+  // Safe spawn check for indoor rooms too (e.g. if a saved point is somehow blocked)
+  const roomEntry = worldConfig.portals.find((p) => p.to.map_key === scene.mapKey)?.to;
+  if (roomEntry) {
+    const safeRoom = resolveSafeSpawn(
+      scene.position(),
+      scene.width,
+      scene.height,
+      { x: roomEntry.tile_x, y: roomEntry.tile_y },
+      (x, y) => scene.blocked(x, y),
+    );
+    if (safeRoom.adjusted) {
+      scene.tileX = safeRoom.player.tile_x;
+      scene.tileY = safeRoom.player.tile_y;
+    }
+  }
+
   scene.player = scene.add
     .sprite(scene.tileX * 16 + 8, scene.tileY * 16 + 12, "chara_0", 1)
     .setOrigin(0.5, 1)
     .setDepth(scene.tileY + 3);
   callbacks.mapPosition?.(scene.mapPosition());
-  for (const name of ["chara_0"])
+  for (const name of ["chara_0"]) {
     for (let d = 0; d < 4; d++) {
       const key = `${name}-${d}`;
-      if (!scene.anims.exists(key))
+      if (!scene.anims.exists(key)) {
         scene.anims.create({
           key,
           frames: scene.anims.generateFrameNumbers(name, {
@@ -227,14 +271,10 @@ export function buildWorld(
           frameRate: 8,
           repeat: -1,
         });
+      }
     }
-  const now = new Date();
-  const raining = rainyDay(now);
-  scene.raining = raining;
-  scene.atmosphere = lightingAt(now, {
-    indoor,
-    rain: raining,
-  });
+  }
+
   scene.shade = scene.add
     .rectangle(
       bounds.x * 16,
@@ -260,4 +300,5 @@ export function buildWorld(
   );
   scene.resize();
   createEffectObjects(scene, indoor);
+  scene.emitLabels(true);
 }

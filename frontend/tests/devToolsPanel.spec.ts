@@ -2,14 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import DeveloperWorkspace from "../src/features/developer/DeveloperWorkspace.vue";
+import { mapDebug, resetMapDebug } from "../src/features/developer/mapDebug";
 import GameHUD from "../src/features/GameHUD.vue";
 import OverlayHost from "../src/features/OverlayHost.vue";
+import GameSelect from "../src/shared/GameSelect.vue";
 import { useSession } from "../src/shared/session";
+import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
 
 const wrappers: VueWrapper[] = [];
 beforeEach(() => {
   setActivePinia(createPinia());
+  resetMapDebug();
   const session = useSession();
   session.user = { id: 7, name: "小林", student_id: "97972435969354", role: "student", dev_tools_enabled: true };
   session.classes = [{ id: 2, name: "第一班", teacher_id: 10 }, { id: 3, name: "第二班", teacher_id: 10 }];
@@ -33,10 +37,10 @@ async function confirm(wrapper: VueWrapper) {
 }
 
 describe("developer workspace", () => {
-  it("groups tools into three icon side tabs and keeps the reset in account overview", async () => {
+  it("groups tools into four icon side tabs and keeps the reset in account overview", async () => {
     const wrapper = panel();
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(tab => tab.text())).toEqual(["账户概要", "内容定位", "体验检查点"]);
+    expect(tabs.map(tab => tab.text())).toEqual(["账户概要", "内容定位", "体验检查点", "地图调试"]);
     expect(wrapper.get('[role="tablist"]').attributes("aria-orientation")).toBe("vertical");
     expect(tabs.every(tab => tab.find("svg").exists())).toBe(true);
     expect(wrapper.get(".developer-reset").isVisible()).toBe(true);
@@ -45,8 +49,32 @@ describe("developer workspace", () => {
     expect(wrapper.get(".developer-reset").isVisible()).toBe(false);
     expect(wrapper.get('[role="tabpanel"]').attributes("aria-labelledby")).toBe("developer-tab-content");
     await wrapper.get("#developer-tab-content").trigger("keydown", { key: "End" });
-    expect(wrapper.get("#developer-tab-checkpoints").attributes("aria-selected")).toBe("true");
-    expect(document.activeElement?.id).toBe("developer-tab-checkpoints");
+    expect(wrapper.get("#developer-tab-map-debug").attributes("aria-selected")).toBe("true");
+    expect(document.activeElement?.id).toBe("developer-tab-map-debug");
+  });
+
+  it("controls map debug overlay and atmosphere preview without calling overview API", async () => {
+    const get = vi.mocked(api.get);
+    get.mockClear();
+    const wrapper = panel();
+    const preferences = useUiPreferences();
+    await wrapper.get("#developer-tab-map-debug").trigger("click");
+    await flushPromises();
+    expect(get).not.toHaveBeenCalled();
+    expect(wrapper.get("#developer-debug-colliders").attributes("disabled")).toBeDefined();
+    await wrapper.get("#developer-debug-enabled").setValue(true);
+    expect(mapDebug.enabled).toBe(true);
+    expect(wrapper.get("#developer-debug-colliders").attributes("disabled")).toBeUndefined();
+    await wrapper.get("#developer-debug-routes").setValue(false);
+    expect(mapDebug.routes).toBe(false);
+    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-time")!.vm.$emit("update:modelValue", "dusk");
+    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-weather")!.vm.$emit("update:modelValue", "rain");
+    await flushPromises();
+    expect(preferences.townTimeOverride).toBe("dusk");
+    expect(preferences.townWeatherOverride).toBe("rain");
+    await wrapper.get(".developer-debug-actions button").trigger("click");
+    expect(preferences.townTimeOverride).toBe("auto");
+    expect(preferences.townWeatherOverride).toBe("auto");
   });
 
   it("cancels reset confirmation when leaving account overview", async () => {

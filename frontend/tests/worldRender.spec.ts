@@ -11,14 +11,14 @@ describe("shared authored map rendering and camera geometry", () => {
     expect(backdrop.scale).toBe(1);
     expect(backdrop.offsetX).toBe(-full.x * 16);
     expect(backdrop.offsetY).toBe(-full.y * 16);
-    const logical = { x: 0, y: 0, width: 50, height: 40 };
-    expect(mapPreviewLayout("town_hub", 800, 640, logical)).toEqual({ bounds: logical, scale: 1, offsetX: 0, offsetY: 0 });
+    const logical = { x: 0, y: 0, width: 56, height: 44 };
+    expect(mapPreviewLayout("town_hub", 896, 704, logical)).toEqual({ bounds: logical, scale: 1, offsetX: 0, offsetY: 0 });
   });
   it("normalizes existing prop sprites and tileset frames without procedural room artwork", () => {
     const map = parseRenderMap(town, "/assets/maps/town_hub.json");
-    expect(map.collision).toHaveLength(50 * 40);
+    expect(map.collision).toHaveLength(56 * 44);
     expect(map.props.some(prop => prop.name === "building_library")).toBe(true);
-    const fence = map.props.find(prop => prop.name.startsWith("low_path_fence"));
+    const fence = map.props.find(prop => prop.name.startsWith("fence_"));
     expect(fence?.textureUrl).toBe("/assets/pixel/tilesets/super-retro-world/town_tiles.png");
     expect(fence?.frame).toEqual(expect.objectContaining({ width: 16, height: 16 }));
     expect(mapTextureUrls(map)).toContain("/assets/pixel/tilesets/super-retro-world/town_tiles.png");

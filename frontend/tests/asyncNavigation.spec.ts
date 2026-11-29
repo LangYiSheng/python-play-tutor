@@ -7,6 +7,7 @@ import { useSession } from "../src/shared/session";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import WorldCanvas from "../src/features/WorldCanvas.vue";
 import DialogueLayer from "../src/features/DialogueLayer.vue";
+import { mapDebug, resetMapDebug } from "../src/features/developer/mapDebug";
 import { createWorld } from "../src/game/adapters/world";
 import type { WorldCallbacks, WorldHandle } from "../src/game/world/types";
 import type { Classroom, User, World } from "../src/shared/types";
@@ -44,6 +45,7 @@ const world = (flag = "current"): World => ({
 });
 beforeEach(() => {
   vi.mocked(createWorld).mockClear();
+  resetMapDebug();
   pinia = createPinia();
   setActivePinia(pinia);
   const session = useSession();
@@ -82,6 +84,8 @@ async function canvas() {
   const handle: WorldHandle = {
     destroy: vi.fn(),
     setPaused: vi.fn(),
+    setEnvironmentOverrides: vi.fn(),
+    setDebugConfig: vi.fn(),
     setNpcs: vi.fn(),
     setFlags: vi.fn(),
     setRuntime: vi.fn(),
@@ -399,5 +403,91 @@ describe("world place titles", () => {
     await nextTick();
     expect(wrapper.find(".world-location").text()).toBe("小镇图书馆");
     expect(createWorld).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders crisp DOM landmark labels, guides on click, and hides them when paused", async () => {
+    const { callbacks, wrapper, handle } = await canvas();
+    callbacks.progress(1);
+    callbacks.labels?.([
+      {
+        id: "b-library",
+        text: "小镇图书馆",
+        kind: "building-core",
+        screenX: 180,
+        screenY: 120,
+        targetKey: "library",
+        accent: "#3d6b9a",
+      },
+    ]);
+    await nextTick();
+    const label = wrapper.get(".world-label--building-core");
+    expect(label.text()).toBe("小镇图书馆");
+    await label.trigger("click");
+    expect(handle.guide).toHaveBeenCalledWith("library");
+    await wrapper.setProps({ paused: true });
+    await nextTick();
+    expect(wrapper.find(".world-labels").exists()).toBe(false);
+  });
+
+  it("syncs town time and weather overrides live without recreating Phaser", async () => {
+    const { handle } = await canvas();
+    const preferences = useUiPreferences();
+    expect(handle.setEnvironmentOverrides).toHaveBeenCalledWith({
+      timeOverride: "auto",
+      weatherOverride: "auto",
+    });
+    preferences.townTimeOverride = "night";
+    preferences.townWeatherOverride = "rain";
+    await nextTick();
+    expect(handle.setEnvironmentOverrides).toHaveBeenLastCalledWith({
+      timeOverride: "night",
+      weatherOverride: "rain",
+    });
+    expect(createWorld).toHaveBeenCalledTimes(1);
+  });
+
+  it("strictly gates F2 debug overlay and badge by dev_tools_enabled and resets on logout", async () => {
+    const { callbacks, wrapper, handle } = await canvas();
+    const session = useSession();
+
+    // Plain student pressing F2 cannot enable debug overlay.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(mapDebug.enabled).toBe(false);
+    expect(wrapper.find(".world-debug-badge").exists()).toBe(false);
+
+    // Authorized student can toggle with F2 and see live telemetry badge.
+    session.user = { ...person(1), dev_tools_enabled: true };
+    await nextTick();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(mapDebug.enabled).toBe(true);
+    expect(handle.setDebugConfig).toHaveBeenLastCalledWith({
+      enabled: true,
+      colliders: true,
+      routes: true,
+      anchors: true,
+    });
+    callbacks.debugState?.({
+      mapKey: "town_hub",
+      tileX: 28,
+      tileY: 38,
+      px: 456,
+      py: 616,
+      zoom: "2.50",
+      district: "小镇南大门",
+      phaseLabel: "晴昼",
+      raining: false,
+    });
+    await nextTick();
+    expect(wrapper.get(".world-debug-badge").text()).toContain("小镇南大门");
+    expect(wrapper.get(".world-debug-badge").text()).toContain("格 (28, 38)");
+
+    // Revoking dev_tools_enabled or resetting session immediately turns off and clears debug state.
+    session.reset();
+    await nextTick();
+    expect(mapDebug.enabled).toBe(false);
+    expect(mapDebug.telemetry).toBeNull();
+    expect(wrapper.find(".world-debug-badge").exists()).toBe(false);
   });
 });

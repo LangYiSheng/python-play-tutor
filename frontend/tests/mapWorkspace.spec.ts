@@ -66,13 +66,13 @@ describe("the map previews places and navigates only on request", () => {
   });
   it("crops the town preview to its logical map and keeps marker placement aligned", async () => {
     const wrapper = await map();
-    const bounds = { x: 0, y: 0, width: 50, height: 40 };
+    const bounds = { x: 0, y: 0, width: 56, height: 44 };
     const canvas = wrapper.get('canvas[aria-label="地图预览"]');
     expect(canvas.attributes("width")).toBe(String(bounds.width * 16));
     expect(canvas.attributes("height")).toBe(String(bounds.height * 16));
     expect(paintMapPreview).toHaveBeenCalledWith(canvas.element, "town_hub", expect.any(AbortSignal), bounds);
     expect(wrapper.text()).not.toMatch(/南侧广场|东侧练习场/);
-    expect(wrapper.findAll('.map-marker.building')).toHaveLength(11);
+    expect(wrapper.findAll('.map-marker.building')).toHaveLength(8);
     const marker = wrapper.get('[aria-label="地图标记：镇长 Py"]');
     expect(marker.attributes("style")).toContain(`left: ${(22.5 - bounds.x) / bounds.width * 100}%`);
     await wrapper.get('[aria-label="筛选人物"]').trigger("click");
@@ -112,15 +112,15 @@ describe("the map previews places and navigates only on request", () => {
       const marker = wrapper.get('[aria-label="玩家当前位置"]');
       expect(marker.isVisible()).toBe(true);
       expect(marker.classes()).not.toContain("map-marker");
-      expect(marker.attributes("style")).toContain("left: 45%");
-      expect(marker.attributes("style")).toContain("top: 91.25%");
+      expect(Number.parseFloat((marker.element as HTMLElement).style.left)).toBeCloseTo(22.5 / 56 * 100);
+      expect(Number.parseFloat((marker.element as HTMLElement).style.top)).toBeCloseTo(36.5 / 44 * 100);
       expect(wrapper.find('[aria-label="地图目标列表"] [aria-label="玩家当前位置"]').exists()).toBe(false);
     }
-    session.setMapPosition({ map_key: "town_hub", tile_x: 39.25, tile_y: 2.25, direction: "right" });
+    session.setMapPosition({ map_key: "town_hub", tile_x: 44.25, tile_y: 2.25, direction: "right" });
     await nextTick();
     const marker = wrapper.get('[aria-label="玩家当前位置"]');
-    expect(marker.attributes("style")).toContain("left: 79.5%");
-    expect(Number.parseFloat((marker.element as HTMLElement).style.top)).toBeCloseTo(6.875);
+    expect(Number.parseFloat((marker.element as HTMLElement).style.left)).toBeCloseTo(44.75 / 56 * 100);
+    expect(Number.parseFloat((marker.element as HTMLElement).style.top)).toBeCloseTo(2.75 / 44 * 100);
     expect(marker.classes()).toContain("label-left");
     expect(marker.classes()).toContain("label-below");
     expect(session.world!.player.tile_x).toBe(22);
@@ -130,8 +130,8 @@ describe("the map previews places and navigates only on request", () => {
     const session = useSession();
     session.world!.building_access = { library: { enabled: true, unlocked: false, can_enter: false, blocked_message: "完成当前班级的欢迎流程后开放" } };
     const wrapper = await map();
-    await wrapper.get('[aria-label="地图标记：图书馆"]').trigger("click");
-    expect(wrapper.get('[aria-label="选择图书馆"]').attributes("aria-pressed")).toBe("true");
+    await wrapper.get('[aria-label="地图标记：小镇图书馆"]').trigger("click");
+    expect(wrapper.get('[aria-label="选择小镇图书馆"]').attributes("aria-pressed")).toBe("true");
     expect(wrapper.get('[aria-label="前往所选目标"]').attributes("disabled")).toBeDefined();
     expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("完成当前班级的欢迎流程后开放");
     expect(session.navigationTarget).toBeNull();
@@ -146,14 +146,14 @@ describe("the map previews places and navigates only on request", () => {
   });
   it("allows walking to a closed building's exterior and does not use movement keys to choose targets", async () => {
     const wrapper = await map(), session = useSession();
-    await wrapper.get('[aria-label="选择南街小屋"]').trigger("click");
+    await wrapper.get('[aria-label="选择花篱小屋"]').trigger("click");
     expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("居民住所");
     await wrapper.trigger("keydown", { key: "ArrowDown" });
     await wrapper.trigger("keydown", { key: "w" });
-    expect(wrapper.get('[aria-label="选择南街小屋"]').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get('[aria-label="选择花篱小屋"]').attributes("aria-pressed")).toBe("true");
     expect(session.navigationTarget).toBeNull();
     await wrapper.get('[aria-label="前往所选目标"]').trigger("click");
-    expect(session.navigationTarget).toBe("cottage_d");
+    expect(session.navigationTarget).toBe("cottage_south");
   });
   it("adds the map between materials and classroom, and returns focus to the world after closing", async () => {
     const world = document.createElement("div");

@@ -9,7 +9,7 @@ describe("configured world places and portals", () => {
     const art = tiledTown.layers.flatMap(layer => "objects" in layer ? layer.objects : []);
     const collision = tiledTown.layers.find(layer => layer.name === "collision")!;
     const blocked = (x: number, y: number) => "data" in collision && Boolean(collision.data[y * map.width + x]);
-    expect(map.buildings).toHaveLength(11);
+    expect(map.buildings).toHaveLength(8);
     for (const building of map.buildings) {
       expect(building.label).toMatch(/[\u4e00-\u9fff]/);
       expect(art.some(object => object.name === building.object_name)).toBe(true);
@@ -23,7 +23,7 @@ describe("configured world places and portals", () => {
   });
   it("uses the configured library portal once and exposes honest nearby hints", () => {
     const targets = mapTargets("town_hub");
-    expect(targets.filter(item => item.x === 8 && item.y === 22)).toHaveLength(1);
+    expect(targets.filter(item => item.x === 12 && item.y === 23)).toHaveLength(1);
     const entrance = resolveWorldTarget("library", [])!;
     expect(entrance.portal?.id).toBe("library_door");
     expect(worldTargetHint(entrance, [], courseAccess(false))).toBe("");
@@ -63,7 +63,7 @@ describe("configured world places and portals", () => {
     const npcTarget: WorldTarget = { id: "person", map_key: "library", x: 15, y: 8, label: "管理员", kind: "npc", radius: 2 };
     expect(nearbyWorldTarget({ map_key: "library", x: 15, y: 10 }, [npcTarget], [])).toEqual(npcTarget);
     expect(nearbyWorldTarget({ map_key: "library", x: 15, y: 10.01 }, [npcTarget], [])).toBeUndefined();
-    const closed = resolveWorldTarget("training", [])!;
+    const closed = resolveWorldTarget("cottage_north", [])!;
     expect(nearbyWorldTarget({ map_key: closed.map_key, x: closed.x, y: closed.y }, [closed], [])).toBeUndefined();
     expect(nearbyWorldTarget({ map_key: closed.map_key, x: closed.x, y: closed.y }, [closed], [], closed.id)).toBeUndefined();
     const npc: WorldTarget = { id: "person", map_key: "library", x: 9, y: 5, label: "Very long name", kind: "npc", radius: 2 };

@@ -6,13 +6,56 @@ import type {
   WorldTarget,
 } from "../config/worldConfig";
 import type { RenderMap } from "../config/worldRender";
-import type { VillageLighting } from "./atmosphere";
+import type {
+  TownTimeOverride,
+  TownWeatherOverride,
+  VillageLighting,
+} from "./atmosphere";
+import type { SrwAtlasManifest, TownMeta } from "./townMeta";
+import type { TownSfx } from "./townAudio";
+
+export interface TownEnvironmentOverrides {
+  timeOverride: TownTimeOverride;
+  weatherOverride: TownWeatherOverride;
+}
+
+export interface TownDebugConfig {
+  enabled: boolean;
+  colliders: boolean;
+  routes: boolean;
+  anchors: boolean;
+}
+
+export interface TownDebugSnapshot {
+  mapKey: string;
+  tileX: number;
+  tileY: number;
+  px: number;
+  py: number;
+  zoom: string;
+  district: string;
+  phaseLabel: string;
+  raining: boolean;
+}
+
+export interface WorldLabelItem {
+  id: string;
+  text: string;
+  kind: "building-core" | "building-cottage" | "npc" | "portal";
+  screenX: number;
+  screenY: number;
+  targetKey?: string;
+  accent?: string;
+  near?: boolean;
+}
 
 export interface WorldHandle {
   destroy(): void;
   setPaused(value: boolean): void;
   setWelcomeDrift?(value: boolean): void;
   setReducedMotion?(value: boolean): void;
+  setEnvironmentOverrides?(overrides: TownEnvironmentOverrides): void;
+  setDebugConfig?(config: TownDebugConfig): void;
   setNpcs(npcs: Npc[]): void;
   setFlags(flags: string[]): void;
   setRuntime(runtime: WorldRuntime): void;
@@ -24,6 +67,7 @@ export interface WorldHandle {
   setVolume(value: number): void;
   getMapPosition?(): Player | undefined;
 }
+
 export interface WorldCallbacks {
   cameraReady?: (view: {
     x: number;
@@ -36,6 +80,9 @@ export interface WorldCallbacks {
   transition: (portalId: string, source: Player) => Promise<Player | null>;
   interact: (target: string, type: "npc" | "object") => void;
   hint: (text: string) => void;
+  notice?: (text: string) => void;
+  labels?: (items: WorldLabelItem[]) => void;
+  debugState?: (snapshot: TownDebugSnapshot | null) => void;
   progress: (value: number) => void;
   error: (text: string) => void;
 }
@@ -50,6 +97,10 @@ export interface WorldState {
   drifting: boolean;
   driftStart: number;
   pressed: Set<string>;
+  timeOverride: TownTimeOverride;
+  weatherOverride: TownWeatherOverride;
+  debugConfig: TownDebugConfig;
+  sfx: TownSfx;
 }
 
 export interface WorldLight {
@@ -72,6 +123,43 @@ export interface PortalMarker {
   portal: WorldPortal;
 }
 
+export interface WorldLabelAnchor {
+  id: string;
+  text: string;
+  kind: WorldLabelItem["kind"];
+  wx: number;
+  wy: number;
+  targetKey?: string;
+  accent?: string;
+  near?: boolean;
+}
+
+export interface TownOutdoorHintTarget {
+  id: string;
+  actionLabel: string;
+  x: number;
+  y: number;
+}
+
+export interface TownHubSurface {
+  readonly meta: TownMeta;
+  build(): void;
+  destroy(): void;
+  update(time: number, delta: number): void;
+  applyAtmosphere(atmosphere: VillageLighting, raining: boolean): void;
+  setReducedMotion(value: boolean): void;
+  setDebugConfig(config: TownDebugConfig): void;
+  walkToTile(tx: number, ty: number, showRipple?: boolean): boolean;
+  setTilePath(tiles: { x: number; y: number }[], pendingMicro?: boolean): void;
+  clearPath(): void;
+  syncPlayer(tileX: number, tileY: number, direction: string): void;
+  findNearestMicroTarget(): TownOutdoorHintTarget | null;
+  triggerNearbyMicro(): boolean;
+  getLabelAnchors(): WorldLabelAnchor[];
+  getCurrentDistrict(): string;
+  getDebugSnapshot(): TownDebugSnapshot;
+}
+
 // Surface shared by rendering and interaction systems, without importing the
 // concrete scene or the Vue-facing adapter back into these systems.
 export interface WorldSceneSurface extends Phaser.Scene {
@@ -89,7 +177,6 @@ export interface WorldSceneSurface extends Phaser.Scene {
   activeNpcs: {
     npc: Npc;
     sprite: Phaser.GameObjects.Sprite;
-    label: Phaser.GameObjects.Text;
     homeX: number;
     homeY: number;
     baseRow: number;
@@ -105,6 +192,9 @@ export interface WorldSceneSurface extends Phaser.Scene {
   transitioning: boolean;
   renderMaps: Map<string, RenderMap>;
   queuedTextures: Set<string>;
+  atlasManifest: SrwAtlasManifest | null;
+  townMeta: TownMeta | null;
+  townHub: TownHubSurface | null;
   lastHint: string;
   atmosphere: VillageLighting;
   lightingClock: number;
@@ -124,15 +214,18 @@ export interface WorldSceneSurface extends Phaser.Scene {
   clickRipple?: Phaser.GameObjects.Ellipse;
   build(): void;
   resize(): void;
+  refreshAtmosphere(): void;
   approach(key: string, preferredPoint?: { x: number; y: number }): void;
   nearbyTarget(preferredTarget?: string): WorldTarget | undefined;
   interact(preferredTarget?: string): Promise<void>;
   blocked(x: number, y: number): boolean;
   changeMap(player: Player, fade?: boolean): void;
+  syncPlayerPosition(player: Player): void;
   beginMapTransition(): void;
   abortMapTransition(): void;
   refreshPortalMarkers(): void;
   refreshHint(): void;
+  emitLabels(force?: boolean): void;
   position(): Player;
   mapPosition(): Player;
   save(): void;

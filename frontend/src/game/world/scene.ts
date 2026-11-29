@@ -7,22 +7,24 @@ import {
   mapCameraBounds,
   portalAvailable,
   withinWalkBounds,
+  worldConfig,
   type WorldTarget,
 } from "../config/worldConfig";
 import type { RenderMap } from "../config/worldRender";
-import type { VillageLighting } from "./atmosphere";
+import { phaseLabel, type VillageLighting } from "./atmosphere";
 import { preloadWorld, queueCharacterSprites } from "./assets";
-import {
-  puffDust,
-  showClickRipple,
-  updateEffects,
-} from "./effects";
-import { updateEnvironment } from "./environment";
-import { buildWorld } from "./render";
+import { puffDust, showClickRipple, updateEffects } from "./effects";
+import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
 import { WorldInteractions } from "./interactions";
+import { buildWorld } from "./render";
+import { resolveSafeSpawn } from "./safeSpawn";
+import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type {
   PortalMarker,
+  TownHubSurface,
   WorldCallbacks,
+  WorldLabelAnchor,
+  WorldLabelItem,
   WorldLight,
   WorldMote,
   WorldSceneSurface,
@@ -35,12 +37,24 @@ const DIRECTION_ROWS: Record<string, number> = {
   RIGHT: 2,
   UP: 3,
 };
+
 const EMPTY_LIGHTING: VillageLighting = {
   shadeColor: 0x17233d,
   shadeAlpha: 0,
   glowAlpha: 0,
   dustAlpha: 0,
   fireflyAlpha: 0,
+  phase: "day",
+  veilColor: 0x000000,
+  veilAlpha: 0,
+  skyTintColor: 0x000000,
+  skyTintAlpha: 0,
+  rainVeilColor: 0x354a5c,
+  rainVeilAlpha: 0,
+  lampGlow: 0,
+  windowGlow: 0,
+  petalAlpha: 0,
+  bgHex: "#638054",
 };
 
 export function createTownScene(
@@ -69,7 +83,6 @@ export function createTownScene(
     activeNpcs: {
       npc: Npc;
       sprite: Phaser.GameObjects.Sprite;
-      label: Phaser.GameObjects.Text;
       homeX: number;
       homeY: number;
       baseRow: number;
@@ -85,6 +98,9 @@ export function createTownScene(
     weather!: Phaser.GameObjects.Graphics;
     renderMaps = new Map<string, RenderMap>();
     queuedTextures = new Set<string>();
+    atlasManifest: SrwAtlasManifest | null = null;
+    townMeta: TownMeta | null = null;
+    townHub: TownHubSurface | null = null;
     lastHint = "";
     atmosphere: VillageLighting = { ...EMPTY_LIGHTING };
     lightingClock = Number.NEGATIVE_INFINITY;
@@ -102,15 +118,21 @@ export function createTownScene(
     focusRing?: Phaser.GameObjects.Ellipse;
     pathTrail?: Phaser.GameObjects.Graphics;
     clickRipple?: Phaser.GameObjects.Ellipse;
+    private lastLabelsSig = "";
+    private lastIndoorDebugAt = 0;
+
     constructor() {
       super("town");
     }
+
     preload() {
       preloadWorld(this, state, callbacks);
     }
+
     queueCharacterSprites() {
       return queueCharacterSprites(this, state);
     }
+
     create() {
       ready(this);
       this.build();
@@ -128,6 +150,13 @@ export function createTownScene(
           ) as Phaser.Math.Vector2;
           const tileX = Math.floor(world.x / 16);
           const tileY = Math.floor(world.y / 16);
+          this.pendingTarget = null;
+          this.travelTarget = null;
+          if (this.townHub) {
+            this.townHub.clearPath();
+            this.townHub.walkToTile(tileX, tileY, true);
+            return;
+          }
           showClickRipple(
             this,
             tileX,
@@ -135,8 +164,6 @@ export function createTownScene(
             this.blocked(tileX, tileY),
             state.reducedMotion,
           );
-          this.pendingTarget = null;
-          this.travelTarget = null;
           this.walkTo(tileX, tileY);
         },
       );
@@ -150,11 +177,20 @@ export function createTownScene(
           zoom: camera.zoom,
           map: this.mapKey,
         });
+        this.emitLabels(true);
       });
     }
+
     build() {
+      this.lastLabelsSig = "";
       buildWorld(this, state, callbacks);
     }
+
+    refreshAtmosphere() {
+      this.lightingClock = Number.NEGATIVE_INFINITY;
+      applyCurrentAtmosphere(this, state);
+    }
+
     resize() {
       this.cameras.main.setZoom(
         Math.min(
@@ -167,30 +203,45 @@ export function createTownScene(
       );
       const bounds = mapCameraBounds(getWorldMap(this.mapKey));
       const camera = this.cameras.main;
-      if (bounds)
+      if (bounds) {
         camera.setBounds(
           bounds.x * 16,
           bounds.y * 16,
           bounds.width * 16,
           bounds.height * 16,
         );
-      else camera.removeBounds();
-      if (this.player)
+      } else {
+        camera.removeBounds();
+      }
+      if (this.player) {
         camera.centerOn(
           this.player.x - camera.followOffset.x,
           this.player.y - camera.followOffset.y,
         );
+      }
+      this.emitLabels(true);
     }
+
     blocked(x: number, y: number) {
+      if (this.townHub) {
+        const meta = this.townHub.meta;
+        if (x < 0 || y < 0 || x >= meta.width || y >= meta.height) return true;
+        return meta.navGrid[y * meta.width + x] === 9;
+      }
       return (
         !withinWalkBounds(getWorldMap(this.mapKey), x, y) ||
         Boolean(this.collision[y * this.width + x]) ||
         this.activeNpcs.some((n) => n.homeX === x && n.homeY === y)
       );
     }
+
     walkTo(x: number, y: number) {
       if (state.paused || this.busy || this.transitioning || this.blocked(x, y))
         return;
+      if (this.townHub) {
+        this.townHub.walkToTile(x, y, false);
+        return;
+      }
       this.path = findPath(
         { x: this.tileX, y: this.tileY },
         { x, y },
@@ -199,18 +250,23 @@ export function createTownScene(
         (a, b) => this.blocked(a, b),
       );
     }
+
     approach(key: string, preferredPoint?: { x: number; y: number }) {
       this.interactions.approach(key, preferredPoint);
     }
+
     nearbyTarget(preferredTarget?: string) {
       return this.interactions.nearbyTarget(preferredTarget);
     }
+
     refreshHint() {
       this.interactions.refreshHint();
     }
+
     interact(preferredTarget?: string) {
       return this.interactions.interact(preferredTarget);
     }
+
     changeMap(player: Player, fade = false) {
       this.mapKey = player.map_key;
       this.tileX = player.tile_x;
@@ -229,14 +285,70 @@ export function createTownScene(
         });
       }
     }
+
+    syncPlayerPosition(player: Player) {
+      if (!this.player) return;
+      this.path = [];
+      this.pendingTarget = null;
+      this.travelTarget = null;
+      this.busy = false;
+      this.tweens.killTweensOf(this.player);
+
+      if (this.townHub) {
+        const meta = this.townHub.meta;
+        const safe = resolveSafeSpawn(
+          player,
+          meta.width,
+          meta.height,
+          { x: meta.spawn.tileX, y: meta.spawn.tileY },
+          (x, y) => meta.navGrid[y * meta.width + x] === 9,
+          meta.navGrid,
+        );
+        this.townHub.syncPlayer(
+          safe.player.tile_x,
+          safe.player.tile_y,
+          safe.player.direction,
+        );
+        if (safe.adjusted) this.save();
+      } else {
+        const roomEntry = worldConfig.portals.find(
+          (p) => p.to.map_key === this.mapKey,
+        )?.to;
+        const safe = roomEntry
+          ? resolveSafeSpawn(
+              player,
+              this.width,
+              this.height,
+              { x: roomEntry.tile_x, y: roomEntry.tile_y },
+              (x, y) => this.blocked(x, y),
+            )
+          : { player, adjusted: false };
+        this.tileX = safe.player.tile_x;
+        this.tileY = safe.player.tile_y;
+        this.direction = safe.player.direction.toUpperCase();
+        const row = DIRECTION_ROWS[this.direction] ?? 0;
+        this.player
+          .setPosition(this.tileX * 16 + 8, this.tileY * 16 + 12)
+          .setDepth(this.tileY + 3);
+        this.player.anims.stop();
+        this.player.setFrame(row * 3 + 1);
+        this.cameras.main.centerOn(this.player.x, this.player.y - 10);
+        callbacks.mapPosition?.(this.mapPosition());
+        if (safe.adjusted) this.save();
+      }
+      this.emitLabels(true);
+    }
+
     beginMapTransition() {
       if (state.reducedMotion || state.destroyed) return;
       this.cameras.main.fadeOut(140, 6, 12, 10);
     }
+
     abortMapTransition() {
       if (state.reducedMotion || state.destroyed) return;
       this.cameras.main.fadeIn(160, 6, 12, 10);
     }
+
     refreshPortalMarkers() {
       for (const marker of this.portalMarkers) {
         marker.image.setAlpha(
@@ -248,6 +360,7 @@ export function createTownScene(
       this.lastHint = "";
       this.refreshHint();
     }
+
     position(): Player {
       return {
         map_key: this.mapKey,
@@ -256,6 +369,7 @@ export function createTownScene(
         direction: this.direction.toLowerCase(),
       };
     }
+
     mapPosition(): Player {
       return {
         map_key: this.mapKey,
@@ -264,9 +378,85 @@ export function createTownScene(
         direction: this.direction.toLowerCase(),
       };
     }
+
     save() {
       if (!this.transitioning) callbacks.position(this.position());
     }
+
+    emitLabels(force = false) {
+      if (!callbacks.labels) return;
+      if (state.paused || this.transitioning || !this.player) {
+        if (force || this.lastLabelsSig !== "") {
+          this.lastLabelsSig = "";
+          callbacks.labels([]);
+        }
+        return;
+      }
+
+      const cam = this.cameras.main;
+      if (!cam || cam.width <= 0 || cam.height <= 0) return;
+
+      const anchors: WorldLabelAnchor[] = this.townHub
+        ? this.townHub.getLabelAnchors()
+        : [
+            ...this.activeNpcs.map((item) => ({
+              id: `npc-${item.npc.key}`,
+              text: item.npc.name,
+              kind: "npc" as const,
+              wx: item.sprite.x,
+              wy: item.sprite.y - 22,
+              targetKey: item.npc.key,
+              near:
+                Math.hypot(
+                  this.player.x - item.sprite.x,
+                  this.player.y - item.sprite.y,
+                ) <= 44,
+            })),
+            ...this.objects
+              .filter((o) => o.portal)
+              .map((o) => ({
+                id: `portal-${o.id}`,
+                text: o.portal!.label,
+                kind: "portal" as const,
+                wx: o.x * 16 + 8,
+                wy: o.y * 16 - 4,
+                targetKey: o.id,
+              })),
+          ];
+
+      const projected: WorldLabelItem[] = [];
+      for (const anchor of anchors) {
+        const screenX = Math.round((anchor.wx - cam.worldView.x) * cam.zoom * 2) / 2;
+        const screenY = Math.round((anchor.wy - cam.worldView.y) * cam.zoom * 2) / 2;
+        if (
+          screenX < -60 ||
+          screenX > cam.width + 60 ||
+          screenY < -30 ||
+          screenY > cam.height + 40
+        ) {
+          continue;
+        }
+        projected.push({
+          id: anchor.id,
+          text: anchor.text,
+          kind: anchor.kind,
+          screenX,
+          screenY,
+          targetKey: anchor.targetKey,
+          accent: anchor.accent,
+          near: anchor.near,
+        });
+      }
+
+      const sig = projected
+        .map((p) => `${p.id}:${p.screenX},${p.screenY},${p.near ? 1 : 0}`)
+        .join("|");
+      if (force || sig !== this.lastLabelsSig) {
+        this.lastLabelsSig = sig;
+        callbacks.labels(projected);
+      }
+    }
+
     glanceAtPlayer() {
       const key = `${this.tileX},${this.tileY}`;
       if (key === this.lastGlanceKey) return;
@@ -290,14 +480,43 @@ export function createTownScene(
         }
       }
     }
-    update(time: number) {
+
+    update(time: number, delta: number) {
       if (!this.player) return;
       updateEnvironment(this, state, time);
+
+      if (this.townHub) {
+        this.townHub.update(time, delta);
+        if (!state.paused && time - this.hintAt >= 100) {
+          this.hintAt = time;
+          this.refreshHint();
+        }
+        this.emitLabels();
+        return;
+      }
+
+      // Indoor maps: classic tile-grid movement + effects + debug telemetry if enabled
       updateEffects(this, state, time);
       if (!state.paused && time - this.hintAt >= 100) {
         this.hintAt = time;
         this.refreshHint();
       }
+      if (state.debugConfig.enabled && time - this.lastIndoorDebugAt >= 160) {
+        this.lastIndoorDebugAt = time;
+        callbacks.debugState?.({
+          mapKey: this.mapKey,
+          tileX: this.tileX,
+          tileY: this.tileY,
+          px: Math.round(this.player.x),
+          py: Math.round(this.player.y),
+          zoom: this.cameras.main.zoom.toFixed(2),
+          district: getWorldMap(this.mapKey).label,
+          phaseLabel: phaseLabel(this.atmosphere.phase),
+          raining: false,
+        });
+      }
+      this.emitLabels();
+
       if (state.paused || isTextFocus(document.activeElement)) {
         this.path = [];
         this.player.anims.stop();
@@ -305,14 +524,12 @@ export function createTownScene(
       }
       if (this.busy || this.transitioning) return;
       this.glanceAtPlayer();
-      let dx = 0,
-        dy = 0;
+      let dx = 0;
+      let dy = 0;
       if (state.pressed.has("arrowup") || state.pressed.has("w")) dy = -1;
       else if (state.pressed.has("arrowdown") || state.pressed.has("s")) dy = 1;
-      else if (state.pressed.has("arrowleft") || state.pressed.has("a"))
-        dx = -1;
-      else if (state.pressed.has("arrowright") || state.pressed.has("d"))
-        dx = 1;
+      else if (state.pressed.has("arrowleft") || state.pressed.has("a")) dx = -1;
+      else if (state.pressed.has("arrowright") || state.pressed.has("d")) dx = 1;
       if (dx || dy) {
         this.path = [];
         this.pendingTarget = null;
@@ -331,7 +548,7 @@ export function createTownScene(
         if (this.pendingTarget) {
           const target = this.pendingTarget;
           this.pendingTarget = null;
-          this.interact(target);
+          void this.interact(target);
         }
         return;
       }
@@ -361,4 +578,5 @@ export function createTownScene(
 
   return TownScene;
 }
+
 export type TownScene = InstanceType<ReturnType<typeof createTownScene>>;

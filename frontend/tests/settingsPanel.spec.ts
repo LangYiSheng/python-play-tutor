@@ -86,8 +86,25 @@ describe("categorized settings", () => {
     await nextTick();
     expect(preferences.textScale).toBe(2);
     expect(preferences.reduceMotion).toBe(true);
-    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toEqual({ textScale: 2, subtitleSize: 1, reduceMotion: true, musicVolume: 0.62, autoAdvancePractice: false });
+    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toEqual({
+      textScale: 2,
+      subtitleSize: 1,
+      reduceMotion: true,
+      musicVolume: 0.62,
+      autoAdvancePractice: false,
+      townTimeOverride: "auto",
+      townWeatherOverride: "auto",
+    });
     expect(useUiPreferences(createPinia()).autoAdvancePractice).toBe(false);
+    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-time")!.vm.$emit("update:modelValue", "night");
+    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-weather")!.vm.$emit("update:modelValue", "rain");
+    await nextTick();
+    expect(preferences.townTimeOverride).toBe("night");
+    expect(preferences.townWeatherOverride).toBe("rain");
+    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toMatchObject({
+      townTimeOverride: "night",
+      townWeatherOverride: "rain",
+    });
     wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-subtitle-size")!.vm.$emit("update:modelValue", 1.5);
     await nextTick();
     expect(wrapper.get('.subtitle-preview').attributes('style')).toContain('1.5rem');
@@ -146,5 +163,25 @@ describe("music device preference", () => {
     await nextTick();
     expect(preferences.musicVolume).toBe(0.15);
     expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!).musicVolume).toBe(0.15);
+  });
+
+  it("normalizes invalid saved or live town atmosphere overrides back to auto", async () => {
+    localStorage.setItem(
+      "pythontopia-reborn-interface",
+      JSON.stringify({ townTimeOverride: "midnight", townWeatherOverride: "snow" }),
+    );
+    const loaded = useUiPreferences(createPinia());
+    expect(loaded.townTimeOverride).toBe("auto");
+    expect(loaded.townWeatherOverride).toBe("auto");
+    disconnect.push(loaded.connect());
+    loaded.townTimeOverride = "bogus" as never;
+    loaded.townWeatherOverride = "fog" as never;
+    await nextTick();
+    expect(loaded.townTimeOverride).toBe("auto");
+    expect(loaded.townWeatherOverride).toBe("auto");
+    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toMatchObject({
+      townTimeOverride: "auto",
+      townWeatherOverride: "auto",
+    });
   });
 });

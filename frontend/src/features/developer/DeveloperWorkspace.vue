@@ -20,12 +20,14 @@
         </header>
         <div :id="`developer-panel-${activeTab}`" role="tabpanel" :aria-labelledby="`developer-tab-${activeTab}`">
           <AccountPanel v-show="activeTab === 'account'" :key="identity" />
-          <template v-if="!classroom">
-            <p v-if="activeTab !== 'account'" class="developer-help">请先选择已加入的班级。</p>
-          </template>
-          <template v-else>
-              <div v-if="activeTab !== 'account' && loading && !overview" class="town-empty" role="status">正在加载体验工具…</div>
-              <div v-if="activeTab !== 'account' && loadError" class="developer-load-error">
+          <MapDebugPanel v-show="activeTab === 'map-debug'" />
+          <template v-if="requiresOverview">
+            <template v-if="!classroom">
+              <p class="developer-help">请先选择已加入的班级。</p>
+            </template>
+            <template v-else>
+              <div v-if="loading && !overview" class="town-empty" role="status">正在加载体验工具…</div>
+              <div v-if="loadError" class="developer-load-error">
                 <ToolFeedback :error="loadError" />
                 <button class="town-secondary" :disabled="busy || loading" @click="load">重新加载</button>
               </div>
@@ -33,6 +35,7 @@
                 <ContentPanel v-show="activeTab === 'content'" :key="`content-${identity}`" />
                 <CheckpointPanel v-show="activeTab === 'checkpoints'" :key="`checkpoints-${identity}`" />
               </template>
+            </template>
           </template>
         </div>
       </main>
@@ -47,6 +50,7 @@ import GameIcon from "../../shared/GameIcon.vue";
 import AccountPanel from "./AccountPanel.vue";
 import ContentPanel from "./ContentPanel.vue";
 import CheckpointPanel from "./CheckpointPanel.vue";
+import MapDebugPanel from "./MapDebugPanel.vue";
 import ToolFeedback from "./ToolFeedback.vue";
 import { createDeveloperTools } from "./useDeveloperTools";
 import type { DeveloperTab } from "./types";
@@ -56,9 +60,11 @@ const tabs = [
   { id: "account", label: "账户概要", icon: "people" },
   { id: "content", label: "内容定位", icon: "book" },
   { id: "checkpoints", label: "体验检查点", icon: "save" },
+  { id: "map-debug", label: "地图调试", icon: "grid" },
 ] as const;
 const { activeTab, allowed, classroom, overview, loading, loadError, busy, identity, load } = createDeveloperTools();
 const selected = computed(() => tabs.find(tab => tab.id === activeTab.value)!);
+const requiresOverview = computed(() => activeTab.value === "content" || activeTab.value === "checkpoints");
 
 async function moveTab(event: KeyboardEvent, id: DeveloperTab) {
   const index = tabs.findIndex(tab => tab.id === id);

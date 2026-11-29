@@ -30,6 +30,8 @@
           <div class="setting-row"><label for="settings-subtitle-size" class="setting-copy"><strong>讲解字幕大小</strong><span class="setting-description">仅调整资料讲解的字幕。</span></label><GameSelect id="settings-subtitle-size" v-model="preferences.subtitleSize" aria-label="讲解字幕大小" :options="subtitleSizes.map((size, index) => ({ value: size, label: ['小', '标准', '中', '大', '特大'][index]! }))" /></div>
           <p class="subtitle-preview" :style="{ fontSize: `${preferences.subtitleSize}rem` }">从计算工具出发，一起理解计算思维。</p>
           <div class="setting-row"><label for="settings-text-scale" class="setting-copy"><strong>文字大小</strong><span class="setting-description">调整学习内容和菜单的文字大小。</span></label><GameSelect id="settings-text-scale" v-model="preferences.textScale" aria-label="文字大小" :options="textScales.map(scale => ({ value: scale, label: `${scale * 100}%${scale === 1 ? ' · 标准' : ''}` }))" /></div>
+          <div class="setting-row"><label for="settings-town-time" class="setting-copy"><strong>小镇时辰</strong><span class="setting-description">默认跟随本机时间，也可固定室外小镇的晨昼暮夜光影。</span></label><GameSelect id="settings-town-time" v-model="preferences.townTimeOverride" aria-label="小镇时辰" :options="[...townTimeOptions]" /></div>
+          <div class="setting-row"><label for="settings-town-weather" class="setting-copy"><strong>小镇天气</strong><span class="setting-description">默认按日期变化，仅调整室外小镇晴雨氛围。</span></label><GameSelect id="settings-town-weather" v-model="preferences.townWeatherOverride" aria-label="小镇天气" :options="[...townWeatherOptions]" /></div>
           <div class="setting-row"><label for="settings-reduce-motion" class="setting-copy"><strong>减少界面动效</strong><span id="settings-motion-description" class="setting-description">减少过渡动画，对话直接显示全文。</span><span v-if="systemMotionOnly" class="setting-status">设备已启用减少动态效果</span></label><span class="game-switch"><input id="settings-reduce-motion" v-model="preferences.reduceMotion" type="checkbox" role="switch" aria-describedby="settings-motion-description" /><span class="game-switch-track" aria-hidden="true"></span></span></div>
         </section>
         <section v-else-if="selected === 'music'" class="town-section settings-group">
@@ -54,7 +56,13 @@ import LicenseContent from "./LicenseContent.vue";
 import PasswordForm from "./PasswordForm.vue";
 import { useSession } from "../shared/session";
 import { api } from "../shared/api";
-import { useUiPreferences, textScales, subtitleSizes } from "../shared/uiPreferences";
+import {
+  useUiPreferences,
+  textScales,
+  subtitleSizes,
+  townTimeOptions,
+  townWeatherOptions,
+} from "../shared/uiPreferences";
 const categories = [
   { id: "account", label: "账户", icon: "people" },
   { id: "interface", label: "界面", icon: "settings" },

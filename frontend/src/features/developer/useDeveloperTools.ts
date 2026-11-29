@@ -72,7 +72,7 @@ export function createDeveloperTools() {
     activeTab.value = "account";
   }, { flush: "sync" });
   watch(activeTab, tab => {
-    if (tab !== "account" && !overview.value && !loading.value) void load();
+    if (tab !== "account" && tab !== "map-debug" && !overview.value && !loading.value) void load();
   });
   onBeforeUnmount(() => { disposed = true; generation++; });
 

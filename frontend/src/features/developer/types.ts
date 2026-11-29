@@ -1,7 +1,7 @@
 import type { Workspace } from "../../shared/types";
 import type { ExperienceClientState } from "../../shared/devTools";
 
-export type DeveloperTab = "account" | "content" | "checkpoints";
+export type DeveloperTab = "account" | "content" | "checkpoints" | "map-debug";
 
 export interface ExperienceOverview {
   chapters: { id: number; title: string; available: boolean; status: string }[];

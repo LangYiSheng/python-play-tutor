@@ -1,19 +1,20 @@
 {
-  "version": 1,
-  "generatedAt": "2026-11-03T10:30:58.002Z",
+  "version": 2,
+  "generatedAt": "2026-11-29T00:00:00.000Z",
   "maps": [
     {
       "key": "town_hub",
       "file": "town_hub.json",
+      "meta": "town_hub_meta.json",
       "label": "Pythontopia 小镇",
-      "width": 50,
-      "height": 40,
+      "width": 56,
+      "height": 44,
       "bgm": "bgm_town_day",
       "tileset": "srw_town",
       "exits": [],
       "spawn": {
-        "tileX": 22,
-        "tileY": 36
+        "tileX": 28,
+        "tileY": 38
       }
     }
   ]

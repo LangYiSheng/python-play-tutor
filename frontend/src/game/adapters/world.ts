@@ -1,11 +1,19 @@
 import Phaser from "phaser";
 import type { Npc, Player } from "../../shared/types";
 import type { WorldRuntime } from "../config/worldConfig";
-import type { WorldCallbacks, WorldHandle, WorldState } from "../world/types";
-import { createTownScene, type TownScene } from "../world/scene";
 import { bindWorldKeyboard } from "../world/keyboard";
+import { createTownScene, type TownScene } from "../world/scene";
+import { TownSfx } from "../world/townAudio";
+import type {
+  TownDebugConfig,
+  TownEnvironmentOverrides,
+  WorldCallbacks,
+  WorldHandle,
+  WorldState,
+} from "../world/types";
 
 let instance: Phaser.Game | null = null;
+
 export function createWorld(
   root: HTMLElement,
   initial: Player,
@@ -16,6 +24,7 @@ export function createWorld(
   reducedMotion = false,
 ): WorldHandle {
   if (instance) throw new Error("一个游戏会话只能创建一个世界实例");
+  const sfx = new TownSfx();
   const state: WorldState = {
     drifting: false,
     driftStart: 0,
@@ -26,11 +35,20 @@ export function createWorld(
     flags,
     runtime,
     pressed: new Set(),
+    timeOverride: "auto",
+    weatherOverride: "auto",
+    debugConfig: {
+      enabled: false,
+      colliders: true,
+      routes: true,
+      anchors: true,
+    },
+    sfx,
   };
   const ambient = new Audio("/assets/pixel/bgm/track_01.mp3");
   ambient.loop = true;
   ambient.volume = 0.15;
-  let scene: TownScene;
+  let scene: TownScene | undefined;
   const unbindKeyboard = bindWorldKeyboard(root, state, () => {
     void scene?.interact();
   });
@@ -42,7 +60,7 @@ export function createWorld(
     parent: root,
     width: root.clientWidth,
     height: root.clientHeight,
-    backgroundColor: "#233e2d",
+    backgroundColor: "#638054",
     pixelArt: true,
     roundPixels: true,
     banner: false,
@@ -54,7 +72,11 @@ export function createWorld(
       state.destroyed = true;
       ambient.pause();
       ambient.src = "";
+      sfx.destroy();
       unbindKeyboard();
+      scene?.townHub?.destroy();
+      callbacks.labels?.([]);
+      callbacks.debugState?.(null);
       instance?.destroy(true);
       instance = null;
     },
@@ -64,6 +86,23 @@ export function createWorld(
     },
     setReducedMotion(value) {
       state.reducedMotion = value;
+      scene?.townHub?.setReducedMotion(value);
+    },
+    setEnvironmentOverrides(overrides: TownEnvironmentOverrides) {
+      if (
+        state.timeOverride === overrides.timeOverride &&
+        state.weatherOverride === overrides.weatherOverride
+      ) {
+        return;
+      }
+      state.timeOverride = overrides.timeOverride;
+      state.weatherOverride = overrides.weatherOverride;
+      if (scene?.player) scene.refreshAtmosphere();
+    },
+    setDebugConfig(config: TownDebugConfig) {
+      state.debugConfig = { ...config };
+      scene?.townHub?.setDebugConfig(state.debugConfig);
+      if (!config.enabled) callbacks.debugState?.(null);
     },
     setPaused(value) {
       state.paused = value;
@@ -71,18 +110,20 @@ export function createWorld(
       if (scene) {
         scene.path = [];
         scene.pendingTarget = null;
+        scene.townHub?.clearPath();
         if (value) scene.travelTarget = null;
         scene.refreshHint();
+        scene.emitLabels(true);
         if (scene.player) callbacks.mapPosition?.(scene.mapPosition());
       }
     },
     setNpcs(value) {
       if (JSON.stringify(value) !== JSON.stringify(state.npcs)) {
         state.npcs = value;
-        if (scene?.player) {
+        if (scene?.player && scene.mapKey !== "town_hub") {
           if (scene.queueCharacterSprites()) {
             scene.load.once("complete", () => {
-              if (!state.destroyed) scene.build();
+              if (!state.destroyed) scene?.build();
             });
             scene.load.start();
           } else scene.build();
@@ -92,8 +133,6 @@ export function createWorld(
     setFlags(value) {
       if (JSON.stringify(value) !== JSON.stringify(state.flags)) {
         state.flags = value;
-        // Flags and building access only affect portal markers and the nearby
-        // hint in the current renderer; rebuilding all 300+ props is wasteful.
         if (scene?.player) scene.refreshPortalMarkers();
       }
     },
@@ -104,33 +143,46 @@ export function createWorld(
       }
     },
     setPlayer(value) {
-      if (scene?.player && value.map_key !== scene.mapKey)
+      if (!scene?.player) return;
+      if (value.map_key !== scene.mapKey) {
         scene.changeMap(value);
+        return;
+      }
+      const dist =
+        Math.abs(value.tile_x - scene.tileX) +
+        Math.abs(value.tile_y - scene.tileY);
+      if (dist > 2) {
+        scene.syncPlayerPosition(value);
+      }
     },
     direction(key, down) {
       if (down) state.pressed.add(key);
       else state.pressed.delete(key);
     },
     interact() {
-      scene?.interact();
+      void scene?.interact();
     },
     guide(key) {
       if (scene) scene.travelTarget = null;
       scene?.approach(key);
     },
     mute(value) {
+      sfx.setEnabled(!value);
       if (value) ambient.pause();
-      else
+      else {
         void ambient
           .play()
           .catch(() =>
             callbacks.error("浏览器未允许播放音乐，请再次切换音乐选项。"),
           );
+      }
     },
     setVolume(value) {
-      ambient.volume = Number.isFinite(value)
+      const clamped = Number.isFinite(value)
         ? Math.min(1, Math.max(0, value))
         : 0.15;
+      ambient.volume = clamped;
+      sfx.setVolume(clamped);
     },
     getMapPosition() {
       return scene?.player ? scene.mapPosition() : undefined;

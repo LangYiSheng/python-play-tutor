@@ -39,6 +39,7 @@
 
 .touch-controls {
   position: absolute;
+  z-index: 11;
   display: none;
   flex-direction: column;
   align-items: center;
@@ -140,6 +141,7 @@
 
 .world-page .world-hint {
   position: absolute;
+  z-index: 11;
   left: 50%;
   right: auto;
   width: max-content;
@@ -229,5 +231,187 @@
   .world-location {
     top: max(var(--safe-top), 3.5rem);
     font-size: 1rem;
+  }
+}
+
+/* Crisp DOM landmark and NPC labels projected from the Phaser camera. */
+.world-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.world-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 0;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid #b89c62;
+  background: #fbf6e8ee;
+  color: #203628;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px #0f211740;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.world-label:disabled {
+  pointer-events: none;
+  cursor: default;
+}
+
+.world-label-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--label-accent, #3b6b4a);
+  flex-shrink: 0;
+}
+
+.world-label--building-core {
+  border-left: 3px solid var(--label-accent, #3b6b4a);
+  padding-left: 8px;
+}
+
+.world-label--building-core::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 7px;
+  height: 7px;
+  background: #fbf6e8ee;
+  border-right: 1px solid #b89c62;
+  border-bottom: 1px solid #b89c62;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.world-label--building-core:hover,
+.world-label--building-core.is-near {
+  background: #fffdf5fa;
+  border-color: #d6a94e;
+  box-shadow: 0 3px 10px #0d21175c;
+}
+
+.world-label--building-cottage {
+  padding: 2px 7px;
+  border-color: #b6ab8eb0;
+  background: #f5efe0cf;
+  color: #46574a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0f211728;
+}
+
+.world-label--building-cottage:hover,
+.world-label--building-cottage.is-near {
+  background: #faf5e8eb;
+  border-color: #b89c62;
+  color: #203628;
+}
+
+.world-label--npc {
+  border-color: #c5a86b;
+  background: #173429eb;
+  color: #fff4d4;
+  font-size: 0.8125rem;
+  box-shadow: 0 2px 8px #0a1b1366;
+}
+
+.world-label--npc:hover,
+.world-label--npc.is-near {
+  border-color: #e4bf6b;
+  background: #1d4133f5;
+  box-shadow: 0 3px 10px #0a1b1380;
+}
+
+.world-label--portal {
+  border-color: #a99464;
+  background: #243b2ee0;
+  color: #f7ebd0;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.world-label--portal:hover {
+  border-color: #e4bf6b;
+  background: #2c4a39f0;
+}
+
+.world-label:focus-visible {
+  outline: 2px solid #e4bf6b;
+  outline-offset: 2px;
+}
+
+/* Compact top-right live telemetry badge shown only for authorized map debugging. */
+.world-debug-badge {
+  position: absolute;
+  top: max(var(--safe-top), 20px);
+  right: max(var(--safe-right), 24px);
+  z-index: 15;
+  max-width: min(280px, calc(100% - var(--safe-left) - var(--safe-right) - 24px));
+  padding: 8px 12px;
+  border: 1px solid #c5a86b;
+  border-radius: 6px;
+  background: #142b23eb;
+  color: #f7ebd0;
+  box-shadow: 0 4px 14px #0917115c;
+  pointer-events: none;
+}
+
+.world-debug-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.world-debug-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #f5d68a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.world-debug-key {
+  padding: 1px 5px;
+  border: 1px solid #bda36b88;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: #e6d7b1;
+}
+
+.world-debug-metrics {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #e6ebd9;
+}
+
+@media (max-width: 700px) {
+  .world-debug-badge {
+    top: max(var(--safe-top), 12px);
+    right: max(var(--safe-right), 12px);
+    padding: 6px 9px;
   }
 }

@@ -24,22 +24,26 @@ def transition(client, student, classroom, portal_id):
 def test_canonical_world_and_portal_anchors_have_one_source():
     config = load_world_config()
     assert validate_world_config(config) is config
+    town = config["maps"]["town_hub"]
+    assert (town["width"], town["height"]) == (56, 44)
+    assert config["default_spawn"] == {"map_key": "town_hub", "tile_x": 28, "tile_y": 38, "direction": "up"}
+    assert len(town["buildings"]) == 8
     points = interaction_points()
-    assert points["library_door"] == ("town_hub", 8, 22)
+    assert points["library_door"] == ("town_hub", 12, 23)
     assert points["library_exit"] == ("library", 9, 12)
     assert not {"library_shelf", "practice_plaza", "town_square"}.intersection(points)
-    assert points["library"] == ("town_hub", 8, 22)
-    assert points["training"] == ("town_hub", 8, 31)
+    assert points["library"] == ("town_hub", 12, 23)
+    assert points["cottage_north"] == ("town_hub", 36, 12)
 
 
 @pytest.mark.parametrize("mutation", ["dimension", "spawn", "anchor", "portal", "duplicate_portal", "required_flags", "building_portal", "unknown_map",
-                                      "building_anchor_conflict", "building_portal_conflict"])
+                                      "building_anchor_conflict", "building_portal_conflict", "extra_map_key", "extra_building_key"])
 def test_invalid_world_configuration_is_rejected(mutation):
     config = deepcopy(load_world_config())
     if mutation == "dimension":
         config["maps"]["library"]["width"] = True
     elif mutation == "spawn":
-        config["default_spawn"]["tile_x"] = 50
+        config["default_spawn"]["tile_x"] = 56
     elif mutation == "anchor":
         config["interactions"]["marker"] = {"label": "测试", "kind": "object", "map_key": "library", "tile_x": 1, "tile_y": 14}
     elif mutation == "portal":
@@ -53,9 +57,13 @@ def test_invalid_world_configuration_is_rejected(mutation):
     elif mutation == "unknown_map":
         config["portals"][0]["to"]["map_key"] = "missing"
     elif mutation == "building_anchor_conflict":
-        config["interactions"]["library"] = {"map_key": "town_hub", "tile_x": 9, "tile_y": 22, "kind": "building", "label": "Conflict", "building_id": "library"}
+        config["interactions"]["library"] = {"map_key": "town_hub", "tile_x": 13, "tile_y": 23, "kind": "building", "label": "Conflict", "building_id": "library"}
     elif mutation == "building_portal_conflict":
         config["portals"][0]["from"]["tile_x"] = 9
+    elif mutation == "extra_map_key":
+        config["maps"]["town_hub"]["meta"] = "/assets/maps/town_hub_meta.json"
+    elif mutation == "extra_building_key":
+        config["maps"]["town_hub"]["buildings"][0]["color"] = "#ffffff"
     with pytest.raises(ValueError):
         validate_world_config(config)
 
@@ -77,7 +85,7 @@ def test_cross_map_put_cannot_bypass_entrance_and_initial_spawn_is_enforced(clie
     assert position(client, student, classroom, "library", 9, 5).status_code == 409
     assert db.get(PlayerPosition, (student["id"], classroom["id"])) is None
     assert transition(client, student, classroom, "library_door").status_code == 422
-    assert position(client, student, classroom, "town_hub", 8, 22).status_code == 200
+    assert position(client, student, classroom, "town_hub", 12, 23).status_code == 200
     assert transition(client, student, classroom, "missing").status_code == 404
     assert position(client, student, classroom, "library", 9, 5).status_code == 409
     assert db.get(PlayerPosition, (student["id"], classroom["id"])).map_key == "town_hub"
@@ -85,7 +93,7 @@ def test_cross_map_put_cannot_bypass_entrance_and_initial_spawn_is_enforced(clie
 
 def test_transition_requires_correct_source_then_uses_exact_configured_spawn(client, db, student, classroom):
     assert transition(client, student, classroom, "library_door").status_code == 422
-    assert position(client, student, classroom, "town_hub", 8, 22).status_code == 200
+    assert position(client, student, classroom, "town_hub", 12, 23).status_code == 200
     response = transition(client, student, classroom, "library_door")
     assert response.status_code == 200, response.text
     expected = {"map_key": "library", "tile_x": 9, "tile_y": 11, "direction": "up"}
@@ -97,7 +105,7 @@ def test_transition_requires_correct_source_then_uses_exact_configured_spawn(cli
     assert position(client, student, classroom, "library", 9, 12).status_code == 200
     response = transition(client, student, classroom, "library_exit")
     assert response.status_code == 200 and response.json()["player"]["map_key"] == "town_hub"
-    assert (response.json()["player"]["tile_x"], response.json()["player"]["tile_y"]) == (8, 22)
+    assert (response.json()["player"]["tile_x"], response.json()["player"]["tile_y"]) == (12, 23)
     from sqlalchemy import func, select
     from app.integration_models import AssistantCall
 

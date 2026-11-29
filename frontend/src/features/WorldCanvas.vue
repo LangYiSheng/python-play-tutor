@@ -4,6 +4,40 @@
       正在进入小镇 {{ Math.round(progress * 100) }}%
     </div>
   </div>
+  <div
+    v-if="!paused && progress >= 1 && worldLabels.length"
+    class="world-labels"
+    aria-label="小镇地标"
+  >
+    <button
+      v-for="item in worldLabels"
+      :key="item.id"
+      type="button"
+      class="world-label"
+      :class="[`world-label--${item.kind}`, { 'is-near': item.near }]"
+      :style="labelStyle(item)"
+      :disabled="!item.targetKey"
+      @click="onLabelClick(item)"
+    >
+      <span v-if="item.accent" class="world-label-dot" aria-hidden="true"></span>
+      <span>{{ item.text }}</span>
+    </button>
+  </div>
+  <aside
+    v-if="showDebugBadge && mapDebug.telemetry"
+    class="world-debug-badge"
+    aria-label="地图调试状态"
+  >
+    <div class="world-debug-row">
+      <strong class="world-debug-title">{{ mapDebug.telemetry.district }}</strong>
+      <span class="world-debug-key">F2</span>
+    </div>
+    <p class="world-debug-metrics">
+      格 ({{ mapDebug.telemetry.tileX }}, {{ mapDebug.telemetry.tileY }}) ·
+      {{ mapDebug.telemetry.phaseLabel }}{{ mapDebug.telemetry.raining ? " · 细雨" : "" }} ·
+      {{ mapDebug.telemetry.zoom }}x
+    </p>
+  </aside>
   <Transition name="world-location">
     <p v-if="locationLabel" class="world-location" aria-hidden="true">{{ locationLabel }}</p>
   </Transition>
@@ -65,8 +99,17 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import type { Player, World } from "../shared/types";
 import { useSession } from "../shared/session";
 import { api, ApiError, notify } from "../shared/api";
+import { canUseDevTools } from "../shared/devTools";
 import { getWorldMap } from "../game/config/worldConfig";
-import type { WorldHandle } from "../game/world/types";
+import { isTextFocus } from "../game/pathfinding";
+import type { WorldHandle, WorldLabelItem } from "../game/world/types";
+import {
+  currentMapDebugConfig,
+  mapDebug,
+  resetMapDebug,
+  setMapDebugTelemetry,
+  toggleMapDebug,
+} from "./developer/mapDebug";
 const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
   emit = defineEmits<{
     interact: [target: string, type: "npc" | "object"];
@@ -77,7 +120,26 @@ const preferences = useUiPreferences();
 const session = useSession(),
   root = ref<HTMLElement>(),
   progress = ref(0),
-  hint = ref("");
+  hint = ref(""),
+  worldLabels = ref<WorldLabelItem[]>([]);
+const showDebugBadge = computed(
+  () =>
+    !props.paused &&
+    canUseDevTools(session.user) &&
+    mapDebug.enabled &&
+    Boolean(mapDebug.telemetry),
+);
+function labelStyle(item: WorldLabelItem) {
+  return {
+    left: `${item.screenX}px`,
+    top: `${item.screenY}px`,
+    ...(item.accent ? { "--label-accent": item.accent } : {}),
+  };
+}
+function onLabelClick(item: WorldLabelItem) {
+  if (props.paused || !item.targetKey) return;
+  game?.guide(item.targetKey);
+}
 const touchInput = ref(false);
 let pointerMedia: MediaQueryList | undefined;
 function updatePointer() {
@@ -162,10 +224,41 @@ function snapshotMapPosition() {
 watch(() => session.workspace, workspace => {
   if (workspace?.kind === "map") snapshotMapPosition();
 }, { flush: "sync" });
+function syncEnvironmentOverrides() {
+  game?.setEnvironmentOverrides?.({
+    timeOverride: preferences.townTimeOverride,
+    weatherOverride: preferences.townWeatherOverride,
+  });
+}
+function syncDebugConfig() {
+  game?.setDebugConfig?.(currentMapDebugConfig(session.user));
+}
+function onDebugHotkey(event: KeyboardEvent) {
+  if (
+    event.key !== "F2" ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    props.paused ||
+    !currentContext() ||
+    !session.world ||
+    isTextFocus(document.activeElement)
+  ) {
+    return;
+  }
+  if (!canUseDevTools(session.user)) return;
+  event.preventDefault();
+  toggleMapDebug(session.user);
+  syncDebugConfig();
+}
 onMounted(async () => {
   pointerMedia = window.matchMedia("(pointer: coarse)");
   updatePointer();
   pointerMedia.addEventListener("change", updatePointer);
+  window.addEventListener("keydown", onDebugHotkey);
   if (!session.world || !root.value) return;
   const { createWorld } = await import("../game/adapters/world");
   if (!root.value || !currentContext() || !session.world) return;
@@ -227,6 +320,14 @@ onMounted(async () => {
         emit("interact", id, type);
       },
       hint: (value) => (hint.value = value),
+      notice: (text) => { if (currentContext()) notify(text); },
+      labels: (items) => { if (currentContext()) worldLabels.value = items; },
+      debugState: (snapshot) => {
+        if (!currentContext()) return;
+        setMapDebugTelemetry(
+          canUseDevTools(session.user) && mapDebug.enabled ? snapshot : null,
+        );
+      },
       progress: (value) => { progress.value = value; },
       cameraReady: (view) => emit("ready", view),
       error: notify,
@@ -237,9 +338,37 @@ onMounted(async () => {
   game.setPaused(props.paused);
   game.setVolume(preferences.musicVolume);
   game.mute(!session.audioEnabled);
+  syncEnvironmentOverrides();
+  syncDebugConfig();
   game.setWelcomeDrift?.(Boolean(props.welcomeDrift) && !preferences.reducedMotion);
 });
 watch(() => preferences.reducedMotion, value => game?.setReducedMotion?.(value));
+watch(
+  [() => preferences.townTimeOverride, () => preferences.townWeatherOverride],
+  () => syncEnvironmentOverrides(),
+);
+watch(
+  [() => canUseDevTools(session.user), () => session.user?.id],
+  ([allowed, userId], [, prevUserId]) => {
+    if (!allowed || (prevUserId !== undefined && userId !== prevUserId)) {
+      resetMapDebug();
+    }
+    syncDebugConfig();
+  },
+  { immediate: true, flush: "sync" },
+);
+watch(
+  [
+    () => mapDebug.enabled,
+    () => mapDebug.colliders,
+    () => mapDebug.routes,
+    () => mapDebug.anchors,
+  ],
+  () => {
+    if (!canUseDevTools(session.user)) resetMapDebug();
+    syncDebugConfig();
+  },
+);
 watch(
   () => session.audioEnabled,
   (v) => game?.mute(!v),
@@ -258,7 +387,11 @@ watch(
 );
 watch(
   () => props.paused,
-  (v) => { snapshotMapPosition(); game?.setPaused(v); },
+  (v) => {
+    if (v) worldLabels.value = [];
+    snapshotMapPosition();
+    game?.setPaused(v);
+  },
 );
 watch(
   [
@@ -282,6 +415,10 @@ onBeforeUnmount(() => {
   if (locationTimer) clearTimeout(locationTimer);
   if (currentContext()) session.clearMapPosition();
   pointerMedia?.removeEventListener("change", updatePointer);
+  window.removeEventListener("keydown", onDebugHotkey);
+  worldLabels.value = [];
+  setMapDebugTelemetry(null);
+  if (!canUseDevTools(session.user)) resetMapDebug();
   disposed = true;
   saveController.abort();
   game?.destroy();

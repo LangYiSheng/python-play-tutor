@@ -18,7 +18,7 @@ def launch(client, classroom_id, teacher_headers):
 
 
 def finish_practice(client, classroom_id, headers):
-    move_player(client, headers, classroom_id, "town_hub", 22, 34)
+    move_player(client, headers, classroom_id, "town_hub", 22, 36)
     result = client.post("/api/submissions", headers=headers, json={
         "classroom_id": classroom_id, "activity_id": "ch1-practice", "question_id": "ch1-computation",
         "answer": True, "idempotency_key": str(uuid4())})

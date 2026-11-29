@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { lightingAt, rainyDay, type VillageLighting } from "../src/game/world/atmosphere";
+import {
+  lightingAt,
+  phaseLabel,
+  rainyDay,
+  resolveWeatherRain,
+  type VillageLighting,
+} from "../src/game/world/atmosphere";
 
 const at = (hour: number, minute = 0, day = 2) =>
   new Date(2026, 3, day, hour, minute, 0);
@@ -81,12 +87,51 @@ describe("town lighting", () => {
   });
 });
 
-describe("town weather", () => {
+describe("town weather and overrides", () => {
   it("keeps one stable 1-in-3 rain calendar without repeating within the day", () => {
     const rainy = new Date(2026, 3, 3, 9, 0, 0);
     expect(rainyDay(rainy)).toBe(true);
     expect(rainyDay(new Date(2026, 3, 3, 21, 0, 0))).toBe(true);
     expect(rainyDay(new Date(2026, 3, 2, 12, 0, 0))).toBe(false);
     expect(rainyDay(new Date(2026, 3, 4, 12, 0, 0))).toBe(false);
+  });
+
+  it("applies student time overrides while keeping auto anchored to the real clock", () => {
+    const noon = at(12);
+    expect(lightingAt(noon, { timeOverride: "auto" })).toEqual(lightingAt(noon));
+
+    const night = lightingAt(noon, { timeOverride: "night" });
+    expect(night.phase).toBe("night");
+    expect(phaseLabel(night.phase)).toBe("星夜");
+    expect(night.windowGlow).toBeGreaterThan(0.5);
+    expect(night.lampGlow).toBeGreaterThan(0.7);
+    expect(night.fireflyAlpha).toBeGreaterThan(0.4);
+    expectAlphaInRange(night);
+
+    const dusk = lightingAt(noon, { timeOverride: "dusk" });
+    expect(dusk.phase).toBe("dusk");
+    expect(phaseLabel(dusk.phase)).toBe("黄昏");
+    expect(dusk.lampGlow).toBeGreaterThan(0.3);
+    expectAlphaInRange(dusk);
+
+    const dawn = lightingAt(at(22), { timeOverride: "dawn" });
+    expect(dawn.phase).toBe("dawn");
+    expect(phaseLabel(dawn.phase)).toBe("清晨");
+    expectAlphaInRange(dawn);
+
+    const day = lightingAt(at(22), { timeOverride: "day" });
+    expect(day.phase).toBe("day");
+    expect(day.shadeAlpha).toBe(0);
+    expect(day.windowGlow).toBe(0);
+    expectAlphaInRange(day);
+  });
+
+  it("resolves weather override for clear, rain, and auto modes", () => {
+    const clearDate = new Date(2026, 3, 2, 12, 0, 0);
+    const rainyDate = new Date(2026, 3, 3, 12, 0, 0);
+    expect(resolveWeatherRain(clearDate, "auto")).toBe(false);
+    expect(resolveWeatherRain(rainyDate, "auto")).toBe(true);
+    expect(resolveWeatherRain(clearDate, "rain")).toBe(true);
+    expect(resolveWeatherRain(rainyDate, "clear")).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { isTextFocus } from "../pathfinding";
 import {
+  buildingMessage,
   nearbyWorldTarget,
   portalAvailable,
   portalBlockedMessage,
@@ -10,6 +11,7 @@ import {
   worldTargetHint,
   type WorldTarget,
 } from "../config/worldConfig";
+import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
 
 export class WorldInteractions {
@@ -18,6 +20,7 @@ export class WorldInteractions {
     private state: WorldState,
     private callbacks: WorldCallbacks,
   ) {}
+
   approach(key: string, preferredPoint?: { x: number; y: number }) {
     const { scene, state, callbacks } = this;
     if (state.paused || scene.transitioning) return;
@@ -55,6 +58,50 @@ export class WorldInteractions {
       scene.travelTarget = null;
       targets = local;
     }
+
+    if (scene.townHub) {
+      const meta = scene.townHub.meta;
+      const start =
+        nearestWalkableTile(
+          scene.tileX,
+          scene.tileY,
+          meta.width,
+          meta.height,
+          meta.navGrid,
+          2,
+        ) ?? { x: scene.tileX, y: scene.tileY };
+      let best: { target: WorldTarget; path: { x: number; y: number }[] } | null = null;
+      for (const target of targets) {
+        const goal = nearestWalkableTile(
+          target.x,
+          target.y,
+          meta.width,
+          meta.height,
+          meta.navGrid,
+          2,
+        );
+        if (!goal) continue;
+        const path = findRoadWeightedPath(
+          start,
+          goal,
+          meta.width,
+          meta.height,
+          meta.navGrid,
+        );
+        if (!path.length && (goal.x !== start.x || goal.y !== start.y)) continue;
+        if (!best || path.length < best.path.length) best = { target, path };
+      }
+      if (!best) {
+        callbacks.error("暂时无法走到门前，请换个位置再试。");
+        return;
+      }
+      scene.pendingTarget = best.target.id;
+      scene.path = [];
+      scene.townHub.setTilePath(best.path);
+      if (!best.path.length) void scene.interact(best.target.id);
+      return;
+    }
+
     const reachable = reachableTargetApproach(
       { x: scene.tileX, y: scene.tileY },
       targets,
@@ -71,6 +118,7 @@ export class WorldInteractions {
     scene.path = reachable.path;
     if (!scene.path.length) void scene.interact(reachable.target.id);
   }
+
   nearbyTarget(preferredTarget?: string) {
     const { scene, state } = this;
     const npcTargets: WorldTarget[] = scene.activeNpcs.map((item) => ({
@@ -94,26 +142,47 @@ export class WorldInteractions {
       state.runtime,
     );
   }
+
   refreshHint() {
     const { scene, state, callbacks } = this;
-    const target =
+    const active =
       !state.paused &&
       !scene.transitioning &&
-      !isTextFocus(document.activeElement)
-        ? scene.nearbyTarget()
-        : undefined;
+      !isTextFocus(document.activeElement);
+    const target = active ? scene.nearbyTarget() : undefined;
     scene.focusTarget = target ?? null;
-    const hint = target
-      ? `E · ${worldTargetHint(target, state.flags, state.runtime)}`
-      : "";
+
+    let hint = "";
+    if (target) {
+      hint = `E · ${worldTargetHint(target, state.flags, state.runtime)}`;
+    } else if (active && scene.townHub) {
+      const micro = scene.townHub.findNearestMicroTarget();
+      if (micro) hint = `E · ${micro.actionLabel}`;
+    }
+
     if (hint !== scene.lastHint) {
       scene.lastHint = hint;
       callbacks.hint(hint);
     }
   }
+
   async interact(preferredTarget?: string) {
     const { scene, state, callbacks } = this;
     if (state.paused || scene.busy || scene.transitioning) return;
+
+    if (preferredTarget) {
+      const explicitClosed = scene.objects.find(
+        (item) => item.id === preferredTarget && item.building?.status === "closed",
+      );
+      if (explicitClosed?.building) {
+        scene.pendingTarget = null;
+        scene.path = [];
+        scene.townHub?.clearPath();
+        callbacks.notice?.(`${buildingMessage(explicitClosed.building)}，暂未开放。`);
+        return;
+      }
+    }
+
     const explicitLockedPortal = preferredTarget
       ? scene.objects.find(
           (target) =>
@@ -128,11 +197,13 @@ export class WorldInteractions {
     if (explicitLockedPortal?.portal) {
       scene.pendingTarget = null;
       scene.path = [];
+      scene.townHub?.clearPath();
       callbacks.error(
         portalBlockedMessage(explicitLockedPortal.portal, state.runtime),
       );
       return;
     }
+
     const target = scene.nearbyTarget(preferredTarget);
     const near =
       target?.kind === "npc"
@@ -155,10 +226,12 @@ export class WorldInteractions {
       callbacks.interact(near.npc.key, "npc");
       return;
     }
+
     const obj = target?.kind !== "npc" ? target : undefined;
     if (obj) {
       scene.path = [];
       scene.pendingTarget = null;
+      scene.townHub?.clearPath();
       if (obj.portal) {
         if (!portalAvailable(obj.portal, state.flags, state.runtime)) {
           callbacks.error(portalBlockedMessage(obj.portal, state.runtime));
@@ -192,6 +265,12 @@ export class WorldInteractions {
       }
       scene.save();
       callbacks.interact(obj.id, "object");
+      return;
+    }
+
+    // No core NPC/portal nearby: fall back to lightweight outdoor micro-interaction (zero modal/persistence).
+    if (!preferredTarget && scene.townHub) {
+      scene.townHub.triggerNearbyMicro();
     }
   }
 }

@@ -1,382 +1,56 @@
 #!/usr/bin/env node
 /**
- * generate-maps.mjs — Pythontopia R-14 地图生成脚本
+ * generate-maps.mjs — Pythontopia「青松学镇」56×44 地图生成器
  *
- * @file 程序化生成 Phaser/Tiled 兼容的 JSON tilemap，覆盖：
- *   - town_hub   (50×40) 中央小镇
+ * 读取由 scripts/build_srw_assets.py 生成的权威绘本图集清单
+ * `frontend/public/assets/pixel/tilesets/super-retro-world/town_tiles.json`，
+ * 生成：
+ *   - frontend/public/assets/maps/town_hub.json       Tiled 兼容 56×44 地图（含周边林地与完整静态物体，供总览图与入场背景复用）
+ *   - frontend/public/assets/maps/town_hub_meta.json  实时运行元数据（精细碰撞体、屋檐/树冠穿透区、桥梁栏杆、动态水面、近门动画、夜间暖窗、光源、小动物、漫步村民、菜圃农夫、户外轻互动、路网与寻路格）
+ *   - frontend/public/assets/maps/index.json          地图索引
  *
- * @summary
- *   - 生成 1 个 .json + index.json + README.md（外围图与 矿洞景观风景图均已移除）。
- *   - 全部基于 16×16 源 tile；Phaser 渲染时统一 2× 放大（与 M1-B tilemap.ts 一致）。
- *   - tilemap_packed.png 132 frame 中我们仅使用确认存在的视觉安全帧；frame → gid = frame + 1。
- *   - 决策性数据全部在 MAPS 数组里维护；要新增/调整地图，编辑 MAPS 即可。
+ * 不会触碰 4 个室内地图（library.json / mayor_hall.json / workshop.json / arena.json）。
  *
- * @runtime  Node 20+（仅 node:fs / node:path / node:url）
- * @usage    node scripts/generate-maps.mjs [--dry-run]
- *
- * @author   W2-MAPS（M2 阶段地图子代理）
- * @license  MIT（脚本本体），地图引用的 Kenney tilemap 走 CC0-1.0。
+ * 用法：
+ *   node scripts/generate-maps.mjs [--dry-run]
  */
-
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// ---------- 路径锚点 ----------
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const MAPS_DIR = path.join(REPO_ROOT, 'frontend', 'public', 'assets', 'maps');
+const MANIFEST_PATH = path.join(
+  REPO_ROOT,
+  'frontend',
+  'public',
+  'assets',
+  'pixel',
+  'tilesets',
+  'super-retro-world',
+  'town_tiles.json',
+);
 
-// ---------- 像素 / Tile 常量 ----------
 const TILE = 16;
-const TILED_VERSION = '1.10';
+const W = 56;
+const H = 44;
 
-// ---------- Super Retro World 切片图集（取代 kenney tiny-town 帧号表）----------
-// 帧号不再凭印象猜：整张表由 scripts/build_srw_assets.py 从 Godot TileSet 的
-// terrains_peering_bits 导出，与运行时 town_tiles.png 一一对应。
-// 内联而非运行时读 JSON 的原因见 build_srw_assets.sync_generator_atlas。
-// BEGIN SRW_ATLAS（由 scripts/build_srw_assets.py 从 town_tiles.json 回写，勿手改）
-const SRW_ATLAS = {
-  image: '../pixel/tilesets/super-retro-world/town_tiles.png',
-  columns: 32,
-  tileCount: 220,
-  tileSize: 16,
-  single: { grass: 0, grass_tall_a: 1, grass_tall_b: 2, tuft_a: 3, tuft_b: 4, tuft_c: 5, tuft_d: 6, tuft_e: 7, tuft_f: 8, flower_a: 9, flower_b: 10, flower_c: 11, flower_d: 12, flower_e: 13, bush_a: 14, bush_b: 15, bush_c: 16, bush_d: 17, bush_e: 18, blade_a: 19, blade_b: 20, blade_c: 21, mound_tl: 22, mound_tc: 23, mound_tr: 24, mound_ml: 25, mound_mc: 26, mound_mr: 27, mound_bl: 28, mound_bc: 29, mound_br: 30, cave_mouth: 31 },
-  blob: {
-    road: { 0: 32, 1: 33, 4: 34, 5: 35, 7: 36, 16: 37, 17: 38, 20: 39, 21: 40, 23: 41, 28: 42, 29: 43, 31: 44, 64: 45, 65: 46, 68: 47, 69: 48, 71: 49, 80: 50, 81: 51, 84: 52, 85: 53, 87: 54, 92: 55, 93: 56, 95: 57, 112: 58, 113: 59, 116: 60, 117: 61, 119: 62, 124: 63, 125: 64, 127: 65, 193: 66, 197: 67, 199: 68, 209: 69, 213: 70, 215: 71, 221: 72, 223: 73, 241: 74, 245: 75, 247: 76, 253: 77, 255: 78 },
-    dirt: { 0: 79, 1: 80, 4: 81, 5: 82, 7: 83, 16: 84, 17: 85, 20: 86, 21: 87, 23: 88, 28: 89, 29: 90, 31: 91, 64: 92, 65: 93, 68: 94, 69: 95, 71: 96, 80: 97, 81: 98, 84: 99, 85: 100, 87: 101, 92: 102, 93: 103, 95: 104, 112: 105, 113: 106, 116: 107, 117: 108, 119: 109, 124: 110, 125: 111, 127: 112, 193: 113, 197: 114, 199: 115, 209: 116, 213: 117, 215: 118, 221: 119, 223: 120, 241: 121, 245: 122, 247: 123, 253: 124, 255: 125 },
-    fence: { 0: 126, 1: 127, 4: 128, 5: 129, 7: 130, 16: 131, 17: 132, 20: 133, 21: 134, 23: 135, 28: 136, 29: 137, 31: 138, 64: 139, 65: 140, 68: 141, 69: 142, 71: 143, 80: 144, 81: 145, 84: 146, 85: 147, 87: 148, 92: 149, 93: 150, 95: 151, 112: 152, 113: 153, 116: 154, 117: 155, 119: 156, 124: 157, 125: 158, 127: 159, 193: 160, 197: 161, 199: 162, 209: 163, 213: 164, 215: 165, 221: 166, 223: 167, 241: 168, 245: 169, 247: 170, 253: 171, 255: 172 },
-    water: { 0: 173, 1: 174, 4: 175, 5: 176, 7: 177, 16: 178, 17: 179, 20: 180, 21: 181, 23: 182, 28: 183, 29: 184, 31: 185, 64: 186, 65: 187, 68: 188, 69: 189, 71: 190, 80: 191, 81: 192, 84: 193, 85: 194, 87: 195, 92: 196, 93: 197, 95: 198, 112: 199, 113: 200, 116: 201, 117: 202, 119: 203, 124: 204, 125: 205, 127: 206, 193: 207, 197: 208, 199: 209, 209: 210, 213: 211, 215: 212, 221: 213, 223: 214, 241: 215, 245: 216, 247: 217, 253: 218, 255: 219 },
-  },
-  props: { barrel: 5, chara: 32, crate: 8, house: 12, lamp: 5, pot: 27, potted_plant: 15, rock: 46, torch: 18, tree: 15 },
-  charSheet: {'size': [48, 80], 'frame': [16, 20], 'framesPerDir': 3, 'dirRowOrder': ['DOWN', 'LEFT', 'RIGHT', 'UP'], 'idleFrame': 0},
+const MAT = {
+  GRASS: 0,
+  ROAD: 1,
+  PLAZA: 2,
+  DIRT: 3,
+  EARTH: 4,
+  WATER: 5,
+  POOL: 6,
 };
-// END SRW_ATLAS
 
-/** 图集索引 -> Tiled gid（firstgid = 1，0 = 空 tile）。 */
-const gid = (index) => index + 1;
-const SRW_SINGLE = SRW_ATLAS.single;
-const SRW_BLOB = SRW_ATLAS.blob;
-
-// ---------- 通用工具 ----------
-function emptyData(w, h) {
-  return new Array(w * h).fill(0);
-}
-
-/** 全填一个 gid（用于 ground 全铺草地 / 矿洞铺地板） */
-function fillAll(data, gid) {
-  for (let i = 0; i < data.length; i += 1) data[i] = gid;
-}
-
-/** 矩形填充 */
-function fillRect(data, w, x0, y0, rw, rh, gid) {
-  for (let dy = 0; dy < rh; dy += 1) {
-    for (let dx = 0; dx < rw; dx += 1) {
-      const xi = x0 + dx;
-      const yi = y0 + dy;
-      if (xi < 0 || yi < 0) continue;
-      data[yi * w + xi] = gid;
-    }
-  }
-}
-
-/** 单点设置 */
-function setTile(data, w, x, y, gid) {
-  if (x < 0 || y < 0) return;
-  data[y * w + x] = gid;
-}
-
-// ---------- 布局引擎：材质网格 + 圆盘笔刷 + 47-blob autotile ----------
-//
-// 为什么不用矩形 fillRect 铺路：直上直下的方块路会让小镇读起来像"空地上一个加号"。
-// 这里先用圆盘笔刷沿折线拓出材质网格，交给 47-blob autotile 生成边缘，最后做一次
-// 形态学清理 + 连通校验。三步都各自解决一个真实踩过的坑：
-//   canonicalMask —— 笔刷抖动会造出 47 表里没有的掩码，查不到就会回退到内部块，
-//                    在路/水与草地之间留下硬切边（线上看到"半圈有岸线半圈硬切"）。
-//   cleanGrid     —— 笔刷留的 1 格草舌会让两侧都长毛边，看起来像路上长草。
-//   connectAll    —— 门前坪/支路容易成为孤立路面块，玩家走不到 NPC。
-
-const MAT = { GRASS: 0, ROAD: 1, WATER: 2, DIRT: 3 };
-const SIDES = ['top_side', 'top_right_corner', 'right_side', 'bottom_right_corner',
-               'bottom_side', 'bottom_left_corner', 'left_side', 'top_left_corner'];
-const NEIGHBOR_DELTAS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
-
-function makeGrid(w, h) {
-  return Array.from({ length: h }, () => new Array(w).fill(MAT.GRASS));
-}
-
-function gridSet(grid, x, y, mat) {
-  if (x < 0 || y < 0 || y >= grid.length || x >= grid[0].length) return;
-  grid[y][x] = mat;
-}
-
-function gridFill(grid, x0, y0, x1, y1, mat) {
-  for (let y = Math.max(0, y0); y <= Math.min(grid.length - 1, y1); y += 1) {
-    for (let x = Math.max(0, x0); x <= Math.min(grid[0].length - 1, x1); x += 1) grid[y][x] = mat;
-  }
-}
-
-/** 圆盘笔刷：坐标可为小数，jitter 让边缘不规整。 */
-function gridStamp(grid, cx, cy, r, mat, jitter = 0, seed = 0) {
-  for (let y = Math.max(0, Math.floor(cy - r - 1)); y <= Math.min(grid.length - 1, Math.ceil(cy + r + 1)); y += 1) {
-    for (let x = Math.max(0, Math.floor(cx - r - 1)); x <= Math.min(grid[0].length - 1, Math.ceil(cx + r + 1)); x += 1) {
-      let rr = r;
-      if (jitter) rr += Math.sin(x * 0.9 + y * 1.7 + seed) * jitter;
-      if ((x - cx) ** 2 + (y - cy) ** 2 <= rr * rr) grid[y][x] = mat;
-    }
-  }
-}
-
-/** 沿折线拓一条路：宽度起伏、转角自动圆化、交叉口自然加宽。 */
-function gridStampPath(grid, pts, r, mat = MAT.ROAD, seed = 0, jitter = 0.22) {
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const [x0, y0] = pts[i];
-    const [x1, y1] = pts[i + 1];
-    const dist = Math.hypot(x1 - x0, y1 - y0);
-    const steps = Math.max(1, Math.round(dist * 4));
-    for (let s = 0; s <= steps; s += 1) {
-      const t = s / steps;
-      const rr = r + Math.sin((t * dist * 1.3) + i + seed) * jitter;
-      gridStamp(grid, x0 + ((x1 - x0) * t), y0 + ((y1 - y0) * t), rr, mat, 0, seed + i);
-    }
-  }
-}
-
-/** 有机团块（广场 / 湖）：椭圆 + 低频扰动，避免规则台阶感。 */
-function gridStampBlob(grid, cx, cy, rx, ry, mat = MAT.ROAD, seed = 0, wob = 0.35) {
-  for (let y = Math.max(0, Math.floor(cy - ry - 2)); y <= Math.min(grid.length - 1, Math.ceil(cy + ry + 2)); y += 1) {
-    for (let x = Math.max(0, Math.floor(cx - rx - 2)); x <= Math.min(grid[0].length - 1, Math.ceil(cx + rx + 2)); x += 1) {
-      const ang = Math.atan2(y - cy, x - cx);
-      const k = 1 + (Math.sin((ang * 3) + seed) * wob * 0.5)
-              + (Math.sin((ang * 5) - seed * 1.7) * wob * 0.35);
-      if (((x - cx) / (rx * k)) ** 2 + ((y - cy) / (ry * k)) ** 2 <= 1) grid[y][x] = mat;
-    }
-  }
-}
-
-function gridMaskOf(grid, mat, x, y) {
-  let m = 0;
-  NEIGHBOR_DELTAS.forEach(([dx, dy], bit) => {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (nx >= 0 && ny >= 0 && ny < grid.length && nx < grid[0].length && grid[ny][nx] === mat) {
-      m |= 1 << bit;
-    }
-  });
-  return m;
-}
-
-/**
- * 掩码规范化：角落位只在其两侧侧边位都亮时才有意义（Godot blob 约定）。
- * 不规范化就会查不到块 -> 回退内部块 -> 路/水边出现硬切。
- */
-function canonicalMask(m) {
-  const TOP = 0, TR = 1, RIGHT = 2, BR = 3, BOTTOM = 4, BL = 5, LEFT = 6, TL = 7;
-  [[TR, TOP, RIGHT], [BR, RIGHT, BOTTOM], [BL, BOTTOM, LEFT], [TL, LEFT, TOP]].forEach(
-    ([corner, a, b]) => {
-      if (!((m & (1 << a)) && (m & (1 << b)))) m &= ~(1 << corner);
-    },
-  );
-  return m;
-}
-
-/** 查 47-blob 表；仍不命中就按 Hamming 距离取最近的合法掩码，绝不回退内部块。 */
-function lookupBlob(table, m) {
-  const key = canonicalMask(m);
-  if (table[key] !== undefined) return table[key];
-  let best = null;
-  Object.keys(table).forEach((k) => {
-    const d = (Number(k) ^ key).toString(2).split('1').length - 1;
-    if (!best || d < best[0]) best = [d, Number(k)];
-  });
-  return best ? table[best[1]] : table[0];
-}
-
-/** 形态学开/闭：吞掉 1 格草洞与毛刺。顺序必须早于 connectAll。 */
-function cleanGrid(grid, mats = [MAT.ROAD, MAT.WATER, MAT.DIRT]) {
-  const w = grid[0].length;
-  const h = grid.length;
-  for (let iter = 0; iter < 3; iter += 1) {
-    let changed = false;
-    mats.forEach((mat) => {
-      const nb = grid.map((row, y) => row.map((_, x) => {
-        let n = 0;
-        NEIGHBOR_DELTAS.forEach(([dx, dy]) => {
-          if (!dx && !dy) return;
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx >= 0 && ny >= 0 && ny < h && nx < w && grid[ny][nx] === mat) n += 1;
-        });
-        return n;
-      }));
-      for (let y = 0; y < h; y += 1) {
-        for (let x = 0; x < w; x += 1) {
-          const orth = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(
-            ([dx, dy]) => grid[y + dy]?.[x + dx] === mat,
-          ).length;
-          const c = grid[y][x];
-          if (c !== mat && (nb[y][x] >= 6 || orth >= 3)) {
-            grid[y][x] = mat;
-            changed = true;
-          } else if (c === mat && nb[y][x] <= 1) {
-            grid[y][x] = MAT.GRASS;
-            changed = true;
-          }
-        }
-      }
-    });
-    if (!changed) break;
-  }
-}
-
-/** 洪泛填充去掉湖里的"孤岛"（从图边可达的草地之外全部并入水面）。 */
-function fillLakes(grid) {
-  const w = grid[0].length;
-  const h = grid.length;
-  const seen = grid.map((row) => row.map(() => false));
-  const stack = [];
-  for (let x = 0; x < w; x += 1) {
-    stack.push([x, 0], [x, h - 1]);
-  }
-  for (let y = 0; y < h; y += 1) {
-    stack.push([0, y], [w - 1, y]);
-  }
-  while (stack.length) {
-    const [x, y] = stack.pop();
-    if (x < 0 || y < 0 || y >= h || x >= w || seen[y][x]) continue;
-    seen[y][x] = true;
-    if (grid[y][x] === MAT.WATER) continue;
-    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => stack.push([x + dx, y + dy]));
-  }
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      if (grid[y][x] !== MAT.WATER && !seen[y][x]) grid[y][x] = MAT.WATER;
-    }
-  }
-}
-
-function componentsOf(grid, mat) {
-  const w = grid[0].length;
-  const h = grid.length;
-  const seen = new Set();
-  const out = [];
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      if (grid[y][x] !== mat || seen.has(y * w + x)) continue;
-      const stack = [[x, y]];
-      const comp = [];
-      seen.add(y * w + x);
-      while (stack.length) {
-        const [cx, cy] = stack.pop();
-        comp.push([cx, cy]);
-        NEIGHBOR_DELTAS.forEach(([dx, dy]) => {
-          const nx = cx + dx;
-          const ny = cy + dy;
-          const k = ny * w + nx;
-          if (nx < 0 || ny < 0 || ny >= h || nx >= w || seen.has(k)) return;
-          if (grid[ny][nx] === mat) {
-            seen.add(k);
-            stack.push([nx, ny]);
-          }
-        });
-      }
-      out.push(comp);
-    }
-  }
-  return out;
-}
-
-/** 把所有孤立块接回最大块（多源 BFS 最短桥接）。返回补接格数。 */
-function connectAll(grid, mat = MAT.ROAD, avoid = [MAT.WATER]) {
-  const comps = componentsOf(grid, mat).sort((a, b) => b.length - a.length);
-  if (comps.length <= 1) return 0;
-  const w = grid[0].length;
-  const h = grid.length;
-  const main = new Set(comps[0].map(([x, y]) => (y * w) + x));
-  let bridges = 0;
-  comps.slice(1).forEach((comp) => {
-    const target = new Set(comp.map(([x, y]) => (y * w) + x));
-    const prev = new Map();
-    const queue = [...comps[0]];
-    queue.forEach(([x, y]) => prev.set((y * w) + x, null));
-    let hit = null;
-    while (queue.length && !hit) {
-      const [x, y] = queue.shift();
-      for (let dy = -1; dy <= 1 && !hit; dy += 1) {
-        for (let dx = -1; dx <= 1 && !hit; dx += 1) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < 0 || ny < 0 || ny >= h || nx >= w) continue;
-          const k = ny * w + nx;
-          if (prev.has(k)) continue;
-          prev.set(k, [x, y]);
-          if (target.has(k)) {
-            hit = k;
-            break;
-          }
-          const cell = grid[ny][nx];
-          if (avoid.includes(cell) || cell === mat) continue;
-          queue.push([nx, ny]);
-        }
-      }
-    }
-    if (hit === null) return;
-    let cur = hit;
-    while (cur !== null && !main.has(cur)) {
-      const [x, y] = [cur % w, Math.floor(cur / w)];
-      grid[y][x] = mat;
-      main.add(cur);
-      bridges += 1;
-      const p = prev.get(cur);
-      cur = p ? ((p[1] * w) + p[0]) : null;
-    }
-  });
-  return bridges;
-}
-
-/** 门前坪：实心矩形（不能用圆盘笔刷——cleanGrid 会把小圆块当毛刺删掉）。 */
-function gridDoorApron(grid, cx, by, wTiles = 3, dTiles = 2, mat = MAT.ROAD) {
-  gridFill(grid, cx - Math.floor(wTiles / 2), by + 1,
-    cx - Math.floor(wTiles / 2) + wTiles - 1, by + dTiles, mat);
-}
-
-/** 校验：建筑占地互不重叠且至少隔 minGap 格。返回违规对。 */
-function footprintsGapOk(boxes, minGap = 2) {
-  const bad = [];
-  for (let i = 0; i < boxes.length; i += 1) {
-    for (let j = i + 1; j < boxes.length; j += 1) {
-      const [ax0, ay0, ax1, ay1] = boxes[i];
-      const [bx0, by0, bx1, by1] = boxes[j];
-      const dx = Math.max(bx0 - ax1 - 1, ax0 - bx1 - 1, 0);
-      const dy = Math.max(by0 - ay1 - 1, ay0 - by1 - 1, 0);
-      const gap = Math.max(dx, dy);
-      if (gap < minGap) bad.push([i, j, gap]);
-    }
-  }
-  return bad;
-}
-
-/**
- * 把材质网格烘焙成 gid 数组：单格用 SRW_ATLAS.single，路/水/土/栅栏走 47-blob 查表。
- * blobTables 可追加额外表（如 fence），按材质 -> 表名映射取。
- */
-function bakeGrid(grid, blobFor) {
-  const w = grid[0].length;
-  const h = grid.length;
-  const data = emptyData(w, h);
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const mat = grid[y][x];
-      const table = blobFor(mat);
-      data[(y * w) + x] = table === undefined
-        ? gid(SRW_SINGLE.grass)
-        : gid(lookupBlob(table, gridMaskOf(grid, mat, x, y)));
-    }
-  }
-  return data;
-}
-
+const NEIGHBOR_DELTAS = [
+  [0, -1], [1, -1], [1, 0], [1, 1],
+  [0, 1], [-1, 1], [-1, 0], [-1, -1],
+];
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -389,57 +63,1665 @@ function mulberry32(seed) {
   };
 }
 
-/** 撒一些装饰 tile，给定区域内随机点，避开 buildings 层占用的位置 */
+function makeGrid(w, h, fill = MAT.GRASS) {
+  return Array.from({ length: h }, () => new Array(w).fill(fill));
+}
 
+function inBounds(x, y) {
+  return x >= 0 && y >= 0 && x < W && y < H;
+}
 
-// ---------- 通用 Tilemap JSON 构造 ----------
+function gridFill(grid, x0, y0, x1, y1, mat) {
+  for (let y = Math.max(0, y0); y <= Math.min(H - 1, y1); y += 1) {
+    for (let x = Math.max(0, x0); x <= Math.min(W - 1, x1); x += 1) {
+      grid[y][x] = mat;
+    }
+  }
+}
 
-/**
- * 把 layer + objects spec 包成完整 Phaser tilemap JSON
- * @param {object} spec
- * @param {string} spec.key - 地图 key (town_hub)
- * @param {number} spec.width - 列数
- * @param {number} spec.height - 行数
- * @param {string} spec.tileset - tileset name (kenney_tiny_town | kenney_tiny_dungeon)
- * @param {number[]} spec.ground - 长度 w*h 的 gid 数组
- * @param {number[]} spec.buildings - 长度 w*h
- * @param {number[]} spec.decoration - 长度 w*h
- * @param {object[]} spec.objects - object 数组
- */
-function buildMapJson(spec) {
-  const tilesetMeta = TILESET_META[spec.tileset];
-  if (!tilesetMeta) {
-    throw new Error(`Unknown tileset: ${spec.tileset}`);
+function gridStampDisc(grid, cx, cy, r, mat) {
+  for (let y = Math.max(0, Math.floor(cy - r - 1)); y <= Math.min(H - 1, Math.ceil(cy + r + 1)); y += 1) {
+    for (let x = Math.max(0, Math.floor(cx - r - 1)); x <= Math.min(W - 1, Math.ceil(cx + r + 1)); x += 1) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) {
+        grid[y][x] = mat;
+      }
+    }
+  }
+}
+
+function gridPaintRibbon(grid, pts, radius, mat) {
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[i + 1];
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist * 5));
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps;
+      gridStampDisc(grid, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radius, mat);
+    }
+  }
+}
+
+function gridStampOrganicEllipse(grid, cx, cy, rx, ry, mat, seed = 1, wob = 0.14) {
+  for (let y = Math.max(0, Math.floor(cy - ry - 2)); y <= Math.min(H - 1, Math.ceil(cy + ry + 2)); y += 1) {
+    for (let x = Math.max(0, Math.floor(cx - rx - 2)); x <= Math.min(W - 1, Math.ceil(cx + rx + 2)); x += 1) {
+      const ang = Math.atan2(y - cy, x - cx);
+      const k = 1 + Math.sin(ang * 3 + seed) * wob * 0.6 + Math.cos(ang * 5 - seed * 1.3) * wob * 0.4;
+      if (((x - cx) / (rx * k)) ** 2 + ((y - cy) / (ry * k)) ** 2 <= 1) {
+        grid[y][x] = mat;
+      }
+    }
+  }
+}
+
+function smoothMaterial(grid, mat) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    const copy = grid.map((r) => r.slice());
+    for (let y = 1; y < H - 1; y += 1) {
+      for (let x = 1; x < W - 1; x += 1) {
+        const orth = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => copy[y + dy][x + dx] === mat).length;
+        if (copy[y][x] !== mat && orth >= 3) grid[y][x] = mat;
+        if (copy[y][x] === mat && orth === 0) grid[y][x] = MAT.GRASS;
+      }
+    }
+  }
+}
+
+function canonicalMask(m) {
+  const TOP = 0, TR = 1, RIGHT = 2, BR = 3, BOTTOM = 4, BL = 5, LEFT = 6, TL = 7;
+  for (const [corner, a, b] of [[TR, TOP, RIGHT], [BR, RIGHT, BOTTOM], [BL, BOTTOM, LEFT], [TL, LEFT, TOP]]) {
+    if (!((m & (1 << a)) && (m & (1 << b)))) m &= ~(1 << corner);
+  }
+  return m;
+}
+
+function maskOf(grid, matchFn, x, y) {
+  let m = 0;
+  for (let bit = 0; bit < 8; bit += 1) {
+    const [dx, dy] = NEIGHBOR_DELTAS[bit];
+    const nx = x + dx;
+    const ny = y + dy;
+    if (inBounds(nx, ny) && matchFn(grid[ny][nx], nx, ny)) {
+      m |= 1 << bit;
+    }
+  }
+  return canonicalMask(m);
+}
+
+function lookupBlob(table, m) {
+  const key = String(canonicalMask(m));
+  if (table[key] !== undefined) return table[key];
+  let best = null;
+  for (const k of Object.keys(table)) {
+    const d = (Number(k) ^ Number(key)).toString(2).split('1').length - 1;
+    if (!best || d < best[0]) best = [d, k];
+  }
+  return best ? table[best[1]] : table['0'];
+}
+
+function rectIntersects(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+async function buildTownHub() {
+  const manifest = JSON.parse(await fs.readFile(MANIFEST_PATH, 'utf8'));
+  const S = manifest.tileset.single;
+  const B = manifest.tileset.blob;
+  const gid = (idx) => idx + 1;
+
+  const rand = mulberry32(0x20261129);
+  const grid = makeGrid(W, H, MAT.GRASS);
+  const ground = new Array(W * H).fill(gid(S.grass));
+  const detailLayer = new Array(W * H).fill(0);
+  const decoration = new Array(W * H).fill(0);
+
+  // =========================================================================
+  // 1. 路网骨架与水系
+  // =========================================================================
+  const roadSkeleton = [
+    { tier: 'arterial', name: '图书馆大道', pts: [[23, 24], [17, 24], [12, 24]] },
+    { tier: 'arterial', name: '工坊大道', pts: [[33, 23], [38, 23], [43, 23]] },
+    { tier: 'loop', name: '听涛湖畔小径', pts: [[43, 23], [44, 26], [47, 27], [49, 27]] },
+    { tier: 'loop', name: '湖西连廊道', pts: [[44, 26], [43, 29], [41, 32], [41, 35]] },
+    { tier: 'arterial', name: '会馆林荫道', pts: [[32, 27], [32, 31], [32, 34], [36, 35]] },
+    { tier: 'loop', name: '南东环道', pts: [[36, 35], [32, 36], [29, 36]] },
+    { tier: 'loop', name: '湖畔观景道', pts: [[36, 35], [40, 35], [42, 35]] },
+    { tier: 'loop', name: '西苑书香巷', pts: [[12, 24], [14, 27], [14, 31], [14, 34], [15, 36], [19, 36], [24, 36], [27, 36]] },
+    { tier: 'loop', name: '书香门前径', pts: [[14, 34], [10, 34]] },
+    { tier: 'loop', name: '北麓听泉道', pts: [[27, 16], [22, 15], [17, 14], [12, 13], [8, 12]] },
+    { tier: 'loop', name: '青松林荫道', pts: [[8, 12], [6, 16], [6, 21], [8, 24], [12, 24]] },
+    { tier: 'loop', name: '菜圃田园道', pts: [[29, 16], [33, 15], [36, 13], [39, 13], [39, 17], [39, 21], [41, 23]] },
+    { tier: 'loop', name: '农园南门小径', pts: [[39, 16], [45, 16], [45, 15]] },
+  ];
+
+  for (const seg of roadSkeleton) {
+    const r = seg.tier === 'arterial' ? 1.16 : 1.02;
+    gridPaintRibbon(grid, seg.pts, r, MAT.ROAD);
   }
 
-  return {
+  // 中轴石板大道与星松广场
+  gridFill(grid, 27, 27, 29, H - 1, MAT.PLAZA);
+  gridFill(grid, 23, 21, 33, 26, MAT.PLAZA);
+  gridFill(grid, 24, 20, 32, 27, MAT.PLAZA);
+  gridFill(grid, 27, 15, 29, 20, MAT.PLAZA);
+  gridFill(grid, 25, 15, 31, 16, MAT.PLAZA);
+
+  // 沙坪与篝火空地
+  gridFill(grid, 31, 36, 34, 38, MAT.DIRT);
+  gridStampOrganicEllipse(grid, 8.5, 12, 2.4, 1.8, MAT.DIRT, 11, 0.12);
+  gridFill(grid, 5, 12, 7, 13, MAT.DIRT);
+  gridStampDisc(grid, 36, 19, 1.45, MAT.DIRT);
+
+  // 东北社区菜圃沃土
+  gridFill(grid, 41, 8, 50, 14, MAT.EARTH);
+
+  // 西北山泉池、溪流与静泉浅潭
+  gridStampOrganicEllipse(grid, 16.5, 10.3, 3.0, 2.2, MAT.POOL, 4, 0.12);
+  gridFill(grid, 15, 8, 17, 12, MAT.POOL);
+  gridFill(grid, 16, 12, 17, 16, MAT.POOL);
+  gridStampOrganicEllipse(grid, 16.8, 17.4, 2.2, 1.45, MAT.POOL, 9, 0.14);
+
+  // 东南镜湖
+  gridStampOrganicEllipse(grid, 48.0, 34.5, 5.2, 4.8, MAT.WATER, 7, 0.16);
+  gridStampOrganicEllipse(grid, 45.2, 36.2, 3.2, 2.8, MAT.WATER, 13, 0.12);
+  for (let y = 0; y < H; y += 1) {
+    if (grid[y][W - 1] === MAT.WATER) grid[y][W - 1] = MAT.GRASS;
+    if (grid[y][W - 2] === MAT.WATER) grid[y][W - 2] = MAT.GRASS;
+  }
+  for (let x = 0; x < W; x += 1) {
+    if (grid[H - 1][x] === MAT.WATER) grid[H - 1][x] = MAT.GRASS;
+    if (grid[H - 2][x] === MAT.WATER) grid[H - 2][x] = MAT.GRASS;
+  }
+
+  smoothMaterial(grid, MAT.ROAD);
+  smoothMaterial(grid, MAT.PLAZA);
+  smoothMaterial(grid, MAT.WATER);
+  smoothMaterial(grid, MAT.POOL);
+
+  // =========================================================================
+  // 2. 8 栋建筑（4 栋核心教学场馆 + 4 栋民居，与 world.json 严格一致）
+  // =========================================================================
+  const BUILDINGS = [
+    {
+      id: 'mayor_hall',
+      objectName: 'building_mayor_hall',
+      core: true,
+      houseKey: 'house_10',
+      crestKey: 'crest_mayor',
+      crestOffY: -46,
+      label: '镇长办公室',
+      district: '北区 · 镇长府',
+      purpose: '小镇接待、章节指引与学习总览。',
+      cx: 28,
+      by: 14,
+      anchor: { x: 28, y: 15 },
+      color: '#345c50',
+    },
+    {
+      id: 'library',
+      objectName: 'building_library',
+      core: true,
+      houseKey: 'house_08',
+      crestKey: 'crest_library',
+      crestOffY: -31,
+      label: '小镇图书馆',
+      district: '西区 · 静谧书苑',
+      purpose: '查阅课程讲义与学习资料，与图书管理员交谈。',
+      cx: 12,
+      by: 22,
+      anchor: { x: 12, y: 23 },
+      color: '#c28647',
+    },
+    {
+      id: 'workshop',
+      objectName: 'building_workshop',
+      core: true,
+      houseKey: 'house_04',
+      crestKey: 'crest_workshop',
+      crestOffY: -30,
+      label: '教学工坊',
+      district: '东区 · 工坊菜圃',
+      purpose: '跟随教授学习知识点并完成互动练习。',
+      cx: 43,
+      by: 21,
+      anchor: { x: 43, y: 22 },
+      color: '#b45640',
+    },
+    {
+      id: 'arena',
+      objectName: 'building_arena',
+      core: true,
+      houseKey: 'house_12',
+      crestKey: 'crest_arena',
+      crestOffY: -25,
+      label: '练习会馆',
+      district: '东南 · 会馆与镜湖',
+      purpose: '动手编写 Python 代码、运行样例并参加单元测验。',
+      cx: 36,
+      by: 33,
+      anchor: { x: 36, y: 34 },
+      color: '#466a78',
+    },
+    {
+      id: 'cottage_north',
+      objectName: 'cottage_north',
+      core: false,
+      houseKey: 'house_06',
+      label: '松岚小屋',
+      district: '东北 · 田园居所',
+      purpose: '居民住所，室内暂未开放。',
+      cx: 36,
+      by: 11,
+      anchor: { x: 36, y: 12 },
+    },
+    {
+      id: 'cottage_west',
+      objectName: 'cottage_west',
+      core: false,
+      houseKey: 'house_05',
+      label: '书香小屋',
+      district: '西南 · 林畔民居',
+      purpose: '居民住所，室内暂未开放。',
+      cx: 10,
+      by: 32,
+      anchor: { x: 10, y: 33 },
+    },
+    {
+      id: 'cottage_south',
+      objectName: 'cottage_south',
+      core: false,
+      houseKey: 'house_07',
+      label: '花篱小屋',
+      district: '南门 · 花苑民居',
+      purpose: '居民住所，室内暂未开放。',
+      cx: 19,
+      by: 34,
+      anchor: { x: 19, y: 35 },
+    },
+    {
+      id: 'cottage_lake',
+      objectName: 'cottage_lake',
+      core: false,
+      houseKey: 'house_02',
+      label: '听涛小屋',
+      district: '东南 · 镜湖畔',
+      purpose: '居民住所，室内暂未开放。',
+      cx: 49,
+      by: 25,
+      anchor: { x: 49, y: 26 },
+    },
+  ];
+
+  const buildingProtectedCells = new Set();
+  for (const b of BUILDINGS) {
+    const hm = manifest.houses[b.houseKey];
+    const [bx0, by0, bx1, by1] = hm.visualBbox;
+    const bottomY = (b.by + 1) * TILE;
+    const centerX = b.cx * TILE + TILE / 2;
+    const visLeft = centerX - hm.width / 2 + bx0;
+    const visRight = centerX - hm.width / 2 + bx1;
+    const visTop = bottomY - hm.height + by0;
+    const visBottom = bottomY - hm.height + by1;
+    const tx0 = Math.floor(visLeft / TILE);
+    const tx1 = Math.floor((visRight - 1) / TILE);
+    const ty0 = Math.floor(visTop / TILE);
+    const ty1 = Math.floor((visBottom - 1) / TILE);
+
+    const apronMat = b.id === 'mayor_hall' ? MAT.PLAZA : MAT.ROAD;
+    gridFill(grid, b.cx - 1, b.by + 1, b.cx + 1, b.by + 2, apronMat);
+
+    const badCells = [];
+    for (let ty = ty0; ty <= ty1; ty += 1) {
+      for (let tx = tx0; tx <= tx1; tx += 1) {
+        if (inBounds(tx, ty) && grid[ty][tx] !== MAT.GRASS) {
+          badCells.push(`(${tx},${ty}:mat=${grid[ty][tx]})`);
+        }
+      }
+    }
+    if (badCells.length) {
+      throw new Error(`Building ${b.id} visual envelope [${tx0}..${tx1},${ty0}..${ty1}] hit non-grass: ${badCells.join(', ')}`);
+    }
+
+    for (let y = ty0 - 1; y <= b.by + 2; y += 1) {
+      for (let x = tx0 - 1; x <= tx1 + 1; x += 1) {
+        if (inBounds(x, y)) buildingProtectedCells.add(y * W + x);
+      }
+    }
+  }
+
+  gridFill(grid, 27, 36, 29, H - 1, MAT.PLAZA);
+  gridFill(grid, 26, 22, 30, 25, MAT.PLAZA);
+
+  // =========================================================================
+  // 3. 木桥与镜湖栈桥
+  // =========================================================================
+  const bridgeTiles = new Set();
+  const bridges = [
+    { id: 'bridge_brook', x0: 15, y0: 13, x1: 18, y1: 15, style: 'h', openEast: false, label: '听泉木桥' },
+    { id: 'pier_lake', x0: 42, y0: 34, x1: 46, y1: 35, style: 'h', openEast: true, label: '镜湖木栈桥' },
+  ];
+  for (const br of bridges) {
+    for (let y = br.y0; y <= br.y1; y += 1) {
+      for (let x = br.x0; x <= br.x1; x += 1) {
+        bridgeTiles.add(y * W + x);
+        const tileIdx = x === br.x0 ? S.plank_h_l : x === br.x1 ? S.plank_h_r : S.plank_h_m;
+        detailLayer[y * W + x] = gid(tileIdx);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 4. 北麓悬崖、飞瀑与翡翠矿洞景观
+  // =========================================================================
+  const cliffBlockedCells = new Set();
+  for (let x = 4; x <= 19; x += 1) {
+    const isL = x === 4;
+    const isR = x === 19;
+    const isChute = x === 15 || x === 16;
+    detailLayer[3 * W + x] = gid(isL ? S.cliff_top_l : isR ? S.cliff_top_r : S.cliff_top_c);
+    detailLayer[4 * W + x] = gid(isL ? S.cliff_mid_l : isR ? S.cliff_mid_r : S.cliff_mid_c);
+    if (!isChute) {
+      detailLayer[5 * W + x] = gid(isL ? S.cliff_edge_l : isR ? S.cliff_edge_r : S.cliff_edge_c);
+      detailLayer[6 * W + x] = gid(isL ? S.cliff_face_u_l : isR ? S.cliff_face_u_r : S.cliff_face_u_c);
+      detailLayer[7 * W + x] = gid(isL ? S.cliff_face_b_l : isR ? S.cliff_face_b_r : S.cliff_face_b_c);
+    } else {
+      grid[3][x] = MAT.POOL;
+      grid[4][x] = MAT.POOL;
+      grid[5][x] = MAT.POOL;
+      detailLayer[3 * W + x] = 0;
+      detailLayer[4 * W + x] = 0;
+      detailLayer[5 * W + x] = 0;
+    }
+    for (let y = 3; y <= 7; y += 1) {
+      cliffBlockedCells.add(y * W + x);
+      buildingProtectedCells.add(y * W + x);
+    }
+  }
+  for (const [cx, cy, skey] of [[6, 4, 'flower_d'], [8, 4, 'flower_a'], [12, 4, 'flower_c'], [18, 4, 'flower_d'], [10, 5, 'bush_a']]) {
+    decoration[cy * W + cx] = gid(S[skey]);
+  }
+
+  const MINE = { x: 7, y: 8 };
+  const mineLayout = [
+    ['rock_mound_tl', 0, 0, true], ['rock_mound_tc', 1, 0, true], ['rock_mound_tr', 2, 0, true],
+    ['rock_mound_ml', 0, 1, true], ['rock_mound_mc', 1, 1, true], ['rock_mound_mr', 2, 1, true],
+    ['rock_mound_bl', 0, 2, true], ['rock_cave_mouth', 1, 2, false], ['rock_mound_br', 2, 2, true],
+  ];
+  for (const [key, dx, dy, solid] of mineLayout) {
+    const tx = MINE.x + dx;
+    const ty = MINE.y + dy;
+    decoration[ty * W + tx] = gid(S[key]);
+    buildingProtectedCells.add(ty * W + tx);
+    if (solid) cliffBlockedCells.add(ty * W + tx);
+  }
+  grid[11][7] = MAT.DIRT;
+  grid[11][8] = MAT.DIRT;
+  grid[11][9] = MAT.DIRT;
+
+  // =========================================================================
+  // 5. 社区菜圃田垄
+  // =========================================================================
+  const soilRows = [
+    [42, 44, 9], [46, 49, 9],
+    [42, 44, 11], [46, 49, 11],
+    [42, 44, 13], [46, 49, 13],
+  ];
+  for (const [x0, x1, y] of soilRows) {
+    for (let x = x0; x <= x1; x += 1) {
+      const idx = x === x0 ? S.soil_hl : x === x1 ? S.soil_hr : S.soil_hm;
+      detailLayer[y * W + x] = gid(idx);
+      buildingProtectedCells.add(y * W + x);
+    }
+  }
+
+  // =========================================================================
+  // 6. 烘焙地面 Autotile 与动态水面格表
+  // =========================================================================
+  const waterAnimCells = [];
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const m = grid[y][x];
+      if (m === MAT.GRASS) {
+        ground[y * W + x] = gid(S.grass);
+      } else if (m === MAT.PLAZA) {
+        const mask = maskOf(grid, (v) => v === MAT.PLAZA, x, y);
+        let extMask = mask;
+        if (y === H - 1 && x >= 27 && x <= 29) {
+          extMask |= (1 << 4);
+          if (x > 27) extMask |= (1 << 5);
+          if (x < 29) extMask |= (1 << 3);
+        }
+        ground[y * W + x] = gid(lookupBlob(B.plaza, extMask));
+      } else if (m === MAT.ROAD) {
+        const mask = maskOf(grid, (v) => v === MAT.ROAD || v === MAT.PLAZA, x, y);
+        ground[y * W + x] = gid(lookupBlob(B.road, mask));
+      } else if (m === MAT.DIRT) {
+        const mask = maskOf(grid, (v) => v === MAT.DIRT, x, y);
+        ground[y * W + x] = gid(lookupBlob(B.dirt, mask));
+      } else if (m === MAT.EARTH) {
+        const mask = maskOf(grid, (v) => v === MAT.EARTH, x, y);
+        ground[y * W + x] = gid(lookupBlob(B.earth, mask));
+      } else if (m === MAT.WATER || m === MAT.POOL) {
+        const mask = maskOf(grid, (v) => v === m, x, y);
+        const kind = m === MAT.WATER ? 'water' : 'pool';
+        ground[y * W + x] = gid(lookupBlob(B[kind], mask));
+        waterAnimCells.push({ x, y, kind, mask: canonicalMask(mask) });
+      }
+    }
+  }
+
+  const lilySpots = [
+    [47, 31, 'lily_pink'], [49, 32, 'lily_a'], [50, 34, 'lily_blue'],
+    [48, 36, 'lily_b'], [46, 37, 'lily_pink'], [44, 37, 'lily_small'],
+    [51, 36, 'lily_tiny'], [45, 31, 'lily_small'],
+    [14, 10, 'lily_blue'], [18, 10, 'lily_a'], [18, 11, 'lily_small'],
+    [16, 17, 'lily_pink'], [18, 17, 'lily_small'], [15, 18, 'lily_tiny'],
+  ];
+  for (const [lx, ly, key] of lilySpots) {
+    if (inBounds(lx, ly) && (grid[ly][lx] === MAT.WATER || grid[ly][lx] === MAT.POOL) && !bridgeTiles.has(ly * W + lx)) {
+      detailLayer[ly * W + lx] = gid(S[key]);
+    }
+  }
+
+  // =========================================================================
+  // 7. 精细碰撞箱、屋檐/树冠穿透区、栅栏与户外道具
+  // =========================================================================
+  const colliders = [];
+  const overhangs = [];
+  const props = [];
+  const animProps = [];
+  const lights = [];
+  const interactables = [];
+
+  let nextPropId = 1;
+  const tileOccupiedBySolid = new Set();
+
+  const buildingRecords = [];
+  const buildingById = new Map();
+  for (const b of BUILDINGS) {
+    const hm = manifest.houses[b.houseKey];
+    const [bx0, by0, bx1, by1] = hm.visualBbox;
+    const visW = bx1 - bx0;
+    const visH = by1 - by0;
+    const bottomY = (b.by + 1) * TILE;
+    const centerX = b.cx * TILE + TILE / 2;
+    const spriteLeft = centerX - hm.width / 2;
+    const spriteTop = bottomY - hm.height;
+    const visLeft = spriteLeft + bx0;
+    const visTop = spriteTop + by0;
+
+    const wallHeight = 18;
+    const wallBox = {
+      x: Math.round(visLeft + 3),
+      y: Math.round(bottomY - wallHeight),
+      w: Math.round(visW - 6),
+      h: wallHeight - 1,
+      kind: 'building_base',
+      label: `${b.label}墙基`,
+      buildingId: b.id,
+    };
+    colliders.push(wallBox);
+
+    overhangs.push({
+      x: Math.round(visLeft),
+      y: Math.round(visTop),
+      w: Math.round(visW),
+      h: Math.round(visH - wallHeight),
+      kind: 'roof_overhang',
+      label: `${b.label}屋檐`,
+      buildingId: b.id,
+    });
+
+    const doorSpec = hm.door
+      ? {
+          doorKey: hm.door.doorKey,
+          x: Math.round(spriteLeft + hm.door.dx),
+          y: Math.round(spriteTop + hm.door.dy),
+        }
+      : null;
+
+    const windows = (hm.windows || []).map((w) => ({
+      x: Math.round(spriteLeft + w.x),
+      y: Math.round(spriteTop + w.y),
+      w: w.w,
+      h: w.h,
+    }));
+
+    const rec = {
+      ...b,
+      spriteX: centerX,
+      spriteY: bottomY,
+      width: hm.width,
+      height: hm.height,
+      visualBox: { x: Math.round(visLeft), y: Math.round(visTop), w: Math.round(visW), h: Math.round(visH) },
+      wallBox,
+      door: doorSpec,
+      windows,
+    };
+    buildingRecords.push(rec);
+    buildingById.set(b.id, rec);
+  }
+
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const idx = y * W + x;
+      if (cliffBlockedCells.has(idx)) {
+        colliders.push({ x: x * TILE, y: y * TILE, w: TILE, h: TILE, kind: 'cliff', label: '山崖/矿丘' });
+        tileOccupiedBySolid.add(idx);
+      } else if ((grid[y][x] === MAT.WATER || grid[y][x] === MAT.POOL) && !bridgeTiles.has(idx)) {
+        colliders.push({ x: x * TILE + 2, y: y * TILE + 2, w: TILE - 4, h: TILE - 4, kind: 'water', label: '水域岸线' });
+        tileOccupiedBySolid.add(idx);
+      }
+    }
+  }
+
+  // 木栅栏
+  const fenceGrid = makeGrid(W, H, 0);
+  const addFenceLine = (x0, y0, x1, y1, type) => {
+    const dx = Math.sign(x1 - x0);
+    const dy = Math.sign(y1 - y0);
+    let x = x0;
+    let y = y0;
+    while (true) {
+      if (inBounds(x, y) && grid[y][x] !== MAT.ROAD && grid[y][x] !== MAT.PLAZA && grid[y][x] !== MAT.WATER && grid[y][x] !== MAT.POOL) {
+        fenceGrid[y][x] = type;
+      }
+      if (x === x1 && y === y1) break;
+      x += dx;
+      y += dy;
+    }
+  };
+  addFenceLine(40, 7, 51, 7, 1);
+  addFenceLine(51, 7, 51, 15, 1);
+  addFenceLine(40, 7, 40, 10, 1);
+  addFenceLine(40, 13, 40, 15, 1);
+  addFenceLine(40, 15, 43, 15, 1);
+  addFenceLine(47, 15, 51, 15, 1);
+  addFenceLine(6, 31, 6, 34, 1);
+  addFenceLine(6, 34, 8, 34, 1);
+  addFenceLine(23, 33, 23, 35, 1);
+
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const ftype = fenceGrid[y][x];
+      if (!ftype) continue;
+      const mask = maskOf(fenceGrid, (v) => v === ftype, x, y);
+      const table = ftype === 2 ? B.fence_stone : B.fence_wood;
+      const tileIdx = lookupBlob(table, mask);
+      props.push({
+        id: `fence_${x}_${y}`,
+        spriteKey: 'town_tiles',
+        tileFrame: tileIdx,
+        x: x * TILE + 8,
+        y: (y + 1) * TILE,
+        depthY: (y + 1) * TILE - 2,
+        kind: ftype === 2 ? 'stone_wall' : 'wood_fence',
+        width: TILE,
+        height: TILE,
+      });
+      colliders.push({
+        x: x * TILE + 2,
+        y: y * TILE + 5,
+        w: 12,
+        h: 10,
+        kind: 'fence',
+        label: ftype === 2 ? '石矮墙' : '木栅栏',
+      });
+      tileOccupiedBySolid.add(y * W + x);
+      buildingProtectedCells.add(y * W + x);
+    }
+  }
+
+  const addProp = (opts) => {
+    const meta = manifest.props[opts.spriteKey];
+    if (!meta) throw new Error(`Missing prop in manifest: ${opts.spriteKey}`);
+    const px = opts.px ?? (opts.tx * TILE + 8);
+    const py = opts.py ?? ((opts.ty + 1) * TILE);
+    const id = opts.id || `prop_${nextPropId++}`;
+    props.push({
+      id,
+      spriteKey: opts.spriteKey,
+      x: px,
+      y: py,
+      depthY: opts.depthY ?? py,
+      kind: opts.kind || 'prop',
+      interactive: Boolean(opts.interact),
+      canopyFade: Boolean(opts.canopyFade),
+      width: meta.width,
+      height: meta.height,
+    });
+    const tcx = opts.tx ?? Math.floor(px / TILE);
+    const tcy = opts.ty ?? Math.floor((py - 4) / TILE);
+    if (inBounds(tcx, tcy)) buildingProtectedCells.add(tcy * W + tcx);
+    if (opts.solid) {
+      const cw = opts.cw ?? Math.max(8, Math.min(meta.width - 4, 24));
+      const ch = opts.ch ?? Math.max(6, Math.min(Math.round(meta.height * 0.45), 14));
+      colliders.push({
+        x: Math.round(px - cw / 2),
+        y: Math.round(py - ch - (opts.cyOff ?? 1)),
+        w: Math.round(cw),
+        h: Math.round(ch),
+        kind: opts.colliderKind || 'prop',
+        label: opts.label || opts.spriteKey,
+        propId: id,
+        allowOnPlaza: Boolean(opts.allowOnPlaza),
+      });
+      if (inBounds(tcx, tcy)) tileOccupiedBySolid.add(tcy * W + tcx);
+    }
+    if (opts.overhang && meta.height > 20) {
+      const ch = opts.ch ?? 10;
+      overhangs.push({
+        x: Math.round(px - meta.width / 2),
+        y: Math.round(py - meta.height),
+        w: meta.width,
+        h: Math.max(8, meta.height - ch - 2),
+        kind: opts.overhangKind || 'canopy_overhang',
+        label: opts.label ? `${opts.label}上方遮挡` : '树冠遮挡',
+        propId: id,
+      });
+    }
+    if (opts.light) {
+      lights.push({
+        x: px + (opts.lightXOff ?? 0),
+        y: py - (opts.lightYOff ?? Math.round(meta.height * 0.65)),
+        radius: opts.light.radius ?? 44,
+        color: opts.light.color ?? 0xffcc78,
+        alpha: opts.light.alpha ?? 0.62,
+        flicker: opts.light.flicker ?? 0.06,
+        alwaysOn: Boolean(opts.light.alwaysOn),
+        kind: opts.light.kind || 'lamp',
+      });
+    }
+    if (opts.interact) {
+      interactables.push({
+        id,
+        ...opts.interact,
+        x: px,
+        y: py - 4,
+        tileX: tcx,
+        tileY: tcy,
+      });
+    }
+  };
+
+  // =========================================================================
+  // 8. 地标道具、场景细节与户外轻量互动（已彻底移除宝箱与调试/演示文案）
+  // =========================================================================
+  addProp({
+    id: 'plaza_well',
+    spriteKey: 'well_full',
+    tx: 28, ty: 23,
+    px: 28 * TILE + 8, py: 24 * TILE + 2,
+    solid: true, cw: 24, ch: 15, colliderKind: 'landmark', allowOnPlaza: true, label: '星松许愿泉井',
+    interact: {
+      kind: 'well',
+      label: '星松许愿泉井',
+      actionLabel: '投币许愿',
+      radius: 30,
+    },
+  });
+  addProp({
+    id: 'plaza_noticeboard',
+    spriteKey: 'noticeboard',
+    tx: 24, ty: 21,
+    px: 24 * TILE + 12, py: 22 * TILE - 1,
+    solid: true, cw: 26, ch: 10, colliderKind: 'prop', allowOnPlaza: true, label: '小镇告示牌',
+    interact: {
+      kind: 'sign',
+      label: '小镇告示牌',
+      actionLabel: '阅读告示牌',
+      radius: 28,
+      message: '青松学镇导览：北行「镇长办公室」开启新篇章，西往「小镇图书馆」研读讲义，东入「教学工坊」巩固语法，东南「练习会馆」实战编程。',
+    },
+  });
+  addProp({
+    id: 'plaza_crystal',
+    spriteKey: 'crystal_cyan',
+    tx: 32, ty: 21,
+    px: 32 * TILE + 8, py: 22 * TILE - 1,
+    solid: true, cw: 12, ch: 9, overhang: true, overhangKind: 'tall_prop', allowOnPlaza: true, label: '风铃晶柱',
+    light: { radius: 36, color: 0x8be4f5, alpha: 0.45, flicker: 0.1, alwaysOn: false, kind: 'arcane' },
+    interact: {
+      kind: 'chime',
+      label: '风铃晶柱',
+      actionLabel: '轻触风铃晶柱',
+      radius: 26,
+    },
+  });
+  addProp({
+    id: 'bench_plaza_west',
+    spriteKey: 'bench_back',
+    tx: 24, ty: 26,
+    px: 24 * TILE + 10, py: 27 * TILE - 2,
+    solid: true, cw: 22, ch: 9, allowOnPlaza: true, label: '星松长椅（西）',
+    interact: {
+      kind: 'rest',
+      label: '星松长椅',
+      actionLabel: '在长椅小憩',
+      radius: 26,
+      message: '微风拂过星松广场，听着泉井轻响整理一下思路吧。',
+    },
+  });
+  addProp({
+    id: 'bench_plaza_east',
+    spriteKey: 'bench_back',
+    tx: 32, ty: 26,
+    px: 32 * TILE + 6, py: 27 * TILE - 2,
+    solid: true, cw: 22, ch: 9, allowOnPlaza: true, label: '星松长椅（东）',
+    interact: {
+      kind: 'rest',
+      label: '星松长椅',
+      actionLabel: '在长椅小憩',
+      radius: 26,
+      message: '坐在温暖的木长椅上，远眺广场往来的镇民与翩飞小鸟。',
+    },
+  });
+
+  addProp({
+    id: 'south_welcome_sign',
+    spriteKey: 'welcome_sign',
+    tx: 25, ty: 38,
+    px: 25 * TILE + 8, py: 39 * TILE - 2,
+    solid: true, cw: 22, ch: 9, label: '南门迎宾牌',
+    interact: {
+      kind: 'sign',
+      label: '南门迎宾牌',
+      actionLabel: '查看迎宾路牌',
+      radius: 30,
+      message: '欢迎来到 Pythontopia 青松学镇！沿石板大道向北即是星松广场与四大场馆，按 E 可与路牌、入口和小动物互动。',
+    },
+  });
+
+  // 镇长办公室门前石像与信箱
+  addProp({ spriteKey: 'statue_front', tx: 25, ty: 14, solid: true, cw: 12, ch: 8, label: '广场石像' });
+  addProp({ spriteKey: 'statue_front', tx: 31, ty: 14, solid: true, cw: 12, ch: 8, label: '广场石像' });
+  addProp({ spriteKey: 'mailbox_blue', tx: 32, ty: 14, solid: true, cw: 8, ch: 6, label: '政务信箱' });
+
+  // 图书馆露天阅读角
+  addProp({ spriteKey: 'bookshelf_out', tx: 16, ty: 20, px: 16 * TILE + 12, py: 21 * TILE, solid: true, cw: 26, ch: 10, overhang: true, label: '露天书架' });
+  addProp({ spriteKey: 'table_wood', tx: 17, ty: 22, px: 17 * TILE + 12, py: 23 * TILE - 1, solid: true, cw: 26, ch: 11, label: '露天阅读木桌' });
+  addProp({ spriteKey: 'book_06', px: 17 * TILE + 7, py: 23 * TILE - 12, depthY: 23 * TILE + 2, solid: false });
+  addProp({ spriteKey: 'book_01', px: 17 * TILE + 21, py: 23 * TILE - 12, depthY: 23 * TILE + 2, solid: false });
+  addProp({ spriteKey: 'stool', tx: 16, ty: 22, px: 16 * TILE + 4, py: 23 * TILE - 4, solid: false });
+  addProp({
+    id: 'bench_library',
+    spriteKey: 'bench_h',
+    tx: 17, ty: 26,
+    px: 17 * TILE + 12, py: 27 * TILE - 2,
+    solid: true, cw: 22, ch: 8, label: '书苑长椅',
+    interact: {
+      kind: 'rest',
+      label: '书苑长椅',
+      actionLabel: '在书苑长椅小憩',
+      radius: 28,
+      message: '树影婆娑，你在小镇图书馆外的长椅上静静回味刚学过的 Python 语法笔记。',
+    },
+  });
+  addProp({ spriteKey: 'book_07', px: 9 * TILE + 10, py: 23 * TILE - 3, depthY: 23 * TILE - 1, solid: false });
+
+  // 教学工坊货区与暖心篝火
+  addProp({ spriteKey: 'tent_orange', tx: 48, ty: 19, px: 48 * TILE + 8, py: 20 * TILE + 2, solid: true, cw: 38, ch: 11, overhang: true, label: '工坊遮阳棚' });
+  addProp({ spriteKey: 'crate_08', tx: 48, ty: 21, px: 48 * TILE + 8, py: 22 * TILE, solid: true, cw: 24, ch: 10, label: '工坊货箱' });
+  addProp({ spriteKey: 'market_stall', tx: 50, ty: 17, px: 50 * TILE + 4, py: 18 * TILE - 1, solid: true, cw: 22, ch: 10, overhang: true, label: '农园鲜果摊' });
+  addProp({ spriteKey: 'barrel_04', tx: 46, ty: 19, solid: true, cw: 11, ch: 8, label: '蓄水木桶' });
+  addProp({ spriteKey: 'barrel_01', tx: 46, ty: 20, solid: true, cw: 11, ch: 8, label: '工坊木桶' });
+  addProp({ spriteKey: 'mailbox_red', tx: 46, ty: 21, solid: true, cw: 8, ch: 6, label: '工坊信箱' });
+  addProp({ spriteKey: 'bucket_water', tx: 41, ty: 14, solid: false });
+  addProp({ spriteKey: 'stump', tx: 34, ty: 19, solid: true, cw: 12, ch: 8, label: '篝火木墩' });
+  addProp({ spriteKey: 'log_hollow', tx: 36, ty: 17, px: 36 * TILE + 8, py: 18 * TILE - 2, solid: true, cw: 34, ch: 9, label: '原木长凳' });
+
+  const campfireX = 36 * TILE + 8;
+  const campfireY = 20 * TILE - 2;
+  animProps.push({
+    id: 'workshop_campfire',
+    animKey: 'campfire',
+    x: campfireX,
+    y: campfireY,
+    depthY: campfireY,
+    kind: 'campfire',
+  });
+  colliders.push({ x: campfireX - 7, y: campfireY - 10, w: 14, h: 10, kind: 'prop', label: '工坊篝火' });
+  lights.push({ x: campfireX, y: campfireY - 12, radius: 56, color: 0xffaa52, alpha: 0.72, flicker: 0.16, alwaysOn: true, kind: 'fire' });
+  interactables.push({
+    id: 'workshop_campfire',
+    kind: 'campfire',
+    label: '工坊篝火',
+    actionLabel: '在篝火旁烤火小憩',
+    x: campfireX, y: campfireY - 4, tileX: 36, tileY: 19, radius: 28,
+    message: '你在工坊篝火旁拨旺了火星，温暖的光芒驱散了写代码的疲惫。',
+  });
+
+  // 练习会馆沙坪与金焰火把（无宝箱）
+  addProp({ spriteKey: 'crate_02', tx: 31, ty: 38, solid: true, cw: 12, ch: 9, label: '训练木箱' });
+  addProp({ spriteKey: 'crate_07', tx: 34, ty: 38, solid: true, cw: 12, ch: 9, label: '器械箱' });
+  addProp({ spriteKey: 'barrel_03', tx: 39, ty: 33, solid: true, cw: 11, ch: 8, label: '饮水桶' });
+  addProp({ spriteKey: 'potted_plant_08', px: buildingById.get('arena').wallBox.x - 7, py: buildingById.get('arena').spriteY + 2, solid: false });
+  addProp({ spriteKey: 'potted_plant_09', px: buildingById.get('arena').wallBox.x + buildingById.get('arena').wallBox.w + 7, py: buildingById.get('arena').spriteY + 2, solid: false });
+
+  for (const [id, tx, ty] of [['arena_torch_w', 35, 38], ['arena_torch_e', 39, 32]]) {
+    const px = tx * TILE + 8;
+    const py = (ty + 1) * TILE;
+    animProps.push({ id, animKey: 'torch_gold', x: px, y: py, depthY: py, kind: 'torch' });
+    colliders.push({ x: px - 4, y: py - 7, w: 8, h: 7, kind: 'torch', label: '会馆火把' });
+    lights.push({ x: px, y: py - 18, radius: 42, color: 0xffc66e, alpha: 0.65, flicker: 0.14, kind: 'fire' });
+    tileOccupiedBySolid.add(ty * W + tx);
+    buildingProtectedCells.add(ty * W + tx);
+  }
+
+  // 翡翠矿洞景观与山麓萤光蘑菇（无宝箱）
+  for (const [id, tx, ty] of [['mine_torch_w', 6, 10], ['mine_torch_e', 10, 10]]) {
+    const px = tx * TILE + 8;
+    const py = (ty + 1) * TILE;
+    animProps.push({ id, animKey: 'torch_blue', x: px, y: py, depthY: py, kind: 'torch' });
+    colliders.push({ x: px - 4, y: py - 7, w: 8, h: 7, kind: 'torch', label: '蓝焰火把' });
+    lights.push({ x: px, y: py - 18, radius: 42, color: 0x74d8f2, alpha: 0.56, flicker: 0.14, alwaysOn: true, kind: 'arcane' });
+    tileOccupiedBySolid.add(ty * W + tx);
+    buildingProtectedCells.add(ty * W + tx);
+  }
+  addProp({ spriteKey: 'log_stack', tx: 11, ty: 9, solid: true, cw: 13, ch: 10, label: '矿场原木堆' });
+  addProp({ spriteKey: 'rock_18', tx: 5, ty: 9, solid: true, cw: 14, ch: 10, label: '山麓矿石' });
+  addProp({ spriteKey: 'rock_25', tx: 12, ty: 8, solid: true, cw: 14, ch: 10, label: '山麓巨石' });
+  addProp({ spriteKey: 'rock_03', tx: 4, ty: 11, solid: true, cw: 18, ch: 10, label: '苔藓巨岩' });
+  addProp({
+    spriteKey: 'crystal_amber', tx: 11, ty: 10, solid: true, cw: 11, ch: 8, overhang: true, label: '矿洞琥珀晶石',
+    light: { radius: 34, color: 0xffbd66, alpha: 0.52, flicker: 0.12, kind: 'fire' },
+  });
+  addProp({ spriteKey: 'rock_01', tx: 14, ty: 16, solid: true, cw: 12, ch: 8, label: '溪畔青石' });
+  addProp({ spriteKey: 'rock_02', tx: 19, ty: 17, solid: true, cw: 12, ch: 8, label: '溪畔青石' });
+
+  for (const [mx, my, mkey] of [[4, 12, 'mushroom_glow_cyan'], [6, 14, 'mushroom_glow_amber'], [12, 10, 'mushroom_glow_pink'], [13, 11, 'mushroom_glow_cyan']]) {
+    decoration[my * W + mx] = gid(S[mkey]);
+    lights.push({ x: mx * TILE + 8, y: my * TILE + 8, radius: 20, color: mkey.includes('cyan') ? 0x7de6f5 : 0xffc470, alpha: 0.36, flicker: 0.08, kind: 'arcane' });
+  }
+
+  for (let py = 11; py <= 16; py += 1) {
+    for (let px = 3; px <= 7; px += 1) {
+      buildingProtectedCells.add(py * W + px);
+    }
+  }
+
+  interactables.push({
+    id: 'emerald_mine',
+    kind: 'sign',
+    label: '翡翠矿洞',
+    actionLabel: '探望翡翠矿洞',
+    x: 8 * TILE + 8, y: 11 * TILE, tileX: 8, tileY: 10, radius: 28,
+    message: '翡翠矿洞洞口燃着幽蓝火把，深处传来山泉滴落的回响；沿东侧听泉木桥可赏悬崖飞瀑与林间赤狐。',
+  });
+
+  // 瀑布、水花与湖面波纹
+  for (const wx of [15, 16]) {
+    for (const wy of [6, 7]) {
+      animProps.push({
+        id: `waterfall_${wx}_${wy}`,
+        animKey: 'waterfall',
+        x: wx * TILE + 8,
+        y: (wy + 1) * TILE,
+        depthY: -20,
+        kind: 'waterfall',
+      });
+    }
+    animProps.push({
+      id: `waterfall_splash_${wx}`,
+      animKey: 'waterfall_splash',
+      x: wx * TILE + 8,
+      y: 9 * TILE + 2,
+      depthY: -15,
+      kind: 'waterfall_splash',
+    });
+  }
+  for (const [rx, ry, akey] of [
+    [47, 33, 'water_shimmer'], [49, 35, 'water_shimmer'], [45, 36, 'water_shimmer'],
+    [48, 31, 'water_shimmer'], [16, 11, 'water_ripple'], [15, 10, 'water_ripple'], [17, 17, 'water_ripple'],
+  ]) {
+    animProps.push({
+      id: `ripple_${rx}_${ry}`,
+      animKey: akey,
+      x: rx * TILE + 8,
+      y: (ry + 1) * TILE,
+      depthY: -30,
+      kind: 'water_fx',
+    });
+  }
+  for (const [tx, ty, tkey] of [[6, 3, 'tree_08'], [9, 3, 'tree_07'], [12, 3, 'tree_09'], [18, 3, 'tree_08']]) {
+    addProp({ spriteKey: tkey, tx, ty, solid: false, depthY: ty * TILE + 12 });
+  }
+
+  // 镜湖观景牌
+  addProp({
+    id: 'lake_pier_sign',
+    spriteKey: 'sign_post',
+    tx: 46, ty: 34,
+    px: 46 * TILE + 11, py: 35 * TILE - 4,
+    solid: true, cw: 10, ch: 8, allowOnPlaza: true, label: '镜湖观景牌',
+    interact: {
+      kind: 'sign',
+      label: '镜湖观景栈桥',
+      actionLabel: '眺望镜湖',
+      radius: 26,
+      message: '微风拂过玉青湖面，睡莲随波轻漾；若想欣赏晨雾、黄昏或星夜萤火，可在「设置 → 界面」中自选小镇时辰与天气。',
+    },
+  });
+
+  // 社区菜圃农作物
+  const cropPlacements = [
+    [42, 9, 'crop_pumpkin'], [43, 9, 'crop_pumpkin'], [44, 9, 'crop_pumpkin'],
+    [46, 9, 'crop_wheat'], [47, 9, 'crop_wheat'], [48, 9, 'crop_wheat'], [49, 9, 'crop_wheat'],
+    [42, 11, 'crop_carrot'], [43, 11, 'crop_carrot'], [44, 11, 'crop_cabbage'],
+    [46, 11, 'crop_tomato'], [47, 11, 'crop_tomato'], [48, 11, 'crop_sunflower'], [49, 11, 'crop_sunflower'],
+    [42, 13, 'crop_strawberry'], [43, 13, 'crop_strawberry'], [44, 13, 'crop_strawberry'],
+    [46, 13, 'crop_blueberry'], [47, 13, 'crop_blueberry'], [48, 13, 'crop_cabbage'], [49, 13, 'crop_carrot'],
+  ];
+  for (const [cx, cy, ckey] of cropPlacements) {
+    addProp({
+      spriteKey: ckey,
+      tx: cx, ty: cy,
+      px: cx * TILE + 8,
+      py: (cy + 1) * TILE - 1,
+      solid: false,
+      kind: 'crop',
+    });
+  }
+
+  // 建筑墙角盆栽与广场花盆
+  const cornerPlanterSpecs = [
+    ['library', 'potted_plant_01', 'potted_plant_03'],
+    ['cottage_south', 'potted_plant_07', 'potted_plant_12'],
+    ['cottage_west', 'potted_plant_13', 'potted_plant_14'],
+    ['cottage_north', 'potted_plant_04', 'potted_plant_15'],
+    ['cottage_lake', 'potted_plant_10', 'potted_plant_11'],
+  ];
+  for (const [bid, leftKey, rightKey] of cornerPlanterSpecs) {
+    const rec = buildingById.get(bid);
+    const wb = rec.wallBox;
+    addProp({ spriteKey: leftKey, px: wb.x - 7, py: rec.spriteY, solid: true, cw: 10, ch: 6, label: '花盆' });
+    addProp({ spriteKey: rightKey, px: wb.x + wb.w + 7, py: rec.spriteY, solid: true, cw: 10, ch: 6, label: '花盆' });
+  }
+  for (const [skey, tx, ty] of [
+    ['potted_plant_02', 26, 19], ['potted_plant_02', 30, 19],
+    ['potted_plant_04', 26, 28], ['potted_plant_04', 30, 28],
+  ]) {
+    addProp({ spriteKey: skey, tx, ty, solid: true, cw: 10, ch: 6, label: '花盆' });
+  }
+
+  // 路灯（全部位于草地路肩，0 占道）
+  const lampPlacements = [
+    ['lamp_04', 26, 38], ['lamp_05', 30, 38],
+    ['lamp_04', 26, 33], ['lamp_05', 30, 33],
+    ['lamp_04', 26, 29], ['lamp_05', 30, 29],
+    ['lamp_01', 22, 21], ['lamp_01', 34, 21],
+    ['lamp_01', 22, 26], ['lamp_01', 34, 26],
+    ['lamp_02', 26, 18], ['lamp_02', 30, 18],
+    ['lamp_04', 19, 22], ['lamp_05', 16, 26],
+    ['lamp_04', 36, 21], ['lamp_05', 42, 25],
+    ['lamp_02', 30, 30], ['lamp_04', 43, 32],
+    ['lamp_03', 16, 33], ['lamp_03', 20, 13], ['lamp_03', 37, 15],
+  ];
+  const LAMP_BULB_OFFSET = {
+    lamp_01: { x: 0, y: 18 },
+    lamp_02: { x: 0, y: 19 },
+    lamp_03: { x: 0, y: 18 },
+    lamp_04: { x: 4, y: 14 },
+    lamp_05: { x: -4, y: 14 },
+  };
+  const lampErrors = [];
+  for (const [lkey, tx, ty] of lampPlacements) {
+    if (grid[ty][tx] !== MAT.GRASS) {
+      lampErrors.push(`${lkey} at (${tx},${ty}) mat=${grid[ty][tx]}`);
+      continue;
+    }
+    const bulb = LAMP_BULB_OFFSET[lkey] || { x: 0, y: 18 };
+    addProp({
+      spriteKey: lkey,
+      tx, ty,
+      solid: true, cw: 6, ch: 6, overhang: true, overhangKind: 'tall_prop', colliderKind: 'lamp', label: '小镇路灯',
+      lightXOff: bulb.x,
+      lightYOff: bulb.y,
+      light: { radius: 48, color: 0xffcf7a, alpha: 0.70, flicker: 0.05, kind: 'lamp' },
+    });
+  }
+  if (lampErrors.length) throw new Error(`Lamps not on GRASS: ${lampErrors.join('; ')}`);
+
+  // =========================================================================
+  // 9. 分区树种栽植（樱花 / 春橡 / 青松 / 山地冷杉）
+  // =========================================================================
+  const treeCells = new Set();
+  const plantTree = (tx, ty, treeKey, force = false) => {
+    if (!inBounds(tx, ty)) return false;
+    if (tx < 1 || tx > W - 2 || ty < 2 || ty > H - 2) return false;
+    const idx = ty * W + tx;
+    if (grid[ty][tx] !== MAT.GRASS) return false;
+    if (bridgeTiles.has(idx) || tileOccupiedBySolid.has(idx)) return false;
+    if (!force && buildingProtectedCells.has(idx)) return false;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (treeCells.has((ty + dy) * W + (tx + dx))) return false;
+      }
+    }
+    const meta = manifest.props[treeKey];
+    const spanW = meta.baseSpan ? (meta.baseSpan[1] - meta.baseSpan[0] + 1) : 14;
+    const trunkW = Math.max(10, Math.min(16, Math.round(spanW * 0.45)));
+    const px = tx * TILE + 8;
+    const py = (ty + 1) * TILE;
+    const testBox = { x: Math.round(px - trunkW / 2), y: Math.round(py - 9), w: trunkW, h: 8 };
+    if (colliders.some((c) => rectIntersects(testBox, c))) return false;
+
+    addProp({
+      spriteKey: treeKey,
+      tx, ty,
+      solid: true,
+      cw: trunkW,
+      ch: 8,
+      cyOff: 1,
+      colliderKind: 'tree_trunk',
+      overhang: true,
+      overhangKind: 'canopy_overhang',
+      canopyFade: true,
+      label: treeKey === 'tree_15' || treeKey === 'tree_12' ? '樱花树' : '青松/绿树',
+    });
+    treeCells.add(idx);
+    return true;
+  };
+
+  const heroTrees = [
+    [23, 39, 'tree_15'], [33, 39, 'tree_15'],
+    [21, 19, 'tree_15'], [35, 19, 'tree_14'], [21, 28, 'tree_13'], [35, 28, 'tree_12'],
+    [8, 21, 'tree_15'], [15, 19, 'tree_14'], [19, 27, 'tree_12'],
+    [22, 12, 'tree_02'], [32, 10, 'tree_02'], [26, 9, 'tree_04'], [30, 9, 'tree_04'],
+    [40, 29, 'tree_15'], [42, 38, 'tree_12'], [53, 31, 'tree_14'], [53, 37, 'tree_15'],
+    [20, 9, 'tree_08'], [21, 11, 'tree_07'], [3, 17, 'tree_09'], [13, 16, 'tree_06'],
+    [52, 11, 'tree_14'], [52, 18, 'tree_11'], [34, 17, 'tree_13'],
+  ];
+  for (const [tx, ty, tkey] of heroTrees) plantTree(tx, ty, tkey, true);
+
+  const pickRegionalTree = (x, y) => {
+    const r = rand();
+    if (y < 14 && x < 24) {
+      return ['tree_07', 'tree_08', 'tree_09', 'tree_10', 'tree_02', 'tree_03'][Math.floor(r * 6)];
+    }
+    if (x > 38 && y > 24) {
+      return r < 0.25 ? 'tree_12' : ['tree_13', 'tree_14', 'tree_04', 'tree_11'][Math.floor(rand() * 4)];
+    }
+    if (x < 22 && y > 18) {
+      return r < 0.22 ? 'tree_15' : ['tree_01', 'tree_04', 'tree_13', 'tree_14'][Math.floor(rand() * 4)];
+    }
+    return ['tree_01', 'tree_02', 'tree_03', 'tree_04', 'tree_11', 'tree_13', 'tree_14'][Math.floor(r * 7)];
+  };
+
+  for (let y = 2; y < H - 1; y += 2) {
+    const shift = (y % 4 === 0) ? 0 : 1;
+    for (let x = 1 + shift; x < W - 1; x += 2) {
+      if (y >= 36 && x >= 24 && x <= 32) continue;
+      const edgeDist = Math.min(x, y, W - 1 - x, H - 1 - y);
+      if (edgeDist > 5) continue;
+      const ty = (y === 2 && rand() < 0.45) ? 3 : (y === H - 2 && rand() < 0.35) ? H - 3 : y;
+      const prob = edgeDist <= 2 ? 0.78 : edgeDist <= 4 ? 0.42 : 0.2;
+      if (rand() < prob) plantTree(x, ty, pickRegionalTree(x, ty));
+    }
+  }
+
+  const pocketGroves = [
+    [17, 29, 2.8, 2.0], [21, 17, 2.0, 1.5], [34, 17, 1.8, 1.4],
+    [25, 8, 5.5, 2.5], [37, 7, 4.0, 2.0], [18, 39, 4.5, 2.0], [38, 40, 4.5, 2.0],
+  ];
+  for (const [gx, gy, rx, ry] of pocketGroves) {
+    for (let y = Math.floor(gy - ry); y <= Math.ceil(gy + ry); y += 2) {
+      const shift = Math.abs(y) % 4 === 0 ? 0 : 1;
+      for (let x = Math.floor(gx - rx) + shift; x <= Math.ceil(gx + rx); x += 2) {
+        const d = Math.hypot((x - gx) / rx, (y - gy) / ry);
+        if (d <= 1 && rand() < 0.72 - 0.35 * d) plantTree(x, y, pickRegionalTree(x, y));
+      }
+    }
+  }
+
+  // =========================================================================
+  // 10. 野花草甸与细草叶
+  // =========================================================================
+  const FLOWERS = [S.flower_a, S.flower_b, S.flower_c, S.flower_d, S.flower_e];
+  const SOFT_TUFTS = [S.blade_b, S.blade_c];
+  for (let y = 1; y < H - 1; y += 1) {
+    for (let x = 1; x < W - 1; x += 1) {
+      const idx = y * W + x;
+      if (grid[y][x] !== MAT.GRASS || decoration[idx] !== 0 || detailLayer[idx] !== 0) continue;
+      if (tileOccupiedBySolid.has(idx)) continue;
+      const nearPath = NEIGHBOR_DELTAS.some(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        return inBounds(nx, ny) && (grid[ny][nx] === MAT.ROAD || grid[ny][nx] === MAT.PLAZA || grid[ny][nx] === MAT.WATER || grid[ny][nx] === MAT.POOL);
+      });
+      const r = rand();
+      if (nearPath && r < 0.21) {
+        decoration[idx] = gid(r < 0.10 ? FLOWERS[Math.floor(rand() * FLOWERS.length)] : SOFT_TUFTS[Math.floor(rand() * SOFT_TUFTS.length)]);
+      } else if (!buildingProtectedCells.has(idx) && r < 0.11) {
+        decoration[idx] = gid(r < 0.055 ? FLOWERS[Math.floor(rand() * FLOWERS.length)] : SOFT_TUFTS[Math.floor(rand() * SOFT_TUFTS.length)]);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 11. 菜圃农夫、漫步村民与严格锁色生态动物（4 位核心教学角色严格留驻室内）
+  // =========================================================================
+  const farmers = [
+    {
+      id: 'farmer_water',
+      name: '田伯',
+      spriteKey: 'farm_water',
+      tileX: 45, tileY: 10,
+      row: 0,
+      lines: ['田伯：“这批南瓜和番茄长势正好！每天坚持写几行 Python 代码，收获同样丰硕。”'],
+    },
+    {
+      id: 'farmer_hoe',
+      name: '麦青',
+      spriteKey: 'farm_hoe',
+      tileX: 45, tileY: 12,
+      row: 2,
+      lines: ['麦青：“松好土才能长出好麦穗，打牢变量、函数和循环的基本功也是同样的道理！”'],
+    },
+  ];
+  for (const f of farmers) {
+    const px = f.tileX * TILE + 8;
+    const py = (f.tileY + 1) * TILE - 2;
+    colliders.push({ x: px - 5, y: py - 7, w: 10, h: 7, kind: 'npc', label: f.name });
+    interactables.push({
+      id: `farmer_${f.id}`,
+      kind: 'villager',
+      label: `菜圃农人 · ${f.name}`,
+      actionLabel: `向${f.name}打招呼`,
+      message: f.lines[0],
+      x: px, y: py - 2, tileX: f.tileX, tileY: f.tileY, radius: 28,
+    });
+  }
+
+  const villagers = [
+    {
+      id: 'villager_plaza',
+      name: '小禾',
+      spriteKey: 'chara_5',
+      speed: 22,
+      waypoints: [[26, 25], [26, 22], [30, 22], [30, 25]],
+      lines: ['星松广场的许愿泉井清澈见底，傍晚亮起路灯的时候最适合来这里散步。'],
+    },
+    {
+      id: 'villager_south',
+      name: '阿远',
+      spriteKey: 'chara_13',
+      speed: 20,
+      waypoints: [[28, 36], [22, 36], [15, 36], [22, 36]],
+      lines: ['刚在小镇图书馆读完今天的讲义，沿着石板道慢悠悠走回去真舒心。'],
+    },
+    {
+      id: 'villager_lake',
+      name: '清岚',
+      spriteKey: 'chara_24',
+      speed: 19,
+      waypoints: [[37, 35], [44, 35], [44, 34], [40, 35]],
+      lines: ['站在镜湖栈桥边吹吹风，写代码遇到难题时换个思路常常就豁然开朗了。'],
+    },
+    {
+      id: 'villager_west',
+      name: '知夏',
+      spriteKey: 'chara_15',
+      speed: 20,
+      waypoints: [[21, 24], [16, 24], [13, 24], [16, 24]],
+      lines: ['西苑书香巷很安静，读完讲义后去教学工坊做几道练习刚好顺路。'],
+    },
+  ];
+
+  // 严格锁色小鸟（colorIdx === birdN - 1，停歇帧严格使用 colorIdx / colorIdx + 6）
+  const wildlife = [
+    { id: 'bird_plaza_1', species: 'bird', spriteKey: 'bird4', colorIdx: 3, facingLeft: false, x: 25 * TILE + 6, y: 24 * TILE + 8, homeX: 25 * TILE + 6, homeY: 24 * TILE + 8, name: '小蓝雀' },
+    { id: 'bird_plaza_2', species: 'bird', spriteKey: 'bird1', colorIdx: 0, facingLeft: true, x: 31 * TILE + 10, y: 24 * TILE + 4, homeX: 31 * TILE + 10, homeY: 24 * TILE + 4, name: '广场白鸽' },
+    { id: 'bird_lib_1', species: 'bird', spriteKey: 'bird2', colorIdx: 1, facingLeft: false, x: 16 * TILE + 8, y: 25 * TILE + 6, homeX: 16 * TILE + 8, homeY: 25 * TILE + 6, name: '书苑麻雀' },
+    { id: 'bird_lib_2', species: 'bird', spriteKey: 'bird3', colorIdx: 2, facingLeft: true, x: 13 * TILE + 6, y: 27 * TILE + 8, homeX: 13 * TILE + 6, homeY: 27 * TILE + 8, name: '林间红雀' },
+    { id: 'bird_south', species: 'bird', spriteKey: 'bird5', colorIdx: 4, facingLeft: false, x: 25 * TILE + 6, y: 33 * TILE + 10, homeX: 25 * TILE + 6, homeY: 33 * TILE + 10, name: '绿绣眼' },
+    { id: 'bird_lake', species: 'bird', spriteKey: 'bird6', colorIdx: 5, facingLeft: true, x: 41 * TILE + 8, y: 31 * TILE + 8, homeX: 41 * TILE + 8, homeY: 31 * TILE + 8, name: '湖畔灰雀' },
+    {
+      id: 'cat_tuanzi',
+      species: 'cat_sleep',
+      spriteKey: 'cat1',
+      sleepFrame: 0,
+      name: '橘猫团子',
+      x: 23 * TILE + 8, y: 25 * TILE + 12,
+      petMsg: '橘猫团子眯着眼抬头蹭了蹭你的掌心，发出满足的呼噜声，又安心蜷回石板上。',
+    },
+    {
+      id: 'cat_momo',
+      species: 'cat_roam',
+      spriteKey: 'cat3',
+      name: '花猫墨墨',
+      x: 15 * TILE + 8, y: 24 * TILE + 10,
+      roamRadius: 30,
+      petMsg: '花猫墨墨轻蹭了蹭你的裤脚，尾巴高高竖成一个优雅的问号。',
+    },
+    {
+      id: 'bunny_snow',
+      species: 'bunny',
+      spriteKey: 'bunny1',
+      name: '菜圃小白兔',
+      x: 44 * TILE + 8, y: 16 * TILE + 8,
+      roamRadius: 28,
+      petMsg: '小白兔竖起长耳朵蹦了两下，似乎很惦记菜圃里的脆胡萝卜。',
+    },
+    {
+      id: 'bunny_hazel',
+      species: 'bunny',
+      spriteKey: 'bunny2',
+      name: '草甸棕兔',
+      x: 21 * TILE + 8, y: 30 * TILE + 8,
+      roamRadius: 26,
+      petMsg: '草甸棕兔敏捷地原地转了一圈，毛茸茸的模样让人心情舒畅。',
+    },
+    {
+      id: 'fox_amber',
+      species: 'fox',
+      spriteKey: 'fox1',
+      name: '林间赤狐',
+      x: 13 * TILE + 8, y: 12 * TILE + 8,
+      roamRadius: 28,
+      petMsg: '林间赤狐歪着脑袋打量了你一会儿，轻摇蓬松的尾巴向你致意。',
+    },
+  ];
+
+  // =========================================================================
+  // 12. 强不变量审计（0 碰撞重叠、0 路灯占道、0 村民穿墙、小鸟严格锁色）
+  // =========================================================================
+  const auditErrors = [];
+  const nonTerrainColliders = colliders.filter((c) => c.kind !== 'water' && c.kind !== 'cliff');
+  for (let i = 0; i < nonTerrainColliders.length; i += 1) {
+    for (let j = i + 1; j < nonTerrainColliders.length; j += 1) {
+      if (rectIntersects(nonTerrainColliders[i], nonTerrainColliders[j])) {
+        auditErrors.push(`OVERLAP: ${nonTerrainColliders[i].label} <-> ${nonTerrainColliders[j].label}`);
+      }
+    }
+  }
+  for (const c of nonTerrainColliders) {
+    if (c.kind === 'building_base' || c.kind === 'npc' || c.kind === 'tree_trunk') continue;
+    const tx = Math.floor((c.x + c.w / 2) / TILE);
+    const ty = Math.floor((c.y + c.h / 2) / TILE);
+    if (!inBounds(tx, ty)) continue;
+    const mat = grid[ty][tx];
+    if (mat === MAT.ROAD) auditErrors.push(`ON_ROAD: "${c.label}" (${c.kind}) at (${tx},${ty})`);
+    if (mat === MAT.PLAZA && !c.allowOnPlaza) auditErrors.push(`ON_PLAZA: "${c.label}" (${c.kind}) at (${tx},${ty})`);
+  }
+  for (const v of villagers) {
+    for (let i = 0; i < v.waypoints.length; i += 1) {
+      const a = v.waypoints[i];
+      const b = v.waypoints[(i + 1) % v.waypoints.length];
+      const x0 = a[0] * TILE + 8;
+      const y0 = a[1] * TILE + 12;
+      const x1 = b[0] * TILE + 8;
+      const y1 = b[1] * TILE + 12;
+      const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2));
+      for (let s = 0; s <= steps; s += 1) {
+        const px = x0 + ((x1 - x0) * s) / steps;
+        const py = y0 + ((y1 - y0) * s) / steps;
+        const box = { x: px - 5, y: py - 7, w: 10, h: 7 };
+        const hit = colliders.find((c) => rectIntersects(box, c));
+        if (hit) {
+          auditErrors.push(`VILLAGER_HIT: ${v.id} [${a}]->[${b}] hits "${hit.label}"`);
+          break;
+        }
+      }
+    }
+  }
+  for (const w of wildlife) {
+    if (w.species === 'bird') {
+      const expected = manifest.animals[w.spriteKey]?.colorIdx;
+      if (expected !== w.colorIdx) {
+        auditErrors.push(`BIRD_COLOR: ${w.id} colorIdx=${w.colorIdx} != ${w.spriteKey} (${expected})`);
+      }
+    }
+  }
+  if (auditErrors.length) {
+    throw new Error('Invariant audit failed:\n  - ' + auditErrors.join('\n  - '));
+  }
+
+  // =========================================================================
+  // 13. 寻路网格与连通性校验
+  // =========================================================================
+  const navGrid = new Array(W * H).fill(0);
+  const collisionTileLayer = new Array(W * H).fill(0);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      const idx = y * W + x;
+      const probe = { x: x * TILE + 4, y: y * TILE + 6, w: 8, h: 6 };
+      const hits = colliders.some((c) => rectIntersects(probe, c));
+      if (hits) {
+        navGrid[idx] = 9;
+        collisionTileLayer[idx] = 1;
+      } else if (bridgeTiles.has(idx)) {
+        navGrid[idx] = 4;
+      } else if (grid[y][x] === MAT.PLAZA) {
+        navGrid[idx] = 2;
+      } else if (grid[y][x] === MAT.ROAD) {
+        navGrid[idx] = 1;
+      } else if (grid[y][x] === MAT.DIRT || grid[y][x] === MAT.EARTH) {
+        navGrid[idx] = 3;
+      } else {
+        navGrid[idx] = 0;
+      }
+    }
+  }
+
+  const isPaved = (x, y) => {
+    if (!inBounds(x, y)) return false;
+    const idx = y * W + x;
+    if (navGrid[idx] === 9) return false;
+    return bridgeTiles.has(idx) || grid[y][x] === MAT.ROAD || grid[y][x] === MAT.PLAZA || grid[y][x] === MAT.DIRT;
+  };
+  const SPAWN = { tileX: 28, tileY: 38, direction: 'up' };
+  if (navGrid[SPAWN.tileY * W + SPAWN.tileX] === 9) throw new Error('Spawn tile is blocked!');
+
+  const visitedWalk = new Set([SPAWN.tileY * W + SPAWN.tileX]);
+  const q = [[SPAWN.tileX, SPAWN.tileY]];
+  for (let i = 0; i < q.length; i += 1) {
+    const [cx, cy] = q[i];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny)) continue;
+      const k = ny * W + nx;
+      if (visitedWalk.has(k) || navGrid[k] === 9) continue;
+      visitedWalk.add(k);
+      q.push([nx, ny]);
+    }
+  }
+
+  const visitedPaved = new Set([SPAWN.tileY * W + SPAWN.tileX]);
+  const qp = [[SPAWN.tileX, SPAWN.tileY]];
+  for (let i = 0; i < qp.length; i += 1) {
+    const [cx, cy] = qp[i];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny)) continue;
+      const k = ny * W + nx;
+      if (visitedPaved.has(k) || !isPaved(nx, ny)) continue;
+      visitedPaved.add(k);
+      qp.push([nx, ny]);
+    }
+  }
+
+  for (const b of buildingRecords) {
+    const ak = b.anchor.y * W + b.anchor.x;
+    if (!visitedWalk.has(ak)) throw new Error(`Building anchor unreachable: ${b.id}`);
+    if (!visitedPaved.has(ak)) throw new Error(`Building anchor not on paved network: ${b.id}`);
+    if (b.core) {
+      const backKey = (b.by - 1) * W + b.cx;
+      if (!visitedWalk.has(backKey)) throw new Error(`Behind-roof tile blocked for ${b.id}`);
+    }
+  }
+  for (const it of interactables) {
+    let ok = false;
+    for (let dy = -2; dy <= 2 && !ok; dy += 1) {
+      for (let dx = -2; dx <= 2 && !ok; dx += 1) {
+        const tx = it.tileX + dx;
+        const ty = it.tileY + dy;
+        if (inBounds(tx, ty) && visitedWalk.has(ty * W + tx)) {
+          if (Math.hypot(tx * TILE + 8 - it.x, ty * TILE + 8 - it.y) <= it.radius) ok = true;
+        }
+      }
+    }
+    if (!ok) throw new Error(`Interactable unreachable: ${it.id}`);
+  }
+
+  // =========================================================================
+  // 14. 周边自然疏密林带（覆盖 renderBounds，确保入场背景与漫游无黑边）
+  // =========================================================================
+  const renderBounds = { x: -14, y: -12, width: W + 28, height: H + 24 };
+  const surroundTrees = [];
+  const surRand = mulberry32(0x91827364);
+  const placedSurround = [];
+
+  const pickSurroundSpecies = (px, py) => {
+    const tx = px / TILE;
+    const ty = py / TILE;
+    const r = surRand();
+    if (ty < 14 && tx < 26) {
+      return ['tree_07', 'tree_08', 'tree_09', 'tree_10', 'tree_02', 'tree_03'][Math.floor(r * 6)];
+    }
+    if (tx > 38 && ty > 22 && r < 0.16) return r < 0.08 ? 'tree_15' : 'tree_12';
+    if (tx < 18 && ty > 22 && r < 0.14) return 'tree_12';
+    return ['tree_01', 'tree_02', 'tree_03', 'tree_04', 'tree_07', 'tree_08', 'tree_11', 'tree_13', 'tree_14'][Math.floor(r * 9)];
+  };
+
+  const minX = (renderBounds.x + 1) * TILE;
+  const maxX = (renderBounds.x + renderBounds.width - 1) * TILE;
+  const minY = (renderBounds.y + 1) * TILE;
+  const maxY = (renderBounds.y + renderBounds.height - 1) * TILE;
+
+  for (let attempt = 0; attempt < 2600; attempt += 1) {
+    const px = Math.round(minX + surRand() * (maxX - minX));
+    const py = Math.round(minY + surRand() * (maxY - minY));
+    const tx = px / TILE;
+    const ty = py / TILE;
+
+    if (tx >= -0.6 && tx <= W - 0.4 && ty >= -0.6 && ty <= H - 0.4) continue;
+    if (ty >= H - 1 && tx >= 24.5 && tx <= 31.5) continue;
+
+    const outX = tx < 0 ? -tx : tx > W ? tx - W : 0;
+    const outY = ty < 0 ? -ty : ty > H ? ty - H : 0;
+    const edgeD = Math.hypot(outX, outY);
+
+    const wave =
+      0.5 +
+      0.28 * Math.sin(tx * 0.27 + ty * 0.19) +
+      0.22 * Math.cos(tx * 0.17 - ty * 0.31 + 1.4);
+    const desiredSpacing = edgeD < 4.5 ? 25 + (1 - wave) * 16 : 30 + (1 - wave) * 26;
+    if (wave < 0.24 && edgeD > 3.5) continue;
+
+    let tooClose = false;
+    for (let k = 0; k < placedSurround.length; k += 1) {
+      const other = placedSurround[k];
+      if (Math.hypot(other.x - px, other.y - py) < desiredSpacing) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const entry = { spriteKey: pickSurroundSpecies(px, py), x: px, y: py };
+    placedSurround.push(entry);
+    surroundTrees.push(entry);
+  }
+  surroundTrees.sort((a, b) => a.y - b.y);
+
+  // =========================================================================
+  // 15. 组装 Tiled 兼容 town_hub.json（完整支持 mapRender.ts / TownBackdrop / MapWorkspace）
+  //     及配套运行时元数据 town_hub_meta.json
+  // =========================================================================
+  const landscapeData = new Array(renderBounds.width * renderBounds.height).fill(0);
+  const pLeft = B.plaza['31'] ?? B.plaza['255'];
+  const pMid = B.plaza['255'];
+  const pRight = B.plaza['241'] ?? B.plaza['255'];
+  for (let ly = 0; ly < renderBounds.height; ly += 1) {
+    for (let lx = 0; lx < renderBounds.width; lx += 1) {
+      const tx = lx + renderBounds.x;
+      const ty = ly + renderBounds.y;
+      if (tx >= 0 && ty >= 0 && tx < W && ty < H) continue;
+      if (ty >= H && ty < H + 12 && tx >= 27 && tx <= 29) {
+        landscapeData[ly * renderBounds.width + lx] = gid(tx === 27 ? pLeft : tx === 29 ? pRight : pMid);
+      } else {
+        landscapeData[ly * renderBounds.width + lx] = gid(S.grass);
+      }
+    }
+  }
+
+  let objId = 1;
+  const tiledObjects = [
+    {
+      id: objId++,
+      name: 'spawn',
+      type: 'spawn',
+      x: SPAWN.tileX * TILE,
+      y: SPAWN.tileY * TILE,
+      width: TILE,
+      height: TILE,
+      visible: true,
+      rotation: 0,
+      properties: [{ name: 'direction', type: 'string', value: SPAWN.direction }],
+    },
+  ];
+
+  // 8 栋房屋 + 4 栋核心建筑徽饰（严格 bottom-center 对齐 mapRender.ts）
+  for (const b of buildingRecords) {
+    tiledObjects.push({
+      id: objId++,
+      name: b.objectName,
+      type: b.core ? 'building' : 'prop',
+      x: Math.round(b.spriteX - b.width / 2),
+      y: Math.round(b.spriteY - b.height),
+      width: b.width,
+      height: b.height,
+      visible: true,
+      rotation: 0,
+      properties: [
+        { name: 'building_id', type: 'string', value: b.id },
+        { name: 'label', type: 'string', value: b.label },
+        { name: 'sprite', type: 'string', value: `srw_${b.houseKey}` },
+        { name: 'depth', type: 'float', value: b.spriteY },
+      ],
+    });
+    if (b.crestKey) {
+      const cm = manifest.props[b.crestKey];
+      tiledObjects.push({
+        id: objId++,
+        name: `${b.objectName}_crest`,
+        type: 'prop',
+        x: Math.round(b.spriteX - cm.width / 2),
+        y: Math.round(b.spriteY + (b.crestOffY ?? -30) - cm.height),
+        width: cm.width,
+        height: cm.height,
+        visible: true,
+        rotation: 0,
+        properties: [
+          { name: 'sprite', type: 'string', value: `srw_${b.crestKey}` },
+          { name: 'depth', type: 'float', value: b.spriteY + 0.08 },
+        ],
+      });
+    }
+  }
+
+  // 所有静态道具与木栅栏（让预览图与实时画面保持一致）
+  for (const p of props) {
+    const pw = p.width || TILE;
+    const ph = p.height || TILE;
+    if (p.spriteKey === 'town_tiles') {
+      tiledObjects.push({
+        id: objId++,
+        name: p.id,
+        type: 'prop',
+        x: Math.round(p.x - pw / 2),
+        y: Math.round(p.y - ph),
+        width: pw,
+        height: ph,
+        visible: true,
+        rotation: 0,
+        properties: [
+          { name: 'sprite', type: 'string', value: 'srw_town' },
+          { name: 'frame', type: 'int', value: p.tileFrame },
+          { name: 'depth', type: 'float', value: p.depthY },
+        ],
+      });
+    } else {
+      tiledObjects.push({
+        id: objId++,
+        name: p.id,
+        type: 'prop',
+        x: Math.round(p.x - pw / 2),
+        y: Math.round(p.y - ph),
+        width: pw,
+        height: ph,
+        visible: true,
+        rotation: 0,
+        properties: [
+          { name: 'sprite', type: 'string', value: `srw_${p.spriteKey}` },
+          { name: 'depth', type: 'float', value: p.depthY },
+        ],
+      });
+    }
+  }
+
+  // 动画道具首帧（火把、篝火、瀑布、水花）写入预览对象层，便于 TownBackdrop / MapWorkspace 完整展示
+  for (const a of animProps) {
+    if (a.kind === 'water_fx') continue;
+    const am = manifest.anims[a.animKey];
+    if (!am) continue;
+    const frameIndex = a.animKey === 'campfire' ? 6 : 0;
+    const fx = (frameIndex % am.cols) * am.frameWidth;
+    const fy = Math.floor(frameIndex / am.cols) * am.frameHeight;
+    tiledObjects.push({
+      id: objId++,
+      name: a.id,
+      type: 'prop',
+      x: Math.round(a.x - am.frameWidth / 2),
+      y: Math.round(a.y - am.frameHeight),
+      width: am.frameWidth,
+      height: am.frameHeight,
+      visible: true,
+      rotation: 0,
+      properties: [
+        { name: 'texture', type: 'string', value: am.url },
+        { name: 'frame_x', type: 'int', value: fx },
+        { name: 'frame_y', type: 'int', value: fy },
+        { name: 'frame_width', type: 'int', value: am.frameWidth },
+        { name: 'frame_height', type: 'int', value: am.frameHeight },
+        { name: 'depth', type: 'float', value: a.depthY },
+      ],
+    });
+  }
+
+  tiledObjects.sort((a, b) => (a.y + a.height) - (b.y + b.height) || a.x - b.x);
+
+  const landscapeTreeObjects = surroundTrees.map((st, idx) => {
+    const pm = manifest.props[st.spriteKey];
+    return {
+      id: objId++,
+      name: `landscape_tree_${idx + 1}`,
+      type: 'prop',
+      x: Math.round(st.x - pm.width / 2),
+      y: Math.round(st.y - pm.height),
+      width: pm.width,
+      height: pm.height,
+      visible: true,
+      rotation: 0,
+      properties: [
+        { name: 'sprite', type: 'string', value: `srw_${st.spriteKey}` },
+        { name: 'collidable', type: 'bool', value: false },
+        { name: 'depth', type: 'float', value: st.y - 500 },
+      ],
+    };
+  });
+
+  const tiledMap = {
     version: 1,
-    tiledversion: TILED_VERSION,
+    tiledversion: '1.10',
     type: 'map',
     orientation: 'orthogonal',
     renderorder: 'right-down',
-    width: spec.width,
-    height: spec.height,
+    width: W,
+    height: H,
     tilewidth: TILE,
     tileheight: TILE,
     infinite: false,
-    nextlayerid: 6,
-    nextobjectid: spec.objects.length + 1,
+    nextlayerid: 8,
+    nextobjectid: objId,
     properties: [
-      { name: 'mapKey', type: 'string', value: spec.key },
-      { name: 'label', type: 'string', value: spec.label ?? spec.key },
+      { name: 'mapKey', type: 'string', value: 'town_hub' },
+      { name: 'label', type: 'string', value: 'Pythontopia 小镇' },
     ],
     tilesets: [
       {
         firstgid: 1,
-        name: tilesetMeta.name,
-        tilewidth: tilesetMeta.tileWidth,
-        tileheight: tilesetMeta.tileHeight,
-        tilecount: tilesetMeta.tilecount,
-        columns: tilesetMeta.columns,
-        image: tilesetMeta.image,
-        imagewidth: tilesetMeta.imagewidth,
-        imageheight: tilesetMeta.imageheight,
+        name: 'srw_town',
+        tilewidth: TILE,
+        tileheight: TILE,
+        tilecount: manifest.tileset.tileCount,
+        columns: manifest.tileset.columns,
+        image: '../pixel/tilesets/super-retro-world/town_tiles.png',
+        imagewidth: manifest.tileset.imageWidth,
+        imageheight: manifest.tileset.imageHeight,
         margin: 0,
         spacing: 0,
       },
@@ -447,833 +1729,119 @@ function buildMapJson(spec) {
     layers: [
       {
         id: 1,
-        name: 'ground',
+        name: 'landscape',
         type: 'tilelayer',
-        x: 0,
-        y: 0,
-        width: spec.width,
-        height: spec.height,
+        x: renderBounds.x,
+        y: renderBounds.y,
+        width: renderBounds.width,
+        height: renderBounds.height,
         opacity: 1,
         visible: true,
-        data: spec.ground,
+        data: landscapeData,
       },
-      {
-        id: 2,
-        name: 'buildings',
-        type: 'tilelayer',
-        x: 0,
-        y: 0,
-        width: spec.width,
-        height: spec.height,
-        opacity: 1,
-        visible: true,
-        data: spec.buildings,
-      },
-      {
-        id: 3,
-        name: 'decoration',
-        type: 'tilelayer',
-        x: 0,
-        y: 0,
-        width: spec.width,
-        height: spec.height,
-        opacity: 1,
-        visible: true,
-        data: spec.decoration,
-      },
-      {
-        // 专用碰撞层：只被 runtime 的 buildCollisions() 读取，本身不渲染。
-        // 建筑改整栋精灵、树/石改 prop 对象之后，碰撞不再能从 buildings 瓦片层推断。
-        id: 5,
-        name: 'collision',
-        type: 'tilelayer',
-        x: 0,
-        y: 0,
-        width: spec.width,
-        height: spec.height,
-        opacity: 1,
-        visible: false,
-        data: spec.collision ?? new Array(spec.width * spec.height).fill(0),
-      },
-      {
-        id: 4,
-        name: 'objects',
-        type: 'objectgroup',
-        x: 0,
-        y: 0,
-        opacity: 1,
-        visible: true,
-        draworder: 'topdown',
-        objects: spec.objects,
-      },
+      { id: 2, name: 'ground', type: 'tilelayer', x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: ground },
+      { id: 3, name: 'detail', type: 'tilelayer', x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: detailLayer },
+      { id: 4, name: 'decoration', type: 'tilelayer', x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: decoration },
+      { id: 5, name: 'collision', type: 'tilelayer', x: 0, y: 0, width: W, height: H, opacity: 1, visible: false, data: collisionTileLayer },
+      { id: 6, name: 'objects', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, draworder: 'topdown', objects: tiledObjects },
+      { id: 7, name: 'landscape_trees', type: 'objectgroup', x: 0, y: 0, opacity: 1, visible: true, draworder: 'topdown', objects: landscapeTreeObjects },
     ],
   };
-}
 
-const KENNEY_META = {
-    tilecount: 132,
-    columns: 12,
-    tileWidth: TILE,
-    tileHeight: TILE,
-    imagewidth: 192,
-    imageheight: 176,
-  };
+  const districts = [
+    { id: 'plaza', name: '星松广场', x: 28 * TILE, y: 23.5 * TILE, r: 96 },
+    { id: 'civic', name: '北区 · 镇长府', x: 28 * TILE, y: 14 * TILE, r: 78 },
+    { id: 'scholar', name: '西区 · 静谧书苑', x: 13 * TILE, y: 23 * TILE, r: 86 },
+    { id: 'craft', name: '东区 · 工坊菜圃', x: 43 * TILE, y: 18 * TILE, r: 96 },
+    { id: 'lakeside', name: '东南 · 会馆与镜湖', x: 41 * TILE, y: 34 * TILE, r: 100 },
+    { id: 'mine', name: '西北 · 飞瀑矿麓', x: 12 * TILE, y: 11 * TILE, r: 84 },
+    { id: 'promenade', name: '南门 · 迎宾大道', x: 28 * TILE, y: 37 * TILE, r: 74 },
+  ];
 
-const TILESET_META = {
-  srw_town: {
-    name: 'srw_town',
-    image: SRW_ATLAS.image,
-    tilecount: SRW_ATLAS.tileCount,
-    columns: SRW_ATLAS.columns,
-    tileWidth: SRW_ATLAS.tileSize,
-    tileHeight: SRW_ATLAS.tileSize,
-    imagewidth: SRW_ATLAS.columns * SRW_ATLAS.tileSize,
-    imageheight: Math.ceil(SRW_ATLAS.tileCount / SRW_ATLAS.columns) * SRW_ATLAS.tileSize,
-  },
-  kenney_tiny_town: {
-    name: 'kenney_tiny_town',
-    image: '../pixel/tilesets/kenney-tiny-town/Tilemap/tilemap_packed.png',
-    ...KENNEY_META,
-  },
-  kenney_tiny_dungeon: {
-    name: 'kenney_tiny_dungeon',
-    image: '../pixel/tilesets/kenney-tiny-dungeon/Tilemap/tilemap_packed.png',
-    ...KENNEY_META,
-  },
-};
-
-// ---------- objects 构造助手 ----------
-
-let _objectIdSeq = 0;
-function nextObjectId() {
-  _objectIdSeq += 1;
-  return _objectIdSeq;
-}
-
-/** 重置 object id 序列（每张地图独立编号） */
-function resetObjectIds() {
-  _objectIdSeq = 0;
-}
-
-/** 出口对象（target = 目标地图 key），单位：源像素（16） */
-function makeExit(name, side, mapW, mapH, target) {
-  const id = nextObjectId();
-  if (side === 'north') {
-    return {
-      id,
-      name,
-      type: 'exit',
-      x: (mapW / 2 - 2) * TILE,
-      y: 0,
-      width: 4 * TILE,
-      height: TILE,
-      visible: true,
-      rotation: 0,
-      properties: [
-        { name: 'target', type: 'string', value: target },
-        { name: 'side', type: 'string', value: 'north' },
-      ],
-    };
-  }
-  if (side === 'south') {
-    return {
-      id,
-      name,
-      type: 'exit',
-      x: (mapW / 2 - 2) * TILE,
-      y: (mapH - 1) * TILE,
-      width: 4 * TILE,
-      height: TILE,
-      visible: true,
-      rotation: 0,
-      properties: [
-        { name: 'target', type: 'string', value: target },
-        { name: 'side', type: 'string', value: 'south' },
-      ],
-    };
-  }
-  if (side === 'east') {
-    return {
-      id,
-      name,
-      type: 'exit',
-      x: (mapW - 1) * TILE,
-      y: (mapH / 2 - 2) * TILE,
-      width: TILE,
-      height: 4 * TILE,
-      visible: true,
-      rotation: 0,
-      properties: [
-        { name: 'target', type: 'string', value: target },
-        { name: 'side', type: 'string', value: 'east' },
-      ],
-    };
-  }
-  // west
-  return {
-    id,
-    name,
-    type: 'exit',
-    x: 0,
-    y: (mapH / 2 - 2) * TILE,
-    width: TILE,
-    height: 4 * TILE,
-    visible: true,
-    rotation: 0,
-    properties: [
-      { name: 'target', type: 'string', value: target },
-      { name: 'side', type: 'string', value: 'west' },
-    ],
-  };
-}
-
-/** 建筑标记对象（点击区） */
-function makeBuilding(name, label, route, tileX, tileY, bw, bh, sprite = null) {
-  return {
-    id: nextObjectId(),
-    name,
-    type: 'building',
-    x: tileX * TILE,
-    y: tileY * TILE,
-    width: bw * TILE,
-    height: bh * TILE,
-    visible: true,
-    rotation: 0,
-    properties: [
-      { name: 'interaction', type: 'string', value: route },
-      { name: 'label', type: 'string', value: label },
-      // sprite 非空 = 用整栋精灵绘制（Super Retro World）；null = 只保留点击区。
-      ...(sprite ? [{ name: 'sprite', type: 'string', value: sprite }] : []),
-    ],
-  };
-}
-
-/** 玩家 spawn 对象 */
-function makeSpawn(tileX, tileY) {
-  return {
-    id: nextObjectId(),
-    name: 'spawn',
-    type: 'spawn',
-    x: tileX * TILE,
-    y: tileY * TILE,
-    width: 0,
-    height: 0,
-    visible: true,
-    rotation: 0,
-    properties: [],
-  };
-}
-
-/** decoration 用：地标对象（喷泉 / 水井 / 灯塔）—— 不参与碰撞，仅用作可视化锚点 */
-function makeLandmark(name, label, tileX, tileY, bw, bh, kind = 'landmark') {
-  return {
-    id: nextObjectId(),
-    name,
-    type: kind,
-    x: tileX * TILE,
-    y: tileY * TILE,
-    width: bw * TILE,
-    height: bh * TILE,
-    visible: true,
-    rotation: 0,
-    properties: [{ name: 'label', type: 'string', value: label }],
-  };
-}
-
-/* 旧 kenney 矮栅栏帧号表随 town_hub 重做移除：栅栏改由 SRW_ATLAS.blob.fence 逐格查表 */
-
-/** 低障碍对象：玩家不可直接走过，但可用 Space 按当前朝向跳过 1 格。 */
-function makeLowObstacle(name, label, tileX, tileY, bw = 1, bh = 1, kind = 'low', frame = 0) {
-  return {
-    id: nextObjectId(),
-    name,
-    type: 'low_obstacle',
-    x: tileX * TILE,
-    y: tileY * TILE,
-    width: bw * TILE,
-    height: bh * TILE,
-    visible: true,
-    rotation: 0,
-    properties: [
-      { name: 'label', type: 'string', value: label },
-      { name: 'kind', type: 'string', value: kind },
-      { name: 'sprite', type: 'string', value: 'srw_town' },
-      { name: 'frame', type: 'int', value: frame },
-    ],
-  };
-}
-
-// ---------- 各张地图配置 + 生成器 ----------
-
-// ---------- town_hub (50×40) —— Super Retro World 版 ----------
-//
-// 布局方法论与旧版相反：旧版"先画对称广场 → 建筑围着摆 → 剩下的洞用树填"，产出的是
-// "空地上一个加号 + 一圈绿墙"。这里改成地形先行：
-//   1. 先立骨架：S 形主街 + 广场（主街的加宽段）+ 支巷 + 东南湖 + 顶边树线
-//   2. 房子贴路摆：占地按精灵真实尺寸（HOUSE_TILES），门前自动铺门前坪
-//   3. 管线顺序固定：cleanGrid → 门前坪 → connectAll → 烘焙。
-//      先连通再清理会把刚接上的细桥当毛刺删掉；用圆盘笔刷铺门前坪会被 cleanGrid
-//      当孤点削掉 —— 两个坑都实测踩过，所以门前坪是实心矩形、且排在清理之后。
-//   4. 树不围成绿墙：顶边一条 1~2 排深的连续树线收边界，内部按衰减散布
-//   5. 收尾跑校验：建筑间距、道路单连通；不满足直接抛错
-
-/** 静态美术排布表。交互名称/用途/门前点/portal权威数据见shared/world/world.json。
- * 建筑：[key, 房屋图号, 中心 tileX, 底边 tileY, 历史中文名, 历史交互键]。
- * 调整排布后同步检查配置中的object_name与门前点，运行validate-world.mjs。
- */
-const TOWN_BUILDINGS = [
-  ['mayor_hall', 10, 24, 12, '镇长大厅', 'town_hall'],
-  ['cottage_a', 6, 31, 11, null, null],
-  ['review_hall', 4, 38, 14, '居民会馆', 'community_hall'],
-  ['workshop', 2, 43, 21, '教学工坊', 'classroom'],
-  ['cottage_e', 3, 44, 26, null, null],
-  ['library', 8, 8, 20, '图书馆', 'library'],
-  ['training', 11, 8, 30, '训练场', 'practice'],
-  ['cottage_b', 9, 15, 27, null, null],
-  ['cottage_c', 7, 22, 28, null, null],
-  ['cottage_d', 5, 17, 35, null, null],
-  ['arena', 12, 33, 34, '练习广场', 'practice'],
-];
-
-/** 院墙：[x0, y0, x1, y1]（闭区间，圈内的地算院子） */
-const TOWN_YARDS = [[27, 13, 30, 15], [11, 24, 13, 26], [7, 33, 12, 36]];
-
-/** 矿洞：土丘 3×3 左上角；洞口在底边中心，主街向西直插到洞口面前 */
-const MINE = { x: 9, y: 8, label: '矿洞景观', route: 'scenery' };
-
-/** 玩家出生：南入口主街上 */
-const TOWN_SPAWN = { tileX: 22, tileY: 36 };
-
-/**
- * 房屋精灵真实占地（tile 宽×高）。
- * 旧版照抄 town_hub.json 里的 80×80 元数据占位，而新素材整栋图只有 4.7×3 ~ 5×4 tile，
- * 于是每栋房子周围凭空一圈空地、只能拿树去填 —— "中间一堆、四周绿墙"就是这么来的。
- */
-const HOUSE_TILES = {
-  1: [4, 3], 2: [5, 3], 3: [5, 3], 4: [5, 4], 5: [4, 3], 6: [5, 3],
-  7: [5, 3], 8: [5, 4], 9: [4, 3], 10: [5, 4], 11: [5, 3], 12: [5, 3],
-};
-
-function houseFootprint(houseIdx, cx, by) {
-  const [wt, ht] = HOUSE_TILES[houseIdx];
-  const x0 = Math.round(cx - (wt - 1) / 2);
-  return [x0, by - ht + 1, x0 + wt - 1, by];
-}
-
-const pad2 = (n) => String(n).padStart(2, '0');
-
-function addTownLandscape(map) {
-  const bounds={x:-18,y:-14,width:86,height:68};
-  const data=Array(bounds.width*bounds.height).fill(0);
-  for(let y=0;y<bounds.height;y++)for(let x=0;x<bounds.width;x++){
-    const tx=x+bounds.x,ty=y+bounds.y;
-    if(tx<0||ty<0||tx>=map.width||ty>=map.height)data[y*bounds.width+x]=gid(SRW_ATLAS.single.grass);
-  }
-  const forest=[];
-  const variants=[1,2,3,4,5,8,9,10,11,12,13,14,15];
-  let id=map.nextobjectid;
-  for(let y=-12;y<53;y+=4)for(let x=-16;x<66;x+=5){
-    if(x>-4&&x<53&&y>-4&&y<43)continue;
-    const code=Math.abs(x*127+y*311),tileX=x+(code%3),tileY=y+(code%2);
-    const sprite=`srw_tree_${String(variants[code%variants.length]).padStart(2,'0')}`;
-    forest.push({id:id++,name:`landscape_tree_${forest.length+1}`,type:'prop',x:tileX*TILE,y:(tileY-1)*TILE,width:TILE,height:TILE,rotation:0,visible:true,properties:[{name:'sprite',type:'string',value:sprite},{name:'collidable',type:'bool',value:false}]});
-  }
-  map.layers.unshift({id:6,name:'landscape',type:'tilelayer',...bounds,opacity:1,visible:true,data});
-  map.layers.push({id:7,name:'landscape_trees',type:'objectgroup',x:0,y:0,opacity:1,visible:true,draworder:'topdown',objects:forest});
-  map.nextlayerid=8;map.nextobjectid=id;
-  return map;
-}
-
-function generateTownHub() {
-  const W = 50;
-  const H = 40;
-  const grid = makeGrid(W, H);
-  const rand = mulberry32(0x51ee7);
-  const inB = (x, y) => x >= 0 && y >= 0 && y < H && x < W;
-  const isGrass = (x, y) => inB(x, y) && grid[y][x] === MAT.GRASS;
-  resetObjectIds();
-
-  // ---------- 1. 路网 ----------
-  const road = (pts, r, seed) => gridStampPath(grid, pts, r, MAT.ROAD, seed);
-  road([[23, 40], [22, 36], [21, 32], [22, 28], [24, 24], [25, 22],
-    [24.5, 19], [24, 15.5], [24, 13.6]], 1.35, 1);               // 主街：南门 → 广场 → 镇长府
-  gridStampBlob(grid, 25.5, 21, 3.2, 2.1, MAT.ROAD, 2, 0.28);     // 广场（就是主街的加宽段）
-  road([[24, 13.6], [20, 13], [16, 12], [12, 11.4], [MINE.x + 1.4, MINE.y + 3.2]], 1, 3);
-  road([[21, 22], [15, 22], [10, 22], [8, 22]], 1, 5);            // 西巷（图书馆）
-  road([[8, 22], [7, 26], [8, 30], [8, 31.5]], 0.95, 15);         // 西巷南下（训练场）
-  road([[13, 22], [16, 25], [19, 27], [22, 29]], 0.9, 14);        // 民居 b / c
-  road([[8, 31.5], [11, 33], [15, 34], [19, 33], [21, 31]], 0.95, 12);   // 南环路
-  road([[16, 34], [17, 36]], 0.9, 16);                            // 民居 d 门前
-  road([[28, 20], [32, 18], [36, 16], [38, 16]], 1, 6);           // 东环道（复盘厅）
-  road([[34, 17], [32, 14], [31, 12.6]], 0.9, 17);                // 民居 a 门前
-  road([[39, 17], [40, 20], [42, 22.5]], 0.95, 18);               // 工坊支巷
-  road([[43, 23], [44, 25], [44, 27.5]], 0.95, 19);               // cottage_e 支巷
-  road([[24, 26], [29, 28], [33, 30]], 1, 7);                     // 东南路
-  road([[33, 30], [32, 33], [33, 35.5]], 0.9, 13);                // 竞技场
-  road([[34, 31], [36, 32.5]], 0.85, 20);                         // 湖西岸观景台
-
-  // ---------- 2. 湖与训练沙坪 ----------
-  gridStampBlob(grid, 41.5, 31.5, 4.8, 3.6, MAT.WATER, 8, 0.26);
-  fillLakes(grid);                                                // 抖动会漏格，洪泛去掉"湖中孤岛"
-  gridStampBlob(grid, 9.5, 34.5, 2.4, 1.3, MAT.DIRT, 31, 0.1);     // 训练沙坪（沙子色在这里才成立）
-
-  // ---------- 3. 建筑：清出占地 + 登记禁区 ----------
-  const reserved = new Set();
-  /** 只挡“建筑本体+1 格 + 院子内部”的紧凑禁区，给边界林用。
-   *  3 格的宽禁区是为林块/道具留的；边界林离房子远，用宽禁区会把整条林带呑掉。 */
-  const reservedCore = new Set();
-  const reserve = (x0, y0, x1, y1, pad = 0) => {
-    for (let y = y0 - pad; y <= y1 + pad; y += 1) {
-      for (let x = x0 - pad; x <= x1 + pad; x += 1) reserved.add((y * W) + x);
-    }
-  };
-  const reserveCore = (x0, y0, x1, y1, pad = 0) => {
-    for (let y = y0 - pad; y <= y1 + pad; y += 1) {
-      for (let x = x0 - pad; x <= x1 + pad; x += 1) reservedCore.add((y * W) + x);
-    }
-  };
-  TOWN_BUILDINGS.forEach(([_k, house, cx, by]) => {
-    const [fx0, fy0, fx1, fy1] = houseFootprint(house, cx, by);
-    gridFill(grid, fx0, fy0 - 1, fx1, fy1 + 1, MAT.GRASS);
-    reserve(fx0, fy0, fx1, fy1, 3);
-    reserveCore(fx0, fy0, fx1, fy1, 1);
-  });
-  reserve(MINE.x - 3, MINE.y - 2, MINE.x + 4, MINE.y + 3);
-  reserveCore(MINE.x - 1, MINE.y - 1, MINE.x + 3, MINE.y + 3, 1);
-  TOWN_YARDS.forEach(([ax, ay, bx, by]) => {
-    reserve(ax - 1, ay - 1, bx + 1, by + 1);
-    reserveCore(ax, ay, bx, by);
-  });
-
-  // ---------- 4. 管线 + 校验 ----------
-  cleanGrid(grid);
-  TOWN_BUILDINGS.forEach(([_k, _h, cx, by]) => gridDoorApron(grid, cx, by));
-  gridFill(grid, MINE.x, MINE.y + 3, MINE.x + 2, MINE.y + 4, MAT.ROAD);   // 矿洞门前台阶
-  const bridges = connectAll(grid, MAT.ROAD);
-  const comps = componentsOf(grid, MAT.ROAD).length;
-  if (comps !== 1) throw new Error(`town_hub 道路未连通：${comps} 块（桥接 ${bridges} 格后仍不闭合）`);
-  const gaps = footprintsGapOk(TOWN_BUILDINGS.map(([, h, cx, by]) => houseFootprint(h, cx, by)), 2);
-  if (gaps.length) {
-    throw new Error(`town_hub 建筑间距违规：${gaps.map(([i, j, g]) => `${TOWN_BUILDINGS[i][0]}<->${TOWN_BUILDINGS[j][0]}=${g}`).join(' ')}`);
-  }
-
-  // ---------- 5. 烘焙地面 + 装饰层 ----------
-  const blobFor = (mat) => (mat === MAT.ROAD ? SRW_BLOB.road
-    : mat === MAT.WATER ? SRW_BLOB.water
-      : mat === MAT.DIRT ? SRW_BLOB.dirt : undefined);
-  const ground = bakeGrid(grid, blobFor);
-  const decoration = emptyData(W, H);
-  const collision = new Array(W * H).fill(0);
-  // 水面全部不可走。之前只给建筑/矿洞/树锚点写过 1，水是纯装饰色块，
-  // 结果角色能直接在水面上走（用户实机截图）。
-  for (let y = 0; y < H; y += 1) {
-    for (let x = 0; x < W; x += 1) {
-      if (grid[y][x] === MAT.WATER) collision[(y * W) + x] = 1;
-    }
-  }
-
-  const S = SRW_SINGLE;
-  const pick = (names) => names.map((k) => S[k]);
-  // ⚠️ 只允许「能独立成株」的格子进装饰池。图集前 22 格逐格合成到草地上实测：
-  //   grass_tall_a/b + tuft_a..f（1..8）图案压在格子**上边缘**、自带暗绿渐变，是
-  //     草地↔道路交界的过渡覆盖片，散铺在开阔草地中间会连成悬空的深绿斑；
-  //   bush_c（16）是暗绿三角，看着像地上的洞；blade_a（19）是灰黑枯枝，像垃圾；
-  // 这几格的视觉故障在 R-14 换图后由用户实机截图为证（小镇中部一大坨深绿斑）。
-  // 保留的四组：花/蘑菇（9..13）、双蘑菇与蕨（14..15）、浅色草簇（17/18/20/21）。
-  const FLOWERS = pick(['flower_a', 'flower_b', 'flower_c', 'flower_d', 'flower_e']);
-  const BUSHES = pick(['bush_a', 'bush_b']);
-  const TUFTS = pick(['bush_d', 'bush_e', 'blade_b', 'blade_c']);
-
-  const freeDeco = (x, y) => inB(x, y) && grid[y][x] === MAT.GRASS
-    && !reserved.has((y * W) + x) && decoration[(y * W) + x] === 0;
-  const putDeco = (x, y, index) => {
-    if (!freeDeco(x, y)) return false;
-    decoration[(y * W) + x] = gid(index);
-    return true;
-  };
-  /** 随机游走连成一团：单格散铺会出条纹/竖线，成团才读作草丛。 */
-  const patch = (cx0, cy0, steps, choose) => {
-    let cell = null;
-    for (let t = 0; t < 24 && !cell; t += 1) {
-      const x = cx0 + Math.floor(rand() * 7) - 3;
-      const y = cy0 + Math.floor(rand() * 7) - 3;
-      if (freeDeco(x, y)) cell = [x, y];
-    }
-    if (!cell) return 0;
-    let done = 0;
-    for (let s = 0; s < steps; s += 1) {
-      const [x, y] = cell;
-      if (putDeco(x, y, choose(x, y))) done += 1;
-      let moved = null;
-      for (let t = 0; t < 8 && !moved; t += 1) {
-        const nx = x + Math.floor(rand() * 3) - 1;
-        const ny = y + Math.floor(rand() * 3) - 1;
-        if (freeDeco(nx, ny)) moved = [nx, ny];
-      }
-      if (!moved) break;
-      cell = moved;
-    }
-    return done;
-  };
-
-  [[6, 13], [15, 15], [33, 24], [38, 30], [45, 20], [24, 34], [5, 22], [43, 13],
-    [19, 36], [29, 33], [47, 34], [36, 8], [11, 17], [26, 31]]
-    .forEach(([x, y]) => patch(x, y, 10, (px, py) => TUFTS[(px + py) % TUFTS.length]));
-
-  // 野花草甸：草簇55 / 小花25 / 蘑菇与蕨20 的权重混铺
-  const MEADOW = [[4, 12], [8, 16], [14, 12], [19, 9], [26, 8], [33, 10], [39, 10], [45, 14],
-    [12, 19], [24, 15], [30, 14], [36, 24], [43, 22], [48, 28], [3, 20], [6, 34],
-    [14, 33], [22, 36], [28, 33], [38, 36], [46, 37], [41, 14], [33, 21], [20, 21],
-    [16, 30], [48, 16], [15, 9], [20, 10], [25, 9], [30, 10], [35, 9], [40, 10],
-    [45, 9], [48, 11], [18, 12], [28, 12], [38, 12], [44, 13], [13, 11], [26, 13]];
-  const MIX = []
-    .concat(Array(55).fill(TUFTS), Array(25).fill(FLOWERS), Array(20).fill(BUSHES))
-    .map((group) => group[Math.floor(rand() * group.length)]);
-  MEADOW.forEach(([x, y], i) => patch(x, y, 7 + Math.floor(rand() * 7),
-    () => MIX[(i * 5 + 1) % MIX.length]));
-
-  // 贴边草簇：紧挨路/水的草地边缘聚簇，消掉"铺装硬切到纯绿"
-  for (let t = 0, placed = 0; t < 2400 && placed < 320; t += 1) {
-    const x = 1 + Math.floor(rand() * (W - 2));
-    const y = 1 + Math.floor(rand() * (H - 2));
-    if (!freeDeco(x, y)) continue;
-    if (!NEIGHBOR_DELTAS.some(([dx, dy]) => inB(x + dx, y + dy)
-      && grid[y + dy][x + dx] !== MAT.GRASS)) continue;
-    putDeco(x, y, TUFTS[placed % TUFTS.length]);
-    placed += 1;
-  }
-
-  // ---------- 6. objects ----------
-  const objects = [];
-  /** 精灵物体：锚点 = 该 tile 底边中心；渲染层按 y 排序做前后遮挡。 */
-  const addProp = (name, sprite, tx, ty, blocks) => {
-    objects.push({
-      id: nextObjectId(),
-      name,
-      type: 'prop',
-      x: tx * TILE,
-      y: ty * TILE,
-      width: TILE,
-      height: TILE,
-      visible: true,
-      rotation: 0,
-      properties: [
-        { name: 'sprite', type: 'string', value: sprite },
-        { name: 'anchor', type: 'string', value: 'bottom' },
-      ],
-    });
-    if (blocks && inB(tx, ty)) collision[(ty * W) + tx] = 1;
-  };
-
-  // 6a. 房屋：整栋精灵 + 点击区。民居没有功能路由，就不发 building 对象（避免点进死路页）。
-  TOWN_BUILDINGS.forEach(([key, house, cx, by, label, route]) => {
-    const [fx0, fy0, fx1, fy1] = houseFootprint(house, cx, by);
-    const wt = fx1 - fx0 + 1;
-    const ht = fy1 - fy0 + 1;
-    for (let y = fy0; y <= fy1; y += 1) {
-      for (let x = fx0; x <= fx1; x += 1) collision[(y * W) + x] = 1;
-    }
-    if (route) {
-      objects.push(makeBuilding(`building_${key}`, label, route, fx0, fy0, wt, ht,
-        `srw_house_${pad2(house)}`));
-    } else {
-      addProp(`cottage_${key}`, `srw_house_${pad2(house)}`, cx, fy1, false);
-    }
-  });
-
-  // 6b. 矿洞：洞口土丘（逐格进 decoration，只留洞口可站）+ 身后巨石群 + 火把
-  [['mound_tl', 0, 0], ['mound_tc', 1, 0], ['mound_tr', 2, 0],
-    ['mound_ml', 0, 1], ['mound_mc', 1, 1], ['mound_mr', 2, 1],
-    ['mound_bl', 0, 2], ['cave_mouth', 1, 2], ['mound_br', 2, 2]].forEach(([name, dx, dy]) => {
-    const index = S[name];
-    if (index === undefined) {
-      throw new Error(`图集清单缺少矿洞块 ${name}：请重跑 python scripts/build_srw_assets.py`);
-    }
-    const x = MINE.x + dx;
-    const y = MINE.y + dy;
-    decoration[(y * W) + x] = gid(index);
-    if (name !== 'cave_mouth') collision[(y * W) + x] = 1;
-  });
-  objects.push(makeBuilding('building_mine', MINE.label, MINE.route, MINE.x, MINE.y, 3, 3, null));
-  [[-2, -3, 18], [2, -3, 25], [-4, -1, 36], [5, -1, 41], [1, -5, 20], [-3, -4, 27],
-    [4, -4, 46], [-5, 1, 19], [6, 1, 26]].forEach(([dx, dy, rock], i) => {
-    addProp(`mine_rock_${i}`, `srw_rock_${pad2(rock)}`, MINE.x + dx, MINE.y + dy, true);
-  });
-  addProp('mine_torch_w', 'srw_torch_01', MINE.x - 1, MINE.y + 2, false);
-  addProp('mine_torch_e', 'srw_torch_03', MINE.x + 3, MINE.y + 2, false);
-
-  // 6c. 树：顶边连续树线（收边界）→ 疏林溢出 → 矿洞背后林子 → 两条次排林 → 村周小丛
-  const used = new Set(reserved);
-  const treeFree = (x, y) => {
-    // 树冠宽 2~3 格、底边对齐锚点，所以锚点要离地图边界留余量，
-    // 否则树冠被边界硬切（旧版顶边 y=1~2 也种树，冠被切掉一半）。
-    if (x < 2 || x > W - 3 || y < 3 || y > H - 4) return false;
-    // 锚点本身必须是草地（不种在路上/水上）；邻域只要求“没有别的树”。
-    // 不要求整个 3×3 都是草地：树冠垂下路边是好看的，代价是候选点被砍掉一大半（实测只种得进 33 棵）。
-    if (!isGrass(x, y)) return false;
-    for (let dy = -1; dy <= 1; dy += 1) {
-      for (let dx = -1; dx <= 1; dx += 1) {
-        if (used.has(((y + dy) * W) + (x + dx))) return false;
-      }
-    }
-    return true;
-  };
-  let treeN = 0;
-  /** 已种下的树锤点。间距只拿树和树比：稠密禁区（reserved）是给林块用的，
-   *  边界林用 departmental 的 reservedCore，不该被整片吞掉。 */
-  const treeCells = new Set();
-  const plantTree = (x, y) => {
-    if (!treeFree(x, y)) return false;
-    addProp(`tree_${treeN}`, `srw_tree_${pad2(((treeN * 7) % SRW_ATLAS.props.tree) + 1)}`, x, y, true);
-    used.add((y * W) + x);
-    treeCells.add((y * W) + x);
-    treeN += 1;
-    return true;
-  };
-  /** 边界林专用：挡建筑本体+院子，只与其它树比 3×3 间距。 */
-  const plantBandTree = (x, y) => {
-    if (x < 2 || x > W - 3 || y < 3 || y > H - 4) return false;
-    if (!isGrass(x, y) || reservedCore.has((y * W) + x)) return false;
-    for (let dy = -1; dy <= 1; dy += 1) {
-      for (let dx = -1; dx <= 1; dx += 1) {
-        if (treeCells.has(((y + dy) * W) + (x + dx))) return false;
-      }
-    }
-    return plantTreeForced(x, y);
-  };
-  const plantTreeForced = (x, y) => {
-    addProp(`tree_${treeN}`, `srw_tree_${pad2(((treeN * 7) % SRW_ATLAS.props.tree) + 1)}`, x, y, true);
-    used.add((y * W) + x);
-    treeCells.add((y * W) + x);
-    treeN += 1;
-    return true;
-  };
-  // 边界林：四周 6 格内用交错栅格种树（步伐 2 + 隔行错位 1，天然满足≥⃣2 格最小间距），
-  // 越靠边概率越高。顶线原来是一排“滤镜树”，看着像树篱而不是树林。
-  const BAND = 6;
-  for (let y = 3; y < H - 3; y += 2) {
-    const shift = y % 4 === 0 ? 0 : 1;
-    for (let x = 2 + shift; x < W - 2; x += 2) {
-      const d = Math.min(x, y, W - 1 - x, H - 1 - y);
-      if (d >= BAND) continue;
-      if (rand() > 0.95 - 0.14 * d) continue;
-      if (reservedCore.has((y * W) + x)) continue;
-      plantBandTree(x, y);
-    }
-  }
-  for (let x = MINE.x - 7; x <= MINE.x + 8; x += 1) {    // 矿洞背后林子：把洞口嵌进林缘
-    [MINE.y - 4, MINE.y - 5, MINE.y - 6].forEach((y) => {
-      if (rand() < 0.52) plantTree(x, y);
-    });
-  }
-  [[5, 0.78], [7.4, 0.46]].forEach(([rowY, keep]) => {   // 树线与房屋之间的两条次排林
-    for (let x = MINE.x + 4; x < W; x += 1) {
-      const y = Math.round(rowY + Math.sin(x * 0.37 + rowY * 2.2) * 1.15);
-      if (rand() < keep) plantTree(x, y);
-    }
-  });
-  [[[3, 15, 4.2, 3.2], [6, 18, 3, 2.6]],
-    [[45, 12, 4.2, 3.2], [47, 16, 3, 3]],
-    [[3, 34, 4.2, 3], [6, 37, 3.2, 2.2]],
-    [[20, 37, 5, 2.2]], [[46, 30, 3.4, 2.6]], [[31, 8, 4.6, 2.4]],
-    [[12, 9, 3.6, 2.2]], [[26, 14, 2.6, 2]], [[14, 34, 3, 2]]].forEach((lobes, ci) => {
-    // 用交错栅格（步伐 2 + 隔行错位 1）扫描林块，而不是随机撒点：
-    // 引入“任意两树锤点至少隔 2 格”后，随机撒点会被 3×3 封区反复撞回，
-    // 一块林子只能种进一两棵（实测 320 次甚至 2000 次都填不满）。
-    // 栅格步 2 天然满足最小间距，(2,1) 的交错锤点切比雪夫距离也是 2，不会被拒。
-    const minX = Math.floor(Math.min(...lobes.map((a) => a[0] - a[2])));
-    const maxX = Math.ceil(Math.max(...lobes.map((a) => a[0] + a[2])));
-    const minY = Math.floor(Math.min(...lobes.map((a) => a[1] - a[3])));
-    const maxY = Math.ceil(Math.max(...lobes.map((a) => a[1] + a[3])));
-    for (let y = minY; y <= maxY; y += 2) {
-      const shift = Math.abs(y) % 4 === 0 ? 0 : 1;
-      for (let x = minX + shift; x <= maxX; x += 2) {
-        const d = Math.min(...lobes.map((a) => Math.hypot((x - a[0]) / a[2], (y - a[1]) / a[3])));
-        if (d > 1) continue;
-        // 林心密、林缘稀：d=0 约 0.85 保留，d=1 约 0.3。
-        if (rand() > 0.85 - 0.55 * d * d) continue;
-        if (!plantTree(x, y)) continue;
-        if (d > 0.7) putDeco(x, y - 1, BUSHES[(ci + treeN) % BUSHES.length]);
-      }
-    }
-  });
-
-  // 6d. 院墙：逐格 low_obstacle（可跳），每格按 47-blob 掩码取该画的栅栏块。
-  //     落在路/水上的格子直接省略 —— 于是院墙与路相交处自然形成院门。
-  const cellInBuilding = (x, y) => TOWN_BUILDINGS.some(([, house, cx, by]) => {
-    const [fx0, fy0, fx1, fy1] = houseFootprint(house, cx, by);
-    return x >= fx0 && x <= fx1 && y >= fy0 && y <= fy1;
-  });
-  TOWN_YARDS.forEach(([ax, ay, bx, by], yi) => {
-    const ring = new Set();
-    for (let x = ax - 1; x <= bx + 1; x += 1) {
-      ring.add(`${x},${ay - 1}`);
-      ring.add(`${x},${by + 1}`);
-    }
-    for (let y = ay - 1; y <= by + 1; y += 1) {
-      ring.add(`${ax - 1},${y}`);
-      ring.add(`${bx + 1},${y}`);
-    }
-    ring.forEach((k) => {
-      const [x, y] = k.split(',').map(Number);
-      if (!isGrass(x, y) || cellInBuilding(x, y)) return;
-      let m = 0;
-      NEIGHBOR_DELTAS.forEach(([dx, dy], bit) => {
-        if (ring.has(`${x + dx},${y + dy}`) && isGrass(x + dx, y + dy)) m |= 1 << bit;
-      });
-      objects.push(makeLowObstacle(`low_path_fence_${yi}_${x}_${y}`, '院墙栅栏', x, y, 1, 1,
-        'fence', lookupBlob(SRW_BLOB.fence, m)));
-      used.add((y * W) + x);
-    });
-    [[ax, ay], [bx, ay], [ax, by], [bx, by]].forEach(([x, y], j) => {
-      addProp(`yard_${yi}_${j}_plant`, `srw_potted_plant_${pad2(((yi * 2 + j) % 12) + 1)}`, x, y, false);
-    });
-  });
-
-  // 6e. 路灯 / 木桶：站在紧邻路面的草地上（不挡路、不参与碰撞）
-  const roadside = (x, y) => {
-    for (let r = 0; r < 4; r += 1) {
-      for (let dy = -r; dy <= r; dy += 1) {
-        for (let dx = -r; dx <= r; dx += 1) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (!inB(nx, ny) || reserved.has((ny * W) + nx) || grid[ny][nx] !== MAT.GRASS) continue;
-          if (NEIGHBOR_DELTAS.some(([ux, uy]) => grid[ny + uy]?.[nx + ux] === MAT.ROAD)) return [nx, ny];
-        }
-      }
-    }
-    return null;
-  };
-  [[21, 27], [27, 25], [14, 22], [31, 19], [24, 16], [9, 32], [36, 31], [17, 24], [39, 20], [28, 30]]
-    .forEach(([x, y], i) => {
-      const spot = roadside(x, y);
-      if (spot) addProp(`lamp_${i}`, `srw_lamp_${pad2((i % 5) + 1)}`, spot[0], spot[1], false);
-    });
-  [[47, 22], [48, 22], [47, 23]].forEach(([x, y], i) => {
-    if (isGrass(x, y) && !reserved.has((y * W) + x)) {
-      addProp(`workshop_barrel_${i}`, `srw_barrel_${pad2(i + 1)}`, x, y, false);
-    }
-  });
-
-  // 精灵键越界校验：道具是切片脚本按 01..NN 重命名出来的，源包本身编号不连续
-  // （例 trees 没有 06/07）。少这道检查，运行时会静默画不出树。
-  objects.forEach((o) => {
-    const sprite = (o.properties ?? []).find((p) => p.name === 'sprite')?.value;
-    if (typeof sprite !== 'string' || sprite === 'srw_town') return;
-    const m = /^srw_([a-z_]+)_(\d+)$/.exec(sprite);
-    if (!m) throw new Error(`精灵键格式不认识：${sprite}`);
-    const [, kind, num] = m;
-    const total = SRW_ATLAS.props[kind];
-    if (total === undefined) throw new Error(`图集清单里没有道具种类 ${kind}（键 ${sprite}）`);
-    if (Number(num) > total) throw new Error(`精灵键 ${sprite} 越界：${kind} 只有 ${total} 张`);
-  });
-
-  // ---------- 7. spawn（吸附到路面，落不到就抛错）----------
-  const nearestRoad = (x, y) => {
-    for (let r = 0; r < 6; r += 1) {
-      for (let dy = -r; dy <= r; dy += 1) {
-        for (let dx = -r; dx <= r; dx += 1) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          if (inB(x + dx, y + dy) && grid[y + dy][x + dx] === MAT.ROAD) return [x + dx, y + dy];
-        }
-      }
-    }
-    return null;
-  };
-  const spawnTile = nearestRoad(TOWN_SPAWN.tileX, TOWN_SPAWN.tileY);
-  if (!spawnTile) throw new Error('玩家出生点附近找不到路面');
-  objects.push(makeSpawn(spawnTile[0], spawnTile[1]));
-  // 广场中心树：这套素材没有户外长椅 / 喷泉 / 水井，广场靠一棵大树收中心
-  addProp('plaza_tree', 'srw_tree_09', 25, 20, true);
-  objects.push(makeLandmark('plaza_tree', '中央广场古樟', 25, 20, 1, 1, 'landmark'));
-
-  // ---------- 8. 组装 ----------
-  // 对象按锚点 y 升序输出：渲染时同深度的对象按创建顺序叠，于是“下面的树压在上面的树
-  // 之上”，林带有了前后关系；之前顺序是种植先后，树冠互相穿插、看不出层。
-  objects.sort((a, b) => (a.y - b.y) || (a.x - b.x));
-  console.log(`  town_hub: 树 ${treeN}，路面 ${componentsOf(grid, MAT.ROAD)[0].length} 格，`
-    + `桥接 ${bridges} 格，objects ${objects.length} 个`);
-  return addTownLandscape(buildMapJson({
-    key: 'town_hub',
+  const townMeta = {
+    version: 3,
+    mapKey: 'town_hub',
     label: 'Pythontopia 小镇',
     width: W,
     height: H,
-    tileset: 'srw_town',
-    ground,
-    buildings: emptyData(W, H),      // 建筑改整栋精灵后此层留空（保留层以兼容旧碰撞读取）
-    decoration,
-    collision,
-    objects,
-  }));
-}
+    tileSize: TILE,
+    renderBounds,
+    spawn: SPAWN,
+    districts,
+    buildings: buildingRecords,
+    bridges,
+    roadSkeleton,
+    waterAnimCells,
+    colliders,
+    overhangs,
+    props,
+    animProps,
+    lights,
+    farmers,
+    villagers,
+    wildlife,
+    interactables,
+    navGrid,
+    surroundTrees,
+    stats: {
+      totalTiles: W * H,
+      reachableTiles: visitedWalk.size,
+      pavedConnectedTiles: visitedPaved.size,
+      buildings: buildingRecords.length,
+      coreBuildings: buildingRecords.filter((b) => b.core).length,
+      colliders: colliders.length,
+      overhangs: overhangs.length,
+      props: props.length,
+      animProps: animProps.length,
+      wildlife: wildlife.length,
+      interactables: interactables.length,
+      surroundTrees: surroundTrees.length,
+    },
+  };
 
-// ---------- index.json ----------
-
-function buildIndex() {
-  return {
-    version: 1,
-    generatedAt: new Date().toISOString(),
+  const indexObj = {
+    version: 2,
+    generatedAt: '2026-11-29T00:00:00.000Z',
     maps: [
       {
         key: 'town_hub',
         file: 'town_hub.json',
+        meta: 'town_hub_meta.json',
         label: 'Pythontopia 小镇',
-        width: 50,
-        height: 40,
+        width: W,
+        height: H,
         bgm: 'bgm_town_day',
         tileset: 'srw_town',
-        // R-14 单中央 hub：town_hub.json 不含任何 exit 对象，index 出口声明须与地图一致（空）。
-        // 进入 矿洞景观经 building → scenery 路由，不走地图边缘 walk-exit。
         exits: [],
-        spawn: { tileX: TOWN_SPAWN.tileX, tileY: TOWN_SPAWN.tileY },
+        spawn: { tileX: SPAWN.tileX, tileY: SPAWN.tileY },
       },
     ],
   };
-}
 
-// ---------- 主入口 ----------
+  return { tiledMap, townMeta, indexObj };
+}
 
 async function main() {
   await fs.mkdir(MAPS_DIR, { recursive: true });
-
-  // R-14 方案A：只生成中央小镇 town_hub；farm_north / campus_east / port_west / mine_south 风景图均已废弃。
-  const generators = [
-    { name: 'town_hub.json', build: generateTownHub },
-  ];
-
   const dryRun = process.argv.includes('--dry-run');
+  const { tiledMap, townMeta, indexObj } = await buildTownHub();
 
-  const results = [];
-  for (const g of generators) {
-    const json = g.build();
-    const out = JSON.stringify(json, null, 2);
-    const filePath = path.join(MAPS_DIR, g.name);
-    if (!dryRun) await fs.writeFile(filePath, out, 'utf-8');
-    const layerByName = (n) => json.layers.find((l) => l.name === n);
-    results.push({
-      name: g.name,
-      bytes: Buffer.byteLength(out, 'utf-8'),
-      layers: json.layers.length,
-      groundCells: layerByName('ground').data.length,
-      buildingCells: layerByName('buildings').data.length,
-      decorationCells: layerByName('decoration').data.length,
-      collisionCells: layerByName('collision').data.filter((v) => v > 0).length,
-      objects: layerByName('objects').objects.length,
-    });
+  const mapStr = JSON.stringify(tiledMap, null, 2) + '\n';
+  const metaStr = JSON.stringify(townMeta) + '\n';
+  const indexStr = JSON.stringify(indexObj, null, 2) + '\n';
+
+  if (!dryRun) {
+    await fs.writeFile(path.join(MAPS_DIR, 'town_hub.json'), mapStr, 'utf8');
+    await fs.writeFile(path.join(MAPS_DIR, 'town_hub_meta.json'), metaStr, 'utf8');
+    if (!process.argv.includes('--town-only')) {
+      await fs.writeFile(path.join(MAPS_DIR, 'index.json'), indexStr, 'utf8');
+    }
   }
 
-  const indexObj = buildIndex();
-  const indexStr = JSON.stringify(indexObj, null, 2);
-  if (!dryRun && !process.argv.includes('--town-only')) await fs.writeFile(path.join(MAPS_DIR, 'index.json'), indexStr, 'utf-8');
-
-
-  console.log('[generate-maps] 写入完成：');
-  for (const r of results) {
-    console.log(
-      `  - ${r.name.padEnd(20)} ${String(r.bytes).padStart(8)} bytes | layers=${r.layers} | ground=${r.groundCells} | building=${r.buildingCells} | deco=${r.decorationCells} | collide=${r.collisionCells} | objects=${r.objects}`,
-    );
-  }
-  console.log(`  - index.json         ${String(Buffer.byteLength(indexStr, 'utf-8')).padStart(8)} bytes`);
+  console.log('[generate-maps] 青松学镇 56×44 地图生成完成，全部不变量校验通过：');
+  console.log(`  - town_hub.json      ${Buffer.byteLength(mapStr, 'utf8')} bytes`);
+  console.log(`  - town_hub_meta.json ${Buffer.byteLength(metaStr, 'utf8')} bytes`);
+  console.log(`  - stats              ${JSON.stringify(townMeta.stats)}`);
   if (dryRun) console.log('[generate-maps] --dry-run：未写入文件。');
 }
 

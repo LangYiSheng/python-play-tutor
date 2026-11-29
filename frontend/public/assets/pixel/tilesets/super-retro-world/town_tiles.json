@@ -1,252 +1,2271 @@
 {
-  "comment": "Super Retro World 切片图集。生成器只读这份清单，不读 assets/inbox。",
+  "comment": "Super Retro World 绘本调色单图集清单。生成器与运行时读此文件，不直接读源包。",
   "authoritative": "由 scripts/build_srw_assets.py 生成，勿手改",
+  "version": 2,
   "tileSize": 16,
   "columns": 32,
   "image": "town_tiles.png",
-  "single": {
-    "grass": 0,
-    "grass_tall_a": 1,
-    "grass_tall_b": 2,
-    "tuft_a": 3,
-    "tuft_b": 4,
-    "tuft_c": 5,
-    "tuft_d": 6,
-    "tuft_e": 7,
-    "tuft_f": 8,
-    "flower_a": 9,
-    "flower_b": 10,
-    "flower_c": 11,
-    "flower_d": 12,
-    "flower_e": 13,
-    "bush_a": 14,
-    "bush_b": 15,
-    "bush_c": 16,
-    "bush_d": 17,
-    "bush_e": 18,
-    "blade_a": 19,
-    "blade_b": 20,
-    "blade_c": 21,
-    "mound_tl": 22,
-    "mound_tc": 23,
-    "mound_tr": 24,
-    "mound_ml": 25,
-    "mound_mc": 26,
-    "mound_mr": 27,
-    "mound_bl": 28,
-    "mound_bc": 29,
-    "mound_br": 30,
-    "cave_mouth": 31
+  "tileset": {
+    "url": "/assets/pixel/tilesets/super-retro-world/town_tiles.png",
+    "columns": 32,
+    "tileCount": 454,
+    "imageWidth": 512,
+    "imageHeight": 240,
+    "single": {
+      "grass": 0,
+      "flower_a": 1,
+      "flower_b": 2,
+      "flower_c": 3,
+      "flower_d": 4,
+      "flower_e": 5,
+      "bush_a": 6,
+      "bush_b": 7,
+      "blade_b": 8,
+      "blade_c": 9,
+      "mushroom_red": 10,
+      "mushroom_orange": 11,
+      "mushroom_glow_amber": 12,
+      "mushroom_glow_cyan": 13,
+      "mushroom_glow_pink": 14,
+      "lily_blue": 15,
+      "lily_pink": 16,
+      "lily_a": 17,
+      "lily_b": 18,
+      "lily_small": 19,
+      "lily_tiny": 20,
+      "rock_mound_tl": 21,
+      "rock_mound_tc": 22,
+      "rock_mound_tr": 23,
+      "rock_mound_ml": 24,
+      "rock_mound_mc": 25,
+      "rock_mound_mr": 26,
+      "rock_mound_bl": 27,
+      "rock_mound_bc": 28,
+      "rock_mound_br": 29,
+      "rock_cave_mouth": 30,
+      "cliff_top_l": 31,
+      "cliff_top_c": 32,
+      "cliff_top_r": 33,
+      "cliff_mid_l": 34,
+      "cliff_mid_c": 35,
+      "cliff_mid_r": 36,
+      "cliff_edge_l": 37,
+      "cliff_edge_c": 38,
+      "cliff_edge_r": 39,
+      "cliff_face_u_l": 40,
+      "cliff_face_u_c": 41,
+      "cliff_face_u_r": 42,
+      "cliff_face_b_l": 43,
+      "cliff_face_b_c": 44,
+      "cliff_face_b_r": 45,
+      "stairs_tl": 46,
+      "stairs_tr": 47,
+      "stairs_ml": 48,
+      "stairs_mr": 49,
+      "stairs_bl": 50,
+      "stairs_br": 51,
+      "plank_h_l": 52,
+      "plank_h_m": 53,
+      "plank_h_r": 54,
+      "plank_stone_l": 55,
+      "plank_stone_m": 56,
+      "plank_stone_r": 57,
+      "plank_v": 58,
+      "plank_steps": 59,
+      "soil_hl": 60,
+      "soil_hm": 61,
+      "soil_hr": 62,
+      "soil_vl": 63,
+      "soil_vm": 64,
+      "soil_vb": 65,
+      "soil_single": 66,
+      "pad_l": 67,
+      "pad_r": 68,
+      "pad_dot": 69,
+      "rail_tl": 70,
+      "rail_h": 71,
+      "rail_tr": 72,
+      "rail_v": 73,
+      "rail_bl": 74,
+      "rail_br": 75,
+      "rail_post": 76,
+      "rail_short": 77
+    },
+    "blob": {
+      "road": {
+        "0": 78,
+        "1": 79,
+        "4": 80,
+        "5": 81,
+        "7": 82,
+        "16": 83,
+        "17": 84,
+        "20": 85,
+        "21": 86,
+        "23": 87,
+        "28": 88,
+        "29": 89,
+        "31": 90,
+        "64": 91,
+        "65": 92,
+        "68": 93,
+        "69": 94,
+        "71": 95,
+        "80": 96,
+        "81": 97,
+        "84": 98,
+        "85": 99,
+        "87": 100,
+        "92": 101,
+        "93": 102,
+        "95": 103,
+        "112": 104,
+        "113": 105,
+        "116": 106,
+        "117": 107,
+        "119": 108,
+        "124": 109,
+        "125": 110,
+        "127": 111,
+        "193": 112,
+        "197": 113,
+        "199": 114,
+        "209": 115,
+        "213": 116,
+        "215": 117,
+        "221": 118,
+        "223": 119,
+        "241": 120,
+        "245": 121,
+        "247": 122,
+        "253": 123,
+        "255": 124
+      },
+      "plaza": {
+        "0": 125,
+        "1": 126,
+        "4": 127,
+        "5": 128,
+        "7": 129,
+        "16": 130,
+        "17": 131,
+        "20": 132,
+        "21": 133,
+        "23": 134,
+        "28": 135,
+        "29": 136,
+        "31": 137,
+        "64": 138,
+        "65": 139,
+        "68": 140,
+        "69": 141,
+        "71": 142,
+        "80": 143,
+        "81": 144,
+        "84": 145,
+        "85": 146,
+        "87": 147,
+        "92": 148,
+        "93": 149,
+        "95": 150,
+        "112": 151,
+        "113": 152,
+        "116": 153,
+        "117": 154,
+        "119": 155,
+        "124": 156,
+        "125": 157,
+        "127": 158,
+        "193": 159,
+        "197": 160,
+        "199": 161,
+        "209": 162,
+        "213": 163,
+        "215": 164,
+        "221": 165,
+        "223": 166,
+        "241": 167,
+        "245": 168,
+        "247": 169,
+        "253": 170,
+        "255": 171
+      },
+      "dirt": {
+        "0": 172,
+        "1": 173,
+        "4": 174,
+        "5": 175,
+        "7": 176,
+        "16": 177,
+        "17": 178,
+        "20": 179,
+        "21": 180,
+        "23": 181,
+        "28": 182,
+        "29": 183,
+        "31": 184,
+        "64": 185,
+        "65": 186,
+        "68": 187,
+        "69": 188,
+        "71": 189,
+        "80": 190,
+        "81": 191,
+        "84": 192,
+        "85": 193,
+        "87": 194,
+        "92": 195,
+        "93": 196,
+        "95": 197,
+        "112": 198,
+        "113": 199,
+        "116": 200,
+        "117": 201,
+        "119": 202,
+        "124": 203,
+        "125": 204,
+        "127": 205,
+        "193": 206,
+        "197": 207,
+        "199": 208,
+        "209": 209,
+        "213": 210,
+        "215": 211,
+        "221": 212,
+        "223": 213,
+        "241": 214,
+        "245": 215,
+        "247": 216,
+        "253": 217,
+        "255": 218
+      },
+      "earth": {
+        "0": 219,
+        "1": 220,
+        "4": 221,
+        "5": 222,
+        "7": 223,
+        "16": 224,
+        "17": 225,
+        "20": 226,
+        "21": 227,
+        "23": 228,
+        "28": 229,
+        "29": 230,
+        "31": 231,
+        "64": 232,
+        "65": 233,
+        "68": 234,
+        "69": 235,
+        "71": 236,
+        "80": 237,
+        "81": 238,
+        "84": 239,
+        "85": 240,
+        "87": 241,
+        "92": 242,
+        "93": 243,
+        "95": 244,
+        "112": 245,
+        "113": 246,
+        "116": 247,
+        "117": 248,
+        "119": 249,
+        "124": 250,
+        "125": 251,
+        "127": 252,
+        "193": 253,
+        "197": 254,
+        "199": 255,
+        "209": 256,
+        "213": 257,
+        "215": 258,
+        "221": 259,
+        "223": 260,
+        "241": 261,
+        "245": 262,
+        "247": 263,
+        "253": 264,
+        "255": 265
+      },
+      "fence_wood": {
+        "0": 266,
+        "1": 267,
+        "4": 268,
+        "5": 269,
+        "7": 270,
+        "16": 271,
+        "17": 272,
+        "20": 273,
+        "21": 274,
+        "23": 275,
+        "28": 276,
+        "29": 277,
+        "31": 278,
+        "64": 279,
+        "65": 280,
+        "68": 281,
+        "69": 282,
+        "71": 283,
+        "80": 284,
+        "81": 285,
+        "84": 286,
+        "85": 287,
+        "87": 288,
+        "92": 289,
+        "93": 290,
+        "95": 291,
+        "112": 292,
+        "113": 293,
+        "116": 294,
+        "117": 295,
+        "119": 296,
+        "124": 297,
+        "125": 298,
+        "127": 299,
+        "193": 300,
+        "197": 301,
+        "199": 302,
+        "209": 303,
+        "213": 304,
+        "215": 305,
+        "221": 306,
+        "223": 307,
+        "241": 308,
+        "245": 309,
+        "247": 310,
+        "253": 311,
+        "255": 312
+      },
+      "fence_stone": {
+        "0": 313,
+        "1": 314,
+        "4": 315,
+        "5": 316,
+        "7": 317,
+        "16": 318,
+        "17": 319,
+        "20": 320,
+        "21": 321,
+        "23": 322,
+        "28": 323,
+        "29": 324,
+        "31": 325,
+        "64": 326,
+        "65": 327,
+        "68": 328,
+        "69": 329,
+        "71": 330,
+        "80": 331,
+        "81": 332,
+        "84": 333,
+        "85": 334,
+        "87": 335,
+        "92": 336,
+        "93": 337,
+        "95": 338,
+        "112": 339,
+        "113": 340,
+        "116": 341,
+        "117": 342,
+        "119": 343,
+        "124": 344,
+        "125": 345,
+        "127": 346,
+        "193": 347,
+        "197": 348,
+        "199": 349,
+        "209": 350,
+        "213": 351,
+        "215": 352,
+        "221": 353,
+        "223": 354,
+        "241": 355,
+        "245": 356,
+        "247": 357,
+        "253": 358,
+        "255": 359
+      },
+      "water": {
+        "0": 360,
+        "1": 361,
+        "4": 362,
+        "5": 363,
+        "7": 364,
+        "16": 365,
+        "17": 366,
+        "20": 367,
+        "21": 368,
+        "23": 369,
+        "28": 370,
+        "29": 371,
+        "31": 372,
+        "64": 373,
+        "65": 374,
+        "68": 375,
+        "69": 376,
+        "71": 377,
+        "80": 378,
+        "81": 379,
+        "84": 380,
+        "85": 381,
+        "87": 382,
+        "92": 383,
+        "93": 384,
+        "95": 385,
+        "112": 386,
+        "113": 387,
+        "116": 388,
+        "117": 389,
+        "119": 390,
+        "124": 391,
+        "125": 392,
+        "127": 393,
+        "193": 394,
+        "197": 395,
+        "199": 396,
+        "209": 397,
+        "213": 398,
+        "215": 399,
+        "221": 400,
+        "223": 401,
+        "241": 402,
+        "245": 403,
+        "247": 404,
+        "253": 405,
+        "255": 406
+      },
+      "pool": {
+        "0": 407,
+        "1": 408,
+        "4": 409,
+        "5": 410,
+        "7": 411,
+        "16": 412,
+        "17": 413,
+        "20": 414,
+        "21": 415,
+        "23": 416,
+        "28": 417,
+        "29": 418,
+        "31": 419,
+        "64": 420,
+        "65": 421,
+        "68": 422,
+        "69": 423,
+        "71": 424,
+        "80": 425,
+        "81": 426,
+        "84": 427,
+        "85": 428,
+        "87": 429,
+        "92": 430,
+        "93": 431,
+        "95": 432,
+        "112": 433,
+        "113": 434,
+        "116": 435,
+        "117": 436,
+        "119": 437,
+        "124": 438,
+        "125": 439,
+        "127": 440,
+        "193": 441,
+        "197": 442,
+        "199": 443,
+        "209": 444,
+        "213": 445,
+        "215": 446,
+        "221": 447,
+        "223": 448,
+        "241": 449,
+        "245": 450,
+        "247": 451,
+        "253": 452,
+        "255": 453
+      }
+    }
   },
-  "blob": {
-    "road": {
-      "0": 32,
-      "1": 33,
-      "4": 34,
-      "5": 35,
-      "7": 36,
-      "16": 37,
-      "17": 38,
-      "20": 39,
-      "21": 40,
-      "23": 41,
-      "28": 42,
-      "29": 43,
-      "31": 44,
-      "64": 45,
-      "65": 46,
-      "68": 47,
-      "69": 48,
-      "71": 49,
-      "80": 50,
-      "81": 51,
-      "84": 52,
-      "85": 53,
-      "87": 54,
-      "92": 55,
-      "93": 56,
-      "95": 57,
-      "112": 58,
-      "113": 59,
-      "116": 60,
-      "117": 61,
-      "119": 62,
-      "124": 63,
-      "125": 64,
-      "127": 65,
-      "193": 66,
-      "197": 67,
-      "199": 68,
-      "209": 69,
-      "213": 70,
-      "215": 71,
-      "221": 72,
-      "223": 73,
-      "241": 74,
-      "245": 75,
-      "247": 76,
-      "253": 77,
-      "255": 78
+  "waterAnim": {
+    "url": "/assets/pixel/tilesets/super-retro-world/water_anim.png",
+    "columns": 47,
+    "rows": 8,
+    "frames": 4,
+    "masks": {
+      "water": {
+        "0": 0,
+        "1": 1,
+        "4": 2,
+        "5": 3,
+        "7": 4,
+        "16": 5,
+        "17": 6,
+        "20": 7,
+        "21": 8,
+        "23": 9,
+        "28": 10,
+        "29": 11,
+        "31": 12,
+        "64": 13,
+        "65": 14,
+        "68": 15,
+        "69": 16,
+        "71": 17,
+        "80": 18,
+        "81": 19,
+        "84": 20,
+        "85": 21,
+        "87": 22,
+        "92": 23,
+        "93": 24,
+        "95": 25,
+        "112": 26,
+        "113": 27,
+        "116": 28,
+        "117": 29,
+        "119": 30,
+        "124": 31,
+        "125": 32,
+        "127": 33,
+        "193": 34,
+        "197": 35,
+        "199": 36,
+        "209": 37,
+        "213": 38,
+        "215": 39,
+        "221": 40,
+        "223": 41,
+        "241": 42,
+        "245": 43,
+        "247": 44,
+        "253": 45,
+        "255": 46
+      },
+      "pool": {
+        "0": 0,
+        "1": 1,
+        "4": 2,
+        "5": 3,
+        "7": 4,
+        "16": 5,
+        "17": 6,
+        "20": 7,
+        "21": 8,
+        "23": 9,
+        "28": 10,
+        "29": 11,
+        "31": 12,
+        "64": 13,
+        "65": 14,
+        "68": 15,
+        "69": 16,
+        "71": 17,
+        "80": 18,
+        "81": 19,
+        "84": 20,
+        "85": 21,
+        "87": 22,
+        "92": 23,
+        "93": 24,
+        "95": 25,
+        "112": 26,
+        "113": 27,
+        "116": 28,
+        "117": 29,
+        "119": 30,
+        "124": 31,
+        "125": 32,
+        "127": 33,
+        "193": 34,
+        "197": 35,
+        "199": 36,
+        "209": 37,
+        "213": 38,
+        "215": 39,
+        "221": 40,
+        "223": 41,
+        "241": 42,
+        "245": 43,
+        "247": 44,
+        "253": 45,
+        "255": 46
+      }
+    }
+  },
+  "houses": {
+    "house_01": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_01.png",
+      "width": 63,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        63,
+        48
+      ],
+      "door": null,
+      "windows": []
     },
-    "dirt": {
-      "0": 79,
-      "1": 80,
-      "4": 81,
-      "5": 82,
-      "7": 83,
-      "16": 84,
-      "17": 85,
-      "20": 86,
-      "21": 87,
-      "23": 88,
-      "28": 89,
-      "29": 90,
-      "31": 91,
-      "64": 92,
-      "65": 93,
-      "68": 94,
-      "69": 95,
-      "71": 96,
-      "80": 97,
-      "81": 98,
-      "84": 99,
-      "85": 100,
-      "87": 101,
-      "92": 102,
-      "93": 103,
-      "95": 104,
-      "112": 105,
-      "113": 106,
-      "116": 107,
-      "117": 108,
-      "119": 109,
-      "124": 110,
-      "125": 111,
-      "127": 112,
-      "193": 113,
-      "197": 114,
-      "199": 115,
-      "209": 116,
-      "213": 117,
-      "215": 118,
-      "221": 119,
-      "223": 120,
-      "241": 121,
-      "245": 122,
-      "247": 123,
-      "253": 124,
-      "255": 125
+    "house_02": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_02.png",
+      "width": 75,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": {
+        "doorKey": "door_1",
+        "dx": 32,
+        "dy": 32
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 56,
+          "y": 20,
+          "w": 6,
+          "h": 5
+        }
+      ]
     },
-    "fence": {
-      "0": 126,
-      "1": 127,
-      "4": 128,
-      "5": 129,
-      "7": 130,
-      "16": 131,
-      "17": 132,
-      "20": 133,
-      "21": 134,
-      "23": 135,
-      "28": 136,
-      "29": 137,
-      "31": 138,
-      "64": 139,
-      "65": 140,
-      "68": 141,
-      "69": 142,
-      "71": 143,
-      "80": 144,
-      "81": 145,
-      "84": 146,
-      "85": 147,
-      "87": 148,
-      "92": 149,
-      "93": 150,
-      "95": 151,
-      "112": 152,
-      "113": 153,
-      "116": 154,
-      "117": 155,
-      "119": 156,
-      "124": 157,
-      "125": 158,
-      "127": 159,
-      "193": 160,
-      "197": 161,
-      "199": 162,
-      "209": 163,
-      "213": 164,
-      "215": 165,
-      "221": 166,
-      "223": 167,
-      "241": 168,
-      "245": 169,
-      "247": 170,
-      "253": 171,
-      "255": 172
+    "house_03": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_03.png",
+      "width": 75,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": null,
+      "windows": []
     },
-    "water": {
-      "0": 173,
-      "1": 174,
-      "4": 175,
-      "5": 176,
-      "7": 177,
-      "16": 178,
-      "17": 179,
-      "20": 180,
-      "21": 181,
-      "23": 182,
-      "28": 183,
-      "29": 184,
-      "31": 185,
-      "64": 186,
-      "65": 187,
-      "68": 188,
-      "69": 189,
-      "71": 190,
-      "80": 191,
-      "81": 192,
-      "84": 193,
-      "85": 194,
-      "87": 195,
-      "92": 196,
-      "93": 197,
-      "95": 198,
-      "112": 199,
-      "113": 200,
-      "116": 201,
-      "117": 202,
-      "119": 203,
-      "124": 204,
-      "125": 205,
-      "127": 206,
-      "193": 207,
-      "197": 208,
-      "199": 209,
-      "209": 210,
-      "213": 211,
-      "215": 212,
-      "221": 213,
-      "223": 214,
-      "241": 215,
-      "245": 216,
-      "247": 217,
-      "253": 218,
-      "255": 219
+    "house_04": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_04.png",
+      "width": 76,
+      "height": 61,
+      "visualBbox": [
+        0,
+        1,
+        75,
+        61
+      ],
+      "door": {
+        "doorKey": "door_1",
+        "dx": 32,
+        "dy": 45
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 48,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 48,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    },
+    "house_05": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_05.png",
+      "width": 64,
+      "height": 48,
+      "visualBbox": [
+        1,
+        0,
+        64,
+        48
+      ],
+      "door": {
+        "doorKey": "door_0",
+        "dx": 16,
+        "dy": 32
+      },
+      "windows": [
+        {
+          "x": 41,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 47,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    },
+    "house_06": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_06.png",
+      "width": 75,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": {
+        "doorKey": "door_0",
+        "dx": 32,
+        "dy": 32
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 56,
+          "y": 20,
+          "w": 6,
+          "h": 5
+        }
+      ]
+    },
+    "house_07": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_07.png",
+      "width": 75,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": {
+        "doorKey": "door_0",
+        "dx": 32,
+        "dy": 32
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    },
+    "house_08": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_08.png",
+      "width": 76,
+      "height": 64,
+      "visualBbox": [
+        0,
+        1,
+        75,
+        64
+      ],
+      "door": {
+        "doorKey": "door_0",
+        "dx": 32,
+        "dy": 48
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 51,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 51,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    },
+    "house_09": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_09.png",
+      "width": 63,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        63,
+        48
+      ],
+      "door": null,
+      "windows": []
+    },
+    "house_10": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_10.png",
+      "width": 80,
+      "height": 64,
+      "visualBbox": [
+        0,
+        4,
+        75,
+        64
+      ],
+      "door": {
+        "doorKey": "door_4",
+        "dx": 32,
+        "dy": 48
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 51,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 51,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    },
+    "house_11": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_11.png",
+      "width": 80,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": null,
+      "windows": []
+    },
+    "house_12": {
+      "url": "/assets/pixel/buildings/super-retro-world/house_12.png",
+      "width": 76,
+      "height": 48,
+      "visualBbox": [
+        0,
+        0,
+        75,
+        48
+      ],
+      "door": {
+        "doorKey": "door_4",
+        "dx": 32,
+        "dy": 32
+      },
+      "windows": [
+        {
+          "x": 13,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        },
+        {
+          "x": 19,
+          "y": 35,
+          "w": 4,
+          "h": 5
+        }
+      ]
+    }
+  },
+  "doors": {
+    "door_0": {
+      "url": "/assets/pixel/props/super-retro-world/doors/door_0.png",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frames": 4
+    },
+    "door_1": {
+      "url": "/assets/pixel/props/super-retro-world/doors/door_1.png",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frames": 4
+    },
+    "door_4": {
+      "url": "/assets/pixel/props/super-retro-world/doors/door_4.png",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "frames": 4
     }
   },
   "props": {
-    "chara": 32,
-    "house": 12,
-    "tree": 15,
-    "rock": 46,
-    "lamp": 5,
-    "barrel": 5,
-    "crate": 8,
-    "potted_plant": 15,
-    "pot": 27,
-    "torch": 18
+    "tree_01": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_01.png",
+      "group": "trees",
+      "width": 32,
+      "height": 39,
+      "baseSpan": [
+        5,
+        26
+      ]
+    },
+    "tree_02": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_02.png",
+      "group": "trees",
+      "width": 48,
+      "height": 48,
+      "baseSpan": [
+        9,
+        38
+      ]
+    },
+    "tree_03": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_03.png",
+      "group": "trees",
+      "width": 32,
+      "height": 43,
+      "baseSpan": [
+        3,
+        28
+      ]
+    },
+    "tree_04": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_04.png",
+      "group": "trees",
+      "width": 43,
+      "height": 45,
+      "baseSpan": [
+        6,
+        37
+      ]
+    },
+    "tree_05": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_05.png",
+      "group": "trees",
+      "width": 16,
+      "height": 32,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "tree_06": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_06.png",
+      "group": "trees",
+      "width": 16,
+      "height": 32,
+      "baseSpan": [
+        2,
+        13
+      ]
+    },
+    "tree_07": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_07.png",
+      "group": "trees",
+      "width": 32,
+      "height": 38,
+      "baseSpan": [
+        3,
+        28
+      ]
+    },
+    "tree_08": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_08.png",
+      "group": "trees",
+      "width": 32,
+      "height": 42,
+      "baseSpan": [
+        2,
+        29
+      ]
+    },
+    "tree_09": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_09.png",
+      "group": "trees",
+      "width": 48,
+      "height": 45,
+      "baseSpan": [
+        9,
+        40
+      ]
+    },
+    "tree_10": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_10.png",
+      "group": "trees",
+      "width": 40,
+      "height": 45,
+      "baseSpan": [
+        6,
+        33
+      ]
+    },
+    "tree_11": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_11.png",
+      "group": "trees",
+      "width": 41,
+      "height": 46,
+      "baseSpan": [
+        6,
+        33
+      ]
+    },
+    "tree_12": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_12.png",
+      "group": "trees",
+      "width": 32,
+      "height": 32,
+      "baseSpan": [
+        4,
+        28
+      ]
+    },
+    "tree_13": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_13.png",
+      "group": "trees",
+      "width": 32,
+      "height": 32,
+      "baseSpan": [
+        4,
+        28
+      ]
+    },
+    "tree_14": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_14.png",
+      "group": "trees",
+      "width": 46,
+      "height": 46,
+      "baseSpan": [
+        8,
+        37
+      ]
+    },
+    "tree_15": {
+      "url": "/assets/pixel/props/super-retro-world/trees/tree_15.png",
+      "group": "trees",
+      "width": 46,
+      "height": 46,
+      "baseSpan": [
+        8,
+        37
+      ]
+    },
+    "rock_01": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_01.png",
+      "group": "rocks",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "rock_02": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_02.png",
+      "group": "rocks",
+      "width": 24,
+      "height": 12,
+      "baseSpan": [
+        0,
+        23
+      ]
+    },
+    "rock_03": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_03.png",
+      "group": "rocks",
+      "width": 31,
+      "height": 19,
+      "baseSpan": [
+        0,
+        30
+      ]
+    },
+    "rock_04": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_04.png",
+      "group": "rocks",
+      "width": 14,
+      "height": 10,
+      "baseSpan": [
+        0,
+        13
+      ]
+    },
+    "rock_18": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_18.png",
+      "group": "rocks",
+      "width": 49,
+      "height": 34,
+      "baseSpan": [
+        1,
+        48
+      ]
+    },
+    "rock_19": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_19.png",
+      "group": "rocks",
+      "width": 30,
+      "height": 19,
+      "baseSpan": [
+        1,
+        29
+      ]
+    },
+    "rock_20": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_20.png",
+      "group": "rocks",
+      "width": 48,
+      "height": 22,
+      "baseSpan": [
+        0,
+        47
+      ]
+    },
+    "rock_25": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_25.png",
+      "group": "rocks",
+      "width": 48,
+      "height": 34,
+      "baseSpan": [
+        0,
+        47
+      ]
+    },
+    "rock_26": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_26.png",
+      "group": "rocks",
+      "width": 29,
+      "height": 19,
+      "baseSpan": [
+        0,
+        28
+      ]
+    },
+    "rock_27": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_27.png",
+      "group": "rocks",
+      "width": 48,
+      "height": 22,
+      "baseSpan": [
+        0,
+        47
+      ]
+    },
+    "rock_36": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_36.png",
+      "group": "rocks",
+      "width": 32,
+      "height": 26,
+      "baseSpan": [
+        1,
+        31
+      ]
+    },
+    "rock_41": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_41.png",
+      "group": "rocks",
+      "width": 31,
+      "height": 28,
+      "baseSpan": [
+        0,
+        30
+      ]
+    },
+    "rock_46": {
+      "url": "/assets/pixel/props/super-retro-world/rocks/rock_46.png",
+      "group": "rocks",
+      "width": 31,
+      "height": 26,
+      "baseSpan": [
+        0,
+        30
+      ]
+    },
+    "lamp_01": {
+      "url": "/assets/pixel/props/super-retro-world/lamps/lamp_01.png",
+      "group": "lamps",
+      "width": 16,
+      "height": 30,
+      "baseSpan": [
+        4,
+        13
+      ]
+    },
+    "lamp_02": {
+      "url": "/assets/pixel/props/super-retro-world/lamps/lamp_02.png",
+      "group": "lamps",
+      "width": 16,
+      "height": 28,
+      "baseSpan": [
+        4,
+        13
+      ]
+    },
+    "lamp_03": {
+      "url": "/assets/pixel/props/super-retro-world/lamps/lamp_03.png",
+      "group": "lamps",
+      "width": 16,
+      "height": 30,
+      "baseSpan": [
+        4,
+        13
+      ]
+    },
+    "lamp_04": {
+      "url": "/assets/pixel/props/super-retro-world/lamps/lamp_04.png",
+      "group": "lamps",
+      "width": 18,
+      "height": 32,
+      "baseSpan": [
+        0,
+        10
+      ]
+    },
+    "lamp_05": {
+      "url": "/assets/pixel/props/super-retro-world/lamps/lamp_05.png",
+      "group": "lamps",
+      "width": 20,
+      "height": 32,
+      "baseSpan": [
+        9,
+        19
+      ]
+    },
+    "barrel_01": {
+      "url": "/assets/pixel/props/super-retro-world/barrels/barrel_01.png",
+      "group": "barrels",
+      "width": 16,
+      "height": 20,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "barrel_02": {
+      "url": "/assets/pixel/props/super-retro-world/barrels/barrel_02.png",
+      "group": "barrels",
+      "width": 16,
+      "height": 20,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "barrel_03": {
+      "url": "/assets/pixel/props/super-retro-world/barrels/barrel_03.png",
+      "group": "barrels",
+      "width": 16,
+      "height": 20,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "barrel_04": {
+      "url": "/assets/pixel/props/super-retro-world/barrels/barrel_04.png",
+      "group": "barrels",
+      "width": 16,
+      "height": 20,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "barrel_05": {
+      "url": "/assets/pixel/props/super-retro-world/barrels/barrel_05.png",
+      "group": "barrels",
+      "width": 15,
+      "height": 15,
+      "baseSpan": [
+        0,
+        14
+      ]
+    },
+    "crate_01": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_01.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        2,
+        14
+      ]
+    },
+    "crate_02": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_02.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crate_03": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_03.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crate_04": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_04.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        2,
+        14
+      ]
+    },
+    "crate_05": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_05.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crate_06": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_06.png",
+      "group": "crates",
+      "width": 16,
+      "height": 16,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crate_07": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_07.png",
+      "group": "crates",
+      "width": 16,
+      "height": 20,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crate_08": {
+      "url": "/assets/pixel/props/super-retro-world/crates/crate_08.png",
+      "group": "crates",
+      "width": 31,
+      "height": 22,
+      "baseSpan": [
+        0,
+        30
+      ]
+    },
+    "book_01": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_01.png",
+      "group": "books",
+      "width": 13,
+      "height": 13,
+      "baseSpan": [
+        0,
+        12
+      ]
+    },
+    "book_02": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_02.png",
+      "group": "books",
+      "width": 13,
+      "height": 13,
+      "baseSpan": [
+        0,
+        12
+      ]
+    },
+    "book_03": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_03.png",
+      "group": "books",
+      "width": 13,
+      "height": 13,
+      "baseSpan": [
+        0,
+        12
+      ]
+    },
+    "book_04": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_04.png",
+      "group": "books",
+      "width": 13,
+      "height": 13,
+      "baseSpan": [
+        0,
+        12
+      ]
+    },
+    "book_05": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_05.png",
+      "group": "books",
+      "width": 13,
+      "height": 13,
+      "baseSpan": [
+        0,
+        12
+      ]
+    },
+    "book_06": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_06.png",
+      "group": "books",
+      "width": 23,
+      "height": 11,
+      "baseSpan": [
+        0,
+        22
+      ]
+    },
+    "book_07": {
+      "url": "/assets/pixel/props/super-retro-world/books/book_07.png",
+      "group": "books",
+      "width": 23,
+      "height": 11,
+      "baseSpan": [
+        0,
+        22
+      ]
+    },
+    "potted_plant_01": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_01.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_02": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_02.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_03": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_03.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_04": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_04.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_05": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_05.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_06": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_06.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        4,
+        12
+      ]
+    },
+    "potted_plant_07": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_07.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        3,
+        12
+      ]
+    },
+    "potted_plant_08": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_08.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        3,
+        12
+      ]
+    },
+    "potted_plant_09": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_09.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        3,
+        12
+      ]
+    },
+    "potted_plant_10": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_10.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "potted_plant_11": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_11.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "potted_plant_12": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_12.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "potted_plant_13": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_13.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "potted_plant_14": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_14.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "potted_plant_15": {
+      "url": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_15.png",
+      "group": "potted_plants",
+      "width": 16,
+      "height": 25,
+      "baseSpan": [
+        0,
+        15
+      ]
+    },
+    "crop_tomato": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_tomato.png",
+      "group": "crops",
+      "width": 14,
+      "height": 19
+    },
+    "crop_pumpkin": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_pumpkin.png",
+      "group": "crops",
+      "width": 16,
+      "height": 13
+    },
+    "crop_sunflower": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_sunflower.png",
+      "group": "crops",
+      "width": 13,
+      "height": 23
+    },
+    "crop_wheat": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_wheat.png",
+      "group": "crops",
+      "width": 18,
+      "height": 21
+    },
+    "crop_carrot": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_carrot.png",
+      "group": "crops",
+      "width": 7,
+      "height": 15
+    },
+    "crop_cabbage": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_cabbage.png",
+      "group": "crops",
+      "width": 15,
+      "height": 11
+    },
+    "crop_strawberry": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_strawberry.png",
+      "group": "crops",
+      "width": 15,
+      "height": 12
+    },
+    "crop_blueberry": {
+      "url": "/assets/pixel/props/super-retro-world/crops/crop_blueberry.png",
+      "group": "crops",
+      "width": 18,
+      "height": 20
+    },
+    "well_full": {
+      "url": "/assets/pixel/props/super-retro-world/town/well_full.png",
+      "group": "town",
+      "width": 30,
+      "height": 28
+    },
+    "noticeboard": {
+      "url": "/assets/pixel/props/super-retro-world/town/noticeboard.png",
+      "group": "town",
+      "width": 30,
+      "height": 24
+    },
+    "bench_back": {
+      "url": "/assets/pixel/props/super-retro-world/town/bench_back.png",
+      "group": "town",
+      "width": 25,
+      "height": 19
+    },
+    "bench_h": {
+      "url": "/assets/pixel/props/super-retro-world/town/bench_h.png",
+      "group": "town",
+      "width": 27,
+      "height": 12
+    },
+    "bench_v": {
+      "url": "/assets/pixel/props/super-retro-world/town/bench_v.png",
+      "group": "town",
+      "width": 13,
+      "height": 28
+    },
+    "table_wood": {
+      "url": "/assets/pixel/props/super-retro-world/town/table_wood.png",
+      "group": "town",
+      "width": 31,
+      "height": 25
+    },
+    "table_cloth": {
+      "url": "/assets/pixel/props/super-retro-world/town/table_cloth.png",
+      "group": "town",
+      "width": 30,
+      "height": 30
+    },
+    "stool": {
+      "url": "/assets/pixel/props/super-retro-world/town/stool.png",
+      "group": "town",
+      "width": 12,
+      "height": 12
+    },
+    "bookshelf_out": {
+      "url": "/assets/pixel/props/super-retro-world/town/bookshelf_out.png",
+      "group": "town",
+      "width": 30,
+      "height": 29
+    },
+    "sign_post": {
+      "url": "/assets/pixel/props/super-retro-world/town/sign_post.png",
+      "group": "town",
+      "width": 12,
+      "height": 11
+    },
+    "mailbox_red": {
+      "url": "/assets/pixel/props/super-retro-world/town/mailbox_red.png",
+      "group": "town",
+      "width": 11,
+      "height": 15
+    },
+    "mailbox_blue": {
+      "url": "/assets/pixel/props/super-retro-world/town/mailbox_blue.png",
+      "group": "town",
+      "width": 11,
+      "height": 15
+    },
+    "statue_front": {
+      "url": "/assets/pixel/props/super-retro-world/town/statue_front.png",
+      "group": "town",
+      "width": 16,
+      "height": 18
+    },
+    "crystal_amber": {
+      "url": "/assets/pixel/props/super-retro-world/town/crystal_amber.png",
+      "group": "town",
+      "width": 16,
+      "height": 32
+    },
+    "crystal_cyan": {
+      "url": "/assets/pixel/props/super-retro-world/town/crystal_cyan.png",
+      "group": "town",
+      "width": 16,
+      "height": 32
+    },
+    "crystal_green": {
+      "url": "/assets/pixel/props/super-retro-world/town/crystal_green.png",
+      "group": "town",
+      "width": 16,
+      "height": 32
+    },
+    "tent_orange": {
+      "url": "/assets/pixel/props/super-retro-world/town/tent_orange.png",
+      "group": "town",
+      "width": 48,
+      "height": 31
+    },
+    "tent_blue": {
+      "url": "/assets/pixel/props/super-retro-world/town/tent_blue.png",
+      "group": "town",
+      "width": 48,
+      "height": 31
+    },
+    "tent_green": {
+      "url": "/assets/pixel/props/super-retro-world/town/tent_green.png",
+      "group": "town",
+      "width": 48,
+      "height": 31
+    },
+    "market_stall": {
+      "url": "/assets/pixel/props/super-retro-world/town/market_stall.png",
+      "group": "town",
+      "width": 32,
+      "height": 34
+    },
+    "bucket_water": {
+      "url": "/assets/pixel/props/super-retro-world/town/bucket_water.png",
+      "group": "town",
+      "width": 11,
+      "height": 13
+    },
+    "stump": {
+      "url": "/assets/pixel/props/super-retro-world/town/stump.png",
+      "group": "town",
+      "width": 16,
+      "height": 13
+    },
+    "log_hollow": {
+      "url": "/assets/pixel/props/super-retro-world/town/log_hollow.png",
+      "group": "town",
+      "width": 44,
+      "height": 16
+    },
+    "log_stack": {
+      "url": "/assets/pixel/props/super-retro-world/town/log_stack.png",
+      "group": "town",
+      "width": 16,
+      "height": 29
+    },
+    "hanging_lamp": {
+      "url": "/assets/pixel/props/super-retro-world/town/hanging_lamp.png",
+      "group": "town",
+      "width": 16,
+      "height": 32
+    },
+    "banner_blue": {
+      "url": "/assets/pixel/props/super-retro-world/town/banner_blue.png",
+      "group": "town",
+      "width": 16,
+      "height": 9
+    },
+    "banner_green": {
+      "url": "/assets/pixel/props/super-retro-world/town/banner_green.png",
+      "group": "town",
+      "width": 16,
+      "height": 9
+    },
+    "welcome_sign": {
+      "url": "/assets/pixel/props/super-retro-world/town/welcome_sign.png",
+      "group": "town",
+      "width": 28,
+      "height": 30
+    },
+    "crest_mayor": {
+      "url": "/assets/pixel/props/super-retro-world/town/crest_mayor.png",
+      "group": "town",
+      "width": 24,
+      "height": 34
+    },
+    "crest_library": {
+      "url": "/assets/pixel/props/super-retro-world/town/crest_library.png",
+      "group": "town",
+      "width": 22,
+      "height": 14
+    },
+    "crest_workshop": {
+      "url": "/assets/pixel/props/super-retro-world/town/crest_workshop.png",
+      "group": "town",
+      "width": 26,
+      "height": 24
+    },
+    "crest_arena": {
+      "url": "/assets/pixel/props/super-retro-world/town/crest_arena.png",
+      "group": "town",
+      "width": 22,
+      "height": 14
+    }
+  },
+  "anims": {
+    "torch_red": {
+      "url": "/assets/pixel/props/super-retro-world/anims/torch_red.png",
+      "width": 48,
+      "height": 32,
+      "frameWidth": 16,
+      "frameHeight": 32,
+      "cols": 3,
+      "rows": 1
+    },
+    "torch_gold": {
+      "url": "/assets/pixel/props/super-retro-world/anims/torch_gold.png",
+      "width": 48,
+      "height": 32,
+      "frameWidth": 16,
+      "frameHeight": 32,
+      "cols": 3,
+      "rows": 1
+    },
+    "torch_blue": {
+      "url": "/assets/pixel/props/super-retro-world/anims/torch_blue.png",
+      "width": 48,
+      "height": 32,
+      "frameWidth": 16,
+      "frameHeight": 32,
+      "cols": 3,
+      "rows": 1
+    },
+    "campfire": {
+      "url": "/assets/pixel/props/super-retro-world/anims/campfire.png",
+      "width": 48,
+      "height": 128,
+      "frameWidth": 16,
+      "frameHeight": 32,
+      "cols": 3,
+      "rows": 4
+    },
+    "waterfall": {
+      "url": "/assets/pixel/props/super-retro-world/anims/waterfall.png",
+      "width": 48,
+      "height": 16,
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "cols": 3,
+      "rows": 1
+    },
+    "waterfall_splash": {
+      "url": "/assets/pixel/props/super-retro-world/anims/waterfall_splash.png",
+      "width": 48,
+      "height": 32,
+      "frameWidth": 16,
+      "frameHeight": 32,
+      "cols": 3,
+      "rows": 1
+    },
+    "water_ripple": {
+      "url": "/assets/pixel/props/super-retro-world/anims/water_ripple.png",
+      "width": 48,
+      "height": 16,
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "cols": 3,
+      "rows": 1
+    },
+    "water_shimmer": {
+      "url": "/assets/pixel/props/super-retro-world/anims/water_shimmer.png",
+      "width": 48,
+      "height": 16,
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "cols": 3,
+      "rows": 1
+    }
+  },
+  "characters": {
+    "chara_0": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_0.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_1": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_1.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_10": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_10.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_11": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_11.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_12": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_12.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_13": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_13.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_14": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_14.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_15": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_15.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_16": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_16.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_17": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_17.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_18": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_18.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_19": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_19.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_2": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_2.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_20": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_20.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_21": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_21.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_22": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_22.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_23": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_23.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_24": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_24.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_25": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_25.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_26": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_26.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_27": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_27.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_28": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_28.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_29": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_29.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_3": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_3.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_30": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_30.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_31": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_31.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_4": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_4.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_5": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_5.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_6": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_6.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_7": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_7.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_8": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_8.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "chara_9": {
+      "url": "/assets/pixel/sprites/super-retro-world/characters/chara_9.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    }
+  },
+  "farmers": {
+    "farm_hoe": {
+      "url": "/assets/pixel/sprites/super-retro-world/farmers/farm_hoe.png",
+      "width": 96,
+      "height": 128,
+      "frameWidth": 32,
+      "frameHeight": 32
+    },
+    "farm_water": {
+      "url": "/assets/pixel/sprites/super-retro-world/farmers/farm_water.png",
+      "width": 96,
+      "height": 128,
+      "frameWidth": 32,
+      "frameHeight": 32
+    }
+  },
+  "animals": {
+    "bird1": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird1.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 0,
+      "standRightFrame": 0,
+      "standLeftFrame": 6
+    },
+    "bird2": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird2.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 1,
+      "standRightFrame": 1,
+      "standLeftFrame": 7
+    },
+    "bird3": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird3.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 2,
+      "standRightFrame": 2,
+      "standLeftFrame": 8
+    },
+    "bird4": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird4.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 3,
+      "standRightFrame": 3,
+      "standLeftFrame": 9
+    },
+    "bird5": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird5.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 4,
+      "standRightFrame": 4,
+      "standLeftFrame": 10
+    },
+    "bird6": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird6.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20,
+      "colorIdx": 5,
+      "standRightFrame": 5,
+      "standLeftFrame": 11
+    },
+    "bird_standing": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bird_standing.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "bunny1": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bunny1.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "bunny2": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/bunny2.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "cat1": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/cat1.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "cat3": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/cat3.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "cat_extra": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/cat_extra.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    },
+    "fox1": {
+      "url": "/assets/pixel/sprites/super-retro-world/animals/fox1.png",
+      "width": 48,
+      "height": 80,
+      "frameWidth": 16,
+      "frameHeight": 20
+    }
   },
   "charSheet": {
     "size": [
