@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.course_studio.models import CourseStudioJob
 from app.models import Chapter, Classroom, Material, User, now
 from app.narration import management, repository, service, task_commands, tts
-from app.narration.models import NarrationRun
+from app.narration.models import NarrationJob, NarrationRun
 from app.narration.tts import endpoint
 from test_narration import material_fixture, url
 
@@ -95,11 +95,17 @@ def test_live_progress_and_takeover_retain_previous_attempt(db, client, classroo
     db.commit()
     stale = client.get(overview(classroom) + "?view=history", headers=teacher["headers"]).json()
     assert stale["items"][0]["status"] == "interrupted"
+    assert stale["counts"]["interrupted"] == 1
     repository.acquire(db, material, "audio", user)
     repository.release(db, material.id, message="完成配音")
     records = client.get(overview(classroom) + "?view=history", headers=teacher["headers"]).json()
     assert records["total"] == 2
     assert [row["status"] for row in records["items"]] == ["done", "interrupted"]
+    assert records["counts"]["interrupted"] == 0
+    previous = records["items"][1]
+    assert previous["superseded"] and not previous["retried"] and not previous["cancellable"]
+    interrupted = client.get(overview(classroom), params={"status": "interrupted"}, headers=teacher["headers"]).json()
+    assert interrupted["total"] == 0
 
 
 def test_changed_source_blocks_retry_before_external_request(client, db, classroom, teacher, monkeypatch):
@@ -116,19 +122,23 @@ def test_changed_source_blocks_retry_before_external_request(client, db, classro
     assert repository.job_of(db, material.id).status == "failed"
 
 
-def test_batch_retry_repeats_the_failed_window(client, db, classroom, teacher, run_jobs, monkeypatch):
+@pytest.mark.parametrize("retry_succeeds", [True, False], ids=["success", "fails-again"])
+def test_batch_retry_repeats_the_failed_window(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    run_jobs: Callable[[], None], monkeypatch: pytest.MonkeyPatch, retry_succeeds: bool,
+) -> None:
     """窗口失败按窗重试：第一次两页一窗失败，重试再跑同一窗。"""
     monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
     material = material_fixture(db, classroom, ["正文" * 150, "正文" * 150], kind="pdf")
     db.commit()
     attempts: list[list[int]] = []
 
-    def chat(messages, *, settings, model, **kwargs):
+    def chat(messages: list[dict[str, str]], *, settings: Any, model: str, **kwargs: Any) -> dict[str, Any]:
         user = messages[1]["content"]
         body = json.loads(user.split("本窗每页的整理稿：\n", 1)[1])
         pages = [page["page_no"] for page in body["pages"]]
         attempts.append(pages)
-        if 2 in pages and len(attempts) == 1:
+        if len(attempts) == 1 or not retry_succeeds:
             raise service.model_client.ModelFailed("模型返回空内容，请重试")
         return {"raw": {"pages": [{"page_no": no, "text": "讲稿正文。", "anchors": []} for no in pages]},
                 "usage": {}, "model": model}
@@ -139,14 +149,40 @@ def test_batch_retry_repeats_the_failed_window(client, db, classroom, teacher, r
     assert response.status_code == 202
     run_jobs()
     job = repository.job_of(db, material.id)
+    assert job is not None and job.started_at is not None
     assert job.status == "failed" and job.progress["retry_pages"] == [1, 2]
-    started = job.started_at.isoformat()
-    response = client.post(overview(classroom) + f"/{material.id}/retry",
-                           json={"expected_started_at": started}, headers=teacher["headers"])
+    base, headers = overview(classroom), teacher["headers"]
+    before = client.get(base, params={"status": "failed"}, headers=headers).json()
+    assert before["total"] == before["counts"]["failed"] == 1
+    original, = before["items"]
+    assert original["retryable"] and original["cancellable"]
+    response = client.post(f"{base}/{material.id}/retry",
+                           json={"expected_started_at": original["started_at"]}, headers=headers)
     assert response.status_code == 200, response.text
-    assert repository.job_of(db, material.id).progress.get("queued") is True, "重试也要排队，由后台执行"
+    assert response.json()["queued"] is True, "重试也要排队，由后台执行"
+
+    running = client.get(base, params={"view": "running"}, headers=headers).json()
+    assert running["total"] == running["counts"]["running"] == 1
+    assert running["counts"]["failed"] == 0
+    history = client.get(base, params={"view": "history"}, headers=headers).json()
+    old, = history["items"]
+    assert old["run_id"] == original["run_id"] and old["status"] == "failed"
+    assert old["retried"] and old["superseded"]
+    assert not old["cancellable"] and not old["retryable"] and old["retry_note"] == ""
+    assert db.get(NarrationRun, old["run_id"]).progress["retried"] is True
+    assert client.get(base, params={"status": "failed"}, headers=headers).json()["total"] == 0
+
     run_jobs()
     assert attempts == [[1, 2], [1, 2]]
+    history = client.get(base, params={"view": "history"}, headers=headers).json()
+    current, previous = history["items"]
+    assert previous == old and current["run_id"] != old["run_id"]
+    assert not current["retried"] and not current["superseded"]
+    failures = client.get(base, params={"status": "failed"}, headers=headers).json()
+    assert failures["total"] == failures["counts"]["failed"] == int(not retry_succeeds)
+    assert history["counts"]["done"] == int(retry_succeeds)
+    assert current["status"] == ("done" if retry_succeeds else "failed")
+    assert failures["items"] == ([] if retry_succeeds else [current])
 
 
 @pytest.fixture
@@ -424,14 +460,37 @@ def test_cancel_historical_interrupted_run_without_timestamp_targets_only_its_id
     root = overview(classroom) + "/runs/"
     detail = client.get(root + str(target.id), headers=teacher["headers"]).json()
     assert detail["cancellable"] and not detail["started_at"]
+    assert not detail["superseded"]
     assert client.post(root + str(target.id) + "/cancel", headers=teacher["headers"]).json()["status"] == "cancelled"
     assert db.get(NarrationRun, sibling.id).status == "interrupted"
     assert client.get(root + str(target.id), headers=teacher["headers"]).json()["diagnostic"] == "第二批中断"
 
 
-def test_legacy_dismissed_jobs_appear_in_cancelled_history(client, db, classroom, teacher):
-    from app.narration.models import NarrationJob
+@pytest.mark.parametrize("has_timestamp", [True, False], ids=["dated", "undated"])
+def test_legacy_failed_run_is_superseded_by_the_current_job(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any], has_timestamp: bool,
+) -> None:
+    material = material_fixture(db, classroom, ["正文"])
+    started = now()
+    previous = NarrationRun(material_id=material.id, kind="generate", status="failed",
+                            started_at=started - timedelta(hours=1) if has_timestamp else None,
+                            message="旧讲稿生成失败")
+    current = NarrationJob(material_id=material.id, kind="generate", status="done", started_at=started)
+    db.add_all([previous, current])
+    repository.sync_run(db, current)
+    db.commit()
+    base, headers = overview(classroom), teacher["headers"]
+    history = client.get(base, params={"view": "history"}, headers=headers).json()
+    old = next(row for row in history["items"] if row["run_id"] == previous.id)
+    assert history["counts"]["failed"] == 0 and history["total"] == 2
+    assert old["status"] == "failed" and old["superseded"] and not old["retried"]
+    assert not old["cancellable"] and not old["retryable"] and old["retry_note"] == ""
+    assert old["diagnostic"] == "旧讲稿生成失败"
+    assert client.get(f"{base}/runs/{previous.id}", headers=headers).json() == old
+    assert client.get(base, params={"status": "failed"}, headers=headers).json()["total"] == 0
 
+
+def test_legacy_dismissed_jobs_appear_in_cancelled_history(client, db, classroom, teacher):
     headers = teacher["headers"]
     material = material_fixture(db, classroom, ["正文"])
     material_job = NarrationJob(material_id=material.id, kind="digest", status="failed", started_at=now(),
@@ -472,11 +531,15 @@ def test_studio_retry_validates_current_scope_and_is_single_use(client, db, clas
     assert retry.status_code == 202, retry.text
     assert retry.json()["status"] == "queued" and retry.json()["id"] != job.id
     assert client.post(url, headers=headers).status_code == 409
-    feed = client.get(overview(classroom), headers=headers).json()
-    assert feed["counts"]["running"] == feed["counts"]["failed"] == 1
+    feed = client.get(overview(classroom), params={"view": "history"}, headers=headers).json()
+    assert feed["counts"]["running"] == 1 and feed["counts"]["failed"] == 0
+    assert feed["total"] == 1
+    assert client.get(overview(classroom), params={"status": "failed"}, headers=headers).json()["total"] == 0
     listed = client.get(overview(classroom).replace("/synthesis", "/course-studio/jobs?workspace=true"), headers=headers)
     assert [j["id"] for j in listed.json()["jobs"]] == [retry.json()["id"]]
     failed = next(row["job"] for row in feed["items"] if row["job"]["id"] == job.id)
     assert failed["status"] == "failed" and failed["retried"]
     assert client.post(url.replace("/retry", "/cancel"), headers=headers).json()["status"] == "cancelled"
+    cancelled = client.get(overview(classroom), params={"status": "cancelled"}, headers=headers).json()
+    assert cancelled["total"] == cancelled["counts"]["cancelled"] == 1
     assert client.get(url.replace(job.id + "/retry", retry.json()["id"]), headers=headers).json()["status"] == "queued"

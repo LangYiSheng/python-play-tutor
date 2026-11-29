@@ -106,13 +106,17 @@ export function outstandingJob(job: CourseStudioJob) {
   return !job.retried && ["queued", "running", "failed", "interrupted"].includes(job.status);
 }
 
+export function studioJobRetried(job: CourseStudioJob) {
+  return job.retried && (job.status === "failed" || job.status === "interrupted");
+}
+
 export function StudioJobActions({ job, courseId, refresh }: {
   job: CourseStudioJob; courseId: number; refresh: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const active = job.status === "running" || job.status === "queued";
-  if (!active && job.status !== "failed" && job.status !== "interrupted") return null;
+  if (!active && (job.retried || (job.status !== "failed" && job.status !== "interrupted"))) return null;
 
   async function act(command: "cancelJob" | "retryJob") {
     if (busy) return;
@@ -132,7 +136,7 @@ export function StudioJobActions({ job, courseId, refresh }: {
         <Square />{job.cancel_requested ? "正在取消…" : "取消"}
       </Button>
     : <>
-        {!job.retried && <Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirm(true)}><RotateCcw />重试</Button>}
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirm(true)}><RotateCcw />重试</Button>
         <Button size="xs" variant="outline" disabled={busy} onClick={() => void act("cancelJob")}><Square/>取消任务</Button>
         <Dialog open={confirm} onOpenChange={open => { if (!busy) setConfirm(open); }}>
           <DialogContent><DialogHeader><DialogTitle>重试{KIND_LABELS[job.kind] ?? "生成任务"}？</DialogTitle>

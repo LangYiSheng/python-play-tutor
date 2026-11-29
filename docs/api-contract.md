@@ -194,6 +194,8 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 课程和管理员的 synthesis 列表按同一时间顺序对课件执行与 AI 创作任务筛选、计数和分页。课件行沿用执行记录格式，AI 创作行使用 `source=studio` 并包含 `job` 快照。课程的 `course-studio/jobs?workspace=true` 返回待处理任务和最近的执行情况。AI 任务使用 `POST /api/teacher/courses/{course_id}/course-studio/jobs/{job_id}/cancel` 取消，历史失败课件任务使用 `POST /api/teacher/courses/{course_id}/synthesis/runs/{run_id}/cancel`。取消后，该次执行退出待处理队列，在历史记录及状态筛选中归为 `cancelled`。旧版已忽略记录按相同状态展示。重试使用 `/retry` 按原配置重新校验并创建新的执行记录。
 
+`view=history&status=all` 保留已重试或被同资料新任务接替的失败和中断记录，以及原执行状态和诊断。课件行用 `retried` 标记显式重试，用 `superseded` 标记已重试或被接替的失败和中断。已重试的 AI 创作行带 `job.retried=true`。这些记录退出 `status=failed|interrupted` 筛选及异常横幅使用的待处理计数，课件记录也退出全局概览的 `synthesis_counts` 对应计数。界面隐藏这些记录的重试和取消入口。已标记取消的记录仍归为 `cancelled`。
+
 - `GET /api/teacher/courses/{course_id}/synthesis`：教师本班/管理员可读，学生403。参数 `query/view/status/page/size`；view为all/running/history，status为all/running/done/failed/interrupted/cancelled，页大小1–100。按执行记录分页，不列未执行资料。返回items、筛选total和搜索范围counts。每项包含执行记录id、资料ID/标题/类型、kind/status、done/total、message、failed、started_at/finished_at、requested_by显示名、scope、material_available、retryable/retry_note；不返回凭据、正文或文件地址。已删除资料仍保留执行记录，关闭查看和重试。
 - `GET /api/teacher/courses/{course_id}/synthesis/runs/{run_id}` 按执行编号读取详情。全站管理员可用 `GET /api/admin/synthesis/runs/{run_id}`。进度包含本次请求的阶段、当前阶段及其百分比和单位；定位信息使用已记录的批次和页码，旧记录只在能核对时补充页码。
 - `POST /api/teacher/courses/{course_id}/synthesis/{material_id}/cancel` 接收 `expected_started_at`。排队中的批量任务立即取消，已认领的任务记录取消请求并返回 cancelling，执行器在步骤边界停止后返回 cancelled。取消当前失败任务后返回 `cancelled` 状态，重复取消保持同一结果，已记录的失败原因和生成内容保留。

@@ -17,7 +17,7 @@ import { NarrationReview } from '@/features/materials/narration/review';
 import { NarrationPlayer } from '@/features/materials/narration/player';
 import { api, errorMessage } from '@/lib/api';
 import { StudioTaskDetail, type StudioTaskRow } from "@/features/synthesis/studio-task-detail";
-import { displayMessage, KIND_LABELS, STATUS_LABELS, StudioJobActions } from "@/features/content-workspace/studio-job-list";
+import { displayMessage, KIND_LABELS, STATUS_LABELS, StudioJobActions, studioJobRetried } from "@/features/content-workspace/studio-job-list";
 import { formatTimestamp } from '@/lib/time';
 import { TaskButtons, TaskDetail, useTaskCommands } from '@/features/content-workspace/task-queue';
 import { taskFailed, taskPercent, taskStage, taskStatus, taskTitle, taskWork, type TaskSnapshot } from '@/features/content-workspace/task-presentation';
@@ -61,6 +61,7 @@ function formatDuration(startedAt: string | null, finishedAt: string | null): { 
 }
 
 function statusTone(item: Task): 'active' | 'danger' | 'warn' | 'ok' | 'muted' {
+  if (item.retried || item.superseded) return 'muted';
   if (item.status === 'failed') return 'danger';
   if (item.status === 'interrupted' || item.status === 'cancelling') return 'warn';
   if (item.status === 'cancelled') return 'muted';
@@ -200,14 +201,16 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
           if (item.source === "studio") {
             const { job } = item;
             const active = job.status === "running" || job.status === "queued";
+            const retried = studioJobRetried(job);
+            const tone = retried ? "muted" : active ? "active" : job.status === "failed" ? "danger" : job.status === "done" ? "ok" : "muted";
+            const status = retried ? "已重试" : job.cancel_requested && active ? "正在取消" : STATUS_LABELS[job.status] ?? job.status;
             return <TableRow key={job.id}>
               <TableCell><span className="font-medium">{item.title}</span>
                 <div className="hint">{courseId === undefined ? item.course_name : "AI 创作"}</div></TableCell>
               <TableCell>{KIND_LABELS[job.kind] ?? job.kind}<div className="hint">{item.requested_by}</div></TableCell>
-              <TableCell className="max-w-72 whitespace-normal"><span className="synthesis-pill" data-tone={active ? "active" : job.status === "failed" ? "danger" : job.status === "done" ? "ok" : "muted"}>
-                {job.cancel_requested && active ? "正在取消" : STATUS_LABELS[job.status] ?? job.status}</span>
+              <TableCell className="max-w-72 whitespace-normal"><span className="synthesis-pill" data-tone={tone}>{status}</span>
                 {active && job.progress.total > 0 && <progress className="synthesis-progress" aria-label="AI 任务进度" max={job.progress.total} value={job.progress.done} />}
-                <div className="hint">{displayMessage(job)}</div>{job.error && <p className="text-destructive">{job.error}</p>}
+                <div className="hint">{displayMessage(job)}</div>{job.error && <p className={retried ? "hint" : "text-destructive"}>{job.error}</p>}
                 {Array.isArray(job.result?.failures) && job.result.failures.length > 0 && <details><summary>查看失败明细</summary>
                   <ul>{job.result.failures.map((failure, index) => <li key={index}>{String(failure)}</li>)}</ul></details>}
               </TableCell>
@@ -222,6 +225,8 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
           }
           const percent = taskPercent(item);
           const failed = taskFailed(item);
+          const superseded = item.retried || item.superseded;
+          const diagnostic = item.diagnostic || item.message;
           const duration = formatDuration(item.started_at, item.finished_at);
           return <TableRow key={item.id}>
             <TableCell>
@@ -242,7 +247,7 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
                 <progress className="synthesis-progress" data-failed={failed} max={100} value={percent} aria-label={`${item.title}进度`} />
               )}
               <div className="hint mt-1">{taskStage(item)}{taskWork(item) && ' · ' + taskWork(item)}</div>
-              {failed && (item.diagnostic || item.message) && <p className="synthesis-diagnostic">{item.diagnostic || item.message}</p>}
+              {(failed || superseded) && diagnostic && <p className={superseded ? "hint mt-1" : "synthesis-diagnostic"}>{diagnostic}</p>}
             </TableCell>
             <TableCell className="text-xs text-muted-foreground">
               <div>开始：{formatTime(item.started_at)}</div>

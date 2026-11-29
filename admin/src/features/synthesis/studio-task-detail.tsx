@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ErrorNotice } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { displayMessage, KIND_LABELS, STATUS_LABELS } from "@/features/content-workspace/studio-job-list";
+import { displayMessage, KIND_LABELS, STATUS_LABELS, studioJobRetried } from "@/features/content-workspace/studio-job-list";
 import type { CourseStudioJob } from "@/lib/course-studio-api";
 import { formatTimestamp } from "@/lib/time";
 import { useResource } from "@/lib/use-resource";
@@ -29,6 +29,7 @@ export function StudioTaskDetail({ row, close }: { row: StudioTaskRow; close: ()
   );
   const job = data ?? row.job;
   const active = job.status === "queued" || job.status === "running";
+  const status = studioJobRetried(job) ? "已重试" : active && job.cancel_requested ? "正在取消" : STATUS_LABELS[job.status] ?? job.status;
   useEffect(() => {
     if (!active || loading || error) return;
     const timer = window.setTimeout(reload, 5000);
@@ -57,7 +58,7 @@ export function StudioTaskDetail({ row, close }: { row: StudioTaskRow; close: ()
       </DialogHeader>
       <div className="synthesis-detail-body space-y-4">
         <dl className="synthesis-detail-facts">
-          <div><dt>任务状态</dt><dd>{active && job.cancel_requested ? "正在取消" : STATUS_LABELS[job.status] ?? job.status}</dd></div>
+          <div><dt>任务状态</dt><dd>{status}</dd></div>
           <div><dt>发起人</dt><dd>{row.requested_by}</dd></div>
           <div><dt>提交时间</dt><dd>{formatTimestamp(job.created_at)}</dd></div>
           {job.started_at && <div><dt>开始时间</dt><dd>{formatTimestamp(job.started_at)}</dd></div>}

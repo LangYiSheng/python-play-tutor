@@ -1,9 +1,15 @@
+from typing import Any
+
 from course_fixtures import create_test_class
+from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from app.models import Classroom, CourseInstance, Material, Membership, PlayerQuest, TownPreviewStudent, User, now
-from app.narration.models import NarrationRun
+from app.narration import repository
+from app.narration.models import NarrationJob, NarrationRun
+from test_narration import material_fixture
 
 
 def test_global_accounts_and_teacher_provisioning(client, db, admin_account, teacher, student, classroom):
@@ -181,3 +187,30 @@ def test_scoped_global_monitoring(client, db, admin_account, teacher, student, c
     db.get(Classroom, cid).status = "archived"
     db.commit()
     assert not client.get("/api/admin/overview", params=params, headers=admin_account["headers"]).json()["items"]
+
+
+def test_global_overview_counts_only_outstanding_synthesis_issues(
+    client: TestClient, db: Session, admin_account: dict[str, Any], classroom: dict[str, Any],
+) -> None:
+    material = material_fixture(db, classroom, ["正文"])
+    orphan = material_fixture(db, classroom, ["其他正文"])
+    current = NarrationJob(material_id=material.id, kind="generate", status="done", started_at=now())
+    legacy = NarrationRun(material_id=material.id, kind="generate", status="failed")
+    retried = NarrationRun(material_id=orphan.id, kind="generate", status="interrupted", progress={"retried": True})
+    outstanding = NarrationRun(material_id=orphan.id, kind="generate", status="failed")
+    db.add_all([current, legacy, retried, outstanding])
+    repository.sync_run(db, current)
+    db.commit()
+
+    headers = admin_account["headers"]
+    response = client.get("/api/admin/overview", params={"classroom_id": classroom["id"]}, headers=headers)
+    assert response.status_code == 200, response.text
+    row, = response.json()["items"]
+    assert row["synthesis_counts"] == {"done": 1, "failed": 1}
+    failures = client.get("/api/admin/synthesis", params={"status": "failed"}, headers=headers).json()
+    assert failures["total"] == failures["counts"]["failed"] == 1
+    assert failures["items"][0]["run_id"] == outstanding.id
+    history = client.get("/api/admin/synthesis", params={"view": "history"}, headers=headers).json()
+    rows = {item["run_id"]: item for item in history["items"]}
+    assert rows[legacy.id]["superseded"] and not rows[legacy.id]["retried"]
+    assert rows[retried.id]["superseded"] and rows[retried.id]["retried"]

@@ -17,6 +17,7 @@ export type Job = {
   material_id: number; kind: string; stage: string; queued: boolean; done: number; total: number;
   id?: number | null; run_id?: number | null; started_at?: string | null; percent?: number | null;
   status?: string; running?: boolean; failed?: { page_no?: number; error?: string }[];
+  retried?: boolean; superseded?: boolean;
   cancellable?: boolean; retryable?: boolean; retry_note?: string; message?: string;
   progress_unit?: "groups" | "pages" | "steps" | null; position?: string; diagnostic?: string;
   stage_index?: number | null; stage_total?: number | null; stages?: string[]; queue_dismissed?: boolean;

@@ -113,6 +113,62 @@ it('allows retrying directly from the course run detail dialog', async () => {
   expect(api.post).toHaveBeenCalledWith('/teacher/courses/7/synthesis/11/retry', { expected_started_at: task.started_at });
 });
 
+it.each([
+  { retried: true, status: 'failed', label: '已重试' },
+  { retried: false, status: 'interrupted', label: '已重新执行' },
+])('keeps the diagnostic for a narration attempt marked $label without showing an alert or actions', async ({ retried, status, label }) => {
+  const record = { ...task, run_id: task.id, status, retried, superseded: true, cancellable: false, retryable: false,
+    diagnostic: retried ? '原请求超时' : undefined };
+  const diagnostic = record.diagnostic || record.message;
+  const detailUrl = `/teacher/courses/7/synthesis/runs/${record.id}`;
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url === detailUrl) return record;
+    const history = new URL(url, location.origin).searchParams.get('view') === 'history';
+    return { items: history ? [record] : [], total: Number(history), counts: { running: 0, failed: 0, interrupted: 0 } };
+  });
+  const { container } = render(<Synthesis courseId={7} />);
+  fireEvent.click(screen.getByRole('tab', { name: '历史记录' }));
+  const row = within(await screen.findByRole('row', { name: /变量讲义/ }));
+  expect(row.getByText(label)).toHaveAttribute('data-tone', 'muted');
+  expect(row.getByText(diagnostic)).toHaveClass('hint', 'mt-1');
+  expect(row.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(row.queryByRole('button', { name: /取消|重试/ })).not.toBeInTheDocument();
+  expect(container.querySelector('.synthesis-alert')).not.toBeInTheDocument();
+
+  fireEvent.click(row.getByRole('button', { name: '任务详情' }));
+  const dialog = within(await screen.findByRole('dialog', { name: /任务详情/ }));
+  expect(api.get).toHaveBeenCalledWith(detailUrl, expect.any(AbortSignal));
+  expect(dialog.getByText(diagnostic)).toBeVisible();
+  expect(dialog.getByText(label)).toBeVisible();
+  expect(dialog.queryByRole('button', { name: /取消|重试/ })).not.toBeInTheDocument();
+});
+
+it('shows a retried AI job with muted status and error and keeps its read-only detail', async () => {
+  const job = {
+    id: 'ai-retried', kind: 'coding_exercises_generate', status: 'failed', course_instance_id: 7, retried: true,
+    created_at: '2026-11-28T01:00:00Z', progress: { done: 1, total: 2, message: '' }, error: '生成超时',
+  };
+  const record = { source: 'studio', title: '循环', course_name: '基础课', requested_by: '教师', job };
+  const detailUrl = `/teacher/courses/7/course-studio/jobs/${job.id}`;
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url === detailUrl) return { ...job, output_questions: [] };
+    const history = new URL(url, location.origin).searchParams.get('view') === 'history';
+    return { items: history ? [record] : [], total: Number(history), counts: { running: 0, failed: 0, interrupted: 0 } };
+  });
+  render(<Synthesis courseId={7} />);
+  fireEvent.click(screen.getByRole('tab', { name: '历史记录' }));
+  const row = within(await screen.findByRole('row', { name: /AI 编程出题/ }));
+  expect(row.getByText('已重试')).toHaveAttribute('data-tone', 'muted');
+  expect(row.getByText(job.error)).toHaveClass('hint');
+  expect(row.queryByRole('button', { name: /取消|重试/ })).not.toBeInTheDocument();
+
+  fireEvent.click(row.getByRole('button', { name: '任务详情' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '任务详情 · AI 编程出题' }));
+  expect(api.get).toHaveBeenCalledWith(detailUrl, expect.any(AbortSignal));
+  expect(dialog.getByText('任务状态').nextElementSibling).toHaveTextContent('已重试');
+  expect(dialog.getByText(job.error)).toBeVisible();
+});
+
 it('keeps a cancelled AI job in history and refreshes its failure count', async () => {
   const row = { source: 'studio', title: '循环', course_name: '基础课', requested_by: '教师',
     job: { id: 'j1', kind: 'coding_exercises_generate', status: 'failed', course_instance_id: 7,

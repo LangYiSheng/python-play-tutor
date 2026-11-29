@@ -15,8 +15,8 @@ from .db import get_db
 from .judge_management import python_submission
 from .models import (AuthSession, Classroom, CourseInstance, Material, Membership, Question,
                      Submission, TownPreviewStudent, User)
-from .narration.management import run_state
-from .narration.models import NarrationRun
+from .narration.management import history_state
+from .narration.models import NarrationJob, NarrationRun
 from .password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from .student_accounts import AccountNameInput, StudentInput, new_student_account, reset_account_password
 
@@ -183,15 +183,17 @@ def overview(db: Database, teacher_id: int | None = None, classroom_id: int | No
             tasks = chapter_state(db, student, room, chapter)["tasks"]
             rows[key]["task_total"] += sum(t["required"] for t in tasks)
             rows[key]["task_completed"] += sum(t["required"] and t["completed"] for t in tasks)
-    state = run_state()
+    state = history_state()
     synthesis = (select(Classroom.id, state, func.count()).select_from(NarrationRun)
                  .join(Material, Material.id == NarrationRun.material_id)
+                 .outerjoin(NarrationJob, NarrationJob.material_id == Material.id)
                  .join(CourseInstance, Material.course_instance_id == CourseInstance.id)
                  .join(Classroom, Classroom.course_id == CourseInstance.id)
                  .where(Classroom.id.in_(rows)).group_by(Classroom.id, state)
                  .execution_options(include_deleted=True))
     for key, status, count in db.execute(synthesis):
-        rows[key]["synthesis_counts"][status] = count
+        if status != "superseded":
+            rows[key]["synthesis_counts"][status] = count
     submissions = (select(Submission.classroom_id, Submission.status, func.count())
                    .join(Question, Question.id == Submission.question_id)
                    .where(Submission.classroom_id.in_(rows), Submission.user_id.not_in(previews), python_submission())

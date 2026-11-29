@@ -46,10 +46,14 @@ export function taskPercent(job: TaskSnapshot) {
 }
 
 export function taskFailed(job: TaskSnapshot) {
+  if (job.retried || job.superseded) return false;
   return job.status !== "cancelled" && (job.status === "failed" || job.status === "interrupted" || Boolean(job.failed?.length));
 }
 
 export function taskStatus(job: TaskSnapshot) {
+  if ((job.status === "failed" || job.status === "interrupted") && (job.retried || job.superseded)) {
+    return job.retried ? "已重试" : "已重新执行";
+  }
   switch (job.status) {
     case "cancelled": return "已取消";
     case "cancelling": return "正在取消";

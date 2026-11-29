@@ -25,7 +25,7 @@ router = APIRouter(prefix="/teacher/courses/{course_id}/synthesis", tags=["narra
 global_router = APIRouter(tags=["narration"], dependencies=[Depends(require_admin)])
 OPERATIONS = {"generate_page", "generate_range", "audio_page", "audio_batch", "calibrate", "digest", "pipeline"}
 WORKER_OPERATIONS = OPERATIONS - {"generate_page", "audio_page"}
-RunRow = tuple[NarrationRun, Material, str, int, str, int]
+RunRow = tuple[NarrationRun, Material, str | None, int, str, bool, bool]
 
 
 def _can_retry(status: str, progress: dict[str, Any], operation: object) -> bool:
@@ -77,12 +77,25 @@ def run_state(model: type[NarrationRun] | type[NarrationJob] = NarrationRun) -> 
                 ((model.status == "running") & ~unclaimed & ((moment < cutoff) | moment.is_(None)), "interrupted"), else_=model.status)
 
 
+def _run_superseded() -> ColumnElement[bool]:
+    retried = func.coalesce(NarrationRun.progress["retried"].as_boolean(), False)
+    replaced = NarrationJob.started_at.is_not(None) & (
+        NarrationRun.started_at.is_(None) | (NarrationJob.started_at != NarrationRun.started_at))
+    return retried | replaced
+
+
+def history_state() -> ColumnElement[str]:
+    state = run_state()
+    return case((state.in_(("failed", "interrupted")) & _run_superseded(), "superseded"), else_=state)
+
+
 def visible_runs(db: Session, user: User, course_id: int | None) -> Select[*RunRow]:
-    statement = (select(NarrationRun, Material, User.name, CourseInstance.id, CourseInstance.name, NarrationJob.id)
+    is_current = NarrationJob.id.is_not(None) & func.coalesce(NarrationJob.started_at == NarrationRun.started_at, False)
+    statement = (select(NarrationRun, Material, User.name, CourseInstance.id, CourseInstance.name, is_current, _run_superseded())
         .join(Material, NarrationRun.material_id == Material.id)
         .join(CourseInstance, Material.course_instance_id == CourseInstance.id)
         .outerjoin(User, NarrationRun.requested_by == User.id)
-        .outerjoin(NarrationJob, (NarrationJob.material_id == Material.id) & (NarrationJob.started_at == NarrationRun.started_at))
+        .outerjoin(NarrationJob, NarrationJob.material_id == Material.id)
         .options(load_only(Material.id, Material.title, Material.kind, Material.deleted_at))
         .execution_options(include_deleted=True))
     if course_id is not None:
@@ -93,14 +106,19 @@ def visible_runs(db: Session, user: User, course_id: int | None) -> Select[*RunR
 
 
 def history_item(row: Row[*RunRow], db: Session, *, course_view: bool) -> dict[str, Any]:
-    record, material, name, course_id, course_name, current_job_id = row
-    item = snapshot(material, record, latest_db=db if current_job_id else None)
+    record, material, name, course_id, course_name, is_current, attempt_replaced = row
+    item = snapshot(material, record, latest_db=db if is_current else None)
+    progress = record.progress or {}
+    superseded = bool(attempt_replaced and item["status"] in {"failed", "interrupted"})
     item.update(requested_by=name or "—", material_available=material.deleted_at is None,
-                course_id=course_id, course_name=course_name, run_id=record.id)
-    if not (course_view and current_job_id) or material.deleted_at is not None:
+                course_id=course_id, course_name=course_name, run_id=record.id,
+                retried=bool(progress.get("retried")), superseded=superseded)
+    if superseded:
+        item.update(retryable=False, cancellable=False, retry_note="")
+    elif not (course_view and is_current) or material.deleted_at is not None:
         item.update(retryable=False, cancellable=course_view and record.status in {"failed", "interrupted"}
                     and not item["queue_dismissed"], retry_note="")
-    raw_request = (record.progress or {}).get("request")
+    raw_request = progress.get("request")
     request = raw_request if isinstance(raw_request, dict) else {}
     only_pages = request.get("only_pages")
     if isinstance(only_pages, list) and only_pages and all(type(page) is int and page >= 1 for page in only_pages):
@@ -149,13 +167,16 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
         studio = studio.where(Chapter.title.icontains(term, autoescape=True) | CourseInstance.name.icontains(term, autoescape=True)
                               | CourseStudioJob.kind.in_([k for k, name in studio_kinds.items() if term.casefold() in name.casefold()]))
     # Apply counts, filtering and pagination to one ordered index before loading detailed progress.
+    studio_ended = CourseStudioJob.status.in_(("failed", "interrupted"))
     index = union_all(
         narration.with_only_columns(literal("narration").label("source"), cast(NarrationRun.id, String).label("key"),
-                                    NarrationRun.started_at.label("moment"), run_state().label("state")),
+                                    NarrationRun.started_at.label("moment"), history_state().label("state")),
         studio.with_only_columns(literal("studio"), CourseStudioJob.id, CourseStudioJob.created_at,
                                  case((CourseStudioJob.status == "queued", "running"),
-                                      (CourseStudioJob.status.in_(("failed", "interrupted"))
+                                      (studio_ended
                                        & func.coalesce(CourseStudioJob.progress["queue_dismissed"].as_boolean(), False), "cancelled"),
+                                      (studio_ended
+                                       & func.coalesce(CourseStudioJob.progress["retried"].as_boolean(), False), "superseded"),
                                       else_=CourseStudioJob.status)),
     ).subquery()
     counts: dict[str, int] = dict(db.execute(select(index.c.state, func.count()).group_by(index.c.state)

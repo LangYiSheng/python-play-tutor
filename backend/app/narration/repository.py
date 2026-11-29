@@ -382,10 +382,15 @@ def acquire(db: Session, material: Material, kind: str, user: User | None = None
         job.status = "interrupted"
         job.message = "任务心跳已中断，执行结果待核查"
         sync_run(db, job)
+    if expected:
+        old_run = db.scalar(select(NarrationRun).where(NarrationRun.material_id == material.id,
+                                                       NarrationRun.started_at == job.started_at))
+        if old_run is not None:
+            old_run.progress = {**(old_run.progress or {}), "retried": True}
+    job.started_at = now()
     job.kind = kind
     job.status = "running"
     job.requested_by = user.id if user else None
-    job.started_at = now()
     job.heartbeat_at = job.started_at
     job.finished_at = None
     job.progress = {"request": request} if request else {}

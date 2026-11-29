@@ -49,8 +49,11 @@ def test_resumed_calibration_uses_matching_report_and_dismissal_preserves_histor
         result = client.post(cancel, json=stamp, headers=headers)
         assert result.status_code == 200 and result.json()["status"] == "cancelled" and result.json()["queue_dismissed"]
     assert client.get(graph, params={"classroom_id": classroom["id"]}, headers=headers).json() == []
-    history = client.get(overview(classroom), params={"status": "failed"}, headers=headers).json()
-    assert history["total"] == history["counts"]["failed"] == 1 and history["counts"]["cancelled"] == 1
+    failed = client.get(overview(classroom), params={"status": "failed"}, headers=headers).json()
+    assert failed["total"] == failed["counts"]["failed"] == 0 and failed["counts"]["cancelled"] == 1
+    history = client.get(overview(classroom), params={"view": "history"}, headers=headers).json()
+    assert [row["status"] for row in history["items"]] == ["cancelled", "failed"]
+    assert history["items"][1]["superseded"] and not history["items"][1]["retried"]
     assert client.get(detail_path, headers=headers).json()["message"] == task["message"]
     db.info["narration_retry_expected"] = stamp["expected_started_at"]
     from fastapi import HTTPException
