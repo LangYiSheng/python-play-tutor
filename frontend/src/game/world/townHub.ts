@@ -1388,6 +1388,38 @@ export class TownHubController implements TownHubSurface {
     return true;
   }
 
+  private interactableSpeechAnchor(
+    item: TownInteractableMeta,
+    fallbackOffset: number,
+  ): { wx: number; wy: number } {
+    const exact = this.meta.props.find((p) => p.id === item.id);
+    if (exact) {
+      return { wx: exact.x, wy: exact.y - exact.height - 6 };
+    }
+    const nearby = this.meta.props.find(
+      (p) => Math.hypot(p.x - item.x, p.y - item.y) <= 20,
+    );
+    if (nearby) {
+      return { wx: nearby.x, wy: nearby.y - nearby.height - 6 };
+    }
+    return { wx: item.x, wy: item.y - fallbackOffset };
+  }
+
+  private stripSpeakerQuotes(line: string, speaker: string): string {
+    let text = line.trim();
+    const prefixes = [`${speaker}：`, `${speaker}:`];
+    for (const prefix of prefixes) {
+      if (text.startsWith(prefix)) {
+        text = text.slice(prefix.length).trim();
+        break;
+      }
+    }
+    if (text.startsWith("“") && text.endsWith("”") && text.indexOf("”") === text.length - 1) {
+      text = text.slice(1, -1).trim();
+    }
+    return text;
+  }
+
   private executeMicro(action: MicroAction) {
     const sfx = this.state.sfx;
     if (action.kind === "animal") {
@@ -1408,7 +1440,14 @@ export class TownHubController implements TownHubSurface {
         this.scene.atmosphere.phase,
         this.scene.raining,
       );
-      this.callbacks.notice?.(`${v.name}：“${line}”`);
+      this.scene.showSpeech({
+        speaker: v.name,
+        text: line,
+        kind: "villager",
+        wx: v.x,
+        wy: v.y - 24,
+        follow: () => ({ wx: v.x, wy: v.y - 24 }),
+      });
       return;
     }
 
@@ -1418,26 +1457,69 @@ export class TownHubController implements TownHubSurface {
     if (item.kind === "well") {
       sfx.playSplash();
       this.spawnWaterSplash(item.x, item.y - 6);
-      this.callbacks.notice?.(`投币许愿：${pickWishLine()}`);
+      const anchor = this.interactableSpeechAnchor(item, 32);
+      this.scene.showSpeech({
+        speaker: item.label,
+        text: pickWishLine(),
+        kind: "prop",
+        ...anchor,
+      });
     } else if (item.kind === "chime") {
       sfx.playChime();
       this.spawnHarmonicRing(item.x, item.y - 12, 0x8be4f5);
-      this.callbacks.notice?.(pickChimeLine(phase, raining));
+      const anchor = this.interactableSpeechAnchor(item, 34);
+      this.scene.showSpeech({
+        speaker: item.label,
+        text: pickChimeLine(phase, raining),
+        kind: "prop",
+        ...anchor,
+      });
     } else if (item.kind === "campfire") {
       sfx.playCampfire();
       this.spawnCampfireSparks(item.x, item.y - 6, 12);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xffb85c);
-      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
+      this.scene.showSpeech({
+        speaker: item.label,
+        text: pickInteractableLine(item, phase, raining),
+        kind: "prop",
+        wx: item.x,
+        wy: item.y - 22,
+      });
     } else if (item.kind === "rest") {
       sfx.playUi();
       this.scene.direction = "DOWN";
       this.scene.player.anims.stop();
       this.scene.player.setFrame(DIR_ROWS.DOWN! * 3 + 1);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xf2d180);
-      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
+      const anchor = this.interactableSpeechAnchor(item, 20);
+      this.scene.showSpeech({
+        speaker: item.label,
+        text: pickInteractableLine(item, phase, raining),
+        kind: "prop",
+        ...anchor,
+      });
+    } else if (item.kind === "villager") {
+      sfx.playUi();
+      const farmer = this.meta.farmers.find((f) => `farmer_${f.id}` === item.id);
+      const speaker =
+        farmer?.name ?? (item.label.replace(/^菜圃农人\s*·\s*/, "").trim() || item.label);
+      const rawLine = pickInteractableLine(item, phase, raining);
+      this.scene.showSpeech({
+        speaker,
+        text: this.stripSpeakerQuotes(rawLine, speaker),
+        kind: "villager",
+        wx: farmer ? farmer.tileX * TILE + 8 : item.x,
+        wy: farmer ? (farmer.tileY + 1) * TILE - 22 : item.y - 22,
+      });
     } else {
       sfx.playUi();
-      this.callbacks.notice?.(pickInteractableLine(item, phase, raining));
+      const anchor = this.interactableSpeechAnchor(item, 24);
+      this.scene.showSpeech({
+        speaker: item.label,
+        text: pickInteractableLine(item, phase, raining),
+        kind: "prop",
+        ...anchor,
+      });
     }
   }
 
@@ -1466,9 +1548,14 @@ export class TownHubController implements TownHubSurface {
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
       a.sprite.setFrame(row * 3 + 1);
     }
-    this.callbacks.notice?.(
-      pickAnimalLine(a, this.scene.atmosphere.phase, this.scene.raining),
-    );
+    this.scene.showSpeech({
+      speaker: a.name,
+      text: pickAnimalLine(a, this.scene.atmosphere.phase, this.scene.raining),
+      kind: "animal",
+      wx: a.sprite.x,
+      wy: a.sprite.y - 20,
+      follow: () => ({ wx: a.sprite.x, wy: a.sprite.y - 20 }),
+    });
   }
 
   private hitsCollider(px: number, py: number): boolean {

@@ -49,6 +49,28 @@ export interface WorldLabelItem {
   near?: boolean;
 }
 
+export type WorldSpeechKind = "villager" | "animal" | "prop" | "building";
+
+export interface WorldSpeechRequest {
+  speaker?: string;
+  text: string;
+  kind: WorldSpeechKind;
+  wx: number;
+  wy: number;
+  durationMs?: number;
+  follow?: () => { wx: number; wy: number } | null;
+}
+
+export interface WorldSpeechBubble {
+  id: string;
+  speaker?: string;
+  text: string;
+  kind: WorldSpeechKind;
+  screenX: number;
+  screenY: number;
+  tailOffsetX: number;
+}
+
 export interface WorldHandle {
   destroy(): void;
   setPaused(value: boolean): void;
@@ -63,6 +85,7 @@ export interface WorldHandle {
   direction(key: string, down: boolean): void;
   interact(): void;
   guide(npcKey: string): void;
+  dismissSpeech?(): void;
   mute(value: boolean): void;
   setVolume(value: number): void;
   getMapPosition?(): Player | undefined;
@@ -81,6 +104,7 @@ export interface WorldCallbacks {
   interact: (target: string, type: "npc" | "object") => void;
   hint: (text: string) => void;
   notice?: (text: string) => void;
+  speech?: (bubble: WorldSpeechBubble | null) => void;
   labels?: (items: WorldLabelItem[]) => void;
   debugState?: (snapshot: TownDebugSnapshot | null) => void;
   progress: (value: number) => void;
@@ -226,6 +250,8 @@ export interface WorldSceneSurface extends Phaser.Scene {
   refreshPortalMarkers(): void;
   refreshHint(): void;
   emitLabels(force?: boolean): void;
+  showSpeech(request: WorldSpeechRequest): void;
+  clearSpeech(): void;
   position(): Player;
   mapPosition(): Player;
   save(): void;

@@ -76,6 +76,7 @@ export function createWorld(
       unbindKeyboard();
       scene?.townHub?.destroy();
       callbacks.labels?.([]);
+      callbacks.speech?.(null);
       callbacks.debugState?.(null);
       instance?.destroy(true);
       instance = null;
@@ -111,9 +112,13 @@ export function createWorld(
         scene.path = [];
         scene.pendingTarget = null;
         scene.townHub?.clearPath();
-        if (value) scene.travelTarget = null;
+        if (value) {
+          scene.travelTarget = null;
+          scene.clearSpeech();
+        }
         scene.refreshHint();
         scene.emitLabels(true);
+        scene.emitSpeech(true);
         if (scene.player) callbacks.mapPosition?.(scene.mapPosition());
       }
     },
@@ -165,6 +170,9 @@ export function createWorld(
     guide(key) {
       if (scene) scene.travelTarget = null;
       scene?.approach(key);
+    },
+    dismissSpeech() {
+      scene?.clearSpeech();
     },
     mute(value) {
       sfx.setEnabled(!value);

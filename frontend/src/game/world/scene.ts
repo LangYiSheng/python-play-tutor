@@ -18,6 +18,7 @@ import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
 import { WorldInteractions } from "./interactions";
 import { buildWorld } from "./render";
 import { resolveSafeSpawn } from "./safeSpawn";
+import { projectSpeechBubble, speechDurationMs } from "./speechProjection";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type {
   PortalMarker,
@@ -28,6 +29,7 @@ import type {
   WorldLight,
   WorldMote,
   WorldSceneSurface,
+  WorldSpeechRequest,
   WorldState,
 } from "./types";
 
@@ -119,6 +121,18 @@ export function createTownScene(
     pathTrail?: Phaser.GameObjects.Graphics;
     clickRipple?: Phaser.GameObjects.Ellipse;
     private lastLabelsSig = "";
+    private lastSpeechSig = "";
+    private speechSeq = 0;
+    private activeSpeech: {
+      id: string;
+      speaker?: string;
+      text: string;
+      kind: WorldSpeechRequest["kind"];
+      wx: number;
+      wy: number;
+      expiresAt: number;
+      follow?: () => { wx: number; wy: number } | null;
+    } | null = null;
     private lastIndoorDebugAt = 0;
 
     constructor() {
@@ -183,6 +197,7 @@ export function createTownScene(
 
     build() {
       this.lastLabelsSig = "";
+      this.clearSpeech();
       buildWorld(this, state, callbacks);
     }
 
@@ -220,6 +235,7 @@ export function createTownScene(
         );
       }
       this.emitLabels(true);
+      this.emitSpeech(true);
     }
 
     blocked(x: number, y: number) {
@@ -337,9 +353,11 @@ export function createTownScene(
         if (safe.adjusted) this.save();
       }
       this.emitLabels(true);
+      this.emitSpeech(true);
     }
 
     beginMapTransition() {
+      this.clearSpeech();
       if (state.reducedMotion || state.destroyed) return;
       this.cameras.main.fadeOut(140, 6, 12, 10);
     }
@@ -381,6 +399,91 @@ export function createTownScene(
 
     save() {
       if (!this.transitioning) callbacks.position(this.position());
+    }
+
+    showSpeech(request: WorldSpeechRequest) {
+      if (!callbacks.speech) {
+        callbacks.notice?.(
+          request.speaker ? `${request.speaker}：${request.text}` : request.text,
+        );
+        return;
+      }
+      const duration = request.durationMs ?? speechDurationMs(request.text);
+      const id = `speech-${++this.speechSeq}`;
+      this.activeSpeech = {
+        id,
+        speaker: request.speaker,
+        text: request.text,
+        kind: request.kind,
+        wx: request.wx,
+        wy: request.wy,
+        expiresAt: this.time.now + duration,
+        follow: request.follow,
+      };
+      this.emitSpeech(true);
+    }
+
+    clearSpeech() {
+      this.activeSpeech = null;
+      if (this.lastSpeechSig !== "") {
+        this.lastSpeechSig = "";
+        callbacks.speech?.(null);
+      }
+    }
+
+    emitSpeech(force = false) {
+      if (!callbacks.speech) return;
+      const speech = this.activeSpeech;
+      if (!speech || state.paused || this.transitioning || !this.player) {
+        if (force || this.lastSpeechSig !== "") {
+          this.lastSpeechSig = "";
+          callbacks.speech(null);
+        }
+        return;
+      }
+      if (this.time.now >= speech.expiresAt) {
+        this.clearSpeech();
+        return;
+      }
+      if (speech.follow) {
+        const next = speech.follow();
+        if (!next) {
+          this.clearSpeech();
+          return;
+        }
+        speech.wx = next.wx;
+        speech.wy = next.wy;
+      }
+      if (Math.hypot(this.player.x - speech.wx, this.player.y - speech.wy) > 220) {
+        this.clearSpeech();
+        return;
+      }
+      const cam = this.cameras.main;
+      if (!cam || cam.width <= 0 || cam.height <= 0) return;
+      const bubble = projectSpeechBubble(
+        {
+          id: speech.id,
+          speaker: speech.speaker,
+          text: speech.text,
+          kind: speech.kind,
+          wx: speech.wx,
+          wy: speech.wy,
+        },
+        {
+          viewX: cam.worldView.x,
+          viewY: cam.worldView.y,
+          zoom: cam.zoom,
+          width: cam.width,
+          height: cam.height,
+        },
+      );
+      const sig = bubble
+        ? `${bubble.id}:${bubble.screenX},${bubble.screenY},${bubble.tailOffsetX}`
+        : "";
+      if (force || sig !== this.lastSpeechSig) {
+        this.lastSpeechSig = sig;
+        callbacks.speech(bubble);
+      }
     }
 
     emitLabels(force = false) {
@@ -492,6 +595,7 @@ export function createTownScene(
           this.refreshHint();
         }
         this.emitLabels();
+        this.emitSpeech();
         return;
       }
 
@@ -516,6 +620,7 @@ export function createTownScene(
         });
       }
       this.emitLabels();
+      this.emitSpeech();
 
       if (state.paused || isTextFocus(document.activeElement)) {
         this.path = [];

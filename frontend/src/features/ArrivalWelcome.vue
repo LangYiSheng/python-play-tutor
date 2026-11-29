@@ -63,6 +63,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keydown,true));
 .welcome-panel { min-width: 0; max-width: 48%; text-align: right; }
 .welcome-panel h1 { font-size: clamp(1rem, 1.5vw, 1.2rem); line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
 .welcome-panel button { min-height: 44px; padding: 6px 0; color: #eed39b; background: none; border: 0; border-radius: 0; text-decoration: underline; text-underline-offset: 4px; font-size: 1rem; }
+.welcome-panel button:hover, .welcome-panel button:focus-visible { background: transparent; color: #fff4d2; }
 @keyframes welcome-rise { from {opacity: 0; transform: translateY(8px)} to {opacity: 1; transform: translateY(0)} }
 @media(max-width: 560px) {
   .welcome-footer { gap: 12px; padding-inline: var(--safe-left) var(--safe-right); }

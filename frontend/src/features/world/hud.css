@@ -344,12 +344,14 @@
 .quest-pager span { font-size:.82rem; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .quest-pager button,.quest-go { display:inline-flex; justify-content:center; align-items:center; border:0; color:inherit; }
 .quest-pager button { width:32px; height:32px; padding:0; border-radius:50%; background:transparent; }
-.quest-pager button:hover { background:#355649; }
+.quest-pager button:hover,
+.quest-pager button:focus-visible { background:#355649; color:#fff3c6; text-decoration:none; }
 .quest-pager .game-icon { width:16px; height:16px; }
 .quest-pager .previous { transform:rotate(180deg); }
 .quest-go { min-height:32px; padding:0 10px; gap:6px; border-radius:6px; color:#f3d28b; background:#193d32; }
 .quest-go .game-icon { width:16px; height:16px; }
-.quest-go:hover { color:#fff3c6; background:#355649; }
+.quest-go:hover,
+.quest-go:focus-visible { color:#fff3c6; background:#355649; text-decoration:none; }
 .quest-actions button:focus-visible { outline:2px solid #f3d28b; outline-offset:2px; }
 @media(pointer:coarse) { .quest-pager button { width:44px; height:44px; } .quest-go { min-height:44px; } }
 
@@ -393,12 +395,15 @@
   box-shadow: none;
 }
 
-.hud-dock button:hover {
-  background: #ead29b12;
+.hud-dock button:hover,
+.hud-dock button:focus-visible {
+  background: #ead29b18;
   color: #ffe4a4;
+  text-decoration: none;
 }
 
-.hud-dock button:hover > .game-icon {
+.hud-dock button:hover > .game-icon,
+.hud-dock button:focus-visible > .game-icon {
   background: #365442;
   border-color: #f4d591;
 }

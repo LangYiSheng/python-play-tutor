@@ -212,7 +212,8 @@
   border: 0;
 }
 
-.dialogue-footer button:hover {
+.dialogue-footer button:hover,
+.dialogue-footer button:focus-visible {
   background: #b58c4326;
   color: #ffe1a1;
 }

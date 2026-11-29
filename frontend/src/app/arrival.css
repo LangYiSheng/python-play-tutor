@@ -9,8 +9,17 @@
 .arrival-panel form { display: grid; gap: 20px; }
 .arrival-panel label { display: grid; gap: 8px; font-size: 1rem; color: #e7d6af; }
 .arrival-panel input { width: 100%; min-height: 48px; background: #faf5e8; border: 1px solid #c7b98d; border-radius: 6px; color: #203c31; padding: 12px; }
-.arrival-panel .primary { width: 100%; min-height: 48px; background: #ddc28c; color: #21392e; border: 1px solid #efd69c; margin-top: 10px; }
-.arrival-panel .text-button { align-self: flex-end; color: #edd39d; min-height: 44px; background: none; border: 0; text-decoration: underline; text-underline-offset: 4px; }
+.arrival-panel .primary { width: 100%; min-height: 48px; background: #ddc28c; color: #21392e; border: 1px solid #efd69c; font-weight: 600; margin-top: 10px; }
+.arrival-panel .primary:hover:not(:disabled),
+.arrival-panel .primary:focus-visible { background: #ead3a1; color: #193026; border-color: #f8e5b6; box-shadow: 0 4px 14px #06181240; text-decoration: none; }
+.arrival-panel .primary:focus-visible { outline: 2px solid #f6dfa6; outline-offset: 2px; }
+.arrival-panel .primary:active:not(:disabled) { background: #cfb277; color: #193026; border-color: #e4c88c; }
+.arrival-panel .primary:disabled:hover { background: #ddc28c; color: #21392e; border-color: #efd69c; }
+.arrival-panel .text-button { align-self: flex-end; color: #edd39d; min-height: 44px; padding: 0.5rem 0.6rem; border-radius: 6px; background: transparent; border: 0; text-decoration: underline; text-underline-offset: 4px; }
+.arrival-panel .text-button:hover:not(:disabled),
+.arrival-panel .text-button:focus-visible { background: #edd39d1f; color: #fff2cc; }
+.arrival-panel .text-button:focus-visible { outline: 1.5px solid #edd39d; outline-offset: 2px; }
+.arrival-panel .text-button:disabled:hover { background: transparent; color: #edd39d; }
 .arrival-panel .muted, .arrival-panel > a { font-size: .85rem; line-height: 1.7; color: #bbc6b4; }
 .arrival-panel .error { color: #ffc3b2; }
 .arrival-panel .arrival-intro { margin: 0; }

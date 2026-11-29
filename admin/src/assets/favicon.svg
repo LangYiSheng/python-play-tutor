@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="tbg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2c2d33"/>
+      <stop offset="100%" stop-color="#141519"/>
+    </linearGradient>
+    <linearGradient id="tpine" x1="32" y1="15" x2="32" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ce0a5"/>
+      <stop offset="100%" stop-color="#3da472"/>
+    </linearGradient>
+    <linearGradient id="tgold" x1="27" y1="7" x2="37" y2="19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff0b3"/>
+      <stop offset="100%" stop-color="#e9bd62"/>
+    </linearGradient>
+  </defs>
+  <!-- Clean neutral-ink workbench badge -->
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#tbg)" stroke="#52525b" stroke-width="2.5"/>
+  <!-- Stylized evergreen crest linking to QingSong learning world -->
+  <path d="M32 20.5L19 36.5H45L32 20.5Z" fill="url(#tpine)"/>
+  <path d="M32 15.5L23.5 27H40.5L32 15.5Z" fill="#8ce5b0"/>
+  <!-- Golden AI star at apex -->
+  <path d="M32 6.5L33.9 10.8L38.2 12.7L33.9 14.6L32 18.9L30.1 14.6L25.8 12.7L30.1 10.8L32 6.5Z" fill="url(#tgold)"/>
+  <!-- Open courseware book base representing Teacher Workbench -->
+  <path d="M13 40.5C18.5 39.2 25.5 40.2 31 44V53.5C25.5 50 18.8 49.2 13 50.3V40.5Z" fill="#f4f4f5"/>
+  <path d="M51 40.5C45.5 39.2 38.5 40.2 33 44V53.5C38.5 50 45.2 49.2 51 50.3V40.5Z" fill="#d8dbe0"/>
+  <path d="M32 44V53.5" stroke="#27272a" stroke-width="2" stroke-linecap="round"/>
+</svg>

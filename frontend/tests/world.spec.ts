@@ -12,6 +12,10 @@ import {
   pickWishLine,
   resetTownCopyHistory,
 } from "../src/game/world/townCopy";
+import {
+  projectSpeechBubble,
+  speechDurationMs,
+} from "../src/game/world/speechProjection";
 
 const meta = townMeta as unknown as TownMeta;
 
@@ -192,5 +196,87 @@ describe("V2 town metadata invariants and color-locked wildlife", () => {
     expect(pickChimeLine("night", true, () => 0)).not.toBe(
       pickChimeLine("night", true, () => 0),
     );
+  });
+});
+
+describe("in-world speech bubble projection", () => {
+  const camera = {
+    viewX: 100,
+    viewY: 200,
+    zoom: 2,
+    width: 1000,
+    height: 700,
+  };
+
+  it("projects centered anchors with zero tail offset and bounds reading duration", () => {
+    const bubble = projectSpeechBubble(
+      {
+        id: "speech-1",
+        speaker: "阿林",
+        text: "早安！欢迎来到青松学镇。",
+        kind: "villager",
+        wx: 350,
+        wy: 360,
+      },
+      camera,
+    );
+    expect(bubble).toEqual({
+      id: "speech-1",
+      speaker: "阿林",
+      text: "早安！欢迎来到青松学镇。",
+      kind: "villager",
+      screenX: 500,
+      screenY: 320,
+      tailOffsetX: 0,
+    });
+    expect(speechDurationMs("短句")).toBe(4800);
+    expect(speechDurationMs("青".repeat(36))).toBe(6020);
+    expect(speechDurationMs("青".repeat(80))).toBe(8200);
+  });
+
+  it("clamps near viewport edges while shifting the tail toward the object and hides far off-screen bubbles", () => {
+    const leftEdge = projectSpeechBubble(
+      {
+        id: "speech-2",
+        speaker: "橘猫团子",
+        text: "喵呜~",
+        kind: "animal",
+        wx: 120,
+        wy: 220,
+      },
+      camera,
+    );
+    expect(leftEdge).not.toBeNull();
+    expect(leftEdge!.screenX).toBeGreaterThan(40);
+    expect(leftEdge!.screenY).toBeGreaterThanOrEqual(136);
+    expect(leftEdge!.tailOffsetX).toBeLessThan(0);
+
+    const rightEdge = projectSpeechBubble(
+      {
+        id: "speech-3",
+        speaker: "风铃晶柱",
+        text: "叮咚~",
+        kind: "prop",
+        wx: 585,
+        wy: 400,
+      },
+      camera,
+    );
+    expect(rightEdge).not.toBeNull();
+    expect(rightEdge!.screenX).toBeLessThan(camera.width - 100);
+    expect(rightEdge!.tailOffsetX).toBeGreaterThan(0);
+
+    const offscreen = projectSpeechBubble(
+      {
+        id: "speech-4",
+        speaker: "田伯",
+        text: "听不见了",
+        kind: "villager",
+        wx: -200,
+        wy: 300,
+      },
+      camera,
+    );
+    expect(offscreen).toBeNull();
   });
 });

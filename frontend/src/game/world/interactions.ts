@@ -178,7 +178,23 @@ export class WorldInteractions {
         scene.pendingTarget = null;
         scene.path = [];
         scene.townHub?.clearPath();
-        callbacks.notice?.(`${buildingMessage(explicitClosed.building)}，暂未开放。`);
+        const message = buildingMessage(explicitClosed.building);
+        const prefix = `${explicitClosed.building.label}：`;
+        const body = message.startsWith(prefix)
+          ? `${message.slice(prefix.length)}，暂未开放。`
+          : "室内暂未开放。";
+        const buildingMeta = scene.townHub?.meta.buildings.find(
+          (b) => b.id === explicitClosed.building!.id,
+        );
+        scene.showSpeech({
+          speaker: explicitClosed.building.label,
+          text: body,
+          kind: "building",
+          wx: buildingMeta ? buildingMeta.spriteX : explicitClosed.x * 16 + 8,
+          wy: buildingMeta
+            ? buildingMeta.spriteY - buildingMeta.height - 18
+            : explicitClosed.y * 16 - 16,
+        });
         return;
       }
     }

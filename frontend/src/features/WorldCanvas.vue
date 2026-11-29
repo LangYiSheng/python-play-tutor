@@ -23,6 +23,29 @@
       <span>{{ item.text }}</span>
     </button>
   </div>
+  <Transition name="world-speech">
+    <div
+      v-if="!paused && progress >= 1 && worldSpeech"
+      class="world-speech-layer"
+      aria-live="polite"
+    >
+      <button
+        :key="worldSpeech.id"
+        type="button"
+        class="world-speech"
+        :class="`world-speech--${worldSpeech.kind}`"
+        :style="speechStyle(worldSpeech)"
+        aria-label="关闭对话气泡"
+        @click="dismissSpeech"
+      >
+        <span v-if="worldSpeech.speaker" class="world-speech-head">
+          <span class="world-speech-dot" aria-hidden="true"></span>
+          <span class="world-speech-speaker">{{ worldSpeech.speaker }}</span>
+        </span>
+        <span class="world-speech-text">{{ worldSpeech.text }}</span>
+      </button>
+    </div>
+  </Transition>
   <aside
     v-if="showDebugBadge && mapDebug.telemetry"
     class="world-debug-badge"
@@ -102,7 +125,11 @@ import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
 import { getWorldMap } from "../game/config/worldConfig";
 import { isTextFocus } from "../game/pathfinding";
-import type { WorldHandle, WorldLabelItem } from "../game/world/types";
+import type {
+  WorldHandle,
+  WorldLabelItem,
+  WorldSpeechBubble,
+} from "../game/world/types";
 import {
   currentMapDebugConfig,
   mapDebug,
@@ -121,7 +148,8 @@ const session = useSession(),
   root = ref<HTMLElement>(),
   progress = ref(0),
   hint = ref(""),
-  worldLabels = ref<WorldLabelItem[]>([]);
+  worldLabels = ref<WorldLabelItem[]>([]),
+  worldSpeech = ref<WorldSpeechBubble | null>(null);
 const showDebugBadge = computed(
   () =>
     !props.paused &&
@@ -139,6 +167,17 @@ function labelStyle(item: WorldLabelItem) {
 function onLabelClick(item: WorldLabelItem) {
   if (props.paused || !item.targetKey) return;
   game?.guide(item.targetKey);
+}
+function speechStyle(item: WorldSpeechBubble) {
+  return {
+    left: `${item.screenX}px`,
+    top: `${item.screenY}px`,
+    "--speech-tail-x": `${item.tailOffsetX}px`,
+  };
+}
+function dismissSpeech() {
+  worldSpeech.value = null;
+  game?.dismissSpeech?.();
 }
 const touchInput = ref(false);
 let pointerMedia: MediaQueryList | undefined;
@@ -321,6 +360,7 @@ onMounted(async () => {
       },
       hint: (value) => (hint.value = value),
       notice: (text) => { if (currentContext()) notify(text); },
+      speech: (bubble) => { if (currentContext()) worldSpeech.value = bubble; },
       labels: (items) => { if (currentContext()) worldLabels.value = items; },
       debugState: (snapshot) => {
         if (!currentContext()) return;
@@ -388,7 +428,10 @@ watch(
 watch(
   () => props.paused,
   (v) => {
-    if (v) worldLabels.value = [];
+    if (v) {
+      worldLabels.value = [];
+      worldSpeech.value = null;
+    }
     snapshotMapPosition();
     game?.setPaused(v);
   },
@@ -417,6 +460,7 @@ onBeforeUnmount(() => {
   pointerMedia?.removeEventListener("change", updatePointer);
   window.removeEventListener("keydown", onDebugHotkey);
   worldLabels.value = [];
+  worldSpeech.value = null;
   setMapDebugTelemetry(null);
   if (!canUseDevTools(session.user)) resetMapDebug();
   disposed = true;
