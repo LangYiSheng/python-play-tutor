@@ -119,7 +119,7 @@ export function ActivityDialog({
                       onChange={value => { editor.setRules(value); setDirty(true); }} />
               </>}] : []),
               ...(kind === "assessment" || (kind === "practice" && !editor.goalPractice) ?
-                [pickLabel, "题目顺序"].map(label => ({ label, content: <PaperEditor order={label === "题目顺序"} assessment={kind === "assessment"} programming={programming} courseId={editor.courseId}
+                [pickLabel, "题目顺序"].map(label => ({ label, content: <PaperEditor order={label === "题目顺序"} assessment={kind === "assessment"} programming={programming} courseId={editor.courseId} chapterId={chapter}
                   candidates={candidates} questions={questions.data ?? []} points={(course.data?.knowledge_points ?? []).filter(p => p.chapter_id === chapter)}
                   selected={selected} onChange={ids => { setSelected(ids); setDirty(true); }} /> })) : []),
               ...(!editor.goalPractice ? [{ label: "关联知识点", content: <KnowledgePointPicker

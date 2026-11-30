@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, download, errorMessage, fileBlob } from "@/lib/api";
+import type { PracticeGoal } from "@/lib/types";
 
 export type ScriptStylePreset = "natural" | "concise" | "conversational";
 
@@ -211,6 +212,131 @@ export interface ExamCandidate {
   usedInOtherVariant: boolean;
 }
 
+export type ActivityAssemblyCategory = "assessment" | "objective_practice" | "programming_practice";
+export type ActivityAssemblyMode = "fixed" | "goals";
+export type ActivityDifficultyFilter = "all" | "易" | "中" | "难";
+
+export interface ActivityInventoryPoint {
+  id: number;
+  title: string;
+  section: string;
+  ready_total: number;
+  draft_total: number;
+  ready_by_slot: Record<string, number>;
+  draft_by_slot: Record<string, number>;
+}
+
+export interface ActivitySummaryItem {
+  id: string;
+  title: string;
+  kind: "practice" | "assessment";
+  practice_kind?: "objective" | "programming" | null;
+  required: boolean;
+  published: boolean;
+  mode: ActivityAssemblyMode;
+  question_count: number;
+  goal_count: number;
+}
+
+export interface ActivityInventoryResponse {
+  chapter_id: number;
+  chapter_title: string;
+  category: ActivityAssemblyCategory;
+  difficulty: ActivityDifficultyFilter;
+  total_ready: number;
+  total_draft: number;
+  untagged_ready: number;
+  untagged_draft: number;
+  ready_by_slot: Record<string, number>;
+  draft_by_slot: Record<string, number>;
+  untagged_ready_by_slot: Record<string, number>;
+  untagged_draft_by_slot: Record<string, number>;
+  points: ActivityInventoryPoint[];
+  existing_activities: ActivitySummaryItem[];
+}
+
+export interface ActivityPreviewSlotRow {
+  slot: string;
+  label: string;
+  requested: number;
+  available_ready: number;
+  available_draft: number;
+  picked: number;
+  shortage: number;
+  ai_supported: boolean;
+}
+
+export interface ActivityPreviewGoalRow {
+  knowledge_point_id: number;
+  title: string;
+  required_total: number;
+  by_kind: Record<string, number>;
+  available_ready: number;
+  available_draft: number;
+  shortage: number;
+  by_kind_shortages: Record<string, number>;
+  ready_by_kind: Record<string, number>;
+  draft_by_kind: Record<string, number>;
+}
+
+export interface ActivityPreviewQuestion {
+  id: string;
+  title: string;
+  kind: string;
+  slot: string;
+  coding_type: string;
+  difficulty: string;
+  usage: string;
+  has_samples: boolean;
+  prompt_preview: string;
+  knowledge_point_ids: number[];
+  knowledge_point_titles: string[];
+}
+
+export interface ActivityAssemblyPreviewResponse {
+  ok: boolean;
+  mode: ActivityAssemblyMode;
+  category: ActivityAssemblyCategory;
+  chapter_id: number;
+  total_requested: number;
+  total_picked: number;
+  total_shortage: number;
+  total_draft_available: number;
+  global_error: string;
+  knowledge_coverage: { covered: number; total: number };
+  slot_rows: ActivityPreviewSlotRow[];
+  goal_rows: ActivityPreviewGoalRow[];
+  questions: ActivityPreviewQuestion[];
+  ai_objective_counts: Record<string, number>;
+  ai_point_quotas: PointQuotaPayload[];
+  ai_coding_counts: Record<string, number>;
+  ai_knowledge_point_ids: number[];
+}
+
+export interface ActivityAssemblyPreviewPayload {
+  chapter_id: number;
+  category: ActivityAssemblyCategory;
+  mode: ActivityAssemblyMode;
+  difficulty?: ActivityDifficultyFilter;
+  knowledge_point_ids?: number[];
+  include_untagged?: boolean;
+  quotas?: Record<string, number>;
+  goals?: PracticeGoal[];
+  exclude_question_ids?: string[];
+  seed?: number;
+}
+
+export interface ActivityReplacementCandidatesPayload {
+  chapter_id: number;
+  category: ActivityAssemblyCategory;
+  slot: string;
+  knowledge_point_ids?: number[];
+  include_untagged?: boolean;
+  difficulty?: ActivityDifficultyFilter;
+  exclude_question_ids?: string[];
+  prefer_knowledge_point_ids?: number[];
+}
+
 const root = (courseId: number) => `/teacher/courses/${courseId}/course-studio`;
 
 async function downloadFrom(path: string, filename: string) {
@@ -337,6 +463,37 @@ export const courseStudioApi = {
     api.post<CourseStudioJob>(`${root(courseId)}/jobs/${encodeURIComponent(jobId)}/retry`, {}),
   cancelJob: (courseId: number, jobId: string) =>
     api.post<CourseStudioJob>(`${root(courseId)}/jobs/${encodeURIComponent(jobId)}/cancel`, {}),
+  getActivityInventory: (
+    courseId: number,
+    chapterId: number,
+    category: ActivityAssemblyCategory,
+    difficulty: ActivityDifficultyFilter = "all",
+    signal?: AbortSignal,
+  ) =>
+    api.get<ActivityInventoryResponse>(
+      `${root(courseId)}/activity-assembly/inventory?chapter_id=${chapterId}&category=${category}&difficulty=${encodeURIComponent(difficulty)}`,
+      signal,
+    ),
+  previewActivityAssembly: (
+    courseId: number,
+    body: ActivityAssemblyPreviewPayload,
+    signal?: AbortSignal,
+  ) =>
+    api.post<ActivityAssemblyPreviewResponse>(
+      `${root(courseId)}/activity-assembly/preview`,
+      body,
+      signal,
+    ),
+  listActivityReplacementCandidates: (
+    courseId: number,
+    body: ActivityReplacementCandidatesPayload,
+    signal?: AbortSignal,
+  ) =>
+    api.post<{ candidates: ActivityPreviewQuestion[] }>(
+      `${root(courseId)}/activity-assembly/candidates`,
+      body,
+      signal,
+    ),
 };
 
 export function useCourseStudioJobs(

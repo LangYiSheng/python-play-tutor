@@ -266,6 +266,15 @@
 .knowledge-columns > * { height: clamp(16rem, 36dvh, 28rem); }
 .knowledge-rows { display: grid; gap: .35rem; padding: .65rem .85rem; }
 .knowledge-rows .editor-list-item { min-height: 2.65rem; }
+.knowledge-rows .editor-list-item-all {
+  border: 1px dashed var(--border);
+  background: color-mix(in oklch, var(--muted), transparent 45%);
+}
+.knowledge-rows .editor-list-item-all[aria-pressed="true"] {
+  border-style: solid;
+  border-color: var(--primary);
+  background: var(--accent);
+}
 @media (max-width: 720px) {
   .activity-editor { height: 94dvh; }
   .paper-picker { height: auto; grid-template-columns: minmax(0, 1fr); }

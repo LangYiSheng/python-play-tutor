@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..coding_questions import CODING_TYPES
+from ..practice_rules import PracticeGoal
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 
@@ -322,3 +323,203 @@ class ExamPatchRequest(BaseModel):
     candidateChapter: str | None = None
     direction: Literal["up", "down"] | None = None
     score: float | None = Field(default=None, gt=0, le=100)
+
+
+ActivityAssemblyCategory = Literal["assessment", "objective_practice", "programming_practice"]
+ActivityAssemblyMode = Literal["fixed", "goals"]
+ActivityDifficultyFilter = Literal["all", "易", "中", "难"]
+StrictPositiveInt = Annotated[int, Field(strict=True, ge=1)]
+StrictQuotaCount = Annotated[int, Field(strict=True, ge=0, le=500)]
+
+
+class ActivityInventoryPointItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    title: str
+    section: str = ""
+    ready_total: int
+    draft_total: int
+    ready_by_slot: dict[str, int]
+    draft_by_slot: dict[str, int]
+
+
+class ActivityInventoryExistingItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    title: str
+    kind: Literal["practice", "assessment"]
+    practice_kind: Literal["objective", "programming"] | None = None
+    required: bool
+    published: bool
+    mode: ActivityAssemblyMode
+    question_count: int
+    goal_count: int
+
+
+class ActivityInventoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: int
+    chapter_title: str
+    category: ActivityAssemblyCategory
+    difficulty: ActivityDifficultyFilter
+    total_ready: int
+    total_draft: int
+    untagged_ready: int
+    untagged_draft: int
+    ready_by_slot: dict[str, int]
+    draft_by_slot: dict[str, int]
+    untagged_ready_by_slot: dict[str, int]
+    untagged_draft_by_slot: dict[str, int]
+    points: list[ActivityInventoryPointItem]
+    existing_activities: list[ActivityInventoryExistingItem]
+
+
+class ActivityAssemblyPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: StrictPositiveInt
+    category: ActivityAssemblyCategory
+    mode: ActivityAssemblyMode = "fixed"
+    difficulty: ActivityDifficultyFilter = "all"
+    knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
+    include_untagged: bool = False
+    quotas: dict[str, StrictQuotaCount] = Field(default_factory=dict)
+    goals: list[PracticeGoal] = Field(default_factory=list, max_length=65)
+    exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
+    seed: Annotated[int, Field(strict=True)] | None = None
+
+    @field_validator("knowledge_point_ids")
+    @classmethod
+    def check_knowledge_point_ids(cls, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
+
+    @field_validator("quotas")
+    @classmethod
+    def check_quotas(cls, value: dict[str, int]) -> dict[str, int]:
+        cleaned: dict[str, int] = {}
+        for key, raw in value.items():
+            norm = str(key or "").strip()
+            if not norm:
+                raise ValueError("题型配额键名不能为空")
+            cleaned[norm] = raw
+        return cleaned
+
+    @field_validator("exclude_question_ids")
+    @classmethod
+    def check_exclude_question_ids(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip() or len(item) > 100:
+                raise ValueError("排除题目 ID 格式无效")
+            cleaned.append(item.strip())
+        return list(dict.fromkeys(cleaned))
+
+
+class ActivityKnowledgeCoverage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    covered: int
+    total: int
+
+
+class ActivityPreviewSlotRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slot: str
+    label: str
+    requested: int
+    available_ready: int
+    available_draft: int
+    picked: int
+    shortage: int
+    ai_supported: bool
+
+
+class ActivityPreviewGoalRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    knowledge_point_id: int
+    title: str
+    required_total: int
+    by_kind: dict[str, int]
+    available_ready: int
+    available_draft: int
+    shortage: int
+    by_kind_shortages: dict[str, int]
+    ready_by_kind: dict[str, int]
+    draft_by_kind: dict[str, int]
+
+
+class ActivityPreviewQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    title: str
+    kind: str
+    slot: str
+    coding_type: str
+    difficulty: str
+    usage: str
+    has_samples: bool
+    prompt_preview: str
+    knowledge_point_ids: list[int]
+    knowledge_point_titles: list[str]
+
+
+class ActivityAssemblyPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    mode: ActivityAssemblyMode
+    category: ActivityAssemblyCategory
+    chapter_id: int
+    total_requested: int
+    total_picked: int
+    total_shortage: int
+    total_draft_available: int
+    global_error: str
+    knowledge_coverage: ActivityKnowledgeCoverage
+    slot_rows: list[ActivityPreviewSlotRow]
+    goal_rows: list[ActivityPreviewGoalRow]
+    questions: list[ActivityPreviewQuestion]
+    ai_objective_counts: dict[str, int]
+    ai_point_quotas: list[PointQuotaInput]
+    ai_coding_counts: dict[str, int]
+    ai_knowledge_point_ids: list[int]
+
+
+class ActivityReplacementCandidatesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: StrictPositiveInt
+    category: ActivityAssemblyCategory
+    slot: str = Field(min_length=1, max_length=32)
+    knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
+    include_untagged: bool = False
+    difficulty: ActivityDifficultyFilter = "all"
+    exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
+    prefer_knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
+
+    @field_validator("knowledge_point_ids", "prefer_knowledge_point_ids")
+    @classmethod
+    def check_kp_id_lists(cls, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
+
+    @field_validator("exclude_question_ids")
+    @classmethod
+    def check_exclude_ids(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip() or len(item) > 100:
+                raise ValueError("排除题目 ID 格式无效")
+            cleaned.append(item.strip())
+        return list(dict.fromkeys(cleaned))
+
+
+class ActivityReplacementCandidatesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidates: list[ActivityPreviewQuestion]

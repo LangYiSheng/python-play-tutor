@@ -9,23 +9,37 @@ import { outstandingJob, StudioJobList } from "@/features/content-workspace/stud
 import { Questions } from "@/features/questions/questions-page";
 import { statuses } from "@/features/questions/types";
 import { useCanLeave } from "@/lib/drafts";
-import { useCourseStudioJobs, type CourseStudioJob } from "@/lib/course-studio-api";
+import {
+  useCourseStudioJobs,
+  type ActivityAssemblyCategory,
+  type CourseStudioJob,
+} from "@/lib/course-studio-api";
+import { ActivityAssemblyTab } from "./activity-assembly-tab";
 import { AiGenerateDialog } from "./ai-generate-dialog";
 import { ExamsTab } from "./exams-tab";
 import { XuexitongDialog } from "./xuexitong-dialog";
 
-type AssessmentTab = "bank" | "exams";
+type AssessmentTab = "bank" | "exams" | "assembly";
 
 interface RouteParams {
   tab: AssessmentTab;
   point?: string;
   status: string;
+  chapter?: number;
+  category?: ActivityAssemblyCategory;
 }
+
+const ASSEMBLY_CATEGORIES: readonly ActivityAssemblyCategory[] = [
+  "assessment",
+  "objective_practice",
+  "programming_practice",
+];
 
 function readParams(): RouteParams {
   const params = new URLSearchParams(location.search);
   const rawTab = params.get("tab");
-  const tab: AssessmentTab = rawTab === "exams" ? "exams" : "bank";
+  const tab: AssessmentTab =
+    rawTab === "exams" ? "exams" : rawTab === "assembly" ? "assembly" : "bank";
   const rawPoint = Number(params.get("point"));
   const rawStatus = params.get("status") ?? "all";
   const status =
@@ -34,10 +48,17 @@ function readParams(): RouteParams {
       : Object.hasOwn(statuses, rawStatus)
         ? rawStatus
         : "all";
+  const rawChapter = Number(params.get("chapter"));
+  const rawCategory = params.get("category");
+  const category = ASSEMBLY_CATEGORIES.includes(rawCategory as ActivityAssemblyCategory)
+    ? (rawCategory as ActivityAssemblyCategory)
+    : undefined;
   return {
     tab,
     point: Number.isSafeInteger(rawPoint) && rawPoint > 0 ? String(rawPoint) : undefined,
     status,
+    chapter: Number.isSafeInteger(rawChapter) && rawChapter > 0 ? rawChapter : undefined,
+    category,
   };
 }
 
@@ -145,7 +166,7 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
   }
 
   function switchTab(next: string) {
-    if (next !== "bank" && next !== "exams") return;
+    if (next !== "bank" && next !== "exams" && next !== "assembly") return;
     if (next === route.tab) return;
     if (!canLeave()) return;
     updateSearch((params) => {
@@ -155,6 +176,10 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
         params.delete("pointName");
         params.delete("status");
         params.delete("reviewable");
+      }
+      if (next !== "assembly") {
+        params.delete("chapter");
+        params.delete("category");
       }
     }, "push");
   }
@@ -186,7 +211,7 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
     <div className="space-y-4">
       <PageHeader
         title="题库与组卷"
-        description="维护课程题库、编写并导出试卷。AI 生成的题目经审核后可用于组卷，学生练习与测验在「学习任务」发布。"
+        description="维护课程题库、编写并导出试卷，或按章节与知识点快速组装练习与测验活动。AI 生成的题目经审核后可用于活动与试卷。"
       >
         {(outstanding.length > 0 || studioJobs.error) && (
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setJobsVisible(true)}>
@@ -210,6 +235,7 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
         <TabsList variant="line">
           <TabsTrigger value="bank">智能题库</TabsTrigger>
           <TabsTrigger value="exams">课程组卷</TabsTrigger>
+          <TabsTrigger value="assembly">活动组卷</TabsTrigger>
         </TabsList>
 
         <TabsContent value="bank">
@@ -243,6 +269,31 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
             onJobSubmitted={() => {
               studioJobs.refresh();
               setJobsVisible(true);
+            }}
+          />
+        </TabsContent>
+
+        <TabsContent value="assembly">
+          <ActivityAssemblyTab
+            key={courseId}
+            courseId={courseId}
+            revision={examRevision}
+            initialChapterId={route.chapter}
+            initialCategory={route.category}
+            onJobSubmitted={() => {
+              studioJobs.refresh();
+              setJobsVisible(true);
+            }}
+            onOpenDraftBank={() => {
+              updateSearch((params) => {
+                params.set("tab", "bank");
+                params.set("status", "draft");
+                params.delete("reviewable");
+                params.delete("point");
+                params.delete("pointName");
+                params.delete("chapter");
+                params.delete("category");
+              }, "push");
             }}
           />
         </TabsContent>

@@ -96,7 +96,7 @@ it("selects shared and untagged questions once and saves their final positions w
   render(<LearningTasks courseId={7}/>);
   await user.click(await screen.findByRole("button", {name: "选题固定题单"}));
   await user.click(screen.getByRole("checkbox", {name: "B 变量题"}));
-  await user.click(screen.getByRole("button", {name: /表达式/}));
+  await user.click(within(screen.getByRole("region", {name: "本章知识点"})).getByRole("button", {name: /表达式/}));
   expect(screen.getByRole("checkbox", {name: "B 变量题"})).toBeChecked();
   await user.click(screen.getByRole("checkbox", {name: /全选当前/}));
   await user.click(screen.getByRole("button", {name: /未关联本章知识点/}));
@@ -258,4 +258,71 @@ it("keeps required reading and advanced rules scoped to the selected chapter", a
   await user.click(await required());
   await waitFor(() => expect(tasks[0].required).toBe(false));
   expect(tasks[0].rule).toEqual({scope:"all",minimum_seconds:45});
+});
+
+it("defaults PaperEditor to the special 全部 view, supports random draw, and links to 活动组卷", async () => {
+  history.replaceState({}, "", "/teacher/activities?course=7&class=3&chapter=1");
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [
+      { id: 11, title: "变量", chapter_id: 1 },
+      { id: 12, title: "表达式", chapter_id: 1 },
+    ],
+    npcs: [],
+    activities: [
+      { id: "quiz-1", title: "章节测验", kind: "assessment", chapter_id: 1, question_ids: [] },
+    ],
+  };
+  const questions = [
+    { id: "q1", title: "变量题一", knowledge_point_ids: [11], kind: "single_choice" },
+    { id: "q2", title: "变量题二", knowledge_point_ids: [11], kind: "boolean" },
+    { id: "q3", title: "表达式题一", knowledge_point_ids: [12], kind: "fill" },
+    { id: "q4", title: "综合题一", knowledge_point_ids: [], kind: "python", has_samples: true },
+  ].map((q) => ({ ...q, chapter_ids: [1], owner_id: null, status: "ready" }));
+
+  const saved: { question_ids?: string[] }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      saved.push(JSON.parse(String(init.body)) as { question_ids?: string[] });
+      return json({});
+    }
+    if (url.includes("/catalog")) return json(course);
+    if (url.includes("/question-candidates")) return json(questions);
+    return json([]);
+  }));
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "选题章节测验" }));
+
+  const kpRegion = await screen.findByRole("region", { name: "本章知识点" });
+  const allBtn = within(kpRegion).getByRole("button", { name: /全部/ });
+  expect(allBtn).toHaveAttribute("aria-pressed", "true");
+  expect(allBtn).toHaveTextContent("0 / 4");
+
+  const selectAll = screen.getByRole("checkbox", { name: "全选当前 4 题" });
+  await user.click(selectAll);
+  expect(allBtn).toHaveTextContent("4 / 4");
+
+  await user.click(screen.getByRole("button", { name: "清空已选" }));
+  expect(allBtn).toHaveTextContent("0 / 4");
+
+  const drawInput = screen.getByRole("textbox", { name: "随机抽题数量" });
+  await user.clear(drawInput);
+  await user.type(drawInput, "2");
+  await user.click(screen.getByRole("button", { name: "随机抽取" }));
+  expect(allBtn).toHaveTextContent("2 / 4");
+
+  // Filtering to fewer visible items after typing a larger draw count must NOT block form save.
+  await user.clear(drawInput);
+  await user.type(drawInput, "99");
+  await user.type(screen.getByRole("textbox", { name: "搜索题目" }), "变量题一");
+  const assemblyLink = screen.getByRole("link", { name: "前往「活动组卷」" });
+  expect(assemblyLink).toHaveAttribute(
+    "href",
+    "/teacher/assessments?course=7&class=3&tab=assembly&chapter=1&category=assessment",
+  );
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0].question_ids).toHaveLength(2);
 });

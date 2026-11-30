@@ -54,7 +54,7 @@ export function ExamWizard({
   const [abMode, setAbMode] = useState(false);
   const [maxOverlapRate, setMaxOverlapRate] = useState(0);
   const [includeUnreviewed, setIncludeUnreviewed] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<number[]>(() => chapters.map((c) => c.id));
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [weights, setWeights] = useState<Record<number, number>>({});
   const [sections, setSections] = useState<ExamSectionConfig[]>(DEFAULT_SECTIONS);
   const [gaps, setGaps] = useState<ExamGapsResult | null>(null);
@@ -156,7 +156,7 @@ export function ExamWizard({
   }
 
   return (
-    <section className="surface p-5 space-y-5" aria-label="智能组卷向导">
+    <section className="space-y-5" aria-label="智能组卷向导">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
         <div>
           <h2 className="text-lg font-semibold">新建课程试卷</h2>
@@ -284,7 +284,36 @@ export function ExamWizard({
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">覆盖章节与权重</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold">覆盖章节与权重</h3>
+                <span className="text-xs text-muted-foreground">
+                  已选 {selectedIds.length} / {chapters.length} 章
+                </span>
+              </div>
+              {chapters.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={selectedIds.length === chapters.length}
+                    onClick={() => setSelectedIds(chapters.map((c) => c.id))}
+                  >
+                    全选
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    取消全选
+                  </Button>
+                </div>
+              )}
+            </div>
             {chapters.length === 0 ? (
               <p className="text-xs text-muted-foreground">课程暂无章节。</p>
             ) : (

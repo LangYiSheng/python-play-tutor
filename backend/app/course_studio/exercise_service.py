@@ -281,7 +281,8 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
                 }
             )
 
-    llm = adapter.build_llm_client(db, check_cancel=lambda: jobs.check_cancel(db, job.id))
+    cancel_checker = jobs.make_cancel_checker(db, job.id)
+    llm = adapter.build_llm_client(db, check_cancel=cancel_checker)
     jobs.update_progress(
         db,
         job.id,
@@ -635,7 +636,8 @@ def _run_coding_exercises_generate(db: Session, job: CourseStudioJob) -> dict[st
             brief = str(studio_meta.get("brief") or "").strip() if isinstance(studio_meta, dict) else ""
             focus_points.append({"id": kp.id, "title": kp.title, "brief": brief, "pages": kp_pages.get(kp.id, [])})
 
-    llm = adapter.build_llm_client(db, check_cancel=lambda: jobs.check_cancel(db, job.id))
+    cancel_checker = jobs.make_cancel_checker(db, job.id)
+    llm = adapter.build_llm_client(db, check_cancel=cancel_checker)
     runner = build_coding_runner()
     jobs.update_progress(
         db,
@@ -706,7 +708,7 @@ def _run_coding_exercises_generate(db: Session, job: CourseStudioJob) -> dict[st
         enable_blind_solve=bool(payload.get("enable_blind_solve", True)),
         on_progress=_on_progress,
         on_item=_on_item,
-        check_cancel=lambda: jobs.check_cancel(db, job.id),
+        check_cancel=cancel_checker,
     )
     jobs.check_cancel(db, job.id)
     failures = list(result.get("failures") or [])

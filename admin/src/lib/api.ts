@@ -57,8 +57,8 @@ export async function request<T>(
 }
 export const api = {
   get: <T>(p: string, signal?: AbortSignal) => request<T>(p, { signal }),
-  post: <T>(p: string, b: unknown) =>
-    request<T>(p, { method: "POST", body: JSON.stringify(b) }),
+  post: <T>(p: string, b: unknown, signal?: AbortSignal) =>
+    request<T>(p, { method: "POST", body: JSON.stringify(b), signal }),
   patch: <T>(p: string, b: unknown) =>
     request<T>(p, { method: "PATCH", body: JSON.stringify(b) }),
   put: <T>(p: string, b: unknown) =>

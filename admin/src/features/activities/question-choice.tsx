@@ -37,7 +37,7 @@ export function QuestionChoice({question, courseId, checked, disabled, onChange}
   </div>;
 }
 
-function QuestionDetail({courseId, questionId}: {courseId: number; questionId: string}) {
+export function QuestionDetail({courseId, questionId}: {courseId: number; questionId: string}) {
   const detail = useResource<Question>(scoped(`/teacher/questions/${encodeURIComponent(questionId)}`, courseId));
   const q = detail.data;
   return <div className="space-y-2 border-l pl-3 text-sm">

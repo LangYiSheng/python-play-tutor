@@ -1,0 +1,1803 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  Code2,
+  ExternalLink,
+  FileCheck2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { Empty, ErrorNotice } from "@/components/common";
+import { SelectField } from "@/components/select-field";
+import { TableSkeleton } from "@/components/skeletons";
+import { Badge } from "@/components/ui/badge";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
+import { QuestionDetail } from "@/features/activities/question-choice";
+import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
+import { api, errorMessage, scoped } from "@/lib/api";
+import {
+  courseStudioApi,
+  type ActivityAssemblyCategory,
+  type ActivityAssemblyMode,
+  type ActivityAssemblyPreviewResponse,
+  type ActivityDifficultyFilter,
+  type ActivityInventoryResponse,
+  type ActivityPreviewQuestion,
+  type CodingExerciseDifficulty,
+  type ExerciseDifficulty,
+  type KnowledgeChapter,
+} from "@/lib/course-studio-api";
+import { useDraft } from "@/lib/drafts";
+import { newId } from "@/lib/id";
+import type { PracticeGoal } from "@/lib/types";
+import type { QuestionKind } from "../../../../shared/questions";
+import { ActivitySwapDialog } from "./activity-swap-dialog";
+
+const CATEGORY_CARDS: {
+  key: ActivityAssemblyCategory;
+  title: string;
+  shortLabel: string;
+  description: string;
+  icon: typeof FileCheck2;
+}[] = [
+  {
+    key: "assessment",
+    title: "章节测验",
+    shortLabel: "测验",
+    description: "固定题单（最多 100 题），可混排客观题与 Python 编程题，全卷统一交卷",
+    icon: FileCheck2,
+  },
+  {
+    key: "objective_practice",
+    title: "客观题练习",
+    shortLabel: "客观题练习",
+    description: "支持按知识点目标出题或固定题单，可选客观题与交互题",
+    icon: ClipboardList,
+  },
+  {
+    key: "programming_practice",
+    title: "编程题练习",
+    shortLabel: "编程题练习",
+    description: "支持固定题单或按知识点出题，仅选用含公开样例的 Python 编程题",
+    icon: Code2,
+  },
+];
+
+const SLOT_LABELS: Record<string, string> = {
+  single_choice: "单选题",
+  multiple_choice: "多选题",
+  boolean: "判断题",
+  fill: "填空题",
+  interactive: "交互练习题",
+  python: "Python 编程题",
+  fill_code: "程序填空",
+  debug: "程序改错",
+  design: "程序设计",
+  unspecified: "未分类编程题",
+};
+
+const OBJECTIVE_GOAL_KINDS: readonly QuestionKind[] = [
+  "single_choice",
+  "multiple_choice",
+  "boolean",
+  "fill",
+  "interactive",
+];
+
+const SHORT_KIND_LABELS: Record<QuestionKind, string> = {
+  single_choice: "单选",
+  multiple_choice: "多选",
+  boolean: "判断",
+  fill: "填空",
+  interactive: "交互",
+  python: "编程",
+};
+
+const MAX_KP_SELECTION = 65;
+
+const DIFFICULTY_OPTIONS: { value: ActivityDifficultyFilter; label: string }[] = [
+  { value: "all", label: "全部难度" },
+  { value: "易", label: "易" },
+  { value: "中", label: "中" },
+  { value: "难", label: "难" },
+];
+
+function defaultModeFor(category: ActivityAssemblyCategory): ActivityAssemblyMode {
+  return category === "objective_practice" ? "goals" : "fixed";
+}
+
+function defaultQuotasFor(category: ActivityAssemblyCategory): Record<string, number> {
+  if (category === "assessment") {
+    return {
+      single_choice: 5,
+      multiple_choice: 2,
+      boolean: 5,
+      fill: 2,
+      python: 1,
+      fill_code: 0,
+      debug: 0,
+      design: 0,
+      unspecified: 0,
+    };
+  }
+  if (category === "objective_practice") {
+    return {
+      single_choice: 5,
+      multiple_choice: 2,
+      boolean: 3,
+      fill: 2,
+      interactive: 0,
+    };
+  }
+  return {
+    python: 3,
+    fill_code: 1,
+    debug: 1,
+    design: 1,
+    unspecified: 0,
+  };
+}
+
+function visibleSlotsFor(category: ActivityAssemblyCategory, splitCoding: boolean): string[] {
+  if (category === "objective_practice") {
+    return ["single_choice", "multiple_choice", "boolean", "fill", "interactive"];
+  }
+  if (category === "programming_practice") {
+    return splitCoding ? ["fill_code", "debug", "design", "unspecified"] : ["python"];
+  }
+  return splitCoding
+    ? ["single_choice", "multiple_choice", "boolean", "fill", "fill_code", "debug", "design", "unspecified"]
+    : ["single_choice", "multiple_choice", "boolean", "fill", "python"];
+}
+
+function defaultTitleFor(chapterTitle: string | undefined, category: ActivityAssemblyCategory): string {
+  const shortLabel = CATEGORY_CARDS.find((c) => c.key === category)?.shortLabel ?? "活动";
+  return [chapterTitle, shortLabel].filter(Boolean).join(" ");
+}
+
+function mapObjectiveDifficulty(difficulty: ActivityDifficultyFilter): ExerciseDifficulty {
+  if (difficulty === "易") return "foundational";
+  if (difficulty === "难") return "challenging";
+  return "balanced";
+}
+
+function mapCodingDifficulty(difficulty: ActivityDifficultyFilter): CodingExerciseDifficulty {
+  return difficulty === "all" ? "balanced" : difficulty;
+}
+
+function formatGoalRequirement(requiredTotal: number, byKind: Record<string, number>): string {
+  const parts = Object.entries(byKind)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => `${SHORT_KIND_LABELS[kind as QuestionKind] ?? kind}≥${count}`);
+  if (parts.length === 0) return `至少答对 ${requiredTotal} 题`;
+  return `至少答对 ${requiredTotal} 题（${parts.join("、")}）`;
+}
+
+function PreviewQuestionItem({
+  courseId,
+  question,
+  index,
+  total,
+  onMove,
+  onSwap,
+  onRemove,
+}: {
+  courseId: number;
+  question: ActivityPreviewQuestion;
+  index: number;
+  total: number;
+  onMove: (delta: -1 | 1) => void;
+  onSwap: () => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const kindLabel = kinds[question.kind as QuestionKind] ?? question.kind;
+  const codingLabel =
+    question.kind === "python"
+      ? codingTypeLabels[question.coding_type as CodingType] ?? "未分类编程题"
+      : "";
+
+  return (
+    <li className="rounded-md border p-3 space-y-2 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+            第 {index + 1} 题
+          </span>
+          <Badge variant="secondary">{kindLabel}</Badge>
+          {codingLabel && <Badge variant="outline">{codingLabel}</Badge>}
+          <Badge variant="outline">
+            {question.difficulty ? `难度：${question.difficulty}` : "难度未标注"}
+          </Badge>
+          {question.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
+            <Badge key={`${question.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
+              {kp}
+            </Badge>
+          ))}
+        </div>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "收起" : "展开"}${question.title}的详情`}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? <ChevronUp /> : <ChevronDown />} 详情
+          </Button>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`上移第 ${index + 1} 题`}
+            disabled={index === 0}
+            onClick={() => onMove(-1)}
+          >
+            <ArrowUp />
+          </Button>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`下移第 ${index + 1} 题`}
+            disabled={index === total - 1}
+            onClick={() => onMove(1)}
+          >
+            <ArrowDown />
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            aria-label={`替换 ${question.title}`}
+            onClick={onSwap}
+          >
+            <ArrowLeftRight /> 换题
+          </Button>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`移出 ${question.title}`}
+            onClick={onRemove}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      </div>
+      <p className="font-medium leading-relaxed break-words">{question.title}</p>
+      {!expanded && question.prompt_preview && question.prompt_preview !== question.title && (
+        <p className="line-clamp-2 whitespace-pre-line text-xs text-muted-foreground">
+          {question.prompt_preview}
+        </p>
+      )}
+      {expanded && <QuestionDetail courseId={courseId} questionId={question.id} />}
+    </li>
+  );
+}
+
+export function ActivityAssemblyTab({
+  courseId,
+  revision,
+  initialChapterId,
+  initialCategory,
+  onJobSubmitted,
+  onOpenDraftBank,
+}: {
+  courseId: number;
+  revision: number;
+  initialChapterId?: number;
+  initialCategory?: ActivityAssemblyCategory;
+  onJobSubmitted: () => void;
+  onOpenDraftBank: () => void;
+}) {
+  const [chapters, setChapters] = useState<KnowledgeChapter[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chaptersError, setChaptersError] = useState("");
+
+  const [chapterId, setChapterId] = useState<number>(initialChapterId ?? 0);
+  const [category, setCategory] = useState<ActivityAssemblyCategory>(initialCategory ?? "assessment");
+  const [mode, setMode] = useState<ActivityAssemblyMode>(() => defaultModeFor(initialCategory ?? "assessment"));
+  const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>("all");
+  const [splitCoding, setSplitCoding] = useState(false);
+
+  const [title, setTitle] = useState("");
+  const [titleEdited, setTitleEdited] = useState(false);
+  const [publishNow, setPublishNow] = useState(true);
+  const [required, setRequired] = useState(true);
+
+  const [selectedKpIds, setSelectedKpIds] = useState<number[]>([]);
+  const [includeUntagged, setIncludeUntagged] = useState(false);
+  const [quotas, setQuotas] = useState<Record<string, number>>(() =>
+    defaultQuotasFor(initialCategory ?? "assessment"),
+  );
+  const [goalsMap, setGoalsMap] = useState<Record<number, PracticeGoal>>({});
+  const [batchTotal, setBatchTotal] = useState("2");
+
+  const [inventory, setInventory] = useState<ActivityInventoryResponse | null>(null);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState("");
+  const [inventoryTick, setInventoryTick] = useState(0);
+
+  const [step, setStep] = useState<1 | 2>(1);
+  const [preview, setPreview] = useState<ActivityAssemblyPreviewResponse | null>(null);
+  const [previewRevision, setPreviewRevision] = useState(revision);
+  const [draftQuestions, setDraftQuestions] = useState<ActivityPreviewQuestion[]>([]);
+  const [swapTarget, setSwapTarget] = useState<ActivityPreviewQuestion | null>(null);
+  const [busy, setBusy] = useState<"" | "preview" | "fill_objective" | "fill_coding" | "save_draft" | "save_publish">("");
+  const [error, setError] = useState("");
+  const [createdBanner, setCreatedBanner] = useState<{ title: string; published: boolean } | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewSeqRef = useRef(0);
+
+  useDraft(step === 2 && !createdBanner);
+
+  useEffect(() => () => {
+    previewAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    courseStudioApi
+      .listKnowledge(courseId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const list = res.chapters;
+        setChapters(list);
+        setChaptersError("");
+        setChaptersLoading(false);
+        setChapterId((prev) => {
+          if (prev && list.some((c) => c.id === prev)) return prev;
+          if (initialChapterId && list.some((c) => c.id === initialChapterId)) return initialChapterId;
+          return list[0]?.id ?? 0;
+        });
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setChaptersError(errorMessage(e));
+          setChaptersLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [courseId, initialChapterId]);
+
+  const activeChapter = useMemo(
+    () => chapters.find((c) => c.id === chapterId) ?? null,
+    [chapters, chapterId],
+  );
+
+  const effectiveTitle = titleEdited ? title : defaultTitleFor(activeChapter?.title, category);
+
+  const effectiveDifficulty: ActivityDifficultyFilter = mode === "fixed" ? difficulty : "all";
+
+  useEffect(() => {
+    if (!chapterId) return;
+    const controller = new AbortController();
+    setInventoryLoading(true);
+    setInventoryError("");
+    courseStudioApi
+      .getActivityInventory(courseId, chapterId, category, effectiveDifficulty, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setInventory(res);
+        setInventoryLoading(false);
+        if (res.points.length === 0 && res.untagged_ready > 0) {
+          setIncludeUntagged(true);
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setInventory(null);
+          setInventoryError(errorMessage(e));
+          setInventoryLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [courseId, chapterId, category, effectiveDifficulty, revision, inventoryTick]);
+
+  const currentInventory = useMemo(() => {
+    if (!inventory) return null;
+    if (
+      inventory.chapter_id !== chapterId
+      || inventory.category !== category
+      || inventory.difficulty !== effectiveDifficulty
+    ) {
+      return null;
+    }
+    return inventory;
+  }, [inventory, chapterId, category, effectiveDifficulty]);
+
+  const classId = new URLSearchParams(location.search).get("class");
+  const classParam = classId ? `&class=${encodeURIComponent(classId)}` : "";
+  const activitiesHref = `/teacher/activities?course=${courseId}${classParam}${chapterId ? `&chapter=${chapterId}` : ""}`;
+
+  const activeSlots = useMemo(() => visibleSlotsFor(category, splitCoding), [category, splitCoding]);
+
+  const totalPlannedFixed = useMemo(
+    () => activeSlots.reduce((sum, slot) => sum + Math.max(0, quotas[slot] ?? 0), 0),
+    [activeSlots, quotas],
+  );
+
+  const allPointsSelected = Boolean(
+    currentInventory
+    && currentInventory.points.length > 0
+    && selectedKpIds.length === currentInventory.points.length,
+  );
+
+  const isMultiKpSubset = useMemo(() => {
+    if (!currentInventory) return false;
+    if (selectedKpIds.length <= 1) return false;
+    if (allPointsSelected) return false;
+    return true;
+  }, [currentInventory, selectedKpIds.length, allPointsSelected]);
+
+  const slotAvailability = useMemo(() => {
+    const ready: Record<string, number> = {};
+    const draft: Record<string, number> = {};
+    if (!currentInventory) return { ready, draft };
+
+    const selectedSet = new Set(selectedKpIds);
+
+    for (const slot of activeSlots) {
+      if (allPointsSelected) {
+        const totalR = currentInventory.ready_by_slot[slot] ?? 0;
+        const totalD = currentInventory.draft_by_slot[slot] ?? 0;
+        if (includeUntagged) {
+          ready[slot] = totalR;
+          draft[slot] = totalD;
+        } else {
+          ready[slot] = Math.max(0, totalR - (currentInventory.untagged_ready_by_slot[slot] ?? 0));
+          draft[slot] = Math.max(0, totalD - (currentInventory.untagged_draft_by_slot[slot] ?? 0));
+        }
+        continue;
+      }
+      let r = 0;
+      let d = 0;
+      for (const pt of currentInventory.points) {
+        if (selectedSet.has(pt.id)) {
+          r += pt.ready_by_slot[slot] ?? 0;
+          d += pt.draft_by_slot[slot] ?? 0;
+        }
+      }
+      if (includeUntagged) {
+        r += currentInventory.untagged_ready_by_slot[slot] ?? 0;
+        d += currentInventory.untagged_draft_by_slot[slot] ?? 0;
+      }
+      ready[slot] = Math.min(r, currentInventory.ready_by_slot[slot] ?? r);
+      draft[slot] = Math.min(d, currentInventory.draft_by_slot[slot] ?? d);
+    }
+    return { ready, draft };
+  }, [currentInventory, selectedKpIds, includeUntagged, activeSlots, allPointsSelected]);
+
+  function cancelPendingPreview() {
+    previewSeqRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setBusy((prev) => (prev === "preview" ? "" : prev));
+  }
+
+  function handleChapterChange(nextId: number) {
+    cancelPendingPreview();
+    setChapterId(nextId);
+    setInventory(null);
+    setSelectedKpIds([]);
+    setIncludeUntagged(false);
+    setGoalsMap({});
+    setStep(1);
+    setPreview(null);
+    setDraftQuestions([]);
+    setCreatedBanner(null);
+    setError("");
+  }
+
+  function handleCategoryChange(next: ActivityAssemblyCategory) {
+    cancelPendingPreview();
+    setCategory(next);
+    setMode(defaultModeFor(next));
+    setSplitCoding(false);
+    setQuotas(defaultQuotasFor(next));
+    setGoalsMap((prev) => {
+      const cleaned: Record<number, PracticeGoal> = {};
+      for (const [key, goal] of Object.entries(prev)) {
+        cleaned[Number(key)] = {
+          knowledge_point_id: goal.knowledge_point_id,
+          total: goal.total || 2,
+          by_kind: {},
+        };
+      }
+      return cleaned;
+    });
+    setStep(1);
+    setPreview(null);
+    setDraftQuestions([]);
+    setCreatedBanner(null);
+    setError("");
+  }
+
+  function handleModeChange(next: ActivityAssemblyMode) {
+    if (category === "assessment") return;
+    cancelPendingPreview();
+    setMode(next);
+    setStep(1);
+    setPreview(null);
+    setDraftQuestions([]);
+    setCreatedBanner(null);
+    setError("");
+  }
+
+  function togglePoint(pointId: number, checked: boolean) {
+    setSelectedKpIds((prev) => {
+      if (checked) {
+        if (prev.includes(pointId) || prev.length >= MAX_KP_SELECTION) return prev;
+        return [...prev, pointId];
+      }
+      return prev.filter((id) => id !== pointId);
+    });
+    if (checked) {
+      setGoalsMap((prev) =>
+        prev[pointId]
+          ? prev
+          : {
+              ...prev,
+              [pointId]: { knowledge_point_id: pointId, total: 2, by_kind: {} },
+            },
+      );
+    }
+  }
+
+  function selectAllPoints() {
+    if (!currentInventory) return;
+    const allIds = currentInventory.points.slice(0, MAX_KP_SELECTION).map((pt) => pt.id);
+    setSelectedKpIds(allIds);
+    setGoalsMap((prev) => {
+      const next = { ...prev };
+      for (const pid of allIds) {
+        if (!next[pid]) {
+          next[pid] = { knowledge_point_id: pid, total: 2, by_kind: {} };
+        }
+      }
+      return next;
+    });
+  }
+
+  function clearAllPoints() {
+    setSelectedKpIds([]);
+  }
+
+  function updateGoal(pointId: number, updater: (prev: PracticeGoal) => PracticeGoal) {
+    setGoalsMap((prev) => {
+      const current = prev[pointId] ?? { knowledge_point_id: pointId, total: 2, by_kind: {} };
+      return { ...prev, [pointId]: updater(current) };
+    });
+  }
+
+  function applyBatchGoalTotal() {
+    const num = Number(batchTotal);
+    if (!Number.isInteger(num) || num < 1 || num > 500) return;
+    setGoalsMap((prev) => {
+      const next = { ...prev };
+      for (const pid of selectedKpIds) {
+        const existing = next[pid] ?? { knowledge_point_id: pid, total: num, by_kind: {} };
+        next[pid] = { ...existing, total: num };
+      }
+      return next;
+    });
+  }
+
+  const goalsList = useMemo<PracticeGoal[]>(() => {
+    const orderedIds = currentInventory
+      ? currentInventory.points.filter((pt) => selectedKpIds.includes(pt.id)).map((pt) => pt.id)
+      : selectedKpIds;
+    return orderedIds.slice(0, MAX_KP_SELECTION).map((pid) => {
+      const raw = goalsMap[pid] ?? { knowledge_point_id: pid, total: 2, by_kind: {} };
+      const cleanedByKind: PracticeGoal["by_kind"] = {};
+      for (const [k, v] of Object.entries(raw.by_kind)) {
+        if (typeof v === "number" && v > 0) {
+          cleanedByKind[k as QuestionKind] = Math.min(500, Math.floor(v));
+        }
+      }
+      return {
+        knowledge_point_id: pid,
+        total: Math.min(500, Math.max(0, Math.floor(raw.total || 0))),
+        by_kind: cleanedByKind,
+      };
+    });
+  }, [currentInventory, selectedKpIds, goalsMap]);
+
+  async function runPreview(opts?: { excludeIds?: string[]; advance?: boolean }) {
+    if (!chapterId) return;
+    if (!effectiveTitle.trim()) {
+      setError("请填写活动名称。");
+      return;
+    }
+    if (mode === "fixed") {
+      if (selectedKpIds.length === 0 && !includeUntagged) {
+        setError("请至少选择一个知识点，或勾选包含未关联知识点的本章题目。");
+        return;
+      }
+      if (totalPlannedFixed <= 0) {
+        setError("请至少设置一种题型的抽题数量。");
+        return;
+      }
+      if (category === "assessment" && totalPlannedFixed > 100) {
+        setError("章节测验最多选择 100 道题，请调小各题型抽题数量。");
+        return;
+      }
+    } else {
+      if (goalsList.length === 0) {
+        setError("请至少选择一个知识点以配置练习目标。");
+        return;
+      }
+      const emptyGoal = goalsList.find(
+        (g) => g.total <= 0 && !Object.values(g.by_kind).some((cnt) => (cnt ?? 0) > 0),
+      );
+      if (emptyGoal) {
+        const ptTitle = currentInventory?.points.find((p) => p.id === emptyGoal.knowledge_point_id)?.title ?? "知识点";
+        setError(`请为「${ptTitle}」设置答对总数或至少一种题型要求。`);
+        return;
+      }
+    }
+
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    const seq = ++previewSeqRef.current;
+
+    setBusy("preview");
+    setError("");
+    setCreatedBanner(null);
+    try {
+      const activeQuotas: Record<string, number> = {};
+      if (mode === "fixed") {
+        for (const slot of activeSlots) {
+          const cap = category === "assessment" ? 100 : 500;
+          const val = Math.min(cap, Math.max(0, Math.floor(quotas[slot] ?? 0)));
+          if (val > 0) activeQuotas[slot] = val;
+        }
+      }
+      const res = await courseStudioApi.previewActivityAssembly(
+        courseId,
+        {
+          chapter_id: chapterId,
+          category,
+          mode,
+          difficulty: effectiveDifficulty,
+          knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
+          include_untagged: mode === "fixed" ? includeUntagged : false,
+          ...(mode === "fixed" ? { quotas: activeQuotas } : { goals: goalsList }),
+          ...(opts?.excludeIds?.length ? { exclude_question_ids: opts.excludeIds.slice(0, 500) } : {}),
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || seq !== previewSeqRef.current) return;
+      setPreview(res);
+      setPreviewRevision(revision);
+      if (res.mode === "fixed") {
+        setDraftQuestions(res.questions);
+      }
+      if (opts?.advance) setStep(2);
+    } catch (e) {
+      if (controller.signal.aborted || seq !== previewSeqRef.current) return;
+      setError(errorMessage(e));
+    } finally {
+      if (seq === previewSeqRef.current) {
+        setBusy((prev) => (prev === "preview" ? "" : prev));
+      }
+    }
+  }
+
+  async function fillObjectiveGaps() {
+    if (!preview || !chapterId) return;
+    const hasPointQuotas = preview.ai_point_quotas.length > 0;
+    const hasCounts = Object.keys(preview.ai_objective_counts).length > 0;
+    if (!hasPointQuotas && !hasCounts) return;
+
+    setBusy("fill_objective");
+    setError("");
+    try {
+      await courseStudioApi.generateExercises(courseId, chapterId, {
+        ...(hasPointQuotas
+          ? { point_quotas: preview.ai_point_quotas }
+          : { counts: preview.ai_objective_counts }),
+        difficulty: mapObjectiveDifficulty(effectiveDifficulty),
+      });
+      toast.add({ title: "已提交 AI 客观题补题任务", type: "success" });
+      onJobSubmitted();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function fillCodingGaps() {
+    if (!preview || !chapterId) return;
+    if (Object.keys(preview.ai_coding_counts).length === 0) return;
+
+    setBusy("fill_coding");
+    setError("");
+    try {
+      await courseStudioApi.generateCodingExercises(courseId, chapterId, {
+        counts: {
+          fill_code: preview.ai_coding_counts.fill_code ?? 0,
+          debug: preview.ai_coding_counts.debug ?? 0,
+          design: preview.ai_coding_counts.design ?? 0,
+        },
+        difficulty: mapCodingDifficulty(effectiveDifficulty),
+        usage: category === "assessment" ? "assessment" : "practice",
+        ...(preview.ai_knowledge_point_ids.length > 0
+          ? { knowledge_point_ids: preview.ai_knowledge_point_ids.slice(0, 20) }
+          : {}),
+        enable_blind_solve: true,
+      });
+      toast.add({ title: "已提交 AI 编程题补题任务", type: "success" });
+      onJobSubmitted();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function moveQuestion(index: number, delta: -1 | 1) {
+    setCreatedBanner(null);
+    setDraftQuestions((prev) => {
+      const nextIndex = index + delta;
+      if (nextIndex < 0 || nextIndex >= prev.length) return prev;
+      const copy = [...prev];
+      [copy[index], copy[nextIndex]] = [copy[nextIndex], copy[index]];
+      return copy;
+    });
+  }
+
+  function replaceQuestion(oldId: string, candidate: ActivityPreviewQuestion) {
+    setCreatedBanner(null);
+    setDraftQuestions((prev) => prev.map((q) => (q.id === oldId ? candidate : q)));
+    toast.add({ title: "已替换为新题目", type: "success" });
+  }
+
+  function removeQuestion(id: string) {
+    setCreatedBanner(null);
+    setDraftQuestions((prev) => prev.filter((q) => q.id !== id));
+  }
+
+  function sortQuestions(by: "kind" | "point" | "title") {
+    const kpOrder = new Map((currentInventory?.points ?? []).map((pt, i) => [pt.id, i]));
+    const kindKeys = Object.keys(kinds);
+    const codingKeys = Object.keys(codingTypeLabels);
+
+    setCreatedBanner(null);
+    setDraftQuestions((prev) => {
+      const copy = [...prev];
+      if (by === "title") {
+        copy.sort((a, b) => a.title.localeCompare(b.title, "zh-CN", { numeric: true }));
+      } else if (by === "point") {
+        const rankOf = (q: ActivityPreviewQuestion) => {
+          const ranks = q.knowledge_point_ids.map((id) => kpOrder.get(id) ?? kpOrder.size);
+          return ranks.length ? Math.min(...ranks) : kpOrder.size;
+        };
+        copy.sort((a, b) => rankOf(a) - rankOf(b));
+      } else {
+        const rankOf = (q: ActivityPreviewQuestion) => {
+          const typeIdx = kindKeys.indexOf(q.kind);
+          const subIdx = codingKeys.indexOf(q.coding_type);
+          return (typeIdx < 0 ? 99 : typeIdx) * 10 + (subIdx < 0 ? 9 : subIdx);
+        };
+        copy.sort((a, b) => rankOf(a) - rankOf(b));
+      }
+      return copy;
+    });
+  }
+
+  async function saveActivity(published: boolean) {
+    if (!chapterId) return;
+    const trimmedTitle = effectiveTitle.trim();
+    if (!trimmedTitle) {
+      setError("请填写活动名称。");
+      return;
+    }
+
+    setBusy(published ? "save_publish" : "save_draft");
+    setError("");
+    try {
+      const id = newId("activity");
+      if (mode === "fixed") {
+        const kind = category === "assessment" ? "assessment" : "practice";
+        await api.post(scoped("/teacher/activities", courseId), {
+          id,
+          chapter_id: chapterId,
+          title: trimmedTitle,
+          kind,
+          ...(kind === "practice"
+            ? {
+                practice_kind: category === "programming_practice" ? "programming" : "objective",
+                required,
+                practice_rules: null,
+              }
+            : { required: true }),
+          published,
+          question_ids: draftQuestions.map((q) => q.id),
+          knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
+        });
+      } else {
+        await api.post(scoped("/teacher/activities", courseId), {
+          id,
+          chapter_id: chapterId,
+          title: trimmedTitle,
+          kind: "practice",
+          practice_kind: category === "programming_practice" ? "programming" : "objective",
+          required,
+          published,
+          knowledge_point_ids: goalsList.map((g) => g.knowledge_point_id),
+          practice_rules: { goals: goalsList },
+        });
+      }
+      toast.add({
+        title: published ? "活动已创建并发布到学习任务" : "活动草稿已保存",
+        type: "success",
+      });
+      setCreatedBanner({ title: trimmedTitle, published });
+      setInventoryTick((n) => n + 1);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function resetForNext() {
+    setStep(1);
+    setPreview(null);
+    setDraftQuestions([]);
+    setCreatedBanner(null);
+    setTitleEdited(false);
+    setTitle("");
+    setError("");
+  }
+
+  const draftQuestionIds = useMemo(
+    () => draftQuestions.map((q) => q.id),
+    [draftQuestions],
+  );
+
+  const liveCoverage = useMemo(() => {
+    if (!preview) return { covered: 0, total: 0 };
+    if (preview.mode !== "fixed") return preview.knowledge_coverage;
+    const targetSet = new Set(selectedKpIds);
+    const covered = new Set<number>();
+    for (const q of draftQuestions) {
+      for (const kid of q.knowledge_point_ids) {
+        if (targetSet.has(kid)) covered.add(kid);
+      }
+    }
+    return { covered: covered.size, total: selectedKpIds.length };
+  }, [preview, draftQuestions, selectedKpIds]);
+
+  const hasObjectiveAiGap = Boolean(
+    preview && (Object.keys(preview.ai_objective_counts).length > 0 || preview.ai_point_quotas.length > 0),
+  );
+  const hasCodingAiGap = Boolean(preview && Object.keys(preview.ai_coding_counts).length > 0);
+  const unsupportedShortageLabels = useMemo(() => {
+    if (!preview || preview.ok) return [];
+    if (preview.mode === "fixed") {
+      return preview.slot_rows.filter((r) => r.shortage > 0 && !r.ai_supported).map((r) => r.label);
+    }
+    const hasInteractiveGoalShort = preview.goal_rows.some(
+      (r) => (r.by_kind_shortages.interactive ?? 0) > 0,
+    );
+    return hasInteractiveGoalShort ? ["交互练习题"] : [];
+  }, [preview]);
+  const validGoalsReady =
+    goalsList.length > 0
+    && goalsList.every((g) => g.total > 0 || Object.values(g.by_kind).some((cnt) => (cnt ?? 0) > 0));
+  const fixedListEmptied = Boolean(preview && preview.mode === "fixed" && draftQuestions.length === 0);
+  const canSaveDraft =
+    !createdBanner && (mode === "fixed" ? draftQuestions.length > 0 : validGoalsReady);
+  const canPublish = Boolean(
+    !createdBanner && preview?.ok && (mode === "fixed" ? draftQuestions.length > 0 : validGoalsReady),
+  );
+
+  if (chaptersLoading) {
+    return <TableSkeleton framed={false} rows={4} />;
+  }
+
+  if (chaptersError) {
+    return <ErrorNotice message={chaptersError} />;
+  }
+
+  if (chapters.length === 0) {
+    return (
+      <Empty
+        title="课程暂无章节"
+        description="请先在「章节与课件」中创建章节并准备题目，再回到此处组装学习活动。"
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-5" aria-label="活动组卷工作台">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          <div>
+            <h2 className="text-lg font-semibold">快速组装学习活动</h2>
+            <p className="text-xs text-muted-foreground">
+              步骤 {step} / 2 ·{" "}
+              {step === 1
+                ? "选择章节、活动类型与题量配比"
+                : mode === "fixed"
+                  ? "核对缺口、微调题单顺序并创建活动"
+                  : "核对知识点题库配额并创建活动"}
+            </p>
+          </div>
+          <ButtonLink variant="outline" size="sm" href={activitiesHref}>
+            前往学习任务 <ExternalLink />
+          </ButtonLink>
+        </header>
+
+        <ErrorNotice message={error || inventoryError} />
+
+        {createdBanner && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 p-3 text-sm">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>
+                活动「<strong>{createdBanner.title}</strong>」
+                {createdBanner.published ? "已发布到本章学习任务。" : "已保存为草稿。"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <ButtonLink size="sm" href={activitiesHref}>
+                前往学习任务查看
+              </ButtonLink>
+              <Button type="button" size="sm" variant="outline" onClick={resetForNext}>
+                继续组建下一个活动
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {step === 1 ? (
+          <div className="space-y-5">
+            {/* Row 1: 目标章节、活动名称、发布选项 */}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="field">
+                <Label htmlFor="assembly-chapter">目标章节</Label>
+                <SelectField
+                  id="assembly-chapter"
+                  value={String(chapterId)}
+                  onValueChange={(v) => handleChapterChange(Number(v))}
+                >
+                  {chapters.map((ch) => (
+                    <option key={ch.id} value={String(ch.id)}>
+                      第 {ch.order_index} 章 · {ch.title}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
+              <div className="field">
+                <Label htmlFor="assembly-title">活动名称</Label>
+                <Input
+                  id="assembly-title"
+                  maxLength={200}
+                  value={effectiveTitle}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTitleEdited(true);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <Label htmlFor="assembly-publish">默认发布状态</Label>
+                <SelectField
+                  id="assembly-publish"
+                  value={publishNow ? "published" : "draft"}
+                  onValueChange={(v) => setPublishNow(v === "published")}
+                >
+                  <option value="published">立即发布</option>
+                  <option value="draft">保存为草稿</option>
+                </SelectField>
+              </div>
+            </div>
+
+            {category !== "assessment" && (
+              <div className="flex flex-wrap items-center gap-4 text-sm">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={required}
+                    onCheckedChange={(checked: boolean) => setRequired(checked)}
+                  />
+                  <span>必做练习</span>
+                </label>
+                <span className="text-xs text-muted-foreground">
+                  取消勾选后学生可选做本组练习，不影响章节测验解锁。
+                </span>
+              </div>
+            )}
+
+            {/* Row 2: 活动类型卡片 */}
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold">活动类型</h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {CATEGORY_CARDS.map((card) => {
+                  const Icon = card.icon;
+                  const active = category === card.key;
+                  return (
+                    <button
+                      key={card.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleCategoryChange(card.key)}
+                      className={`flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors motion-reduce:transition-none ${
+                        active
+                          ? "border-primary bg-accent/60"
+                          : "border-border hover:bg-muted/40"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-medium text-sm">
+                        <Icon size={16} aria-hidden="true" />
+                        <span>{card.title}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        {card.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 3: 练习出题方式 */}
+            {category !== "assessment" && (
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold">出题方式</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    aria-pressed={mode === "goals"}
+                    onClick={() => handleModeChange("goals")}
+                    className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
+                      mode === "goals"
+                        ? "border-primary bg-accent/60"
+                        : "border-border hover:bg-muted/40"
+                    }`}
+                  >
+                    <div className="font-medium">按知识点出题</div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      为每个知识点设定答对目标，系统为学生动态抽题并检测跨知识点题库充足性。
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mode === "fixed"}
+                    onClick={() => handleModeChange("fixed")}
+                    className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
+                      mode === "fixed"
+                        ? "border-primary bg-accent/60"
+                        : "border-border hover:bg-muted/40"
+                    }`}
+                  >
+                    <div className="font-medium">固定题单</div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      按题型配比从题库均衡抽取固定题目列表，支持逐题预览、换题与调序。
+                    </p>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Row 4: 覆盖知识点 */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">覆盖知识点</h3>
+                  {currentInventory && (
+                    <span className="text-xs text-muted-foreground">
+                      已选 {selectedKpIds.length} / {currentInventory.points.length} 个知识点
+                    </span>
+                  )}
+                </div>
+                {currentInventory && currentInventory.points.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={selectedKpIds.length >= Math.min(currentInventory.points.length, MAX_KP_SELECTION)}
+                      onClick={selectAllPoints}
+                    >
+                      全选
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={selectedKpIds.length === 0}
+                      onClick={clearAllPoints}
+                    >
+                      取消全选
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {inventoryLoading && !currentInventory ? (
+                <TableSkeleton framed={false} rows={2} />
+              ) : currentInventory ? (
+                <>
+                  {currentInventory.points.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      本章暂无知识点。
+                      {mode === "goals"
+                        ? "按知识点出题需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
+                        : "可勾选下方未关联知识点题目直接抽题。"}
+                    </p>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {currentInventory.points.map((pt) => {
+                        const checked = selectedKpIds.includes(pt.id);
+                        const kpDisabled = !checked && selectedKpIds.length >= MAX_KP_SELECTION;
+                        return (
+                          <label
+                            key={pt.id}
+                            className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm transition-colors motion-reduce:transition-none ${
+                              kpDisabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                            } ${
+                              checked ? "border-primary/60 bg-accent/40" : "border-border hover:bg-muted/30"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Checkbox
+                                checked={checked}
+                                disabled={kpDisabled}
+                                onCheckedChange={(c: boolean) => togglePoint(pt.id, c)}
+                              />
+                              <span className="truncate">{pt.title}</span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1">
+                              <Badge variant="secondary">可用 {pt.ready_total}</Badge>
+                              {pt.draft_total > 0 && (
+                                <Badge variant="outline">待审 {pt.draft_total}</Badge>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {mode === "fixed"
+                    && (currentInventory.untagged_ready > 0
+                      || currentInventory.untagged_draft > 0
+                      || currentInventory.points.length === 0) && (
+                      <label className="flex items-center gap-2 pt-1 text-sm cursor-pointer">
+                        <Checkbox
+                          checked={includeUntagged}
+                          onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
+                        />
+                        <span>
+                          包含未关联知识点的本章题目（可用 {currentInventory.untagged_ready} 题
+                          {currentInventory.untagged_draft > 0 ? ` · 待审 ${currentInventory.untagged_draft} 题` : ""}）
+                        </span>
+                      </label>
+                    )}
+                </>
+              ) : null}
+            </div>
+
+            {/* Row 5: 题量与配比 */}
+            {mode === "fixed" ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold">题型配比</h3>
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor="assembly-difficulty" className="text-xs text-muted-foreground">
+                        难度筛选
+                      </Label>
+                      <SelectField
+                        id="assembly-difficulty"
+                        value={difficulty}
+                        onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
+                      >
+                        {DIFFICULTY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </SelectField>
+                    </div>
+                    {(category === "assessment" || category === "programming_practice") && (
+                      <label className="flex items-center gap-2 cursor-pointer text-xs">
+                        <Checkbox
+                          checked={splitCoding}
+                          onCheckedChange={(c: boolean) => setSplitCoding(c)}
+                        />
+                        <span>按编程形式细分</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>题型</TableHead>
+                      <TableHead>所选范围可用</TableHead>
+                      <TableHead>待审草稿</TableHead>
+                      <TableHead>计划抽取题数</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {activeSlots.map((slot) => {
+                      const readyCount = slotAvailability.ready[slot] ?? 0;
+                      const draftCount = slotAvailability.draft[slot] ?? 0;
+                      const chapterReady = currentInventory?.ready_by_slot[slot] ?? 0;
+                      const planned = quotas[slot] ?? 0;
+                      const nothingSelected = selectedKpIds.length === 0 && !includeUntagged;
+                      const slotCap = category === "assessment" ? 100 : 500;
+                      return (
+                        <TableRow key={slot}>
+                          <TableCell className="font-medium">{SLOT_LABELS[slot] ?? slot}</TableCell>
+                          <TableCell className="tabular-nums">
+                            {nothingSelected ? (
+                              <span className="text-muted-foreground">0（本章共 {chapterReady}）</span>
+                            ) : (
+                              <>
+                                {isMultiKpSubset ? `≤ ${readyCount}` : readyCount}
+                                {readyCount < planned && (
+                                  <span className="ml-1.5 text-xs text-destructive">不足</span>
+                                )}
+                              </>
+                            )}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">
+                            {draftCount}
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={slotCap}
+                              aria-label={`${SLOT_LABELS[slot] ?? slot}抽取题数`}
+                              className="w-24"
+                              value={planned}
+                              onChange={(e) =>
+                                setQuotas((prev) => ({
+                                  ...prev,
+                                  [slot]: Math.min(slotCap, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                }))
+                              }
+                            />
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    计划共抽取 <strong className="text-foreground">{totalPlannedFixed}</strong> 题
+                    {category === "assessment" && totalPlannedFixed > 100 && (
+                      <span className="ml-2 text-destructive">（章节测验上限为 100 题）</span>
+                    )}
+                  </span>
+                  {isMultiKpSubset && (
+                    <span>多知识点共用题目将在下一步精确去重核算。</span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">知识点练习目标</h3>
+                  {selectedKpIds.length >= 2 && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <label className="flex items-center gap-1.5 text-xs">
+                        <span>每个已选知识点答对</span>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={500}
+                          aria-label="批量答对题数"
+                          className="h-7 w-16 text-xs"
+                          value={batchTotal}
+                          onChange={(e) => setBatchTotal(e.target.value)}
+                        />
+                        <span>道</span>
+                      </label>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          !Number.isInteger(Number(batchTotal))
+                          || Number(batchTotal) < 1
+                          || Number(batchTotal) > 500
+                        }
+                        onClick={applyBatchGoalTotal}
+                      >
+                        应用到已选 {selectedKpIds.length} 个知识点
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {selectedKpIds.length === 0 ? (
+                  <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
+                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的答对题数目标。
+                  </p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>知识点</TableHead>
+                        <TableHead>题库可用 / 待审</TableHead>
+                        <TableHead>答对总数</TableHead>
+                        {category === "objective_practice" && <TableHead>题型保底（可选）</TableHead>}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(currentInventory?.points ?? [])
+                        .filter((pt) => selectedKpIds.includes(pt.id))
+                        .map((pt) => {
+                          const goal = goalsMap[pt.id] ?? {
+                            knowledge_point_id: pt.id,
+                            total: 2,
+                            by_kind: {},
+                          };
+                          return (
+                            <TableRow key={pt.id}>
+                              <TableCell className="font-medium">{pt.title}</TableCell>
+                              <TableCell className="text-xs tabular-nums">
+                                <span className="font-medium text-foreground">{pt.ready_total}</span>
+                                <span className="text-muted-foreground"> / {pt.draft_total}</span>
+                              </TableCell>
+                              <TableCell>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={500}
+                                  aria-label={`${pt.title}答对总数`}
+                                  className="w-20"
+                                  value={goal.total}
+                                  onChange={(e) =>
+                                    updateGoal(pt.id, (prev) => ({
+                                      ...prev,
+                                      total: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                    }))
+                                  }
+                                />
+                              </TableCell>
+                              {category === "objective_practice" && (
+                                <TableCell>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {OBJECTIVE_GOAL_KINDS.map((k) => {
+                                      const val = goal.by_kind[k] ?? 0;
+                                      return (
+                                        <label key={k} className="flex items-center gap-1 text-xs">
+                                          <span className="text-muted-foreground">
+                                            {SHORT_KIND_LABELS[k]}
+                                          </span>
+                                          <Input
+                                            type="number"
+                                            min={0}
+                                            max={500}
+                                            aria-label={`${pt.title}${kinds[k]}至少`}
+                                            className="h-7 w-14 text-xs"
+                                            value={val || ""}
+                                            placeholder="0"
+                                            onChange={(e) => {
+                                              const nextVal = Math.min(
+                                                500,
+                                                Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                              );
+                                              updateGoal(pt.id, (prev) => {
+                                                const by_kind = { ...prev.by_kind };
+                                                if (nextVal > 0) by_kind[k] = nextVal;
+                                                else delete by_kind[k];
+                                                return { ...prev, by_kind };
+                                              });
+                                            }}
+                                          />
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          );
+                        })}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                disabled={busy === "preview" || inventoryLoading || !currentInventory}
+                onClick={() => void runPreview({ advance: true })}
+              >
+                {busy === "preview"
+                  ? "检测中…"
+                  : mode === "fixed"
+                    ? "下一步：检测缺口并预览题单"
+                    : "下一步：检测知识点配额"}{" "}
+                <ArrowRight />
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {preview && (
+              <>
+                {/* Status Banner */}
+                <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+                  {preview.ok && !fixedListEmptied ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                  <Badge variant={preview.ok && !fixedListEmptied ? "secondary" : "destructive"}>
+                    {fixedListEmptied
+                      ? "题单已清空，请重新抽题或返回修改"
+                      : preview.ok
+                        ? "题库数量充足，可创建活动"
+                        : preview.total_shortage > 0
+                          ? `存在 ${preview.total_shortage} 道题缺口`
+                          : "题库校验未通过"}
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">
+                    {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
+                    {effectiveTitle}
+                  </span>
+                  {revision > previewRevision && (
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      检测到题库已更新，可点击「重新检测」刷新结果
+                    </span>
+                  )}
+                </div>
+
+                {preview.global_error && <ErrorNotice message={preview.global_error} />}
+
+                {/* Gap Table */}
+                {preview.mode === "fixed" ? (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>题型</TableHead>
+                        <TableHead>需求题数</TableHead>
+                        <TableHead>已审可用</TableHead>
+                        <TableHead>待审草稿</TableHead>
+                        <TableHead>缺口</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {preview.slot_rows.map((row) => (
+                        <TableRow key={row.slot}>
+                          <TableCell className="font-medium">{row.label}</TableCell>
+                          <TableCell className="tabular-nums">{row.requested}</TableCell>
+                          <TableCell className="tabular-nums">{row.available_ready}</TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">
+                            {row.available_draft}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
+                              {row.shortage}
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>知识点</TableHead>
+                        <TableHead>目标要求</TableHead>
+                        <TableHead>已审可用</TableHead>
+                        <TableHead>待审草稿</TableHead>
+                        <TableHead>缺口</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {preview.goal_rows.map((row) => (
+                        <TableRow key={row.knowledge_point_id}>
+                          <TableCell className="font-medium">{row.title}</TableCell>
+                          <TableCell className="text-xs">
+                            {formatGoalRequirement(row.required_total, row.by_kind)}
+                          </TableCell>
+                          <TableCell className="tabular-nums">{row.available_ready}</TableCell>
+                          <TableCell className="tabular-nums text-muted-foreground">
+                            {row.available_draft}
+                          </TableCell>
+                          <TableCell className="space-x-1">
+                            <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
+                              {row.shortage}
+                            </Badge>
+                            {Object.entries(row.by_kind_shortages).map(([k, cnt]) => (
+                              <span key={k} className="text-xs text-destructive">
+                                {SHORT_KIND_LABELS[k as QuestionKind] ?? k}缺 {cnt}
+                              </span>
+                            ))}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+
+                {/* Actionable Shortage Panel */}
+                {!preview.ok && (
+                  <div className="space-y-3 rounded-md border bg-muted/20 p-3.5 text-sm">
+                    {(preview.total_draft_available > 0 || hasObjectiveAiGap || hasCodingAiGap) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {preview.total_draft_available > 0 && (
+                          <>
+                            <span>
+                              当前范围已有 <strong>{preview.total_draft_available}</strong>{" "}
+                              道待审草稿，审核通过后即可纳入活动。
+                            </span>
+                            <Button type="button" variant="outline" size="sm" onClick={onOpenDraftBank}>
+                              前往智能题库审核草稿
+                            </Button>
+                          </>
+                        )}
+                        {hasObjectiveAiGap && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={Boolean(busy)}
+                            onClick={() => void fillObjectiveGaps()}
+                          >
+                            <Sparkles />{" "}
+                            {busy === "fill_objective" ? "提交中…" : "一键 AI 补齐客观题缺口"}
+                          </Button>
+                        )}
+                        {hasCodingAiGap && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={Boolean(busy)}
+                            onClick={() => void fillCodingGaps()}
+                          >
+                            <Sparkles />{" "}
+                            {busy === "fill_coding" ? "提交中…" : "一键 AI 补齐编程题缺口"}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                    {unsupportedShortageLabels.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        「{unsupportedShortageLabels.join("、")}」不支持 AI 自动补题，请前往「智能题库」手动新增或完善分类。
+                      </p>
+                    )}
+                    {(hasObjectiveAiGap || hasCodingAiGap) && (
+                      <p className="text-xs text-muted-foreground">
+                        AI 生成的题目将作为待审草稿进入题库，请在审核设为可用后点击「重新检测」。
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Fixed Mode Question Preview & Fine-tuning */}
+                {preview.mode === "fixed" ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">已抽 {draftQuestions.length} 题</span>
+                        {liveCoverage.total > 0 && (
+                          <span className="text-xs text-muted-foreground">
+                            · 知识点覆盖 {liveCoverage.covered} / {liveCoverage.total}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={Boolean(busy)}
+                          onClick={() =>
+                            void runPreview({
+                              excludeIds: draftQuestions.map((q) => q.id).slice(0, 500),
+                            })
+                          }
+                        >
+                          <RefreshCw /> 重新随机抽取
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={draftQuestions.length < 2}
+                          onClick={() => sortQuestions("kind")}
+                        >
+                          按题型排序
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={draftQuestions.length < 2}
+                          onClick={() => sortQuestions("point")}
+                        >
+                          按知识点排序
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={draftQuestions.length < 2}
+                          onClick={() => sortQuestions("title")}
+                        >
+                          按题名排序
+                        </Button>
+                      </div>
+                    </div>
+
+                    {draftQuestions.length === 0 ? (
+                      <Empty title="当前尚未抽到可用题目" description="请补充并审核通过题库题目后点击「重新检测」。" />
+                    ) : (
+                      <ol className="space-y-2">
+                        {draftQuestions.map((q, idx) => (
+                          <PreviewQuestionItem
+                            key={q.id}
+                            courseId={courseId}
+                            question={q}
+                            index={idx}
+                            total={draftQuestions.length}
+                            onMove={(delta) => moveQuestion(idx, delta)}
+                            onSwap={() => setSwapTarget(q)}
+                            onRemove={() => removeQuestion(q.id)}
+                          />
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                ) : (
+                  preview.ok && (
+                    <p className="text-xs text-muted-foreground">
+                      学生作答时系统将按上述知识点目标从题库动态抽题，已核验跨知识点题库不重复分配可行。
+                    </p>
+                  )
+                )}
+              </>
+            )}
+
+            {/* Step 2 Action Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={Boolean(busy)}
+                onClick={() => setStep(1)}
+              >
+                <ArrowLeft /> 上一步修改配置
+              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={Boolean(busy)}
+                  onClick={() => void runPreview()}
+                >
+                  <RefreshCw /> 重新检测
+                </Button>
+                <Button
+                  type="button"
+                  variant={publishNow ? "outline" : "default"}
+                  disabled={Boolean(busy) || !canSaveDraft}
+                  onClick={() => void saveActivity(false)}
+                >
+                  {busy === "save_draft" ? "保存中…" : "保存为草稿"}
+                </Button>
+                <Button
+                  type="button"
+                  variant={publishNow ? "default" : "outline"}
+                  disabled={Boolean(busy) || !canPublish}
+                  onClick={() => void saveActivity(true)}
+                >
+                  {busy === "save_publish" ? "发布中…" : "创建并发布活动"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Bottom Section: 本章已有活动 */}
+      {currentInventory && (
+        <section className="space-y-3 border-t pt-5" aria-label="本章已有活动">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold">
+                本章已有活动（{currentInventory.chapter_title}）
+              </h3>
+              <Badge variant="secondary">{currentInventory.existing_activities.length}</Badge>
+            </div>
+            <ButtonLink variant="outline" size="xs" href={activitiesHref}>
+              前往学习任务管理
+            </ButtonLink>
+          </div>
+
+          {currentInventory.existing_activities.length === 0 ? (
+            <p className="text-xs text-muted-foreground">本章尚未创建练习或测验活动。</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>活动名称</TableHead>
+                  <TableHead>类型</TableHead>
+                  <TableHead>配置模式</TableHead>
+                  <TableHead>状态</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {currentInventory.existing_activities.map((item) => {
+                  const typeText =
+                    item.kind === "assessment"
+                      ? "章节测验"
+                      : item.practice_kind === "programming"
+                        ? "编程题练习"
+                        : "客观题练习";
+                  const modeText =
+                    item.mode === "goals"
+                      ? `按知识点 · ${item.goal_count} 个目标`
+                      : `固定题单 · ${item.question_count} 题`;
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell className="font-medium">{item.title}</TableCell>
+                      <TableCell className="text-xs">
+                        {typeText} · {item.required ? "必做" : "选做"}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{modeText}</TableCell>
+                      <TableCell>
+                        <Badge variant={item.published ? "secondary" : "outline"}>
+                          {item.published ? "已发布" : "草稿"}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </section>
+      )}
+
+      <ActivitySwapDialog
+        target={swapTarget}
+        courseId={courseId}
+        chapterId={chapterId}
+        category={category}
+        difficulty={effectiveDifficulty}
+        knowledgePointIds={selectedKpIds}
+        includeUntagged={includeUntagged}
+        excludeQuestionIds={draftQuestionIds}
+        onPick={(candidate) => {
+          if (swapTarget) replaceQuestion(swapTarget.id, candidate);
+        }}
+        onClose={() => setSwapTarget(null)}
+      />
+    </div>
+  );
+}

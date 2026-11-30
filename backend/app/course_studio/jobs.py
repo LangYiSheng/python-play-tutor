@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from ..auth import as_utc
 from ..course_content.review_catalog import visible
@@ -173,13 +176,42 @@ def request_cancel(db: Session, course_instance_id: int, job_id: str, *, failed_
     return job
 
 
-def check_cancel(db: Session, job_id: str) -> None:
-    """Poll database to check if cancellation was requested for job_id."""
-    job = db.scalar(
-        select(CourseStudioJob).where(CourseStudioJob.id == job_id).execution_options(populate_existing=True)
+_CANCEL_CHECK_LOCK = threading.Lock()
+
+
+def _check_cancel_with_bind(bind: Any, db: Session | None, job_id: str) -> None:
+    stmt = select(CourseStudioJob.status, CourseStudioJob.cancel_requested_at).where(
+        CourseStudioJob.id == job_id
     )
-    if job is None or job.cancel_requested_at is not None or job.status == "cancelled":
+    if isinstance(bind, Engine):
+        # Always query on a short-lived connection instead of sharing the worker's ORM Session
+        # across concurrent ThreadPoolExecutor workers (SQLAlchemy 2 forbids concurrent Session use).
+        if isinstance(bind.pool, StaticPool):
+            with _CANCEL_CHECK_LOCK, bind.connect() as conn:
+                row = conn.execute(stmt).first()
+        else:
+            with bind.connect() as conn:
+                row = conn.execute(stmt).first()
+    elif db is not None:
+        with _CANCEL_CHECK_LOCK:
+            row = db.execute(stmt).first()
+    else:
+        with _CANCEL_CHECK_LOCK:
+            row = bind.execute(stmt).first()
+    if row is None or row.cancel_requested_at is not None or row.status == "cancelled":
         raise JobCancelled("任务已取消")
+
+
+def check_cancel(db: Session, job_id: str) -> None:
+    """Poll database to check if cancellation was requested for job_id (thread-safe)."""
+    _check_cancel_with_bind(db.get_bind(), db, job_id)
+
+
+def make_cancel_checker(db: Session, job_id: str) -> Callable[[], None]:
+    """Build a thread-safe cancellation callback bound to the job's database engine."""
+    bind = db.get_bind()
+    fallback_session = None if isinstance(bind, Engine) else db
+    return lambda: _check_cancel_with_bind(bind, fallback_session, job_id)
 
 
 def update_progress(

@@ -699,3 +699,67 @@ def test_question_bank_page_returns_and_filters_difficulty(client, db, teacher, 
     )
     assert unset.status_code == 200
     assert all(not it["difficulty"] for it in unset.json()["items"])
+
+
+def test_exercises_generate_concurrent_cancel_checks_are_thread_safe(client, db, teacher, classroom, monkeypatch) -> None:
+    """ThreadPoolExecutor in multi-type generation calls LLMClient.check_cancel across threads safely."""
+    import threading
+    import httpx
+
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "deepseek-chat")
+
+    instance_id = db.info["fixture_course_instance_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == instance_id).order_by(Chapter.id))
+    mat = _sample_material(db, instance_id, chapter.id, teacher["id"])
+    kp = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id == chapter.id))
+
+    barrier = threading.Barrier(4, timeout=5)
+
+    def fake_post(self, url, *, headers=None, json=None, **kwargs):
+        user_msg = str((json or {}).get("messages", [{}, {}])[1].get("content") or "")
+        # Synchronize all 4 worker threads so concurrent check_cancel / batch persistence overlap.
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+        if 'type 填 "single"' in user_msg:
+            payload = {"questions": [{"type": "single", "question": "并发安全测试单选：Python 中用于变量赋值的运算符是哪一项？", "options": {"a": "赋值运算符 =", "b": "相等比较 ==", "c": "不等比较 !=", "d": "海象运算符 :="}, "answer": "a", "explanation": "单等号赋值。", "knowledge_points": [kp.title], "page_number": 2}]}
+        elif 'type 填 "multiple"' in user_msg:
+            payload = {"questions": [{"type": "multiple", "question": "并发安全测试多选：以下哪些属于 Python 内置容器类型？", "options": {"a": "列表 list", "b": "字典 dict", "c": "整数 int", "d": "浮点 float"}, "answer": ["a", "b"], "explanation": "list 和 dict 是容器。", "knowledge_points": [kp.title], "page_number": 3}]}
+        elif 'type 填 "judge"' in user_msg:
+            payload = {"questions": [{"type": "judge", "question": "并发安全测试判断：Python 变量支持动态类型且无需提前声明。", "options": {"a": "正确", "b": "错误"}, "answer": "a", "explanation": "Python 是动态类型语言。", "knowledge_points": [kp.title], "page_number": 2}]}
+        else:
+            payload = {"questions": [{"type": "blank", "question": "并发安全测试填空：Python 中遍历序列常用的关键字是 ____。", "answer": "for", "explanation": "for 循环。", "knowledge_points": [kp.title], "page_number": 3}]}
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": __import__("json").dumps(payload, ensure_ascii=False)},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+
+    res = client.post(
+        f"/api/teacher/courses/{instance_id}/course-studio/chapters/{chapter.id}/exercises/generate",
+        json={"material_id": mat.id, "counts": {"single": 1, "multiple": 1, "true_false": 1, "fill_blank": 1}},
+        headers=teacher["headers"],
+    )
+    assert res.status_code == 202, res.text
+    job_id = res.json()["id"]
+    assert course_studio_jobs.run_next(db) is True
+
+    snap = client.get(
+        f"/api/teacher/courses/{instance_id}/course-studio/jobs/{job_id}",
+        headers=teacher["headers"],
+    ).json()
+    assert snap["status"] == "done", snap
+    assert snap["error"] == ""
+    assert snap["result"]["created"] == 4

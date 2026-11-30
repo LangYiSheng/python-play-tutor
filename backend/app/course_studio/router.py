@@ -13,6 +13,7 @@ from ..db import get_db
 from ..models import User
 from ..teacher_scope import teacher_instance_id
 from . import (
+    activity_assembly_service,
     exam_service,
     exercise_service,
     jobs,
@@ -20,6 +21,13 @@ from . import (
     script_export_service,
 )
 from .contracts import (
+    ActivityAssemblyCategory,
+    ActivityAssemblyPreviewRequest,
+    ActivityAssemblyPreviewResponse,
+    ActivityDifficultyFilter,
+    ActivityInventoryResponse,
+    ActivityReplacementCandidatesRequest,
+    ActivityReplacementCandidatesResponse,
     CodingExerciseGenerateRequest,
     ExamFillGapsRequest,
     ExamGapsRequest,
@@ -264,6 +272,45 @@ def export_exam(
         media_type=media_type,
         headers=script_export_service.download_headers(filename),
     )
+
+
+@router.get("/activity-assembly/inventory", response_model=ActivityInventoryResponse)
+def get_activity_assembly_inventory(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    chapter_id: int = Query(..., ge=1),
+    category: ActivityAssemblyCategory = Query(...),
+    difficulty: ActivityDifficultyFilter = Query("all"),
+) -> dict[str, Any]:
+    return activity_assembly_service.get_inventory(
+        db,
+        user,
+        course_id,
+        chapter_id=chapter_id,
+        category=category,
+        difficulty=difficulty,
+    )
+
+
+@router.post("/activity-assembly/preview", response_model=ActivityAssemblyPreviewResponse)
+def preview_activity_assembly(
+    course_id: int,
+    body: ActivityAssemblyPreviewRequest,
+    db: Db,
+    user: Teacher,
+) -> dict[str, Any]:
+    return activity_assembly_service.preview_assembly(db, user, course_id, body)
+
+
+@router.post("/activity-assembly/candidates", response_model=ActivityReplacementCandidatesResponse)
+def list_activity_assembly_candidates(
+    course_id: int,
+    body: ActivityReplacementCandidatesRequest,
+    db: Db,
+    user: Teacher,
+) -> dict[str, Any]:
+    return activity_assembly_service.list_replacement_candidates(db, user, course_id, body)
 
 
 @router.get("/jobs", response_model=JobListResponse)
