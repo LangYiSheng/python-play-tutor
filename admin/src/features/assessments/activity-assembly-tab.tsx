@@ -1033,6 +1033,41 @@ export function ActivityAssemblyTab({
     });
   }
 
+  const runtimeGoals = useMemo<PracticeGoal[]>(
+    () =>
+      goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
+        knowledge_point_id,
+        total,
+        by_kind,
+      })),
+    [goalsList],
+  );
+  const effectivePublishGoals = useMemo<PracticeGoal[]>(() => {
+    if (mode !== "goals") return [];
+    if (preview?.ok) return runtimeGoals;
+    return preview?.feasible_goals ?? [];
+  }, [mode, preview, runtimeGoals]);
+  const goalsReduced = useMemo(() => {
+    if (mode !== "goals" || !preview || preview.ok) return false;
+    if (effectivePublishGoals.length !== runtimeGoals.length) return true;
+    return runtimeGoals.some((g, idx) => {
+      const f = effectivePublishGoals[idx];
+      if (!f || f.knowledge_point_id !== g.knowledge_point_id || f.total !== g.total) return true;
+      const gk = Object.entries(g.by_kind).filter(([, v]) => (v ?? 0) > 0);
+      const fk = Object.entries(f.by_kind).filter(([, v]) => (v ?? 0) > 0);
+      if (gk.length !== fk.length) return true;
+      return gk.some(([k, v]) => f.by_kind[k as QuestionKind] !== v);
+    });
+  }, [mode, preview, effectivePublishGoals, runtimeGoals]);
+  const feasibleGoalTotal = useMemo(
+    () =>
+      effectivePublishGoals.reduce((sum, g) => {
+        const byKindSum = Object.values(g.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
+        return sum + Math.max(g.total, byKindSum);
+      }, 0),
+    [effectivePublishGoals],
+  );
+
   async function saveActivity(published: boolean) {
     if (!chapterId) return;
     const trimmedTitle = effectiveTitle.trim();
@@ -1064,11 +1099,7 @@ export function ActivityAssemblyTab({
           knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
         });
       } else {
-        const runtimeGoals: PracticeGoal[] = goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
-          knowledge_point_id,
-          total,
-          by_kind,
-        }));
+        const targetGoals = published ? effectivePublishGoals : runtimeGoals;
         await api.post(scoped("/teacher/activities", courseId), {
           id,
           chapter_id: chapterId,
@@ -1077,12 +1108,21 @@ export function ActivityAssemblyTab({
           practice_kind: category === "programming_practice" ? "programming" : "objective",
           required,
           published,
-          knowledge_point_ids: runtimeGoals.map((g) => g.knowledge_point_id),
-          practice_rules: { goals: runtimeGoals },
+          knowledge_point_ids: targetGoals.map((g) => g.knowledge_point_id),
+          practice_rules: { goals: targetGoals },
         });
       }
+      const successTitle = !published
+        ? "活动草稿已保存"
+        : preview?.ok
+          ? "活动已创建并发布到学习任务"
+          : mode === "fixed"
+            ? `已按现有 ${draftQuestions.length} 题创建并发布活动`
+            : goalsReduced
+              ? "已按当前题库降配创建并发布活动"
+              : "已按现有题池创建并发布活动";
       toast.add({
-        title: published ? "活动已创建并发布到学习任务" : "活动草稿已保存",
+        title: successTitle,
         type: "success",
       });
       setPersistEnabled(false);
@@ -1149,8 +1189,26 @@ export function ActivityAssemblyTab({
   const canSaveDraft =
     !createdBanner && (mode === "fixed" ? draftQuestions.length > 0 : validGoalsReady);
   const canPublish = Boolean(
-    !createdBanner && preview?.ok && (mode === "fixed" ? draftQuestions.length > 0 : validGoalsReady),
+    !createdBanner
+      && preview
+      && (mode === "fixed"
+        ? draftQuestions.length > 0
+        : effectivePublishGoals.length > 0),
   );
+  const publishButtonLabel =
+    busy === "save_publish"
+      ? "发布中…"
+      : !preview || preview.ok
+        ? "创建并发布活动"
+        : mode === "fixed"
+          ? draftQuestions.length > 0
+            ? `按现有 ${draftQuestions.length} 题发布`
+            : "创建并发布活动"
+          : effectivePublishGoals.length === 0
+            ? "创建并发布活动"
+            : goalsReduced
+              ? "降配并发布活动"
+              : "按现有题池发布";
 
   if (chaptersLoading) {
     return <TableSkeleton framed={false} rows={4} />;
@@ -1964,6 +2022,31 @@ export function ActivityAssemblyTab({
                         AI 生成的题目将作为待审草稿进入题库，审核设为可用后将自动刷新检测结果。
                       </p>
                     )}
+                    {canPublish && (
+                      <p className="text-xs text-foreground/85">
+                        {mode === "fixed" ? (
+                          <>
+                            若无需补题，也可直接点击下方「按现有 {draftQuestions.length} 题发布」，按当前已抽题单降配创建并发布。
+                          </>
+                        ) : !goalsReduced ? (
+                          <>
+                            当前题库已满足全部答对目标（仅补充题池少于预期），若无需补题可直接「按现有题池发布」。
+                          </>
+                        ) : (
+                          <>
+                            若无需补题，也可直接「降配并发布活动」：按当前可用题数保留{" "}
+                            <strong>
+                              {effectivePublishGoals.length} / {runtimeGoals.length}
+                            </strong>{" "}
+                            个知识点、合计答对 <strong>{feasibleGoalTotal}</strong> 题
+                            {effectivePublishGoals.length < runtimeGoals.length
+                              ? `（自动跳过 ${runtimeGoals.length - effectivePublishGoals.length} 个暂无可用题的知识点）`
+                              : "（已按题库上限下调目标）"}
+                            。
+                          </>
+                        )}
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -2081,7 +2164,7 @@ export function ActivityAssemblyTab({
                   disabled={Boolean(busy) || !canPublish}
                   onClick={() => void saveActivity(true)}
                 >
-                  {busy === "save_publish" ? "发布中…" : "创建并发布活动"}
+                  {publishButtonLabel}
                 </Button>
               </div>
             </div>

@@ -963,7 +963,7 @@ it("shows draft review link and submits AI objective & coding gap-fill jobs on s
   await user.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
 
   expect(await screen.findByText("存在 3 道题缺口")).toBeVisible();
-  expect(screen.getByRole("button", { name: "创建并发布活动" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "按现有 1 题发布" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "保存为草稿" })).toBeEnabled();
 
   await user.click(screen.getByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
@@ -1712,4 +1712,112 @@ it("prunes deleted KPs on restore, prunes invalid_keep_question_ids on refresh, 
   expect(screen.getByText("需管理员审核")).toBeVisible();
   expect(screen.getByLabelText("选择 共享只读草稿")).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByText("全选本批（1）")).toBeVisible();
+});
+
+it("allows lowered publishing on shortage in both fixed and goals modes, while blocking 0-feasible publish", async () => {
+  const createdActivities: Record<string, unknown>[] = [];
+  let feasibleGoals: { knowledge_point_id: number; total: number; by_kind: Record<string, number> }[] = [
+    { knowledge_point_id: 81, total: 1, by_kind: {} },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "objective_practice",
+        difficulty: "all",
+        total_ready: 1,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 1 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          { id: 81, title: "表达式", section: "1.1", ready_total: 1, draft_total: 0, ready_by_slot: { single_choice: 1 }, draft_by_slot: {} },
+          { id: 82, title: "分支结构", section: "1.2", ready_total: 0, draft_total: 0, ready_by_slot: {}, draft_by_slot: {} },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      return json({
+        ok: false,
+        mode: "goals",
+        category: "objective_practice",
+        chapter_id: 17,
+        total_requested: 8,
+        total_picked: 0,
+        total_shortage: 7,
+        total_draft_available: 0,
+        global_error: "知识点题量不足",
+        knowledge_coverage: { covered: 0, total: 2 },
+        slot_rows: [],
+        goal_rows: [
+          { knowledge_point_id: 81, title: "表达式", required_total: 2, reserve: 2, target_pool_total: 4, by_kind: {}, available_ready: 1, available_draft: 0, shortage: 3, by_kind_shortages: {}, ready_by_kind: { single_choice: 1 }, draft_by_kind: {} },
+          { knowledge_point_id: 82, title: "分支结构", required_total: 2, reserve: 2, target_pool_total: 4, by_kind: {}, available_ready: 0, available_draft: 0, shortage: 4, by_kind_shortages: {}, ready_by_kind: {}, draft_by_kind: {} },
+        ],
+        feasible_goals: feasibleGoals,
+        questions: [],
+        ai_objective_counts: {},
+        ai_point_quotas: [{ knowledge_point_id: 81, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [81],
+      });
+    }
+    if (url.pathname.endsWith("/teacher/courses/12/activities") && init?.method === "POST") {
+      createdActivities.push(JSON.parse(String(init.body)));
+      return json({ id: "act-lowered" }, 201);
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      initialChapterId={17}
+      initialCategory="objective_practice"
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "全选" }));
+  await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
+
+  const loweredBtn = await screen.findByRole("button", { name: "降配并发布活动" });
+  expect(loweredBtn).toBeEnabled();
+  expect(screen.getByText(/自动跳过 1 个暂无可用题的知识点/)).toBeVisible();
+
+  await user.click(loweredBtn);
+  await waitFor(() => expect(createdActivities).toHaveLength(1));
+  expect(createdActivities[0]).toMatchObject({
+    published: true,
+    knowledge_point_ids: [81],
+    practice_rules: { goals: [{ knowledge_point_id: 81, total: 1, by_kind: {} }] },
+  });
+
+  // When feasible_goals is empty (0 usable questions), publish stays disabled while draft save stays enabled
+  unmount();
+  feasibleGoals = [];
+  render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      initialChapterId={17}
+      initialCategory="objective_practice"
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "全选" }));
+  await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
+  expect(await screen.findByRole("button", { name: "创建并发布活动" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存为草稿" })).toBeEnabled();
 });

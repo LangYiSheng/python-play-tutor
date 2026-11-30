@@ -315,6 +315,7 @@ export interface ActivityAssemblyPreviewResponse {
   knowledge_coverage: { covered: number; total: number };
   slot_rows: ActivityPreviewSlotRow[];
   goal_rows: ActivityPreviewGoalRow[];
+  feasible_goals?: PracticeGoal[];
   questions: ActivityPreviewQuestion[];
   invalid_keep_question_ids?: string[];
   ai_objective_counts: Record<string, number>;

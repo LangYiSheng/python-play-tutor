@@ -570,6 +570,118 @@ def _find_unmatched_goal_groups(
     return unmatched
 
 
+def _compute_feasible_goals(
+    base_rules: dict[str, Any],
+    pool: dict[int, dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Compute maximal lowered PracticeGoals guaranteed to pass allocate_initial without reserve."""
+    try:
+        allocate_initial(base_rules, pool, shuffle=False)
+        return [
+            {
+                "knowledge_point_id": int(goal["knowledge_point_id"]),
+                "total": int(goal.get("total") or 0),
+                "by_kind": dict(goal.get("by_kind") or {}),
+            }
+            for goal in base_rules["goals"]
+        ]
+    except ValueError:
+        pass
+
+    typed_quotas: dict[tuple[int, str | None], int] = {}
+    candidates: dict[tuple[int, str | None], list[str]] = {}
+    for goal in base_rules["goals"]:
+        point = int(goal["knowledge_point_id"])
+        choices = pool.get(point, {})
+        candidates[(point, None)] = list(choices.keys())
+        for kind, count in (goal.get("by_kind") or {}).items():
+            if int(count) > 0:
+                group = (point, str(kind))
+                typed_quotas[group] = int(count)
+                candidates[group] = [qid for qid, actual in choices.items() if actual == kind]
+
+    assigned: dict[str, tuple[int, str | None]] = {}
+
+    def augment(start_group: tuple[int, str | None]) -> bool:
+        queue: deque[tuple[int, str | None]] = deque([start_group])
+        parents: dict[tuple[int, str | None], tuple[tuple[int, str | None], str] | None] = {start_group: None}
+        while queue:
+            current = queue.popleft()
+            for qid in candidates[current]:
+                owner = assigned.get(qid)
+                if owner is None:
+                    while current != start_group:
+                        assigned[qid] = current
+                        prev = parents[current]
+                        assert prev is not None
+                        current, qid = prev
+                    assigned[qid] = start_group
+                    return True
+                if owner not in parents:
+                    parents[owner] = (current, qid)
+                    queue.append(owner)
+        return False
+
+    def match_group(group: tuple[int, str | None], needed: int) -> None:
+        for qid in candidates[group]:
+            if needed <= 0:
+                break
+            if qid not in assigned:
+                assigned[qid] = group
+                needed -= 1
+        while needed > 0 and augment(group):
+            needed -= 1
+
+    # Pass 1: maximize typed by_kind quotas first.
+    for group in sorted(typed_quotas, key=lambda g: len(candidates[g]) - typed_quotas[g]):
+        match_group(group, typed_quotas[group])
+
+    # Pass 2: fill remaining total demand per KP using any available kind in its pool.
+    matched_by_point: dict[int, int] = defaultdict(int)
+    for point, _ in assigned.values():
+        matched_by_point[point] += 1
+
+    any_quotas: dict[tuple[int, str | None], int] = {}
+    for goal in base_rules["goals"]:
+        point = int(goal["knowledge_point_id"])
+        want_total = int(goal.get("total") or 0)
+        still_needed = max(0, want_total - matched_by_point[point])
+        if still_needed > 0:
+            any_quotas[(point, None)] = still_needed
+
+    for group in sorted(any_quotas, key=lambda g: len(candidates[g]) - any_quotas[g]):
+        match_group(group, any_quotas[group])
+
+    group_counts: dict[tuple[int, str | None], int] = defaultdict(int)
+    for group in assigned.values():
+        group_counts[group] += 1
+
+    feasible: list[dict[str, Any]] = []
+    for goal in base_rules["goals"]:
+        point = int(goal["knowledge_point_id"])
+        lowered_by_kind = {
+            str(kind): cnt
+            for kind in (goal.get("by_kind") or {})
+            if (cnt := group_counts.get((point, str(kind)), 0)) > 0
+        }
+        matched_any = group_counts.get((point, None), 0)
+        matched_total = sum(lowered_by_kind.values()) + matched_any
+        if matched_total <= 0:
+            continue
+        lowered_total = min(int(goal.get("total") or 0), matched_total)
+        feasible.append(
+            {
+                "knowledge_point_id": point,
+                "total": lowered_total,
+                "by_kind": lowered_by_kind,
+            }
+        )
+
+    if feasible:
+        allocate_initial({"goals": feasible}, pool, shuffle=False)
+    return feasible
+
+
 def get_inventory(
     db: Session,
     user: User,
@@ -847,6 +959,7 @@ def _preview_fixed(
         "knowledge_coverage": {"covered": len(covered_kps), "total": len(selected_kp_ids)},
         "slot_rows": slot_rows,
         "goal_rows": [],
+        "feasible_goals": [],
         "questions": picked_questions,
         "invalid_keep_question_ids": invalid_keep_question_ids,
         "ai_objective_counts": ai_objective_counts,
@@ -921,6 +1034,7 @@ def _preview_goals(
 
     kind_keys = CATEGORY_GOAL_KINDS[body.category]
     goal_rows: list[dict[str, Any]] = []
+    base_rules_goals: list[dict[str, Any]] = []
     rules_goals: list[dict[str, Any]] = []
 
     for goal in body.goals:
@@ -964,6 +1078,13 @@ def _preview_goals(
                 "draft_by_kind": draft_counts,
             }
         )
+        base_rules_goals.append(
+            {
+                "knowledge_point_id": pid,
+                "total": int(goal.total),
+                "by_kind": clean_by_kind,
+            }
+        )
         rules_goals.append(
             {
                 "knowledge_point_id": pid,
@@ -973,6 +1094,7 @@ def _preview_goals(
         )
 
     rules_dict: dict[str, Any] = {"goals": rules_goals}
+    base_rules_dict: dict[str, Any] = {"goals": base_rules_goals}
     ok = True
     global_error = ""
     sample_questions: list[dict[str, Any]] = []
@@ -984,7 +1106,9 @@ def _preview_goals(
         ok = False
         global_error = str(exc)
         unmatched_groups = _find_unmatched_goal_groups(rules_dict, runtime_pool)
+        feasible_goals = _compute_feasible_goals(base_rules_dict, runtime_pool)
     else:
+        feasible_goals = base_rules_goals
         for pid in goal_kp_ids:
             for qid in allocated.get(pid, []):
                 rec = record_by_id.get(qid)
@@ -1081,6 +1205,7 @@ def _preview_goals(
         "knowledge_coverage": {"covered": covered_goals, "total": len(goal_rows)},
         "slot_rows": [],
         "goal_rows": goal_rows,
+        "feasible_goals": feasible_goals,
         "questions": sample_questions,
         "invalid_keep_question_ids": [],
         "ai_objective_counts": {},

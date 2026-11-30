@@ -496,6 +496,7 @@ class ActivityAssemblyPreviewResponse(BaseModel):
     knowledge_coverage: ActivityKnowledgeCoverage
     slot_rows: list[ActivityPreviewSlotRow]
     goal_rows: list[ActivityPreviewGoalRow]
+    feasible_goals: list[PracticeGoal] = Field(default_factory=list)
     questions: list[ActivityPreviewQuestion]
     invalid_keep_question_ids: list[str] = Field(default_factory=list)
     ai_objective_counts: dict[str, int]

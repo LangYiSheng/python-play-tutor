@@ -863,6 +863,51 @@ def test_goals_preview_runtime_parity_cross_kp_contention_and_ai_hints(
     assert rev_data["goal_rows"][0]["target_pool_total"] == 3
     assert rev_data["goal_rows"][0]["shortage"] == 2
     assert sum(rev_data["ai_coding_counts"].values()) == 2
+    # Reserve-only shortage still keeps exact base goal in feasible_goals so teacher can publish directly
+    assert rev_data["feasible_goals"] == [{"knowledge_point_id": kp1, "total": 1, "by_kind": {"python": 1}}]
+
+    # 6) Hard shortage (shared KP + 0-question KP + missing by_kind) -> feasible_goals computes maximal valid lowered goals
+    kp_empty = client.post(
+        f"/api/teacher/courses/{cid}/knowledge-points",
+        json={"chapter_id": ch1, "title": "无题知识点"},
+        headers=teacher["headers"],
+    ).json()["id"]
+    res_hard_short = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "objective_practice",
+            "mode": "goals",
+            "goals": [
+                {"knowledge_point_id": kp1, "total": 3, "reserve": 2, "by_kind": {"single_choice": 2, "boolean": 1}},
+                {"knowledge_point_id": kp2, "total": 3, "reserve": 1, "by_kind": {}},
+                {"knowledge_point_id": kp_empty, "total": 2, "reserve": 1, "by_kind": {}},
+            ],
+        },
+        headers=teacher["headers"],
+    )
+    assert res_hard_short.status_code == 200, res_hard_short.text
+    hard_data = res_hard_short.json()
+    assert hard_data["ok"] is False
+    feasible = hard_data["feasible_goals"]
+    assert kp_empty not in {g["knowledge_point_id"] for g in feasible}
+    assert len(feasible) >= 1
+    # Lowered feasible_goals MUST be accepted directly by Reborn POST /activities (published=True)
+    create_lowered = client.post(
+        f"/api/teacher/courses/{cid}/activities",
+        json={
+            "id": "goals-obj-lowered-publish",
+            "chapter_id": ch1,
+            "title": "降配发布客观题练习",
+            "kind": "practice",
+            "practice_kind": "objective",
+            "knowledge_point_ids": [g["knowledge_point_id"] for g in feasible],
+            "practice_rules": {"goals": feasible},
+            "published": True,
+        },
+        headers=teacher["headers"],
+    )
+    assert create_lowered.status_code == 201, create_lowered.text
 
 
 def test_replacement_candidates_filtering_and_preference_sorting(
