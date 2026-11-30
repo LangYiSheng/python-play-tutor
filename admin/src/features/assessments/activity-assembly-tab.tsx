@@ -33,6 +33,7 @@ import { api, errorMessage, scoped } from "@/lib/api";
 import {
   courseStudioApi,
   type ActivityAssemblyCategory,
+  type ActivityAssemblyGoalItem,
   type ActivityAssemblyMode,
   type ActivityAssemblyPreviewResponse,
   type ActivityDifficultyFilter,
@@ -356,10 +357,11 @@ export function ActivityAssemblyTab({
   const [quotas, setQuotas] = useState<Record<string, number>>(
     () => initialDraft?.quotas ?? defaultQuotasFor(initialCategory ?? "assessment"),
   );
-  const [goalsMap, setGoalsMap] = useState<Record<number, PracticeGoal>>(
+  const [goalsMap, setGoalsMap] = useState<Record<number, ActivityAssemblyGoalItem>>(
     () => initialDraft?.goalsMap ?? {},
   );
   const [batchTotal, setBatchTotal] = useState("2");
+  const [batchReserve, setBatchReserve] = useState("2");
 
   const [inventory, setInventory] = useState<ActivityInventoryResponse | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(false);
@@ -463,7 +465,7 @@ export function ActivityAssemblyTab({
         });
         setGoalsMap((prev) => {
           let dropped = false;
-          const kept: Record<number, PracticeGoal> = {};
+          const kept: Record<number, ActivityAssemblyGoalItem> = {};
           for (const [k, goal] of Object.entries(prev)) {
             const id = Number(k);
             if (validPointIds.has(id)) kept[id] = goal;
@@ -593,11 +595,12 @@ export function ActivityAssemblyTab({
     setSplitCoding(false);
     setQuotas(defaultQuotasFor(next));
     setGoalsMap((prev) => {
-      const cleaned: Record<number, PracticeGoal> = {};
+      const cleaned: Record<number, ActivityAssemblyGoalItem> = {};
       for (const [key, goal] of Object.entries(prev)) {
         cleaned[Number(key)] = {
           knowledge_point_id: goal.knowledge_point_id,
           total: goal.total || 2,
+          reserve: goal.reserve ?? 2,
           by_kind: {},
         };
       }
@@ -641,7 +644,7 @@ export function ActivityAssemblyTab({
           ? prev
           : {
               ...prev,
-              [pointId]: { knowledge_point_id: pointId, total: 2, by_kind: {} },
+              [pointId]: { knowledge_point_id: pointId, total: 2, reserve: 2, by_kind: {} },
             },
       );
     }
@@ -656,7 +659,7 @@ export function ActivityAssemblyTab({
       const next = { ...prev };
       for (const pid of allIds) {
         if (!next[pid]) {
-          next[pid] = { knowledge_point_id: pid, total: 2, by_kind: {} };
+          next[pid] = { knowledge_point_id: pid, total: 2, reserve: 2, by_kind: {} };
         }
       }
       return next;
@@ -668,34 +671,39 @@ export function ActivityAssemblyTab({
     setSelectedKpIds([]);
   }
 
-  function updateGoal(pointId: number, updater: (prev: PracticeGoal) => PracticeGoal) {
+  function updateGoal(
+    pointId: number,
+    updater: (prev: ActivityAssemblyGoalItem) => ActivityAssemblyGoalItem,
+  ) {
     setPersistEnabled(true);
     setGoalsMap((prev) => {
-      const current = prev[pointId] ?? { knowledge_point_id: pointId, total: 2, by_kind: {} };
+      const current = prev[pointId] ?? { knowledge_point_id: pointId, total: 2, reserve: 2, by_kind: {} };
       return { ...prev, [pointId]: updater(current) };
     });
   }
 
   function applyBatchGoalTotal() {
     const num = Number(batchTotal);
+    const resNum = batchReserve.trim() === "" ? 0 : Number(batchReserve);
     if (!Number.isInteger(num) || num < 1 || num > 500) return;
+    if (!Number.isInteger(resNum) || resNum < 0 || resNum > 500) return;
     setPersistEnabled(true);
     setGoalsMap((prev) => {
       const next = { ...prev };
       for (const pid of selectedKpIds) {
-        const existing = next[pid] ?? { knowledge_point_id: pid, total: num, by_kind: {} };
-        next[pid] = { ...existing, total: num };
+        const existing = next[pid] ?? { knowledge_point_id: pid, total: num, reserve: resNum, by_kind: {} };
+        next[pid] = { ...existing, total: num, reserve: resNum };
       }
       return next;
     });
   }
 
-  const goalsList = useMemo<PracticeGoal[]>(() => {
+  const goalsList = useMemo<ActivityAssemblyGoalItem[]>(() => {
     const orderedIds = currentInventory
       ? currentInventory.points.filter((pt) => selectedKpIds.includes(pt.id)).map((pt) => pt.id)
       : selectedKpIds;
     return orderedIds.slice(0, MAX_KP_SELECTION).map((pid) => {
-      const raw = goalsMap[pid] ?? { knowledge_point_id: pid, total: 2, by_kind: {} };
+      const raw = goalsMap[pid] ?? { knowledge_point_id: pid, total: 2, reserve: 2, by_kind: {} };
       const cleanedByKind: PracticeGoal["by_kind"] = {};
       for (const [k, v] of Object.entries(raw.by_kind)) {
         if (typeof v === "number" && v > 0) {
@@ -705,10 +713,24 @@ export function ActivityAssemblyTab({
       return {
         knowledge_point_id: pid,
         total: Math.min(500, Math.max(0, Math.floor(raw.total || 0))),
+        reserve: Math.min(500, Math.max(0, Math.floor(raw.reserve ?? 2))),
         by_kind: cleanedByKind,
       };
     });
   }, [currentInventory, selectedKpIds, goalsMap]);
+
+  const totalGoalRequired = useMemo(
+    () =>
+      goalsList.reduce((sum, g) => {
+        const byKindSum = Object.values(g.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
+        return sum + Math.max(g.total, byKindSum);
+      }, 0),
+    [goalsList],
+  );
+  const totalGoalReserve = useMemo(
+    () => goalsList.reduce((sum, g) => sum + (g.reserve ?? 0), 0),
+    [goalsList],
+  );
 
   async function runPreview(opts?: {
     excludeIds?: string[];
@@ -1042,6 +1064,11 @@ export function ActivityAssemblyTab({
           knowledge_point_ids: selectedKpIds.slice(0, MAX_KP_SELECTION),
         });
       } else {
+        const runtimeGoals: PracticeGoal[] = goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
+          knowledge_point_id,
+          total,
+          by_kind,
+        }));
         await api.post(scoped("/teacher/activities", courseId), {
           id,
           chapter_id: chapterId,
@@ -1050,8 +1077,8 @@ export function ActivityAssemblyTab({
           practice_kind: category === "programming_practice" ? "programming" : "objective",
           required,
           published,
-          knowledge_point_ids: goalsList.map((g) => g.knowledge_point_id),
-          practice_rules: { goals: goalsList },
+          knowledge_point_ids: runtimeGoals.map((g) => g.knowledge_point_id),
+          practice_rules: { goals: runtimeGoals },
         });
       }
       toast.add({
@@ -1157,9 +1184,20 @@ export function ActivityAssemblyTab({
                   : "核对知识点题库配额并创建活动"}
             </p>
           </div>
-          <ButtonLink variant="outline" size="sm" href={activitiesHref}>
-            前往学习任务 <ExternalLink />
-          </ButtonLink>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {currentInventory && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                本章已有{" "}
+                <strong className="font-medium text-foreground">
+                  {currentInventory.existing_activities.length}
+                </strong>{" "}
+                个活动
+              </span>
+            )}
+            <ButtonLink variant="outline" size="sm" href={activitiesHref}>
+              前往学习任务 <ExternalLink />
+            </ButtonLink>
+          </div>
         </header>
 
         <ErrorNotice message={error || inventoryError} />
@@ -1556,6 +1594,19 @@ export function ActivityAssemblyTab({
                         />
                         <span>道</span>
                       </label>
+                      <label className="flex items-center gap-1.5 text-xs">
+                        <span>补充配额</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={500}
+                          aria-label="批量补充配额"
+                          className="h-7 w-16 text-xs"
+                          value={batchReserve}
+                          onChange={(e) => setBatchReserve(e.target.value)}
+                        />
+                        <span>道</span>
+                      </label>
                       <Button
                         type="button"
                         size="xs"
@@ -1564,6 +1615,10 @@ export function ActivityAssemblyTab({
                           !Number.isInteger(Number(batchTotal))
                           || Number(batchTotal) < 1
                           || Number(batchTotal) > 500
+                          || (batchReserve.trim() !== ""
+                            && (!Number.isInteger(Number(batchReserve))
+                              || Number(batchReserve) < 0
+                              || Number(batchReserve) > 500))
                         }
                         onClick={applyBatchGoalTotal}
                       >
@@ -1575,97 +1630,136 @@ export function ActivityAssemblyTab({
 
                 {selectedKpIds.length === 0 ? (
                   <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的答对题数目标。
+                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的答对题数目标与补充配额。
                   </p>
                 ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>知识点</TableHead>
-                        <TableHead>题库可用 / 待审</TableHead>
-                        <TableHead>答对总数</TableHead>
-                        {category === "objective_practice" && <TableHead>题型保底（可选）</TableHead>}
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {(currentInventory?.points ?? [])
-                        .filter((pt) => selectedKpIds.includes(pt.id))
-                        .map((pt) => {
-                          const goal = goalsMap[pt.id] ?? {
-                            knowledge_point_id: pt.id,
-                            total: 2,
-                            by_kind: {},
-                          };
-                          return (
-                            <TableRow key={pt.id}>
-                              <TableCell className="font-medium">{pt.title}</TableCell>
-                              <TableCell className="text-xs tabular-nums">
-                                <span className="font-medium text-foreground">{pt.ready_total}</span>
-                                <span className="text-muted-foreground"> / {pt.draft_total}</span>
-                              </TableCell>
-                              <TableCell>
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  max={500}
-                                  aria-label={`${pt.title}答对总数`}
-                                  className="w-20"
-                                  value={goal.total}
-                                  onChange={(e) =>
-                                    updateGoal(pt.id, (prev) => ({
-                                      ...prev,
-                                      total: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
-                                    }))
-                                  }
-                                />
-                              </TableCell>
-                              {category === "objective_practice" && (
-                                <TableCell>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    {OBJECTIVE_GOAL_KINDS.map((k) => {
-                                      const val = goal.by_kind[k] ?? 0;
-                                      return (
-                                        <label key={k} className="flex items-center gap-1 text-xs">
-                                          <span className="text-muted-foreground">
-                                            {SHORT_KIND_LABELS[k]}
-                                          </span>
-                                          <Input
-                                            type="number"
-                                            min={0}
-                                            max={500}
-                                            aria-label={`${pt.title}${kinds[k]}至少`}
-                                            className="h-7 w-14 text-xs"
-                                            value={val || ""}
-                                            placeholder="0"
-                                            onChange={(e) => {
-                                              const nextVal = Math.min(
-                                                500,
-                                                Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                                              );
-                                              updateGoal(pt.id, (prev) => {
-                                                const by_kind = { ...prev.by_kind };
-                                                if (nextVal > 0) by_kind[k] = nextVal;
-                                                else delete by_kind[k];
-                                                return { ...prev, by_kind };
-                                              });
-                                            }}
-                                          />
-                                        </label>
-                                      );
-                                    })}
-                                  </div>
+                  <>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>知识点</TableHead>
+                          <TableHead>题库可用 / 待审</TableHead>
+                          <TableHead>答对总数</TableHead>
+                          <TableHead title="额外预留给随机抽题与答错补题的题池数量">补充配额</TableHead>
+                          {category === "objective_practice" && <TableHead>题型保底（可选）</TableHead>}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(currentInventory?.points ?? [])
+                          .filter((pt) => selectedKpIds.includes(pt.id))
+                          .map((pt) => {
+                            const goal = goalsMap[pt.id] ?? {
+                              knowledge_point_id: pt.id,
+                              total: 2,
+                              reserve: 2,
+                              by_kind: {},
+                            };
+                            const byKindSum = Object.values(goal.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
+                            const requiredTarget = Math.max(goal.total, byKindSum);
+                            const reserveVal = goal.reserve ?? 2;
+                            const poolNeed = requiredTarget + reserveVal;
+                            return (
+                              <TableRow key={pt.id}>
+                                <TableCell className="font-medium">{pt.title}</TableCell>
+                                <TableCell className="text-xs tabular-nums">
+                                  <span className="font-medium text-foreground">{pt.ready_total}</span>
+                                  <span className="text-muted-foreground"> / {pt.draft_total}</span>
+                                  {pt.ready_total < poolNeed && (
+                                    <span className="ml-1.5 text-destructive">缺 {poolNeed - pt.ready_total}</span>
+                                  )}
                                 </TableCell>
-                              )}
-                            </TableRow>
-                          );
-                        })}
-                    </TableBody>
-                  </Table>
+                                <TableCell>
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    max={500}
+                                    aria-label={`${pt.title}答对总数`}
+                                    className="w-20"
+                                    value={goal.total}
+                                    onChange={(e) =>
+                                      updateGoal(pt.id, (prev) => ({
+                                        ...prev,
+                                        total: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                      }))
+                                    }
+                                  />
+                                </TableCell>
+                                <TableCell>
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    max={500}
+                                    aria-label={`${pt.title}补充配额`}
+                                    className="w-20"
+                                    value={reserveVal}
+                                    onChange={(e) =>
+                                      updateGoal(pt.id, (prev) => ({
+                                        ...prev,
+                                        reserve: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                      }))
+                                    }
+                                  />
+                                </TableCell>
+                                {category === "objective_practice" && (
+                                  <TableCell>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {OBJECTIVE_GOAL_KINDS.map((k) => {
+                                        const val = goal.by_kind[k] ?? 0;
+                                        return (
+                                          <label key={k} className="flex items-center gap-1 text-xs">
+                                            <span className="text-muted-foreground">
+                                              {SHORT_KIND_LABELS[k]}
+                                            </span>
+                                            <Input
+                                              type="number"
+                                              min={0}
+                                              max={500}
+                                              aria-label={`${pt.title}${kinds[k]}至少`}
+                                              className="h-7 w-14 text-xs"
+                                              value={val || ""}
+                                              placeholder="0"
+                                              onChange={(e) => {
+                                                const nextVal = Math.min(
+                                                  500,
+                                                  Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                                );
+                                                updateGoal(pt.id, (prev) => {
+                                                  const by_kind = { ...prev.by_kind };
+                                                  if (nextVal > 0) by_kind[k] = nextVal;
+                                                  else delete by_kind[k];
+                                                  return { ...prev, by_kind };
+                                                });
+                                              }}
+                                            />
+                                          </label>
+                                        );
+                                      })}
+                                    </div>
+                                  </TableCell>
+                                )}
+                              </TableRow>
+                            );
+                          })}
+                      </TableBody>
+                    </Table>
+                    <p className="text-xs text-muted-foreground">
+                      每个知识点的题池需求 = 答对总数 + 补充配额；学生答错时系统将从补充配额对应的题池中自动抽取未做过的新题补题。
+                    </p>
+                  </>
                 )}
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div
+              role="region"
+              aria-label="活动组卷操作栏"
+              className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border bg-background/95 px-4 py-3 shadow-[0_8px_24px_-8px_rgb(0_0_0_/_0.14)] backdrop-blur-sm"
+            >
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {mode === "fixed"
+                  ? `已选 ${selectedKpIds.length} 个知识点 · 计划共抽取 ${totalPlannedFixed} 题`
+                  : `已选 ${selectedKpIds.length} 个知识点 · 目标 ${totalGoalRequired} 题 + 补充配额 ${totalGoalReserve} 题（题池共需 ${totalGoalRequired + totalGoalReserve} 题）`}
+              </span>
               <Button
                 type="button"
                 disabled={busy === "preview" || inventoryLoading || !currentInventory}
@@ -1700,11 +1794,22 @@ export function ActivityAssemblyTab({
                     {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
                     {effectiveTitle}
                   </span>
-                  {busy === "preview" && (
-                    <span role="status" className="ml-auto text-xs text-muted-foreground">
-                      正在刷新检测结果…
-                    </span>
-                  )}
+                  <div className="ml-auto flex items-center gap-2">
+                    {busy === "preview" && (
+                      <span role="status" className="text-xs text-muted-foreground">
+                        正在刷新检测结果…
+                      </span>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(busy)}
+                      onClick={() => void runPreview()}
+                    >
+                      <RefreshCw /> 重新检测
+                    </Button>
+                  </div>
                 </div>
 
                 {preview.global_error && <ErrorNotice message={preview.global_error} />}
@@ -1745,34 +1850,51 @@ export function ActivityAssemblyTab({
                       <TableRow>
                         <TableHead>知识点</TableHead>
                         <TableHead>目标要求</TableHead>
+                        <TableHead>补充配额</TableHead>
                         <TableHead>已审可用</TableHead>
                         <TableHead>待审草稿</TableHead>
                         <TableHead>缺口</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {preview.goal_rows.map((row) => (
-                        <TableRow key={row.knowledge_point_id}>
-                          <TableCell className="font-medium">{row.title}</TableCell>
-                          <TableCell className="text-xs">
-                            {formatGoalRequirement(row.required_total, row.by_kind)}
-                          </TableCell>
-                          <TableCell className="tabular-nums">{row.available_ready}</TableCell>
-                          <TableCell className="tabular-nums text-muted-foreground">
-                            {row.available_draft}
-                          </TableCell>
-                          <TableCell className="space-x-1">
-                            <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
-                              {row.shortage}
-                            </Badge>
-                            {Object.entries(row.by_kind_shortages).map(([k, cnt]) => (
-                              <span key={k} className="text-xs text-destructive">
-                                {SHORT_KIND_LABELS[k as QuestionKind] ?? k}缺 {cnt}
-                              </span>
-                            ))}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {preview.goal_rows.map((row) => {
+                        const rowReserve = row.reserve ?? 0;
+                        const rowPoolTarget = row.target_pool_total ?? (row.required_total + rowReserve);
+                        return (
+                          <TableRow key={row.knowledge_point_id}>
+                            <TableCell className="font-medium">{row.title}</TableCell>
+                            <TableCell className="text-xs">
+                              {formatGoalRequirement(row.required_total, row.by_kind)}
+                            </TableCell>
+                            <TableCell className="text-xs tabular-nums">
+                              {rowReserve > 0 ? (
+                                <>
+                                  +{rowReserve}
+                                  <span className="ml-1 text-muted-foreground">
+                                    （池需 {rowPoolTarget}）
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">0</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="tabular-nums">{row.available_ready}</TableCell>
+                            <TableCell className="tabular-nums text-muted-foreground">
+                              {row.available_draft}
+                            </TableCell>
+                            <TableCell className="space-x-1">
+                              <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
+                                {row.shortage}
+                              </Badge>
+                              {Object.entries(row.by_kind_shortages).map(([k, cnt]) => (
+                                <span key={k} className="text-xs text-destructive">
+                                  {SHORT_KIND_LABELS[k as QuestionKind] ?? k}缺 {cnt}
+                                </span>
+                              ))}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 )}
@@ -1923,15 +2045,19 @@ export function ActivityAssemblyTab({
                 ) : (
                   preview.ok && (
                     <p className="text-xs text-muted-foreground">
-                      学生作答时系统将按上述知识点目标从题库动态抽题，已核验跨知识点题库不重复分配可行。
+                      学生作答时系统将按上述知识点目标从题库动态抽题，并在答错时从补充题池自动补题；已核验跨知识点题库不重复分配可行。
                     </p>
                   )
                 )}
               </>
             )}
 
-            {/* Step 2 Action Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
+            {/* Step 2 Action Footer (Frozen at bottom) */}
+            <div
+              role="region"
+              aria-label="活动组卷操作栏"
+              className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border bg-background/95 px-4 py-3 shadow-[0_8px_24px_-8px_rgb(0_0_0_/_0.14)] backdrop-blur-sm"
+            >
               <Button
                 type="button"
                 variant="outline"
@@ -1941,14 +2067,6 @@ export function ActivityAssemblyTab({
                 <ArrowLeft /> 上一步修改配置
               </Button>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={Boolean(busy)}
-                  onClick={() => void runPreview()}
-                >
-                  <RefreshCw /> 重新检测
-                </Button>
                 <Button
                   type="button"
                   variant={publishNow ? "outline" : "default"}
@@ -1970,66 +2088,6 @@ export function ActivityAssemblyTab({
           </div>
         )}
       </section>
-
-      {/* Bottom Section: 本章已有活动 */}
-      {currentInventory && (
-        <section className="space-y-3 border-t pt-5" aria-label="本章已有活动">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold">
-                本章已有活动（{currentInventory.chapter_title}）
-              </h3>
-              <Badge variant="secondary">{currentInventory.existing_activities.length}</Badge>
-            </div>
-            <ButtonLink variant="outline" size="xs" href={activitiesHref}>
-              前往学习任务管理
-            </ButtonLink>
-          </div>
-
-          {currentInventory.existing_activities.length === 0 ? (
-            <p className="text-xs text-muted-foreground">本章尚未创建练习或测验活动。</p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>活动名称</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead>配置模式</TableHead>
-                  <TableHead>状态</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {currentInventory.existing_activities.map((item) => {
-                  const typeText =
-                    item.kind === "assessment"
-                      ? "章节测验"
-                      : item.practice_kind === "programming"
-                        ? "编程题练习"
-                        : "客观题练习";
-                  const modeText =
-                    item.mode === "goals"
-                      ? `按知识点 · ${item.goal_count} 个目标`
-                      : `固定题单 · ${item.question_count} 题`;
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.title}</TableCell>
-                      <TableCell className="text-xs">
-                        {typeText} · {item.required ? "必做" : "选做"}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{modeText}</TableCell>
-                      <TableCell>
-                        <Badge variant={item.published ? "secondary" : "outline"}>
-                          {item.published ? "已发布" : "草稿"}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </section>
-      )}
 
       <ActivitySwapDialog
         target={swapTarget}

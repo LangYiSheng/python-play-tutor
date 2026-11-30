@@ -1,5 +1,6 @@
 import type {
   ActivityAssemblyCategory,
+  ActivityAssemblyGoalItem,
   ActivityAssemblyMode,
   ActivityAssemblyPreviewResponse,
   ActivityDifficultyFilter,
@@ -33,7 +34,7 @@ export interface AssemblyDraftSnapshot {
   selectedKpIds: number[];
   includeUntagged: boolean;
   quotas: Record<string, number>;
-  goalsMap: Record<number, PracticeGoal>;
+  goalsMap: Record<number, ActivityAssemblyGoalItem>;
   step: 1 | 2;
   preview: ActivityAssemblyPreviewResponse | null;
   draftQuestions: ActivityPreviewQuestion[];
@@ -86,15 +87,19 @@ function parseQuotas(raw: unknown): Record<string, number> | null {
   return out;
 }
 
-function parseGoalsMap(raw: unknown): Record<number, PracticeGoal> | null {
+function parseGoalsMap(raw: unknown): Record<number, ActivityAssemblyGoalItem> | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: Record<number, PracticeGoal> = {};
+  const out: Record<number, ActivityAssemblyGoalItem> = {};
   for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
     const kpId = Number(key);
     if (!Number.isSafeInteger(kpId) || kpId <= 0) continue;
     if (!val || typeof val !== "object" || Array.isArray(val)) continue;
     const obj = val as Record<string, unknown>;
     const total = typeof obj.total === "number" && Number.isFinite(obj.total) ? Math.max(0, Math.floor(obj.total)) : 0;
+    const reserve =
+      typeof obj.reserve === "number" && Number.isFinite(obj.reserve)
+        ? Math.min(500, Math.max(0, Math.floor(obj.reserve)))
+        : 2;
     const byKind: PracticeGoal["by_kind"] = {};
     if (obj.by_kind && typeof obj.by_kind === "object" && !Array.isArray(obj.by_kind)) {
       for (const [k, cnt] of Object.entries(obj.by_kind as Record<string, unknown>)) {
@@ -106,6 +111,7 @@ function parseGoalsMap(raw: unknown): Record<number, PracticeGoal> | null {
     out[kpId] = {
       knowledge_point_id: kpId,
       total,
+      reserve,
       by_kind: byKind,
     };
   }

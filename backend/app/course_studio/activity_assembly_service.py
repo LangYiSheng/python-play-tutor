@@ -927,6 +927,8 @@ def _preview_goals(
         pid = goal.knowledge_point_id
         clean_by_kind = {k: int(v) for k, v in goal.by_kind.items() if int(v) > 0}
         required_total = max(int(goal.total), sum(clean_by_kind.values()))
+        reserve = int(goal.reserve)
+        target_pool_total = required_total + reserve
         ready_counts: dict[str, int] = {k: 0 for k in kind_keys}
         draft_counts: dict[str, int] = {k: 0 for k in kind_keys}
         for rec in ready_by_kp[pid]:
@@ -944,13 +946,15 @@ def _preview_goals(
 
         available_ready = len(ready_by_kp[pid])
         available_draft = len(draft_by_kp[pid])
-        shortage = max(0, required_total - available_ready, sum(by_kind_shortages.values()))
+        shortage = max(0, target_pool_total - available_ready, sum(by_kind_shortages.values()))
 
         goal_rows.append(
             {
                 "knowledge_point_id": pid,
                 "title": point_titles[pid],
                 "required_total": required_total,
+                "reserve": reserve,
+                "target_pool_total": target_pool_total,
                 "by_kind": clean_by_kind,
                 "available_ready": available_ready,
                 "available_draft": available_draft,
@@ -963,7 +967,7 @@ def _preview_goals(
         rules_goals.append(
             {
                 "knowledge_point_id": pid,
-                "total": int(goal.total),
+                "total": target_pool_total,
                 "by_kind": clean_by_kind,
             }
         )
@@ -988,7 +992,7 @@ def _preview_goals(
                     slot = "python" if body.category == "programming_practice" else rec.kind
                     sample_questions.append(_serialize_question(rec, slot=slot))
 
-    total_requested = sum(int(row["required_total"]) for row in goal_rows)
+    total_requested = sum(int(row["target_pool_total"]) for row in goal_rows)
     individual_shortage = sum(int(row["shortage"]) for row in goal_rows)
     global_unmatched_total = sum(cnt for _, _, cnt in unmatched_groups)
     total_shortage = 0 if ok else max(individual_shortage, global_unmatched_total, 1)

@@ -842,6 +842,28 @@ def test_goals_preview_runtime_parity_cross_kp_contention_and_ai_hints(
     )
     assert create_goals.status_code == 201, create_goals.text
 
+    # 5) Goals mode reserve (补充配额): requires required_total + reserve distinct questions and suggests AI gap-fill
+    res_reserve_short = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "programming_practice",
+            "mode": "goals",
+            "goals": [{"knowledge_point_id": kp1, "total": 1, "reserve": 2, "by_kind": {"python": 1}}],
+        },
+        headers=teacher["headers"],
+    )
+    assert res_reserve_short.status_code == 200, res_reserve_short.text
+    rev_data = res_reserve_short.json()
+    assert rev_data["ok"] is False
+    assert rev_data["total_requested"] == 3
+    assert rev_data["total_shortage"] == 2
+    assert rev_data["goal_rows"][0]["required_total"] == 1
+    assert rev_data["goal_rows"][0]["reserve"] == 2
+    assert rev_data["goal_rows"][0]["target_pool_total"] == 3
+    assert rev_data["goal_rows"][0]["shortage"] == 2
+    assert sum(rev_data["ai_coding_counts"].values()) == 2
+
 
 def test_replacement_candidates_filtering_and_preference_sorting(
     client: Any,

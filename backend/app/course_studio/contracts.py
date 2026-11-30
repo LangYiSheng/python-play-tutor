@@ -379,6 +379,12 @@ class ActivityInventoryResponse(BaseModel):
     existing_activities: list[ActivityInventoryExistingItem]
 
 
+class ActivityAssemblyGoalInput(PracticeGoal):
+    model_config = ConfigDict(extra="forbid")
+
+    reserve: StrictQuotaCount = 0
+
+
 class ActivityAssemblyPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -389,7 +395,7 @@ class ActivityAssemblyPreviewRequest(BaseModel):
     knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
     include_untagged: bool = False
     quotas: dict[str, StrictQuotaCount] = Field(default_factory=dict)
-    goals: list[PracticeGoal] = Field(default_factory=list, max_length=65)
+    goals: list[ActivityAssemblyGoalInput] = Field(default_factory=list, max_length=65)
     exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
     keep_question_ids: list[str] = Field(default_factory=list, max_length=500)
     seed: Annotated[int, Field(strict=True)] | None = None
@@ -447,6 +453,8 @@ class ActivityPreviewGoalRow(BaseModel):
     knowledge_point_id: int
     title: str
     required_total: int
+    reserve: int = 0
+    target_pool_total: int = 0
     by_kind: dict[str, int]
     available_ready: int
     available_draft: int

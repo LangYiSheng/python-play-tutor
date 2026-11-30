@@ -801,6 +801,8 @@ it("assembles a goal-driven objective practice in 活动组卷 and saves practic
             knowledge_point_id: 81,
             title: "表达式",
             required_total: 2,
+            reserve: 2,
+            target_pool_total: 4,
             by_kind: {},
             available_ready: 4,
             available_draft: 0,
@@ -829,16 +831,27 @@ it("assembles a goal-driven objective practice in 活动组卷 and saves practic
   render(<AssessmentsPage courseId={12} />);
 
   expect(await screen.findByText("已选 0 / 1 个知识点")).toBeVisible();
+  expect(screen.getByText(/本章已有/)).toHaveTextContent("本章已有 0 个活动");
+  expect(screen.queryByRole("region", { name: "本章已有活动" })).toBeNull();
   expect(screen.getByRole("button", { name: /^按知识点出题/ })).toHaveAttribute("aria-pressed", "true");
 
   await user.click(screen.getByRole("button", { name: "全选" }));
+  expect(screen.getByLabelText("表达式补充配额")).toHaveValue(2);
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
   expect(await screen.findByText("题库数量充足，可创建活动")).toBeVisible();
+  expect(screen.getByText(/\+2/)).toBeVisible();
+  expect(screen.getByText(/池需 4/)).toBeVisible();
+  // 重新检测 lives in the top status banner, not inside the frozen bottom action bar
+  const actionBar = screen.getByRole("region", { name: "活动组卷操作栏" });
+  expect(actionBar).toHaveClass("sticky");
+  expect(within(actionBar).queryByRole("button", { name: /重新检测/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /重新检测/ })).toBeVisible();
+
   expect(previewCalls[0]).toMatchObject({
     chapter_id: 17,
     category: "objective_practice",
     mode: "goals",
-    goals: [{ knowledge_point_id: 81, total: 2, by_kind: {} }],
+    goals: [{ knowledge_point_id: 81, total: 2, reserve: 2, by_kind: {} }],
   });
 
   await user.click(screen.getByRole("button", { name: "创建并发布活动" }));

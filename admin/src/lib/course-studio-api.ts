@@ -268,10 +268,16 @@ export interface ActivityPreviewSlotRow {
   ai_supported: boolean;
 }
 
+export interface ActivityAssemblyGoalItem extends PracticeGoal {
+  reserve?: number;
+}
+
 export interface ActivityPreviewGoalRow {
   knowledge_point_id: number;
   title: string;
   required_total: number;
+  reserve?: number;
+  target_pool_total?: number;
   by_kind: Record<string, number>;
   available_ready: number;
   available_draft: number;
@@ -325,7 +331,7 @@ export interface ActivityAssemblyPreviewPayload {
   knowledge_point_ids?: number[];
   include_untagged?: boolean;
   quotas?: Record<string, number>;
-  goals?: PracticeGoal[];
+  goals?: ActivityAssemblyGoalItem[];
   exclude_question_ids?: string[];
   keep_question_ids?: string[];
   seed?: number;
