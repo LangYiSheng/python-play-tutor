@@ -139,6 +139,7 @@ def enqueue_generate_exercises(
     counts: dict[str, int] | None = None,
     point_quotas: list[dict[str, Any]] | None = None,
     difficulty: str = "balanced",
+    usage: Literal["both", "practice", "assessment"] = "both",
 ) -> CourseStudioJob:
     """Validate chapter inputs and enqueue async objective question generation."""
     course = own_course(db, user, course_id, exclusive=True)
@@ -186,6 +187,7 @@ def enqueue_generate_exercises(
             "counts": counts,
             "point_quotas": point_quotas,
             "difficulty": difficulty,
+            "usage": usage,
             "owner_filter_id": owner_filter,
         },
         total=1,
@@ -295,6 +297,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
     skipped_total = 0
     batch_persisted = False
     progress_state = {"done": 0, "total": 1}
+    usage = str(payload.get("usage") or "both")
 
     def _on_progress(d: int, t: int, msg: str) -> None:
         progress_state["done"] = d
@@ -313,6 +316,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
             chapter_id=chapter_id,
             raw_questions=batch_questions,
             page_origin=origin,
+            usage=usage,
         )
         batch_persisted = True
         created_ids.extend(batch_ids)
@@ -352,6 +356,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
             chapter_id=chapter_id,
             raw_questions=result.get("questions") or [],
             page_origin=origin,
+            usage=usage,
         )
         created_ids.extend(fallback_ids)
         skipped_total += fallback_skipped

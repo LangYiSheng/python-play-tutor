@@ -120,6 +120,8 @@ export type QuestionCandidate = Pick<Question, "id" | "title" | "kind" | "status
   difficulty?: string | null;
   coding_type?: string | null;
   usage?: string | null;
+  used_in_assessment?: boolean;
+  used_in_practice?: boolean;
 };
 
 export interface ActivityResource {

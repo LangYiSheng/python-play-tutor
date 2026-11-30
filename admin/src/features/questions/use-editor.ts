@@ -70,7 +70,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         : "",
     );
     setCodingType(q?.kind === "python" ? readCodingType(q.source) : "");
-    setUsage(readCodingUsage(q?.source));
+    setUsage(q?.kind === "interactive" ? "both" : readCodingUsage(q?.source));
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
     setReferenceSolution(q?.kind === "python" ? readReferenceSolution(q.answer) : "");
@@ -151,9 +151,11 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       else delete source.difficulty;
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
-      if (kind === "python") {
+      if (kind !== "interactive") {
         if (usage !== "both") source.usage = usage;
         else delete source.usage;
+      } else {
+        delete source.usage;
       }
 
       const fields = editorPayload(kind, {
@@ -264,7 +266,11 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setKind: (value: Question["kind"]) => {
       if (value === kind) return;
       setKind(value);
-      if (value !== "interactive") setAnswer(questionEditors[value].restore(null));
+      if (value === "interactive") {
+        setUsage("both");
+      } else {
+        setAnswer(questionEditors[value].restore(null));
+      }
     },
     status,
     setStatus,

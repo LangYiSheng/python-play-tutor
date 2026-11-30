@@ -146,3 +146,74 @@ it("defaults chapter mode to 10 questions, applies presets, and sends chosen dif
     counts: { single: 6, multiple: 4, true_false: 3, fill_blank: 3 },
   });
 });
+
+it("shows 教学用途 selector in both objective modes and sends usage to generateExercises", async () => {
+  const submittedBodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) {
+      return json({
+        chapters: [
+          {
+            id: 1,
+            stable_id: "ch-1",
+            title: "分支与循环",
+            order_index: 1,
+            materials: [{ id: 2, stable_id: "m-2", title: "循环课件", kind: "presentation", pages: 12 }],
+            points: [
+              {
+                id: 21,
+                stable_id: "kp-21",
+                chapter_id: 1,
+                title: "for 循环",
+                section: "2.1 循环",
+                brief: "",
+                question_count: 0,
+                sources: [],
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+      submittedBodies.push(JSON.parse(String(init.body)));
+      return json({ id: "job-usage", kind: "exercises_generate", status: "queued" });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />,
+  );
+
+  // Chapter mode: select 测验专用
+  const usageSelect = await screen.findByRole("combobox", { name: "教学用途" });
+  expect(usageSelect).toBeVisible();
+  await user.click(usageSelect);
+  await user.click(await screen.findByRole("option", { name: "测验专用" }));
+  await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
+  await waitFor(() => expect(submittedBodies).toHaveLength(1));
+  expect(submittedBodies[0]).toEqual({
+    usage: "assessment",
+    counts: { single: 4, multiple: 2, true_false: 2, fill_blank: 2 },
+  });
+
+  // Reopen and switch to points mode: select 练习专用
+  rerender(<AiGenerateDialog open={false} courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+  rerender(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+
+  await user.click(await screen.findByRole("button", { name: /按知识点配额（1）/ }));
+  const pointsUsageSelect = screen.getByRole("combobox", { name: "教学用途" });
+  expect(pointsUsageSelect).toBeVisible();
+  await user.click(pointsUsageSelect);
+  await user.click(await screen.findByRole("option", { name: "练习专用" }));
+  await user.click(screen.getByRole("button", { name: /各 \+1 单选/ }));
+  await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
+  await waitFor(() => expect(submittedBodies).toHaveLength(2));
+  expect(submittedBodies[1]).toEqual({
+    usage: "practice",
+    point_quotas: [{ knowledge_point_id: 21, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
+  });
+});

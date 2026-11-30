@@ -102,6 +102,7 @@ function DialogBody({
   const [onlyConfigured, setOnlyConfigured] = useState(false);
   const [counts, setCounts] = useState<ObjectiveCounts>(EMPTY_COUNTS);
   const [difficulty, setDifficulty] = useState<ExerciseDifficulty>("balanced");
+  const [objectiveUsage, setObjectiveUsage] = useState<CodingExerciseUsage>("both");
   const [quotas, setQuotas] = useState<Record<number, ObjectiveCounts>>({});
 
   // Coding generation state
@@ -293,6 +294,7 @@ function DialogBody({
       payload = {
         ...(matNum ? { material_id: matNum } : {}),
         ...(difficulty !== "balanced" ? { difficulty } : {}),
+        ...(objectiveUsage !== "both" ? { usage: objectiveUsage } : {}),
         counts,
       };
     } else {
@@ -313,6 +315,7 @@ function DialogBody({
       payload = {
         ...(matNum ? { material_id: matNum } : {}),
         ...(difficulty !== "balanced" ? { difficulty } : {}),
+        ...(objectiveUsage !== "both" ? { usage: objectiveUsage } : {}),
         point_quotas: pointQuotas,
       };
     }
@@ -368,7 +371,15 @@ function DialogBody({
         <p className="text-sm text-muted-foreground">请先在「章节与课件」中创建章节并上传课件。</p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pr-0.5">
-          <div className="grid shrink-0 gap-3 sm:grid-cols-3">
+          <div
+            className={
+              category === "objective"
+                ? mode === "points"
+                  ? "grid shrink-0 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                  : "grid shrink-0 gap-3 sm:grid-cols-2"
+                : "grid shrink-0 gap-3 sm:grid-cols-3"
+            }
+          >
             <div className="field !mb-0">
               <Label htmlFor="ai-gen-chapter">目标章节</Label>
               <SelectField
@@ -410,19 +421,36 @@ function DialogBody({
               </SelectField>
             </div>
             {category === "objective" ? (
-              <div className="field !mb-0">
-                <Label htmlFor="ai-gen-difficulty">难度定位</Label>
-                <SelectField
-                  id="ai-gen-difficulty"
-                  value={difficulty}
-                  disabled={submitting}
-                  onValueChange={(v) => setDifficulty(v as ExerciseDifficulty)}
-                >
-                  <option value="balanced">均衡进阶（推荐：代码追踪与易错辨析）</option>
-                  <option value="foundational">基础巩固（偏核心概念与入门语法）</option>
-                  <option value="challenging">综合拔高（偏多步追踪与边界陷阱）</option>
-                </SelectField>
-              </div>
+              <>
+                <div className="field !mb-0">
+                  <Label htmlFor="ai-gen-difficulty">难度定位</Label>
+                  <SelectField
+                    id="ai-gen-difficulty"
+                    value={difficulty}
+                    disabled={submitting}
+                    onValueChange={(v) => setDifficulty(v as ExerciseDifficulty)}
+                  >
+                    <option value="balanced">均衡进阶（推荐：代码追踪与易错辨析）</option>
+                    <option value="foundational">基础巩固（偏核心概念与入门语法）</option>
+                    <option value="challenging">综合拔高（偏多步追踪与边界陷阱）</option>
+                  </SelectField>
+                </div>
+                <div className="field !mb-0">
+                  <Label htmlFor="ai-objective-usage">教学用途</Label>
+                  <SelectField
+                    id="ai-objective-usage"
+                    value={objectiveUsage}
+                    disabled={submitting}
+                    onValueChange={(v) => setObjectiveUsage(v as CodingExerciseUsage)}
+                  >
+                    {Object.entries(codingUsageLabels).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </SelectField>
+                </div>
+              </>
             ) : (
               <div className="field !mb-0">
                 <Label htmlFor="ai-coding-difficulty">目标难度</Label>

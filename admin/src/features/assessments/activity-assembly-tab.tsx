@@ -42,11 +42,19 @@ import {
   type ExerciseDifficulty,
   type KnowledgeChapter,
 } from "@/lib/course-studio-api";
-import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
 import type { PracticeGoal } from "@/lib/types";
 import type { QuestionKind } from "../../../../shared/questions";
+import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
+import {
+  clearAssemblyDraftStorage,
+  loadInitialAssemblyDraft,
+  removeAssemblyDraft,
+  writeAssemblyDraft,
+} from "./assembly-draft-storage";
+
+export { clearAssemblyDraftStorage };
 
 const CATEGORY_CARDS: {
   key: ActivityAssemblyCategory;
@@ -224,6 +232,16 @@ function PreviewQuestionItem({
           <Badge variant="outline">
             {question.difficulty ? `难度：${question.difficulty}` : "难度未标注"}
           </Badge>
+          {question.usage === "assessment" && (
+            <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800">
+              测验专用
+            </Badge>
+          )}
+          {question.usage === "practice" && (
+            <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800">
+              练习专用
+            </Badge>
+          )}
           {question.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
             <Badge key={`${question.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
               {kp}
@@ -307,27 +325,40 @@ export function ActivityAssemblyTab({
   onJobSubmitted: () => void;
   onOpenDraftBank: () => void;
 }) {
+  const [initialDraft] = useState(() =>
+    loadInitialAssemblyDraft(courseId, initialChapterId, initialCategory),
+  );
   const [chapters, setChapters] = useState<KnowledgeChapter[]>([]);
   const [chaptersLoading, setChaptersLoading] = useState(true);
   const [chaptersError, setChaptersError] = useState("");
 
-  const [chapterId, setChapterId] = useState<number>(initialChapterId ?? 0);
-  const [category, setCategory] = useState<ActivityAssemblyCategory>(initialCategory ?? "assessment");
-  const [mode, setMode] = useState<ActivityAssemblyMode>(() => defaultModeFor(initialCategory ?? "assessment"));
-  const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>("all");
-  const [splitCoding, setSplitCoding] = useState(false);
-
-  const [title, setTitle] = useState("");
-  const [titleEdited, setTitleEdited] = useState(false);
-  const [publishNow, setPublishNow] = useState(true);
-  const [required, setRequired] = useState(true);
-
-  const [selectedKpIds, setSelectedKpIds] = useState<number[]>([]);
-  const [includeUntagged, setIncludeUntagged] = useState(false);
-  const [quotas, setQuotas] = useState<Record<string, number>>(() =>
-    defaultQuotasFor(initialCategory ?? "assessment"),
+  const [chapterId, setChapterId] = useState<number>(
+    initialDraft?.chapterId ?? initialChapterId ?? 0,
   );
-  const [goalsMap, setGoalsMap] = useState<Record<number, PracticeGoal>>({});
+  const [category, setCategory] = useState<ActivityAssemblyCategory>(
+    initialDraft?.category ?? initialCategory ?? "assessment",
+  );
+  const [mode, setMode] = useState<ActivityAssemblyMode>(
+    () => initialDraft?.mode ?? defaultModeFor(initialCategory ?? "assessment"),
+  );
+  const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>(
+    initialDraft?.difficulty ?? "all",
+  );
+  const [splitCoding, setSplitCoding] = useState(initialDraft?.splitCoding ?? false);
+
+  const [title, setTitle] = useState(initialDraft?.title ?? "");
+  const [titleEdited, setTitleEdited] = useState(initialDraft?.titleEdited ?? false);
+  const [publishNow, setPublishNow] = useState(initialDraft?.publishNow ?? true);
+  const [required, setRequired] = useState(initialDraft?.required ?? true);
+
+  const [selectedKpIds, setSelectedKpIds] = useState<number[]>(initialDraft?.selectedKpIds ?? []);
+  const [includeUntagged, setIncludeUntagged] = useState(initialDraft?.includeUntagged ?? false);
+  const [quotas, setQuotas] = useState<Record<string, number>>(
+    () => initialDraft?.quotas ?? defaultQuotasFor(initialCategory ?? "assessment"),
+  );
+  const [goalsMap, setGoalsMap] = useState<Record<number, PracticeGoal>>(
+    () => initialDraft?.goalsMap ?? {},
+  );
   const [batchTotal, setBatchTotal] = useState("2");
 
   const [inventory, setInventory] = useState<ActivityInventoryResponse | null>(null);
@@ -335,18 +366,30 @@ export function ActivityAssemblyTab({
   const [inventoryError, setInventoryError] = useState("");
   const [inventoryTick, setInventoryTick] = useState(0);
 
-  const [step, setStep] = useState<1 | 2>(1);
-  const [preview, setPreview] = useState<ActivityAssemblyPreviewResponse | null>(null);
+  const [step, setStep] = useState<1 | 2>(initialDraft?.step ?? 1);
+  const [preview, setPreview] = useState<ActivityAssemblyPreviewResponse | null>(
+    initialDraft?.preview ?? null,
+  );
   const [previewRevision, setPreviewRevision] = useState(revision);
-  const [draftQuestions, setDraftQuestions] = useState<ActivityPreviewQuestion[]>([]);
+  const [draftQuestions, setDraftQuestions] = useState<ActivityPreviewQuestion[]>(
+    initialDraft?.draftQuestions ?? [],
+  );
+  const [manuallyEdited, setManuallyEdited] = useState(initialDraft?.manuallyEdited ?? false);
+  const [persistEnabled, setPersistEnabled] = useState(Boolean(initialDraft));
   const [swapTarget, setSwapTarget] = useState<ActivityPreviewQuestion | null>(null);
+  const [draftReviewOpen, setDraftReviewOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "preview" | "fill_objective" | "fill_coding" | "save_draft" | "save_publish">("");
   const [error, setError] = useState("");
   const [createdBanner, setCreatedBanner] = useState<{ title: string; published: boolean } | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef(0);
-
-  useDraft(step === 2 && !createdBanner);
+  const chapterIdRef = useRef(chapterId);
+  const pendingRestoreRefreshRef = useRef(
+    Boolean(initialDraft && initialDraft.step === 2 && initialDraft.chapterId > 0),
+  );
+  const preserveOnRefreshRef = useRef(
+    Boolean(initialDraft?.preview?.mode === "fixed" && initialDraft.preview.ok && initialDraft.manuallyEdited),
+  );
 
   useEffect(() => () => {
     previewAbortRef.current?.abort();
@@ -362,11 +405,29 @@ export function ActivityAssemblyTab({
         setChapters(list);
         setChaptersError("");
         setChaptersLoading(false);
-        setChapterId((prev) => {
-          if (prev && list.some((c) => c.id === prev)) return prev;
-          if (initialChapterId && list.some((c) => c.id === initialChapterId)) return initialChapterId;
-          return list[0]?.id ?? 0;
-        });
+        const current = chapterIdRef.current;
+        if (current > 0 && list.some((c) => c.id === current)) {
+          return;
+        }
+        const fallbackId =
+          initialChapterId && list.some((c) => c.id === initialChapterId)
+            ? initialChapterId
+            : (list[0]?.id ?? 0);
+        setChapterId(fallbackId);
+        if (current > 0) {
+          pendingRestoreRefreshRef.current = false;
+          setStep(1);
+          setPreview(null);
+          setDraftQuestions([]);
+          setSelectedKpIds([]);
+          setIncludeUntagged(false);
+          setGoalsMap({});
+          setTitle("");
+          setTitleEdited(false);
+          setManuallyEdited(false);
+          setPersistEnabled(false);
+          if (initialDraft) removeAssemblyDraft(courseId);
+        }
       })
       .catch((e) => {
         if (!controller.signal.aborted) {
@@ -395,6 +456,21 @@ export function ActivityAssemblyTab({
       .getActivityInventory(courseId, chapterId, category, effectiveDifficulty, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
+        const validPointIds = new Set(res.points.map((pt) => pt.id));
+        setSelectedKpIds((prev) => {
+          const next = prev.filter((id) => validPointIds.has(id));
+          return next.length === prev.length ? prev : next;
+        });
+        setGoalsMap((prev) => {
+          let dropped = false;
+          const kept: Record<number, PracticeGoal> = {};
+          for (const [k, goal] of Object.entries(prev)) {
+            const id = Number(k);
+            if (validPointIds.has(id)) kept[id] = goal;
+            else dropped = true;
+          }
+          return dropped ? kept : prev;
+        });
         setInventory(res);
         setInventoryLoading(false);
         if (res.points.length === 0 && res.untagged_ready > 0) {
@@ -494,6 +570,7 @@ export function ActivityAssemblyTab({
 
   function handleChapterChange(nextId: number) {
     cancelPendingPreview();
+    setPersistEnabled(true);
     setChapterId(nextId);
     setInventory(null);
     setSelectedKpIds([]);
@@ -502,12 +579,15 @@ export function ActivityAssemblyTab({
     setStep(1);
     setPreview(null);
     setDraftQuestions([]);
+    setManuallyEdited(false);
+    setDraftReviewOpen(false);
     setCreatedBanner(null);
     setError("");
   }
 
   function handleCategoryChange(next: ActivityAssemblyCategory) {
     cancelPendingPreview();
+    setPersistEnabled(true);
     setCategory(next);
     setMode(defaultModeFor(next));
     setSplitCoding(false);
@@ -526,6 +606,8 @@ export function ActivityAssemblyTab({
     setStep(1);
     setPreview(null);
     setDraftQuestions([]);
+    setManuallyEdited(false);
+    setDraftReviewOpen(false);
     setCreatedBanner(null);
     setError("");
   }
@@ -533,15 +615,19 @@ export function ActivityAssemblyTab({
   function handleModeChange(next: ActivityAssemblyMode) {
     if (category === "assessment") return;
     cancelPendingPreview();
+    setPersistEnabled(true);
     setMode(next);
     setStep(1);
     setPreview(null);
     setDraftQuestions([]);
+    setManuallyEdited(false);
+    setDraftReviewOpen(false);
     setCreatedBanner(null);
     setError("");
   }
 
   function togglePoint(pointId: number, checked: boolean) {
+    setPersistEnabled(true);
     setSelectedKpIds((prev) => {
       if (checked) {
         if (prev.includes(pointId) || prev.length >= MAX_KP_SELECTION) return prev;
@@ -563,6 +649,7 @@ export function ActivityAssemblyTab({
 
   function selectAllPoints() {
     if (!currentInventory) return;
+    setPersistEnabled(true);
     const allIds = currentInventory.points.slice(0, MAX_KP_SELECTION).map((pt) => pt.id);
     setSelectedKpIds(allIds);
     setGoalsMap((prev) => {
@@ -577,10 +664,12 @@ export function ActivityAssemblyTab({
   }
 
   function clearAllPoints() {
+    setPersistEnabled(true);
     setSelectedKpIds([]);
   }
 
   function updateGoal(pointId: number, updater: (prev: PracticeGoal) => PracticeGoal) {
+    setPersistEnabled(true);
     setGoalsMap((prev) => {
       const current = prev[pointId] ?? { knowledge_point_id: pointId, total: 2, by_kind: {} };
       return { ...prev, [pointId]: updater(current) };
@@ -590,6 +679,7 @@ export function ActivityAssemblyTab({
   function applyBatchGoalTotal() {
     const num = Number(batchTotal);
     if (!Number.isInteger(num) || num < 1 || num > 500) return;
+    setPersistEnabled(true);
     setGoalsMap((prev) => {
       const next = { ...prev };
       for (const pid of selectedKpIds) {
@@ -620,7 +710,11 @@ export function ActivityAssemblyTab({
     });
   }, [currentInventory, selectedKpIds, goalsMap]);
 
-  async function runPreview(opts?: { excludeIds?: string[]; advance?: boolean }) {
+  async function runPreview(opts?: {
+    excludeIds?: string[];
+    advance?: boolean;
+    preserveDraftQuestions?: boolean;
+  }) {
     if (!chapterId) return;
     if (!effectiveTitle.trim()) {
       setError("请填写活动名称。");
@@ -662,6 +756,7 @@ export function ActivityAssemblyTab({
     setBusy("preview");
     setError("");
     setCreatedBanner(null);
+    if (opts?.advance) setPersistEnabled(true);
     try {
       const activeQuotas: Record<string, number> = {};
       if (mode === "fixed") {
@@ -682,6 +777,9 @@ export function ActivityAssemblyTab({
           include_untagged: mode === "fixed" ? includeUntagged : false,
           ...(mode === "fixed" ? { quotas: activeQuotas } : { goals: goalsList }),
           ...(opts?.excludeIds?.length ? { exclude_question_ids: opts.excludeIds.slice(0, 500) } : {}),
+          ...(opts?.preserveDraftQuestions && mode === "fixed" && draftQuestions.length > 0
+            ? { keep_question_ids: draftQuestions.map((q) => q.id).slice(0, 500) }
+            : {}),
         },
         controller.signal,
       );
@@ -689,7 +787,17 @@ export function ActivityAssemblyTab({
       setPreview(res);
       setPreviewRevision(revision);
       if (res.mode === "fixed") {
-        setDraftQuestions(res.questions);
+        if (!opts?.preserveDraftQuestions || !res.ok) {
+          setDraftQuestions(res.questions);
+          setManuallyEdited(false);
+        } else if (res.invalid_keep_question_ids && res.invalid_keep_question_ids.length > 0) {
+          const invalidSet = new Set(res.invalid_keep_question_ids);
+          setDraftQuestions((prev) => prev.filter((q) => !invalidSet.has(q.id)));
+          toast.add({
+            title: `题库已变更，已自动移除 ${res.invalid_keep_question_ids.length} 道失效或互斥题目，请核对题单或重新抽题`,
+            type: "info",
+          });
+        }
       }
       if (opts?.advance) setStep(2);
     } catch (e) {
@@ -701,6 +809,95 @@ export function ActivityAssemblyTab({
       }
     }
   }
+
+  const runPreviewRef = useRef(runPreview);
+  useEffect(() => {
+    chapterIdRef.current = chapterId;
+    runPreviewRef.current = runPreview;
+    preserveOnRefreshRef.current = Boolean(preview?.mode === "fixed" && preview.ok && manuallyEdited);
+  });
+
+  useEffect(() => {
+    if (chaptersLoading || !currentInventory || !chapterId || step !== 2) return;
+    const isRestore = pendingRestoreRefreshRef.current;
+    const isRevisionRefresh = !isRestore && !createdBanner && revision > previewRevision;
+    if (!isRestore && !isRevisionRefresh) return;
+    if (isRestore) pendingRestoreRefreshRef.current = false;
+
+    const scopeEmpty =
+      mode === "fixed" ? (selectedKpIds.length === 0 && !includeUntagged) : selectedKpIds.length === 0;
+    if (scopeEmpty) {
+      setStep(1);
+      setPreview(null);
+      setDraftQuestions([]);
+      setManuallyEdited(false);
+      setError("此前勾选的知识点已变更或删除，请重新确认范围。");
+      return;
+    }
+
+    if (chapters.some((c) => c.id === chapterId)) {
+      void runPreviewRef.current({
+        preserveDraftQuestions: preserveOnRefreshRef.current,
+      });
+    }
+  }, [
+    chaptersLoading,
+    currentInventory,
+    chapters,
+    chapterId,
+    step,
+    createdBanner,
+    revision,
+    previewRevision,
+    mode,
+    selectedKpIds.length,
+    includeUntagged,
+  ]);
+
+  useEffect(() => {
+    if (!persistEnabled || !chapterId || createdBanner) return;
+    writeAssemblyDraft(courseId, {
+      v: 1,
+      chapterId,
+      category,
+      mode,
+      difficulty,
+      splitCoding,
+      title,
+      titleEdited,
+      publishNow,
+      required,
+      selectedKpIds,
+      includeUntagged,
+      quotas,
+      goalsMap,
+      step,
+      preview,
+      draftQuestions,
+      manuallyEdited,
+    });
+  }, [
+    persistEnabled,
+    courseId,
+    createdBanner,
+    chapterId,
+    category,
+    mode,
+    difficulty,
+    splitCoding,
+    title,
+    titleEdited,
+    publishNow,
+    required,
+    selectedKpIds,
+    includeUntagged,
+    quotas,
+    goalsMap,
+    step,
+    preview,
+    draftQuestions,
+    manuallyEdited,
+  ]);
 
   async function fillObjectiveGaps() {
     if (!preview || !chapterId) return;
@@ -716,6 +913,7 @@ export function ActivityAssemblyTab({
           ? { point_quotas: preview.ai_point_quotas }
           : { counts: preview.ai_objective_counts }),
         difficulty: mapObjectiveDifficulty(effectiveDifficulty),
+        usage: category === "assessment" ? "assessment" : "practice",
       });
       toast.add({ title: "已提交 AI 客观题补题任务", type: "success" });
       onJobSubmitted();
@@ -757,6 +955,8 @@ export function ActivityAssemblyTab({
 
   function moveQuestion(index: number, delta: -1 | 1) {
     setCreatedBanner(null);
+    setManuallyEdited(true);
+    setPersistEnabled(true);
     setDraftQuestions((prev) => {
       const nextIndex = index + delta;
       if (nextIndex < 0 || nextIndex >= prev.length) return prev;
@@ -768,12 +968,16 @@ export function ActivityAssemblyTab({
 
   function replaceQuestion(oldId: string, candidate: ActivityPreviewQuestion) {
     setCreatedBanner(null);
+    setManuallyEdited(true);
+    setPersistEnabled(true);
     setDraftQuestions((prev) => prev.map((q) => (q.id === oldId ? candidate : q)));
     toast.add({ title: "已替换为新题目", type: "success" });
   }
 
   function removeQuestion(id: string) {
     setCreatedBanner(null);
+    setManuallyEdited(true);
+    setPersistEnabled(true);
     setDraftQuestions((prev) => prev.filter((q) => q.id !== id));
   }
 
@@ -783,6 +987,8 @@ export function ActivityAssemblyTab({
     const codingKeys = Object.keys(codingTypeLabels);
 
     setCreatedBanner(null);
+    setManuallyEdited(true);
+    setPersistEnabled(true);
     setDraftQuestions((prev) => {
       const copy = [...prev];
       if (by === "title") {
@@ -852,6 +1058,8 @@ export function ActivityAssemblyTab({
         title: published ? "活动已创建并发布到学习任务" : "活动草稿已保存",
         type: "success",
       });
+      setPersistEnabled(false);
+      removeAssemblyDraft(courseId);
       setCreatedBanner({ title: trimmedTitle, published });
       setInventoryTick((n) => n + 1);
     } catch (e) {
@@ -862,6 +1070,10 @@ export function ActivityAssemblyTab({
   }
 
   function resetForNext() {
+    setPersistEnabled(false);
+    setManuallyEdited(false);
+    setDraftReviewOpen(false);
+    removeAssemblyDraft(courseId);
     setStep(1);
     setPreview(null);
     setDraftQuestions([]);
@@ -999,6 +1211,7 @@ export function ActivityAssemblyTab({
                   onChange={(e) => {
                     setTitle(e.target.value);
                     setTitleEdited(true);
+                    setPersistEnabled(true);
                   }}
                 />
               </div>
@@ -1007,7 +1220,10 @@ export function ActivityAssemblyTab({
                 <SelectField
                   id="assembly-publish"
                   value={publishNow ? "published" : "draft"}
-                  onValueChange={(v) => setPublishNow(v === "published")}
+                  onValueChange={(v) => {
+                    setPublishNow(v === "published");
+                    setPersistEnabled(true);
+                  }}
                 >
                   <option value="published">立即发布</option>
                   <option value="draft">保存为草稿</option>
@@ -1020,7 +1236,10 @@ export function ActivityAssemblyTab({
                 <label className="flex items-center gap-2 cursor-pointer">
                   <Checkbox
                     checked={required}
-                    onCheckedChange={(checked: boolean) => setRequired(checked)}
+                    onCheckedChange={(checked: boolean) => {
+                      setRequired(checked);
+                      setPersistEnabled(true);
+                    }}
                   />
                   <span>必做练习</span>
                 </label>
@@ -1188,7 +1407,10 @@ export function ActivityAssemblyTab({
                       <label className="flex items-center gap-2 pt-1 text-sm cursor-pointer">
                         <Checkbox
                           checked={includeUntagged}
-                          onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
+                          onCheckedChange={(c: boolean) => {
+                            setIncludeUntagged(c);
+                            setPersistEnabled(true);
+                          }}
                         />
                         <span>
                           包含未关联知识点的本章题目（可用 {currentInventory.untagged_ready} 题
@@ -1196,6 +1418,11 @@ export function ActivityAssemblyTab({
                         </span>
                       </label>
                     )}
+                  {(currentInventory.excluded_conflict_count ?? 0) > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习" : "测验"}，已自动互斥排除。
+                    </p>
+                  )}
                 </>
               ) : null}
             </div>
@@ -1213,7 +1440,10 @@ export function ActivityAssemblyTab({
                       <SelectField
                         id="assembly-difficulty"
                         value={difficulty}
-                        onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
+                        onValueChange={(v) => {
+                          setDifficulty(v as ActivityDifficultyFilter);
+                          setPersistEnabled(true);
+                        }}
                       >
                         {DIFFICULTY_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -1226,7 +1456,10 @@ export function ActivityAssemblyTab({
                       <label className="flex items-center gap-2 cursor-pointer text-xs">
                         <Checkbox
                           checked={splitCoding}
-                          onCheckedChange={(c: boolean) => setSplitCoding(c)}
+                          onCheckedChange={(c: boolean) => {
+                            setSplitCoding(c);
+                            setPersistEnabled(true);
+                          }}
                         />
                         <span>按编程形式细分</span>
                       </label>
@@ -1277,12 +1510,13 @@ export function ActivityAssemblyTab({
                               aria-label={`${SLOT_LABELS[slot] ?? slot}抽取题数`}
                               className="w-24"
                               value={planned}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                setPersistEnabled(true);
                                 setQuotas((prev) => ({
                                   ...prev,
                                   [slot]: Math.min(slotCap, Math.max(0, Math.floor(Number(e.target.value) || 0))),
-                                }))
-                              }
+                                }));
+                              }}
                             />
                           </TableCell>
                         </TableRow>
@@ -1454,7 +1688,7 @@ export function ActivityAssemblyTab({
                 <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
                   {preview.ok && !fixedListEmptied ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
                   <Badge variant={preview.ok && !fixedListEmptied ? "secondary" : "destructive"}>
-                    {fixedListEmptied
+                    {preview.ok && fixedListEmptied
                       ? "题单已清空，请重新抽题或返回修改"
                       : preview.ok
                         ? "题库数量充足，可创建活动"
@@ -1466,9 +1700,9 @@ export function ActivityAssemblyTab({
                     {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
                     {effectiveTitle}
                   </span>
-                  {revision > previewRevision && (
-                    <span className="ml-auto text-xs text-muted-foreground">
-                      检测到题库已更新，可点击「重新检测」刷新结果
+                  {busy === "preview" && (
+                    <span role="status" className="ml-auto text-xs text-muted-foreground">
+                      正在刷新检测结果…
                     </span>
                   )}
                 </div>
@@ -1554,8 +1788,21 @@ export function ActivityAssemblyTab({
                               当前范围已有 <strong>{preview.total_draft_available}</strong>{" "}
                               道待审草稿，审核通过后即可纳入活动。
                             </span>
-                            <Button type="button" variant="outline" size="sm" onClick={onOpenDraftBank}>
-                              前往智能题库审核草稿
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => setDraftReviewOpen(true)}
+                            >
+                              审核本范围待审草稿（{preview.total_draft_available}）
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-muted-foreground"
+                              onClick={onOpenDraftBank}
+                            >
+                              前往智能题库
                             </Button>
                           </>
                         )}
@@ -1592,7 +1839,7 @@ export function ActivityAssemblyTab({
                     )}
                     {(hasObjectiveAiGap || hasCodingAiGap) && (
                       <p className="text-xs text-muted-foreground">
-                        AI 生成的题目将作为待审草稿进入题库，请在审核设为可用后点击「重新检测」。
+                        AI 生成的题目将作为待审草稿进入题库，审核设为可用后将自动刷新检测结果。
                       </p>
                     )}
                   </div>
@@ -1797,6 +2044,25 @@ export function ActivityAssemblyTab({
           if (swapTarget) replaceQuestion(swapTarget.id, candidate);
         }}
         onClose={() => setSwapTarget(null)}
+      />
+
+      <ActivityDraftReviewDialog
+        open={draftReviewOpen}
+        courseId={courseId}
+        chapterId={chapterId}
+        category={category}
+        difficulty={effectiveDifficulty}
+        knowledgePointIds={selectedKpIds.slice(0, MAX_KP_SELECTION)}
+        includeUntagged={mode === "fixed" ? includeUntagged : false}
+        onApproved={() => {
+          setInventoryTick((n) => n + 1);
+          if (step === 2) {
+            void runPreview({
+              preserveDraftQuestions: Boolean(preview?.mode === "fixed" && preview.ok && manuallyEdited),
+            });
+          }
+        }}
+        onOpenChange={setDraftReviewOpen}
       />
     </div>
   );

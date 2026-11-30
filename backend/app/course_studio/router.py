@@ -22,6 +22,8 @@ from . import (
 )
 from .contracts import (
     ActivityAssemblyCategory,
+    ActivityAssemblyDraftsRequest,
+    ActivityAssemblyDraftsResponse,
     ActivityAssemblyPreviewRequest,
     ActivityAssemblyPreviewResponse,
     ActivityDifficultyFilter,
@@ -145,6 +147,7 @@ def generate_chapter_exercises(
         counts=body.counts,
         point_quotas=quotas,
         difficulty=body.difficulty,
+        usage=body.usage,
     )
     return jobs.serialize_job(job)
 
@@ -311,6 +314,16 @@ def list_activity_assembly_candidates(
     user: Teacher,
 ) -> dict[str, Any]:
     return activity_assembly_service.list_replacement_candidates(db, user, course_id, body)
+
+
+@router.post("/activity-assembly/drafts", response_model=ActivityAssemblyDraftsResponse)
+def list_activity_assembly_drafts(
+    course_id: int,
+    body: ActivityAssemblyDraftsRequest,
+    db: Db,
+    user: Teacher,
+) -> dict[str, Any]:
+    return activity_assembly_service.list_scoped_drafts(db, user, course_id, body)
 
 
 @router.get("/jobs", response_model=JobListResponse)

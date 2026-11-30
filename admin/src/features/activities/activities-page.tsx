@@ -83,8 +83,11 @@ function ChapterActivities({ courseId, chapter, course, reload }: {
   const editor = useActivityEditor(courseId, reload, course, chapter.id);
   const questions = useResource<QuestionCandidate[]>(editor.open ? scoped(`/teacher/chapters/${chapter.id}/question-candidates`, courseId) : null);
   const deletion = useTableDelete<Activity>(a => scoped(`/teacher/activities/${encodeURIComponent(a.id)}`, courseId), reload, {courseId, kind: () => "activity"});
-  const candidates = (questions.data ?? []).filter(q => q.status === "ready" && (editor.kind === "assessment"
-    ? q.kind !== "interactive" : q.usage !== "assessment" && (q.kind === "python") === (editor.practiceKind === "programming") && (q.kind !== "python" || q.has_samples)));
+  const eligibleBeforeConflict = (questions.data ?? []).filter(q => q.status === "ready" && (editor.kind === "assessment"
+    ? q.kind !== "interactive" && q.usage !== "practice"
+    : q.usage !== "assessment" && (q.kind === "python") === (editor.practiceKind === "programming") && (q.kind !== "python" || q.has_samples)));
+  const candidates = eligibleBeforeConflict.filter(q => editor.kind === "assessment" ? !q.used_in_practice : !q.used_in_assessment);
+  const excludedConflictCount = eligibleBeforeConflict.length - candidates.length;
   const items = useMemo(() => course.activities.filter(a => a.chapter_id === chapter.id && (a.kind === "practice" || a.kind === "assessment"))
     .sort((a,b) => (a.order_index ?? 0) - (b.order_index ?? 0)), [course.activities, chapter.id]);
   return <section className="surface min-w-0 self-start">
@@ -108,6 +111,6 @@ function ChapterActivities({ courseId, chapter, course, reload }: {
         </div></>;
     }}/> : <Empty title="本章暂无活动" description="选择上方的活动类型，添加本章的第一组练习或测验。" />}
     <DeleteSelection actions={deletion}/>
-    <ActivityDialog editor={editor} course={{data:course}} questions={questions} candidates={candidates}/>
+    <ActivityDialog editor={editor} course={{data:course}} questions={questions} candidates={candidates} excludedConflictCount={excludedConflictCount}/>
   </section>;
 }

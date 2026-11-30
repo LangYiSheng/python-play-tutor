@@ -222,6 +222,8 @@ def validate_coding_metadata(
     if usage is not None:
         if usage not in CODING_USAGES:
             raise ValueError("教学用途必须为 both、practice 或 assessment")
+        if kind == "interactive" and usage == "assessment":
+            raise ValueError("交互练习题仅可用于练习活动，不能设为测验专用")
 
     if kind != "python":
         return

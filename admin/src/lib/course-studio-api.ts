@@ -98,6 +98,7 @@ export interface ExerciseGeneratePayload {
   counts?: Record<string, number>;
   point_quotas?: PointQuotaPayload[];
   difficulty?: ExerciseDifficulty;
+  usage?: CodingExerciseUsage;
 }
 
 export type CodingExerciseDifficulty = "balanced" | "易" | "中" | "难";
@@ -247,6 +248,7 @@ export interface ActivityInventoryResponse {
   total_draft: number;
   untagged_ready: number;
   untagged_draft: number;
+  excluded_conflict_count?: number;
   ready_by_slot: Record<string, number>;
   draft_by_slot: Record<string, number>;
   untagged_ready_by_slot: Record<string, number>;
@@ -291,6 +293,7 @@ export interface ActivityPreviewQuestion {
   prompt_preview: string;
   knowledge_point_ids: number[];
   knowledge_point_titles: string[];
+  can_approve?: boolean;
 }
 
 export interface ActivityAssemblyPreviewResponse {
@@ -307,6 +310,7 @@ export interface ActivityAssemblyPreviewResponse {
   slot_rows: ActivityPreviewSlotRow[];
   goal_rows: ActivityPreviewGoalRow[];
   questions: ActivityPreviewQuestion[];
+  invalid_keep_question_ids?: string[];
   ai_objective_counts: Record<string, number>;
   ai_point_quotas: PointQuotaPayload[];
   ai_coding_counts: Record<string, number>;
@@ -323,6 +327,7 @@ export interface ActivityAssemblyPreviewPayload {
   quotas?: Record<string, number>;
   goals?: PracticeGoal[];
   exclude_question_ids?: string[];
+  keep_question_ids?: string[];
   seed?: number;
 }
 
@@ -335,6 +340,21 @@ export interface ActivityReplacementCandidatesPayload {
   difficulty?: ActivityDifficultyFilter;
   exclude_question_ids?: string[];
   prefer_knowledge_point_ids?: number[];
+}
+
+export interface ActivityAssemblyDraftsRequest {
+  chapter_id: number;
+  category: ActivityAssemblyCategory;
+  knowledge_point_ids: number[];
+  include_untagged?: boolean;
+  difficulty?: ActivityDifficultyFilter;
+}
+
+export interface ActivityAssemblyDraftsResponse {
+  chapter_id: number;
+  category: ActivityAssemblyCategory;
+  total: number;
+  items: ActivityPreviewQuestion[];
 }
 
 const root = (courseId: number) => `/teacher/courses/${courseId}/course-studio`;
@@ -491,6 +511,16 @@ export const courseStudioApi = {
   ) =>
     api.post<{ candidates: ActivityPreviewQuestion[] }>(
       `${root(courseId)}/activity-assembly/candidates`,
+      body,
+      signal,
+    ),
+  listActivityAssemblyDrafts: (
+    courseId: number,
+    body: ActivityAssemblyDraftsRequest,
+    signal?: AbortSignal,
+  ) =>
+    api.post<ActivityAssemblyDraftsResponse>(
+      `${root(courseId)}/activity-assembly/drafts`,
       body,
       signal,
     ),

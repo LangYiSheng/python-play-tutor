@@ -66,6 +66,7 @@ import { PasswordDialog } from "@/components/password-dialog";
 import { MyVoicesDialog } from "@/features/voices/my-voices-dialog";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, setToken, token } from "@/lib/api";
+import { clearAssemblyDraftStorage } from "@/features/assessments/assembly-draft-storage";
 import { DraftProvider, useCanLeave } from "@/lib/drafts";
 import { openTownPreview } from "@/lib/town-preview";
 import type { User, Classroom } from "@/lib/types";
@@ -364,6 +365,7 @@ function Workbench() {
   useEffect(() => {
     const expire = () => {
       toast.close();
+      clearAssemblyDraftStorage();
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
@@ -455,6 +457,7 @@ function Workbench() {
       await api.post("/auth/logout", {});
       setToken(null);
       toast.close();
+      clearAssemblyDraftStorage();
       if (user) sessionStorage.removeItem(`classroom:${user.id}`);
       setUser(null);
       setClasses(null);

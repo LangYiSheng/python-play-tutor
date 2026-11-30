@@ -352,7 +352,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     db.add_all([act_fixed, act_goals, act_exam])
     db.flush()
     set_activity_questions(db, act_fixed, [q_sc_shared.id])
-    set_activity_questions(db, act_exam, [q_sc_shared.id, q_py_fill.id])
+    set_activity_questions(db, act_exam, [f"c{cid}-q-sc-exam-only", q_py_fill.id])
     db.commit()
 
     # Check assessment inventory
@@ -366,35 +366,37 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     _assert_no_secret_leak(inv_a, res_assess.text)
     assert inv_a["chapter_id"] == ch1
     assert inv_a["chapter_title"] == "第一章 变量"
-    # Ready eligible for assessment: sc_shared, sc_exam_only, py_fill, py_nosamples, py_exam, py_unspec = 6 (excludes interactive, draft, disabled, deleted)
-    assert inv_a["total_ready"] == 6
+    # Ready eligible for assessment: sc_exam_only, py_fill, py_nosamples, py_exam = 4
+    # (excludes interactive, draft, disabled, deleted, py_unspec[usage=practice], and sc_shared[occupied by act_fixed])
+    assert inv_a["total_ready"] == 4
+    assert inv_a["excluded_conflict_count"] == 1
     assert inv_a["total_draft"] == 2
-    assert inv_a["untagged_ready"] == 2
+    assert inv_a["untagged_ready"] == 1
     assert inv_a["untagged_draft"] == 0
     assert inv_a["ready_by_slot"] == {
-        "single_choice": 2,
+        "single_choice": 1,
         "multiple_choice": 0,
         "boolean": 0,
         "fill": 0,
-        "python": 4,
+        "python": 3,
         "fill_code": 1,
         "debug": 1,
         "design": 1,
-        "unspecified": 1,
+        "unspecified": 0,
     }
     assert inv_a["draft_by_slot"]["single_choice"] == 1
     assert inv_a["draft_by_slot"]["python"] == 1
     assert inv_a["draft_by_slot"]["fill_code"] == 1
     assert inv_a["untagged_ready_by_slot"]["single_choice"] == 1
-    assert inv_a["untagged_ready_by_slot"]["python"] == 1
-    assert inv_a["untagged_ready_by_slot"]["unspecified"] == 1
+    assert inv_a["untagged_ready_by_slot"]["python"] == 0
+    assert inv_a["untagged_ready_by_slot"]["unspecified"] == 0
 
     pts = {p["id"]: p for p in inv_a["points"]}
     assert pts[kp1]["section"] == "1.1"
-    assert pts[kp1]["ready_total"] == 3  # sc_shared + py_fill + py_nosamples
+    assert pts[kp1]["ready_total"] == 2  # py_fill + py_nosamples (sc_shared occupied by practice)
     assert pts[kp1]["draft_total"] == 1  # sc_draft
     assert pts[kp2]["section"] == "1.2"
-    assert pts[kp2]["ready_total"] == 2  # sc_shared + py_exam (interactive excluded)
+    assert pts[kp2]["ready_total"] == 1  # py_exam (interactive & sc_shared excluded)
     assert pts[kp2]["draft_total"] == 1  # py_draft
 
     # Existing activities
@@ -413,7 +415,8 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     )
     assert res_obj.status_code == 200, res_obj.text
     inv_o = res_obj.json()
-    assert inv_o["total_ready"] == 2  # sc_shared + interactive (sc_exam_only excluded by usage=assessment)
+    assert inv_o["total_ready"] == 2  # sc_shared + interactive (sc_exam_only excluded by usage=assessment, not conflict)
+    assert inv_o["excluded_conflict_count"] == 0
     assert inv_o["total_draft"] == 1  # sc_draft
     assert inv_o["untagged_ready"] == 0
     assert inv_o["ready_by_slot"] == {
@@ -432,11 +435,12 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     )
     assert res_prog.status_code == 200, res_prog.text
     inv_p = res_prog.json()
-    assert inv_p["total_ready"] == 2  # py_fill + py_unspec (py_nosamples & py_exam excluded)
+    assert inv_p["total_ready"] == 1  # py_unspec (py_fill excluded by act_exam conflict; py_nosamples & py_exam ineligible)
+    assert inv_p["excluded_conflict_count"] == 1
     assert inv_p["total_draft"] == 1  # py_draft
     assert inv_p["ready_by_slot"] == {
-        "python": 2,
-        "fill_code": 1,
+        "python": 1,
+        "fill_code": 0,
         "debug": 0,
         "design": 0,
         "unspecified": 1,
@@ -450,7 +454,8 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     )
     assert res_easy.status_code == 200, res_easy.text
     inv_easy = res_easy.json()
-    assert inv_easy["total_ready"] == 3  # sc_shared + py_fill + py_unspec
+    assert inv_easy["total_ready"] == 1  # py_fill (sc_shared occupied by practice; py_unspec usage=practice)
+    assert inv_easy["excluded_conflict_count"] == 1
     assert inv_easy["total_draft"] == 2  # sc_draft + py_draft
 
 
@@ -594,6 +599,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     )
     assert create_assess.status_code == 201, create_assess.text
 
+    # After assembled-exam-1 uses py-fill-1, programming_practice excludes it and picks remaining py-unspec-1
     res_prog_prev = client.post(
         f"{ws['base_url']}/preview",
         json={
@@ -601,7 +607,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
             "category": "programming_practice",
             "mode": "fixed",
             "knowledge_point_ids": [kp1, kp2],
-            "quotas": {"python": 2},
+            "quotas": {"python": 1},
             "seed": 11,
         },
         headers=teacher["headers"],
@@ -609,6 +615,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     assert res_prog_prev.status_code == 200, res_prog_prev.text
     prog_prev = res_prog_prev.json()
     assert prog_prev["ok"] is True
+    assert [q["id"] for q in prog_prev["questions"]] == [f"c{cid}-py-unspec-1"]
     assert all(q["slot"] == "python" for q in prog_prev["questions"])
     create_prog = client.post(
         act_url,
@@ -627,6 +634,7 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     assert create_prog.status_code == 201, create_prog.text
 
     # 4) Shortages & AI gap-fill hints (objective + interactive non-AI + coding scaling)
+    # Note: assembled-exam-1 occupied 1 single_choice on kp1, leaving 1 ready single_choice on kp1.
     res_short = client.post(
         f"{ws['base_url']}/preview",
         json={
@@ -641,11 +649,11 @@ def test_fixed_preview_sampling_dedup_reroll_ai_hints_and_reborn_parity(
     assert res_short.status_code == 200, res_short.text
     short_data = res_short.json()
     assert short_data["ok"] is False
-    assert short_data["total_shortage"] == 7  # 3 single_choice + 2 fill + 2 interactive
+    assert short_data["total_shortage"] == 8  # 4 single_choice + 2 fill + 2 interactive
     rows_by_slot = {row["slot"]: row for row in short_data["slot_rows"]}
     assert rows_by_slot["interactive"]["ai_supported"] is False
     assert rows_by_slot["single_choice"]["ai_supported"] is True
-    assert short_data["ai_objective_counts"] == {"single": 3, "fill_blank": 2}
+    assert short_data["ai_objective_counts"] == {"single": 4, "fill_blank": 2}
     assert short_data["ai_knowledge_point_ids"] == [kp1]
     # Validate AI hints directly against ExerciseGenerateRequest contract
     ExerciseGenerateRequest.model_validate({"counts": short_data["ai_objective_counts"]})
@@ -1257,3 +1265,272 @@ def test_validation_rules_and_multi_teacher_isolation(
     # Sanity check no stray json issues
     assert json.loads(json.dumps(inv_teacher))["chapter_id"] == ch1
     assert db.scalar(select(Chapter.id).where(Chapter.id == ch1)) == ch1
+
+
+def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_privacy(
+    client: Any,
+    db: Any,
+    teacher: dict[str, Any],
+    admin_account: dict[str, Any],
+    student: dict[str, Any],
+) -> None:
+    ws = _setup_workspace(client, db, teacher)
+    cid, ch1, ch2, kp1, kp2, kp_other_ch = ws["course_id"], ws["ch1"], ws["ch2"], ws["kp1"], ws["kp2"], ws["kp_other_ch"]
+    owner = teacher["id"]
+
+    other_teacher = User(
+        student_id="T-DRAFT-OTHER",
+        name="外师草稿隔离",
+        role="teacher",
+        password_hash=hash_password("teacher-pass-123"),
+    )
+    db.add(other_teacher)
+    db.commit()
+    other_headers = {"Authorization": "Bearer " + issue(db, other_teacher)["access_token"]}
+
+    # Seed drafts covering timestamps, tie-breakers, usages, categories, untagged, samples, and ownership
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-b", title="空时间B", kind="single_choice",
+        prompt="空时间B题干", chapter_ids=[ch1], kp_ids=[kp1], status="draft", options=["A", "B"],
+        source={"difficulty": "易", "usage": "both"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=None, qid=f"c{cid}-d-a", title="空时间A共享", kind="single_choice",
+        prompt="空时间A题干", chapter_ids=[ch1], kp_ids=[kp1], status="draft", options=["A", "B"],
+        source={"difficulty": "易"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-old", title="较早草稿", kind="boolean",
+        prompt="较早判断", chapter_ids=[ch1], kp_ids=[kp1], status="draft",
+        source={"difficulty": "易", "usage": "practice", "created_at": "2026-11-01T08:00:00.000000Z"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-new-2", title="最新草稿2", kind="single_choice",
+        prompt="最新单选2", chapter_ids=[ch1], kp_ids=[kp1], status="draft", options=["A", "B"],
+        source={"difficulty": "中", "usage": "assessment", "created_at": "2026-11-02T10:00:00.000000Z"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-new-1", title="最新草稿1", kind="python",
+        prompt="最新编程草稿", chapter_ids=[ch1], kp_ids=[kp1], status="draft",
+        samples=[{"input": "1", "output": "1"}],
+        source={"coding_type": "fill_code", "difficulty": "中", "usage": "both", "created_at": "2026-11-02T10:00:00.000000Z"},
+        answer={"reference_solution": "CANARY_REF_CODE"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-py-nosamples", title="无样例编程草稿", kind="python",
+        prompt="无样例编程", chapter_ids=[ch1], kp_ids=[kp1], status="draft", samples=[],
+        source={"difficulty": "易", "created_at": "2026-11-03T10:00:00.000000Z"},
+        answer={"reference_solution": "CANARY_REF_CODE"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-untagged", title="未关联草稿", kind="fill",
+        prompt="未关联填空", chapter_ids=[ch1], kp_ids=[], status="draft",
+        source={"difficulty": "易", "created_at": "2026-11-04T10:00:00.000000Z"},
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-d-inter", title="交互草稿", kind="interactive",
+        prompt="交互草稿", chapter_ids=[ch1], kp_ids=[kp2], status="draft",
+        interactive={"html": "<div/>", "js": "console.log(1)"},
+        source={"difficulty": "易", "created_at": "2026-11-05T10:00:00.000000Z"},
+    )
+    # Ready, disabled, deleted, and other-teacher private drafts must never appear
+    _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-ready-skip", title="已就绪", kind="single_choice",
+        prompt="就绪题", chapter_ids=[ch1], kp_ids=[kp1], status="ready", options=["A", "B"],
+    )
+    _seed_question(
+        db, instance_id=cid, owner_id=other_teacher.id, qid=f"c{cid}-other-draft", title="外师私有草稿", kind="single_choice",
+        prompt="外师草稿", chapter_ids=[ch1], kp_ids=[kp1], status="draft", options=["A", "B"],
+        source={"difficulty": "易", "created_at": "2026-11-09T10:00:00.000000Z"},
+    )
+    db.commit()
+
+    # 1) Assessment drafts scoped to kp1 (excludes usage=practice, interactive, ready, untagged, other-teacher)
+    res_a = client.post(
+        f"{ws['base_url']}/drafts",
+        json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [kp1], "include_untagged": False},
+        headers=teacher["headers"],
+    )
+    assert res_a.status_code == 200, res_a.text
+    data_a = res_a.json()
+    _assert_no_secret_leak(data_a, res_a.text)
+    assert data_a["chapter_id"] == ch1 and data_a["category"] == "assessment"
+    assert data_a["total"] == 5
+    # Newest created_at desc -> tie-break id asc -> empty created_at last (id asc)
+    assert [it["id"] for it in data_a["items"]] == [
+        f"c{cid}-d-py-nosamples",
+        f"c{cid}-d-new-1",
+        f"c{cid}-d-new-2",
+        f"c{cid}-d-a",
+        f"c{cid}-d-b",
+    ]
+    slots_by_id = {it["id"]: it["slot"] for it in data_a["items"]}
+    assert slots_by_id[f"c{cid}-d-py-nosamples"] == "unspecified"
+    assert slots_by_id[f"c{cid}-d-new-1"] == "fill_code"
+    assert slots_by_id[f"c{cid}-d-new-2"] == "single_choice"
+    # Shared (owner_id=None) drafts are marked can_approve=False for non-admin teachers.
+    can_approve_teacher = {it["id"]: it["can_approve"] for it in data_a["items"]}
+    assert can_approve_teacher[f"c{cid}-d-a"] is False
+    assert can_approve_teacher[f"c{cid}-d-b"] is True
+
+    # Empty scope (no KP selected and include_untagged=False) returns empty monotonically.
+    res_empty = client.post(
+        f"{ws['base_url']}/drafts",
+        json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [], "include_untagged": False},
+        headers=teacher["headers"],
+    )
+    assert res_empty.status_code == 200
+    assert res_empty.json()["total"] == 0 and res_empty.json()["items"] == []
+
+    # 2) Admin owner_id parity: still excludes other_teacher's private draft, sees shared + course teacher drafts
+    res_admin = client.post(
+        f"{ws['base_url']}/drafts",
+        json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [kp1], "include_untagged": False},
+        headers=admin_account["headers"],
+    )
+    assert res_admin.status_code == 200, res_admin.text
+    assert [it["id"] for it in res_admin.json()["items"]] == [it["id"] for it in data_a["items"]]
+    assert all(it["can_approve"] is True for it in res_admin.json()["items"])
+    assert f"c{cid}-other-draft" not in {it["id"] for it in res_admin.json()["items"]}
+
+    # 3) objective_practice with include_untagged=True & difficulty="易" (excludes usage=assessment, python, difficulty="中")
+    res_obj = client.post(
+        f"{ws['base_url']}/drafts",
+        json={
+            "chapter_id": ch1,
+            "category": "objective_practice",
+            "knowledge_point_ids": [kp1, kp2],
+            "include_untagged": True,
+            "difficulty": "易",
+        },
+        headers=teacher["headers"],
+    )
+    assert res_obj.status_code == 200, res_obj.text
+    assert [it["id"] for it in res_obj.json()["items"]] == [
+        f"c{cid}-d-inter",
+        f"c{cid}-d-untagged",
+        f"c{cid}-d-old",
+        f"c{cid}-d-a",
+        f"c{cid}-d-b",
+    ]
+
+    # 4) programming_practice requires samples (excludes d-py-nosamples)
+    res_prog = client.post(
+        f"{ws['base_url']}/drafts",
+        json={"chapter_id": ch1, "category": "programming_practice", "knowledge_point_ids": [kp1]},
+        headers=teacher["headers"],
+    )
+    assert res_prog.status_code == 200, res_prog.text
+    assert [it["id"] for it in res_prog.json()["items"]] == [f"c{cid}-d-new-1"]
+
+    # 5) Access & input validation
+    assert client.post(f"{ws['base_url']}/drafts", json={"chapter_id": ch1, "category": "assessment"}, headers=student["headers"]).status_code == 403
+    assert client.post(f"{ws['base_url']}/drafts", json={"chapter_id": ch1, "category": "assessment"}, headers=other_headers).status_code == 403
+    assert client.post(f"{ws['base_url']}/drafts", json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [kp_other_ch]}, headers=teacher["headers"]).status_code == 422
+    assert client.post(f"{ws['base_url']}/drafts", json={"chapter_id": ch1, "category": "assessment", "extra": 1}, headers=teacher["headers"]).status_code == 422
+    assert client.post(f"{ws['base_url']}/drafts", json={"chapter_id": ch2 + 9999, "category": "assessment"}, headers=teacher["headers"]).status_code == 404
+
+
+def test_activity_assembly_mutual_exclusion_and_conflict_counts(
+    client: Any,
+    db: Any,
+    teacher: dict[str, Any],
+) -> None:
+    ws = _setup_workspace(client, db, teacher)
+    cid, ch1, ch2, kp1, kp_other = ws["course_id"], ws["ch1"], ws["ch2"], ws["kp1"], ws["kp_other_ch"]
+    owner = teacher["id"]
+
+    # Ready questions in ch1 (and one shared with ch2)
+    q_in_prac = _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-mx-p", title="练习占用单选", kind="single_choice",
+        prompt="练习占用", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], source={"difficulty": "易", "usage": "both"},
+    )
+    q_in_prac_only = _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-mx-ponly", title="练习专用单选", kind="single_choice",
+        prompt="练习专用", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], source={"difficulty": "易", "usage": "practice"},
+    )
+    q_in_exam = _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-mx-a", title="测验占用单选", kind="single_choice",
+        prompt="测验占用", chapter_ids=[ch1, ch2], kp_ids=[kp1, kp_other], options=["A", "B"], source={"difficulty": "中", "usage": "both"},
+    )
+    q_free = _seed_question(
+        db, instance_id=cid, owner_id=owner, qid=f"c{cid}-mx-free", title="空闲单选", kind="single_choice",
+        prompt="空闲", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], source={"difficulty": "易", "usage": "both"},
+    )
+
+    act_p = Activity(
+        id=f"c{cid}-mx-act-p", stable_id="mx-act-p", course_instance_id=cid, chapter_id=ch1,
+        owner_id=owner, title="一章练习", kind="practice", content={"practice_kind": "objective", "published": True},
+    )
+    act_a = Activity(
+        id=f"c{cid}-mx-act-a", stable_id="mx-act-a", course_instance_id=cid, chapter_id=ch1,
+        owner_id=owner, title="一章测验", kind="assessment", content={"required": True, "published": True},
+    )
+    db.add_all([act_p, act_a])
+    db.flush()
+    set_activity_questions(db, act_p, [q_in_prac.id, q_in_prac_only.id])
+    set_activity_questions(db, act_a, [q_in_exam.id])
+    db.commit()
+
+    # Assessment inventory in ch1: q_in_prac excluded by conflict (1); q_in_prac_only excluded by usage (not conflict!)
+    inv_a = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch1, "category": "assessment"}, headers=teacher["headers"]).json()
+    assert inv_a["total_ready"] == 2  # q_in_exam + q_free
+    assert inv_a["excluded_conflict_count"] == 1
+
+    # Difficulty="中" excludes q_in_prac (difficulty="易") from conflict count as well
+    inv_a_med = client.get(
+        f"{ws['base_url']}/inventory",
+        params={"chapter_id": ch1, "category": "assessment", "difficulty": "中"},
+        headers=teacher["headers"],
+    ).json()
+    assert inv_a_med["total_ready"] == 1  # q_in_exam
+    assert inv_a_med["excluded_conflict_count"] == 0
+
+    # Objective practice inventory in ch1: q_in_exam excluded by conflict (1)
+    inv_o = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch1, "category": "objective_practice"}, headers=teacher["headers"]).json()
+    assert inv_o["total_ready"] == 3  # q_in_prac + q_in_prac_only + q_free
+    assert inv_o["excluded_conflict_count"] == 1
+
+    # Cross-chapter: ch2 objective_practice is NOT conflicted by ch1 assessment!
+    inv_ch2 = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch2, "category": "objective_practice"}, headers=teacher["headers"]).json()
+    assert inv_ch2["total_ready"] == 1
+    assert inv_ch2["excluded_conflict_count"] == 0
+
+    # Preview (goals) and replacement candidates in ch1 also respect mutual exclusion
+    prev_goals = client.post(
+        f"{ws['base_url']}/preview",
+        json={"chapter_id": ch1, "category": "objective_practice", "mode": "goals", "goals": [{"knowledge_point_id": kp1, "total": 4}]},
+        headers=teacher["headers"],
+    ).json()
+    assert prev_goals["ok"] is False
+    assert prev_goals["goal_rows"][0]["available_ready"] == 3
+
+    cands_a = client.post(
+        f"{ws['base_url']}/candidates",
+        json={"chapter_id": ch1, "category": "assessment", "slot": "single_choice", "knowledge_point_ids": [kp1]},
+        headers=teacher["headers"],
+    ).json()
+    assert {c["id"] for c in cands_a["candidates"]} == {q_in_exam.id, q_free.id}
+
+    cands_p = client.post(
+        f"{ws['base_url']}/candidates",
+        json={"chapter_id": ch1, "category": "objective_practice", "slot": "single_choice", "knowledge_point_ids": [kp1]},
+        headers=teacher["headers"],
+    ).json()
+    assert {c["id"] for c in cands_p["candidates"]} == {q_in_prac.id, q_in_prac_only.id, q_free.id}
+
+    # keep_question_ids reports conflicted/invalid IDs so frontend preserves only valid manual selections
+    prev_keep = client.post(
+        f"{ws['base_url']}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1],
+            "quotas": {"single_choice": 1},
+            "keep_question_ids": [q_free.id, q_in_prac.id],
+        },
+        headers=teacher["headers"],
+    )
+    assert prev_keep.status_code == 200, prev_keep.text
+    assert prev_keep.json()["invalid_keep_question_ids"] == [q_in_prac.id]

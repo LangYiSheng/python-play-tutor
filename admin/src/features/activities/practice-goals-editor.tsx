@@ -12,10 +12,11 @@ interface Props {
   rules: PracticeRules;
   points: Point[];
   candidates: QuestionCandidate[] | null;
+  excludedConflictCount?: number;
   onChange: (rules: PracticeRules) => void;
 }
 
-export function PracticeGoalsEditor({ practiceKind, rules, points, candidates, onChange }: Props) {
+export function PracticeGoalsEditor({ practiceKind, rules, points, candidates, excludedConflictCount = 0, onChange }: Props) {
   function setGoals(goals: PracticeGoal[]) {
     onChange({ ...rules, goals });
   }
@@ -38,6 +39,11 @@ export function PracticeGoalsEditor({ practiceKind, rules, points, candidates, o
     <div className="space-y-4">
       <fieldset className="min-w-0">
         <legend className="mb-2 text-sm font-medium">本章练习目标</legend>
+        {excludedConflictCount > 0 && (
+          <p className="mb-2 text-xs text-muted-foreground">
+            已自动排除 {excludedConflictCount} 道本章测验互斥题目
+          </p>
+        )}
         {rules.goals.length > 1 && <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <label className="flex items-center gap-2">每个已选知识点答对
             <Input className="w-20" type="number" min={1} max={500} value={batchTotal} onChange={e => setBatchTotal(e.target.value)}/> 道

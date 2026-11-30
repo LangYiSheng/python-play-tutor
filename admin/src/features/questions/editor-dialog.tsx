@@ -414,26 +414,28 @@ export function QuestionDialog({
                   />
                   <p className="hint">用于列表简短展示，留空时自动取题干首行。</p>
                 </div>
-                {kind === "python" && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="field !mb-0">
-                      <Label htmlFor="q-coding-type">编程形式</Label>
-                      <SelectField
-                        id="q-coding-type"
-                        value={codingType || "__none__"}
-                        onValueChange={(value) => {
-                          setCodingType(value === "__none__" ? "" : (value as CodingType));
-                          setDirty(true);
-                        }}
-                      >
-                        <option value="__none__">未细分（通用编程题）</option>
-                        {Object.entries(codingTypeLabels).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </SelectField>
-                    </div>
+                {kind !== "interactive" && (
+                  <div className={kind === "python" ? "grid gap-3 sm:grid-cols-2" : undefined}>
+                    {kind === "python" && (
+                      <div className="field !mb-0">
+                        <Label htmlFor="q-coding-type">编程形式</Label>
+                        <SelectField
+                          id="q-coding-type"
+                          value={codingType || "__none__"}
+                          onValueChange={(value) => {
+                            setCodingType(value === "__none__" ? "" : (value as CodingType));
+                            setDirty(true);
+                          }}
+                        >
+                          <option value="__none__">未细分（通用编程题）</option>
+                          {Object.entries(codingTypeLabels).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
+                    )}
                     <div className="field !mb-0">
                       <Label htmlFor="q-coding-usage">教学用途</Label>
                       <SelectField

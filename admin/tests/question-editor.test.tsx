@@ -325,3 +325,61 @@ it('parses multi-line JSONL in ImportCodingDialog', async () => {
   );
   expect(await screen.findByText(/新增草稿 2 道/)).toBeVisible();
 });
+
+it('shows and persists 教学用途 for non-python objective questions and hides/strips it for interactive', async () => {
+  const put = vi.spyOn(api, 'put').mockResolvedValue({});
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <Host
+      initial={{
+        ...question,
+        kind: 'single_choice',
+        options: ['A', 'B'],
+        answer: 'A',
+        source: {},
+      }}
+    />,
+  );
+  await user.click(screen.getByText('打开'));
+  const usageSelect = screen.getByLabelText('教学用途');
+  expect(usageSelect).toHaveTextContent('通用');
+  await user.click(usageSelect);
+  expect(await screen.findByRole('option', { name: '练习专用' })).toBeVisible();
+  await user.click(screen.getByRole('option', { name: '测验专用' }));
+  await user.click(screen.getByText('保存题目'));
+  expect(put).toHaveBeenCalledWith(
+    expect.stringContaining('/teacher/courses/1/questions/q'),
+    expect.objectContaining({
+      kind: 'single_choice',
+      source: expect.objectContaining({ usage: 'assessment' }),
+    }),
+  );
+  unmount();
+
+  // Switching to interactive hides 教学用途 and omits source.usage on save
+  put.mockClear();
+  render(
+    <Host
+      initial={{
+        ...question,
+        kind: 'single_choice',
+        options: ['A', 'B'],
+        answer: 'A',
+        source: { usage: 'assessment' },
+      }}
+    />,
+  );
+  await user.click(screen.getByText('打开'));
+  expect(screen.getByLabelText('教学用途')).toHaveTextContent('测验专用');
+  await user.click(screen.getByLabelText('题型'));
+  await user.click(await screen.findByRole('option', { name: '交互练习题' }));
+  expect(screen.queryByLabelText('教学用途')).not.toBeInTheDocument();
+  await user.type(screen.getByRole('textbox', { name: 'HTML 源码' }), '<p>t</p>');
+  await user.click(screen.getByRole('tab', { name: '私有判定' }));
+  await user.type(screen.getByLabelText('私有正确提交值（JSON）'), '1');
+  await user.click(screen.getByText('保存题目'));
+  expect(put).toHaveBeenCalledTimes(1);
+  const sentBody = put.mock.calls[0][1] as { kind: string; source: Record<string, unknown> };
+  expect(sentBody.kind).toBe('interactive');
+  expect(sentBody.source).not.toHaveProperty('usage');
+});

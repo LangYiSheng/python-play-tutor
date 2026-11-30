@@ -14,7 +14,7 @@ export type CodingUsage = (typeof CODING_USAGES)[number];
 
 export const codingUsageLabels: Record<CodingUsage, string> = {
   both: "通用",
-  practice: "练习池",
+  practice: "练习专用",
   assessment: "测验专用",
 };
 

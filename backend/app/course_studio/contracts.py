@@ -179,6 +179,7 @@ class ExerciseGenerateRequest(BaseModel):
     counts: dict[str, int] | None = None
     point_quotas: list[PointQuotaInput] | None = Field(default=None, max_length=60)
     difficulty: ExerciseDifficulty = "balanced"
+    usage: Literal["both", "practice", "assessment"] = "both"
 
     @field_validator("counts")
     @classmethod
@@ -369,6 +370,7 @@ class ActivityInventoryResponse(BaseModel):
     total_draft: int
     untagged_ready: int
     untagged_draft: int
+    excluded_conflict_count: int = 0
     ready_by_slot: dict[str, int]
     draft_by_slot: dict[str, int]
     untagged_ready_by_slot: dict[str, int]
@@ -389,6 +391,7 @@ class ActivityAssemblyPreviewRequest(BaseModel):
     quotas: dict[str, StrictQuotaCount] = Field(default_factory=dict)
     goals: list[PracticeGoal] = Field(default_factory=list, max_length=65)
     exclude_question_ids: list[str] = Field(default_factory=list, max_length=500)
+    keep_question_ids: list[str] = Field(default_factory=list, max_length=500)
     seed: Annotated[int, Field(strict=True)] | None = None
 
     @field_validator("knowledge_point_ids")
@@ -407,7 +410,7 @@ class ActivityAssemblyPreviewRequest(BaseModel):
             cleaned[norm] = raw
         return cleaned
 
-    @field_validator("exclude_question_ids")
+    @field_validator("exclude_question_ids", "keep_question_ids")
     @classmethod
     def check_exclude_question_ids(cls, value: list[str]) -> list[str]:
         cleaned: list[str] = []
@@ -467,6 +470,7 @@ class ActivityPreviewQuestion(BaseModel):
     prompt_preview: str
     knowledge_point_ids: list[int]
     knowledge_point_titles: list[str]
+    can_approve: bool = True
 
 
 class ActivityAssemblyPreviewResponse(BaseModel):
@@ -485,6 +489,7 @@ class ActivityAssemblyPreviewResponse(BaseModel):
     slot_rows: list[ActivityPreviewSlotRow]
     goal_rows: list[ActivityPreviewGoalRow]
     questions: list[ActivityPreviewQuestion]
+    invalid_keep_question_ids: list[str] = Field(default_factory=list)
     ai_objective_counts: dict[str, int]
     ai_point_quotas: list[PointQuotaInput]
     ai_coding_counts: dict[str, int]
@@ -523,3 +528,27 @@ class ActivityReplacementCandidatesResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidates: list[ActivityPreviewQuestion]
+
+
+class ActivityAssemblyDraftsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: StrictPositiveInt
+    category: ActivityAssemblyCategory
+    knowledge_point_ids: list[StrictPositiveInt] = Field(default_factory=list, max_length=65)
+    include_untagged: bool = False
+    difficulty: ActivityDifficultyFilter = "all"
+
+    @field_validator("knowledge_point_ids")
+    @classmethod
+    def check_knowledge_point_ids(cls, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
+
+
+class ActivityAssemblyDraftsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_id: int
+    category: ActivityAssemblyCategory
+    total: int
+    items: list[ActivityPreviewQuestion]

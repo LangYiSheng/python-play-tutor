@@ -49,6 +49,16 @@ function SwapCandidateRow({
           <Badge variant="outline">
             {candidate.difficulty ? `难度：${candidate.difficulty}` : "难度未标注"}
           </Badge>
+          {candidate.usage === "assessment" && (
+            <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800">
+              测验专用
+            </Badge>
+          )}
+          {candidate.usage === "practice" && (
+            <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800">
+              练习专用
+            </Badge>
+          )}
           {candidate.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
             <Badge key={`${candidate.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
               {kp}

@@ -57,10 +57,10 @@ function pickBalancedRandom(
 
 interface Props {
   candidates: QuestionCandidate[]; questions: QuestionCandidate[]; points: Point[]; selected: string[];
-  courseId: number; chapterId?: number; programming: boolean; assessment: boolean; order: boolean; onChange: (ids: string[]) => void;
+  courseId: number; chapterId?: number; programming: boolean; assessment: boolean; order: boolean; excludedConflictCount?: number; onChange: (ids: string[]) => void;
 }
 
-export function PaperEditor({candidates, questions, points, selected, courseId, chapterId, programming, assessment, order, onChange}: Props) {
+export function PaperEditor({candidates, questions, points, selected, courseId, chapterId, programming, assessment, order, excludedConflictCount = 0, onChange}: Props) {
   const [focused, setFocused] = useState<number>(ALL_POINTS);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
@@ -202,6 +202,11 @@ export function PaperEditor({candidates, questions, points, selected, courseId, 
         前往「活动组卷」
       </ButtonLink>
     </div>
+    {excludedConflictCount > 0 && (
+      <p className="text-xs text-muted-foreground">
+        已自动排除 {excludedConflictCount} 道本章{assessment ? "练习" : "测验"}互斥题目
+      </p>
+    )}
     <ScrollArea label="可选题目" key={active}><div className="paper-rows divide-y">{visible.map(q=><QuestionChoice key={q.id} question={q} courseId={courseId}
       checked={selectedSet.has(q.id)} disabled={!selectedSet.has(q.id) && selected.length>=limit} onChange={checked=>toggle([q.id],checked)} />)}
       {!visible.length && <ListEmpty title="当前范围没有可选题目。" filtered={Boolean(search.trim() || kind)} reset={() => {setSearch("");setKind("");setDrawDraft(null);}} />}</div></ScrollArea>

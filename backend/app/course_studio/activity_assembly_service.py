@@ -22,11 +22,12 @@ from ..models import (
     QuestionKnowledgePoint,
     User,
 )
-from ..practice_rules import allocate_initial
+from ..practice_rules import allocate_initial, chapter_activity_question_ids
 from ..teacher_scope import own_course
 from . import adapter, exercise_store
 from .contracts import (
     ActivityAssemblyCategory,
+    ActivityAssemblyDraftsRequest,
     ActivityAssemblyPreviewRequest,
     ActivityDifficultyFilter,
     ActivityReplacementCandidatesRequest,
@@ -114,6 +115,8 @@ class _QuestionRecord:
     stem_key: str
     kp_ids: tuple[int, ...]
     kp_titles: tuple[str, ...]
+    created_at: str = ""
+    owner_id: int | None = None
 
 
 def _empty_slot_counts(category: ActivityAssemblyCategory) -> dict[str, int]:
@@ -157,12 +160,31 @@ def _matches_slot(record: _QuestionRecord, slot: str) -> bool:
     return False
 
 
-def _is_eligible_for_category(record: _QuestionRecord, category: ActivityAssemblyCategory) -> bool:
+def _is_eligible_for_category(
+    record: _QuestionRecord,
+    category: ActivityAssemblyCategory,
+    *,
+    assessment_occupied: frozenset[str] = frozenset(),
+    practice_occupied: frozenset[str] = frozenset(),
+) -> bool:
     if category == "assessment":
-        return record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
+        return (
+            record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
+            and record.usage != "practice"
+            and record.id not in practice_occupied
+        )
     if category == "objective_practice":
-        return record.kind in OBJECTIVE_SLOTS and record.usage != "assessment"
-    return record.kind == "python" and record.has_samples and record.usage != "assessment"
+        return (
+            record.kind in OBJECTIVE_SLOTS
+            and record.usage != "assessment"
+            and record.id not in assessment_occupied
+        )
+    return (
+        record.kind == "python"
+        and record.has_samples
+        and record.usage != "assessment"
+        and record.id not in assessment_occupied
+    )
 
 
 def _matches_difficulty(record: _QuestionRecord, difficulty: ActivityDifficultyFilter) -> bool:
@@ -177,7 +199,7 @@ def _in_kp_scope(record: _QuestionRecord, selected_kp_set: set[int], include_unt
     return False
 
 
-def _serialize_question(record: _QuestionRecord, *, slot: str) -> dict[str, Any]:
+def _serialize_question(record: _QuestionRecord, *, slot: str, can_approve: bool = True) -> dict[str, Any]:
     return {
         "id": record.id,
         "title": record.title,
@@ -190,6 +212,7 @@ def _serialize_question(record: _QuestionRecord, *, slot: str) -> dict[str, Any]
         "prompt_preview": record.prompt_preview,
         "knowledge_point_ids": list(record.kp_ids),
         "knowledge_point_titles": list(record.kp_titles),
+        "can_approve": can_approve,
     }
 
 
@@ -223,7 +246,13 @@ def _load_chapter_records(
     chapter_id: int,
     *,
     activity_owner_id: int,
-) -> tuple[list[KnowledgePoint], list[_QuestionRecord]]:
+) -> tuple[list[KnowledgePoint], list[_QuestionRecord], frozenset[str], frozenset[str]]:
+    assessment_occupied = frozenset(
+        chapter_activity_question_ids(db, instance_id, chapter_id, "assessment", owner_id=activity_owner_id)
+    )
+    practice_occupied = frozenset(
+        chapter_activity_question_ids(db, instance_id, chapter_id, "practice", owner_id=activity_owner_id)
+    )
     points = list(
         db.scalars(
             adapter.visible_query(KnowledgePoint, instance_id, user)
@@ -248,7 +277,7 @@ def _load_chapter_records(
         )
     )
     if not q_rows:
-        return points, []
+        return points, [], assessment_occupied, practice_occupied
 
     seen_qids: set[str] = set()
     unique_questions: list[Question] = []
@@ -278,6 +307,7 @@ def _load_chapter_records(
         coding_type = raw_coding_type if (q.kind == "python" and raw_coding_type in CODING_TYPES) else ""
         difficulty = str(source.get("difficulty") or "").strip()
         usage = str(source.get("usage") or "").strip()
+        created_at = str(source.get("created_at") or "").strip()
         has_samples = isinstance(q.samples, list) and len(q.samples) > 0
         kp_ids = tuple(q_kp_map.get(q.id, ()))
         kp_titles = tuple(kp_by_id[kid].title for kid in kp_ids if kid in kp_by_id)
@@ -295,9 +325,11 @@ def _load_chapter_records(
                 stem_key=exercises_engine.stem_key(q.prompt or q.title or ""),
                 kp_ids=kp_ids,
                 kp_titles=kp_titles,
+                created_at=created_at,
+                owner_id=q.owner_id,
             )
         )
-    return points, records
+    return points, records, assessment_occupied, practice_occupied
 
 
 def _load_existing_activities(
@@ -551,7 +583,7 @@ def get_inventory(
     course = own_course(db, user, course_id)
     instance_id = course.id
     chapter = adapter.authoring_chapter(db, user, chapter_id, instance_id)
-    points, all_records = _load_chapter_records(
+    points, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -563,6 +595,7 @@ def get_inventory(
     total_draft = 0
     untagged_ready = 0
     untagged_draft = 0
+    excluded_conflict_count = 0
     ready_by_slot = _empty_slot_counts(category)
     draft_by_slot = _empty_slot_counts(category)
     untagged_ready_by_slot = _empty_slot_counts(category)
@@ -582,7 +615,18 @@ def get_inventory(
     }
 
     for rec in all_records:
-        if not _is_eligible_for_category(rec, category) or not _matches_difficulty(rec, difficulty):
+        if not _matches_difficulty(rec, difficulty):
+            continue
+        if not _is_eligible_for_category(rec, category):
+            continue
+        if not _is_eligible_for_category(
+            rec,
+            category,
+            assessment_occupied=assessment_occupied,
+            practice_occupied=practice_occupied,
+        ):
+            if rec.status == "ready":
+                excluded_conflict_count += 1
             continue
         slots = _slots_for_record(rec, category)
         if not slots:
@@ -629,6 +673,7 @@ def get_inventory(
         "total_draft": total_draft,
         "untagged_ready": untagged_ready,
         "untagged_draft": untagged_draft,
+        "excluded_conflict_count": excluded_conflict_count,
         "ready_by_slot": ready_by_slot,
         "draft_by_slot": draft_by_slot,
         "untagged_ready_by_slot": untagged_ready_by_slot,
@@ -667,7 +712,7 @@ def _preview_fixed(
     if body.category == "assessment" and total_requested > MAX_ASSESSMENT_QUESTIONS:
         raise HTTPException(422, "章节测验最多选择 100 道题")
 
-    _, all_records = _load_chapter_records(
+    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -677,7 +722,12 @@ def _preview_fixed(
     scoped_ready: list[_QuestionRecord] = []
     scoped_draft: list[_QuestionRecord] = []
     for rec in all_records:
-        if not _is_eligible_for_category(rec, body.category):
+        if not _is_eligible_for_category(
+            rec,
+            body.category,
+            assessment_occupied=assessment_occupied,
+            practice_occupied=practice_occupied,
+        ):
             continue
         if not _matches_difficulty(rec, body.difficulty):
             continue
@@ -781,6 +831,8 @@ def _preview_fixed(
         ai_coding_counts = _scale_coding_counts(raw_coding_shortages)
 
     ai_knowledge_point_ids = selected_kp_ids[:MAX_AI_CODING_KPS] if (ai_objective_counts or ai_coding_counts) else []
+    valid_ready_ids = {rec.id for rec in scoped_ready}
+    invalid_keep_question_ids = [qid for qid in body.keep_question_ids if qid not in valid_ready_ids]
 
     return {
         "ok": total_shortage == 0,
@@ -796,6 +848,7 @@ def _preview_fixed(
         "slot_rows": slot_rows,
         "goal_rows": [],
         "questions": picked_questions,
+        "invalid_keep_question_ids": invalid_keep_question_ids,
         "ai_objective_counts": ai_objective_counts,
         "ai_point_quotas": [],
         "ai_coding_counts": ai_coding_counts,
@@ -832,7 +885,7 @@ def _preview_goals(
     goal_kp_set = set(goal_kp_ids)
 
     # Evaluate against the full runtime pool (without difficulty filter) for 100% parity with configure_practice.
-    _, all_records = _load_chapter_records(
+    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -846,7 +899,12 @@ def _preview_goals(
     distinct_draft_ids: set[str] = set()
 
     for rec in all_records:
-        if not _is_eligible_for_category(rec, body.category):
+        if not _is_eligible_for_category(
+            rec,
+            body.category,
+            assessment_occupied=assessment_occupied,
+            practice_occupied=practice_occupied,
+        ):
             continue
         matched_kps = [kid for kid in rec.kp_ids if kid in goal_kp_set]
         if not matched_kps:
@@ -1020,6 +1078,7 @@ def _preview_goals(
         "slot_rows": [],
         "goal_rows": goal_rows,
         "questions": sample_questions,
+        "invalid_keep_question_ids": [],
         "ai_objective_counts": {},
         "ai_point_quotas": ai_point_quotas,
         "ai_coding_counts": ai_coding_counts,
@@ -1061,7 +1120,7 @@ def list_replacement_candidates(
     filter_by_scope = bool(selected_kp_set) or body.include_untagged
     exclude_set = set(body.exclude_question_ids)
 
-    chapter_points, all_records = _load_chapter_records(
+    chapter_points, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -1076,7 +1135,12 @@ def list_replacement_candidates(
             continue
         if rec.id in exclude_set:
             continue
-        if not _is_eligible_for_category(rec, body.category):
+        if not _is_eligible_for_category(
+            rec,
+            body.category,
+            assessment_occupied=assessment_occupied,
+            practice_occupied=practice_occupied,
+        ):
             continue
         if not _matches_slot(rec, body.slot):
             continue
@@ -1095,4 +1159,66 @@ def list_replacement_candidates(
     )
     return {
         "candidates": [_serialize_question(rec, slot=body.slot) for rec in matched[:MAX_REPLACEMENT_CANDIDATES]],
+    }
+
+
+def list_scoped_drafts(
+    db: Session,
+    user: User,
+    course_id: int,
+    body: ActivityAssemblyDraftsRequest,
+) -> dict[str, Any]:
+    """List chapter-scoped draft questions eligible for the selected category and scope."""
+    course = own_course(db, user, course_id)
+    instance_id = course.id
+    adapter.authoring_chapter(db, user, body.chapter_id, instance_id)
+
+    selected_points = _validate_chapter_points(db, user, instance_id, body.chapter_id, body.knowledge_point_ids)
+    selected_kp_set = {pt.id for pt in selected_points}
+    if not selected_kp_set and not body.include_untagged:
+        return {
+            "chapter_id": body.chapter_id,
+            "category": body.category,
+            "total": 0,
+            "items": [],
+        }
+
+    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+        db,
+        user,
+        instance_id,
+        body.chapter_id,
+        activity_owner_id=course.teacher_id,
+    )
+    matched: list[_QuestionRecord] = []
+    for rec in all_records:
+        if rec.status != "draft":
+            continue
+        if not _is_eligible_for_category(
+            rec,
+            body.category,
+            assessment_occupied=assessment_occupied,
+            practice_occupied=practice_occupied,
+        ):
+            continue
+        if not _matches_difficulty(rec, body.difficulty):
+            continue
+        if not _in_kp_scope(rec, selected_kp_set, body.include_untagged):
+            continue
+        matched.append(rec)
+
+    matched.sort(key=lambda rec: rec.id)
+    matched.sort(key=lambda rec: rec.created_at, reverse=True)
+    return {
+        "chapter_id": body.chapter_id,
+        "category": body.category,
+        "total": len(matched),
+        "items": [
+            _serialize_question(
+                rec,
+                slot=_coding_subtype(rec) if rec.kind == "python" else rec.kind,
+                can_approve=(user.role == "admin") or (rec.owner_id == user.id),
+            )
+            for rec in matched[:100]
+        ],
     }

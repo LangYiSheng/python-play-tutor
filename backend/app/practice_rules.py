@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
-from app.models import Question, QuestionChapter, QuestionKnowledgePoint
+from app.models import Activity, ActivityQuestion, Question, QuestionChapter, QuestionKnowledgePoint
 from app.question_types import QuestionKind
 
 Count = Annotated[int, Field(strict=True, ge=0, le=500)]
@@ -56,11 +56,45 @@ def practice_question_available(kind, status, has_public_samples, usage=None):
     return status == "ready" and usage != "assessment" and (kind != "python" or has_public_samples)
 
 
+def chapter_activity_question_ids(
+    db,
+    instance_id: int,
+    chapter_id: int,
+    kind: str,
+    *,
+    owner_id: int | None = None,
+    exclude_activity_id: str | None = None,
+) -> set[str]:
+    """Return question IDs assigned to non-deleted activities of a given kind within one chapter."""
+    stmt = (
+        select(ActivityQuestion.question_id)
+        .join(Activity, Activity.id == ActivityQuestion.activity_id)
+        .where(
+            Activity.course_instance_id == instance_id,
+            Activity.chapter_id == chapter_id,
+            Activity.kind == kind,
+            Activity.deleted_at.is_(None),
+        )
+    )
+    if owner_id is not None:
+        stmt = stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == owner_id))
+    if exclude_activity_id is not None:
+        stmt = stmt.where(Activity.id != exclude_activity_id)
+    return set(db.scalars(stmt))
+
+
 def candidate_pool(db, activity, *, rules=None):
     """Return only approved, visible questions linked to both chapter and goal."""
     rules = rules if rules is not None else activity.content["practice_rules"]
     pool = {goal["knowledge_point_id"]: {} for goal in rules["goals"]}
     usage_col = Question.source["usage"].as_string()
+    assessment_qids = chapter_activity_question_ids(
+        db,
+        activity.course_instance_id,
+        activity.chapter_id,
+        "assessment",
+        owner_id=activity.owner_id,
+    )
     rows = db.execute(
         select(QuestionKnowledgePoint.knowledge_point_id, Question.id, Question.kind, Question.samples[0].as_string().is_not(None))
         .select_from(Question)
@@ -79,6 +113,8 @@ def candidate_pool(db, activity, *, rules=None):
         .order_by(Question.id)
     )
     for point_id, question_id, kind, has_samples in rows:
+        if question_id in assessment_qids:
+            continue
         if practice_question_available(kind, "ready", has_samples):
             pool[point_id][question_id] = kind
     return pool

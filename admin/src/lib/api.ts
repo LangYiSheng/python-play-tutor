@@ -61,8 +61,8 @@ export const api = {
     request<T>(p, { method: "POST", body: JSON.stringify(b), signal }),
   patch: <T>(p: string, b: unknown) =>
     request<T>(p, { method: "PATCH", body: JSON.stringify(b) }),
-  put: <T>(p: string, b: unknown) =>
-    request<T>(p, { method: "PUT", body: JSON.stringify(b) }),
+  put: <T>(p: string, b: unknown, signal?: AbortSignal) =>
+    request<T>(p, { method: "PUT", body: JSON.stringify(b), signal }),
   delete: (p: string) => request<void>(p, { method: "DELETE" }),
   upload: <T>(p: string, b: FormData) =>
     request<T>(p, { method: "POST", body: b }),

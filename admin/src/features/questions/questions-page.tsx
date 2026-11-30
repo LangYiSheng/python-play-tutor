@@ -40,7 +40,7 @@ import {
 import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
 import "./questions.css";
-import { codingTypeLabels, kinds, statuses, type CodingType } from "./types";
+import { codingTypeLabels, codingUsageLabels, kinds, statuses, type CodingType } from "./types";
 import { useQuestionEditor } from "./use-editor";
 
 type QuestionRow = Pick<
@@ -135,6 +135,7 @@ export function Questions({
     [chapterFilter, setChapterFilter] = useState("all"),
     [sourceFilter, setSourceFilter] = useState("all"),
     [difficultyFilter, setDifficultyFilter] = useState("all"),
+    [usageFilter, setUsageFilter] = useState<"all" | "both" | "practice" | "assessment">("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [codingTypeFilter, setCodingTypeFilter] = useState("all"),
     [importCodingOpen, setImportCodingOpen] = useState(false),
@@ -144,6 +145,7 @@ export function Questions({
     reviewable: status === "reviewable" ? "true" : "all",
     source: sourceFilter,
     difficulty: difficultyFilter,
+    usage: usageFilter,
     kind: kindFilter,
     coding_type: kindFilter === "python" ? codingTypeFilter : "all",
     chapter_id: chapterFilter,
@@ -341,6 +343,7 @@ export function Questions({
     codingTypeFilter !== "all" ||
     status !== "all" ||
     difficultyFilter !== "all" ||
+    usageFilter !== "all" ||
     sourceFilter !== "all";
 
   function resetFilters() {
@@ -348,6 +351,7 @@ export function Questions({
     setKindFilter("all");
     setCodingTypeFilter("all");
     setDifficultyFilter("all");
+    setUsageFilter("all");
     setSourceFilter("all");
     if (status !== "all") onStatusChange("all");
     list.firstPage();
@@ -505,6 +509,22 @@ export function Questions({
             <option value="unset">未标注</option>
           </SelectField>
           <SelectField
+            aria-label="教学用途"
+            value={usageFilter}
+            onValueChange={(value) => {
+              setUsageFilter(value as "all" | "both" | "practice" | "assessment");
+              list.firstPage();
+              deletion.clear();
+            }}
+          >
+            <option value="all">全部用途</option>
+            {Object.entries(codingUsageLabels).map(([key, value]) => (
+              <option key={key} value={key}>
+                {value}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField
             aria-label="题目来源"
             value={sourceFilter}
             onValueChange={(value) => {
@@ -651,9 +671,14 @@ export function Questions({
                           {codingTypeLabels[q.coding_type as CodingType]}
                         </Badge>
                       )}
-                      {q.kind === "python" && q.usage === "assessment" && (
+                      {q.usage === "assessment" && (
                         <Badge variant="outline" className="h-5 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-800">
                           测验专用
+                        </Badge>
+                      )}
+                      {q.usage === "practice" && (
+                        <Badge variant="outline" className="h-5 border-sky-300 bg-sky-50 px-1.5 text-[11px] text-sky-800">
+                          练习专用
                         </Badge>
                       )}
                     </div>

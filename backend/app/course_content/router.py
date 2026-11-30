@@ -130,7 +130,7 @@ def import_coding_questions(
 def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None,
                    page: int | None = Query(None, ge=1), size: int = Query(10, ge=1, le=100), search: str = "",
                    kind: str | None = None, status: str | None = None, source: str | None = None,
-                   difficulty: str | None = None, coding_type: str | None = None,
+                   difficulty: str | None = None, coding_type: str | None = None, usage: str | None = None,
                    knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False):
     if (
         page is not None
@@ -139,10 +139,11 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         or reviewable
         or difficulty is not None
         or coding_type is not None
+        or usage is not None
     ):
         return question_page(db, user, course_id, page or 1, size, search, kind, status, source,
                              knowledge_point_id, chapter_id, reviewable=reviewable,
-                             difficulty=difficulty, coding_type=coding_type)
+                             difficulty=difficulty, coding_type=coding_type, usage=usage)
     return _list_questions(db=db, user=user, course_id=course_id)
 
 

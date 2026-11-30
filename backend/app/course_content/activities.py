@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.content_relations import activity_questions, question_chapter_ids, set_activity_questions
 from app.models import Activity, ActivityProgress, AssessmentAttempt, KnowledgePoint, Question, Submission, User
-from app.practice_rules import PracticeRules, allocate_initial, candidate_pool
+from app.practice_rules import PracticeRules, allocate_initial, candidate_pool, chapter_activity_question_ids
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
 
 
@@ -113,10 +113,11 @@ def create_activity(body: ActivityInput, db: Session, user: User, course_id: int
         configure_practice(db, item, user, body.practice_rules.model_dump(), body.published, body.knowledge_point_ids or None)
     elif body.published and not body.question_ids:
         raise HTTPException(422, "发布前请至少选择一道题")
-    db.add(item)
-    db.flush()
-    if body.question_ids is not None:
-        assign_activity_questions(db, item, body.question_ids, instance_id)
+    with db.begin_nested():
+        db.add(item)
+        db.flush()
+        if body.question_ids is not None:
+            assign_activity_questions(db, item, body.question_ids, instance_id)
     commit_content(db, instance_id)
     return {"id": item.id}
 
@@ -173,37 +174,38 @@ def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: U
     content = dict(item.content)
     if any(changes.get(k) is None for k in {"required", "order_index", "title", "published"} & changes.keys()):
         raise HTTPException(422, "必填字段不能为空")
-    if "title" in changes:
-        item.title = body.title
-    for key in ("required", "published", "order_index"):
-        if key in changes:
-            content[key] = changes[key]
-    if item.kind == "assessment":
-        content["required"] = True
-    elif body.practice_kind is not None and body.practice_kind != content.get("practice_kind", "objective"):
-        raise HTTPException(422, "练习类别不能更换，请创建新的练习")
-    old_rules = content.get("practice_rules")
-    rules = changes.get("practice_rules", old_rules)
-    if rules != old_rules:
-        from app.models import PracticeSession
-        if any(db.scalar(select(model.activity_id).where(model.activity_id == item.id).limit(1)) is not None
-               for model in (PracticeSession, Submission, ActivityProgress)):
-            raise HTTPException(409, "已有作答记录，请新建练习后修改出题方式")
-    if rules is not None:
-        item.content = content
-        configure_practice(db, item, user, rules, content.get("published", True), body.knowledge_point_ids)
-        if old_rules is None:
-            set_activity_questions(db, item, [])
-    else:
-        from app.curriculum import validate_activity_points
-        if body.knowledge_point_ids is not None:
-            validate_activity_points(db, user, item.chapter_id, body.knowledge_point_ids, instance_id)
-            content["knowledge_point_ids"] = body.knowledge_point_ids
-        item.content = {k: v for k, v in content.items() if k != "practice_rules"}
-    if body.question_ids is not None:
-        assign_activity_questions(db, item, body.question_ids, instance_id)
-    if not rules and content.get("published", True) and not activity_questions(db, item):
-        raise HTTPException(422, "发布前请至少选择一道题")
+    with db.begin_nested():
+        if "title" in changes:
+            item.title = body.title
+        for key in ("required", "published", "order_index"):
+            if key in changes:
+                content[key] = changes[key]
+        if item.kind == "assessment":
+            content["required"] = True
+        elif body.practice_kind is not None and body.practice_kind != content.get("practice_kind", "objective"):
+            raise HTTPException(422, "练习类别不能更换，请创建新的练习")
+        old_rules = content.get("practice_rules")
+        rules = changes.get("practice_rules", old_rules)
+        if rules != old_rules:
+            from app.models import PracticeSession
+            if any(db.scalar(select(model.activity_id).where(model.activity_id == item.id).limit(1)) is not None
+                   for model in (PracticeSession, Submission, ActivityProgress)):
+                raise HTTPException(409, "已有作答记录，请新建练习后修改出题方式")
+        if rules is not None:
+            item.content = content
+            configure_practice(db, item, user, rules, content.get("published", True), body.knowledge_point_ids)
+            if old_rules is None:
+                set_activity_questions(db, item, [])
+        else:
+            from app.curriculum import validate_activity_points
+            if body.knowledge_point_ids is not None:
+                validate_activity_points(db, user, item.chapter_id, body.knowledge_point_ids, instance_id)
+                content["knowledge_point_ids"] = body.knowledge_point_ids
+            item.content = {k: v for k, v in content.items() if k != "practice_rules"}
+        if body.question_ids is not None:
+            assign_activity_questions(db, item, body.question_ids, instance_id)
+        if not rules and content.get("published", True) and not activity_questions(db, item):
+            raise HTTPException(422, "发布前请至少选择一道题")
     commit_content(db, instance_id)
     return {"id": item.id}
 
@@ -250,6 +252,35 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
         and db.scalar(select(AssessmentAttempt.id).where(AssessmentAttempt.activity_id == activity.id).limit(1)) is not None
     ):
         raise HTTPException(409, "测验已有试卷记录，不能更换题集或顺序；请新建测验活动")
+    practice_occupied = (
+        chapter_activity_question_ids(db, instance_id, activity.chapter_id, "practice", owner_id=activity.owner_id)
+        if activity.kind == "assessment"
+        else set()
+    )
+    assessment_occupied = (
+        chapter_activity_question_ids(db, instance_id, activity.chapter_id, "assessment", owner_id=activity.owner_id)
+        if activity.kind == "practice"
+        else set()
+    )
+    if activity.kind == "assessment" and question_ids:
+        from app.models import PracticeSession
+
+        requested_set = set(question_ids)
+        session_stmt = (
+            select(PracticeSession)
+            .join(Activity, Activity.id == PracticeSession.activity_id)
+            .where(
+                Activity.course_instance_id == instance_id,
+                Activity.chapter_id == activity.chapter_id,
+                Activity.kind == "practice",
+                Activity.deleted_at.is_(None),
+            )
+        )
+        if activity.owner_id is not None:
+            session_stmt = session_stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == activity.owner_id))
+        for session in db.scalars(session_stmt):
+            if any(isinstance(item, dict) and item.get("question_id") in requested_set for item in (session.items or [])):
+                raise HTTPException(409, "题目已进入本章学生练习个人题单，不能同时选入测验")
     for question_id in sorted(question_ids):
         question = db.scalar(select(Question).where(Question.id == question_id).with_for_update())
         if not question:
@@ -261,12 +292,51 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
                 raise HTTPException(422, "练习题型与类别不符，编程练习须配置公开样例")
             if (question.source or {}).get("usage") == "assessment":
                 raise HTTPException(422, "测验专用题目不能选入练习活动")
+            if question_id in assessment_occupied:
+                raise HTTPException(422, "题目已被本章测验使用，不能同时选入练习")
         if question.kind == "interactive" and activity.kind != "practice":
             raise HTTPException(422, "交互练习题只能用于练习活动")
+        if activity.kind == "assessment":
+            if (question.source or {}).get("usage") == "practice":
+                raise HTTPException(422, "练习专用题目不能选入测验活动")
+            if question_id in practice_occupied:
+                raise HTTPException(422, "题目已被本章练习使用，不能同时选入测验")
         if question.owner_id not in {None, activity.owner_id}:
             raise HTTPException(403, "题目必须属于活动教师或共享题库")
         if question.status != "ready":
             raise HTTPException(422, "只有已就绪题目可以用于活动")
         if activity.chapter_id not in question_chapter_ids(db, question.id):
             raise HTTPException(422, "题目必须关联活动所在章节")
-    set_activity_questions(db, activity, question_ids)
+    with db.begin_nested():
+        set_activity_questions(db, activity, question_ids)
+        db.flush()
+        if activity.kind == "assessment" and question_ids:
+            practice_stmt = select(Activity).where(
+                Activity.course_instance_id == instance_id,
+                Activity.chapter_id == activity.chapter_id,
+                Activity.kind == "practice",
+                Activity.deleted_at.is_(None),
+            )
+            if activity.owner_id is not None:
+                practice_stmt = practice_stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == activity.owner_id))
+            practices = list(db.scalars(practice_stmt))
+            for practice in practices:
+                rules = (practice.content or {}).get("practice_rules")
+                if rules is None or (practice.content or {}).get("published", True) is False:
+                    continue
+                goal_kp_ids = [goal["knowledge_point_id"] for goal in rules.get("goals", [])]
+                point_titles = (
+                    {
+                        pt.id: pt.title
+                        for pt in db.scalars(select(KnowledgePoint).where(KnowledgePoint.id.in_(goal_kp_ids)))
+                    }
+                    if goal_kp_ids
+                    else {}
+                )
+                try:
+                    allocate_initial(rules, candidate_pool(db, practice), shuffle=False, point_titles=point_titles)
+                except ValueError as exc:
+                    raise HTTPException(
+                        409,
+                        f"选入测验会导致本章已发布知识点练习「{practice.title}」题量不足：{exc}",
+                    ) from exc

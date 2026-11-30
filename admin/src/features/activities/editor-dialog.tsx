@@ -22,11 +22,13 @@ export function ActivityDialog({
   course,
   questions,
   candidates,
+  excludedConflictCount = 0,
 }: {
   editor: ReturnType<typeof useActivityEditor>;
   course: { data: Course | null };
   questions: { data: QuestionCandidate[] | null; error: string };
   candidates: QuestionCandidate[];
+  excludedConflictCount?: number;
 }) {
   const {
     editing,
@@ -116,11 +118,13 @@ export function ActivityDialog({
                     <PracticeGoalsEditor practiceKind={editor.practiceKind} rules={editor.rules}
                       points={(course.data?.knowledge_points ?? []).filter(point => point.chapter_id === chapter)}
                       candidates={questions.data ? candidates : null}
+                      excludedConflictCount={excludedConflictCount}
                       onChange={value => { editor.setRules(value); setDirty(true); }} />
               </>}] : []),
               ...(kind === "assessment" || (kind === "practice" && !editor.goalPractice) ?
                 [pickLabel, "题目顺序"].map(label => ({ label, content: <PaperEditor order={label === "题目顺序"} assessment={kind === "assessment"} programming={programming} courseId={editor.courseId} chapterId={chapter}
                   candidates={candidates} questions={questions.data ?? []} points={(course.data?.knowledge_points ?? []).filter(p => p.chapter_id === chapter)}
+                  excludedConflictCount={excludedConflictCount}
                   selected={selected} onChange={ids => { setSelected(ids); setDirty(true); }} /> })) : []),
               ...(!editor.goalPractice ? [{ label: "关联知识点", content: <KnowledgePointPicker
                   key={id}

@@ -120,6 +120,7 @@ def persist_generated_questions(
     chapter_id: int,
     raw_questions: Sequence[dict[str, Any]],
     page_origin: dict[int, tuple[int, int]],
+    usage: str = "both",
 ) -> tuple[list[str], int]:
     """Persist AI-generated objective questions as status='draft' under course lock."""
     lock_course_content(db, instance_id, exclusive=True)
@@ -201,6 +202,8 @@ def persist_generated_questions(
         difficulty = str(q.get("difficulty") or "").strip()
         if difficulty in {"易", "中", "难"}:
             source["difficulty"] = difficulty
+        if usage in {"practice", "assessment"}:
+            source["usage"] = usage
 
         stable_id = f"ai-{uuid.uuid4().hex[:12]}"
         payload = convert_generated_to_reborn(

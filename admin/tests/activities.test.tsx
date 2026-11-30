@@ -326,3 +326,54 @@ it("defaults PaperEditor to the special 全部 view, supports random draw, and l
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0].question_ids).toHaveLength(2);
 });
+
+it("enforces bidirectional usage and same-chapter conflict filtering with exclusion hints and usage badges", async () => {
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [],
+  };
+  const candidates = [
+    { id: "q-assess", title: "测验专用单选", kind: "single_choice", usage: "assessment" },
+    { id: "q-practice", title: "练习专用单选", kind: "single_choice", usage: "practice" },
+    { id: "q-in-prac", title: "已在练习使用的题", kind: "single_choice", usage: "both", used_in_practice: true },
+    { id: "q-in-exam", title: "已在测验使用的题", kind: "single_choice", usage: "both", used_in_assessment: true },
+    { id: "q-common", title: "通用单选", kind: "single_choice", usage: "both" },
+  ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
+
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/catalog")) return json(course);
+    if (url.includes("/question-candidates")) return json(candidates);
+    return json([]);
+  }));
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+
+  // Assessment excludes usage=practice and used_in_practice=true, and shows 1-question conflict hint + 测验专用 badge
+  await user.click(await screen.findByRole("button", { name: "新增测验" }));
+  await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
+  expect(await screen.findByRole("checkbox", { name: "测验专用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "已在测验使用的题" })).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "练习专用单选" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "已在练习使用的题" })).not.toBeInTheDocument();
+  expect(screen.getByText("测验专用")).toBeVisible();
+  expect(screen.getByText("已自动排除 1 道本章练习互斥题目")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  // Objective practice (fixed) excludes usage=assessment and used_in_assessment=true, and shows 1-question conflict hint + 练习专用 badge
+  await user.click(screen.getByRole("button", { name: "新增客观题练习" }));
+  await user.click(screen.getByRole("radio", { name: "固定题单" }));
+  await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
+  expect(await screen.findByRole("checkbox", { name: "练习专用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "已在练习使用的题" })).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "测验专用单选" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "已在测验使用的题" })).not.toBeInTheDocument();
+  expect(screen.getByText("练习专用")).toBeVisible();
+  expect(screen.getByText("已自动排除 1 道本章测验互斥题目")).toBeVisible();
+});

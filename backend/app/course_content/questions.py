@@ -102,7 +102,7 @@ def teacher_question_payload(db, question, user):
 def validate_practice_question_edit(db, question, body):
     """Check assigned work and the prospective bank before mutating a question."""
     from app.models import PracticeSession
-    from app.practice_rules import allocate_initial, candidate_pool, practice_question_available
+    from app.practice_rules import allocate_initial, candidate_pool, chapter_activity_question_ids, practice_question_available
 
     if question.kind is None:
         return
@@ -138,7 +138,16 @@ def validate_practice_question_edit(db, question, body):
             continue
         pool = candidate_pool(db, activity)
         category_matches = (body.kind == "python") == (activity.content.get("practice_kind") == "programming")
-        eligible = available and category_matches and activity.chapter_id in body.chapter_ids and question.owner_id in {None, activity.owner_id}
+        assessment_qids = chapter_activity_question_ids(
+            db, activity.course_instance_id, activity.chapter_id, "assessment", owner_id=activity.owner_id
+        )
+        eligible = (
+            available
+            and category_matches
+            and activity.chapter_id in body.chapter_ids
+            and question.owner_id in {None, activity.owner_id}
+            and question.id not in assessment_qids
+        )
         for point, choices in pool.items():
             if eligible and point in body.knowledge_point_ids:
                 choices[question.id] = body.kind
@@ -184,6 +193,8 @@ def stage_question(db, user, question, body):
                 raise HTTPException(409, "题目仍被练习引用，请保留对应题型及编程练习的公开样例")
             if (body.source or {}).get("usage") == "assessment":
                 raise HTTPException(409, "题目仍被练习引用，不能设为测验专用")
+        if activity.kind == "assessment" and (body.source or {}).get("usage") == "practice":
+            raise HTTPException(409, "题目仍被测验引用，不能设为练习专用")
     if any(activity.chapter_id not in body.chapter_ids for activity in bound):
         raise HTTPException(409, "题目仍被活动引用，不能移除所用章节")
     validate_practice_question_edit(db, question, body)
@@ -252,6 +263,7 @@ def question_page(
     reviewable=False,
     difficulty=None,
     coding_type=None,
+    usage=None,
 ):
     from app.course_content.catalog import page_window, point_detail
 
@@ -291,6 +303,12 @@ def question_page(
         query = query.where(Question.kind == "python", coding_type_col.is_(None) | (coding_type_col == ""))
     elif coding_type in CODING_TYPES:
         query = query.where(Question.kind == "python", coding_type_col == coding_type)
+    if usage == "both":
+        query = query.where(Question.kind != "interactive", usage_col.is_(None) | (usage_col == "") | (usage_col == "both"))
+    elif usage == "practice":
+        query = query.where((usage_col == "practice") | (Question.kind == "interactive"))
+    elif usage == "assessment":
+        query = query.where(usage_col == "assessment")
     meta, window = page_window(
         db,
         query.order_by(
@@ -332,14 +350,22 @@ def question_detail(db, user, course_id, question_id):
 
 def chapter_candidates(db, user, course_id, chapter_id):
     from app.course_content.catalog import visible_points
+    from app.practice_rules import chapter_activity_question_ids
 
-    instance_id = teacher_instance_id(db, user, course_id)
+    course = own_course(db, user, course_id)
+    instance_id = course.id
+    owner_id = course.teacher_id
+    assessment_qids = chapter_activity_question_ids(db, instance_id, chapter_id, "assessment", owner_id=owner_id)
+    practice_qids = chapter_activity_question_ids(db, instance_id, chapter_id, "practice", owner_id=owner_id)
     query = select(Question).join(QuestionChapter, QuestionChapter.question_id == Question.id).join(
         Chapter, Chapter.id == QuestionChapter.chapter_id).where(
-        Question.course_instance_id == instance_id, Chapter.course_instance_id == instance_id, Chapter.id == chapter_id)
+        Question.course_instance_id == instance_id,
+        Chapter.course_instance_id == instance_id,
+        Chapter.id == chapter_id,
+        Question.owner_id.is_(None) | (Question.owner_id == owner_id),
+    )
     if user.role != "admin":
-        query = query.where((Question.owner_id.is_(None) | (Question.owner_id == user.id))
-                            & (Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id)))
+        query = query.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
     query = query.with_only_columns(
             Question.id, Question.title, Question.kind, Question.status, Question.owner_id,
             func.substr(Question.prompt, 1, 160).label("prompt_preview"),
@@ -355,7 +381,12 @@ def chapter_candidates(db, user, course_id, chapter_id):
         if row.id not in by_id:
             candidate = dict(row)
             del candidate["knowledge_point_id"]
-            by_id[row.id] = dict(candidate, knowledge_point_ids=[])
+            by_id[row.id] = dict(
+                candidate,
+                knowledge_point_ids=[],
+                used_in_assessment=row.id in assessment_qids,
+                used_in_practice=row.id in practice_qids,
+            )
         if row.knowledge_point_id is not None:
             by_id[row.id]["knowledge_point_ids"].append(row.knowledge_point_id)
     return list(by_id.values())

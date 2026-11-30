@@ -763,3 +763,96 @@ def test_exercises_generate_concurrent_cancel_checks_are_thread_safe(client, db,
     assert snap["status"] == "done", snap
     assert snap["error"] == ""
     assert snap["result"]["created"] == 4
+
+
+def test_exercises_generate_persists_usage_and_retry_preserves_it(client, db, teacher, classroom, monkeypatch) -> None:
+    from app.course_studio import exercise_store
+    from app.course_studio.models import CourseStudioJob
+
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "deepseek-chat")
+    instance_id = db.info["fixture_course_instance_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == instance_id).order_by(Chapter.id))
+    mat = _sample_material(db, instance_id, chapter.id, teacher["id"])
+    kp = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id == chapter.id))
+
+    counter = {"n": 0}
+
+    def fake_chat_json(self, messages, **kwargs):
+        counter["n"] += 1
+        idx = counter["n"]
+        return (
+            {
+                "questions": [
+                    {
+                        "type": "judge",
+                        "question": f"用途持久化测试第 {idx} 题：Python 使用缩进表达代码块结构。",
+                        "options": {"a": "正确", "b": "错误"},
+                        "answer": "a",
+                        "explanation": "Python 以缩进划分作用域。",
+                        "knowledge_points": [kp.title],
+                        "page_number": 2,
+                    }
+                ]
+            },
+            {},
+        )
+
+    monkeypatch.setattr(studio_llm.LLMClient, "chat_json", fake_chat_json)
+
+    for requested_usage, expected_source_usage in (("assessment", "assessment"), ("practice", "practice"), ("both", None)):
+        res = client.post(
+            f"/api/teacher/courses/{instance_id}/course-studio/chapters/{chapter.id}/exercises/generate",
+            json={"material_id": mat.id, "counts": {"true_false": 1}, "usage": requested_usage},
+            headers=teacher["headers"],
+        )
+        assert res.status_code == 202, res.text
+        job_id = res.json()["id"]
+        assert course_studio_jobs.run_next(db) is True
+        snap = client.get(f"/api/teacher/courses/{instance_id}/course-studio/jobs/{job_id}", headers=teacher["headers"]).json()
+        assert snap["status"] == "done", snap
+        qid = snap["result"]["question_ids"][0]
+        q = db.get(Question, qid)
+        assert (q.source or {}).get("usage") == expected_source_usage
+
+    # Retry preserves usage in payload
+    failed_job = CourseStudioJob(
+        course_instance_id=instance_id,
+        kind="exercises_generate",
+        scope_key=f"chapter:{chapter.id}:exercises",
+        status="failed",
+        payload={"chapter_id": chapter.id, "material_id": mat.id, "counts": {"true_false": 1}, "difficulty": "balanced", "usage": "practice"},
+        progress={"done": 0, "total": 1, "message": "failed"},
+        error="boom",
+    )
+    db.add(failed_job)
+    db.commit()
+    retried = client.post(
+        f"/api/teacher/courses/{instance_id}/course-studio/jobs/{failed_job.id}/retry",
+        headers=teacher["headers"],
+    )
+    assert retried.status_code == 202, retried.text
+    new_job = db.get(CourseStudioJob, retried.json()["id"])
+    assert new_job.payload["usage"] == "practice"
+
+    # Direct store helper test (covers fallback call path too)
+    direct_ids, _ = exercise_store.persist_generated_questions(
+        db,
+        instance_id=instance_id,
+        chapter_id=chapter.id,
+        raw_questions=[
+            {
+                "type": "fill_blank",
+                "question": "直接入库用途测试：Python 声明函数的关键字是 ____。",
+                "options": {},
+                "answer": ["def"],
+                "explanation": "def 定义函数。",
+                "knowledge_points": [kp.title],
+                "page": 2,
+            }
+        ],
+        page_origin={},
+        usage="assessment",
+    )
+    assert len(direct_ids) == 1
+    assert db.get(Question, direct_ids[0]).source.get("usage") == "assessment"
