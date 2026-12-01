@@ -48,6 +48,22 @@ type CodingCounts = {
 
 const EMPTY_COUNTS: ObjectiveCounts = { single: 4, multiple: 2, true_false: 2, fill_blank: 2 };
 const ZERO_COUNTS: ObjectiveCounts = { single: 0, multiple: 0, true_false: 0, fill_blank: 0 };
+const DEFAULT_QUICK_ADD_STEPS: Record<keyof ObjectiveCounts, number> = {
+  single: 1,
+  multiple: 1,
+  true_false: 1,
+  fill_blank: 1,
+};
+const DEFAULT_QUICK_ADD_INPUTS: Record<keyof ObjectiveCounts, string> = {
+  single: "1",
+  multiple: "1",
+  true_false: "1",
+  fill_blank: "1",
+};
+
+function normalizeQuickAddStep(step: number): number {
+  return Math.max(1, Math.min(20, Math.trunc(step) || 1));
+}
 const CHAPTER_PRESETS: { label: string; counts: ObjectiveCounts }[] = [
   { label: "精简 6 题", counts: { single: 2, multiple: 1, true_false: 2, fill_blank: 1 } },
   { label: "标准 10 题", counts: { single: 4, multiple: 2, true_false: 2, fill_blank: 2 } },
@@ -104,6 +120,10 @@ function DialogBody({
   const [difficulty, setDifficulty] = useState<ExerciseDifficulty>("balanced");
   const [objectiveUsage, setObjectiveUsage] = useState<CodingExerciseUsage>("both");
   const [quotas, setQuotas] = useState<Record<number, ObjectiveCounts>>({});
+  const [quickAddSteps, setQuickAddSteps] =
+    useState<Record<keyof ObjectiveCounts, number>>(DEFAULT_QUICK_ADD_STEPS);
+  const [quickAddInputs, setQuickAddInputs] =
+    useState<Record<keyof ObjectiveCounts, string>>(DEFAULT_QUICK_ADD_INPUTS);
 
   // Coding generation state
   const [codingCounts, setCodingCounts] = useState<CodingCounts>(DEFAULT_CODING_COUNTS);
@@ -226,6 +246,42 @@ function DialogBody({
       }
       return next;
     });
+  }
+
+  function handleQuickAddInputChange(field: keyof ObjectiveCounts, raw: string) {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setQuickAddInputs((prev) => ({ ...prev, [field]: "" }));
+      setQuickAddSteps((prev) => ({ ...prev, [field]: 0 }));
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isNaN(parsed)) {
+      setQuickAddInputs((prev) => ({ ...prev, [field]: "" }));
+      setQuickAddSteps((prev) => ({ ...prev, [field]: 0 }));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(20, parsed));
+    setQuickAddInputs((prev) => ({ ...prev, [field]: String(clamped) }));
+    setQuickAddSteps((prev) => ({ ...prev, [field]: clamped }));
+  }
+
+  function handleQuickAddBlur(field: keyof ObjectiveCounts) {
+    const normalized = normalizeQuickAddStep(quickAddSteps[field]);
+    setQuickAddSteps((prev) => (prev[field] === normalized ? prev : { ...prev, [field]: normalized }));
+    setQuickAddInputs((prev) =>
+      prev[field] === String(normalized) ? prev : { ...prev, [field]: String(normalized) },
+    );
+  }
+
+  function applyQuickAdd(field: keyof ObjectiveCounts) {
+    if (submitting || filteredPoints.length === 0) return;
+    const step = normalizeQuickAddStep(quickAddSteps[field]);
+    setQuickAddSteps((prev) => (prev[field] === step ? prev : { ...prev, [field]: step }));
+    setQuickAddInputs((prev) =>
+      prev[field] === String(step) ? prev : { ...prev, [field]: String(step) },
+    );
+    batchAdjustVisible(field, step);
   }
 
   function clearVisible() {
@@ -731,19 +787,58 @@ function DialogBody({
                     <span className="text-muted-foreground">
                       快捷填充（当前 {filteredPoints.length} 个知识点）：
                     </span>
-                    {TYPE_FIELDS.map((f) => (
-                      <Button
-                        key={f.key}
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        className="h-6 bg-background px-2 text-[11px]"
-                        disabled={submitting || filteredPoints.length === 0}
-                        onClick={() => batchAdjustVisible(f.key, 1)}
-                      >
-                        <Plus size={11} /> 各 +1 {f.shortLabel}
-                      </Button>
-                    ))}
+                    {TYPE_FIELDS.map((f) => {
+                      const quickAddDisabled = submitting || filteredPoints.length === 0;
+                      const effectiveStep = normalizeQuickAddStep(quickAddSteps[f.key]);
+                      return (
+                        <div
+                          key={f.key}
+                          className={`inline-flex items-center rounded-[min(var(--radius-md),10px)] border border-border bg-background text-[11px] font-medium transition-colors ${
+                            quickAddDisabled ? "opacity-50" : ""
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={quickAddDisabled}
+                            aria-label={`各加 ${effectiveStep} ${f.shortLabel}`}
+                            className="inline-flex h-6 items-center gap-0.5 rounded-l-[min(var(--radius-md),10px)] px-1.5 text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+                            onClick={() => applyQuickAdd(f.key)}
+                          >
+                            <Plus size={11} aria-hidden="true" />
+                            <span>各加</span>
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={20}
+                            step={1}
+                            disabled={quickAddDisabled}
+                            aria-label={`每知识点新增${f.label}数量`}
+                            value={quickAddInputs[f.key]}
+                            className="h-6 w-8 border-x border-border/70 bg-muted/40 px-1 text-center text-[11px] font-medium tabular-nums outline-none transition-colors focus:relative focus:z-10 focus:bg-background focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none disabled:cursor-not-allowed"
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => handleQuickAddInputChange(f.key, e.target.value)}
+                            onBlur={() => handleQuickAddBlur(f.key)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                applyQuickAdd(f.key);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={quickAddDisabled}
+                            aria-label={`添加 ${effectiveStep} 道${f.shortLabel}`}
+                            className="inline-flex h-6 items-center rounded-r-[min(var(--radius-md),10px)] px-1.5 text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+                            onClick={() => applyQuickAdd(f.key)}
+                          >
+                            {f.shortLabel}
+                          </button>
+                        </div>
+                      );
+                    })}
                     {(sectionFilter !== "all" || pointSearch.trim()) && filteredPoints.length > 0 && (
                       <Button
                         type="button"

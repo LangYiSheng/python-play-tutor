@@ -285,13 +285,13 @@ it("supports one-click approve, batch approve, and hides completed AI jobs from 
   // One-click row approve
   await user.click(await screen.findByRole("button", { name: "通过待审第一题" }));
   await waitFor(() => expect(updates).toHaveLength(1));
-  expect(updates[0]).toEqual({ path: "/api/teacher/courses/12/questions/q1", body: { status: "ready" } });
+  expect(updates[0]).toEqual({ path: "/api/teacher/courses/12/questions/q1", body: { status: "ready", expected_status: "draft" } });
 
   // Batch approve selected rows
   await user.click(screen.getByRole("checkbox", { name: "选择待审第二题" }));
   await user.click(await screen.findByRole("button", { name: /批量通过审核/ }));
   await waitFor(() => expect(updates).toHaveLength(2));
-  expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/q2", body: { status: "ready" } });
+  expect(updates[1]).toEqual({ path: "/api/teacher/courses/12/questions/q2", body: { status: "ready", expected_status: "draft" } });
 });
 
 it("allows collapsing and reopening AI job panel while generation is running", async () => {
@@ -1820,4 +1820,193 @@ it("allows lowered publishing on shortage in both fixed and goals modes, while b
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
   expect(await screen.findByRole("button", { name: "创建并发布活动" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存为草稿" })).toBeEnabled();
+});
+
+it("approves all reviewable drafts across pages while skipping interactive questions", async () => {
+  const listQueries: URLSearchParams[] = [];
+  const updates: { path: string; body: Record<string, unknown> }[] = [];
+  let approvedIds = new Set<string>();
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.includes("/questions/") && init?.method === "PUT") {
+      const id = decodeURIComponent(url.pathname.split("/questions/")[1] ?? "");
+      approvedIds.add(id);
+      updates.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+      return json({ ok: true });
+    }
+    if (url.pathname.endsWith("/questions")) {
+      listQueries.push(url.searchParams);
+      const size = Number(url.searchParams.get("size") || 10);
+      const page = Number(url.searchParams.get("page") || 1);
+      if (size === 100 && url.searchParams.get("status") === "draft" && url.searchParams.get("reviewable") === "true") {
+        if (page === 1) {
+          return json({
+            page: 1,
+            total: 4,
+            items: [
+              { id: "q-draft-1", title: "第一页单选草稿", kind: "single_choice", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+              { id: "q-draft-2", title: "第一页编程草稿", kind: "python", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+            ],
+          });
+        }
+        return json({
+          page: 2,
+          total: 4,
+          items: [
+            { id: "q-draft-3", title: "第二页填空草稿", kind: "fill", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+            { id: "q-draft-int", title: "第二页交互练习草稿", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
+          ],
+        });
+      }
+      return json({
+        page: 1,
+        total: 4,
+        items: [
+          {
+            id: "q-draft-1",
+            title: "第一页单选草稿",
+            kind: "single_choice",
+            source_type: "ai_generated",
+            status: approvedIds.has("q-draft-1") ? "ready" : "draft",
+            chapter_ids: [17],
+          },
+          {
+            id: "q-draft-2",
+            title: "第一页编程草稿",
+            kind: "python",
+            source_type: "ai_generated",
+            status: approvedIds.has("q-draft-2") ? "ready" : "draft",
+            chapter_ids: [17],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank");
+  const user = userEvent.setup();
+  render(<AssessmentsPage courseId={12} />);
+
+  // Initial load renders the approve-all button without issuing extra /questions requests
+  expect(await screen.findByRole("button", { name: /快速审题（2）/ })).toBeVisible();
+  const approveAllBtn = screen.getByRole("button", { name: "一键通过全部待审" });
+  expect(approveAllBtn).toBeVisible();
+  expect(listQueries).toHaveLength(1);
+
+  // Opening dialog fetches all pages of reviewable drafts on demand
+  await user.click(approveAllBtn);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("一键通过全部待审核题目")).toBeVisible();
+  expect(
+    await within(dialog).findByText((_, el) =>
+      el?.tagName === "P" && Boolean(el.textContent?.includes("将把当前范围下的 3 道待审核题目全部设为可用")),
+    ),
+  ).toBeVisible();
+  expect(
+    within(dialog).getByText((_, el) =>
+      el?.tagName === "P" && Boolean(el.textContent?.includes("其中 1 道交互练习题需在题目编辑器中试答校验后单独通过，本次将自动跳过。")),
+    ),
+  ).toBeVisible();
+
+  const batchFetchParams = listQueries.filter((p) => p.get("size") === "100");
+  expect(batchFetchParams.map((p) => [p.get("page"), p.get("status"), p.get("reviewable")])).toEqual([
+    ["1", "draft", "true"],
+    ["2", "draft", "true"],
+  ]);
+
+  // Confirming approves only the 3 non-interactive drafts and reloads the table
+  await user.click(within(dialog).getByRole("button", { name: "确认全部通过" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  expect(updates.map((u) => u.path).sort()).toEqual([
+    "/api/teacher/courses/12/questions/q-draft-1",
+    "/api/teacher/courses/12/questions/q-draft-2",
+    "/api/teacher/courses/12/questions/q-draft-3",
+  ]);
+  expect(updates.every((u) => u.body.status === "ready" && u.body.expected_status === "draft")).toBe(true);
+  // Table reloaded after completion
+  await waitFor(() => {
+    const pageLoads = listQueries.filter((p) => p.get("size") === "10");
+    expect(pageLoads.length).toBeGreaterThanOrEqual(2);
+  });
+  approvedIds = new Set();
+});
+
+it("disables confirm when only interactive drafts exist and keeps dialog open on partial failure", async () => {
+  let failSecond = false;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.includes("/questions/") && init?.method === "PUT") {
+      if (failSecond && url.pathname.endsWith("/q-fail")) {
+        return json({ detail: "题目选项不足" }, 400);
+      }
+      return json({ ok: true });
+    }
+    if (url.pathname.endsWith("/questions")) {
+      const size = Number(url.searchParams.get("size") || 10);
+      if (size === 100 && !failSecond) {
+        return json({
+          page: 1,
+          total: 1,
+          items: [
+            { id: "q-only-int", title: "仅交互题", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
+          ],
+        });
+      }
+      if (size === 100 && failSecond) {
+        return json({
+          page: 1,
+          total: 2,
+          items: [
+            { id: "q-ok", title: "正常待审题", kind: "single_choice", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+            { id: "q-fail", title: "缺选项待审题", kind: "multiple_choice", source_type: "ai_generated", status: "draft", chapter_ids: [17] },
+          ],
+        });
+      }
+      return json({
+        page: 1,
+        total: 1,
+        items: [
+          { id: "q-only-int", title: "仅交互题", kind: "interactive", source_type: "imported", status: "draft", chapter_ids: [17] },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank");
+  const user = userEvent.setup();
+  render(<AssessmentsPage courseId={12} />);
+
+  await user.click(await screen.findByRole("button", { name: "一键通过全部待审" }));
+  let dialog = await screen.findByRole("dialog");
+  expect(
+    await within(dialog).findByText("当前范围下没有可直接一键通过的待审核题目。"),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "确认全部通过" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  // Partial failure keeps dialog open and displays error summary
+  failSecond = true;
+  await user.click(screen.getByRole("button", { name: "一键通过全部待审" }));
+  dialog = await screen.findByRole("dialog");
+  const confirmBtn = await within(dialog).findByRole("button", { name: "确认全部通过" });
+  await waitFor(() => expect(confirmBtn).toBeEnabled());
+  await user.click(confirmBtn);
+
+  expect(
+    await within(dialog).findByText(/已通过 1 道，1 道未通过（首条失败原因：缺选项待审题：题目选项不足）/),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "重试未通过题目" })).toBeEnabled();
 });

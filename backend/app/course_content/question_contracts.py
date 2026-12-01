@@ -94,6 +94,7 @@ class QuestionUpdate(BaseModel):
     knowledge_point_ids: list[int] | None = None
     source_type: Literal["ai_generated", "imported"] | None = None
     status: Literal["draft", "ready", "disabled"] | None = None
+    expected_status: Literal["draft", "ready", "disabled"] | None = None
     options: list | None = None
     samples: list | None = None
     hints: list[str] | None = None

@@ -7,7 +7,7 @@ from sqlalchemy import select, func
 from app.assistant_context import TurnState
 from app.content_relations import set_activity_questions
 from app.course_content.question_contracts import QuestionInput
-from app.models import Submission
+from app.models import Chapter, Submission
 from app.question_types import QUESTION_TYPES, QuestionKind, grade_answer, question_type
 
 
@@ -99,3 +99,48 @@ def test_multiple_choice_assessment_restores_draft_and_locks(client, db, teacher
     assert submitted.json()["locked"] and submitted.json()["score"] == 100
     changed = client.put(url, headers=student["headers"], json={"classroom_id": classroom["id"], "revision": saved["revision"], "answers": []})
     assert changed.status_code == 409
+
+
+def test_update_question_expected_status_guard(client, db, teacher, classroom):
+    chapter = db.scalar(select(Chapter.id).limit(1))
+    base = f"/api/teacher/courses/{classroom['course_id']}/questions"
+    created = client.post(
+        base,
+        headers=teacher["headers"],
+        json={
+            "id": "q-guard-draft",
+            "title": "草稿防覆盖测试",
+            "kind": "single_choice",
+            "prompt": "1+1=?",
+            "options": ["1", "2"],
+            "answer": "2",
+            "status": "draft",
+            "chapter_ids": [chapter],
+        },
+    )
+    assert created.status_code == 201, created.text
+    qid = created.json()["id"]
+    # Disable the question first (simulating another reviewer disabling it after preview).
+    disabled = client.put(f"{base}/{qid}", headers=teacher["headers"], json={"status": "disabled"})
+    assert disabled.status_code == 200 and disabled.json()["status"] == "disabled"
+    # Approving with expected_status="draft" must fail with 409 and keep status="disabled".
+    stale = client.put(
+        f"{base}/{qid}",
+        headers=teacher["headers"],
+        json={"status": "ready", "expected_status": "draft"},
+    )
+    assert stale.status_code == 409
+    assert client.get(f"{base}/{qid}", headers=teacher["headers"]).json()["status"] == "disabled"
+    # Explicit transition with matching expected_status succeeds.
+    reopen = client.put(
+        f"{base}/{qid}",
+        headers=teacher["headers"],
+        json={"status": "draft", "expected_status": "disabled"},
+    )
+    assert reopen.status_code == 200 and reopen.json()["status"] == "draft"
+    approved = client.put(
+        f"{base}/{qid}",
+        headers=teacher["headers"],
+        json={"status": "ready", "expected_status": "draft"},
+    )
+    assert approved.status_code == 200 and approved.json()["status"] == "ready"

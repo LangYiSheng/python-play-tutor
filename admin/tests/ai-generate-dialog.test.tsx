@@ -83,7 +83,7 @@ it("renders wide section-grouped quota matrix with quick-fill and submits point 
   await user.click(screen.getByRole("combobox", { name: "按小节筛选" }));
   await user.click(await screen.findByRole("option", { name: "计算工具演变" }));
   expect(screen.queryByText("计算思维的特征")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /各 \+1 单选/ }));
+  await user.click(screen.getByRole("button", { name: /各加 1 单选/ }));
   expect(screen.getByText("已配 2 个知识点 · 共 2 题")).toBeVisible();
 
   // Directly edit one cell (multiple choice for 机械式计算工具)
@@ -209,11 +209,112 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
   expect(pointsUsageSelect).toBeVisible();
   await user.click(pointsUsageSelect);
   await user.click(await screen.findByRole("option", { name: "练习专用" }));
-  await user.click(screen.getByRole("button", { name: /各 \+1 单选/ }));
+  await user.click(screen.getByRole("button", { name: /各加 1 单选/ }));
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(2));
   expect(submittedBodies[1]).toEqual({
     usage: "practice",
     point_quotas: [{ knowledge_point_id: 21, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
+  });
+});
+
+it("supports custom inline quick-add step via click, Enter key, and blur fallback", async () => {
+  const submittedBodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) {
+      return json({
+        chapters: [
+          {
+            id: 1,
+            stable_id: "ch-1",
+            title: "计算思维",
+            order_index: 1,
+            materials: [{ id: 2, stable_id: "m-2", title: "第一章课件", kind: "presentation", pages: 20 }],
+            points: [
+              {
+                id: 11,
+                stable_id: "kp-11",
+                chapter_id: 1,
+                title: "早期计算工具演变",
+                section: "1.1 计算工具演变",
+                brief: "",
+                question_count: 1,
+                sources: [],
+              },
+              {
+                id: 12,
+                stable_id: "kp-12",
+                chapter_id: 1,
+                title: "机械式计算工具",
+                section: "1.1 计算工具演变",
+                brief: "",
+                question_count: 0,
+                sources: [],
+              },
+              {
+                id: 13,
+                stable_id: "kp-13",
+                chapter_id: 1,
+                title: "计算思维的特征",
+                section: "1.2 计算思维概述",
+                brief: "",
+                question_count: 2,
+                sources: [],
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
+      submittedBodies.push(JSON.parse(String(init.body)));
+      return json({ id: "job-custom-step", kind: "exercises_generate", status: "queued" });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+
+  await user.click(await screen.findByRole("button", { name: /按知识点配额（3）/ }));
+
+  // Filter to section with 2 points
+  await user.click(screen.getByRole("combobox", { name: "按小节筛选" }));
+  await user.click(await screen.findByRole("option", { name: "计算工具演变" }));
+
+  // Edit single choice quick-add step to 3 and click the left button
+  const singleStepInput = screen.getByLabelText("每知识点新增单选题数量");
+  expect(singleStepInput).toHaveValue(1);
+  await user.clear(singleStepInput);
+  await user.type(singleStepInput, "3");
+  expect(singleStepInput).toHaveValue(3);
+  await user.click(screen.getByRole("button", { name: "各加 3 单选" }));
+  expect(screen.getByText("已配 2 个知识点 · 共 6 题")).toBeVisible();
+
+  // Edit true/false quick-add step to 2 and press Enter (must NOT submit the form)
+  const tfStepInput = screen.getByLabelText("每知识点新增判断题数量");
+  await user.clear(tfStepInput);
+  await user.type(tfStepInput, "2{Enter}");
+  expect(submittedBodies).toHaveLength(0);
+  expect(screen.getByText("已配 2 个知识点 · 共 10 题")).toBeVisible();
+
+  // Clear multiple choice step -> temporarily empty -> blur falls back to 1 -> click right-side label button
+  const multiStepInput = screen.getByLabelText("每知识点新增多选题数量");
+  await user.clear(multiStepInput);
+  expect(multiStepInput).toHaveValue(null);
+  await user.tab();
+  expect(multiStepInput).toHaveValue(1);
+  await user.click(screen.getByRole("button", { name: "添加 1 道多选" }));
+  expect(screen.getByText("已配 2 个知识点 · 共 12 题")).toBeVisible();
+
+  // Submit sends exact combined point_quotas only for filtered section points
+  await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
+  await waitFor(() => expect(submittedBodies).toHaveLength(1));
+  expect(submittedBodies[0]).toEqual({
+    point_quotas: [
+      { knowledge_point_id: 11, single: 3, multiple: 1, true_false: 2, fill_blank: 0 },
+      { knowledge_point_id: 12, single: 3, multiple: 1, true_false: 2, fill_blank: 0 },
+    ],
   });
 });

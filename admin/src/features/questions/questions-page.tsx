@@ -13,6 +13,14 @@ import {
 } from "@/components/table-delete";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -27,7 +35,18 @@ import { api, errorMessage, scoped } from "@/lib/api";
 import type { Course, Material, Point, Question } from "@/lib/types";
 import { useCatalogPage } from "@/lib/use-catalog-page";
 import { useResource } from "@/lib/use-resource";
-import { Check, CheckCheck, Pencil, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
+import {
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -53,7 +72,15 @@ type QuestionRow = Pick<
   created_at?: string | null;
 };
 
+type QuestionPageResponse = {
+  items: QuestionRow[];
+  page: number;
+  total: number;
+};
+
 const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const APPROVE_ALL_PAGE_SIZE = 100;
+const APPROVE_ALL_CONCURRENCY = 4;
 
 function parseCreatedAtMs(value?: string | null): number | null {
   if (!value) return null;
@@ -182,12 +209,33 @@ export function Questions({
     open ? scoped("/teacher/materials", courseId) : null,
   );
   const pending = useRef<AbortController | null>(null);
+  const approveAllAbortRef = useRef<AbortController | null>(null);
   const [detailError, setDetailError] = useState("");
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
+  const [approveAllOpen, setApproveAllOpen] = useState(false);
+  const [approveAllLoading, setApproveAllLoading] = useState(false);
+  const [approveAllLoadError, setApproveAllLoadError] = useState("");
+  const [approveAllTargets, setApproveAllTargets] = useState<{
+    approvable: QuestionRow[];
+    interactiveSkipped: QuestionRow[];
+    truncatedTotal: number | null;
+  }>({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+  const [approveAllSubmitting, setApproveAllSubmitting] = useState(false);
+  const [approveAllProgress, setApproveAllProgress] = useState<{ done: number; total: number }>({
+    done: 0,
+    total: 0,
+  });
+  const [approveAllResultError, setApproveAllResultError] = useState("");
 
-  useEffect(() => () => pending.current?.abort(), [courseId]);
+  useEffect(
+    () => () => {
+      pending.current?.abort();
+      approveAllAbortRef.current?.abort();
+    },
+    [courseId],
+  );
 
   const edit = useCallback(
     async (row: QuestionRow | null) => {
@@ -235,6 +283,7 @@ export function Questions({
     try {
       await api.put(scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId), {
         status: "ready",
+        ...(row.status === "draft" ? { expected_status: "draft" } : {}),
       });
       toast.add({ title: `已通过审核：${row.title.slice(0, 24)}`, type: "success" });
       list.reload();
@@ -258,6 +307,7 @@ export function Questions({
         try {
           await api.put(scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId), {
             status: "ready",
+            ...(row.status === "draft" ? { expected_status: "draft" } : {}),
           });
           okCount += 1;
         } catch (cause) {
@@ -282,13 +332,186 @@ export function Questions({
     }
   }
 
+  function handleApproveAllOpenChange(next: boolean) {
+    if (!next && approveAllSubmitting) return;
+    if (!next) {
+      approveAllAbortRef.current?.abort();
+      approveAllAbortRef.current = null;
+      setApproveAllOpen(false);
+      setApproveAllLoading(false);
+      setApproveAllLoadError("");
+      setApproveAllResultError("");
+      setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+      setApproveAllProgress({ done: 0, total: 0 });
+    }
+  }
+
+  async function openApproveAllDialog() {
+    if (batchApproving || approveAllSubmitting) return;
+    approveAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    approveAllAbortRef.current = controller;
+
+    setApproveAllOpen(true);
+    setApproveAllLoading(true);
+    setApproveAllLoadError("");
+    setApproveAllResultError("");
+    setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+    setApproveAllProgress({ done: 0, total: 0 });
+
+    try {
+      const allItems: QuestionRow[] = [];
+      const seenIds = new Set<string>();
+      let page = 1;
+      let total = 0;
+      let fetchedCount = 0;
+      const trimmedQuery = query.trim();
+
+      while (true) {
+        const params = new URLSearchParams({
+          page: String(page),
+          size: String(APPROVE_ALL_PAGE_SIZE),
+          status: "draft",
+          reviewable: "true",
+        });
+        if (trimmedQuery) params.set("search", trimmedQuery);
+        if (sourceFilter !== "all") params.set("source", sourceFilter);
+        if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
+        if (usageFilter !== "all") params.set("usage", usageFilter);
+        if (kindFilter !== "all") params.set("kind", kindFilter);
+        if (kindFilter === "python" && codingTypeFilter !== "all") {
+          params.set("coding_type", codingTypeFilter);
+        }
+        if (chapterFilter !== "all") params.set("chapter_id", chapterFilter);
+        if (pointId) params.set("knowledge_point_id", pointId);
+
+        const res = await api.get<QuestionPageResponse>(
+          scoped(`/teacher/questions?${params.toString()}`, courseId),
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+
+        const pageItems = Array.isArray(res.items) ? res.items : [];
+        total = typeof res.total === "number" ? res.total : pageItems.length;
+        fetchedCount += pageItems.length;
+        let added = 0;
+        for (const item of pageItems) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            allItems.push(item);
+            added += 1;
+          }
+        }
+        if (pageItems.length === 0 || fetchedCount >= total || added === 0 || page >= 50) {
+          break;
+        }
+        page += 1;
+      }
+
+      if (controller.signal.aborted) return;
+      const approvable = allItems.filter((item) => item.kind !== "interactive");
+      const interactiveSkipped = allItems.filter((item) => item.kind === "interactive");
+      setApproveAllTargets({
+        approvable,
+        interactiveSkipped,
+        truncatedTotal: total > fetchedCount ? total : null,
+      });
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setApproveAllLoadError(errorMessage(cause));
+      }
+    } finally {
+      if (!controller.signal.aborted && approveAllAbortRef.current === controller) {
+        approveAllAbortRef.current = null;
+        setApproveAllLoading(false);
+      }
+    }
+  }
+
+  async function confirmApproveAll() {
+    const targets = approveAllTargets.approvable;
+    if (targets.length === 0 || approveAllSubmitting || batchApproving) return;
+
+    approveAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    approveAllAbortRef.current = controller;
+
+    setApproveAllSubmitting(true);
+    setBatchApproving(true);
+    setApproveAllResultError("");
+    setApproveAllProgress({ done: 0, total: targets.length });
+
+    let cursor = 0;
+    let done = 0;
+    let okCount = 0;
+    const failureEntries: { index: number; row: QuestionRow; message: string }[] = [];
+    const workerCount = Math.min(APPROVE_ALL_CONCURRENCY, targets.length);
+
+    try {
+      async function worker() {
+        while (cursor < targets.length) {
+          if (controller.signal.aborted) return;
+          const index = cursor;
+          cursor += 1;
+          const row = targets[index];
+          try {
+            await api.put(
+              scoped(`/teacher/questions/${encodeURIComponent(row.id)}`, courseId),
+              { status: "ready", expected_status: "draft" },
+              controller.signal,
+            );
+            okCount += 1;
+          } catch (cause) {
+            if (controller.signal.aborted) return;
+            failureEntries.push({
+              index,
+              row,
+              message: `${row.title.slice(0, 18)}：${errorMessage(cause)}`,
+            });
+          } finally {
+            if (!controller.signal.aborted) {
+              done += 1;
+              setApproveAllProgress({ done, total: targets.length });
+            }
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      if (controller.signal.aborted) return;
+
+      deletion.clear();
+      list.reload();
+
+      if (failureEntries.length === 0) {
+        setApproveAllOpen(false);
+        setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
+        setApproveAllProgress({ done: 0, total: 0 });
+        toast.add({ title: `已一键通过 ${okCount} 道待审核题目`, type: "success" });
+      } else {
+        failureEntries.sort((a, b) => a.index - b.index);
+        const failedRows = failureEntries.map((entry) => entry.row);
+        setApproveAllTargets((prev) => ({ ...prev, approvable: failedRows }));
+        setApproveAllResultError(
+          `已通过 ${okCount} 道，${failureEntries.length} 道未通过（首条失败原因：${failureEntries[0].message}）`,
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted && approveAllAbortRef.current === controller) {
+        approveAllAbortRef.current = null;
+        setApproveAllSubmitting(false);
+        setBatchApproving(false);
+      }
+    }
+  }
+
   const startFastReview = useCallback(() => {
     const firstTarget = draftRows[0] ?? visible[0];
     if (firstTarget) void edit(firstTarget);
   }, [draftRows, edit, visible]);
 
   useEffect(() => {
-    if (open) return;
+    if (open || approveAllOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableElement(event.target)) return;
@@ -342,6 +565,15 @@ export function Questions({
     kindFilter !== "all" ||
     codingTypeFilter !== "all" ||
     status !== "all" ||
+    difficultyFilter !== "all" ||
+    usageFilter !== "all" ||
+    sourceFilter !== "all";
+
+  const hasScopeFilters =
+    query.trim().length > 0 ||
+    Boolean(pointId) ||
+    chapterFilter !== "all" ||
+    kindFilter !== "all" ||
     difficultyFilter !== "all" ||
     usageFilter !== "all" ||
     sourceFilter !== "all";
@@ -405,14 +637,25 @@ export function Questions({
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {draftRows.length > 0 && (
-              <Button
-                type="button"
-                variant="secondary"
-                title="按 R 打开首道待审题，支持快捷键连续审核"
-                onClick={startFastReview}
-              >
-                <CheckCheck /> 快速审题（{draftRows.length}）
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  title="按 R 打开首道待审题，支持快捷键连续审核"
+                  onClick={startFastReview}
+                >
+                  <CheckCheck /> 快速审题（{draftRows.length}）
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  disabled={batchApproving}
+                  onClick={() => void openApproveAllDialog()}
+                >
+                  <CheckCircle2 /> 一键通过全部待审
+                </Button>
+              </>
             )}
             {toolbarExtra}
             <Button type="button" variant="outline" onClick={() => setImportCodingOpen(true)}>
@@ -754,6 +997,120 @@ export function Questions({
           list.reload();
         }}
       />
+      <Dialog open={approveAllOpen} onOpenChange={handleApproveAllOpenChange}>
+        <DialogContent className="sm:max-w-md" showCloseButton={!approveAllSubmitting}>
+          <DialogHeader>
+            <DialogTitle>一键通过全部待审核题目</DialogTitle>
+            <DialogDescription>
+              将把{hasScopeFilters ? "当前筛选范围" : "当前范围"}内可审核的待审核题目批量设为「可用」。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <ErrorNotice message={approveAllLoadError || approveAllResultError} />
+            {approveAllLoading ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-3 text-sm text-muted-foreground"
+              >
+                <LoaderCircle
+                  className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span>正在统计待审核题目…</span>
+              </div>
+            ) : approveAllSubmitting ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-3 text-sm text-foreground tabular-nums"
+              >
+                <LoaderCircle
+                  className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span>
+                  正在通过 {approveAllProgress.done} / {approveAllProgress.total}…
+                </span>
+              </div>
+            ) : !approveAllLoadError ? (
+              <div className="space-y-2.5 text-sm">
+                {approveAllResultError ? (
+                  <p className="text-muted-foreground">
+                    剩余{" "}
+                    <strong className="tabular-nums text-foreground">
+                      {approveAllTargets.approvable.length}
+                    </strong>{" "}
+                    道待审核题目尚未通过，可重试或关闭弹窗后逐题处理。
+                  </p>
+                ) : approveAllTargets.approvable.length > 0 ? (
+                  <p className="text-foreground">
+                    将把{hasScopeFilters ? "当前筛选范围" : "当前范围"}下的{" "}
+                    <strong className="tabular-nums">{approveAllTargets.approvable.length}</strong>{" "}
+                    道待审核题目全部设为可用，进入题库与组卷池。
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">
+                    {approveAllTargets.interactiveSkipped.length > 0
+                      ? `${hasScopeFilters ? "当前筛选范围" : "当前范围"}下没有可直接一键通过的待审核题目。`
+                      : `${hasScopeFilters ? "当前筛选范围" : "当前范围"}下暂无可由您审核的待审核题目。`}
+                  </p>
+                )}
+                {approveAllTargets.interactiveSkipped.length > 0 && (
+                  <p
+                    role="note"
+                    className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900"
+                  >
+                    其中{" "}
+                    <strong className="tabular-nums">
+                      {approveAllTargets.interactiveSkipped.length}
+                    </strong>{" "}
+                    道交互练习题需在题目编辑器中试答校验后单独通过，本次将自动跳过。
+                  </p>
+                )}
+                {approveAllTargets.truncatedTotal !== null && (
+                  <p
+                    role="note"
+                    className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground"
+                  >
+                    当前共检测到{" "}
+                    <strong className="tabular-nums text-foreground">
+                      {approveAllTargets.truncatedTotal}
+                    </strong>{" "}
+                    道待审题目，单批最多加载前 5000 道；通过后可再次点击继续处理剩余题目。
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={approveAllSubmitting}
+              onClick={() => handleApproveAllOpenChange(false)}
+            >
+              {approveAllResultError ? "关闭" : "取消"}
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 text-white hover:bg-emerald-700"
+              disabled={
+                approveAllLoading ||
+                approveAllSubmitting ||
+                Boolean(approveAllLoadError) ||
+                approveAllTargets.approvable.length === 0
+              }
+              onClick={() => void confirmApproveAll()}
+            >
+              <CheckCircle2 aria-hidden="true" />
+              {approveAllSubmitting
+                ? "正在通过…"
+                : approveAllResultError
+                  ? "重试未通过题目"
+                  : "确认全部通过"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

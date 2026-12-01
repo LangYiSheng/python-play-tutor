@@ -397,7 +397,9 @@ def updated_question_input(db, question, user, body):
     fields = teacher_question_payload(db, question, user)
     for key in ("activities", "owner_id"):
         fields.pop(key, None)
-    fields.update(body.model_dump(exclude_unset=True))
+    patch = body.model_dump(exclude_unset=True)
+    patch.pop("expected_status", None)
+    fields.update(patch)
     try:
         return QuestionInput.model_validate(fields)
     except ValidationError as exc:
@@ -409,6 +411,8 @@ def update_question(question_id: str, body: QuestionUpdate, db: Session, user: U
 
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     question = editable(db.scalar(select(Question).where(Question.id == question_id).with_for_update()), user, instance_id)
+    if body.expected_status is not None and question.status != body.expected_status:
+        raise HTTPException(409, "题目状态已变更，请刷新后重试")
     return save_question(db, user, question, updated_question_input(db, question, user, body))
 
 
