@@ -11,6 +11,7 @@ from app.course_packages.snapshot import package_snapshot
 from app.course_instances import MODEL_NAMES, content_mapping
 from app.course_packages.contracts import PACKAGE_MODELS
 from app.integration_models import AssistantSession
+from app.material_blocks.models import MaterialExerciseAttempt
 from app.materials.storage import get_storage
 from app.practice_rules import practice_question_available, without_legacy_retry_interval
 from app.models import ActivityProgress, AssessmentAttempt, Classroom, LearningRecord, Material, MaterialParticipation, PracticeSession, Submission
@@ -22,6 +23,7 @@ def has_learning_history(db, course_id):
     return any(
         db.scalar(select(model).where(model.classroom_id.in_(course_class_ids(course_id))).limit(1)) is not None
         for model in (
+            MaterialExerciseAttempt,
             MaterialParticipation,
             ActivityProgress,
             LearningRecord,
@@ -147,6 +149,7 @@ def preview_impact(db, instance, bundle):
             key = maps["question"][stable]
             if current["question"][stable]["kind"] != incoming["question"][stable]["kind"]:
                 count = [r.classroom_id for r in submissions if r.question_id == key] + [r.classroom_id for r in attempts if key in r.question_ids]
+                count.extend(db.scalars(select(MaterialExerciseAttempt.classroom_id).where(MaterialExerciseAttempt.question_id == key)))
                 protect("question", stable, count, "已有正式题目证据，改变题型需要新的题目ID")
             new_question = incoming["question"][stable]
             available = practice_question_available(

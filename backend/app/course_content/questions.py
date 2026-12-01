@@ -12,6 +12,7 @@ from app.coding_questions import CODING_TYPES
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import question_scope
+from app.material_blocks.models import MaterialExerciseAttempt
 from app.models import (
     Activity,
     ActivityQuestion,
@@ -166,6 +167,7 @@ def stage_question(db, user, question, body):
         and question.kind != body.kind
         and (
             db.scalar(select(Submission.id).where(Submission.question_id == question.id).limit(1)) is not None
+            or db.scalar(select(MaterialExerciseAttempt.id).where(MaterialExerciseAttempt.question_id == question.id).limit(1)) is not None
             or any(
                 question.id in attempt.question_ids
                 for attempt in db.scalars(

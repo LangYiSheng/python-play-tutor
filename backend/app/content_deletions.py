@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from .auth import as_utc, require_teacher
 from .db import Base, get_db
 from .deletion_models import ContentDeletionPreview
+from .material_blocks.models import MaterialInsertedPage
+from .material_blocks.service import detach_questions, remove_page
 from .models import (
     Activity, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance, KnowledgePoint,
     Material, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint,
@@ -148,6 +150,19 @@ def plan_deletion(db, user, instance, targets):
         if str(link.question_id) in retiring["question"] and str(link.activity_id) not in retiring["activity"]:
             unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”；已交试卷保持原题集和成绩")
     point_ids = {int(key) for key in retiring["knowledge_point"]}
+    if retiring["question"] or point_ids:
+        for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)
+                               .order_by(MaterialInsertedPage.material_id, MaterialInsertedPage.id)):
+            if str(page.material_id) not in rows["material"] or str(page.material_id) in retiring["material"]:
+                continue
+            ids = set(page.config.get("question_ids", []))
+            if page.block_type == "exercise" and ids.intersection(retiring["question"]):
+                reason = "移除已清空的随堂练习页" if ids.issubset(retiring["question"]) else "从随堂练习页移除所选题目"
+                unlink("material", page.material_id, f"{reason}「{page.title}」")
+                if ids.issubset(retiring["question"]):
+                    continue
+            if page.knowledge_point_id in point_ids:
+                unlink("material", page.material_id, f"解除插页「{page.title}」与已删除知识点的关联")
     for key, row in rows["activity"].items():
         if key not in retiring["activity"] and point_ids & set(row.content.get("knowledge_point_ids", [])):
             if row.content.get("practice_rules"):
@@ -165,7 +180,8 @@ def plan_deletion(db, user, instance, targets):
         unlink("knowledge_point", key, "移除已删除课件的页码来源；知识点保留")
     # Retain full rows/files, including records referenced only through JSON snapshots.
     evidence, learners = {}, set()
-    association_tables = {"activity_questions", "material_chapters", "question_chapters", "question_knowledge_points", "question_secrets", "chapter_releases"}
+    association_tables = {"activity_questions", "material_chapters", "question_chapters", "question_knowledge_points", "question_secrets",
+                          "chapter_releases", "material_inserted_pages"}
     model_tables = {model.__tablename__: kind for kind, model in MODELS.items()}
     for table in Base.metadata.sorted_tables:
         if table.name in association_tables or table.name in model_tables:
@@ -185,7 +201,7 @@ def plan_deletion(db, user, instance, targets):
             learners.update(row["user_id"] for row in found if "user_id" in row)
             preserved.append({"kind": "history", "title": {"activity_progress": "活动进度", "learning_records": "学习记录",
                 "submissions": "提交与评测记录", "assessment_attempts": "试卷与成绩", "assistant_sessions": "助教会话",
-                "player_quests": "任务进度"}.get(table.name, "关联历史记录"), "count": len(found)})
+                "player_quests": "任务进度", "material_exercise_attempts": "随堂练习记录"}.get(table.name, "关联历史记录"), "count": len(found)})
     retiring_rows = [{"kind": kind, "id": key, "title": title(rows[kind][key]), "reason": reason}
                      for kind, items in retiring.items() for key, reason in sorted(items.items())]
     # Root chapter deletion never expands to independent material/question bank entries.
@@ -320,6 +336,14 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
             rows[kind][key].deleted_at = at
     chapter_ids = [int(k) for k in retiring["chapter"]]
     point_ids = [int(k) for k in retiring["knowledge_point"]]
+    if retiring["material"] or retiring["question"] or point_ids:
+        for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance_id)):
+            if str(page.material_id) in retiring["material"]:
+                remove_page(db, page)
+                continue
+            if page.knowledge_point_id in point_ids:
+                page.knowledge_point_id = None
+            detach_questions(db, page, retiring["question"].keys())
     for model, column, keys in (
         (MaterialChapter, MaterialChapter.chapter_id, chapter_ids), (QuestionChapter, QuestionChapter.chapter_id, chapter_ids),
         (QuestionKnowledgePoint, QuestionKnowledgePoint.knowledge_point_id, point_ids),

@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 
 from . import integration_models  # noqa: F401 — register assistant evidence references
 from .db import Base
+from .material_blocks.models import MaterialInsertedPage
 from .models import (
     Activity, ActivityQuestion, AssessmentAttempt, Chapter, PracticeSession, Question,
     QuestionChapter, QuestionKnowledgePoint, QuestionSecret, QuestDefinition,
@@ -70,6 +71,8 @@ def cleanup_content(db, *, apply=False, course_id=43):
         question_refs.update(attempt.question_ids)
     for session in db.scalars(select(PracticeSession)):
         question_refs.update(item["question_id"] for item in session.items)
+    for config in db.scalars(select(MaterialInsertedPage.config).where(MaterialInsertedPage.block_type == "exercise")):
+        question_refs.update(config.get("question_ids", []))
     for relation in db.scalars(select(ActivityQuestion)):
         if relation.activity_id not in deletable_activities:
             question_refs.add(relation.question_id)

@@ -9,10 +9,11 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..course_scope import lock_course_content
+from ..material_blocks.models import MaterialInsertedPage
 from ..models import (
     Chapter,
     CourseInstance,
@@ -43,6 +44,8 @@ def _resolved_point_sources(
     point: KnowledgePoint,
     mat_by_stable: dict[str, Material],
     mat_by_id: dict[int, Material],
+    *,
+    resolved_refs: dict[int, tuple[int, int]] | None = None,
 ) -> list[dict[str, Any]]:
     evidence: dict[int, set[int]] = defaultdict(set)
     raw_refs = (point.content or {}).get("page_refs")
@@ -51,9 +54,11 @@ def _resolved_point_sources(
 
         refs = page_refs(raw_refs)
         if refs:
-            for mid, page_no in source_pages(db, instance_id, user, refs).values():
-                if mid in mat_by_id:
-                    evidence[mid].add(page_no)
+            resolved = source_pages(db, instance_id, user, refs) if resolved_refs is None else resolved_refs
+            for ref in refs:
+                location = resolved.get(ref)
+                if location and location[0] in mat_by_id:
+                    evidence[location[0]].add(location[1])
     studio_meta = (point.content or {}).get("course_studio")
     if isinstance(studio_meta, dict) and isinstance(studio_meta.get("sources"), list):
         for src in studio_meta["sources"]:
@@ -468,7 +473,7 @@ def _persist_extracted_points(
 
     # On re-extraction, retire stale sole-source AI KPs of the re-extracted material(s) that were
     # not matched in this fresh run, while keeping manual KPs and question-linked KPs intact.
-    retired = 0
+    retired_ids: list[int] = []
     if succeeded_stables and existing:
         at = now()
         for kp in existing:
@@ -487,7 +492,7 @@ def _persist_extracted_points(
             remaining_other = (src_ids & live_mat_stables) - succeeded_stables
             if not remaining_other and not manual_summary:
                 kp.deleted_at = at
-                retired += 1
+                retired_ids.append(kp.id)
             elif remaining_other:
                 kept = [
                     s for s in raw_sources
@@ -495,13 +500,18 @@ def _persist_extracted_points(
                 ]
                 kp.content = {**kp.content, "course_studio": {**studio_meta, "sources": kept}}
 
+    if retired_ids:
+        db.execute(update(MaterialInsertedPage).where(
+            MaterialInsertedPage.course_instance_id == course_instance_id,
+            MaterialInsertedPage.knowledge_point_id.in_(retired_ids),
+        ).values(knowledge_point_id=None))
     adapter.commit_course_content(db, course_instance_id)
     return {
         "skipped": False,
         "chapter_id": chapter_id,
         "created": created,
         "updated": updated,
-        "retired": retired,
+        "retired": len(retired_ids),
         "total_extracted": len(extracted),
         "notes": notes[:10],
         "errors": errors[:5],

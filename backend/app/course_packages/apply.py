@@ -12,6 +12,8 @@ from app.course_exchange_models import CoursePackageState
 from app.course_instances import MODEL_NAMES, content_mapping, lock_content_tables, remap_references
 from app.course_packages.contracts import PACKAGE_MODELS
 from app.course_packages.manifest import PackageError
+from app.material_blocks.models import MaterialInsertedPage
+from app.material_blocks.service import detach_questions
 from app.materials.storage import get_storage
 from app.models import (
     Activity,
@@ -33,6 +35,11 @@ from app.models import (
 def _delete_content(db, instance, incoming):
     rows = content_rows(db, instance)
     removing = {model: [row.id for row in values if stable_id(row) not in incoming[MODEL_NAMES[model]]] for model, values in rows.items()}
+    removed_questions = set(removing[Question])
+    if removed_questions:
+        for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)):
+            detach_questions(db, page, removed_questions)
+        db.flush()
     # All relation removals are explicit; never depend on database cascades for learner rows.
     for relation, field, model in (
         (ActivityQuestion, ActivityQuestion.activity_id, Activity),

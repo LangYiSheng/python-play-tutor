@@ -117,7 +117,9 @@ def create_app() -> FastAPI:
     app.include_router(narration.router, prefix="/api")
     app.include_router(narration_voices.router, prefix="/api")
     from .course_studio.router import router as course_studio_router
+    from .material_blocks.router import router as material_blocks_router
 
+    app.include_router(material_blocks_router, prefix="/api")
     app.include_router(course_studio_router, prefix="/api")
     app.include_router(synthesis_management.router, prefix="/api")
     app.include_router(synthesis_management.global_router, prefix="/api")

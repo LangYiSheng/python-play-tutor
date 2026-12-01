@@ -15,6 +15,7 @@ from app import dev_tools
 from app.auth import issue
 from app.config import dev_tools_enabled
 from app.db import Base, get_db
+from app.material_blocks.models import MaterialExerciseAttempt
 from app.integration_models import AssistantCall, AssistantSession, SubmissionPayload
 from app.main import create_app
 from app.models import (
@@ -42,7 +43,7 @@ from app.models import (
 from app.world_config import load_world_config
 
 RESET_PATH = "/api/dev/progress/reset"
-RESET_MODELS = (LearningEvent, NodeState, PlayerQuest, StorySession, MaterialParticipation, ActivityProgress, LearningRecord,
+RESET_MODELS = (LearningEvent, NodeState, PlayerQuest, StorySession, MaterialParticipation, MaterialExerciseAttempt, ActivityProgress, LearningRecord,
                 SubmissionPayload, Submission, WorldFlag, PlayerPosition, AssessmentAttempt, BuildingUnlock, PracticeSession)
 
 
@@ -84,6 +85,8 @@ def add_progress(db, user_id, classroom_id):
         StorySession(user_id=user_id, classroom_id=classroom_id, story_id="first-steps", npc_key="mayor_py",
                      node_id="end", status="ended"),
         MaterialParticipation(user_id=user_id, classroom_id=classroom_id, chapter_id=179, material_id=186, evidence={"pages": [10723]}),
+        MaterialExerciseAttempt(user_id=user_id, classroom_id=classroom_id, material_id=186, after_page_no=1,
+                                question_id="ch1-abstraction", idempotency_key=str(uuid4()), attempt_no=1, answer="test", is_correct=False),
         ActivityProgress(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-lesson", visited_pages=[10723], completed=True),
         LearningRecord(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-lesson", data={"test": True}),
         SubmissionPayload(submission_id=submission.id, cases=[], public_count=0),

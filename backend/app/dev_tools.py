@@ -11,6 +11,7 @@ from .auth import current_user, preview_classroom
 from .config import dev_tools_enabled
 from .db import get_db
 from .integration_models import AssistantCall, SubmissionPayload
+from .material_blocks.models import MaterialExerciseAttempt
 from .models import (
     AssessmentAttempt,
     BuildingUnlock,
@@ -121,6 +122,7 @@ def reset_classroom_progress(body: ResetProgressInput, user: User, db: Session, 
         submission_ids = [submission_id for submission_id, _ in statuses]
         deleted = {}
         for model, conditions in (
+            (MaterialExerciseAttempt, (MaterialExerciseAttempt.user_id == user_id, MaterialExerciseAttempt.classroom_id == classroom_id)),
             (LearningEvent, (LearningEvent.user_id == user_id, LearningEvent.classroom_id == classroom_id)),
             (NodeState, (NodeState.player_quest_id.in_(quest_ids),)),
             (PlayerQuest, (PlayerQuest.user_id == user_id, PlayerQuest.classroom_id == classroom_id)),

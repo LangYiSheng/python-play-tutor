@@ -1,0 +1,769 @@
+"""HTTP contract, review boundary and identity-scoped evidence for inline exercises."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import Barrier
+from typing import Any
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, func, inspect, select
+from sqlalchemy.orm import Session
+from sqlalchemy.engine import Engine
+
+from app import account_deletion, assistant_context, dev_tools
+from app.classrooms.lifecycle import history_rows
+from app.course_studio import adapter, knowledge_service
+from app.course_studio.engine import exercises
+from app.integration_models import AssistantSession
+from app.material_blocks.models import MaterialExerciseAttempt as Attempt, MaterialInsertedPage as Page
+from app.material_blocks.contracts import Submit
+from app.material_blocks.learner import submit as grade_submission
+from app.material_blocks.service import Catalog
+from app.models import (
+    Classroom,
+    CourseInstance,
+    KnowledgePoint,
+    Material,
+    MaterialChapter,
+    Membership,
+    Question,
+    QuestionChapter,
+    QuestionKnowledgePoint,
+    QuestionSecret,
+    TownPreviewStudent,
+    User,
+    now,
+)
+from conftest import make_student_account
+from course_fixtures import empty_course
+from test_narration_postgres import pg_engine  # noqa: F401 -- isolated PostgreSQL schema fixture
+from test_activity_deletion import confirm, preview
+from test_curriculum import another_teacher
+from test_course_exchange import apply as apply_package, export as export_package, preview as preview_package
+from test_course_exchange import exchange  # noqa: F401 -- shared isolated course exchange fixture
+
+
+@dataclass
+class Example:
+    client: TestClient
+    db: Session
+    course: int
+    classroom: int
+    material: int
+    point: int
+    staff: dict[str, str]
+    learner: dict[str, str]
+
+    @property
+    def teacher_path(self) -> str:
+        return f"/api/teacher/courses/{self.course}/materials/{self.material}/inserted-pages"
+
+    @property
+    def student_path(self) -> str:
+        return f"/api/materials/{self.material}/inserted-pages"
+
+    @property
+    def report_path(self) -> str:
+        return f"/api/teacher/classrooms/{self.classroom}/materials/{self.material}/inserted-page-stats"
+
+    def create(self, *qids: str, **extra: Any) -> dict[str, Any]:
+        response = self.client.post(
+            self.teacher_path,
+            headers=self.staff,
+            json={"after_page_no": 2, "knowledge_point_id": self.point, "config": {"question_ids": list(qids)}, **extra},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def submit(
+        self, page: int, question: str, answer: object, key: str, headers: dict[str, str] | None = None, expected: int = 201
+    ) -> dict[str, Any]:
+        response = self.client.post(
+            f"{self.student_path}/{page}/submit",
+            headers=headers or self.learner,
+            json={"classroom_id": self.classroom, "question_id": question, "answer": answer, "idempotency_key": key},
+        )
+        assert response.status_code == expected, response.text
+        return response.json()
+
+    def read(self) -> dict[str, Any]:
+        response = self.client.get(self.student_path, headers=self.learner, params={"classroom_id": self.classroom})
+        assert response.is_success, response.text
+        return response.json()
+
+
+@pytest.fixture
+def ex(client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any], student: dict[str, Any]) -> Example:
+    db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+    assert db.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    cid = classroom["course_id"]
+    mat = Material(
+        course_instance_id=cid,
+        owner_id=teacher["id"],
+        stable_id="inline-source",
+        title="循环课件",
+        kind="pdf",
+        content={"pages": [{"id": 78100 + n, "page_no": n, "text": f"第{n}页循环知识"} for n in range(1, 4)]},
+    )
+    point = KnowledgePoint(
+        course_instance_id=cid,
+        chapter_id=179,
+        title="循环判断",
+        owner_id=teacher["id"],
+        content={"course_studio": {"section": "循环", "sources": [{"material_stable_id": "inline-source", "pages": [2, 1]}]}},
+    )
+    db.add_all([mat, point])
+    db.flush()
+    db.add(MaterialChapter(material_id=mat.id, chapter_id=179))
+    for key, kind, options, answer in (
+        ("s", "single_choice", ["一", "二"], "一"),
+        ("m", "multiple_choice", ["一", "二", "三"], ["一", "二"]),
+        ("b", "boolean", [], False),
+        ("f", "fill", [], ["PRIVATE-FILL"]),
+        ("other", "boolean", [], True),
+        ("draft", "boolean", [], False),
+        ("gone", "boolean", [], True),
+        ("nosecret", "boolean", [], True),
+        ("code", "python", [], None),
+    ):
+        q = Question(
+            id="inline-" + key,
+            stable_id="inline-" + key,
+            course_instance_id=cid,
+            owner_id=teacher["id"],
+            title="随堂 " + key,
+            prompt="判断循环表达式 " + key,
+            options=options,
+            hints=["从循环条件开始"],
+            kind=kind,
+            deleted_at=now() if key == "gone" else None,
+            status="draft" if key == "draft" else "ready",
+            source={"difficulty": "中", "explanation": "从循环条件入手", "correct_answer": "PRIVATE-SOURCE"},
+        )
+        db.add(q)
+        db.flush()
+        db.add(QuestionChapter(question_id=q.id, chapter_id=179))
+        if key != "other":
+            db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=point.id))
+        if key != "nosecret":
+            db.add(QuestionSecret(question_id=q.id, answer=answer, hidden_cases=[{"input": "PRIVATE-CASE"}]))
+    db.commit()
+    return Example(client, db, cid, classroom["id"], mat.id, point.id, teacher["headers"], student["headers"])
+
+
+def test_authoring_crud_picker_reorder_and_required(ex: Example) -> None:
+    url, client = ex.teacher_path, ex.client
+    picked = client.get(url + "/candidate-questions", params={"knowledge_point_id": ex.point, "search": "随堂"}, headers=ex.staff).json()["items"]
+    assert {q["id"] for q in picked} == {"inline-" + s for s in ("b", "m", "s", "f", "other")}
+    assert all(q["matched_knowledge_point"] for q in picked[:-1]) and not picked[-1]["matched_knowledge_point"]
+    assert all("answer" not in q for q in picked)
+    result = client.get(url + "/candidate-questions", params={"search": "随堂", "kind": "fill", "limit": 1}, headers=ex.staff)
+    assert [q["id"] for q in result.json()["items"]] == ["inline-f"]
+    assert client.get(url + "/candidate-questions?limit=201", headers=ex.staff).status_code == 422
+    a = ex.create("inline-s", "inline-m", "inline-s")
+    assert a["config"]["question_ids"] == ["inline-s", "inline-m"] and a["review_page_no"] == 1
+    assert a["knowledge_point_title"] == "循环判断" and a["title"] and a["missing_question_ids"] == []
+    b = ex.create("inline-f", after_page_no=3, knowledge_point_id=None)
+    assert b["review_page_no"] == 3
+    assert client.get(url, headers=ex.staff).json() == {"material_id": ex.material, "total_pages": 3, "items": [a, b]}
+    changed = client.put(f"{url}/{a['id']}", headers=ex.staff, json={"title": "重做", "review_page_no": 2}).json()
+    assert changed["title"] == "重做" and changed["required"] is False
+    result = client.put(
+        url + "/reorder",
+        headers=ex.staff,
+        json={"items": [{"id": b["id"], "sort_order": 7, "after_page_no": 1}, {"id": a["id"], "sort_order": 8, "after_page_no": 1}]},
+    )
+    assert [p["id"] for p in result.json()["items"]] == [b["id"], a["id"]]
+    for params, count in (({"required": True, "page_ids": [a["id"]]}, 1), ({"required": True, "page_ids": []}, 2), ({"required": False}, 2)):
+        assert client.patch(url + "/required", headers=ex.staff, json=params).json()["updated"] == count
+    assert client.patch(url + "/required", headers=ex.staff, json={"required": True, "page_ids": [a["id"], 999999]}).status_code == 404
+    assert client.delete(f"{url}/{a['id']}", headers=ex.staff).status_code == 204
+    assert client.delete(f"{url}/{a['id']}", headers=ex.staff).status_code == 404
+
+
+def test_invalid_pages_and_course_isolation(ex: Example, teacher: dict[str, Any]) -> None:
+    url, client = ex.teacher_path, ex.client
+    base = {"after_page_no": 1, "config": {"question_ids": ["inline-b"]}}
+    for extra in (
+        {"knowledge_point_id": -1},
+        {"after_page_no": 0},
+        {"after_page_no": 4},
+        {"review_page_no": 4},
+        *({"config": {"question_ids": [q]}} for q in ("inline-code", "inline-gone", "inline-nosecret", "inline-draft", "missing")),
+        {"config": {"question_ids": []}},
+        {"config": {"question_ids": list("abcdef")}},
+    ):
+        assert client.post(url, json={**base, **extra}, headers=ex.staff).status_code == 422
+    res = client.post(url, headers=ex.staff, json={**base, "block_type": "code_playground"})
+    assert res.status_code == 422 and "可运行代码页将在后续版本开放" in res.text
+    assert client.get(url, headers=ex.learner).status_code == 403
+    other = another_teacher(ex.db)
+    assert client.get(url, headers=other["headers"]).status_code == 403
+    assert client.get(ex.report_path, headers=other["headers"]).status_code == 403
+    second = client.post("/api/teacher/courses", headers=ex.staff, json={"name": "另一门课程"}).json()["id"]
+    assert client.get(url.replace(f"/courses/{ex.course}/", f"/courses/{second}/"), headers=ex.staff).status_code == 404
+    foreign = Question(id="foreign-q", course_instance_id=second, kind="boolean", status="ready", title="Other", prompt="Other")
+    ex.db.add(foreign)
+    ex.db.flush()
+    ex.db.add(QuestionSecret(question_id=foreign.id, answer=True))
+    ex.db.commit()
+    assert client.post(url, headers=ex.staff, json={**base, "config": {"question_ids": [foreign.id]}}).status_code == 422
+    page = ex.create("inline-b")
+    assert client.put(f"{url}/{page['id']}", headers=ex.staff, json={"config": None}).status_code == 422
+    assert (
+        client.put(
+            url + "/reorder",
+            headers=ex.staff,
+            json={"items": [{"id": page["id"], "after_page_no": 3, "sort_order": 2}, {"id": 999999, "after_page_no": 1, "sort_order": 0}]},
+        ).status_code
+        == 404
+    )
+    assert client.get(url, headers=ex.staff).json()["items"][0] == page
+    unauthorized = make_student_account(ex.db, "47470008", "未选课")
+    assert client.get(ex.student_path, params={"classroom_id": ex.classroom}, headers=unauthorized["headers"]).status_code == 403
+    ex.submit(page["id"], "inline-b", False, "not-allowed", headers=unauthorized["headers"], expected=403)
+    ex.submit(page["id"], "inline-b", False, "not-student", headers=teacher["headers"], expected=403)
+
+
+def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
+    url = ex.teacher_path
+    # A question already assigned in another material remains a fallback.
+    sibling = ex.teacher_path.replace(f"/materials/{ex.material}/", "/materials/186/")
+    mat = ex.db.get(Material, 186)
+    no = mat.content["pages"][0]["page_no"]
+    assert ex.client.post(sibling, headers=ex.staff, json={"after_page_no": no, "config": {"question_ids": ["inline-b"]}}).status_code == 201
+    previewed = ex.client.post(url + "/recommend", headers=ex.staff).json()
+    assert previewed["has_knowledge_points"]
+    item = previewed["recommendations"][0]
+    assert (item["pages"], item["section"], item["after_page_no"], item["review_page_no"]) == ([1, 2], "循环", 2, 1)
+    assert item["required"] is False
+    assert not item["already_exists"] and not item["needs_ai_generation"] and item["available_ready_count"] == 4
+    assert len({q["kind"] for q in item["recommended_questions"]}) == 2
+    assert all(q["id"] != "inline-b" for q in item["recommended_questions"])
+    assert ex.client.get(url, headers=ex.staff).json()["items"] == []
+    data = {
+        "question_ids": [q["id"] for q in item["recommended_questions"]],
+        "knowledge_point_id": ex.point,
+        "required": True,
+        "after_page_no": 2,
+        "review_page_no": 1,
+        "title": item["title"],
+    }
+    failed = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [data, {**data, "question_ids": ["invalid"]}]})
+    assert failed.status_code == 422 and ex.client.get(url, headers=ex.staff).json()["items"] == []
+    saved = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [data]})
+    assert saved.status_code == 201 and saved.json()["created"] == saved.json()["items"]
+    new = ex.client.post(url + "/recommend", headers=ex.staff, json={"questions_per_page": 2, "required": True}).json()["recommendations"][0]
+    unused = {"inline-s", "inline-m", "inline-f"} - set(data["question_ids"])
+    assert new["required"] is True
+    assert new["already_exists"] and unused.issubset(q["id"] for q in new["recommended_questions"])
+
+
+def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
+    page = ex.create("inline-f", "inline-b", "inline-m", "inline-s", required=True)["id"]
+    initial = ex.read()
+    assert [s["pages"] for s in initial["knowledge_segments"]] == [[1, 2]]
+    assert not initial["items"][0]["progress"]["completed"]
+    for bad in ("PRIVATE-", '"answer"', '"correct_answer"', '"hidden_cases"', '"explanation"'):
+        assert bad not in json.dumps(initial, ensure_ascii=False)
+    assert all(q["hints"] == ["从循环条件开始"] for q in initial["items"][0]["questions"])
+    ex.submit(page, "inline-f", "", "blank-answer", expected=422)
+    ex.submit(page, "inline-b", "false", "not-bool", expected=422)
+    ex.submit(page, "inline-m", ["一", "一"], "duplicate-options", expected=422)
+    ex.submit(page, "inline-other", True, "wrong-question", expected=422)
+    ex.submit(page, "inline-s", "一", "short", expected=422)
+    first = ex.submit(page, "inline-f", "wrong", "first-fill")
+    assert first["attempt"]["feedback"] == {"status": "wrong_answer", "detail": "可以回顾课件后再试一次", "explanation": "从循环条件入手"}
+    assert first["attempt"]["is_first_attempt"] and first["page_progress"]["has_wrong"]
+    ex.submit(page, "inline-f", "changed", "first-fill", expected=409)
+    ex.submit(page, "inline-b", False, "first-fill", expected=409)
+    second = ex.submit(page, "inline-f", "private-fill", "retry-fill")
+    assert second["attempt"]["attempt_no"] == 2 and second["attempt"]["is_correct"]
+    ex.submit(page, "inline-b", False, "boolean-ok")
+    ex.submit(page, "inline-m", ["二", "一"], "multiple-ok")
+    last = ex.submit(page, "inline-s", "二", "single-wrong")
+    assert last["page_progress"] == {
+        "total_questions": 4,
+        "answered_questions": 4,
+        "correct_questions": 3,
+        "completed": True,
+        "all_correct": False,
+        "has_wrong": True,
+    }
+    assert ex.submit(page, "inline-f", "wrong", "first-fill") == first
+    view = ex.read()["items"][0]
+    q = view["questions"][0]
+    assert q["attempt_count"] == 2 and q["ever_correct"] and q["latest_attempt"]["id"] == second["attempt"]["id"]
+    expected_answers = {"inline-f": "private-fill", "inline-b": False, "inline-m": ["二", "一"], "inline-s": "二"}
+    for question in view["questions"]:
+        latest = question["latest_attempt"]
+        assert latest["answer"] == expected_answers[question["id"]]
+        assert latest["status"] == latest["feedback"]["status"] == ("accepted" if latest["is_correct"] else "wrong_answer")
+    assert first["attempt"]["answer"] == "wrong" and first["attempt"]["status"] == "wrong_answer"
+    assert ex.db.get(Attempt, first["attempt"]["id"]).receipt == first
+    assert "PRIVATE-" not in json.dumps(view)
+    ex.db.get(Question, "inline-b").status = "disabled"
+    ex.db.commit()
+    assert "inline-b" in ex.client.get(ex.teacher_path, headers=ex.staff).json()["items"][0]["missing_question_ids"]
+    assert len(ex.read()["items"][0]["questions"]) == 3
+    assert ex.client.delete(f"{ex.teacher_path}/{page}", headers=ex.staff).status_code == 204
+    stored = ex.db.get(Attempt, first["attempt"]["id"])
+    stored.receipt = {**first, "attempt": {k: v for k, v in first["attempt"].items() if k not in {"answer", "status"}}}
+    ex.db.commit()
+    assert ex.submit(page, "inline-f", "wrong", "first-fill") == first
+    assert ex.db.scalar(select(func.count()).select_from(Attempt)) == 5
+
+
+def test_ai_preview_validation_and_atomic_teacher_approval(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = ex.teacher_path
+    count = select(func.count()).select_from(Question)
+    before = ex.db.scalar(count)
+    revision = ex.db.get(CourseInstance, ex.course).revision
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: "尚未配置出题模型")
+    assert ex.client.post(url + "/ai-draft", headers=ex.staff, json={}).status_code == 409
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db: object())
+
+    def generated(pages: list[dict[str, Any]], llm: object, **kwargs: Any) -> dict[str, Any]:
+        assert [p["page_no"] for p in pages] == [1, 2]
+        assert kwargs["counts"]["true_false"] == 1
+        return {
+            "questions": [
+                {"type": "unknown"},
+                {
+                    "type": "true_false",
+                    "question": "循环条件失败时会退出循环吗？",
+                    "title": "循环的退出条件",
+                    "answer": "a",
+                    "page": 2,
+                    "difficulty": "中",
+                    "explanation": "检查循环条件",
+                },
+            ]
+        }
+
+    monkeypatch.setattr(exercises, "generate_exercises_from_pages", generated)
+    for counts in ({"single": 6}, {"multiple": -1}, {"single": 0}, {"python": 1}):
+        assert ex.client.post(url + "/ai-draft", headers=ex.staff, json={"counts": counts}).status_code == 422
+    response = ex.client.post(url + "/ai-draft", headers=ex.staff, json={"knowledge_point_id": ex.point, "counts": {"true_false": 1}})
+    assert response.status_code == 200, response.text
+    assert response.json()["skipped"] == 1
+    draft = response.json()["drafts"][0]
+    assert draft["kind"] == "boolean" and draft["answer"] is True and draft["page_no"] == 2 and draft["temp_id"]
+    assert ex.db.scalar(count) == before and ex.db.get(CourseInstance, ex.course).revision == revision
+    submitted = {k: v for k, v in draft.items() if k not in {"page_no", "temp_id"}}
+    submitted.update(title="教师修订后的题目", answer=False)
+    approval = {
+        "after_page_no": 2,
+        "knowledge_point_id": ex.point,
+        "existing_question_ids": ["inline-f"],
+        "approved_questions": [submitted],
+        "required": True,
+    }
+    for extra in (
+        {"approved_questions": [submitted, {**submitted, "answer": "a"}]},
+        {"review_page_no": 99},
+        {"existing_question_ids": ["inline-draft"]},
+        {"approved_questions": [{**submitted, "kind": "python"}]},
+        *({"approved_questions": [{**submitted, "kind": "fill", "answer": answer}]} for answer in ("  ", [], ["有效", "\t"], [1])),
+    ):
+        assert ex.client.post(url + "/approve-and-insert", headers=ex.staff, json={**approval, **extra}).status_code == 422
+        assert ex.db.scalar(count) == before and ex.db.get(CourseInstance, ex.course).revision == revision
+    approved = ex.client.post(url + "/approve-and-insert", headers=ex.staff, json=approval)
+    assert approved.status_code == 201, approved.text
+    qid = approved.json()["created_questions"][0]["id"]
+    pg = approved.json()["inserted_page"]
+    assert pg["config"]["question_ids"] == ["inline-f", qid]
+    assert ex.db.get(CourseInstance, ex.course).revision == revision + 1
+    q = ex.db.get(Question, qid)
+    assert (q.source_type, q.status, q.title) == ("ai_generated", "ready", submitted["title"])
+    assert ex.db.get(QuestionSecret, qid).answer is False
+    assert ex.db.get(QuestionChapter, (qid, 179)) and ex.db.get(QuestionKnowledgePoint, (qid, ex.point))
+    again = ex.client.post(
+        url + "/approve-and-insert",
+        headers=ex.staff,
+        json={**approval, "inserted_page_id": pg["id"], "existing_question_ids": [qid, qid], "approved_questions": [], "title": "审定"},
+    )
+    assert again.status_code == 201 and again.json()["inserted_page"]["config"] == {"question_ids": [qid]}
+    assert ex.db.scalar(count) == before + 1
+    monkeypatch.setattr(exercises, "generate_exercises_from_pages", lambda *args, **kwargs: {"questions": [], "notes": ["模型超时"]})
+    failed = ex.client.post(url + "/ai-draft", headers=ex.staff, json={"page_nos": [2]})
+    assert failed.status_code == 502 and "模型超时" in failed.text
+    assert ex.client.post(url + "/ai-draft", headers=ex.staff, json={"page_nos": [999]}).status_code == 422
+    ex.db.delete(ex.db.get(MaterialChapter, (ex.material, 179)))
+    ex.db.commit()
+    assert ex.client.post(url + "/approve-and-insert", headers=ex.staff, json=approval).status_code == 422
+
+
+def test_stats_exclude_preview_and_allow_archived(ex: Example, teacher: dict[str, Any], admin_account: dict[str, Any]) -> None:
+    pid = ex.create("inline-s", "inline-f")["id"]
+    other = make_student_account(ex.db, "980028811", "另一学生")
+    preview_user = make_student_account(ex.db, "980028812", "体验学生")
+    ex.db.add_all([Membership(user_id=actor["id"], classroom_id=ex.classroom) for actor in (other, preview_user)])
+    ex.db.add(TownPreviewStudent(student_user_id=preview_user["id"], teacher_id=teacher["id"], classroom_id=ex.classroom))
+    ex.db.commit()
+    ex.submit(pid, "inline-f", "x", "same-key")
+    ex.submit(pid, "inline-f", "PRIVATE-FILL", "fill-retry")
+    ex.submit(pid, "inline-s", "一", "single-ok")
+    ex.submit(pid, "inline-f", "x", "same-key", headers=other["headers"])
+    ex.submit(pid, "inline-s", "二", "same-key", headers=preview_user["headers"])
+    other_view = ex.client.get(ex.student_path, headers=other["headers"], params={"classroom_id": ex.classroom}).json()
+    own = {q["id"]: q["latest_attempt"] for q in other_view["items"][0]["questions"]}
+    assert own["inline-f"]["answer"] == "x" and own["inline-s"] is None
+    new_member = make_student_account(ex.db, "980028813", "尚未作答")
+    ex.db.add(Membership(user_id=new_member["id"], classroom_id=ex.classroom))
+    ex.db.delete(ex.db.get(Membership, (other["id"], ex.classroom)))
+    ex.db.commit()
+    res = ex.client.get(ex.report_path, headers=ex.staff).json()
+    assert res["summary"] == {
+        "inserted_page_count": 1,
+        "question_count": 2,
+        "participating_students": 2,
+        "total_students": 3,
+        "total_attempts": 4,
+        "first_attempt_count": 3,
+        "first_attempt_correct_rate": 0.3333,
+        "latest_correct_rate": 0.6667,
+    }
+    point = res["knowledge_points"][0]
+    assert (
+        point["pages"],
+        point["review_page_no"],
+        point["after_page_no"],
+        point["first_wrong_count"],
+        point["retry_count"],
+        point["wrong_attempts"],
+        point["latest_accuracy"],
+    ) == ([1, 2], 1, 2, 2, 1, 2, 0.6667)
+    wrong = res["questions"][0]
+    assert (wrong["question_id"], wrong["attempt_students"], wrong["first_error_rate"], wrong["latest_correct_count"]) == ("inline-f", 2, 1, 1)
+    assert "PRIVATE-" not in json.dumps(res)
+    assert ex.client.post(f"/api/teacher/classrooms/{ex.classroom}/archive", headers=ex.staff).is_success
+    for hdr in (ex.staff, admin_account["headers"]):
+        archived = ex.client.get(ex.report_path, headers=hdr)
+        assert archived.status_code == 200 and archived.json() == {**res, "classroom_status": "archived"}
+    assert ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": ex.classroom}).status_code == 404
+
+
+def test_inline_assistant_validates_material_question_and_actor(ex: Example, student: dict[str, Any]) -> None:
+    page = ex.create("inline-f")["id"]
+    ex.submit(page, "inline-f", "my-private-attempt", "inline-ask")
+    actor = ex.db.get(User, student["id"])
+    session = AssistantSession(classroom_id=ex.classroom, user_id=actor.id, material_id=ex.material)
+
+    def context(**state: Any) -> dict[str, Any]:
+        body = assistant_context.MessageInput.model_validate({"message": "请给我思路", "state": state})
+        return assistant_context.build_context(ex.db, actor, session, None, body)
+
+    ref = {"inserted_page_id": page, "question_id": "inline-f"}
+    result = context(inline_exercise=ref, page_no=2)
+    assert "判断循环表达式 f" in result["snapshot"]["随堂练习题"]
+    assert "第 1 次作答，错误" == result["snapshot"]["随堂作答状态"]
+    assert "绝不直接透露答案" in assistant_context.system_prompt(result)
+    assert all(s not in json.dumps(result) for s in ("PRIVATE-", "my-private-attempt", '"hidden_cases"', '"correct_answer"'))
+    for extras in ({"answer": "x"}, {"code": "print(1)"}, {"question_id": "inline-f"}):
+        with pytest.raises(HTTPException) as err:
+            context(inline_exercise=ref, **extras)
+        assert err.value.status_code == 422
+    with pytest.raises(HTTPException):
+        context(inline_exercise={**ref, "question_id": "inline-s"})
+    session.material_id = 186
+    with pytest.raises(HTTPException):
+        context(inline_exercise=ref)
+
+
+def test_soft_delete_detaches_questions_and_preserves_evidence(ex: Example, teacher: dict[str, Any], classroom: dict[str, Any]) -> None:
+    only = ex.create("inline-f")["id"]
+    both = ex.create("inline-f", "inline-m")["id"]
+    first = ex.submit(only, "inline-f", "wrong", "delete-question")
+    plan = preview(ex.client, teacher, classroom, "question", "inline-f")
+    assert any(r["title"] == "随堂练习记录" for r in plan["preserve"])
+    assert any("移除已清空的随堂练习页" in r["reason"] for r in plan["detach"])
+    assert confirm(ex.client, teacher, classroom, plan).is_success
+    assert ex.db.get(Page, only) is None and ex.db.get(Page, both).config == {"question_ids": ["inline-m"]}
+    attempt = ex.db.get(Attempt, first["attempt"]["id"])
+    assert attempt.inserted_page_id is None and attempt.after_page_no == 2
+    report = ex.client.get(ex.report_path, headers=ex.staff).json()
+    assert report["summary"]["total_attempts"] == 1
+    historical = next(q for q in report["questions"] if q["question_id"] == "inline-f")
+    assert historical["inserted_page_id"] is None and historical["question_title"] == "随堂 f"
+
+
+def test_reset_scoped_history_and_account_course_deletion(ex: Example, student: dict[str, Any], teacher: dict[str, Any]) -> None:
+    page = ex.create("inline-s")["id"]
+    other = make_student_account(ex.db, "881474400", "另一学生")
+    ex.db.add(Membership(user_id=other["id"], classroom_id=ex.classroom))
+    ex.db.commit()
+    ex.submit(page, "inline-s", "一", "unique-key")
+    ex.submit(page, "inline-s", "二", "unique-key", headers=other["headers"])
+    history = history_rows(ex.classroom)
+    assert set(ex.db.scalars(select(history.c.user_id))) >= {other["id"], student["id"]}
+    actor = ex.db.get(User, student["id"])
+    result = dev_tools.reset_classroom_progress(
+        dev_tools.ResetProgressInput(classroom_id=ex.classroom, confirmed=True), actor, ex.db, town_preview=False
+    )
+    assert result["deleted"]["material_exercise_attempts"] == 1
+    assert list(ex.db.scalars(select(Attempt.user_id))) == [other["id"]]
+    # Imported content may retain attribution to a previous teacher.
+    previous = another_teacher(ex.db)
+    ex.db.get(Page, page).created_by = previous["id"]
+    account_deletion.delete_account_data(ex.db, ex.db.get(User, previous["id"]), [])
+    ex.db.commit()
+    assert ex.db.get(Page, page).created_by is None
+    account_deletion.delete_account_data(ex.db, ex.db.get(User, other["id"]), [])
+    ex.db.commit()
+    assert ex.db.scalar(select(func.count()).select_from(Attempt)) == 0
+    ex.submit(page, "inline-s", "一", "after-reset")
+    account_deletion.delete_course_with_history(ex.db, ex.course, [ex.classroom])
+    ex.db.commit()
+    assert ex.db.get(Page, page) is None and ex.db.scalar(select(func.count()).select_from(Attempt)) == 0
+    assert ex.db.get(Classroom, ex.classroom) is None and ex.db.get(User, student["id"])
+
+
+def test_postgres_concurrent_retries_return_original_result(pg_engine: Engine) -> None:  # noqa: F811 -- pytest injects the imported fixture
+    with Session(pg_engine, expire_on_commit=False) as db:
+        teacher = User(name="教师", role="teacher", password_hash="unused")
+        student = User(name="学生", role="student", password_hash="unused")
+        db.add_all([teacher, student])
+        db.flush()
+        course = empty_course(teacher.id)
+        classroom = Classroom(course=course, name="并发班级", join_code="inline-concurrency")
+        db.add(classroom)
+        db.flush()
+        material = Material(course_instance_id=course.id, kind="pdf", title="课件", content={"pages": [{"page_no": 1}]})
+        question = Question(id="concurrent", course_instance_id=course.id, kind="boolean", status="ready", prompt="判断题", title="判断题")
+        db.add_all([material, question])
+        db.flush()
+        db.add(QuestionSecret(question_id=question.id, answer=True))
+        page = Page(course_instance_id=course.id, material_id=material.id, after_page_no=1, config={"question_ids": [question.id]})
+        db.add(page)
+        db.commit()
+        mid, pid, uid, cid = material.id, page.id, student.id, classroom.id
+    barrier = Barrier(4)
+
+    def send(key: str) -> tuple[str, int]:
+        with Session(pg_engine) as db:
+            user = db.get(User, uid)
+            cat = Catalog(db, db.get(Material, mid), user)
+            barrier.wait(timeout=10)
+            result = grade_submission(cat, user, pid, Submit(classroom_id=cid, question_id="concurrent", answer=True, idempotency_key=key))
+            return result.attempt.id, result.attempt.attempt_no
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        replies = list(workers.map(send, ("same-request", "same-request", "request-two", "request-three")))
+    assert replies[0] == replies[1]
+    assert sorted({number for _, number in replies}) == [1, 2, 3]
+    with Session(pg_engine) as db:
+        assert db.scalar(select(func.count()).select_from(Attempt).where(Attempt.is_first_attempt)) == 1
+
+
+def test_draft_uses_selected_source_and_requested_engine_difficulty(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: list[str] = []
+
+    class AuthoringModel:
+        def chat_json(self, messages: list[dict[str, str]], **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+            prompts.append(messages[1]["content"])
+            return {
+                "questions": [
+                    {
+                        "type": "single",
+                        "question": "表达式 7 // 2 的计算结果是？",
+                        "options": {"a": "3", "b": "3.5", "c": "4", "d": "1"},
+                        "answer": "a",
+                        "difficulty": "中",
+                        "explanation": "// 是整除运算符，7 除以 2 向下取整为 3。",
+                        "page_number": 2,
+                    }
+                ]
+            }, {}
+
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda db: None)
+    monkeypatch.setattr(adapter, "build_llm_client", lambda db: AuthoringModel())
+    response = ex.client.post(ex.teacher_path + "/ai-draft", headers=ex.staff, json={"difficulty": "hard", "counts": {"single": 1}, "page_nos": [2]})
+    assert response.status_code == 200, response.text
+    draft = response.json()["drafts"][0]
+    assert (draft["answer"], draft["kind"], draft["page_no"]) == ("3", "single_choice", 2)
+    assert prompts and "综合拔高" in prompts[0] and "第2页循环知识" in prompts[0] and "第1页循环知识" not in prompts[0]
+
+
+def test_unavailable_material_and_out_of_range_anchor(ex: Example) -> None:
+    pid = ex.create("inline-b", after_page_no=3)["id"]
+    kept = ex.create("inline-f", after_page_no=1)["id"]
+    ex.submit(pid, "inline-b", False, "before-reupload")
+    mat = ex.db.get(Material, ex.material)
+    mat.status = "processing"
+    ex.db.commit()
+    read = ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": ex.classroom})
+    assert read.status_code == 409 and read.json()["detail"] == "当前资料不可用"
+    assert ex.submit(pid, "inline-b", False, "before-reupload", expected=409)["detail"] == "当前资料不可用"
+    mat.status = "ready"
+    mat.content = {"pages": mat.content["pages"][:2]}
+    ex.db.commit()
+    assert [p["id"] for p in ex.read()["items"]] == [kept]
+    for key in ("before-reupload", "after-reupload"):
+        assert "页码" in ex.submit(pid, "inline-b", False, key, expected=409)["detail"]
+    assert ex.db.scalar(select(func.count()).select_from(Attempt)) == 1
+
+
+def test_integer_bounds_at_all_inserted_page_entry_points(ex: Example) -> None:
+    url = ex.teacher_path
+    large = 2**31
+    pid = ex.create("inline-b", sort_order=-(2**31))["id"]
+    for field in ("after_page_no", "review_page_no", "sort_order", "knowledge_point_id"):
+        assert ex.client.put(f"{url}/{pid}", headers=ex.staff, json={field: large}).status_code == 422
+    assert ex.client.put(f"{url}/{pid}", headers=ex.staff, json={"sort_order": -large - 1}).status_code == 422
+    assert ex.client.put(f"{url}/{large}", headers=ex.staff, json={"title": "测试"}).status_code == 422
+    assert ex.client.put(url + "/reorder", headers=ex.staff, json={"items": [{"id": large, "after_page_no": 1, "sort_order": 0}]}).status_code == 422
+    assert ex.client.patch(url + "/required", headers=ex.staff, json={"required": True, "page_ids": [large]}).status_code == 422
+    assert ex.client.get(url + "/candidate-questions", headers=ex.staff, params={"knowledge_point_id": large}).status_code == 422
+    assert ex.client.post(url + "/approve-and-insert", headers=ex.staff, json={"after_page_no": 1, "inserted_page_id": large}).status_code == 422
+    assert ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": large}).status_code == 422
+    response = ex.client.post(
+        f"{ex.student_path}/{pid}/submit", headers=ex.learner,
+        json={"classroom_id": large, "question_id": "inline-b", "answer": False, "idempotency_key": "invalid-class"},
+    )
+    assert response.status_code == 422
+
+
+def test_catalog_owner_visibility_and_approval_chapter_scope(ex: Example, admin_account: dict[str, Any]) -> None:
+    pid = ex.create("inline-b", "inline-f")["id"]
+    foreign_owner = another_teacher(ex.db)["id"]
+    ex.db.get(Question, "inline-b").owner_id = foreign_owner
+    ex.db.get(KnowledgePoint, ex.point).owner_id = foreign_owner
+    other_chapter = KnowledgePoint(course_instance_id=ex.course, chapter_id=180, title="另一章")
+    ex.db.add(other_chapter)
+    ex.db.commit()
+    for staff in (admin_account["headers"], ex.staff):
+        page = ex.client.get(ex.teacher_path, headers=staff).json()["items"][0]
+        assert page["id"] == pid and page["missing_question_ids"] == ["inline-b"] and page["knowledge_point_title"] is None
+        chosen = ex.client.get(ex.teacher_path + "/candidate-questions", headers=staff, params={"knowledge_point_id": ex.point})
+        assert chosen.status_code == 422
+    assert [q["id"] for q in ex.read()["items"][0]["questions"]] == ["inline-f"]
+    for args in ({"existing_question_ids": ["inline-f"]}, {"approved_questions": [{"kind": "boolean", "title": "判断", "prompt": "判断", "answer": True}]}):
+        result = ex.client.post(ex.teacher_path + "/approve-and-insert", headers=ex.staff,
+                                json={"after_page_no": 1, "knowledge_point_id": other_chapter.id, **args})
+        assert result.status_code == 422 and "章节" in result.json()["detail"]
+    assert ex.db.scalar(select(func.count()).select_from(Page)) == 1
+
+
+def test_inline_history_protects_question_kind_and_hard_point_deletion(ex: Example, teacher: dict[str, Any]) -> None:
+    point = KnowledgePoint(course_instance_id=ex.course, chapter_id=179, owner_id=teacher["id"], title="仅随堂引用")
+    ex.db.add(point)
+    ex.db.commit()
+    pid = ex.create("inline-s", knowledge_point_id=point.id)["id"]
+    url = f"/api/teacher/courses/{ex.course}"
+    delete_url = f"{url}/knowledge-points/{point.id}"
+    assert ex.client.delete(delete_url, headers=ex.staff).status_code == 409
+    attempt = ex.submit(pid, "inline-s", "一", "protect-history")["attempt"]
+    assert ex.client.delete(f"{ex.teacher_path}/{pid}", headers=ex.staff).status_code == 204
+    assert ex.client.delete(delete_url, headers=ex.staff).status_code == 409
+    question_url = f"{url}/questions/inline-s"
+    for invalid in ("  ", ["有效", "　"], ["有效", 2]):
+        result = ex.client.put(question_url, headers=ex.staff, json={"kind": "fill", "answer": invalid, "hidden_cases": []})
+        assert result.status_code == 422 and "非空白字符串" in result.text
+    result = ex.client.put(f"{url}/questions/inline-s", headers=ex.staff, json={"kind": "boolean", "answer": True, "hidden_cases": []})
+    assert result.status_code == 409 and "题型" in result.text
+    assert ex.db.get(Attempt, attempt["id"]).knowledge_point_id == point.id and ex.db.get(Question, "inline-s").kind == "single_choice"
+    fks = inspect(ex.db.connection()).get_foreign_keys(Attempt.__tablename__)
+    assert {fk["constrained_columns"][0]: fk["options"].get("ondelete") for fk in fks} == {
+        "classroom_id": "CASCADE", "user_id": "CASCADE", "material_id": None, "question_id": None,
+        "inserted_page_id": "SET NULL", "knowledge_point_id": "SET NULL",
+    }
+
+
+def test_retiring_material_removes_pages_and_preserves_attempt(ex: Example, teacher: dict[str, Any], classroom: dict[str, Any]) -> None:
+    pid = ex.create("inline-f")["id"]
+    attempt = ex.submit(pid, "inline-f", "原作答", "retire-material")["attempt"]
+    plan = preview(ex.client, teacher, classroom, "material", ex.material)
+    target = ("material", str(ex.material))
+    assert target in {(item["kind"], item["id"]) for item in plan["remove"]}
+    assert all((item["kind"], item.get("id")) != target for item in plan["preserve"] + plan["detach"])
+    assert confirm(ex.client, teacher, classroom, plan).is_success
+    assert ex.db.get(Page, pid) is None
+    row = ex.db.get(Attempt, attempt["id"])
+    assert (row.material_id, row.knowledge_point_id, row.question_id, row.inserted_page_id) == (ex.material, ex.point, "inline-f", None)
+    assert row.receipt["attempt"] == attempt and row.answer == "原作答"
+
+
+def test_removing_question_and_point_previews_both_detachments(ex: Example, teacher: dict[str, Any], classroom: dict[str, Any]) -> None:
+    pid = ex.create("inline-f", "inline-m")["id"]
+    result = ex.client.post(f"/api/teacher/courses/{ex.course}/content-deletions/preview", headers=ex.staff,
+                            json={"targets": [{"kind": "question", "id": "inline-f"}, {"kind": "knowledge_point", "id": str(ex.point)}]})
+    assert result.is_success, result.text
+    plan = result.json()
+    reasons = [item["reason"] for item in plan["detach"] if (item["kind"], item["id"]) == ("material", str(ex.material))]
+    assert any("移除所选题目" in reason for reason in reasons) and any("知识点的关联" in reason for reason in reasons)
+    assert confirm(ex.client, teacher, classroom, plan).is_success
+    page = ex.db.get(Page, pid)
+    assert page.config["question_ids"] == ["inline-m"] and page.knowledge_point_id is None
+
+
+def test_reextract_detaches_page_preserving_historical_point_label(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
+    pid = ex.create("inline-f")["id"]
+    submission = ex.submit(pid, "inline-f", "旧答案", "before-extraction")
+    row = ex.db.get(Attempt, submission["attempt"]["id"])
+    row.receipt = {**row.receipt, "knowledge_point_title": None}
+    ex.db.execute(delete(QuestionKnowledgePoint).where(QuestionKnowledgePoint.knowledge_point_id == ex.point))
+    ex.db.commit()
+    monkeypatch.setattr(knowledge_service.knowledge_engine, "extract_knowledge_points",
+                        lambda *args, **kwargs: {"sections": [{"points": [{"title": "文件句柄", "pages": [3]}]}]})
+    result = knowledge_service.extract_material_knowledge(ex.db, ex.db.get(Material, ex.material), llm=object())
+    assert result["retired"] == 1 and result["created"] == 1
+    assert ex.db.get(Page, pid).knowledge_point_id is None and row.knowledge_point_id == ex.point
+    assert ex.client.put(f"{ex.teacher_path}/{pid}", headers=ex.staff, json={"title": "仍可编辑"}).status_code == 200
+    points = ex.client.get(ex.report_path, headers=ex.staff).json()["knowledge_points"]
+    old = next(p for p in points if p["knowledge_point_id"] == ex.point)
+    assert old["knowledge_point_title"] == "循环判断" and old["total_attempts"] == 1
+
+
+def test_package_removal_cleans_pages_and_subsequent_attempt_fences_imports(
+    exchange, client, db, classroom, teacher, student,  # noqa: F811 -- isolated exchange fixture
+) -> None:
+    source, _ = exchange
+    mat = db.get(Material, 186)
+    anchor = mat.content["pages"][0]["page_no"]
+    url = f"/api/teacher/courses/{source.id}/materials/{mat.id}/inserted-pages"
+    staff = teacher["headers"]
+    unchanged = export_package(client, teacher, source)
+
+    def author(title):
+        response = client.post(url + "/approve-and-insert", headers=staff, json={
+            "after_page_no": anchor, "approved_questions": [{"kind": "boolean", "title": title, "prompt": title, "answer": False}],
+        })
+        assert response.status_code == 201, response.text
+        return response.json()["created_questions"][0]["id"], response.json()["inserted_page"]["id"]
+
+    keep, active_page = author("保留题")
+    with_one_question = export_package(client, teacher, source)
+    remove, empty_page = author("待移除题")
+    assert client.put(f"{url}/{active_page}", headers=staff, json={"config": {"question_ids": [remove, keep]}}).is_success
+    plan = preview_package(client, teacher, source.id, with_one_question)
+    assert plan["can_apply"] and apply_package(client, teacher, source.id, plan).is_success
+    assert db.get(Page, empty_page) is None and db.get(Page, active_page).config == {"question_ids": [keep]}
+    assert db.get(Question, remove) is None
+
+    question_url = f"/api/teacher/courses/{source.id}/questions/{keep}"
+    assert client.put(question_url, headers=staff, json={"kind": "fill", "answer": "新答案"}).is_success
+    changed_kind = export_package(client, teacher, source)
+    assert client.put(question_url, headers=staff, json={"kind": "boolean", "answer": False}).is_success
+    before_attempt = preview_package(client, teacher, source.id, unchanged)
+    assert before_attempt["can_apply"]
+    submitted = client.post(f"/api/materials/{mat.id}/inserted-pages/{active_page}/submit", headers=student["headers"],
+                            json={"classroom_id": classroom["id"], "question_id": keep, "answer": True, "idempotency_key": "package-history"})
+    assert submitted.status_code == 201, submitted.text
+    attempt_id = submitted.json()["attempt"]["id"]
+    assert apply_package(client, teacher, source.id, before_attempt).status_code == 409
+    assert client.delete(f"{url}/{active_page}", headers=staff).status_code == 204
+    for incoming, reason in ((unchanged, "删除定义"), (changed_kind, "改变题型")):
+        plan = preview_package(client, teacher, source.id, incoming)
+        assert not plan["can_apply"] and any(reason in message for message in plan["blockers"]), plan["blockers"]
+        assert apply_package(client, teacher, source.id, plan).status_code == 409
+    row = db.get(Attempt, attempt_id)
+    assert row.question_id == keep and row.answer is True and db.get(Question, keep).kind == "boolean"
+    compatible = preview_package(client, teacher, source.id, with_one_question)
+    assert compatible["can_apply"] and apply_package(client, teacher, source.id, compatible).is_success
+    db.refresh(row)
+    assert row.receipt == submitted.json()

@@ -13,7 +13,7 @@ from .models import Classroom, KnowledgePoint, Material, Submission
 from .course_assistant import activity_npc, default_npc, decorate_context
 from .interactive_practice import validate_json_value
 
-TEMPLATE_VERSION = 3
+TEMPLATE_VERSION = 4
 
 
 class LocalCase(BaseModel):
@@ -49,12 +49,19 @@ class InteractiveState(BaseModel):
         return self
 
 
+class InlineExerciseContext(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    inserted_page_id: int = Field(ge=1)
+    question_id: str = Field(min_length=1, max_length=100)
+
+
 class TurnState(BaseModel):
     material_id: int | None = Field(default=None, strict=True, ge=1)
     model_config = ConfigDict(extra="forbid")
     page_no: int | None = Field(default=None, ge=1)
     video_time: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
     question_id: str | None = Field(default=None, max_length=100)
+    inline_exercise: InlineExerciseContext | None = None
     answer: str | bool | list[str] | None = Field(default=None)
     code: str | None = Field(default=None, max_length=20000)
     local_run: LocalRun | None = None
@@ -197,6 +204,20 @@ def build_context(db, user, session, activity, body):
     if state.page_no is not None and page is None:
         raise HTTPException(422, "页码不属于当前资料")
     material = db.get(Material, session.material_id) if session.material_id else None
+    inline_question = None
+    if state.inline_exercise is not None:
+        if practice or material is None:
+            raise HTTPException(422, "随堂练习题只能用于当前资料的阅读助教")
+        from .material_blocks.learner import bound_question
+        from .material_blocks.models import MaterialExerciseAttempt as Attempt
+        from .material_blocks.service import Catalog, public
+        ref = state.inline_exercise
+        inserted_page, q = bound_question(Catalog(db, material, user), ref.inserted_page_id, ref.question_id)
+        latest = db.scalar(select(Attempt).where(Attempt.classroom_id == session.classroom_id, Attempt.user_id == user.id,
+                           Attempt.material_id == material.id, Attempt.inserted_page_id == inserted_page.id, Attempt.question_id == q.id)
+                           .order_by(Attempt.attempt_no.desc()).limit(1))
+        inline_question = {"question": public(q).model_dump(), "inserted_page_id": inserted_page.id,
+                           "latest_attempt": {"attempt_no": latest.attempt_no, "is_correct": latest.is_correct} if latest else None}
     if state.video_time is not None and (material is None or material.kind != "video"):
         raise HTTPException(422, "当前资料不是视频")
     progress = progress_payload(db, user, session.classroom_id, activity) if activity else {"page_no": state.page_no}
@@ -229,6 +250,7 @@ def build_context(db, user, session, activity, body):
         "progress": progress, "state": state.model_dump(), "submission": submission, "local_run": local,
         "video_time": state.video_time, "student_code": state.code,
     })
+    context["inline_exercise"] = inline_question
     context["snapshot"] = snapshot(context)
     return context
 
@@ -247,6 +269,10 @@ def interactive_state_text(state: dict) -> str:
 def snapshot(context):
     state = context["state"]
     result = {"活动": context["activity"]["title"]}
+    if exercise := context.get("inline_exercise"):
+        result["随堂练习题"] = question_text(exercise["question"])
+        latest = exercise["latest_attempt"]
+        result["随堂作答状态"] = (f"第 {latest['attempt_no']} 次作答，" + ("正确" if latest["is_correct"] else "错误")) if latest else "尚未作答"
     if context["current_page"]:
         page = context["current_page"]
         result["当前页"] = f"{page['material_title']} · 第 {page['page_no']} 页 · {page['title']}"
@@ -339,6 +365,7 @@ def system_prompt(context):
     else:
         guidance = (
             "你是高校 Python 课程学习助教，负责结合学生正在阅读的课件资料与页码，用大一初学者一听就懂的语言直接讲透概念。\n"
+            "遇到随堂练习题疑问时讲清概念和思路，绝不直接透露答案、选项编号或填空值。\n"
             "【讲解策略】\n"
             "1. 先直接回答学生的具体疑问，信息足够就不绕弯子追问；必要时配 1 个贴近生活的一句话类比，并顺带点明 1 个初学者常见易错点。\n"
             "2. 学生问到课件中的代码或示例时，精准挑出引发疑问的那一步，讲清这一步做了什么、中间值如何变化、为什么得到这个结果。\n"

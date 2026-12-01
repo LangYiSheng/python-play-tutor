@@ -45,8 +45,11 @@ def _boolean_definition(question):
 
 def _fill_definition(question):
     expected = answer_value(question.answer)
-    if question.status == "ready" and (not isinstance(expected, (str, list)) or not expected):
-        raise ValueError("填空题必须设置答案")
+    if question.status != "ready":
+        return
+    values = expected if isinstance(expected, list) else [expected]
+    if not values or not all(isinstance(value, str) and value.strip() for value in values):
+        raise ValueError("填空题的每个答案都必须是非空白字符串")
 
 
 def _python_definition(question):
