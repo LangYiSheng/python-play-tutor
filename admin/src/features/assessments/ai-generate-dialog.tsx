@@ -801,11 +801,15 @@ function DialogBody({
                             type="button"
                             disabled={quickAddDisabled}
                             aria-label={`各加 ${effectiveStep} ${f.shortLabel}`}
-                            className="inline-flex h-6 items-center gap-0.5 rounded-l-[min(var(--radius-md),10px)] px-1.5 text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+                            className="inline-flex h-6 items-center gap-0.5 rounded-l-[min(var(--radius-md),10px)] px-1.5 leading-none text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
                             onClick={() => applyQuickAdd(f.key)}
                           >
-                            <Plus size={11} aria-hidden="true" />
-                            <span>各加</span>
+                            <Plus
+                              className="size-3 shrink-0 translate-y-[0.5px]"
+                              strokeWidth={2.25}
+                              aria-hidden="true"
+                            />
+                            <span className="leading-none">各加</span>
                           </button>
                           <input
                             type="number"
@@ -816,7 +820,7 @@ function DialogBody({
                             disabled={quickAddDisabled}
                             aria-label={`每知识点新增${f.label}数量`}
                             value={quickAddInputs[f.key]}
-                            className="h-6 w-8 border-x border-border/70 bg-muted/40 px-1 text-center text-[11px] font-medium tabular-nums outline-none transition-colors focus:relative focus:z-10 focus:bg-background focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none disabled:cursor-not-allowed"
+                            className="h-6 w-8 border-x border-border/70 bg-muted/40 px-1 text-center text-[11px] leading-none font-medium tabular-nums outline-none transition-colors focus:relative focus:z-10 focus:bg-background focus:ring-1 focus:ring-ring [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none disabled:cursor-not-allowed"
                             onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => handleQuickAddInputChange(f.key, e.target.value)}
                             onBlur={() => handleQuickAddBlur(f.key)}
@@ -831,10 +835,10 @@ function DialogBody({
                             type="button"
                             disabled={quickAddDisabled}
                             aria-label={`添加 ${effectiveStep} 道${f.shortLabel}`}
-                            className="inline-flex h-6 items-center rounded-r-[min(var(--radius-md),10px)] px-1.5 text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+                            className="inline-flex h-6 items-center rounded-r-[min(var(--radius-md),10px)] px-1.5 leading-none text-foreground transition-colors hover:bg-muted focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
                             onClick={() => applyQuickAdd(f.key)}
                           >
-                            {f.shortLabel}
+                            <span className="leading-none">{f.shortLabel}</span>
                           </button>
                         </div>
                       );

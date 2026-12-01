@@ -648,8 +648,7 @@ export function Questions({
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
-                  className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  className="bg-emerald-600 text-white hover:bg-emerald-700"
                   disabled={batchApproving}
                   onClick={() => void openApproveAllDialog()}
                 >
@@ -943,14 +942,19 @@ export function Questions({
                       {q.status !== "ready" && (
                         <Button
                           type="button"
-                          variant="outline"
-                          size="xs"
+                          variant="ghost"
+                          size="icon"
+                          title="通过审核"
                           disabled={approvingId === q.id || batchApproving}
                           aria-label={`通过${q.title}`}
-                          className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                          className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
                           onClick={() => void quickApprove(q)}
                         >
-                          <Check /> {approvingId === q.id ? "处理中" : "通过"}
+                          {approvingId === q.id ? (
+                            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                          ) : (
+                            <Check />
+                          )}
                         </Button>
                       )}
                       <Button
