@@ -77,6 +77,7 @@ def test_sse_records_current_material_session_and_daily_budget(client, db, stude
     db.expire_all()
     log = db.scalar(select(AssistantCall))
     assert log.status == "complete" and log.tokens == 28 and log.model_calls == 1
+    assert log.trace["message"] == "解释此页"
     session = db.get(AssistantSession, sid)
     assert session.user_id == student["id"] and session.classroom_id == classroom["id"] and session.material_id == 186
     messages = f"/api/assistant/sessions/{sid}/messages"

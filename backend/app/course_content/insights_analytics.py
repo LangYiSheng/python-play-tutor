@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from app.assessment_grades import ACCEPTED, GRADED, grade_status
 from app.auth import as_utc
 from app.chapter_tasks.rules import reading_task
+from app.course_content.analytics_scope import formal_students
 from app.integration_models import AssistantSession
+from app.material_blocks.models import MaterialExerciseAttempt
 from app.models import (
     Activity,
     ActivityProgress,
@@ -27,7 +29,6 @@ from app.models import (
     Question,
     QuestionChapter,
     Submission,
-    TownPreviewStudent,
     now,
 )
 
@@ -67,6 +68,29 @@ class ClassroomInsightItem(TypedDict):
     assessment_expected: int
     average_score: float | None
     assistant_messages: int
+
+
+class ClassroomChapterProgressItem(TypedDict):
+    classroom_id: int
+    classroom_name: str
+    student_count: int
+    chapter_id: int
+    chapter_title: str
+    chapter_order: int
+    stages: dict[str, ChapterStageCounts]
+
+
+class AssessmentAverageItem(TypedDict):
+    activity_id: str
+    title: str
+    chapter_id: int
+    chapter_title: str
+    expected_students: int
+    tested_students: int
+    graded_students: int
+    average_score: float | None
+    pass_count: int
+    pass_rate: float | None
 
 
 class DifficultQuestionItem(TypedDict):
@@ -113,6 +137,8 @@ class CourseInsightsExtras(TypedDict):
     assistant_students: int
     completion: CompletionSummary
     assessment_summary: AssessmentSummary
+    assessment_averages: list[AssessmentAverageItem]
+    classroom_chapters: list[ClassroomChapterProgressItem]
     chapters: list[ChapterFunnelItem]
     classrooms: list[ClassroomInsightItem]
     difficult_questions: list[DifficultQuestionItem]
@@ -153,7 +179,7 @@ def _evaluate_paper(
     else:
         qids = fixed_qids
         rows = {qid: legacy_rows[qid] for qid in qids if qid in legacy_rows}
-        pending = any(row.status not in GRADED for row in rows.values())
+        pending = any(row is not None and row.status not in GRADED for row in rows.values())
         locked = bool(rows) and (pending or len(rows) == len(qids))
     if not locked:
         return "draft", None
@@ -168,8 +194,10 @@ def _evaluate_paper(
 def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseInsightsExtras:
     course_id = course.id
     teacher_id = course.teacher_id
-    preview_users = select(TownPreviewStudent.student_user_id)
-    all_rooms = list(db.scalars(select(Classroom).where(Classroom.course_id == course_id).order_by(Classroom.id)))
+    students = formal_students()
+    all_rooms = list(db.scalars(select(Classroom).where(
+        Classroom.course_id == course_id, Classroom.status.in_(("active", "archived"))
+    ).order_by(Classroom.id)))
     all_room_ids = [room.id for room in all_rooms]
     active_rooms = [room for room in all_rooms if room.status == "active"]
     active_room_ids = [room.id for room in active_rooms]
@@ -179,7 +207,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
         member_rows = db.execute(
             select(Membership.classroom_id, Membership.user_id).where(
                 Membership.classroom_id.in_(active_room_ids),
-                Membership.user_id.not_in(preview_users),
+                Membership.user_id.in_(students),
             )
         )
         for room_id, uid in member_rows:
@@ -260,7 +288,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
         for mp in db.scalars(
             select(MaterialParticipation).where(
                 MaterialParticipation.classroom_id.in_(active_room_ids),
-                MaterialParticipation.user_id.not_in(preview_users),
+                MaterialParticipation.user_id.in_(students),
             )
         ):
             reading_evidence[(mp.classroom_id, mp.chapter_id, mp.material_id, mp.user_id)] = mp.evidence
@@ -270,7 +298,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
             for room_id, uid in db.execute(
                 select(model.classroom_id, model.user_id).where(
                     model.classroom_id.in_(active_room_ids),
-                    model.user_id.not_in(preview_users),
+                    model.user_id.in_(students),
                 )
             ):
                 if uid in roster_by_room[room_id]:
@@ -282,7 +310,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
         for ps in db.scalars(
             select(PracticeSession).where(
                 PracticeSession.classroom_id.in_(all_room_ids),
-                PracticeSession.user_id.not_in(preview_users),
+                PracticeSession.user_id.in_(students),
             )
         ):
             if ps.classroom_id in roster_by_room:
@@ -296,7 +324,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
         for att in db.scalars(
             select(AssessmentAttempt).where(
                 AssessmentAttempt.classroom_id.in_(active_room_ids),
-                AssessmentAttempt.user_id.not_in(preview_users),
+                AssessmentAttempt.user_id.in_(students),
             )
         ):
             attempts_by_key[(att.classroom_id, att.activity_id, att.user_id)] = att
@@ -310,23 +338,36 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
     question_accepted_learners: dict[str, set[int]] = defaultdict(set)
 
     if all_room_ids:
-        sub_rows = list(
-            db.scalars(
-                select(Submission)
-                .where(
-                    Submission.classroom_id.in_(all_room_ids),
-                    Submission.user_id.not_in(preview_users),
-                )
-                .order_by(Submission.created_at.desc(), Submission.id.desc())
+        for room_id, uid, qid, correct in db.execute(
+            select(MaterialExerciseAttempt.classroom_id, MaterialExerciseAttempt.user_id,
+                   MaterialExerciseAttempt.question_id, MaterialExerciseAttempt.is_correct).where(
+                MaterialExerciseAttempt.classroom_id.in_(all_room_ids),
+                MaterialExerciseAttempt.user_id.in_(students),
             )
-        )
-        for sub in sub_rows:
+        ):
+            if room_id in roster_by_room and uid in roster_by_room[room_id]:
+                active_learners_by_room[room_id].add(uid)
+            question_attempts[qid] += 1
+            question_learners[qid].add(uid)
+            if correct:
+                question_accepted_learners[qid].add(uid)
+            else:
+                question_failed[qid] += 1
+        for sub, graded in db.execute(
+            select(Submission, Submission.status.in_(GRADED)).where(
+                Submission.classroom_id.in_(all_room_ids), Submission.user_id.in_(students),
+            ).order_by(Submission.created_at.desc(), Submission.id.desc())
+        ):
             submissions_by_id[sub.id] = sub
             if sub.mode != "submit":
                 continue
             if sub.classroom_id in roster_by_room and sub.user_id in roster_by_room[sub.classroom_id]:
                 active_learners_by_room[sub.classroom_id].add(sub.user_id)
             key = (sub.classroom_id, sub.activity_id, sub.user_id)
+            if (sub.feedback or {}).get("source") != "browser_practice":
+                legacy_paper_rows[key].setdefault(sub.question_id, sub)
+            if not graded:
+                continue
             if sub.status in ACCEPTED:
                 accepted_qids_by_key[key].add(sub.question_id)
                 question_accepted_learners[sub.question_id].add(sub.user_id)
@@ -334,11 +375,11 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
                 question_failed[sub.question_id] += 1
             question_attempts[sub.question_id] += 1
             question_learners[sub.question_id].add(sub.user_id)
-            if (sub.feedback or {}).get("source") != "browser_practice":
-                legacy_paper_rows[key].setdefault(sub.question_id, sub)
 
     stage_totals: dict[str, StageCounts] = {stage: {"completed": 0, "total": 0} for stage in STAGES}
     chapter_items: list[ChapterFunnelItem] = []
+    assessment_averages: list[AssessmentAverageItem] = []
+    classroom_chapters: list[ClassroomChapterProgressItem] = []
     room_req_completed: Counter[int] = Counter()
     room_req_total: Counter[int] = Counter()
     room_exam_submitted: Counter[int] = Counter()
@@ -367,7 +408,10 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
             act for act in published_by_chapter[cid]
             if act.kind == "practice" and act.content.get("practice_kind") == "programming" and act.content.get("required", True)
         ]
-        assessments = [act for act in published_by_chapter[cid] if act.kind == "assessment"]
+        assessments = sorted((act for act in published_by_chapter[cid] if act.kind == "assessment"),
+                             key=lambda act: (act.content.get("order_index", 0), act.id))
+        tested: Counter[str] = Counter()
+        grades: dict[str, list[int]] = defaultdict(list)
 
         ch_stages: dict[str, ChapterStageCounts] = {
             "reading": {"task_count": len(req_readings), "completed": 0, "total": len(req_readings) * target_students},
@@ -379,6 +423,10 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
         for room in open_rooms:
             roster = roster_by_room[room.id]
             n_students = len(roster)
+            room_stages: dict[str, ChapterStageCounts] = {
+                stage: {"task_count": counts["task_count"], "completed": 0, "total": counts["task_count"] * n_students}
+                for stage, counts in ch_stages.items()
+            }
             room_req_total[room.id] += (len(req_readings) + len(req_objective) + len(req_programming) + len(assessments)) * n_students
             room_exam_expected[room.id] += len(assessments) * n_students
             exam_expected += len(assessments) * n_students
@@ -389,8 +437,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
                     ev = reading_evidence.get((room.id, cid, mat.id, uid))
                     if ev is not None and reading_task(link, mat, ev)["completed"]:
                         done += 1
-                ch_stages["reading"]["completed"] += done
-                room_req_completed[room.id] += done
+                room_stages["reading"]["completed"] += done
 
             for stage_key, group in (("objective", req_objective), ("programming", req_programming)):
                 for act in group:
@@ -400,8 +447,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
                         key = (room.id, act.id, uid)
                         if _practice_completed(act, practice_sessions.get(key), accepted_qids_by_key[key], fixed):
                             done += 1
-                    ch_stages[stage_key]["completed"] += done
-                    room_req_completed[room.id] += done
+                    room_stages[stage_key]["completed"] += done
 
             for act in assessments:
                 fixed = ready_qids_by_activity[act.id]
@@ -410,10 +456,12 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
                     key = (room.id, act.id, uid)
                     status, score = _evaluate_paper(attempts_by_key.get(key), fixed, submissions_by_id, legacy_paper_rows[key])
                     if status != "draft":
+                        tested[act.id] += 1
                         exam_submitted += 1
                         room_exam_submitted[room.id] += 1
                     if status == "graded" and score is not None:
                         done += 1
+                        grades[act.id].append(score)
                         exam_graded += 1
                         all_scores.append(score)
                         room_scores[room.id].append(score)
@@ -423,8 +471,23 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
                         exam_grading += 1
                     elif status == "attention":
                         exam_attention += 1
-                ch_stages["assessment"]["completed"] += done
-                room_req_completed[room.id] += done
+                room_stages["assessment"]["completed"] += done
+            for stage, counts in room_stages.items():
+                ch_stages[stage]["completed"] += counts["completed"]
+                room_req_completed[room.id] += counts["completed"]
+            classroom_chapters.append({"classroom_id": room.id, "classroom_name": room.name, "student_count": n_students,
+                                       "chapter_id": cid, "chapter_title": chapter.title, "chapter_order": chapter.order_index,
+                                       "stages": room_stages})
+
+        for act in assessments:
+            scores = grades[act.id]
+            passed = sum(score >= 60 for score in scores)
+            assessment_averages.append({
+                "activity_id": act.id, "title": act.title, "chapter_id": cid, "chapter_title": chapter.title,
+                "expected_students": target_students, "tested_students": tested[act.id], "graded_students": len(scores),
+                "average_score": round(sum(scores) / len(scores), 1) if scores else None, "pass_count": passed,
+                "pass_rate": round(100 * passed / len(scores), 1) if scores else None,
+            })
 
         for stage in STAGES:
             stage_totals[stage]["completed"] += ch_stages[stage]["completed"]
@@ -477,7 +540,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
             select(AssistantSession)
             .where(
                 AssistantSession.classroom_id.in_(all_room_ids),
-                AssistantSession.user_id.not_in(preview_users),
+                AssistantSession.user_id.in_(students),
             )
             .execution_options(include_deleted=True)
         )
@@ -503,7 +566,7 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
             hotspot_learners[hkey].add(sess.user_id)
 
     difficult_questions: list[DifficultQuestionItem] = []
-    candidate_qids = [qid for qid, fails in question_failed.items() if fails > 0 or appended_by_qid[qid] > 0]
+    candidate_qids = [qid for qid in question_attempts if question_failed[qid] or appended_by_qid[qid]]
     if candidate_qids:
         q_lookup = {
             q.id: q
@@ -609,6 +672,8 @@ def build_course_insights_extras(db: Session, course: CourseInstance) -> CourseI
             "pass_count": exam_pass,
         },
         "chapters": chapter_items,
+        "assessment_averages": assessment_averages,
+        "classroom_chapters": classroom_chapters,
         "classrooms": classroom_items,
         "difficult_questions": difficult_questions,
         "assistant_hotspots": assistant_hotspots,

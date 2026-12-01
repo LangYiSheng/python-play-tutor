@@ -1,6 +1,6 @@
 """Chapter catalogues, material authoring and foreground reading participation."""
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -103,19 +103,23 @@ class Heartbeat(BaseModel):
     session_id: str = Field(min_length=1, max_length=100)
     sequence: int = Field(ge=1)
     visible: bool
+    discard_previous: bool = False
     page_id: int | None = None
     position: float | None = Field(default=None, ge=0)
     playing: bool = False
     playback_rate: float = Field(default=1, gt=0, le=4)
 
 
-def update_evidence(state, body, material):
+def update_evidence(state: dict[str, Any], body: Heartbeat, material: Material) -> dict[str, Any]:
     timestamp = now()
     signature = body.model_dump(exclude={"sequence", "session_id"})
     same = state.get("session_id") == body.session_id
     elapsed = (timestamp - datetime.fromisoformat(state["received_at"])).total_seconds() if state.get("received_at") else 0
-    if same and body.sequence == state["sequence"] and state.get("signature") == signature:
-        return state
+    if same and body.sequence == state["sequence"]:
+        # Stored signatures from older clients predate the optional discard flag.
+        previous_signature = {"discard_previous": False, **state.get("signature", {})}
+        if previous_signature == signature:
+            return state
     if body.sequence != (state["sequence"] + 1 if same else 1):
         raise ValueError("参与记录序号不连续")
     if not same and state.get("visible") and elapsed < 15:
@@ -130,10 +134,17 @@ def update_evidence(state, body, material):
         valid = {p["id"] for p in material.content.get("pages", [])}
         if body.page_id not in valid:
             raise ValueError("此页不属于当前资料")
+        page_since = timestamp.isoformat() if body.visible else None
         if same and state.get("visible") and 0 < elapsed <= 20:
             result["seconds"] = round(state.get("seconds", 0) + elapsed, 3)
-            if elapsed >= 1 and state.get("page_id") in valid:
-                result["pages"] = sorted(set(state.get("pages", [])) | {state["page_id"]})
+            if not body.discard_previous:
+                prev_since = state.get("page_since") or state["received_at"]
+                page_dwell = (timestamp - datetime.fromisoformat(prev_since)).total_seconds()
+                if page_dwell >= 1 and state.get("page_id") in valid:
+                    result["pages"] = sorted(set(state.get("pages", [])) | {state["page_id"]})
+                if body.visible and state.get("page_id") == body.page_id:
+                    page_since = prev_since
+        result["page_since"] = page_since
     result.update(session_id=body.session_id, sequence=body.sequence, signature=signature, visible=body.visible,
                   page_id=body.page_id, received_at=timestamp.isoformat())
     return result
@@ -171,7 +182,7 @@ def participate(chapter_id: int, material_id: int, classroom_id: int, body: Hear
             (MaterialParticipation.chapter_id != chapter_id) | (MaterialParticipation.material_id != material_id),
             MaterialParticipation.evidence["visible"].as_boolean().is_(True)))
         for other in others:
-            inactive = {**other.evidence, "visible": False}
+            inactive = {**other.evidence, "visible": False, "page_since": None}
             if "video" in inactive:
                 inactive["video"] = {**inactive["video"], "playing": False}
             other.evidence = inactive

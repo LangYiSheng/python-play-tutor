@@ -25,6 +25,13 @@ def test_page_and_time_evidence(monkeypatch):
         assert update_evidence(state, beat, material) == state
     task = reading_task(link, material, state)
     assert task["completed"] and task["read_count"] == 2 and task["seconds"] == 10
+    assert list(zip(task["visited_pages"], task["visited_page_ids"], strict=True)) == [(1, 33), (2, 19)]
+    link.rule = {"scope": "range", "start_page": 2, "end_page": 3}
+    partial = reading_task(link, material, {**state, "pages": [19, 33, 999]})
+    assert list(zip(partial["visited_pages"], partial["visited_page_ids"], strict=True)) == [(1, 33), (2, 19)]
+    assert (partial["read_count"], partial["read_total"], partial["completed"]) == (1, 2, False)
+    complete = reading_task(link, material, {**state, "pages": [19, 33, 47]})
+    assert (complete["read_count"], complete["read_total"], complete["completed"]) == (2, 2, True)
     with pytest.raises(ValueError):
         validate_rule({"scope": "count", "count": 4}, material)
 
@@ -44,11 +51,13 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     chapter = chapters[0]
     pdf = Material(title="必读", kind="pdf", course_instance_id=course.id, content={"pages": [{"id": 999, "page_no": 1}]})
     question = Question(id="task-objective", title="判断", kind="boolean", status="ready", prompt="判断", course_instance_id=course.id)
+    exam_question = Question(id="task-exam", title="测验判断", kind="boolean", status="ready", prompt="测验判断", course_instance_id=course.id)
     python = Question(id="task-code", title="输出", kind="python", status="ready", prompt="输出 1",
                       samples=[{"input": "", "output": "1"}], course_instance_id=course.id)
-    db.add_all([pdf, question, python])
+    db.add_all([pdf, question, exam_question, python])
     db.flush()
-    db.add_all([QuestionChapter(question_id=question.id, chapter_id=chapter.id), QuestionSecret(question_id=question.id, answer=True)])
+    for item in (question, exam_question):
+        db.add_all([QuestionChapter(question_id=item.id, chapter_id=chapter.id), QuestionSecret(question_id=item.id, answer=True)])
     db.add(QuestionChapter(question_id=python.id, chapter_id=chapter.id))
     db.commit()
     student_h, teacher_h = student["headers"], teacher["headers"]
@@ -57,9 +66,10 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     material_path = f"{course_path}/chapters/{chapter.id}/material-tasks/{pdf.id}"
 
     def publish(key, kind, required=True, coding=False):
+        selected = exam_question if kind == "assessment" else python if coding else question
         result = client.post(f"{course_path}/activities", headers=teacher_h, json={
             "id": key, "title": key, "chapter_id": chapter.id, "kind": kind, "required": required,
-            "practice_kind": "programming" if coding else "objective", "question_ids": [python.id if coding else question.id]})
+            "practice_kind": "programming" if coding else "objective", "question_ids": [selected.id]})
         assert result.status_code == 201, result.text
         return result.json()["id"]
 
@@ -97,7 +107,7 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     result = client.post("/api/submissions", headers=student_h, json=coding)
     assert result.status_code == 201, result.text
     assert not chapter_tasks()[exam]["locked"] and not chapter_tasks()[exam2]["locked"]
-    answers = [{"question_id": question.id, "answer": False}]
+    answers = [{"question_id": exam_question.id, "answer": False}]
     draft = {"classroom_id": room.id, "revision": 0, "answers": answers}
     paper_url = f"/api/activities/{exam}/assessment"
     assert client.put(paper_url, headers=student_h, json=draft).status_code == 200

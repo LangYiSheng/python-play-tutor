@@ -267,6 +267,7 @@ def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
     initial = ex.read()
     assert [s["pages"] for s in initial["knowledge_segments"]] == [[1, 2]]
     assert not initial["items"][0]["progress"]["completed"]
+    assert all(q["first_attempt_correct"] is None and q["had_wrong_attempt"] is False for q in initial["items"][0]["questions"])
     for bad in ("PRIVATE-", '"answer"', '"correct_answer"', '"hidden_cases"', '"explanation"'):
         assert bad not in json.dumps(initial, ensure_ascii=False)
     assert all(q["hints"] == ["从循环条件开始"] for q in initial["items"][0]["questions"])
@@ -283,6 +284,7 @@ def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
     second = ex.submit(page, "inline-f", "private-fill", "retry-fill")
     assert second["attempt"]["attempt_no"] == 2 and second["attempt"]["is_correct"]
     ex.submit(page, "inline-b", False, "boolean-ok")
+    ex.submit(page, "inline-b", False, "boolean-ok-again")
     ex.submit(page, "inline-m", ["二", "一"], "multiple-ok")
     last = ex.submit(page, "inline-s", "二", "single-wrong")
     assert last["page_progress"] == {
@@ -297,6 +299,9 @@ def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
     view = ex.read()["items"][0]
     q = view["questions"][0]
     assert q["attempt_count"] == 2 and q["ever_correct"] and q["latest_attempt"]["id"] == second["attempt"]["id"]
+    assert q["first_attempt_correct"] is False and q["had_wrong_attempt"] is True
+    boolean = next(question for question in view["questions"] if question["id"] == "inline-b")
+    assert boolean["attempt_count"] == 2 and boolean["first_attempt_correct"] is True and boolean["had_wrong_attempt"] is False
     expected_answers = {"inline-f": "private-fill", "inline-b": False, "inline-m": ["二", "一"], "inline-s": "二"}
     for question in view["questions"]:
         latest = question["latest_attempt"]
@@ -314,7 +319,7 @@ def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
     stored.receipt = {**first, "attempt": {k: v for k, v in first["attempt"].items() if k not in {"answer", "status"}}}
     ex.db.commit()
     assert ex.submit(page, "inline-f", "wrong", "first-fill") == first
-    assert ex.db.scalar(select(func.count()).select_from(Attempt)) == 5
+    assert ex.db.scalar(select(func.count()).select_from(Attempt)) == 6
 
 
 def test_ai_preview_validation_and_atomic_teacher_approval(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:

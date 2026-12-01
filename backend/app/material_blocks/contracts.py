@@ -267,6 +267,8 @@ class StudentQuestion(PublicQuestion):
     latest_attempt: AttemptView | None
     attempt_count: int
     ever_correct: bool
+    first_attempt_correct: bool | None = None
+    had_wrong_attempt: bool = False
 
 
 class StudentPage(PageInfo):

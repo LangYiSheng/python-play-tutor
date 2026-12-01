@@ -287,7 +287,6 @@ def test_real_media_and_unassigned_sources_roundtrip(client, db, teacher, exchan
 @pytest.mark.parametrize("change", ["dangling", "duplicate", "unknown", "task_rule", "answer"])
 def test_invalid_domain_package_never_creates_instance(client, db, teacher, exchange, change, tmp_path):
     import json
-    import yaml
     source, target = exchange
     def corrupt(entries):
         if change == "unknown":

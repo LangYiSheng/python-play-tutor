@@ -186,7 +186,7 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
     session.messages = [*session.messages, {"role": "user", "content": body.message}]
     session.runtime = {**saved_runtime,
                        "messages": serialise(messages), "snapshot": context["snapshot"]}
-    call.trace = {"state": context["state"], "snapshot": context["snapshot"], "input": serialise([current_message])}
+    call.trace = {"message": body.message, "state": context["state"], "snapshot": context["snapshot"], "input": serialise([current_message])}
     db.commit()
 
     async def stream():

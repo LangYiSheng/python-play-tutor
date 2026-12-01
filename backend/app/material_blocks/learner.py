@@ -55,6 +55,8 @@ def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[M
                     attempt_count=len(attempts),
                     latest_attempt=c.AttemptView.model_validate(attempts[-1]) if attempts else None,
                     ever_correct=any(a.is_correct for a in attempts),
+                    first_attempt_correct=attempts[0].is_correct if attempts else None,
+                    had_wrong_attempt=any(not a.is_correct for a in attempts),
                 )
             )
         if questions:

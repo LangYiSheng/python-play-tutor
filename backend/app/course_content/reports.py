@@ -2,7 +2,7 @@
 from collections import Counter
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select, union
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,10 @@ from app.auth import as_utc, require_teacher
 from app.chapter_tasks.rules import reading_task
 from app.chapter_tasks.service import activity_task
 from app.classrooms.access import own_classroom
+from app.course_content.analytics_contracts import AssistantReport, MistakesReport, SceneFilter, SourceFilter
+from app.course_content.analytics_details import mistake_details
+from app.course_content.analytics_scope import formal_students
+from app.course_content.assistant_analytics import assistant_details
 from app.course_content.insights_analytics import build_course_insights_extras
 from app.course_content.presentation import progress_payload
 from app.course_content.report_contracts import ClassroomReport, ReportActivity, TaskResult
@@ -43,10 +47,27 @@ from app.teacher_scope import own_course
 router = APIRouter(tags=["learning reports"])
 Db = Annotated[Session, Depends(get_db)]
 Teacher = Annotated[User, Depends(require_teacher)]
+ReportId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
+ReportPage = Annotated[int, Query(ge=1, le=10000)]
+ReportSize = Annotated[int, Query(ge=1, le=100)]
+ReportSearch = Annotated[str, Query(max_length=200)]
 
 
-def formal_students():
-    return select(User.id).where(User.role == "student", User.id.not_in(select(TownPreviewStudent.student_user_id)))
+@router.get("/teacher/courses/{course_id}/analytics/mistakes")
+def mistakes(course_id: int, db: Db, user: Teacher, classroom_id: ReportId = None,
+             source: SourceFilter = Query("all"), chapter_id: ReportId = None, knowledge_point_id: ReportId = None,
+             search: ReportSearch = "", page: ReportPage = 1, size: ReportSize = 10) -> MistakesReport:
+    own_course(db, user, course_id)
+    return mistake_details(db, course_id, classroom_id, source, chapter_id, knowledge_point_id, search, page, size)
+
+
+@router.get("/teacher/courses/{course_id}/analytics/assistant")
+def assistant_statistics(course_id: int, db: Db, user: Teacher, classroom_id: ReportId = None,
+                         scene: SceneFilter = Query("all"), student_id: ReportId = None, material_id: ReportId = None,
+                         page_no: ReportId = None, question_id: Annotated[str | None, Query(max_length=100)] = None,
+                         search: ReportSearch = "", page: ReportPage = 1, size: ReportSize = 10) -> AssistantReport:
+    own_course(db, user, course_id)
+    return assistant_details(db, course_id, classroom_id, scene, student_id, material_id, page_no, question_id, search, page, size)
 
 
 def participation(classes):
@@ -70,7 +91,7 @@ def _initial_practice_total(activity: Activity, fixed_count: int) -> int:
 @router.get("/teacher/courses/{course_id}/insights")
 def insights(course_id: int, db: Db, user: Teacher) -> dict[str, Any]:
     course = own_course(db, user, course_id)
-    classes = course_class_ids(course_id)
+    classes = course_class_ids(course_id).where(Classroom.status.in_(("active", "archived")))
     active = classes.where(Classroom.status == "active")
     totals: dict[str, int] = {
         "classrooms": db.scalar(select(func.count()).select_from(active.subquery())) or 0,

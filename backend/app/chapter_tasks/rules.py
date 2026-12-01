@@ -41,6 +41,8 @@ def reading_task(link, material, evidence):
     rule = link.rule or {}
     seconds = rule.get("minimum_seconds", 0)
     page_total = page_count = 0
+    visited_pages = []
+    visited_page_ids = []
     if material.kind == "video":
         seconds = seconds or (0 if rule.get("segments") else int(video_duration(material) or 0))
         state = evidence.get("video", {})
@@ -57,7 +59,11 @@ def reading_task(link, material, evidence):
         scope = rule.get("scope", None if seconds else "all")
         valid = {p["id"] for p in pages if scope != "range" or rule["start_page"] <= p["page_no"] <= rule["end_page"]}
         page_total = (rule.get("count") if scope == "count" else len(valid)) if scope else 0
-        page_count = min(page_total, len(valid.intersection(evidence.get("pages", []))))
+        visited = set(evidence.get("pages", []))
+        for p in sorted((p for p in pages if p["id"] in visited), key=lambda p: p["page_no"]):
+            visited_pages.append(p["page_no"])
+            visited_page_ids.append(p["id"])
+        page_count = min(page_total, len(valid.intersection(visited)))
         elapsed = evidence.get("seconds", 0)
         current, total, unit = page_count, page_total, "页"
         if seconds and page_count >= page_total:
@@ -67,4 +73,4 @@ def reading_task(link, material, evidence):
             "title": material.title, "rule": rule, "required": link.required, "completed": complete and material.status == "ready",
             "locked": False, "lock_reason": None, "current": current, "total": total, "unit": unit,
             "read_count": page_count, "read_total": page_total, "seconds": int(elapsed), "required_seconds": seconds,
-            "page_id": evidence.get("page_id")}
+            "page_id": evidence.get("page_id"), "visited_pages": visited_pages, "visited_page_ids": visited_page_ids}
