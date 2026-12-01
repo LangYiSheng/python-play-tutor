@@ -29,7 +29,7 @@ import { ErrorNotice } from "@/components/common";
 import { GuideSkeleton } from "@/components/skeletons";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { DropImportOverlay } from "@/features/courseware/drop-import-overlay";
+import { DropImportOverlay, filterUploadableCourseFiles } from "@/features/courseware/drop-import-overlay";
 import { MaterialDialog } from "@/features/materials/editor-dialog";
 import { useMaterialEditor } from "@/features/materials/use-editor";
 import { scoped } from "@/lib/api";
@@ -183,8 +183,10 @@ export function CourseGuide({
 
   function openMaterialUploadWithFiles(picked: File[]) {
     if (!picked.length || materialEditor.busy) return;
+    const { allowed } = filterUploadableCourseFiles(picked);
+    if (allowed.length === 0) return;
     materialEditor.edit(null);
-    materialEditor.selectFiles(picked);
+    materialEditor.selectFiles(allowed);
   }
 
   useEffect(() => {
@@ -291,7 +293,7 @@ export function CourseGuide({
         },
         {
           title: "创建章节并上传课件",
-          description: "直接拖入课件或压缩包即可快速导入（PPT / PDF 可自动按文件名新建章节），也可进入「章节与课件」精细调整。",
+          description: "直接拖入一个或多个课件即可快速导入（PPT / PDF 可自动按文件名新建章节），也可进入「章节与课件」精细调整。",
           icon: BookOpen,
           state:
             d.chapter_count > 0 && d.ready_material_count > 0
@@ -326,7 +328,7 @@ export function CourseGuide({
                 ref={dropInputRef}
                 type="file"
                 multiple
-                accept=".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm,.zip"
+                accept=".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm"
                 className="sr-only"
                 tabIndex={-1}
                 onChange={(e) => {
@@ -337,10 +339,10 @@ export function CourseGuide({
               />
               <Upload className="size-5 text-emerald-800" aria-hidden="true" />
               <span className="text-sm font-medium text-foreground">
-                将课件或 .zip 压缩包拖动至此，或点击选择文件
+                将单个或多个课件拖动至此，或点击选择文件
               </span>
               <span className="text-xs text-muted-foreground">
-                支持 .pdf / .ppt / .pptx / .mp4 / .webm / .md / .txt，导入后自动进入章节与课件
+                支持 .pdf / .ppt / .pptx / .mp4 / .webm / .md / .txt，可一次选择多个文件，导入后自动进入章节与课件
               </span>
             </div>
           ),

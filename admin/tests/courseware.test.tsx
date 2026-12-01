@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContentActionDialog } from "../src/features/content-workspace/action-dialog";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
+import { render } from "./render-with-toasts";
 
 const chapter = { id: 17, title: "基础语法", order_index: 1, owner_id: 2 };
 const point = {
@@ -230,7 +231,7 @@ it("flips exactly one slide per mouse wheel gesture without skipping pages", asy
   }
 });
 
-it("supports dragging files or zip archives directly onto the courseware page", async () => {
+it("supports dragging multiple courseware files directly onto the courseware page", async () => {
   const uploads: { url: string; fileNames: string[]; chapterIds: string | null }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -246,7 +247,10 @@ it("supports dragging files or zip archives directly onto the courseware page", 
       });
       return new Response(
         JSON.stringify({
-          created: [{ id: 10, title: "定稿课件", kind: "pdf", status: "queued", filename: "定稿课件.pdf" }],
+          created: [
+            { id: 10, title: "第一章", kind: "pdf", status: "queued", filename: "第一章.pdf" },
+            { id: 11, title: "第二章", kind: "presentation", status: "queued", filename: "第二章.pptx" },
+          ],
           skipped: [{ filename: "readme.docx", reason: "不支持此文件类型" }],
         }),
         { status: 201, headers: { "Content-Type": "application/json" } },
@@ -259,20 +263,94 @@ it("supports dragging files or zip archives directly onto the courseware page", 
   expect(await screen.findByRole("button", { name: "打开工作区" })).toBeVisible();
 
   const dropRoot = container.firstElementChild as HTMLElement;
-  const zipFile = new File(["zip-bytes"], "定稿版.zip", { type: "application/zip" });
-  const dataTransfer = { types: ["Files"], files: [zipFile], dropEffect: "none" };
+  const pdfFile = new File(["pdf-bytes"], "第一章.pdf", { type: "application/pdf" });
+  const pptxFile = new File(["pptx-bytes"], "第二章.pptx", {
+    type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  });
+  const dataTransfer = { types: ["Files"], files: [pdfFile, pptxFile], dropEffect: "none" };
 
   fireEvent.dragEnter(dropRoot, { dataTransfer });
   expect(await screen.findByText("松开鼠标即可导入资料")).toBeVisible();
+  expect(screen.getByText(/可一次拖入多个文件批量导入/)).toBeVisible();
 
   fireEvent.drop(dropRoot, { dataTransfer });
   await waitFor(() => expect(uploads).toHaveLength(1));
   expect(uploads[0]).toEqual({
     url: "/api/teacher/courses/12/materials/upload-batch",
-    fileNames: ["定稿版.zip"],
+    fileNames: ["第一章.pdf", "第二章.pptx"],
     chapterIds: null,
   });
   expect(await screen.findByText(/readme\.docx：不支持此文件类型/)).toBeVisible();
+});
+
+it("blocks .zip archives dragged onto the courseware page without uploading", async () => {
+  const uploads: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/materials/upload-batch") && init?.method === "POST") {
+      uploads.push(url.pathname);
+      return json({ created: [], skipped: [] });
+    }
+    return json({});
+  });
+
+  const { container } = render(<CoursewarePage courseId={12} />);
+  expect(await screen.findByRole("button", { name: "打开工作区" })).toBeVisible();
+
+  const dropRoot = container.firstElementChild as HTMLElement;
+  const zipFile = new File(["zip-bytes"], "定稿版.zip", { type: "application/zip" });
+  const dataTransfer = { types: ["Files"], files: [zipFile], dropEffect: "none" };
+
+  fireEvent.drop(dropRoot, { dataTransfer });
+  expect(await screen.findByText("暂不支持上传 .zip 压缩包")).toBeVisible();
+  expect(screen.getByText(/请先在本地解压后直接多选或拖入课件文件/)).toBeVisible();
+  expect(uploads).toHaveLength(0);
+});
+
+it("filters out .zip files while still uploading valid courseware files and rejecting .zip in the upload dialog", async () => {
+  const uploads: { fileNames: string[] }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/materials/upload-batch") && init?.method === "POST") {
+      const form = init.body as FormData;
+      uploads.push({ fileNames: form.getAll("files").map((f) => (f as File).name) });
+      return new Response(
+        JSON.stringify({
+          created: [{ id: 12, title: "第三章", kind: "pdf", status: "queued", filename: "第三章.pdf" }],
+          skipped: [],
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const { container } = render(<CoursewarePage courseId={12} />);
+  expect(await screen.findByRole("button", { name: "打开工作区" })).toBeVisible();
+
+  const dropRoot = container.firstElementChild as HTMLElement;
+  const zipFile = new File(["zip-bytes"], "合集.ZIP", { type: "application/zip" });
+  const pdfFile = new File(["pdf-bytes"], "第三章.pdf", { type: "application/pdf" });
+  fireEvent.drop(dropRoot, { dataTransfer: { types: ["Files"], files: [zipFile, pdfFile], dropEffect: "none" } });
+
+  await waitFor(() => expect(uploads).toHaveLength(1));
+  expect(uploads[0]).toEqual({ fileNames: ["第三章.pdf"] });
+  expect(await screen.findByText("暂不支持上传 .zip 压缩包")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "上传资料到此章" }));
+  const dialog = await screen.findByRole("dialog", { name: "上传资料" });
+  const fileInput = dialog.querySelector<HTMLInputElement>("#material-file")!;
+  expect(fileInput.accept).not.toContain(".zip");
+  expect(fileInput.multiple).toBe(true);
+
+  const dropZone = within(dialog).getByText("将单个或多个文件拖到此处，或点击下方选择文件").closest("div")!.parentElement!;
+  fireEvent.drop(dropZone, { dataTransfer: { types: ["Files"], files: [zipFile] } });
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("暂不支持上传 .zip 压缩包");
 });
 
 it("opens right-click context menu on tree materials to edit or delete directly", async () => {

@@ -41,9 +41,7 @@ export function MaterialDialog({
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const accept = editing
-    ? ".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm"
-    : ".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm,.zip";
+  const accept = ".pdf,.txt,.md,.ppt,.pptx,.mp4,.webm";
   return (
     <Dialog
       open={open}
@@ -76,13 +74,13 @@ export function MaterialDialog({
             </div>
           ) : (
             <p className="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-              批量或压缩包导入将自动以各课件文件名作为资料名称。
+              批量导入将自动以各课件文件名作为资料名称。
             </p>
           )}
 
           <div className="field">
             <Label htmlFor="material-file">
-              {editing ? "替换文件（可选）" : "文件（支持拖入多文件或 .zip）"}
+              {editing ? "替换文件（可选）" : "文件（支持拖入或一次选择多个文件）"}
             </Label>
             <div
               className={`rounded-lg border-2 border-dashed p-4 text-center transition-colors ${
@@ -116,6 +114,7 @@ export function MaterialDialog({
                 className="sr-only"
                 onChange={(e) => {
                   const picked = Array.from(e.target.files ?? []);
+                  e.target.value = "";
                   if (picked.length > 0) selectFiles(picked);
                 }}
               />
@@ -128,7 +127,11 @@ export function MaterialDialog({
                       : `已选择 ${files.length} 个文件`}
                   </p>
                 ) : (
-                  <p className="text-sm text-muted-foreground">将文件拖到此处，或点击下方选择文件</p>
+                  <p className="text-sm text-muted-foreground">
+                    {editing
+                      ? "将新文件拖到此处，或点击下方选择文件"
+                      : "将单个或多个文件拖到此处，或点击下方选择文件"}
+                  </p>
                 )}
                 <Button
                   type="button"
@@ -141,7 +144,7 @@ export function MaterialDialog({
                 <p className="text-xs text-muted-foreground">
                   {editing
                     ? "支持 .pdf / .ppt / .pptx / .txt / .md / .mp4 / .webm（需保持原资料类型）"
-                    : "支持 .pdf / .ppt / .pptx / .txt / .md / .mp4 / .webm，以及自动解压含课件的 .zip"}
+                    : "支持 .pdf / .ppt / .pptx / .txt / .md / .mp4 / .webm，可一次选择多个文件批量上传"}
                 </p>
               </div>
             </div>

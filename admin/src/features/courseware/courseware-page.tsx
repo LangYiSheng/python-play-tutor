@@ -23,7 +23,7 @@ import { materialKindLabel } from "@/lib/material-kind";
 import type { Chapter, Course, Material } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { ChapterTree } from "./chapter-tree";
-import { DropImportOverlay, uploadMaterialsBatch } from "./drop-import-overlay";
+import { DropImportOverlay, filterUploadableCourseFiles, uploadMaterialsBatch } from "./drop-import-overlay";
 import { MaterialTasksDialog } from "./material-tasks-dialog";
 import { MaterialWorkspace } from "./material-workspace";
 
@@ -320,13 +320,15 @@ function CoursewareInner({ courseId }: { courseId: number }) {
 
   async function handleDroppedFiles(files: File[]) {
     if (files.length === 0 || batchBusy || editor.open) return;
+    const { allowed } = filterUploadableCourseFiles(files);
+    if (allowed.length === 0) return;
     setBatchBusy(true);
     setPreviewError("");
     setBatchSkipped([]);
     try {
-      const hasDeckOrZip = files.some((f) => /\.(ppt|pptx|pdf|zip)$/i.test(f.name));
-      const targetIds = hasDeckOrZip ? [] : activeChapter ? [activeChapter.id] : [];
-      const res = await uploadMaterialsBatch(courseId, files, targetIds);
+      const hasDeck = allowed.some((f) => /\.(ppt|pptx|pdf)$/i.test(f.name));
+      const targetIds = hasDeck ? [] : activeChapter ? [activeChapter.id] : [];
+      const res = await uploadMaterialsBatch(courseId, allowed, targetIds);
       const chapterCount = res.created_chapters?.length ?? 0;
       const chapterNote = chapterCount > 0 ? `，自动新建 ${chapterCount} 个章节` : "";
       const skippedNote = res.skipped.length > 0 ? `（跳过 ${res.skipped.length} 项）` : "";
@@ -410,7 +412,7 @@ function CoursewareInner({ courseId }: { courseId: number }) {
         <div className="surface p-8 text-center">
           <Empty
             title="当前课程还没有章节或课件"
-            description="可直接将 PDF / PPTX / MD / MP4 或含课件的 .zip 压缩包拖入本页面导入。"
+            description="可直接将一个或多个 PDF / PPTX / MD / MP4 课件拖入本页面批量导入。"
           />
           <div className="mt-4 flex justify-center gap-2">
             <Button onClick={() => setChapterDialog({ open: true, editing: null })}>

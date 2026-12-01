@@ -1,5 +1,33 @@
 import { Upload } from "lucide-react";
+import { toast } from "@/components/ui/toast";
 import { api, scoped } from "@/lib/api";
+
+export const ZIP_UNSUPPORTED_TITLE = "暂不支持上传 .zip 压缩包";
+export const ZIP_UNSUPPORTED_DESCRIPTION =
+  "压缩包容易超出单文件大小限制，请先在本地解压后直接多选或拖入课件文件。";
+
+export function filterUploadableCourseFiles(files: File[]): {
+  allowed: File[];
+  rejectedZip: File[];
+} {
+  const allowed: File[] = [];
+  const rejectedZip: File[] = [];
+  for (const file of files) {
+    if (/\.zip$/i.test(file.name)) {
+      rejectedZip.push(file);
+    } else {
+      allowed.push(file);
+    }
+  }
+  if (rejectedZip.length > 0) {
+    toast.add({
+      type: "error",
+      title: ZIP_UNSUPPORTED_TITLE,
+      description: ZIP_UNSUPPORTED_DESCRIPTION,
+    });
+  }
+  return { allowed, rejectedZip };
+}
 
 export interface BatchUploadResult {
   created: { id: number; title: string; kind: string; status: string; filename: string }[];
@@ -41,7 +69,7 @@ export function DropImportOverlay({
         <p className="text-base font-semibold">松开鼠标即可导入资料</p>
         <p className="text-sm text-muted-foreground">将自动导入到「{targetLabel}」</p>
         <p className="text-xs text-muted-foreground">
-          支持 .pdf / .ppt / .pptx / .txt / .md / .mp4 / .webm，支持多选及 .zip 压缩包自动解压
+          支持 .pdf / .ppt / .pptx / .txt / .md / .mp4 / .webm，可一次拖入多个文件批量导入
         </p>
       </div>
     </div>

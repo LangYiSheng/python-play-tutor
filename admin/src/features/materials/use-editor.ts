@@ -1,5 +1,10 @@
 import { toast } from "@/components/ui/toast";
-import { uploadMaterialsBatch } from "@/features/courseware/drop-import-overlay";
+import {
+  ZIP_UNSUPPORTED_DESCRIPTION,
+  ZIP_UNSUPPORTED_TITLE,
+  filterUploadableCourseFiles,
+  uploadMaterialsBatch,
+} from "@/features/courseware/drop-import-overlay";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import type { Material } from "@/lib/types";
@@ -17,9 +22,7 @@ export function useMaterialEditor(courseId: number, onSaved: () => void) {
     [dirty, setDirty] = useState(false);
   useDraft(open && dirty);
 
-  const isBatchMode =
-    !editing &&
-    (files.length > 1 || (files.length === 1 && files[0].name.toLowerCase().endsWith(".zip")));
+  const isBatchMode = !editing && files.length > 1;
 
   function edit(m: Material | null) {
     setEditing(m);
@@ -33,16 +36,23 @@ export function useMaterialEditor(courseId: number, onSaved: () => void) {
   }
 
   function selectFiles(picked: File[]) {
+    const { allowed, rejectedZip } = filterUploadableCourseFiles(picked);
+    if (allowed.length === 0) {
+      if (rejectedZip.length > 0) {
+        setError(`${ZIP_UNSUPPORTED_TITLE}。${ZIP_UNSUPPORTED_DESCRIPTION}`);
+      }
+      return;
+    }
     if (editing) {
-      const first = picked[0] ?? null;
+      const first = allowed[0] ?? null;
       setFile(first);
       setFiles(first ? [first] : []);
       if (first && !title) setTitle(first.name.replace(/\.[^.]+$/, ""));
     } else {
-      setFiles(picked);
-      setFile(picked[0] ?? null);
-      if (picked.length === 1 && !picked[0].name.toLowerCase().endsWith(".zip") && (!title || title === file?.name.replace(/\.[^.]+$/, ""))) {
-        setTitle(picked[0].name.replace(/\.[^.]+$/, ""));
+      setFiles(allowed);
+      setFile(allowed[0] ?? null);
+      if (allowed.length === 1 && (!title || title === file?.name.replace(/\.[^.]+$/, ""))) {
+        setTitle(allowed[0].name.replace(/\.[^.]+$/, ""));
       }
     }
     setDirty(true);
