@@ -13,7 +13,10 @@
         <span v-if="page.required" class="inline-exercise-required-badge">必答</span>
         <span class="inline-exercise-progress-pill" aria-live="polite">
           <span>{{ page.progress.answered_questions }} / {{ page.progress.total_questions }} 题已完成</span>
-          <span v-if="page.progress.completed && page.progress.all_correct" class="inline-exercise-all-correct">
+          <span
+            v-if="page.progress.completed && page.progress.all_correct"
+            class="inline-exercise-all-correct"
+          >
             <GameIcon name="check" />
             <span>全部答对</span>
           </span>
@@ -22,6 +25,65 @@
       <div class="inline-exercise-title-row">
         <h3>{{ page.title || "随堂巩固练习" }}</h3>
       </div>
+
+      <nav
+        v-if="page.questions.length > 1"
+        class="inline-question-switcher"
+        aria-label="随堂练习题目切换"
+      >
+        <button
+          type="button"
+          class="town-secondary inline-question-prev"
+          :disabled="safeQuestionIndex <= 0"
+          aria-label="上一题"
+          @click="selectQuestionIndex(safeQuestionIndex - 1)"
+        >
+          ← 上一题
+        </button>
+        <div
+          class="inline-question-pills"
+          role="group"
+          aria-label="题号列表"
+          @keydown="onPillKeydown"
+        >
+          <button
+            v-for="(q, idx) in page.questions"
+            :key="q.id"
+            ref="pillButtons"
+            type="button"
+            class="inline-question-pill"
+            :data-pill-index="idx"
+            :data-q-state="questionPillState(q)"
+            :tabindex="idx === safeQuestionIndex ? 0 : -1"
+            :aria-current="idx === safeQuestionIndex ? 'step' : undefined"
+            :aria-label="`第 ${idx + 1} 题：${q.title}（${questionPillStateLabel(q)}）`"
+            :title="`第 ${idx + 1} 题：${q.title}（${questionPillStateLabel(q)}）`"
+            @click="selectQuestionIndex(idx)"
+          >
+            <GameIcon
+              v-if="questionPillState(q) === 'correct'"
+              name="check"
+              class="inline-pill-icon"
+            />
+            <GameIcon
+              v-else-if="questionPillState(q) === 'wrong'"
+              name="alertCircle"
+              class="inline-pill-icon"
+            />
+            <span v-else class="inline-pill-dot" aria-hidden="true" />
+            <span>第 {{ idx + 1 }} 题</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          class="town-secondary inline-question-next"
+          :disabled="safeQuestionIndex >= page.questions.length - 1"
+          aria-label="下一题"
+          @click="selectQuestionIndex(safeQuestionIndex + 1)"
+        >
+          下一题 →
+        </button>
+      </nav>
     </header>
 
     <div
@@ -33,65 +95,76 @@
       <span>本页为必答随堂练习，请完成所有题目提交后继续学习下一页</span>
     </div>
 
-    <div class="inline-question-list">
+    <div v-if="activeQuestion" class="inline-question-stage">
       <article
-        v-for="(question, index) in page.questions"
-        :key="question.id"
+        :key="activeQuestion.id"
+        ref="activeQuestionEl"
         class="inline-question-item"
-        :class="{ 'is-focused-target': highlightedQuestionId === question.id }"
-        :data-question-id="question.id"
-        :data-focused-question="highlightedQuestionId === question.id ? 'true' : undefined"
-        :aria-labelledby="headingId(question.id)"
+        :class="{ 'is-focused-target': highlightedQuestionId === activeQuestion.id }"
+        :data-question-id="activeQuestion.id"
+        :data-focused-question="highlightedQuestionId === activeQuestion.id ? 'true' : undefined"
+        :aria-labelledby="headingId(activeQuestion.id)"
       >
         <div class="inline-question-top">
-          <span class="inline-question-kind">{{ kindLabels[question.kind] }}</span>
+          <span class="inline-question-kind">{{ kindLabels[activeQuestion.kind] }}</span>
+          <span v-if="page.questions.length > 1" class="inline-question-step">
+            第 {{ safeQuestionIndex + 1 }} / {{ page.questions.length }} 题
+          </span>
           <span
-            v-if="question.latest_attempt"
+            v-if="activeQuestion.latest_attempt"
             class="inline-question-status"
-            :data-status="isAttemptCorrect(question) ? 'accepted' : 'wrong_answer'"
+            :data-status="isAttemptCorrect(activeQuestion) ? 'accepted' : 'wrong_answer'"
           >
-            <GameIcon :name="isAttemptCorrect(question) ? 'check' : 'circleX'" />
-            <span>{{ isAttemptCorrect(question) ? "已答对" : "待重做" }}</span>
+            <GameIcon :name="isAttemptCorrect(activeQuestion) ? 'check' : 'circleX'" />
+            <span>{{ isAttemptCorrect(activeQuestion) ? "已答对" : "待重做" }}</span>
           </span>
         </div>
 
-        <h4 :id="headingId(question.id)" class="inline-question-heading" tabindex="-1">
-          {{ index + 1 }}. {{ question.title }}
+        <h4
+          :id="headingId(activeQuestion.id)"
+          class="inline-question-heading"
+          tabindex="-1"
+        >
+          {{ safeQuestionIndex + 1 }}. {{ activeQuestion.title }}
         </h4>
 
-        <p v-if="displayPrompt(question)" class="inline-question-prompt">
-          {{ displayPrompt(question) }}
+        <p v-if="displayPrompt(activeQuestion)" class="inline-question-prompt">
+          {{ displayPrompt(activeQuestion) }}
         </p>
 
         <ChoiceAnswer
-          v-if="question.kind === 'single_choice' || question.kind === 'boolean'"
-          :question="toQuestionShape(question)"
-          :answer="draftAnswer(question)"
-          :disabled="isSubmitting(question)"
-          :heading-id="headingId(question.id)"
-          @update:answer="updateAnswer(question, $event)"
+          v-if="activeQuestion.kind === 'single_choice' || activeQuestion.kind === 'boolean'"
+          :question="toQuestionShape(activeQuestion)"
+          :answer="draftAnswer(activeQuestion)"
+          :disabled="isSubmitting(activeQuestion)"
+          :heading-id="headingId(activeQuestion.id)"
+          @update:answer="updateAnswer(activeQuestion, $event)"
         />
         <MultipleChoiceAnswer
-          v-else-if="question.kind === 'multiple_choice'"
-          :question="toQuestionShape(question)"
-          :answer="draftAnswer(question)"
-          :disabled="isSubmitting(question)"
-          :heading-id="headingId(question.id)"
-          @update:answer="updateAnswer(question, $event)"
+          v-else-if="activeQuestion.kind === 'multiple_choice'"
+          :question="toQuestionShape(activeQuestion)"
+          :answer="draftAnswer(activeQuestion)"
+          :disabled="isSubmitting(activeQuestion)"
+          :heading-id="headingId(activeQuestion.id)"
+          @update:answer="updateAnswer(activeQuestion, $event)"
         />
         <FillAnswer
           v-else
-          :question="toQuestionShape(question)"
-          :answer="draftAnswer(question)"
-          :disabled="isSubmitting(question)"
-          @update:answer="updateAnswer(question, $event)"
+          :question="toQuestionShape(activeQuestion)"
+          :answer="draftAnswer(activeQuestion)"
+          :disabled="isSubmitting(activeQuestion)"
+          @update:answer="updateAnswer(activeQuestion, $event)"
         />
 
-        <div v-if="question.hints?.length" class="question-hints">
-          <details v-for="(hint, hintIdx) in question.hints" :key="hintIdx" class="question-hint">
+        <div v-if="activeQuestion.hints?.length" class="question-hints">
+          <details
+            v-for="(hint, hintIdx) in activeQuestion.hints"
+            :key="hintIdx"
+            class="question-hint"
+          >
             <summary>
               <GameIcon name="hint" class="hint-bulb" />
-              <span>{{ question.hints.length === 1 ? "查看提示" : `提示 ${hintIdx + 1}` }}</span>
+              <span>{{ activeQuestion.hints.length === 1 ? "查看提示" : `提示 ${hintIdx + 1}` }}</span>
               <GameIcon name="chevronDown" class="hint-chevron" />
             </summary>
             <p class="question-hint-body">{{ hint }}</p>
@@ -102,56 +175,60 @@
           <button
             type="button"
             class="primary"
-            :disabled="isSubmitting(question) || !canSubmit(question)"
-            @click="submitQuestion(question)"
+            :disabled="isSubmitting(activeQuestion) || !canSubmit(activeQuestion)"
+            @click="submitQuestion(activeQuestion)"
           >
             {{
-              isSubmitting(question)
+              isSubmitting(activeQuestion)
                 ? "等待判定…"
-                : questionError(question)
+                : questionError(activeQuestion)
                   ? "重试提交"
-                  : question.latest_attempt
+                  : activeQuestion.latest_attempt
                     ? "重新提交"
                     : "提交本题"
             }}
           </button>
         </div>
 
-        <p v-if="questionError(question)" class="inline-question-error" role="alert">
-          {{ questionError(question) }}
+        <p
+          v-if="questionError(activeQuestion)"
+          class="inline-question-error"
+          role="alert"
+        >
+          {{ questionError(activeQuestion) }}
         </p>
 
         <div
-          v-if="question.latest_attempt"
+          v-if="activeQuestion.latest_attempt"
           class="inline-question-feedback"
-          :data-status="isAttemptCorrect(question) ? 'accepted' : 'wrong_answer'"
+          :data-status="isAttemptCorrect(activeQuestion) ? 'accepted' : 'wrong_answer'"
         >
           <div class="inline-feedback-head">
             <GameIcon
-              :name="isAttemptCorrect(question) ? 'check' : 'circleX'"
+              :name="isAttemptCorrect(activeQuestion) ? 'check' : 'circleX'"
               class="inline-result-icon"
             />
             <strong role="status">
-              {{ isAttemptCorrect(question) ? "回答正确" : "回答错误" }}
+              {{ isAttemptCorrect(activeQuestion) ? "回答正确" : "回答错误" }}
             </strong>
-            <span v-if="attemptDetail(question)" class="inline-feedback-detail">
-              {{ attemptDetail(question) }}
+            <span v-if="attemptDetail(activeQuestion)" class="inline-feedback-detail">
+              {{ attemptDetail(activeQuestion) }}
             </span>
           </div>
 
           <div
-            v-if="question.latest_attempt.feedback?.explanation"
+            v-if="activeQuestion.latest_attempt.feedback?.explanation"
             class="inline-feedback-explanation"
           >
             <h4>解析</h4>
-            <p>{{ question.latest_attempt.feedback.explanation }}</p>
+            <p>{{ activeQuestion.latest_attempt.feedback.explanation }}</p>
           </div>
 
-          <div v-if="!isAttemptCorrect(question)" class="inline-wrong-actions">
+          <div v-if="!isAttemptCorrect(activeQuestion)" class="inline-wrong-actions">
             <button
               type="button"
               class="town-secondary inline-action-review"
-              @click="emitReviewSlide(question)"
+              @click="emitReviewSlide(activeQuestion)"
             >
               <GameIcon name="book" />
               <span>回看对应知识点 PPT（第 {{ targetReviewPage }} 页）</span>
@@ -159,7 +236,7 @@
             <button
               type="button"
               class="town-secondary inline-action-ask"
-              @click="emitAskAssistant(question)"
+              @click="emitAskAssistant(activeQuestion)"
             >
               <GameIcon name="message" />
               <span>有疑问？向助教提问</span>
@@ -291,6 +368,9 @@ const emit = defineEmits<{
 
 const kindLabels = questionKindLabels;
 const cardRoot = ref<HTMLElement>();
+const activeQuestionEl = ref<HTMLElement>();
+const pillButtons = ref<HTMLButtonElement[]>([]);
+const activeQuestionIndex = ref(0);
 const highlightedQuestionId = ref<string | null>(null);
 const localDrafts = ref<Record<string, AnswerValue>>({});
 const localKeys = ref<Record<string, string>>({});
@@ -302,12 +382,81 @@ onBeforeUnmount(() => {
   unmounted = true;
 });
 
+const safeQuestionIndex = computed(() => {
+  const total = props.page.questions.length;
+  if (total <= 0) return 0;
+  return Math.min(Math.max(0, activeQuestionIndex.value), total - 1);
+});
+
+const activeQuestion = computed<StudentInlineQuestion | null>(
+  () => props.page.questions[safeQuestionIndex.value] ?? null,
+);
+
 const resolvedKpTitle = computed(
   () => props.page.knowledge_point_title || props.knowledgePointTitle || null,
 );
 const targetReviewPage = computed(
   () => props.page.review_page_no ?? props.page.after_page_no,
 );
+
+function selectQuestionIndex(nextIdx: number) {
+  const total = props.page.questions.length;
+  if (nextIdx < 0 || nextIdx >= total) return;
+  activeQuestionIndex.value = nextIdx;
+  if (
+    highlightedQuestionId.value &&
+    props.page.questions[nextIdx]?.id !== highlightedQuestionId.value
+  ) {
+    highlightedQuestionId.value = null;
+  }
+}
+
+async function onPillKeydown(event: KeyboardEvent) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const total = props.page.questions.length;
+  if (total <= 1) return;
+  event.preventDefault();
+  const targetEl = (
+    event.target as HTMLElement | null
+  )?.closest<HTMLButtonElement>(".inline-question-pill");
+  const domIdx = targetEl ? Number(targetEl.dataset.pillIndex) : NaN;
+  const base =
+    Number.isInteger(domIdx) && domIdx >= 0 && domIdx < total
+      ? domIdx
+      : safeQuestionIndex.value;
+  let next = base;
+  if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = total - 1;
+  else if (event.key === "ArrowRight") next = (base + 1) % total;
+  else next = (base - 1 + total) % total;
+  selectQuestionIndex(next);
+  await nextTick();
+  const buttons = cardRoot.value
+    ? Array.from(
+        cardRoot.value.querySelectorAll<HTMLButtonElement>(
+          ".inline-question-pill",
+        ),
+      )
+    : pillButtons.value;
+  buttons[next]?.focus();
+}
+
+function questionPillState(
+  question: StudentInlineQuestion,
+): "correct" | "wrong" | "draft" | "unanswered" {
+  if (question.latest_attempt) {
+    return isAttemptCorrect(question) ? "correct" : "wrong";
+  }
+  return canSubmit(question) ? "draft" : "unanswered";
+}
+
+function questionPillStateLabel(question: StudentInlineQuestion): string {
+  const state = questionPillState(question);
+  if (state === "correct") return "已答对";
+  if (state === "wrong") return "待重做";
+  if (state === "draft") return "已填写待提交";
+  return "未作答";
+}
 
 function stateKey(pageId: number, questionId: string) {
   return `${pageId}:${questionId}`;
@@ -361,14 +510,19 @@ function writePersistedQuestionDraft(
   }
 }
 
-function clearPersistedQuestionDraft(pageId: number, questionId: string) {
+function clearPersistedQuestionDraft(
+  pageId: number,
+  questionId: string,
+  expectedIdempotencyKey: string,
+) {
   const storageKey = draftStorageKey(pageId);
   if (!storageKey || (props.canPersistDraft && !props.canPersistDraft())) {
     return;
   }
   try {
     const existing = readPersistedPageDrafts(pageId);
-    if (!(questionId in existing)) return;
+    const saved = existing[questionId];
+    if (!saved || saved.idempotencyKey !== expectedIdempotencyKey) return;
     delete existing[questionId];
     if (Object.keys(existing).length === 0) {
       sessionStorage.removeItem(storageKey);
@@ -425,6 +579,7 @@ watch(
     localKeys.value = {};
     submitting.value = {};
     errors.value = {};
+    activeQuestionIndex.value = 0;
     highlightedQuestionId.value = null;
   },
 );
@@ -432,8 +587,13 @@ watch(
 watch(
   () => props.page,
   (nextPage, prevPage) => {
-    if (prevPage && prevPage.id !== nextPage.id && !props.focusQuestionId) {
-      highlightedQuestionId.value = null;
+    if (prevPage && prevPage.id !== nextPage.id) {
+      if (!props.focusQuestionId) {
+        activeQuestionIndex.value = 0;
+        highlightedQuestionId.value = null;
+      }
+    } else if (activeQuestionIndex.value >= nextPage.questions.length) {
+      activeQuestionIndex.value = Math.max(0, nextPage.questions.length - 1);
     }
     syncDraftsFromPage(nextPage);
   },
@@ -443,18 +603,20 @@ watch(
 watch(
   [() => props.focusQuestionId, () => props.focusQuestionSeq, () => props.page.id],
   async ([targetQuestionId]) => {
-    if (
-      !targetQuestionId ||
-      !props.page.questions.some((q) => q.id === targetQuestionId)
-    ) {
-      return;
-    }
+    if (!targetQuestionId) return;
+    const targetIdx = props.page.questions.findIndex(
+      (q) => q.id === targetQuestionId,
+    );
+    if (targetIdx < 0) return;
+    activeQuestionIndex.value = targetIdx;
     highlightedQuestionId.value = targetQuestionId;
     await nextTick();
     if (unmounted || !cardRoot.value) return;
-    const article = Array.from(
-      cardRoot.value.querySelectorAll<HTMLElement>("[data-question-id]"),
-    ).find((el) => el.dataset.questionId === targetQuestionId);
+    const article =
+      activeQuestionEl.value ??
+      Array.from(
+        cardRoot.value.querySelectorAll<HTMLElement>("[data-question-id]"),
+      ).find((el) => el.dataset.questionId === targetQuestionId);
     if (!article) return;
     const reducedMotion =
       document.documentElement.dataset.reducedMotion === "true" ||
@@ -582,7 +744,6 @@ async function submitQuestion(question: StudentInlineQuestion) {
     answer: currentAnswer,
     idempotencyKey,
   });
-  const submittedSnapshot = JSON.stringify(currentAnswer);
 
   submitting.value[key] = true;
   errors.value[key] = "";
@@ -603,8 +764,12 @@ async function submitQuestion(question: StudentInlineQuestion) {
       errors.value[key] = "提交回执与当前练习页不一致，请重试";
       return;
     }
-    if (JSON.stringify(localDrafts.value[key]) === submittedSnapshot) {
-      clearPersistedQuestionDraft(targetPageId, targetQuestionId);
+    if (result.attempt.is_correct) {
+      clearPersistedQuestionDraft(
+        targetPageId,
+        targetQuestionId,
+        idempotencyKey,
+      );
     }
     const normalizedResult: SubmitInsertedPageResult = {
       ...result,

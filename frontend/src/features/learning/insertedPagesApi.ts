@@ -41,6 +41,8 @@ export interface StudentInlineQuestion {
   latest_attempt: StudentInlineAttempt | null;
   attempt_count: number;
   ever_correct: boolean;
+  first_attempt_correct?: boolean | null;
+  had_wrong_attempt?: boolean;
 }
 
 export interface StudentInsertedPageProgress {
@@ -180,16 +182,61 @@ export async function fetchInsertedPages(
     const items = raw.items.map((page) => ({
       ...page,
       questions: Array.isArray(page.questions)
-        ? page.questions.map((question) => ({
-            ...question,
-            options: Array.isArray(question.options) ? question.options : [],
-            latest_attempt: normalizeAttempt(
+        ? page.questions.map((question) => {
+            const latest = normalizeAttempt(
               question.latest_attempt,
               undefined,
               page.id,
               question.id,
-            ),
-          }))
+            );
+            const attemptCount =
+              typeof question.attempt_count === "number"
+                ? question.attempt_count
+                : latest
+                  ? latest.attempt_no
+                  : 0;
+            let firstAttemptCorrect: boolean | null | undefined;
+            if (
+              typeof question.first_attempt_correct === "boolean" ||
+              question.first_attempt_correct === null
+            ) {
+              firstAttemptCorrect = question.first_attempt_correct;
+            } else if (latest !== null) {
+              if (
+                (attemptCount === 1 &&
+                  latest.attempt_no === 1 &&
+                  latest.is_first_attempt !== false) ||
+                latest.attempt_no === 1 ||
+                latest.is_first_attempt === true
+              ) {
+                firstAttemptCorrect = latest.is_correct;
+              }
+            }
+
+            let hadWrongAttempt: boolean | undefined;
+            if (typeof question.had_wrong_attempt === "boolean") {
+              hadWrongAttempt = question.had_wrong_attempt;
+            } else if (latest !== null && !latest.is_correct) {
+              hadWrongAttempt = true;
+            } else if (firstAttemptCorrect === false) {
+              hadWrongAttempt = true;
+            } else if (firstAttemptCorrect === true && attemptCount === 1) {
+              hadWrongAttempt = false;
+            }
+
+            return {
+              ...question,
+              attempt_count: attemptCount,
+              options: Array.isArray(question.options) ? question.options : [],
+              latest_attempt: latest,
+              ...(firstAttemptCorrect !== undefined
+                ? { first_attempt_correct: firstAttemptCorrect }
+                : {}),
+              ...(hadWrongAttempt !== undefined
+                ? { had_wrong_attempt: hadWrongAttempt }
+                : {}),
+            };
+          })
         : [],
     }));
     return {

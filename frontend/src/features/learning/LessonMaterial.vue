@@ -12,13 +12,20 @@
       :material-id="material.id"
       :exercise-active="exerciseActive"
       :exercise-title="exerciseTitle"
+      :summary-active="summaryActive"
       :has-top-banner="hasTopBanner"
       :next-is-block="nextIsBlock"
+      :should-block-advance="shouldBlockAdvance"
+      :has-flow="hasFlow"
       :flow-groups="flowGroups"
+      :flow-items="flowItems"
       :active-flow-key="activeFlowKey"
-      :visited-slides="visitedSlides"
+      :has-summary="hasSummary"
       :has-prev-flow="hasPrevFlow"
       :has-next-flow="hasNextFlow"
+      :visited-pages="visitedPages"
+      :has-server-read-evidence="hasServerReadEvidence"
+      :compact="compact"
       :focus-question-id="focusQuestionId"
       @ready="emit('pageReady', $event)"
       @page-count="emit('pageCount', $event)"
@@ -26,25 +33,32 @@
       @page="emit('page', $event)"
       @turn-prev="emit('turnPrev')"
       @turn-next="emit('turnNext')"
-      @select-flow-item="emit('selectFlowItem', $event)"
-      @block-advance="emit('blockAdvance', $event)"
+      @select-exercise="emit('selectExercise', $event)"
+      @select-summary="emit('selectSummary')"
+      @block-advance="(fromPageNo, nextPlayablePageNo) => emit('blockAdvance', fromPageNo, nextPlayablePageNo)"
     >
       <template #top-banner><slot name="top-banner" /></template>
       <template #exercise><slot name="exercise" /></template>
+      <template #summary><slot name="summary" /></template>
     </PdfReader>
     <template v-else>
-      <div class="lesson-reading-card">
+      <div
+        ref="readingCardRef"
+        class="lesson-reading-card"
+        :class="{ 'is-reading-fullscreen': isFullscreenFallback }"
+        :data-escape-layer="isFullscreen ? 'true' : undefined"
+      >
         <GamePanelHeader
           class="reader-card-title"
-          :title="exerciseActive ? '随堂练习' : material.kind === 'video' ? '视频浏览' : '文本浏览'"
-          :icon="exerciseActive ? 'practice' : material.kind === 'video' ? 'video' : 'book'"
-          :detail="exerciseActive && exerciseTitle ? exerciseTitle : material.title"
+          :title="headerTitle"
+          :icon="headerIcon"
+          :detail="headerDetail"
           heading
         />
-        <slot v-if="hasTopBanner && !exerciseActive" name="top-banner" />
+        <slot v-if="hasTopBanner && !stageOverlayActive" name="top-banner" />
         <article
           v-if="material.kind !== 'video' && currentPage"
-          v-show="!exerciseActive"
+          v-show="!stageOverlayActive"
           class="lesson-text"
           aria-label="当前课件文本"
           tabindex="0"
@@ -53,21 +67,26 @@
           <p>{{ currentPage.text || "本页没有可显示的文本。" }}</p>
         </article>
         <div
-          v-if="material.kind !== 'video' && exerciseActive"
+          v-if="material.kind !== 'video' && stageOverlayActive"
           ref="exerciseStage"
           class="lesson-exercise-stage"
         >
-          <slot name="exercise" />
+          <slot v-if="summaryActive" name="summary" />
+          <slot v-else name="exercise" />
         </div>
         <LectureStage
           v-if="material.kind === 'presentation' && currentPage"
+          ref="lectureRef"
+          :key="material.id"
           :material-id="material.id"
           :page-no="currentPage.page_no"
           :total-pages="material.pages.length"
-          :paused-by-block="exerciseActive"
+          :paused-by-block="stageOverlayActive"
           :next-is-block="nextIsBlock"
+          :should-block-advance="shouldBlockAdvance"
+          @state="lectureState = $event"
           @page="openLecturePage"
-          @block-advance="emit('blockAdvance', $event)"
+          @block-advance="(fromPageNo, nextPlayablePageNo) => emit('blockAdvance', fromPageNo, nextPlayablePageNo)"
           @timeline="emit('timeline', $event)"
         />
         <video
@@ -85,43 +104,45 @@
           {{ mediaError || "正在加载视频…" }}
         </p>
         <p
-          v-if="!material.pages.length && !['video'].includes(material.kind) && !exerciseActive"
+          v-if="!material.pages.length && !['video'].includes(material.kind) && !stageOverlayActive"
           class="learning-empty"
         >
           当前材料没有可展示内容。
         </p>
+        <LessonPlayerBar
+          v-if="material.kind !== 'video' && (material.pages.length || hasFlow)"
+          :material-id="material.id"
+          :title="material.title"
+          :current-slide-page="currentPage?.page_no ?? 1"
+          :total-slides="Math.max(1, material.pages.length)"
+          :has-flow="hasFlow"
+          :flow-groups="flowGroups"
+          :flow-items="flowItems"
+          :active-flow-key="activeFlowKey"
+          :has-summary="hasSummary"
+          :exercise-active="exerciseActive"
+          :summary-active="summaryActive"
+          :has-prev="hasFlow ? hasPrevFlow : pageIndex > 0"
+          :has-next="hasFlow ? hasNextFlow : pageIndex < material.pages.length - 1"
+          :visited-pages="visitedPages"
+          :has-server-read-evidence="hasServerReadEvidence"
+          :audio-state="lectureState"
+          :compact="compact"
+          :fullscreen-target="getReadingCard"
+          @turn-prev="onPrev"
+          @turn-next="onNext"
+          @select-slide="onSelectSlide"
+          @select-exercise="emit('selectExercise', $event)"
+          @select-summary="emit('selectSummary')"
+          @toggle-play="lectureRef?.togglePlay()"
+          @set-speed="lectureRef?.setSpeed($event)"
+          @set-volume="lectureRef?.setVolume($event)"
+          @toggle-mute="lectureRef?.toggleMute()"
+          @toggle-subtitles="lectureRef?.toggleSubtitles()"
+          @fullscreen-fallback-change="isFullscreenFallback = $event"
+          @fullscreen-change="isFullscreen = $event"
+        />
       </div>
-      <nav
-        v-if="material.kind !== 'video' && (material.pages.length || flowGroups?.length)"
-        class="reader-toolbar lesson-pagination"
-        aria-label="课件分页"
-      >
-        <button
-          :disabled="flowGroups?.length ? !hasPrevFlow : pageIndex <= 0"
-          @click="onPrev"
-        >
-          <GameIcon name="arrowLeft" /> 上一页
-        </button>
-        <div class="reader-position" aria-live="polite">
-          <span class="pdf-document-title">{{ material.title }}</span>
-          <LessonProgressBar
-            :groups="flowGroups"
-            :active-key="activeFlowKey"
-            :current-slide-page="currentPage?.page_no ?? 1"
-            :total-slides="material.pages.length"
-            :visited-slides="visitedSlides"
-            :is-presentation="material.kind === 'presentation'"
-            @select-item="emit('selectFlowItem', $event)"
-            @select-slide="openLecturePage"
-          />
-        </div>
-        <button
-          :disabled="flowGroups?.length ? !hasNextFlow : pageIndex >= material.pages.length - 1"
-          @click="onNext"
-        >
-          下一页 <GameIcon name="arrowRight" />
-        </button>
-      </nav>
     </template>
   </template>
 </template>
@@ -134,15 +155,23 @@ import {
   watch,
   type ComponentPublicInstance,
 } from "vue";
-import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import type { Material } from "../../shared/types";
 import type { LectureSegment } from "../../shared/lectureTimeline";
-import LessonProgressBar from "./LessonProgressBar.vue";
-import type { FlowKey, LessonFlowGroup } from "./useLessonFlow";
+import LectureStage, {
+  createEmptyLectureState,
+  type LectureAudioState,
+} from "./LectureStage.vue";
+import LessonPlayerBar from "./LessonPlayerBar.vue";
+import type {
+  FlowKey,
+  LessonFlowGroup,
+  LessonFlowItem,
+} from "./useLessonFlow";
 import type { useLessonVideo } from "./useLessonVideo";
+
 const PdfReader = defineAsyncComponent(() => import("./PdfReader.vue"));
-const LectureStage = defineAsyncComponent(() => import("./LectureStage.vue"));
+
 const props = withDefaults(
   defineProps<{
     material: Material;
@@ -155,27 +184,82 @@ const props = withDefaults(
     video: ReturnType<typeof useLessonVideo>;
     exerciseActive?: boolean;
     exerciseTitle?: string;
+    summaryActive?: boolean;
     hasTopBanner?: boolean;
     nextIsBlock?: boolean;
+    shouldBlockAdvance?: (
+      fromPageNo: number,
+      nextPlayablePageNo: number | undefined,
+    ) => boolean;
+    hasFlow?: boolean;
     flowGroups?: LessonFlowGroup[];
+    flowItems?: LessonFlowItem[];
     activeFlowKey?: FlowKey;
-    visitedSlides?: Set<number> | number[];
+    hasSummary?: boolean;
     hasPrevFlow?: boolean;
     hasNextFlow?: boolean;
+    visitedPages?: ReadonlySet<number>;
+    hasServerReadEvidence?: boolean;
+    compact?: boolean;
     focusQuestionId?: string | null;
   }>(),
   {
     exerciseActive: false,
+    summaryActive: false,
     hasTopBanner: false,
     nextIsBlock: false,
+    shouldBlockAdvance: undefined,
+    hasFlow: false,
+    flowGroups: undefined,
+    flowItems: undefined,
+    hasSummary: false,
     hasPrevFlow: false,
     hasNextFlow: false,
+    visitedPages: undefined,
+    hasServerReadEvidence: false,
+    compact: false,
     focusQuestionId: null,
   },
 );
+
+const readingCardRef = ref<HTMLElement>();
+const lectureRef = ref<InstanceType<typeof LectureStage>>();
+const lectureState = ref<LectureAudioState>(createEmptyLectureState());
+const isFullscreenFallback = ref(false);
+const isFullscreen = ref(false);
+
+function getReadingCard() {
+  return readingCardRef.value;
+}
+
+const stageOverlayActive = computed(
+  () => props.exerciseActive || props.summaryActive,
+);
+const headerTitle = computed(() => {
+  if (props.summaryActive) return "观看总结";
+  if (props.exerciseActive) return "随堂练习";
+  return props.material.kind === "video" ? "视频浏览" : "文本浏览";
+});
+const headerIcon = computed(() => {
+  if (props.summaryActive) return "target";
+  if (props.exerciseActive) return "practice";
+  return props.material.kind === "video" ? "video" : "book";
+});
+const headerDetail = computed(() => {
+  if (props.exerciseActive && props.exerciseTitle) return props.exerciseTitle;
+  return props.material.title;
+});
 const exerciseStage = ref<HTMLElement>();
+
 watch(
-  [() => props.activeFlowKey, () => props.exerciseActive],
+  () => props.material.id,
+  () => {
+    lectureState.value = createEmptyLectureState();
+  },
+);
+
+watch(
+  [() => props.activeFlowKey, stageOverlayActive],
   async ([, active]) => {
     if (!props.usesPdfReader && active && !props.focusQuestionId) {
       await nextTick();
@@ -185,6 +269,7 @@ watch(
     }
   },
 );
+
 const emit = defineEmits<{
   pageReady: [page: number | null];
   pageCount: [count: number];
@@ -194,15 +279,18 @@ const emit = defineEmits<{
   videoElement: [element: HTMLVideoElement | undefined];
   turnPrev: [];
   turnNext: [];
-  selectFlowItem: [key: FlowKey];
-  blockAdvance: [fromPageNo: number];
+  selectExercise: [pageId: number];
+  selectSummary: [];
+  blockAdvance: [fromPageNo: number, nextPlayablePageNo?: number];
 }>();
+
 const currentPage = computed(() => props.material.pages[props.pageIndex]);
+
 function setVideoElement(element: Element | ComponentPublicInstance | null) {
   emit("videoElement", element instanceof HTMLVideoElement ? element : undefined);
 }
 function openLecturePage(pageNo: number) {
-  if (props.flowGroups?.length) {
+  if (props.hasFlow) {
     emit("page", pageNo);
     return;
   }
@@ -210,11 +298,28 @@ function openLecturePage(pageNo: number) {
   if (index >= 0) emit("index", index);
 }
 function onPrev() {
-  if (props.flowGroups?.length) emit("turnPrev");
+  if (props.hasFlow) emit("turnPrev");
   else emit("index", props.pageIndex - 1);
 }
 function onNext() {
-  if (props.flowGroups?.length) emit("turnNext");
+  if (props.hasFlow) emit("turnNext");
   else emit("index", props.pageIndex + 1);
+}
+function onSelectSlide(pageNo: number, offsetSeconds?: number) {
+  const currentNo = currentPage.value?.page_no ?? 1;
+  if (!stageOverlayActive.value && pageNo === currentNo) {
+    if (offsetSeconds !== undefined) {
+      lectureRef.value?.applySeekOffset(pageNo, offsetSeconds);
+    }
+    return;
+  }
+  openLecturePage(pageNo);
+  if (offsetSeconds !== undefined) {
+    void nextTick(() => {
+      if (!stageOverlayActive.value && currentPage.value?.page_no === pageNo) {
+        lectureRef.value?.applySeekOffset(pageNo, offsetSeconds);
+      }
+    });
+  }
 }
 </script>

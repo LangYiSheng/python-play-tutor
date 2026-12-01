@@ -298,13 +298,13 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
 
     // Move to Slide 2
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position").text()).toContain("变量与赋值");
-    expect(wrapper.get(".reader-position strong").text()).toBe("2");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("变量与赋值");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
 
     // Next item in unified flow after Slide 2 is Exercise 501
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
 
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
@@ -328,7 +328,7 @@ describe("inline exercise living textbook flow", () => {
     expect(participationPageIds).not.toContain(501);
 
     // Return to Slide 2: exact same canvas instance restored immediately
-    await wrapper.get('[aria-label="上一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
     expect(
@@ -343,7 +343,7 @@ describe("inline exercise living textbook flow", () => {
       expect(wrapper.get(".pdf-reader").attributes("aria-busy")).toBe("false");
     });
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
   });
 
   it("auto-advances into inline exercise when slide narration ends, immediately pauses audio, and restores lecture stage on next slide", async () => {
@@ -425,7 +425,7 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
 
     // Start playing narration on Slide 2
-    const audio = wrapper.get(".lecture-stage audio");
+    const audio = wrapper.get(".lecture-audio-engine audio");
     Object.defineProperty(audio.element, "paused", {
       configurable: true,
       value: true,
@@ -444,7 +444,7 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
     expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseCallsBeforeEnded);
     expect(
-      (wrapper.get(".lecture-stage").element as HTMLElement).style.display,
+      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
     ).toBe("none");
     expect(blobSpy).toHaveBeenCalledTimes(blobCallsBeforeEnded);
 
@@ -462,9 +462,9 @@ describe("inline exercise living textbook flow", () => {
 
     // Now on Slide 3: exercise hidden, LectureStage visible again, audio NOT auto-playing behind user's back
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("3");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     expect(
-      (wrapper.get(".lecture-stage").element as HTMLElement).style.display,
+      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
     ).not.toBe("none");
     expect(playSpy).toHaveBeenCalledTimes(1);
   });
@@ -498,14 +498,14 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201 });
 
     // Advance from Slide 1 -> Required Exercise 601
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
     expect(wrapper.get(".inline-exercise-required-badge").text()).toBe("必答");
     expect(wrapper.find(".inline-skip-next").exists()).toBe(false);
 
     // Attempt to click "下一页 PDF" without completing -> blocked with warm guidance
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
     expect(wrapper.get(".inline-exercise-gate-notice").text()).toContain(
@@ -525,10 +525,10 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
 
     // Backward navigation to Slide 1 IS allowed
-    await wrapper.get('[aria-label="上一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
 
     // Now simulate starting at Slide 3 and skipping Optional Exercise 602
     wrapper.unmount();
@@ -550,7 +550,7 @@ describe("inline exercise living textbook flow", () => {
     });
 
     // Advance Slide 3 -> Optional Exercise 602
-    await optionalOnlyWrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await optionalOnlyWrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(optionalOnlyWrapper.get(".inline-exercise-card").text()).toContain(
       "选答巩固练习",
@@ -562,9 +562,10 @@ describe("inline exercise living textbook flow", () => {
     expect(optionalOnlyWrapper.find(".inline-exercise-card").exists()).toBe(
       false,
     );
-    expect(optionalOnlyWrapper.get(".reader-position strong").text()).toBe("4");
+    expect(optionalOnlyWrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
 
-    // Outline and progress bar mark skipped optional exercise as incomplete ("未完成")
+    // Outline marks skipped optional exercise as incomplete ("未完成"), while bottom pagination stays free of LessonProgressBar
+    expect(optionalOnlyWrapper.find(".lesson-progress-bar").exists()).toBe(false);
     await optionalOnlyWrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("快速跳转"))!
@@ -572,10 +573,6 @@ describe("inline exercise living textbook flow", () => {
     expect(
       optionalOnlyWrapper.get(".support-outline-exercise-btn").text(),
     ).toContain("未完成");
-    const exNode = optionalOnlyWrapper.get(
-      '.lesson-progress-node.is-exercise[data-incomplete="true"]',
-    );
-    expect(exNode.attributes("title")).toContain("未完成");
   });
 
   it("reuses idempotency_key on retry, regenerates on answer edit, displays explanation, and supports one-click review backtrack", async () => {
@@ -659,7 +656,7 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
 
     // Enter Exercise 501
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
 
     // Choose wrong answer "1st_place" and submit -> first attempt fails with network error
@@ -692,7 +689,7 @@ describe("inline exercise living textbook flow", () => {
     await reviewBtn.trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("2");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
     const banner = wrapper.get(".review-backtrack-banner");
     expect(banner.text()).toContain("正在回看知识点「变量与赋值」第 2 页");
 
@@ -801,7 +798,7 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
 
     // Navigate to Exercise 501
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
 
     // Click "有疑问？向助教提问"
@@ -850,7 +847,7 @@ describe("inline exercise living textbook flow", () => {
     );
 
     // Switch back to a normal PPT slide -> inline_exercise context is automatically cleared!
-    await wrapper.get('[aria-label="上一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.find(".assistant-context-chip").exists()).toBe(false);
 
@@ -916,22 +913,10 @@ describe("inline exercise living textbook flow", () => {
 
     const wrapper = await mountWorkspace({ materialId: 201 });
 
-    // Segmented LessonProgressBar has 3 groups (Intro [p1], KP1 [p2, ex701, p3], KP2 [p4, ex702])
-    const segments = wrapper.findAll(".lesson-progress-segment");
-    expect(segments).toHaveLength(3);
-    const exerciseNodes = wrapper.findAll(".lesson-progress-node.is-exercise");
-    expect(exerciseNodes).toHaveLength(2);
-    expect(exerciseNodes[0]!.attributes("data-state")).toBe("correct");
-    expect(exerciseNodes[1]!.attributes("data-state")).toBe("wrong");
-
-    // Click exercise node 702 in LessonProgressBar -> jumps directly to Exercise 702
-    await exerciseNodes[1]!.trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain(
-      "分支随堂练（有错题）",
-    );
-    expect(wrapper.get(".lesson-progress-meta").text()).toContain("随堂练习");
-    expect(wrapper.get(".lesson-progress-meta").text()).toContain("条件分支");
+    // Unified bottom player bar replaces old pdf-pagination and LessonProgressBar
+    expect(wrapper.find(".pdf-pagination").exists()).toBe(false);
+    expect(wrapper.find(".lesson-player-bar").exists()).toBe(true);
+    expect(wrapper.find(".lesson-progress-segment").exists()).toBe(false);
 
     // Open Quick Jump structured outline
     await wrapper
@@ -948,6 +933,17 @@ describe("inline exercise living textbook flow", () => {
     const stateBadges = wrapper.findAll(".support-outline-state-badge");
     expect(stateBadges.map((b) => b.text())).toEqual(["已答对", "待重做"]);
 
+    // Click exercise row 702 in Quick Jump -> jumps directly to Exercise 702
+    const exerciseRows = wrapper.findAll(".support-outline-exercise-btn");
+    expect(exerciseRows).toHaveLength(2);
+    await exerciseRows[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").text()).toContain(
+      "分支随堂练（有错题）",
+    );
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("随堂练习");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("条件分支");
+
     // Timestamp rendered on narrated Slide 2 (starts at 00:15)
     expect(outlineGroups[1]!.text()).toContain("00:15");
 
@@ -958,7 +954,7 @@ describe("inline exercise living textbook flow", () => {
     await slide3Row.trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("3");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
   });
 
   it("attributes delayed submission receipts strictly to their inserted_page_id and never unlocks another required exercise", async () => {
@@ -1068,7 +1064,7 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201 });
 
     // Enter Optional Exercise 501 (after Slide 1) and start submitting
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("选答热身练习");
 
@@ -1078,10 +1074,14 @@ describe("inline exercise living textbook flow", () => {
       .trigger("click");
     await flushPromises();
 
-    // Switch directly to Required Exercise 502 via progress bar BEFORE 501's submit resolves
-    const exerciseNodes = wrapper.findAll(".lesson-progress-node.is-exercise");
-    expect(exerciseNodes).toHaveLength(2);
-    await exerciseNodes[1]!.trigger("click");
+    // Switch directly to Required Exercise 502 via Quick Jump outline BEFORE 501's submit resolves
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("快速跳转"))!
+      .trigger("click");
+    const exerciseRows = wrapper.findAll(".support-outline-exercise-btn");
+    expect(exerciseRows).toHaveLength(2);
+    await exerciseRows[1]!.trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答核心门禁");
     expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain(
@@ -1124,15 +1124,15 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".inline-continue-next").exists()).toBe(false);
 
     // Clicking Next is still blocked by Required Exercise 502's gate
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答核心门禁");
     expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(true);
 
     // Meanwhile Optional Exercise 501 WAS accurately updated to "correct"
-    const updatedNodes = wrapper.findAll(".lesson-progress-node.is-exercise");
-    expect(updatedNodes[0]!.attributes("data-state")).toBe("correct");
-    expect(updatedNodes[1]!.attributes("data-state")).toBe("unanswered");
+    const updatedBadges = wrapper.findAll(".support-outline-state-badge");
+    expect(updatedBadges[0]!.attributes("data-state")).toBe("correct");
+    expect(updatedBadges[1]!.attributes("data-state")).toBe("unanswered");
 
     // Also verify a mismatched receipt on 502 is rejected and does not unlock 502
     await wrapper.get('input[value="false"]').setValue();
@@ -1181,13 +1181,13 @@ describe("inline exercise living textbook flow", () => {
     expect(retryBtn.text()).toContain("重试加载随堂练习");
 
     // Student is held safely at Slide 1 and cannot advance past potential gate
-    expect(wrapper.get(".reader-position strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
     expect(
-      wrapper.get('[aria-label="下一页 PDF"]').attributes("disabled"),
+      wrapper.get('[aria-label="下一页"]').attributes("disabled"),
     ).toBeDefined();
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
 
     // Retry succeeds -> error banner clears and target Slide 3 is intercepted by Required Exercise 601!
     fail503 = false;
@@ -1203,38 +1203,146 @@ describe("inline exercise living textbook flow", () => {
     wrapper.unmount();
     mounted.pop();
 
-    // Part B: Late-arriving /inserted-pages response auto-calibrates position back to incomplete required exercise
-    let resolveLateInserted!: (payload: StudentInsertedPagesPayload) => void;
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-      if (path.startsWith("/materials/201/inserted-pages")) {
-        return new Promise<StudentInsertedPagesPayload>((resolve) => {
-          resolveLateInserted = resolve;
-        }) as never;
-      }
-      if (path.startsWith("/materials/201/narrations"))
-        return { pages: [] } as never;
-      if (path.startsWith("/assistant/status"))
-        return { available: true, reason: "" } as never;
-      throw new Error(`Unexpected api.get: ${path}`);
-    });
+    // Part B: Late-arriving /inserted-pages response defers restored position and pauses participation sampling until gate confirmation
+    vi.useFakeTimers();
+    try {
+      const session = useSession();
+      session.taskChapters = [
+        {
+          id: 30,
+          title: "第一章",
+          order_index: 1,
+          completed: false,
+          tasks: [
+            {
+              id: "reading:30:201",
+              material_id: 201,
+              title: "Python 变量与分支课件",
+              kind: "reading",
+              required: true,
+              completed: false,
+              locked: false,
+              lock_reason: null,
+              current: 0,
+              total: 4,
+              unit: "页",
+              visited_pages: [],
+              visited_page_ids: [],
+            },
+          ],
+        },
+      ];
+      sessionStorage.clear();
+      sessionStorage.setItem("read:9:4:material-201", "2");
+      sessionStorage.setItem("read:9:4:material-201:pdf", "3");
 
-    const lateWrapper = await mountWorkspace({ materialId: 201, initialPage: 3 });
-    // While /inserted-pages is still loading, forward navigation is disabled
-    expect(
-      lateWrapper.get('[aria-label="下一页 PDF"]').attributes("disabled"),
-    ).toBeDefined();
+      let resolveLateInserted!: (payload: StudentInsertedPagesPayload) => void;
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages")) {
+          return new Promise<StudentInsertedPagesPayload>((resolve) => {
+            resolveLateInserted = resolve;
+          }) as never;
+        }
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+      const postSpy = vi
+        .spyOn(api, "post")
+        .mockResolvedValue({ id: "reading:30:201", material_id: 201 } as never);
 
-    // Late response arrives with incomplete required exercise after Slide 1
-    resolveLateInserted(createInsertedPayload([requiredEx]));
-    await flushPromises();
+      const lateWrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201, chapterId: 30 },
+        global: { plugins: [pinia] },
+      });
+      mounted.push(lateWrapper);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(2500);
+      await flushPromises();
 
-    expect(lateWrapper.get(".inline-exercise-card").text()).toContain(
-      "必答导言门禁",
-    );
-    expect(lateWrapper.get(".inline-exercise-gate-notice").text()).toContain(
-      "本页为必答随堂练习",
-    );
+      // While /inserted-pages is still loading:
+      // 1) Restored post-gate Slide 3 is NOT shown prematurely (held safely at Slide 1)
+      // 2) Forward navigation is disabled
+      // 3) ZERO participation heartbeats are emitted (never marks post-gate Slide 3 as read!)
+      expect(lateWrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
+      expect(
+        lateWrapper.get('[aria-label="下一页"]').attributes("disabled"),
+      ).toBeDefined();
+      const participationCallsBeforeGate = postSpy.mock.calls.filter(([path]) =>
+        String(path).includes("/participation"),
+      );
+      expect(participationCallsBeforeGate).toHaveLength(0);
+
+      // Late response arrives with incomplete required exercise after Slide 1
+      resolveLateInserted(createInsertedPayload([requiredEx]));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(2000);
+      await flushPromises();
+
+      expect(lateWrapper.get(".inline-exercise-card").text()).toContain(
+        "必答导言门禁",
+      );
+      expect(lateWrapper.get(".inline-exercise-gate-notice").text()).toContain(
+        "本页为必答随堂练习",
+      );
+      const postGatePageHeartbeats = postSpy.mock.calls
+        .filter(([path]) => String(path).includes("/participation"))
+        .map(([, body]) => (body as { page_id?: number }).page_id);
+      expect(postGatePageHeartbeats).not.toContain(1003);
+
+      lateWrapper.unmount();
+      mounted.pop();
+
+      // Part C: When /inserted-pages resolves WITHOUT a blocking required exercise, deferred Slide 3 IS restored and then sampled
+      postSpy.mockClear();
+      sessionStorage.clear();
+      sessionStorage.setItem("read:9:4:material-201", "2");
+      sessionStorage.setItem("read:9:4:material-201:pdf", "3");
+      let resolveUnblockedInserted!: (payload: StudentInsertedPagesPayload) => void;
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages")) {
+          return new Promise<StudentInsertedPagesPayload>((resolve) => {
+            resolveUnblockedInserted = resolve;
+          }) as never;
+        }
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      const unblockedWrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201, chapterId: 30 },
+        global: { plugins: [pinia] },
+      });
+      mounted.push(unblockedWrapper);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1500);
+      await flushPromises();
+      expect(unblockedWrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
+      expect(
+        postSpy.mock.calls.filter(([path]) => String(path).includes("/participation")),
+      ).toHaveLength(0);
+
+      resolveUnblockedInserted(createInsertedPayload([]));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1500);
+      await flushPromises();
+      expect(unblockedWrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+      const restoredHeartbeats = postSpy.mock.calls
+        .filter(([path]) => String(path).includes("/participation"))
+        .map(([, body]) => (body as { page_id?: number }).page_id);
+      expect(restoredHeartbeats).toContain(1003);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("enforces required exercise gates across citations, restored positions, and forward review_page_no backtracks", async () => {
@@ -1342,13 +1450,13 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-action-review").trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".reader-position strong").text()).toBe("3");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     expect(wrapper.get(".review-backtrack-banner").text()).toContain(
       "返回刚才的练习页重做",
     );
 
     // Clicking "下一页 PDF" (toward Slide 4) from temporary forward review is intercepted back to Required Exercise 601!
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
     expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
@@ -1356,16 +1464,16 @@ describe("inline exercise living textbook flow", () => {
     // Re-enter forward review on Slide 3 and dismiss banner -> also calibrated back to Required Exercise 601!
     await wrapper.get(".inline-action-review").trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position strong").text()).toBe("3");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     await wrapper.get(".review-backtrack-close").trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
     expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
 
     // 3) Go back to Slide 1 and click same-material assistant citation to Slide 4 -> intercepted by Required Exercise 601!
-    await wrapper.get('[aria-label="上一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
 
     await wrapper
       .findAll('[role="tab"]')
@@ -1465,27 +1573,33 @@ describe("inline exercise living textbook flow", () => {
     });
 
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
 
-    const articles = wrapper.findAll(".inline-question-item");
-    await articles[0]!.get('input[value="user_name"]').setValue();
-    await articles[0]!.get(".inline-question-submit-bar button").trigger("click");
+    // Single-question stage renders only Question 1 initially
+    expect(wrapper.findAll(".inline-question-item")).toHaveLength(1);
+    await wrapper.get('input[value="user_name"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain(
       "1 / 2 题已完成",
     );
 
-    await articles[1]!.get('input[value="false"]').setValue();
-    await articles[1]!.get(".inline-question-submit-bar button").trigger("click");
+    // Switch to Question 2 via horizontal switcher button
+    await wrapper.get(".inline-question-next").trigger("click");
+    await flushPromises();
+    await wrapper.get('input[value="false"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain(
       "2 / 2 题已完成",
     );
     expect(wrapper.find(".inline-continue-next").exists()).toBe(true);
 
-    // Re-submit q-var-1 with the SAME answer -> backend replays cached 1/2 page_progress!
-    await articles[0]!.get(".inline-question-submit-bar button").trigger("click");
+    // Switch back to Question 1 and re-submit q-var-1 with the SAME answer -> backend replays cached 1/2 page_progress!
+    await wrapper.get(".inline-question-prev").trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
     expect(q1Submits).toBe(2);
 
@@ -1523,14 +1637,16 @@ describe("inline exercise living textbook flow", () => {
     });
 
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".inline-exercise-card").text()).toContain("草稿恢复小测");
 
-    // Enter unsubmitted answers on both questions
-    const items = wrapper.findAll(".inline-question-item");
-    await items[0]!.get('input[value="2fast"]').setValue();
-    await items[1]!.get('input[value="false"]').setValue();
+    // Enter unsubmitted answers on both questions across single-question pages
+    expect(wrapper.findAll(".inline-question-item")).toHaveLength(1);
+    await wrapper.get('input[value="2fast"]').setValue();
+    await wrapper.get(".inline-question-next").trigger("click");
+    await flushPromises();
+    await wrapper.get('input[value="false"]').setValue();
     await flushPromises();
 
     expect(sessionStorage.getItem("read:9:4:material-201:insertedPage")).toBe(
@@ -1549,13 +1665,14 @@ describe("inline exercise living textbook flow", () => {
     expect(restoredWrapper.get(".inline-exercise-card").text()).toContain(
       "草稿恢复小测",
     );
-    const restoredItems = restoredWrapper.findAll(".inline-question-item");
     expect(
-      (restoredItems[0]!.get('input[value="2fast"]').element as HTMLInputElement)
+      (restoredWrapper.get('input[value="2fast"]').element as HTMLInputElement)
         .checked,
     ).toBe(true);
+    await restoredWrapper.get(".inline-question-next").trigger("click");
+    await flushPromises();
     expect(
-      (restoredItems[1]!.get('input[value="false"]').element as HTMLInputElement)
+      (restoredWrapper.get('input[value="false"]').element as HTMLInputElement)
         .checked,
     ).toBe(true);
 
@@ -1590,7 +1707,7 @@ describe("inline exercise living textbook flow", () => {
     });
 
     const sparseWrapper = await mountWorkspace({ materialId: 305 });
-    expect(sparseWrapper.get(".reader-position strong").text()).toBe("2");
+    expect(sparseWrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
   });
 
   it("matches non-contiguous knowledge segment pages [1, 3] strictly without swallowing page 2", async () => {
@@ -1623,21 +1740,21 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201 });
 
     // Page 1 belongs to "首尾跳跃知识点"
-    expect(wrapper.get(".reader-position").text()).toContain("首尾跳跃知识点");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("首尾跳跃知识点");
 
     // Page 2 MUST NOT be swallowed into "首尾跳跃知识点"
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position strong").text()).toBe("2");
-    expect(wrapper.get(".reader-position").text()).not.toContain(
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+    expect(wrapper.get("#pdf-reading-position").text()).not.toContain(
       "首尾跳跃知识点",
     );
 
     // Page 3 belongs to "首尾跳跃知识点"
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".reader-position strong").text()).toBe("3");
-    expect(wrapper.get(".reader-position").text()).toContain("首尾跳跃知识点");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("首尾跳跃知识点");
 
     // Outline separates Page 2 into "其他页"
     await wrapper
@@ -1746,7 +1863,7 @@ describe("inline exercise living textbook flow", () => {
     await textarea.setValue("我自己写了一半的问题：为什么 9val 不合法？");
 
     // Navigate to Exercise 501 and click "有疑问？向助教提问"
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     await wrapper.get(".inline-action-ask").trigger("click");
     await flushPromises();
@@ -1868,10 +1985,6 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
 
     // 1/2 answered without wrong -> state is "in_progress" ("作答中"), NOT "未作答"
-    const exNode = wrapper.get(".lesson-progress-node.is-exercise");
-    expect(exNode.attributes("data-state")).toBe("in_progress");
-    expect(exNode.attributes("title")).toContain("作答中（1/2 题）");
-
     await wrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("快速跳转"))!
@@ -1880,16 +1993,30 @@ describe("inline exercise living textbook flow", () => {
     expect(badge.attributes("data-state")).toBe("in_progress");
     expect(badge.text()).toBe("作答中");
 
-    // Enter Exercise 501, verify meta bar shows （作答中）
-    await wrapper.get('[aria-label="下一页 PDF"]').trigger("click");
+    // Enter Exercise 501, verify pagination position shows （作答中） and only 1 question is rendered at once
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".lesson-progress-meta").text()).toContain("（作答中）");
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("（作答中）");
+    expect(wrapper.findAll(".inline-question-item")).toHaveLength(1);
+    expect(
+      wrapper.get(".inline-question-item").attributes("data-question-id"),
+    ).toBe("q-part-1");
 
-    // Submit wrong answer on Question 2 ("q-part-2"), click review, then return to exercise
+    // Switch to Question 2 ("q-part-2"), submit wrong answer, click review, then return to exercise
+    const pills = wrapper.findAll(".inline-question-pill");
+    expect(pills).toHaveLength(2);
+    expect(pills[0]!.attributes("data-q-state")).toBe("correct");
+    expect(pills[1]!.attributes("data-q-state")).toBe("unanswered");
+    await pills[1]!.trigger("click");
+    await flushPromises();
+
     const q2Before = wrapper.get('[data-question-id="q-part-2"]');
     await q2Before.get('input[value="true"]').setValue();
     await q2Before.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
+    expect(
+      wrapper.findAll(".inline-question-pill")[1]!.attributes("data-q-state"),
+    ).toBe("wrong");
 
     scrollIntoViewMock.mockClear();
     await q2Before.get(".inline-action-review").trigger("click");
@@ -1899,11 +2026,1715 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".review-backtrack-return").trigger("click");
     await flushPromises();
 
+    // Automatically switched straight to Question 2 index (not reset to Question 1!)
+    expect(wrapper.findAll(".inline-question-item")).toHaveLength(1);
+    expect(
+      wrapper.findAll(".inline-question-pill")[1]!.attributes("aria-current"),
+    ).toBe("step");
     const q2After = wrapper.get('[data-question-id="q-part-2"]');
     expect(q2After.classes()).toContain("is-focused-target");
     expect(q2After.attributes("data-focused-question")).toBe("true");
     expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
     expect(scrollIntoViewMock.mock.instances[0]).toBe(q2After.element);
     expect(q2After.element.contains(document.activeElement)).toBe(true);
+  });
+
+  it("activates participation when async taskChapters resolves, confirms slide 4 at 1.2s dwell, and syncs ChapterGoals + Quick Jump visited badges", async () => {
+    vi.useFakeTimers();
+    try {
+      setupDefaultFetch();
+      const session = useSession();
+      // Start with empty taskChapters and NO chapterId prop!
+      session.taskChapters = [];
+
+      const exercise = createInsertedPage({
+        id: 501,
+        after_page_no: 2,
+        required: false,
+      });
+
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?"))
+          return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages"))
+          return createInsertedPayload([exercise]) as never;
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      const pageNoByPageId: Record<number, number> = {
+        1001: 1,
+        1002: 2,
+        1003: 3,
+        1004: 4,
+      };
+      const serverVisited = new Set<number>([1, 2]);
+      let lastServerPageId: number | undefined;
+      let lastServerVisible = false;
+      let lastServerTimestamp = 0;
+
+      const postSpy = vi
+        .spyOn(api, "post")
+        .mockImplementation(async (path: string, body: unknown) => {
+          if (path.includes("/participation")) {
+            const now = Date.now();
+            const hb = body as { page_id?: number; visible: boolean };
+            const elapsed = (now - lastServerTimestamp) / 1000;
+            if (
+              lastServerVisible &&
+              lastServerPageId !== undefined &&
+              elapsed >= 1
+            ) {
+              const pNo = pageNoByPageId[lastServerPageId];
+              if (pNo) serverVisited.add(pNo);
+            }
+            lastServerPageId = hb.page_id;
+            lastServerVisible = hb.visible;
+            lastServerTimestamp = now;
+            const visited_pages = [...serverVisited].sort((a, b) => a - b);
+            return {
+              id: "reading:30:201",
+              material_id: 201,
+              title: "Python 变量与分支课件",
+              kind: "reading",
+              required: true,
+              rule: { scope: "all" },
+              completed: visited_pages.length >= 4,
+              locked: false,
+              lock_reason: null,
+              current: visited_pages.length,
+              total: 4,
+              unit: "页",
+              visited_pages,
+              visited_page_ids: visited_pages.map((p) => 1000 + p),
+            } as never;
+          }
+          return { id: "ok" } as never;
+        });
+
+      const wrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201 }, // chapterId omitted!
+        global: { plugins: [pinia] },
+      });
+      mounted.push(wrapper);
+      await flushPromises();
+
+      // Before taskChapters loads, no participation call yet
+      expect(
+        postSpy.mock.calls.filter(([p]) => String(p).includes("/participation")),
+      ).toHaveLength(0);
+
+      // Async taskChapters arrives with pages [1, 2] already visited!
+      session.taskChapters = [
+        {
+          id: 30,
+          title: "第一章 变量与分支",
+          order_index: 1,
+          completed: false,
+          tasks: [
+            {
+              id: "reading:30:201",
+              material_id: 201,
+              title: "Python 变量与分支课件",
+              kind: "reading",
+              required: true,
+              rule: { scope: "all" },
+              completed: false,
+              locked: false,
+              lock_reason: null,
+              current: 2,
+              total: 4,
+              unit: "页",
+              visited_pages: [1, 2],
+              visited_page_ids: [1001, 1002],
+            },
+          ],
+        },
+      ];
+      await flushPromises();
+
+      // Immediately activated participation for chapter 30, material 201!
+      expect(
+        postSpy.mock.calls.filter(([p]) =>
+          String(p).includes("/chapters/30/materials/201/participation"),
+        ).length,
+      ).toBeGreaterThanOrEqual(1);
+
+      // Refactored ChapterGoals shows concise header, inline requirement (no details > 完成要求), and KP read statuses!
+      const goalsNav = wrapper.get(".activity-reading-goals");
+      expect(goalsNav.find("details").exists()).toBe(false);
+      expect(goalsNav.text()).toContain("必读 0 / 1 份");
+      expect(goalsNav.text()).toContain("要求：整份阅读");
+      const kpItems = goalsNav.findAll(".chapter-goal-kp-item");
+      expect(kpItems).toHaveLength(2);
+      // KP 11 covers pages [2, 3]; visited_pages is [1, 2] -> "已看 1/2 页"
+      expect(kpItems[0]!.text()).toContain("变量与赋值");
+      expect(kpItems[0]!.text()).toContain("已看 1/2 页");
+      // KP 12 covers page [4]; visited_pages is [1, 2] -> "未看"
+      expect(kpItems[1]!.text()).toContain("条件分支");
+      expect(kpItems[1]!.text()).toContain("未看");
+
+      // Click KP 12 ("条件分支") in ChapterGoals -> switches to Quick Jump tab & highlights KP 12 group!
+      await kpItems[1]!.trigger("click");
+      await flushPromises();
+      const outlineTab = wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("快速跳转"))!;
+      expect(outlineTab.attributes("aria-selected")).toBe("true");
+      const kp12Group = wrapper.get('.support-outline-group[data-kp-id="12"]');
+      expect(kp12Group.attributes("data-highlighted")).toBe("true");
+
+      // Quick Jump clearly labels pages 1 & 2 as "已看" and pages 3 & 4 as "未看"
+      const readBadgesBefore = wrapper.findAll(".support-outline-read-state");
+      expect(readBadgesBefore.map((b) => b.text())).toEqual([
+        "已看",
+        "已看",
+        "未看",
+        "未看",
+      ]);
+
+      // Jump to Slide 3, stay 1.2s -> Slide 3 confirmed!
+      const slideBtns = wrapper.findAll(".support-outline-slide-btn");
+      await slideBtns[2]!.trigger("click");
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1200);
+      await flushPromises();
+      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
+        1, 2, 3,
+      ]);
+
+      // Jump to Slide 4 (last slide!) and stay 1.2s (< 5s!) -> 1200ms confirmation heartbeat records Slide 4 immediately!
+      await wrapper
+        .findAll(".support-outline-slide-btn")[3]!
+        .trigger("click");
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(1200);
+      await flushPromises();
+
+      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(session.taskChapters[0]!.tasks[0]!.completed).toBe(true);
+      expect(wrapper.findAll(".support-outline-read-state").map((b) => b.text())).toEqual([
+        "已看",
+        "已看",
+        "已看",
+        "已看",
+      ]);
+
+      // Switch back to Learning Goals tab -> both KPs are "已看完" and chapter summary shows "必读 1 / 1 份 · 已完成"!
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("学习目标"))!
+        .trigger("click");
+      expect(wrapper.get(".activity-reading-goals").text()).toContain(
+        "必读 1 / 1 份 · 已完成",
+      );
+      expect(
+        wrapper.findAll(".chapter-goal-kp-read-badge").map((b) => b.text()),
+      ).toEqual(["已看完", "已看完"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auto-skips already-completed inline exercises during continuous narration playback while still pausing at incomplete exercises and stopping on trailing summary", async () => {
+    setupDefaultFetch();
+    const completedEx = createInsertedPage({
+      id: 501,
+      after_page_no: 1,
+      title: "导言已做练习",
+      questions: [
+        {
+          id: "q-done-1",
+          title: "导言题",
+          kind: "boolean",
+          prompt: "Python 简洁易读。",
+          options: [],
+          latest_attempt: {
+            id: "att-d1",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: true,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 1,
+        correct_questions: 1,
+        completed: true,
+        all_correct: true,
+        has_wrong: false,
+      },
+    });
+    const incompleteEx = createInsertedPage({
+      id: 502,
+      after_page_no: 2,
+      title: "变量未做练习",
+      questions: [
+        {
+          id: "q-todo-1",
+          title: "变量题",
+          kind: "boolean",
+          prompt: "变量名区分大小写。",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([completedEx, incompleteEx]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return {
+          pages: [
+            { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 10 },
+            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 12 },
+            { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 14 },
+            { page_no: 4, text: "第四页讲解", audio: true, audio_seconds: 16 },
+          ],
+        } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+
+    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    const pauseSpy = vi.mocked(HTMLMediaElement.prototype.pause);
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 1 });
+
+    // Start narration on Slide 1
+    const audio1 = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio1.element, "paused", {
+      configurable: true,
+      value: true,
+    });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Slide 1 audio ends -> Ex 501 (completed: true) is AUTOMATICALLY SKIPPED -> lands directly on Slide 2 and resumes audio!
+    await audio1.trigger("ended");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+
+    // Simulate browser firing canplay on Slide 2's loaded <audio>
+    await wrapper.get(".lecture-audio-engine audio").trigger("canplay");
+    expect(playSpy).toHaveBeenCalledTimes(2);
+
+    // Slide 2 audio ends -> Ex 502 (completed: false) IS entered and audio pauses!
+    const pauseCountBeforeEx502 = pauseSpy.mock.calls.length;
+    await wrapper.get(".lecture-audio-engine audio").trigger("ended");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("变量未做练习");
+    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseCountBeforeEx502);
+
+    // Manual Previous/Next buttons STILL enter completed Ex 501 normally for reviewing explanations!
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Completed Ex 501!
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("导言已做练习");
+
+    // Jump to Slide 4 (last slide), start audio, and let it finish -> enters trailing LessonSummaryCard and naturally stops audio!
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("快速跳转"))!
+      .trigger("click");
+    await wrapper.findAll(".support-outline-slide-btn")[3]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+
+    const audio4 = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio4.element, "paused", {
+      configurable: true,
+      value: true,
+    });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    const pauseBeforeSummary = pauseSpy.mock.calls.length;
+    await audio4.trigger("ended");
+    await flushPromises();
+
+    expect(wrapper.find(".lesson-summary-card").exists()).toBe(true);
+    expect(wrapper.get("#pdf-reading-position").text()).toContain("本节观看总结");
+    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBeforeSummary);
+    expect(
+      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
+    ).toBe("none");
+  });
+
+  it("renders end-of-lesson summary page with weak knowledge point diagnostics, one-click PPT review / exercise redo, and full mastery state", async () => {
+    setupDefaultFetch();
+    const session = useSession();
+    session.taskChapters = [
+      {
+        id: 30,
+        title: "第一章",
+        order_index: 1,
+        completed: false,
+        tasks: [
+          {
+            id: "reading:30:201",
+            material_id: 201,
+            title: "Python 变量与分支课件",
+            kind: "reading",
+            required: true,
+            completed: false,
+            locked: false,
+            lock_reason: null,
+            current: 3,
+            total: 4,
+            unit: "页",
+            visited_pages: [1, 2, 3],
+          },
+        ],
+      },
+    ];
+
+    // Ex 801 (KP 11): Question 1 corrected on 2nd attempt (first attempt wrong!), Question 2 currently wrong!
+    const exWeakKp11 = createInsertedPage({
+      id: 801,
+      after_page_no: 2,
+      review_page_no: 2,
+      title: "变量随堂测",
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      questions: [
+        {
+          id: "q-corr-1",
+          title: "已订正变量题",
+          kind: "boolean",
+          prompt: "变量无需声明类型。",
+          options: [],
+          latest_attempt: {
+            id: "att-c2",
+            attempt_no: 2,
+            is_first_attempt: false,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 2,
+          ever_correct: true,
+          first_attempt_correct: false,
+          had_wrong_attempt: true,
+        },
+        {
+          id: "q-wrong-2",
+          title: "待重做大小写题",
+          kind: "boolean",
+          prompt: "count 与 Count 相同。",
+          options: [],
+          latest_attempt: {
+            id: "att-w1",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: true,
+            is_correct: false,
+            status: "wrong_answer",
+            feedback: { status: "wrong_answer", detail: "回答错误" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 2,
+        answered_questions: 2,
+        correct_questions: 1,
+        completed: true,
+        all_correct: false,
+        has_wrong: true,
+      },
+    });
+
+    // Ex 802 (KP 12): Unanswered optional exercise!
+    const exUnansweredKp12 = createInsertedPage({
+      id: 802,
+      after_page_no: 4,
+      review_page_no: 4,
+      title: "分支随堂测",
+      knowledge_point_id: 12,
+      knowledge_point_title: "条件分支",
+      questions: [
+        {
+          id: "q-unans-1",
+          title: "if 缩进规则",
+          kind: "boolean",
+          prompt: "if 分支体依赖缩进。",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([exWeakKp11, exUnansweredKp12]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    const postSpy = vi
+      .spyOn(api, "post")
+      .mockResolvedValue({ id: "reading:30:201", visited_pages: [1, 2, 3] } as never);
+
+    const wrapper = await mountWorkspace({ materialId: 201, chapterId: 30 });
+
+    // Open Quick Jump and click bottom "本节观看总结" entry!
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("快速跳转"))!
+      .trigger("click");
+    const summaryEntryBtn = wrapper.get(".support-outline-summary-btn");
+    expect(summaryEntryBtn.text()).toContain("本节观看总结");
+    await summaryEntryBtn.trigger("click");
+    await flushPromises();
+
+    // Summary page active; participation does NOT report any invalid exercise/summary page_id
+    const summaryCard = wrapper.get(".lesson-summary-card");
+    expect(summaryCard.text()).toContain("已看 3 / 4 页");
+    expect(summaryCard.text()).toContain("补看首个未看页（第 4 页）");
+    expect(summaryCard.text()).toContain("首次作答一次答对 0 / 3 题");
+
+    const weakItems = summaryCard.findAll(".lesson-summary-weak-item");
+    expect(weakItems).toHaveLength(2);
+    expect(weakItems[0]!.text()).toContain("变量与赋值");
+    expect(weakItems[0]!.text()).toContain("待重做 1 题");
+    expect(weakItems[0]!.text()).toContain("曾首次答错 · 已订正");
+    expect(weakItems[0]!.text()).toContain("待重做大小写题");
+    expect(weakItems[1]!.text()).toContain("条件分支");
+    expect(weakItems[1]!.text()).toContain("尚未作答 1 题");
+
+    // Participation calls only ever carried valid slide page_id (1001)
+    const reportedIds = postSpy.mock.calls
+      .filter(([p]) => String(p).includes("/participation"))
+      .map(([, b]) => (b as { page_id?: number }).page_id);
+    expect(reportedIds.every((id) => id === 1001)).toBe(true);
+
+    // One-click "回看对应 PPT（第 2 页）" jumps straight to Slide 2
+    await weakItems[0]!.get(".lesson-summary-review-ppt").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".lesson-summary-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+
+    // Return to Summary via Quick Jump, then click "重做随堂练习" on KP 11 -> opens Ex 801 directly at Question 2 ("q-wrong-2")!
+    await wrapper.get(".support-outline-summary-btn").trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll(".lesson-summary-weak-item")[0]!
+      .get(".lesson-summary-redo-exercise")
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(
+      wrapper.get(".inline-question-item").attributes("data-question-id"),
+    ).toBe("q-wrong-2");
+
+    wrapper.unmount();
+    mounted.pop();
+
+    // Verify full first-attempt mastery celebration when all exercises are 1st-try correct!
+    const masteredEx = createInsertedPage({
+      id: 899,
+      after_page_no: 4,
+      knowledge_point_id: 12,
+      knowledge_point_title: "条件分支",
+      questions: [
+        {
+          id: "q-m1",
+          title: "满分掌握题",
+          kind: "boolean",
+          prompt: "if 条件为真时执行分支。",
+          options: [],
+          latest_attempt: {
+            id: "att-m1",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: true,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 1,
+        correct_questions: 1,
+        completed: true,
+        all_correct: true,
+        has_wrong: false,
+      },
+    });
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([masteredEx]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+
+    const masteredWrapper = await mountWorkspace({
+      materialId: 201,
+      initialPage: 4,
+    });
+    // Slide 4 -> Mastered Ex 899 -> LessonSummaryCard
+    await masteredWrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    await masteredWrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+
+    expect(masteredWrapper.get(".lesson-summary-mastered").text()).toContain(
+      "本节知识点均已掌握",
+    );
+  });
+
+  it("confirms slide 4 on 4.50s -> 5.00s -> 5.70s interleaved heartbeats, sends discard_previous on 120ms fast skim under slow network, and stops sampling immediately on ready(null)", async () => {
+    vi.useFakeTimers();
+    try {
+      setupDefaultFetch();
+      const session = useSession();
+      session.taskChapters = [
+        {
+          id: 30,
+          title: "第一章",
+          order_index: 1,
+          completed: false,
+          tasks: [
+            {
+              id: "reading:30:201",
+              material_id: 201,
+              title: "Python 变量与分支课件",
+              kind: "reading",
+              required: true,
+              rule: { scope: "all" },
+              completed: false,
+              locked: false,
+              lock_reason: null,
+              current: 3,
+              total: 4,
+              unit: "页",
+              visited_pages: [1, 2, 3],
+              visited_page_ids: [1001, 1002, 1003],
+            },
+          ],
+        },
+      ];
+
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?"))
+          return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages"))
+          return createInsertedPayload([]) as never;
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      const pageNoByPageId: Record<number, number> = {
+        1001: 1,
+        1002: 2,
+        1003: 3,
+        1004: 4,
+      };
+      // Mirror backend router.py update_evidence (with page_since + discard_previous)
+      const serverVisited = new Set<number>([1, 2, 3]);
+      let srvVisible = false;
+      let srvPageId: number | undefined;
+      let srvPageSince: number | null = null;
+      let srvReceivedAt = 0;
+
+      const recordedHeartbeats: {
+        atMs: number;
+        page_id?: number;
+        visible: boolean;
+        discard_previous?: boolean;
+      }[] = [];
+
+      vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
+        if (path.includes("/participation")) {
+          const now = Date.now();
+          const hb = body as {
+            page_id?: number;
+            visible: boolean;
+            discard_previous?: boolean;
+          };
+          recordedHeartbeats.push({
+            atMs: now,
+            page_id: hb.page_id,
+            visible: hb.visible,
+            discard_previous: hb.discard_previous,
+          });
+          const elapsed = srvReceivedAt ? (now - srvReceivedAt) / 1000 : 0;
+          let nextPageSince = hb.visible ? now : null;
+          if (srvVisible && elapsed > 0 && elapsed <= 20) {
+            if (!hb.discard_previous) {
+              const prevSince = srvPageSince ?? srvReceivedAt;
+              if ((now - prevSince) / 1000 >= 1 && srvPageId !== undefined) {
+                const pNo = pageNoByPageId[srvPageId];
+                if (pNo) serverVisited.add(pNo);
+              }
+              if (hb.visible && srvPageId === hb.page_id) {
+                nextPageSince = prevSince;
+              }
+            }
+          }
+          srvPageSince = nextPageSince;
+          srvVisible = hb.visible;
+          srvPageId = hb.page_id;
+          srvReceivedAt = now;
+
+          const visited_pages = [...serverVisited].sort((a, b) => a - b);
+          return {
+            id: "reading:30:201",
+            material_id: 201,
+            title: "Python 变量与分支课件",
+            kind: "reading",
+            required: true,
+            rule: { scope: "all" },
+            completed: visited_pages.length >= 4,
+            locked: false,
+            lock_reason: null,
+            current: visited_pages.length,
+            total: 4,
+            unit: "页",
+            visited_pages,
+            visited_page_ids: visited_pages.map((p) => 1000 + p),
+          } as never;
+        }
+        return { id: "ok" } as never;
+      });
+
+      // Part 1: 0.00s mount on Slide 1 -> 4.50s enter Slide 4 -> 5.00s 5s-interval -> 5.70s 1.2s-confirm!
+      const wrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201, chapterId: 30 },
+        global: { plugins: [pinia] },
+      });
+      mounted.push(wrapper);
+      await flushPromises();
+
+      // Advance to 4.50s and jump to Slide 4
+      await vi.advanceTimersByTimeAsync(4500);
+      await flushPromises();
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("快速跳转"))!
+        .trigger("click");
+      await wrapper.findAll(".support-outline-slide-btn")[3]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+
+      // Advance 500ms -> 5.00s periodic interval heartbeat fires (0.50s on Slide 4 < 1s)
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
+        1, 2, 3,
+      ]);
+
+      // Advance 700ms -> 5.70s 1.2s dwell confirmation heartbeat fires and credits Slide 4 immediately!
+      await vi.advanceTimersByTimeAsync(700);
+      await flushPromises();
+      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(session.taskChapters[0]!.tasks[0]!.completed).toBe(true);
+
+      wrapper.unmount();
+      mounted.pop();
+      sessionStorage.clear();
+
+      // Part 2: Slow network (1.4s delay) + only 120ms local visibility on Slide 2 sends discard_previous: true,
+      // and ready(null) when Slide 3 fails/stalls rendering immediately stops old page sampling!
+      serverVisited.clear();
+      srvVisible = false;
+      srvPageId = undefined;
+      srvPageSince = null;
+      srvReceivedAt = 0;
+      recordedHeartbeats.length = 0;
+      session.taskChapters[0]!.tasks[0]!.visited_pages = [];
+      session.taskChapters[0]!.tasks[0]!.visited_page_ids = [];
+      session.taskChapters[0]!.tasks[0]!.completed = false;
+
+      let delayNextLeaveMs = 0;
+      vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
+        if (path.includes("/participation")) {
+          const hb = body as {
+            page_id?: number;
+            visible: boolean;
+            discard_previous?: boolean;
+          };
+          if (delayNextLeaveMs > 0 && hb.page_id === 1002 && !hb.visible) {
+            const waitMs = delayNextLeaveMs;
+            delayNextLeaveMs = 0;
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+          }
+          const now = Date.now();
+          recordedHeartbeats.push({
+            atMs: now,
+            page_id: hb.page_id,
+            visible: hb.visible,
+            discard_previous: hb.discard_previous,
+          });
+          const elapsed = srvReceivedAt ? (now - srvReceivedAt) / 1000 : 0;
+          let nextPageSince = hb.visible ? now : null;
+          if (srvVisible && elapsed > 0 && elapsed <= 20) {
+            if (!hb.discard_previous) {
+              const prevSince = srvPageSince ?? srvReceivedAt;
+              if ((now - prevSince) / 1000 >= 1 && srvPageId !== undefined) {
+                const pNo = pageNoByPageId[srvPageId];
+                if (pNo) serverVisited.add(pNo);
+              }
+              if (hb.visible && srvPageId === hb.page_id) {
+                nextPageSince = prevSince;
+              }
+            }
+          }
+          srvPageSince = nextPageSince;
+          srvVisible = hb.visible;
+          srvPageId = hb.page_id;
+          srvReceivedAt = now;
+          const visited_pages = [...serverVisited].sort((a, b) => a - b);
+          return {
+            id: "reading:30:201",
+            material_id: 201,
+            title: "Python 变量与分支课件",
+            kind: "reading",
+            required: true,
+            completed: false,
+            locked: false,
+            lock_reason: null,
+            current: visited_pages.length,
+            total: 4,
+            unit: "页",
+            visited_pages,
+            visited_page_ids: visited_pages.map((p) => 1000 + p),
+          } as never;
+        }
+        return { id: "ok" } as never;
+      });
+
+      const slowWrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201, chapterId: 30 },
+        global: { plugins: [pinia] },
+      });
+      mounted.push(slowWrapper);
+      await flushPromises();
+
+      // Stay 1.5s on Slide 1 -> credited normally (discard_previous not set)
+      await vi.advanceTimersByTimeAsync(1500);
+      await flushPromises();
+      expect([...serverVisited]).toEqual([1]);
+
+      // Enter Slide 2, stay ONLY 120ms, then flip to Slide 3 whose getPage(3) rejects (canvas hidden via ready(null)!)
+      await slowWrapper.get('[aria-label="下一页"]').trigger("click");
+      await flushPromises();
+      expect(slowWrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+
+      await vi.advanceTimersByTimeAsync(120);
+      delayNextLeaveMs = 1400; // Simulate 1.4s network delay on leaving Slide 2!
+      pdfDocMock.getPage.mockRejectedValueOnce(new Error("第 3 页渲染失败"));
+
+      await slowWrapper.get('[aria-label="下一页"]').trigger("click");
+      await flushPromises();
+
+      // Advance 3000ms while Slide 3 is in failed/hidden state (ready(null))
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+
+      // Slide 2 leave heartbeat carried discard_previous: true -> Slide 2 was NEVER falsely marked as visited!
+      const slide2LeaveHb = recordedHeartbeats.find(
+        (h) => h.page_id === 1002 && !h.visible,
+      );
+      expect(slide2LeaveHb).toBeDefined();
+      expect(slide2LeaveHb?.discard_previous).toBe(true);
+      expect([...serverVisited]).toEqual([1]);
+
+      // And because ready(null) stopped sampling immediately, NO visible heartbeat was sent for Slide 2 or failed Slide 3 during those 3s!
+      const afterLeaveIdx = recordedHeartbeats.indexOf(slide2LeaveHb!);
+      expect(recordedHeartbeats.slice(afterLeaveIdx + 1)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never fabricates local visited pages before chapter resolution and isolates visited_pages & participation when switching materials via citation", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("/file")) {
+            return new Response(null, {
+              status: 206,
+              headers: { "Content-Range": "bytes 0-0/2048" },
+            });
+          }
+          if (url.includes("/api/assistant/sessions/sess-cite-b/messages")) {
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    encoder.encode(
+                      'event: meta\ndata: {"request_id":"req-cb","revision":1}\n\nevent: token\ndata: {"text":"请参考补充资料。"}\n\nevent: references\ndata: {"items":[{"material_id":202,"page_no":1,"title":"课外拓展讲义 B"}]}\n\n',
+                    ),
+                  );
+                  controller.close();
+                },
+              }),
+              { status: 200, headers: { "Content-Type": "text/event-stream" } },
+            );
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        }),
+      );
+
+      const session = useSession();
+      session.taskChapters = [];
+
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?"))
+          return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages"))
+          return createInsertedPayload([], 201) as never;
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/materials/202?"))
+          return {
+            ...createMaterial(202),
+            title: "课外拓展讲义 B",
+            pages: [
+              { id: 2001, page_no: 1, title: "拓展页一", text: "拓展一" },
+              { id: 2002, page_no: 2, title: "拓展页二", text: "拓展二" },
+            ],
+          } as never;
+        if (path.startsWith("/materials/202/inserted-pages"))
+          return {
+            material_id: 202,
+            knowledge_segments: [
+              {
+                knowledge_point_id: 91,
+                title: "拓展知识点",
+                section: "B.1",
+                pages: [1, 2],
+                start_page: 1,
+                end_page: 2,
+              },
+            ],
+            items: [],
+          } satisfies StudentInsertedPagesPayload as never;
+        if (path.startsWith("/materials/202/narrations"))
+          return { pages: [] } as never;
+        if (path === "/assistant/status")
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      const postSpy = vi
+        .spyOn(api, "post")
+        .mockImplementation(async (path: string) => {
+          if (path === "/assistant/sessions")
+            return { id: "sess-cite-b" } as never;
+          if (path.includes("/chapters/30/materials/201/participation")) {
+            return {
+              id: "reading:30:201",
+              material_id: 201,
+              visited_pages: [1, 2],
+              visited_page_ids: [1001, 1002],
+            } as never;
+          }
+          throw new Error(`Unexpected api.post: ${path}`);
+        });
+
+      const wrapper = mount(LessonWorkspace, {
+        attachTo: document.body,
+        props: { materialId: 201 },
+        global: { plugins: [pinia] },
+      });
+      mounted.push(wrapper);
+      await flushPromises();
+
+      // Stay 3 seconds on Slide 2 BEFORE chapter tasks resolve -> MUST NOT fake local "已看"!
+      await wrapper.get('[aria-label="下一页"]').trigger("click");
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+
+      expect(
+        wrapper.findAll(".chapter-goal-kp-read-badge").map((b) => b.text()),
+      ).toEqual(["待同步", "待同步"]);
+
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("快速跳转"))!
+        .trigger("click");
+      expect(wrapper.findAll(".support-outline-read-state")).toHaveLength(0);
+
+      await wrapper.get(".support-outline-summary-btn").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".lesson-summary-card").text()).toContain(
+        "阅读进度待同步",
+      );
+      expect(wrapper.get(".lesson-summary-card").text()).not.toContain("已看");
+
+      // Now chapter 30 resolves with server visited_pages: [1, 2]
+      await wrapper.get(".lesson-summary-jump-unread").trigger("click");
+      await flushPromises();
+      session.taskChapters = [
+        {
+          id: 30,
+          title: "第一章",
+          order_index: 1,
+          completed: false,
+          tasks: [
+            {
+              id: "reading:30:201",
+              material_id: 201,
+              title: "Python 变量与分支课件",
+              kind: "reading",
+              required: true,
+              completed: false,
+              locked: false,
+              lock_reason: null,
+              current: 2,
+              total: 4,
+              unit: "页",
+              visited_pages: [1, 2],
+              visited_page_ids: [1001, 1002],
+            },
+          ],
+        },
+      ];
+      await flushPromises();
+
+      expect(
+        wrapper.findAll(".support-outline-read-state").map((b) => b.text()),
+      ).toEqual(["已看", "已看", "未看", "未看"]);
+
+      // Open assistant and click cross-material citation to Material 202 (not in Chapter 30!)
+      pdfDocMock.numPages = 2;
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("图书管理员"))!
+        .trigger("click");
+      await wrapper.get(".assistant-composer textarea").setValue("有拓展资料吗？");
+      await wrapper.get("form.assistant-composer").trigger("submit");
+      await flushPromises();
+
+      await wrapper.get(".assistant-references summary").trigger("click");
+      await wrapper.get(".citation").trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get(".game-panel-header-detail").text()).toBe("课外拓展讲义 B");
+
+      // Material 202 MUST NOT inherit Material 201's [1, 2] visited badges or send participation to chapter 30!
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("快速跳转"))!
+        .trigger("click");
+      expect(wrapper.findAll(".support-outline-read-state")).toHaveLength(0);
+      expect(
+        postSpy.mock.calls.some(([p]) =>
+          String(p).includes("/materials/202/participation"),
+        ),
+      ).toBe(false);
+
+      await wrapper
+        .findAll('[role="tab"]')
+        .find((t) => t.text().includes("学习目标"))!
+        .trigger("click");
+      expect(
+        wrapper.findAll(".chapter-goal-kp-read-badge").map((b) => b.text()),
+      ).toEqual(["待同步"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves full mastery after two consecutive correct attempts across refresh and local re-submission without mislabeling as corrected", async () => {
+    setupDefaultFetch();
+    const refreshedTwiceCorrectEx = createInsertedPage({
+      id: 901,
+      after_page_no: 2,
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      questions: [
+        {
+          id: "q-twice-server",
+          title: "服务端双次全对题",
+          kind: "boolean",
+          prompt: "Python 标识符区分大小写。",
+          options: [],
+          latest_attempt: {
+            id: "att-2",
+            attempt_no: 2,
+            is_first_attempt: false,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 2,
+          ever_correct: true,
+          first_attempt_correct: true,
+          had_wrong_attempt: false,
+        },
+        {
+          id: "q-twice-legacy",
+          title: "旧回包双次全对题",
+          kind: "boolean",
+          prompt: "赋值号 = 用于绑定对象引用。",
+          options: [],
+          latest_attempt: {
+            id: "att-leg-2",
+            attempt_no: 2,
+            is_first_attempt: false,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 2,
+          ever_correct: true,
+        },
+      ],
+      progress: {
+        total_questions: 2,
+        answered_questions: 2,
+        correct_questions: 2,
+        completed: true,
+        all_correct: true,
+        has_wrong: false,
+      },
+    });
+
+    const localFreshEx = createInsertedPage({
+      id: 902,
+      after_page_no: 4,
+      knowledge_point_id: 12,
+      knowledge_point_title: "条件分支",
+      questions: [
+        {
+          id: "q-local-twice",
+          title: "本地连交两次全对题",
+          kind: "single_choice",
+          prompt: "哪个选项在布尔上下文中为真？",
+          options: ["[0]", "[]"],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+          first_attempt_correct: null,
+          had_wrong_attempt: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([
+          refreshedTwiceCorrectEx,
+          localFreshEx,
+        ]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+
+    let localAttemptNo = 0;
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path.includes("/inserted-pages/902/submit")) {
+        localAttemptNo += 1;
+        return {
+          attempt: {
+            id: `att-local-${localAttemptNo}`,
+            attempt_no: localAttemptNo,
+            is_first_attempt: localAttemptNo === 1,
+            answer: "[0]",
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+            inserted_page_id: 902,
+            question_id: "q-local-twice",
+          },
+          review_page_no: 4,
+          knowledge_point_id: 12,
+          knowledge_point_title: "条件分支",
+          page_progress: {
+            total_questions: 1,
+            answered_questions: 1,
+            correct_questions: 1,
+            completed: true,
+            all_correct: true,
+            has_wrong: false,
+          },
+        } satisfies SubmitInsertedPageResult as never;
+      }
+      return { id: "ok" } as never;
+    });
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 4 });
+    // Enter Ex 902 and submit correct twice consecutively
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('input[value="[0]"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    // Force a new idempotencyKey via re-selection and submit a 2nd correct attempt
+    await wrapper.get('input[value="[]"]').setValue();
+    await wrapper.get('input[value="[0]"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    expect(localAttemptNo).toBe(2);
+
+    // Advance to LessonSummaryCard
+    await wrapper.get(".inline-continue-next").trigger("click");
+    await flushPromises();
+
+    const summaryCard = wrapper.get(".lesson-summary-card");
+    expect(summaryCard.text()).not.toContain("曾首次答错 · 已订正");
+    expect(summaryCard.findAll(".lesson-summary-weak-item")).toHaveLength(0);
+    expect(summaryCard.get(".lesson-summary-mastered").text()).toContain(
+      "本节知识点均已掌握",
+    );
+    // q-twice-server (server true) + q-local-twice (local 1st-attempt true) = 2 first-attempt correct
+    expect(summaryCard.text()).toContain("首次作答一次答对 2 / 3 题");
+  });
+
+  it("keeps newly edited persisted draft B when a delayed correct receipt for draft A arrives", async () => {
+    setupDefaultFetch();
+    const exercise = createInsertedPage({
+      id: 501,
+      after_page_no: 2,
+      questions: [
+        {
+          id: "q-race-1",
+          title: "迟到回执草稿保护",
+          kind: "single_choice",
+          prompt: "请选择合法变量名",
+          options: ["user_name", "2fast", "class"],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([exercise]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+
+    let submittedKeyA = "";
+    let resolveDraftASubmit!: (value: SubmitInsertedPageResult) => void;
+    vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
+      if (path.includes("/inserted-pages/501/submit")) {
+        submittedKeyA = (body as { idempotency_key: string }).idempotency_key;
+        return new Promise<SubmitInsertedPageResult>((resolve) => {
+          resolveDraftASubmit = resolve;
+        }) as never;
+      }
+      return { id: "ok" } as never;
+    });
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+
+    // 1) Student picks "user_name" (draft A) and submits; request hangs in flight
+    await wrapper.get('input[value="user_name"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    expect(submittedKeyA).toBeTruthy();
+
+    // 2) Student steps back to Slide 2 (unmounts card), then returns to Exercise 501 and edits to "2fast" (draft B!)
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.get('input[value="2fast"]').setValue();
+    await flushPromises();
+
+    const savedBeforeReceipt = JSON.parse(
+      sessionStorage.getItem("read:9:4:material-201:draft:501") ?? "{}",
+    ) as Record<string, { answer: string; idempotencyKey: string }>;
+    const keyB = savedBeforeReceipt["q-race-1"]?.idempotencyKey;
+    expect(savedBeforeReceipt["q-race-1"]?.answer).toBe("2fast");
+    expect(keyB).toBeTruthy();
+    expect(keyB).not.toBe(submittedKeyA);
+
+    // 3) Delayed CORRECT receipt for draft A arrives now!
+    resolveDraftASubmit({
+      attempt: {
+        id: "att-a",
+        attempt_no: 1,
+        is_first_attempt: true,
+        answer: "user_name",
+        is_correct: true,
+        status: "accepted",
+        feedback: { status: "accepted", detail: "回答正确" },
+        created_at: "2026-12-01T00:00:00Z",
+        inserted_page_id: 501,
+        question_id: "q-race-1",
+      },
+      review_page_no: 2,
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      page_progress: {
+        total_questions: 1,
+        answered_questions: 1,
+        correct_questions: 1,
+        completed: true,
+        all_correct: true,
+        has_wrong: false,
+      },
+    });
+    await flushPromises();
+
+    // Persisted draft B in sessionStorage AND active radio selection MUST remain intact!
+    const savedAfterReceipt = JSON.parse(
+      sessionStorage.getItem("read:9:4:material-201:draft:501") ?? "{}",
+    ) as Record<string, { answer: string; idempotencyKey: string }>;
+    expect(savedAfterReceipt["q-race-1"]).toEqual({
+      answer: "2fast",
+      idempotencyKey: keyB,
+    });
+    expect(
+      (wrapper.get('input[value="2fast"]').element as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  it("falls back to focusing and highlighting the shared slide directory button when two knowledge points share the same pages", async () => {
+    setupDefaultFetch();
+    const scrollIntoViewMock = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+    const session = useSession();
+    session.taskChapters = [
+      {
+        id: 30,
+        title: "第一章",
+        order_index: 1,
+        completed: false,
+        tasks: [
+          {
+            id: "reading:30:201",
+            material_id: 201,
+            title: "Python 变量与分支课件",
+            kind: "reading",
+            required: true,
+            completed: false,
+            locked: false,
+            lock_reason: null,
+            current: 2,
+            total: 4,
+            unit: "页",
+            visited_pages: [1, 2],
+            visited_page_ids: [1001, 1002],
+          },
+        ],
+      },
+    ];
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages")) {
+        return {
+          material_id: 201,
+          knowledge_segments: [
+            {
+              knowledge_point_id: 31,
+              title: "变量标识符",
+              section: "1.1",
+              pages: [2, 3],
+              start_page: 2,
+              end_page: 3,
+            },
+            {
+              knowledge_point_id: 32,
+              title: "引用绑定语义",
+              section: "1.1",
+              pages: [2, 3],
+              start_page: 2,
+              end_page: 3,
+            },
+          ],
+          items: [],
+        } satisfies StudentInsertedPagesPayload as never;
+      }
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "post").mockResolvedValue({
+      id: "reading:30:201",
+      material_id: 201,
+      visited_pages: [1, 2],
+      visited_page_ids: [1001, 1002],
+    } as never);
+
+    const wrapper = await mountWorkspace({ materialId: 201, chapterId: 30 });
+
+    // Click the SECOND knowledge point (KP 32), whose pages [2, 3] are owned by KP 31's outline group!
+    // Page 2 is visited, Page 3 is unread -> must focus Slide 3's actual directory button!
+    const kp2GoalBtn = wrapper.get('.chapter-goal-kp-item[data-kp-id="32"]');
+    await kp2GoalBtn.trigger("click");
+    await flushPromises();
+
+    const outlineTab = wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("快速跳转"))!;
+    expect(outlineTab.attributes("aria-selected")).toBe("true");
+
+    const slide3Btn = wrapper.get(
+      '.support-outline-slide-btn[data-page-no="3"]',
+    );
+    expect(slide3Btn.attributes("data-highlighted")).toBe("true");
+    expect(document.activeElement).toBe(slide3Btn.element);
+    expect(scrollIntoViewMock).toHaveBeenCalled();
+
+    // Once Page 3 is ALSO visited, clicking KP 32 falls back to its first associated page (Page 2)!
+    session.taskChapters[0]!.tasks[0]!.visited_pages = [1, 2, 3];
+    session.taskChapters[0]!.tasks[0]!.visited_page_ids = [1001, 1002, 1003];
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("学习目标"))!
+      .trigger("click");
+    await wrapper.get('.chapter-goal-kp-item[data-kp-id="32"]').trigger("click");
+    await flushPromises();
+
+    const slide2Btn = wrapper.get(
+      '.support-outline-slide-btn[data-page-no="2"]',
+    );
+    expect(slide2Btn.attributes("data-highlighted")).toBe("true");
+    expect(document.activeElement).toBe(slide2Btn.element);
+  });
+
+  it("stops continuous audio auto-advance at an incomplete optional exercise placed after an un-narrated slide, and crosses once completed", async () => {
+    setupDefaultFetch();
+    const optionalAfterSilentSlide = createInsertedPage({
+      id: 505,
+      after_page_no: 2, // Slide 2 has NO audio!
+      title: "无配音页后选做小测",
+      required: false,
+      questions: [
+        {
+          id: "q-opt-silent",
+          title: "静默页巩固题",
+          kind: "boolean",
+          prompt: "赋值语句从右向左求值。",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([optionalAfterSilentSlide]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return {
+          pages: [
+            { page_no: 1, text: "第一页配音", audio: true, audio_seconds: 10 },
+            { page_no: 2, text: "第二页无音频", audio: false },
+            { page_no: 3, text: "第三页配音", audio: true, audio_seconds: 15 },
+          ],
+        } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    const blobSpy = vi
+      .spyOn(api, "blob")
+      .mockResolvedValue(new Blob(["audio-bytes"]));
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path.includes("/inserted-pages/505/submit")) {
+        return {
+          attempt: {
+            id: "att-opt-done",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+            inserted_page_id: 505,
+            question_id: "q-opt-silent",
+          },
+          review_page_no: 2,
+          knowledge_point_id: 11,
+          knowledge_point_title: "变量与赋值",
+          page_progress: {
+            total_questions: 1,
+            answered_questions: 1,
+            correct_questions: 1,
+            completed: true,
+            all_correct: true,
+            has_wrong: false,
+          },
+        } satisfies SubmitInsertedPageResult as never;
+      }
+      return { id: "ok" } as never;
+    });
+
+    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    const pauseSpy = vi.mocked(HTMLMediaElement.prototype.pause);
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 1 });
+    const audio1 = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio1.element, "paused", {
+      configurable: true,
+      value: true,
+    });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    const pauseBefore = pauseSpy.mock.calls.length;
+    const blobBefore = blobSpy.mock.calls.length;
+
+    // Slide 1 audio ends -> next narrated slide is Slide 3, across silent Slide 2 + incomplete Optional Ex 505!
+    // MUST stop at Optional Ex 505 and pause audio!
+    await audio1.trigger("ended");
+    await flushPromises();
+
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain(
+      "无配音页后选做小测",
+    );
+    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBefore);
+    expect(blobSpy).toHaveBeenCalledTimes(blobBefore);
+
+    // Complete Optional Ex 505, return to Slide 1, and replay Slide 1 audio
+    await wrapper.get('input[value="true"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 1
+    await flushPromises();
+
+    const audio1Replay = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio1Replay.element, "paused", {
+      configurable: true,
+      value: true,
+    });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    expect(playSpy).toHaveBeenCalledTimes(2);
+
+    // Now Ex 505 is completed -> Slide 1 ended crosses silent Slide 2 + completed Ex 505 straight to Slide 3!
+    await audio1Replay.trigger("ended");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    await wrapper.get(".lecture-audio-engine audio").trigger("canplay");
+    expect(playSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("maintains roving tabindex on question pills and calculates arrow-key navigation from the focused pill button", async () => {
+    setupDefaultFetch();
+    const threeQExercise = createInsertedPage({
+      id: 509,
+      after_page_no: 2,
+      questions: [
+        {
+          id: "q-pill-1",
+          title: "第一题",
+          kind: "boolean",
+          prompt: "命题一",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+        {
+          id: "q-pill-2",
+          title: "第二题",
+          kind: "boolean",
+          prompt: "命题二",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+        {
+          id: "q-pill-3",
+          title: "第三题",
+          kind: "boolean",
+          prompt: "命题三",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 3,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([threeQExercise]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+
+    const pills = wrapper.findAll(".inline-question-pill");
+    expect(pills).toHaveLength(3);
+    expect(pills.map((p) => p.attributes("tabindex"))).toEqual([
+      "0",
+      "-1",
+      "-1",
+    ]);
+
+    // Focus pill 3 (index 2) directly while active question is still Question 1 (index 0), then press ArrowLeft!
+    // Must compute target from focused pill index 2 -> 2 - 1 = 1 (Question 2), NOT 0 - 1 = 2!
+    (pills[2]!.element as HTMLButtonElement).focus();
+    await pills[2]!.trigger("keydown", { key: "ArrowLeft" });
+    await flushPromises();
+
+    const updatedPills = wrapper.findAll(".inline-question-pill");
+    expect(updatedPills[1]!.attributes("aria-current")).toBe("step");
+    expect(updatedPills.map((p) => p.attributes("tabindex"))).toEqual([
+      "-1",
+      "0",
+      "-1",
+    ]);
+    expect(document.activeElement).toBe(updatedPills[1]!.element);
+    expect(
+      wrapper.get(".inline-question-item").attributes("data-question-id"),
+    ).toBe("q-pill-2");
+
+    // ArrowRight from focused pill 2 (index 1) -> moves to pill 3 (index 2), Home -> pill 1 (index 0), End -> pill 3 (index 2)
+    await updatedPills[1]!.trigger("keydown", { key: "ArrowRight" });
+    await flushPromises();
+    expect(document.activeElement).toBe(
+      wrapper.findAll(".inline-question-pill")[2]!.element,
+    );
+    expect(
+      wrapper.get(".inline-question-item").attributes("data-question-id"),
+    ).toBe("q-pill-3");
+
+    await wrapper
+      .findAll(".inline-question-pill")[2]!
+      .trigger("keydown", { key: "Home" });
+    await flushPromises();
+    expect(document.activeElement).toBe(
+      wrapper.findAll(".inline-question-pill")[0]!.element,
+    );
+    expect(
+      wrapper.findAll(".inline-question-pill").map((p) => p.attributes("tabindex")),
+    ).toEqual(["0", "-1", "-1"]);
   });
 });

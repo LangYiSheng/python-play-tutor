@@ -28,6 +28,8 @@ export interface ChapterTask {
   current: number;
   total: number;
   unit: string;
+  visited_pages?: number[];
+  visited_page_ids?: number[];
 }
 export interface TaskChapter {
   id: number;

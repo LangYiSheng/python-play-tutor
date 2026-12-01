@@ -55,6 +55,10 @@
           v-for="group in structuredOutline"
           :key="group.key"
           class="support-outline-group"
+          :class="{ 'is-highlighted-group': highlightedGroupKey === group.key }"
+          :data-outline-group-key="group.key"
+          :data-kp-id="group.knowledgePointId ?? undefined"
+          :data-highlighted="highlightedGroupKey === group.key ? 'true' : undefined"
         >
           <header class="support-outline-group-header">
             <h4 class="support-outline-group-title" :title="group.title">{{ group.title }}</h4>
@@ -75,14 +79,28 @@
                 v-if="row.kind === 'slide'"
                 type="button"
                 class="support-outline-slide-btn"
-                :title="row.title || `第 ${row.pageNo} 页`"
+                :class="{ 'is-highlighted-slide': highlightedSlidePageNo === row.pageNo }"
+                :data-page-no="row.pageNo"
+                :data-highlighted="highlightedSlidePageNo === row.pageNo ? 'true' : undefined"
+                :title="row.visited !== undefined ? `${row.title || `第 ${row.pageNo} 页`} · ${row.visited ? '已看' : '未看'}` : (row.title || `第 ${row.pageNo} 页`)"
                 :aria-current="isSlideRowCurrent(row) ? 'page' : undefined"
                 @click="$emit('selectPage', row.pageNo)"
               >
                 <span class="support-outline-page">{{ row.pageNo }}</span>
                 <span v-if="row.timeSeconds !== undefined" class="support-outline-time">{{ lectureStamp(row.timeSeconds) }}</span>
                 <span class="support-outline-title">{{ row.title || `第 ${row.pageNo} 页` }}</span>
-                <span v-if="row.important" class="support-outline-important">{{ row.highlightLabel || "重点" }}</span>
+                <span class="support-outline-slide-tags">
+                  <span v-if="row.important" class="support-outline-important">{{ row.highlightLabel || "重点" }}</span>
+                  <span
+                    v-if="row.visited !== undefined"
+                    class="support-outline-read-state"
+                    :class="row.visited ? 'is-visited' : 'is-unread'"
+                    :data-visited="row.visited ? 'true' : 'false'"
+                  >
+                    <GameIcon v-if="row.visited" name="check" />
+                    <span>{{ row.visited ? "已看" : "未看" }}</span>
+                  </span>
+                </span>
               </button>
               <button
                 v-else
@@ -115,14 +133,40 @@
             </li>
           </ol>
         </section>
+        <div v-if="hasSummaryOutline" class="support-outline-summary-entry">
+          <button
+            type="button"
+            class="support-outline-summary-btn"
+            :aria-current="activeFlowKey === 'summary' ? 'page' : undefined"
+            @click="$emit('selectSummary')"
+          >
+            <span class="support-outline-summary-icon" aria-hidden="true">
+              <GameIcon name="target" />
+            </span>
+            <span class="support-outline-title">本节观看总结</span>
+            <span class="support-outline-summary-tag">诊断与回顾</span>
+          </button>
+        </div>
       </nav>
       <nav v-else-if="outline?.length" aria-label="文档页面目录">
         <ol class="support-outline-list">
           <li v-for="item in outline" :key="item.pageNo">
-            <button :title="item.title || `第 ${item.pageNo} 页`" :aria-current="pageNo === item.pageNo ? 'page' : undefined" @click="$emit('selectPage', item.pageNo)">
+            <button :class="{ 'is-highlighted-slide': highlightedSlidePageNo === item.pageNo }" :data-page-no="item.pageNo" :data-highlighted="highlightedSlidePageNo === item.pageNo ? 'true' : undefined" :title="item.visited !== undefined ? `${item.title || `第 ${item.pageNo} 页`} · ${item.visited ? '已看' : '未看'}` : (item.title || `第 ${item.pageNo} 页`)" :aria-current="pageNo === item.pageNo ? 'page' : undefined" @click="$emit('selectPage', item.pageNo)">
               <span class="support-outline-page">{{ item.pageNo }}</span>
               <span v-if="item.timeSeconds !== undefined" class="support-outline-time">{{ lectureStamp(item.timeSeconds) }}</span>
-              <span class="support-outline-title">{{ item.title || `第 ${item.pageNo} 页` }}</span><span v-if="item.important" class="support-outline-important">{{ item.highlightLabel || "重点" }}</span>
+              <span class="support-outline-title">{{ item.title || `第 ${item.pageNo} 页` }}</span>
+              <span v-if="item.important || item.visited !== undefined" class="support-outline-slide-tags">
+                <span v-if="item.important" class="support-outline-important">{{ item.highlightLabel || "重点" }}</span>
+                <span
+                  v-if="item.visited !== undefined"
+                  class="support-outline-read-state"
+                  :class="item.visited ? 'is-visited' : 'is-unread'"
+                  :data-visited="item.visited ? 'true' : 'false'"
+                >
+                  <GameIcon v-if="item.visited" name="check" />
+                  <span>{{ item.visited ? "已看" : "未看" }}</span>
+                </span>
+              </span>
             </button>
           </li>
         </ol>
@@ -222,8 +266,9 @@ const props = defineProps<{
     progress?: { value: number; max: number; label: string };
     items?: { title: string; pageNo?: number; timeSeconds?: number; completed?: boolean }[];
   }[];
-  outline?: { pageNo: number; title: string; important?: boolean; highlightLabel?: string; timeSeconds?: number }[];
+  outline?: { pageNo: number; title: string; important?: boolean; highlightLabel?: string; timeSeconds?: number; visited?: boolean }[];
   structuredOutline?: StructuredOutlineGroup[];
+  hasSummaryOutline?: boolean;
   activeFlowKey?: string;
   timeOutline?: { timeSeconds: number; title: string }[];
   questionOutline?: QuestionOutlineItem[];
@@ -239,17 +284,28 @@ defineEmits<{
   cite: [materialId: number, page: number];
   selectPage: [page: number];
   selectExercise: [insertedPageId: number];
+  selectSummary: [];
   selectTime: [seconds: number];
   selectQuestion: [questionId: string];
   clearAssistantContext: [];
 }>();
 const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
+  highlightedGroupKey = ref<string | null>(null),
+  highlightedSlidePageNo = ref<number | null>(null),
   goalsTab = ref<HTMLButtonElement>(),
   outlineTab = ref<HTMLButtonElement>(),
   questionsTab = ref<HTMLButtonElement>(),
   assistantTab = ref<HTMLButtonElement>(),
   assistantPanel = ref<InstanceType<typeof AssistantPanel>>();
+
+watch(
+  () => props.materialId,
+  () => {
+    highlightedGroupKey.value = null;
+    highlightedSlidePageNo.value = null;
+  },
+);
 
 function isSlideRowCurrent(row: StructuredOutlineSlideRow): boolean {
   if (props.activeFlowKey) return props.activeFlowKey === row.key;
@@ -275,6 +331,116 @@ async function moveTab(event: KeyboardEvent) {
   (tab.value === "goals" ? goalsTab.value : tab.value === "outline" ? outlineTab.value : tab.value === "questions" ? questionsTab.value : assistantTab.value)?.focus();
 }
 defineExpose({
+  openOutlineForGroup: async (target: {
+    groupKey?: string;
+    knowledgePointId?: number;
+    fallbackPageNo?: number;
+  }) => {
+    if (!hasOutline.value) return;
+    sidebarCollapsed.value = false;
+    tab.value = "outline";
+    highlightedSlidePageNo.value = null;
+    const matchedGroup =
+      (target.groupKey
+        ? props.structuredOutline?.find((g) => g.key === target.groupKey)
+        : undefined) ??
+      (target.knowledgePointId !== undefined
+        ? props.structuredOutline?.find(
+            (g) =>
+              g.knowledgePointId === target.knowledgePointId &&
+              g.items.some(
+                (item) => item.kind === "slide" && item.visited !== true,
+              ),
+          ) ??
+          props.structuredOutline?.find(
+            (g) =>
+              g.knowledgePointId === target.knowledgePointId &&
+              g.items.some((item) => item.kind === "slide"),
+          ) ??
+          props.structuredOutline?.find(
+            (g) => g.knowledgePointId === target.knowledgePointId,
+          )
+        : undefined);
+    const hasSlideInMatchedGroup = Boolean(
+      matchedGroup?.items.some((item) => item.kind === "slide"),
+    );
+    const fallbackSlideGroup =
+      !hasSlideInMatchedGroup && target.fallbackPageNo !== undefined
+        ? props.structuredOutline?.find((g) =>
+            g.items.some(
+              (item) =>
+                item.kind === "slide" && item.pageNo === target.fallbackPageNo,
+            ),
+          )
+        : undefined;
+    highlightedGroupKey.value =
+      (hasSlideInMatchedGroup ? matchedGroup?.key : undefined) ??
+      fallbackSlideGroup?.key ??
+      matchedGroup?.key ??
+      null;
+    if (!hasSlideInMatchedGroup && target.fallbackPageNo !== undefined) {
+      highlightedSlidePageNo.value = target.fallbackPageNo;
+    }
+    await nextTick();
+    const outlineRoot = document.getElementById(`${panelId.value}-outline`);
+    if (!outlineRoot) return;
+    const reducedMotion =
+      document.documentElement.dataset.reducedMotion === "true" ||
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const groupEl =
+      hasSlideInMatchedGroup && matchedGroup
+        ? Array.from(
+            outlineRoot.querySelectorAll<HTMLElement>("[data-outline-group-key]"),
+          ).find((el) => el.dataset.outlineGroupKey === matchedGroup.key)
+        : undefined;
+    if (groupEl) {
+      groupEl.scrollIntoView?.({
+        block: "nearest",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      const slideBtns = Array.from(
+        groupEl.querySelectorAll<HTMLButtonElement>(".support-outline-slide-btn"),
+      );
+      const unreadBtn = slideBtns.find((btn) =>
+        Boolean(btn.querySelector('[data-visited="false"]')),
+      );
+      const targetBtn =
+        unreadBtn ??
+        slideBtns[0] ??
+        groupEl.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      targetBtn?.focus({ preventScroll: true });
+      return;
+    }
+    if (target.fallbackPageNo !== undefined) {
+      const fallbackSlideBtn = Array.from(
+        outlineRoot.querySelectorAll<HTMLButtonElement>("[data-page-no]"),
+      ).find((btn) => Number(btn.dataset.pageNo) === target.fallbackPageNo);
+      if (fallbackSlideBtn) {
+        fallbackSlideBtn.scrollIntoView?.({
+          block: "nearest",
+          behavior: reducedMotion ? "auto" : "smooth",
+        });
+        fallbackSlideBtn.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const anyGroupEl = matchedGroup
+      ? Array.from(
+          outlineRoot.querySelectorAll<HTMLElement>("[data-outline-group-key]"),
+        ).find((el) => el.dataset.outlineGroupKey === matchedGroup.key)
+      : undefined;
+    if (anyGroupEl) {
+      anyGroupEl.scrollIntoView?.({
+        block: "nearest",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      anyGroupEl
+        .querySelector<HTMLButtonElement>("button:not(:disabled)")
+        ?.focus({ preventScroll: true });
+    } else {
+      outlineTab.value?.focus({ preventScroll: true });
+    }
+  },
   openAssistant: async (options?: {
     draft?: string;
     contextLabel?: string;

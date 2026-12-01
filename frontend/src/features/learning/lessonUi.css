@@ -1,78 +1,8 @@
-/* Reading cards, video surface, lesson pagination and learning completion. */
+/* Reading cards, video surface, text reading layout and learning completion. */
 .course-video {
   width: 100%;
   max-height: 500px;
   background: #13271d;
-}
-
-.game-workspace .learning-layout .lesson-pagination {
-  font-size: 0.875rem;
-  line-height: 1.6;
-  letter-spacing: 0.04em;
-  color: var(--learn-muted);
-}
-
-.game-workspace .learning-layout .lesson-pagination {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 8px 12px;
-  border: 1px solid var(--learn-border);
-  margin-bottom: 16px;
-}
-
-.game-workspace .learning-layout .lesson-pagination button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  font-size: 0.9375rem;
-}
-
-.game-workspace .learning-layout .lesson-pagination .reader-position {
-  flex: 1;
-  text-align: center;
-  min-width: 7rem;
-  font-size: 1rem;
-  color: var(--learn-ink);
-}
-
-.game-workspace .learning-layout .lesson-pagination .reader-position > span {
-  display: block;
-  font-size: 0.875rem;
-  color: var(--learn-muted);
-  margin-top: 0.15rem;
-}
-
-.game-workspace .learning-layout .lesson-pagination .reader-position strong {
-  font-weight: 700;
-}
-
-.game-workspace .reader-position-progress {
-  display: block;
-  width: min(100%, 16rem);
-  height: 4px;
-  margin: 4px auto 0;
-  appearance: none;
-  border: 0;
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--game-line);
-}
-
-.game-workspace .reader-position-progress::-webkit-progress-bar {
-  background: var(--game-line);
-}
-
-.game-workspace .reader-position-progress::-webkit-progress-value {
-  background: var(--game-forest);
-  border-radius: 4px;
-}
-
-.game-workspace .reader-position-progress::-moz-progress-bar {
-  background: var(--game-forest);
 }
 
 .game-workspace .learning-layout .lesson-text {
@@ -133,24 +63,11 @@
 
 .game-workspace .learning-layout .course-video {
   width: 100%;
-  border-radius: var(--game-radius);
+  border-radius: 0 0 var(--game-radius) var(--game-radius);
   background: #18342d;
 }
 
 @media (max-width: 900px), (max-height: 540px) {
-  .game-workspace .learning-layout .lesson-pagination {
-    gap: 0.5rem;
-    padding: 0.6rem;
-    margin-bottom: 1.25rem;
-  }
-  .game-workspace .learning-layout .lesson-pagination button {
-    flex: 0 1 auto;
-    font-size: 0.9375rem;
-    padding: 0.6rem 0.7rem;
-  }
-  .game-workspace .learning-layout .lesson-pagination .reader-position {
-    min-width: 5.5rem;
-  }
   .game-workspace .learning-layout .lesson-footer > button {
     width: 100%;
   }
@@ -158,12 +75,11 @@
 
 .game-workspace .learning-layout > .lesson-content {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: var(--game-gap);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   height: 100%;
-  overflow: hidden;
+  overflow: visible;
   padding: 0;
   border: 0;
   background: transparent;
@@ -181,13 +97,18 @@
 }
 
 .game-workspace .learning-layout .lesson-reading-card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   padding: 0;
 }
 
-.game-workspace .lesson-reading-card > .notice {
+.game-workspace .learning-layout .lesson-reading-card > .game-panel-header {
+  border-radius: var(--game-radius) var(--game-radius) 0 0;
+}
+
+.game-workspace .learning-layout .lesson-reading-card > .notice {
   margin: 16px;
 }
 
@@ -208,12 +129,6 @@
   border: 0;
 }
 
-.game-workspace .learning-layout .lesson-pagination {
-  margin: 0;
-  background: var(--learn-paper);
-  border-radius: var(--game-radius);
-}
-
 .game-workspace .learning-layout .lesson-footer {
   margin-top: 1.5rem;
   align-items: stretch;
@@ -223,27 +138,3 @@
 .game-workspace .learning-layout .lesson-footer > div {
   flex: 0 0 auto;
 }
-
-/* Activity goals use the same compact rows as the page outline. */
-.game-workspace .activity-reading-summary { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--game-line); }
-.game-workspace .activity-reading-summary-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.game-workspace .activity-reading-summary strong { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: inherit; font-weight: 650; }
-.game-workspace .activity-reading-goals progress { width: 100%; height: 6px; display: block; }
-.game-workspace .activity-reading-resource { padding: 10px 0; border-bottom: 1px solid var(--game-line); }
-.game-workspace .activity-resource-heading { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; text-align: left; background: transparent; border: 0; border-radius: 3px; padding: 7px 4px; }
-.game-workspace .activity-resource-heading[aria-current="page"] { background: color-mix(in srgb, var(--game-forest) 10%, transparent); color: var(--game-forest); }
-.game-workspace .activity-resource-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.game-workspace .activity-resource-progress { display: grid; gap: 6px; padding: 4px; font-size: .85em; }
-.game-workspace .activity-reading-resource.is-optional { color: var(--game-muted); }
-.game-workspace .activity-resource-requirements summary { display: flex; justify-content: space-between; padding: 8px 4px; cursor: pointer; font-size: .85em; }
-.game-workspace .activity-resource-requirements summary::-webkit-details-marker { display: none; }
-.game-workspace .activity-resource-requirements button { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 0; border-top: 1px solid var(--game-line); background: transparent; padding: 6px 4px; text-align: left; font-size: .85em; }
-.game-workspace .activity-resource-requirements button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-
-.game-workspace .activity-reading-goals progress { appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: var(--game-line); color: var(--game-forest); }
-.game-workspace .activity-reading-goals progress::-webkit-progress-bar { background: var(--game-line); }
-.game-workspace .activity-reading-goals progress::-webkit-progress-value { background: var(--game-forest); }
-.game-workspace .activity-reading-goals progress::-moz-progress-bar { background: var(--game-forest); }
-.game-workspace .activity-reading-resource.is-optional .activity-resource-heading { color: var(--game-muted); }
-.game-workspace .activity-reading-resource.is-optional progress::-webkit-progress-value { background: var(--game-muted); }
-.game-workspace .activity-reading-resource.is-optional progress::-moz-progress-bar { background: var(--game-muted); }

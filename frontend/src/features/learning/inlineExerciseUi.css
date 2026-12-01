@@ -1,4 +1,4 @@
-/* Inline exercise stage, Pinewood warm-paper exercise card, backtrack banner and segmented progress bar. */
+/* Inline exercise stage, borderless single-question exercise view, lesson summary page, and banners. */
 
 .game-workspace .pdf-exercise-stage,
 .game-workspace .lesson-exercise-stage {
@@ -8,35 +8,38 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 16px 20px 24px;
+  padding: 20px 28px 26px;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.game-workspace .inline-exercise-card {
-  width: min(100%, 48rem);
+.game-workspace .inline-exercise-card,
+.game-workspace .lesson-summary-card {
+  width: min(100%, 46rem);
   margin: auto 0;
-  padding: 20px 22px;
-  border: 1px solid var(--game-line, #d7c7a9);
-  border-radius: var(--game-radius, 10px);
-  background: var(--game-paper-raised, #fffaf0);
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--game-ink, #513b28);
-  box-shadow: 0 4px 18px #382a1810;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.game-workspace .inline-exercise-header {
+.game-workspace .inline-exercise-header,
+.game-workspace .lesson-summary-header {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--game-line, #d7c7a9);
 }
 
-.game-workspace .inline-exercise-badges {
+.game-workspace .inline-exercise-badges,
+.game-workspace .lesson-summary-badges {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -71,7 +74,7 @@
   padding: 3px 9px;
   border-radius: 6px;
   border: 1px solid var(--game-line, #d7c7a9);
-  background: var(--game-paper, #fbf5e9);
+  background: var(--game-paper-raised, #fffaf0);
   color: var(--game-forest, #284b43);
   font-size: var(--game-caption-size, 0.8125rem);
   font-weight: 600;
@@ -114,12 +117,98 @@
   font-weight: 700;
 }
 
-.game-workspace .inline-exercise-title-row h3 {
+.game-workspace .inline-exercise-title-row h3,
+.game-workspace .lesson-summary-header h3 {
   margin: 0;
   font-family: var(--font-heading);
-  font-size: 1.15rem;
+  font-size: 1.18rem;
   line-height: 1.45;
   color: var(--game-forest-deep, #203b32);
+}
+
+/* Single-question horizontal switcher bar & capsule pills */
+.game-workspace .inline-question-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.game-workspace .inline-question-prev,
+.game-workspace .inline-question-next {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 11px;
+  font-size: var(--game-caption-size, 0.8125rem);
+  font-weight: 600;
+}
+
+.game-workspace .inline-question-pills {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.game-workspace .inline-question-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--game-line, #d7c7a9);
+  background: var(--game-paper-raised, #fffaf0);
+  color: var(--game-ink, #513b28);
+  font-size: var(--game-caption-size, 0.8125rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-workspace .inline-question-pill:hover:not([aria-current="step"]) {
+  background: #f2e9d6;
+}
+
+.game-workspace .inline-question-pill[aria-current="step"] {
+  border-color: var(--game-forest, #284b43);
+  background: var(--game-forest, #284b43);
+  color: #fbf5e9;
+}
+
+.game-workspace .inline-question-pill .inline-pill-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.game-workspace .inline-question-pill[data-q-state="correct"]:not([aria-current="step"]) {
+  border-color: #9ec0aa;
+  background: #e3f0e3;
+  color: var(--game-forest, #284b43);
+}
+
+.game-workspace .inline-question-pill[data-q-state="wrong"]:not([aria-current="step"]) {
+  border-color: #d8ada0;
+  background: #f8e4dd;
+  color: #9b3b2e;
+}
+
+.game-workspace .inline-question-pill[data-q-state="draft"]:not([aria-current="step"]) {
+  border-color: #cda65f;
+  background: #f9eed4;
+  color: #7a5216;
+}
+
+.game-workspace .inline-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.65;
 }
 
 .game-workspace .inline-exercise-gate-notice {
@@ -143,26 +232,17 @@
   color: #a66f1d;
 }
 
-.game-workspace .inline-question-list {
+.game-workspace .inline-question-stage {
   display: flex;
   flex-direction: column;
-  gap: 18px;
 }
 
 .game-workspace .inline-question-item {
-  padding: 16px;
-  border: 1px solid var(--game-line, #d7c7a9);
-  border-radius: var(--game-radius, 10px);
-  background: var(--game-paper, #fbf5e9);
-}
-
-.game-workspace .inline-question-item.is-focused-target {
-  border-color: var(--game-forest, #284b43);
-  background: color-mix(
-    in srgb,
-    var(--game-forest, #284b43) 5%,
-    var(--game-paper, #fbf5e9)
-  );
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .game-workspace .inline-question-top {
@@ -182,6 +262,12 @@
   color: var(--game-muted, #7c6b55);
   font-size: var(--game-caption-size, 0.8125rem);
   font-weight: 600;
+}
+
+.game-workspace .inline-question-step {
+  font-size: var(--game-caption-size, 0.8125rem);
+  color: var(--game-muted, #7c6b55);
+  font-variant-numeric: tabular-nums;
 }
 
 .game-workspace .inline-question-status {
@@ -213,7 +299,7 @@
 .game-workspace .inline-question-heading {
   margin: 0 0 10px;
   font-family: var(--font-heading);
-  font-size: 1.05rem;
+  font-size: 1.08rem;
   line-height: 1.5;
   color: var(--game-ink, #513b28);
 }
@@ -231,7 +317,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .game-workspace .inline-question-error {
@@ -354,6 +440,251 @@
   font-size: var(--game-label-size, 0.875rem);
 }
 
+/* End-of-lesson LessonSummaryCard */
+.game-workspace .lesson-summary-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 12px;
+}
+
+.game-workspace .lesson-summary-stat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--game-line, #d7c7a9);
+  background: var(--game-paper-raised, #fffaf0);
+}
+
+.game-workspace .lesson-summary-stat-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--game-muted, #7c6b55);
+}
+
+.game-workspace .lesson-summary-stat-value {
+  font-size: 1rem;
+  color: var(--game-forest-deep, #203b32);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-workspace .lesson-summary-stat-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.game-workspace .lesson-summary-stat-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--game-forest, #284b43);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.game-workspace .lesson-summary-stat-ok .game-icon,
+.game-workspace .lesson-summary-jump-unread .game-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.game-workspace .lesson-summary-jump-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 0.8125rem;
+}
+
+.game-workspace .lesson-summary-stat-sub {
+  font-size: 0.8125rem;
+  color: var(--game-muted, #7c6b55);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-workspace .lesson-summary-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-workspace .lesson-summary-section-head h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--game-forest, #284b43);
+}
+
+.game-workspace .lesson-summary-empty-exercises {
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--game-paper-raised, #fffaf0);
+  border: 1px solid var(--game-line, #d7c7a9);
+  color: var(--game-muted, #7c6b55);
+  font-size: 0.875rem;
+}
+
+.game-workspace .lesson-summary-empty-exercises p {
+  margin: 0;
+}
+
+.game-workspace .lesson-summary-mastered {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 8px;
+  border: 1px solid #b5cba8;
+  background: #e7f1e3;
+  color: var(--game-forest-deep, #203b32);
+}
+
+.game-workspace .lesson-summary-mastered-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-workspace .lesson-summary-mastered-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--game-forest, #284b43);
+}
+
+.game-workspace .lesson-summary-mastered p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--game-ink, #513b28);
+}
+
+.game-workspace .lesson-summary-free-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.game-workspace .lesson-summary-free-actions button,
+.game-workspace .lesson-summary-weak-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.game-workspace .lesson-summary-weak-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-workspace .lesson-summary-weak-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border-radius: 8px;
+  border: 1px solid var(--game-line, #d7c7a9);
+  background: var(--game-paper-raised, #fffaf0);
+}
+
+.game-workspace .lesson-summary-weak-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.game-workspace .lesson-summary-weak-title {
+  font-size: 0.95rem;
+  color: var(--game-forest-deep, #203b32);
+}
+
+.game-workspace .lesson-summary-weak-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.game-workspace .lesson-summary-weak-badge[data-severity="wrong"] {
+  background: #f6e1da;
+  color: #9b3b2e;
+}
+
+.game-workspace .lesson-summary-weak-badge[data-severity="unanswered"] {
+  background: #faeed5;
+  color: #8a5b18;
+}
+
+.game-workspace .lesson-summary-weak-badge[data-severity="corrected"] {
+  background: #ede4d0;
+  color: var(--game-ink, #513b28);
+}
+
+.game-workspace .lesson-summary-weak-source {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--game-muted, #7c6b55);
+}
+
+.game-workspace .lesson-summary-issue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.game-workspace .lesson-summary-issue-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+
+.game-workspace .lesson-summary-issue-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.game-workspace .lesson-summary-issue-tag[data-kind="wrong"] {
+  background: #f6e1da;
+  color: #9b3b2e;
+}
+
+.game-workspace .lesson-summary-issue-tag[data-kind="unanswered"] {
+  background: #f9edd3;
+  color: #84541c;
+}
+
+.game-workspace .lesson-summary-issue-tag[data-kind="corrected"] {
+  background: #e7efe4;
+  color: var(--game-forest, #284b43);
+}
+
+.game-workspace .lesson-summary-weak-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
 /* Top error banner & review backtrack banner */
 .game-workspace .inserted-pages-error-banner {
   display: flex;
@@ -460,186 +791,9 @@
   color: var(--game-ink, #513b28);
 }
 
-/* Segmented LessonProgressBar */
-.game-workspace .lesson-progress-bar {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  width: min(100%, 30rem);
-  margin: 2px auto 0;
-}
-
-.game-workspace .lesson-progress-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font-size: 0.8125rem;
-  line-height: 1.35;
-  color: var(--game-muted, #7c6b55);
-}
-
-.game-workspace .lesson-progress-kp {
-  color: var(--game-forest, #284b43);
-  font-weight: 600;
-  max-width: 14rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.game-workspace .lesson-progress-exercise-tag {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #ece1cb;
-  color: var(--game-forest-deep, #203b32);
-  font-weight: 600;
-  font-size: 0.75rem;
-}
-
-.game-workspace .lesson-progress-incomplete-tag {
-  color: #9e5a24;
-  font-weight: 600;
-}
-
-.game-workspace .lesson-progress-in-progress-tag {
-  color: #376da0;
-  font-weight: 600;
-}
-
-.game-workspace .lesson-progress-track {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 22px;
-  padding: 2px 4px;
-}
-
-.game-workspace .lesson-progress-segment {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex: var(--segment-weight, 1) 1 0;
-  min-width: 0;
-  padding: 2px 4px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--game-line, #d7c7a9) 28%, transparent);
-}
-
-.game-workspace .lesson-progress-segment.is-active-segment {
-  background: color-mix(in srgb, var(--game-forest, #284b43) 10%, var(--game-paper, #fbf5e9));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-forest, #284b43) 22%, transparent);
-}
-
-.game-workspace .lesson-progress-node {
-  padding: 0;
-  margin: 0;
-  cursor: pointer;
-  min-height: 0;
-}
-
-.game-workspace .lesson-progress-node.is-slide {
-  flex: 1 1 0;
-  min-width: 4px;
-  height: 7px;
-  min-height: 7px;
-  border: 0;
-  border-radius: 3px;
-  background: #dfd2b9;
-}
-
-.game-workspace .lesson-progress-node.is-slide.is-visited {
-  background: #88a797;
-}
-
-.game-workspace .lesson-progress-node.is-slide.is-current {
-  height: 9px;
-  min-height: 9px;
-  background: var(--game-forest, #284b43);
-}
-
-.game-workspace .lesson-progress-node.is-exercise {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  min-height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 5px;
-  border: 1.5px solid #bfa983;
-  background: var(--game-paper-raised, #fffaf0);
-  color: var(--game-ink, #513b28);
-  transform: rotate(45deg);
-}
-
-.game-workspace .lesson-progress-node.is-exercise > * {
-  transform: rotate(-45deg);
-}
-
-.game-workspace .lesson-progress-node.is-exercise .game-icon {
-  width: 11px;
-  height: 11px;
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-required="true"]:is([data-state="unanswered"], [data-state="in_progress"]) {
-  border-color: #c89636;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #e6be76) 70%, transparent);
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-incomplete="true"][data-state="unanswered"] {
-  border-style: dashed;
-  border-color: #b57729;
-  background: #faeed5;
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-state="in_progress"] {
-  border-color: #376da0;
-  background: #deebf6;
-  color: #376da0;
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-incomplete="true"][data-state="in_progress"] {
-  border-style: dashed;
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-state="correct"] {
-  border-color: var(--game-forest, #284b43);
-  background: var(--game-forest, #284b43);
-  color: #fbf5e9;
-}
-
-.game-workspace .lesson-progress-node.is-exercise[data-state="wrong"] {
-  border-color: #a53d30;
-  background: #f8e2dc;
-  color: #a53d30;
-}
-
-.game-workspace .lesson-progress-node.is-exercise.is-current {
-  box-shadow: 0 0 0 2px var(--game-forest, #284b43);
-}
-
-.game-workspace .lesson-progress-dot {
-  display: block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduced-motion="true"]) .game-workspace .lesson-progress-node {
-    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .game-workspace .lesson-progress-node,
   .game-workspace .inline-exercise-card,
+  .game-workspace .lesson-summary-card,
   .game-workspace .inserted-pages-error-banner,
   .game-workspace .review-backtrack-banner {
     transition: none !important;
@@ -647,8 +801,8 @@
   }
 }
 
-html[data-reduced-motion="true"] .game-workspace .lesson-progress-node,
 html[data-reduced-motion="true"] .game-workspace .inline-exercise-card,
+html[data-reduced-motion="true"] .game-workspace .lesson-summary-card,
 html[data-reduced-motion="true"] .game-workspace .inserted-pages-error-banner,
 html[data-reduced-motion="true"] .game-workspace .review-backtrack-banner {
   transition: none !important;
@@ -658,7 +812,10 @@ html[data-reduced-motion="true"] .game-workspace .review-backtrack-banner {
 @media (pointer: coarse) {
   .game-workspace .inserted-pages-retry-btn,
   .game-workspace .review-backtrack-return,
-  .game-workspace .review-backtrack-close {
+  .game-workspace .review-backtrack-close,
+  .game-workspace .inline-question-prev,
+  .game-workspace .inline-question-next,
+  .game-workspace .inline-question-pill {
     min-height: 44px;
     min-width: 44px;
   }

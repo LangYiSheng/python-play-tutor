@@ -14,6 +14,7 @@ interface LessonSourceContext {
   initialPage: () => number | undefined;
   beforeLoad: () => void;
   ready?: () => void;
+  shouldDeferRestore?: (loaded: Material) => boolean;
 }
 
 /** Owns the current reading source, resume position and private media lifetime. */
@@ -24,8 +25,10 @@ export function useLessonSource(context: LessonSourceContext) {
   const pageIndex = ref(0);
   const pdfPage = ref(1);
   const pendingSavedPdf = ref<string | null>(null);
+  const deferredRestorePage = ref<number | null>(null);
   const mediaBlob = ref("");
   const mediaError = ref("");
+  let restoredTextIndex = 0;
   let generation = 0;
   let citationGeneration = 0;
   let disposed = false;
@@ -61,6 +64,7 @@ export function useLessonSource(context: LessonSourceContext) {
   }
 
   function restorePosition(initial = false) {
+    deferredRestorePage.value = null;
     if (
       material.value &&
       context.userId !== undefined &&
@@ -79,32 +83,55 @@ export function useLessonSource(context: LessonSourceContext) {
           (page) => page.page_no === resumePage,
         ) ?? 0)
       : saved;
-    pageIndex.value = Math.min(
+    const clampedIndex = Math.min(
       Math.max(0, Number.isFinite(requested) ? requested : 0),
       Math.max(0, (material.value?.pages.length ?? 1) - 1),
     );
+    restoredTextIndex = clampedIndex;
     const rawPdf = sessionStorage.getItem(`${readingKey.value}:pdf`);
     pendingSavedPdf.value = initial ? rawPdf : null;
-    pdfPage.value = pdfResumePage(
+    const resolvedPdfPage = pdfResumePage(
       material.value?.pages ?? [],
       resumePage,
       rawPdf,
-      pageIndex.value,
+      clampedIndex,
     );
+    const loaded = material.value;
+    const firstPageNo = loaded?.pages[0]?.page_no ?? 1;
+    const targetPageNo = usesPdfReader.value
+      ? resolvedPdfPage
+      : (loaded?.pages[clampedIndex]?.page_no ?? firstPageNo);
+
+    if (
+      loaded &&
+      context.shouldDeferRestore?.(loaded) &&
+      targetPageNo > firstPageNo
+    ) {
+      deferredRestorePage.value = targetPageNo;
+      pageIndex.value = 0;
+      pdfPage.value = firstPageNo;
+      return;
+    }
+
+    pageIndex.value = clampedIndex;
+    pdfPage.value = resolvedPdfPage;
   }
 
   function reconcilePdfTotalPages(totalPages: number): number | null {
     if (totalPages <= 0 || pendingSavedPdf.value === null) return null;
     const savedRaw = pendingSavedPdf.value;
     pendingSavedPdf.value = null;
+    const textIndex =
+      deferredRestorePage.value !== null ? restoredTextIndex : pageIndex.value;
     const desired = pdfResumePage(
       material.value?.pages ?? [],
       context.initialPage(),
       savedRaw,
-      pageIndex.value,
+      textIndex,
       totalPages,
     );
-    return desired !== pdfPage.value ? desired : null;
+    const baseline = deferredRestorePage.value ?? pdfPage.value;
+    return desired !== baseline ? desired : null;
   }
 
   async function loadMedia(request: number) {
@@ -123,6 +150,8 @@ export function useLessonSource(context: LessonSourceContext) {
   async function load() {
     const request = ++generation;
     citationGeneration++;
+    deferredRestorePage.value = null;
+    restoredTextIndex = 0;
     context.beforeLoad();
     loading.value = true;
     error.value = "";
@@ -147,17 +176,34 @@ export function useLessonSource(context: LessonSourceContext) {
   async function showCitation(id: number, page: number) {
     const request = generation;
     const citation = ++citationGeneration;
+    let switchedMaterial = false;
     if (id !== material.value?.id) {
       const loaded = await api.get<Material>(
         `/materials/${id}?classroom_id=${context.classroomId}`,
       );
       if (!current(request) || citation !== citationGeneration) return false;
+      deferredRestorePage.value = null;
+      restoredTextIndex = 0;
       context.beforeLoad();
       releaseMedia();
       material.value = loaded;
+      switchedMaterial = true;
       await loadMedia(request);
     }
     if (!current(request) || citation !== citationGeneration) return false;
+    const loaded = material.value;
+    const firstPageNo = loaded?.pages[0]?.page_no ?? 1;
+    if (
+      switchedMaterial &&
+      loaded &&
+      context.shouldDeferRestore?.(loaded) &&
+      page > firstPageNo
+    ) {
+      deferredRestorePage.value = page;
+      pageIndex.value = 0;
+      pdfPage.value = firstPageNo;
+      return true;
+    }
     selectPage(page);
     return true;
   }
@@ -174,6 +220,7 @@ export function useLessonSource(context: LessonSourceContext) {
     pageIndex,
     pdfPage,
     pendingSavedPdf,
+    deferredRestorePage,
     mediaBlob,
     mediaError,
     currentPage,

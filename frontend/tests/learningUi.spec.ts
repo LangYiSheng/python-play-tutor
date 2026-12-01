@@ -116,7 +116,7 @@ resources: []});
     });
     await flushPromises();
     expect(wrapper.get(".lesson-text").text()).toContain("为名称赋值");
-    await wrapper.findAll("button").find(button => button.text().trim() === "下一页")!.trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".lesson-text").text()).toContain("区分文本和数字");
     expect(record.mock.calls.map(([path, body]) => [path, (body as {page_id: number}).page_id])).toEqual([
@@ -149,10 +149,7 @@ resources: []});
     await flushPromises();
     expect(wrapper.find(".learning-support").attributes("hidden")).toBeDefined();
     expect(wrapper.find(".learning-support").attributes("inert")).toBeDefined();
-    await wrapper
-      .findAll("button")
-      .find((b) => b.text().trim() === "下一页")!
-      .trigger("click");
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
     await wrapper
       .findAll("button")
       .find((b) => b.text() === "目标与助教")!

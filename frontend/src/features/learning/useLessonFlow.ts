@@ -9,7 +9,7 @@ import type {
   SubmitInsertedPageResult,
 } from "./insertedPagesApi";
 
-export type FlowKey = `slide:${number}` | `exercise:${number}`;
+export type FlowKey = `slide:${number}` | `exercise:${number}` | "summary";
 export type ExerciseOutlineState =
   | "correct"
   | "wrong"
@@ -42,7 +42,14 @@ export interface LessonFlowExerciseItem {
   skippedIncomplete: boolean;
 }
 
-export type LessonFlowItem = LessonFlowSlideItem | LessonFlowExerciseItem;
+export interface LessonFlowSummaryItem {
+  key: "summary";
+  kind: "summary";
+  title: string;
+}
+
+export type LessonFlowGroupItem = LessonFlowSlideItem | LessonFlowExerciseItem;
+export type LessonFlowItem = LessonFlowGroupItem | LessonFlowSummaryItem;
 
 export interface LessonFlowGroup {
   key: string;
@@ -58,7 +65,7 @@ export interface LessonFlowGroup {
   totalQuestions: number;
   answeredQuestions: number;
   correctQuestions: number;
-  items: LessonFlowItem[];
+  items: LessonFlowGroupItem[];
 }
 
 export interface StructuredOutlineSlideRow {
@@ -69,6 +76,7 @@ export interface StructuredOutlineSlideRow {
   timeSeconds?: number;
   important?: boolean;
   highlightLabel?: string;
+  visited?: boolean;
 }
 
 export interface StructuredOutlineExerciseRow {
@@ -90,6 +98,7 @@ export type StructuredOutlineRow =
 
 export interface StructuredOutlineGroup {
   key: string;
+  knowledgePointId: number | null;
   title: string;
   pageRangeLabel?: string;
   summaryLabel?: string;
@@ -114,6 +123,7 @@ export interface UseLessonFlowOptions {
   lectureSegments: Ref<LectureSegment[]>;
   knowledgeSegments: Ref<StudentKnowledgeSegment[]>;
   insertedPages: Ref<StudentInsertedPage[]>;
+  visitedPages?: Ref<ReadonlySet<number> | number[] | undefined>;
   gatePendingOrFailed?: Ref<boolean>;
   onSelectSlidePage: (pageNo: number) => void;
 }
@@ -124,7 +134,9 @@ export function resolveExerciseState(
   if (progress.completed && progress.all_correct) return "correct";
   if (
     progress.has_wrong ||
-    (progress.completed && !progress.all_correct && progress.total_questions > 0)
+    (progress.completed &&
+      !progress.all_correct &&
+      progress.total_questions > 0)
   ) {
     return "wrong";
   }
@@ -173,7 +185,7 @@ export function computeInsertedPageProgress(
   };
 }
 
-function findSegmentForPage(
+export function findSegmentForPage(
   segments: StudentKnowledgeSegment[],
   pageNo: number,
 ): StudentKnowledgeSegment | undefined {
@@ -195,7 +207,7 @@ function findSegmentForPage(
 
 export function useLessonFlow(options: UseLessonFlowOptions) {
   const activeExerciseId = ref<number | null>(null);
-  const visitedSlidePages = ref<Set<number>>(new Set());
+  const activeSummary = ref(false);
   const skippedExerciseIds = ref<Set<number>>(new Set());
   const gateBlockedExerciseId = ref<number | null>(null);
   const reviewBacktrack = ref<ReviewBacktrackState | null>(null);
@@ -207,6 +219,14 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   let focusSeq = 0;
 
   const isVideo = computed(() => options.material.value?.kind === "video");
+
+  function isSlideVisitedInOutline(pageNo: number): boolean | undefined {
+    const src = options.visitedPages?.value;
+    if (!src) return undefined;
+    if (src instanceof Set) return src.has(pageNo);
+    if (Array.isArray(src)) return src.includes(pageNo);
+    return (src as ReadonlySet<number>).has(pageNo);
+  }
 
   const activeSlidePageNo = computed<number>(() => {
     if (options.usesPdfReader.value) return options.pdfPage.value;
@@ -263,96 +283,114 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       );
   });
 
-  const baseFlowItems = computed<LessonFlowItem[]>(
-    () => {
-      const slides = slideDescriptors.value;
-      const exercises = sortedExercises.value;
-      if (!slides.length && !exercises.length) return [];
+  const hasSummary = computed(
+    () =>
+      !isVideo.value &&
+      (slideDescriptors.value.length > 0 || sortedExercises.value.length > 0) &&
+      (options.knowledgeSegments.value.length > 0 ||
+        sortedExercises.value.length > 0),
+  );
 
-      const segments = options.knowledgeSegments.value;
-      const segmentById = new Map(
-        segments.map((segment) => [segment.knowledge_point_id, segment]),
+  const baseFlowItems = computed<LessonFlowItem[]>(() => {
+    const slides = slideDescriptors.value;
+    const exercises = sortedExercises.value;
+    if (!slides.length && !exercises.length) return [];
+
+    const segments = options.knowledgeSegments.value;
+    const segmentById = new Map(
+      segments.map((segment) => [segment.knowledge_point_id, segment]),
+    );
+    const lectureMap = new Map(
+      options.lectureSegments.value.map((seg) => [seg.pageNo, seg.start]),
+    );
+
+    const placedExerciseIds = new Set<number>();
+    const result: LessonFlowItem[] = [];
+
+    const makeExerciseItem = (
+      insertedPage: StudentInsertedPage,
+    ): LessonFlowExerciseItem => {
+      const fallbackSegment = findSegmentForPage(
+        segments,
+        insertedPage.after_page_no,
       );
-      const lectureMap = new Map(
-        options.lectureSegments.value.map((seg) => [seg.pageNo, seg.start]),
-      );
-
-      const placedExerciseIds = new Set<number>();
-      const result: LessonFlowItem[] = [];
-
-      const makeExerciseItem = (
-        insertedPage: StudentInsertedPage,
-      ): LessonFlowExerciseItem => {
-        const fallbackSegment = findSegmentForPage(
-          segments,
-          insertedPage.after_page_no,
-        );
-        const kpId =
-          insertedPage.knowledge_point_id ??
-          fallbackSegment?.knowledge_point_id ??
-          null;
-        const kpTitle =
-          insertedPage.knowledge_point_title ||
-          (kpId !== null ? segmentById.get(kpId)?.title : null) ||
-          fallbackSegment?.title ||
-          null;
-        return {
-          key: `exercise:${insertedPage.id}`,
-          kind: "exercise",
-          insertedPage,
-          pageId: insertedPage.id,
-          afterPageNo: insertedPage.after_page_no,
-          title: insertedPage.title || "随堂练习",
-          knowledgePointId: kpId,
-          knowledgePointTitle: kpTitle,
-          required: Boolean(insertedPage.required),
-          progress: insertedPage.progress,
-          skippedIncomplete: false,
-        };
+      const kpId =
+        insertedPage.knowledge_point_id ??
+        fallbackSegment?.knowledge_point_id ??
+        null;
+      const kpTitle =
+        insertedPage.knowledge_point_title ||
+        (kpId !== null ? segmentById.get(kpId)?.title : null) ||
+        fallbackSegment?.title ||
+        null;
+      return {
+        key: `exercise:${insertedPage.id}`,
+        kind: "exercise",
+        insertedPage,
+        pageId: insertedPage.id,
+        afterPageNo: insertedPage.after_page_no,
+        title: insertedPage.title || "随堂练习",
+        knowledgePointId: kpId,
+        knowledgePointTitle: kpTitle,
+        required: Boolean(insertedPage.required),
+        progress: insertedPage.progress,
+        skippedIncomplete: false,
       };
+    };
 
-      for (let i = 0; i < slides.length; i++) {
-        const slide = slides[i]!;
-        const nextSlidePageNo = slides[i + 1]?.pageNo ?? Infinity;
-        const seg = findSegmentForPage(segments, slide.pageNo);
-        const timeSeconds = lectureMap.get(slide.pageNo);
-        result.push({
-          key: `slide:${slide.pageNo}`,
-          kind: "slide",
-          pageNo: slide.pageNo,
-          pageIndex: slide.pageIndex,
-          title: slide.title,
-          knowledgePointId: seg?.knowledge_point_id ?? null,
-          knowledgePointTitle: seg?.title ?? null,
-          sectionTitle: seg?.section || null,
-          ...(timeSeconds !== undefined ? { timeSeconds } : {}),
-        });
-
-        for (const ex of exercises) {
-          if (placedExerciseIds.has(ex.id)) continue;
-          if (
-            ex.after_page_no === slide.pageNo ||
-            (ex.after_page_no > slide.pageNo && ex.after_page_no < nextSlidePageNo) ||
-            (i === 0 && ex.after_page_no < slide.pageNo)
-          ) {
-            placedExerciseIds.add(ex.id);
-            result.push(makeExerciseItem(ex));
-          }
-        }
-      }
+    for (let i = 0; i < slides.length; i++) {
+      const slide = slides[i]!;
+      const nextSlidePageNo = slides[i + 1]?.pageNo ?? Infinity;
+      const seg = findSegmentForPage(segments, slide.pageNo);
+      const timeSeconds = lectureMap.get(slide.pageNo);
+      result.push({
+        key: `slide:${slide.pageNo}`,
+        kind: "slide",
+        pageNo: slide.pageNo,
+        pageIndex: slide.pageIndex,
+        title: slide.title,
+        knowledgePointId: seg?.knowledge_point_id ?? null,
+        knowledgePointTitle: seg?.title ?? null,
+        sectionTitle: seg?.section || null,
+        ...(timeSeconds !== undefined ? { timeSeconds } : {}),
+      });
 
       for (const ex of exercises) {
-        if (!placedExerciseIds.has(ex.id)) {
+        if (placedExerciseIds.has(ex.id)) continue;
+        if (
+          ex.after_page_no === slide.pageNo ||
+          (ex.after_page_no > slide.pageNo &&
+            ex.after_page_no < nextSlidePageNo) ||
+          (i === 0 && ex.after_page_no < slide.pageNo)
+        ) {
           placedExerciseIds.add(ex.id);
           result.push(makeExerciseItem(ex));
         }
       }
+    }
 
-      return result;
-    },
-  );
+    for (const ex of exercises) {
+      if (!placedExerciseIds.has(ex.id)) {
+        placedExerciseIds.add(ex.id);
+        result.push(makeExerciseItem(ex));
+      }
+    }
+
+    if (hasSummary.value) {
+      result.push({
+        key: "summary",
+        kind: "summary",
+        title: "本节观看总结",
+      });
+    }
+
+    return result;
+  });
 
   const activeFlowKey = computed<FlowKey>(() => {
+    if (activeSummary.value && hasSummary.value) {
+      return "summary";
+    }
     if (activeExerciseId.value !== null) {
       const exists = baseFlowItems.value.some(
         (item) =>
@@ -393,6 +431,10 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     return item?.kind === "exercise" ? item.insertedPage : null;
   });
 
+  const isSummaryActive = computed(
+    () => activeItem.value?.kind === "summary",
+  );
+
   const gateBlocked = computed(() => {
     const ex = activeExercise.value;
     if (!ex) return false;
@@ -404,16 +446,18 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   });
 
   const flowGroups = computed<LessonFlowGroup[]>(() => {
-    const items = flowItems.value;
-    if (!items.length) return [];
+    const contentItems = flowItems.value.filter(
+      (item): item is LessonFlowGroupItem => item.kind !== "summary",
+    );
+    if (!contentItems.length) return [];
     const hasAnyKnowledgePoint =
       options.knowledgeSegments.value.length > 0 ||
-      items.some((item) => item.knowledgePointId !== null);
+      contentItems.some((item) => item.knowledgePointId !== null);
 
     const groups: LessonFlowGroup[] = [];
     let seenKnowledgePoint = false;
 
-    for (const item of items) {
+    for (const item of contentItems) {
       let groupKey: string;
       let groupTitle: string;
       let section: string | null = null;
@@ -421,7 +465,8 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       if (item.knowledgePointId !== null) {
         seenKnowledgePoint = true;
         groupKey = `kp:${item.knowledgePointId}`;
-        groupTitle = item.knowledgePointTitle || `知识点 ${item.knowledgePointId}`;
+        groupTitle =
+          item.knowledgePointTitle || `知识点 ${item.knowledgePointId}`;
         if (item.kind === "slide") section = item.sectionTitle;
       } else if (!hasAnyKnowledgePoint) {
         groupKey = "unassigned:courseware";
@@ -512,11 +557,13 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
 
       const rows: StructuredOutlineRow[] = group.items.map((item) => {
         if (item.kind === "slide") {
+          const visited = isSlideVisitedInOutline(item.pageNo);
           return {
             kind: "slide",
             key: item.key,
             pageNo: item.pageNo,
             title: item.title,
+            ...(visited !== undefined ? { visited } : {}),
             ...(item.timeSeconds !== undefined
               ? { timeSeconds: item.timeSeconds }
               : {}),
@@ -538,6 +585,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
 
       return {
         key: group.key,
+        knowledgePointId: group.knowledgePointId,
         title: group.title,
         pageRangeLabel,
         summaryLabel,
@@ -554,9 +602,24 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       activeFlowIndex.value < flowItems.value.length - 1,
   );
 
+  /**
+   * Used by LectureStage to decide whether finishing the current slide's narration
+   * should pause and enter an incomplete inline exercise / trailing summary page,
+   * or skip already-completed inline exercises and keep playing the next slide.
+   */
   const nextIsExercise = computed(() => {
     if (activeItem.value?.kind !== "slide") return false;
-    return flowItems.value[activeFlowIndex.value + 1]?.kind === "exercise";
+    const items = flowItems.value;
+    let idx = activeFlowIndex.value + 1;
+    while (idx < items.length) {
+      const candidate = items[idx]!;
+      if (candidate.kind === "exercise" && candidate.progress.completed) {
+        idx += 1;
+        continue;
+      }
+      return candidate.kind === "exercise" || candidate.kind === "summary";
+    }
+    return false;
   });
 
   const focusQuestionId = computed<string | null>(() => {
@@ -597,6 +660,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   }
 
   function blockAtRequiredExercise(blocker: LessonFlowExerciseItem) {
+    activeSummary.value = false;
     activeExerciseId.value = blocker.pageId;
     syncUnderlyingSlide(blocker.afterPageNo);
     gateBlockedExerciseId.value = blocker.pageId;
@@ -644,15 +708,26 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
         reviewBacktrack.value = null;
       }
       focusQuestionRequest.value = null;
+      activeSummary.value = false;
       activeExerciseId.value = null;
       options.onSelectSlidePage(target.pageNo);
-    } else {
+    } else if (target.kind === "exercise") {
+      activeSummary.value = false;
       activeExerciseId.value = target.pageId;
       syncUnderlyingSlide(target.afterPageNo);
       reviewBacktrack.value = null;
       if (focusQuestionRequest.value?.pageId !== target.pageId) {
         focusQuestionRequest.value = null;
       }
+    } else {
+      activeSummary.value = true;
+      activeExerciseId.value = null;
+      const lastSlide = slideDescriptors.value.at(-1);
+      if (lastSlide) {
+        syncUnderlyingSlide(lastSlide.pageNo);
+      }
+      reviewBacktrack.value = null;
+      focusQuestionRequest.value = null;
     }
     return true;
   }
@@ -674,7 +749,8 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   function goToSlide(pageNo: number): boolean {
     if (
       options.gatePendingOrFailed?.value &&
-      pageNo > activeSlidePageNo.value
+      pageNo > activeSlidePageNo.value &&
+      !activeSummary.value
     ) {
       return false;
     }
@@ -694,6 +770,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
         blockAtRequiredExercise(blocker);
         return false;
       }
+      activeSummary.value = false;
       activeExerciseId.value = null;
       gateBlockedExerciseId.value = null;
       reviewBacktrack.value = null;
@@ -704,10 +781,27 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     return navigateToIndex(idx);
   }
 
-  function goToExercise(pageId: number): boolean {
+  function goToExercise(
+    pageId: number,
+    targetQuestionId?: string | null,
+  ): boolean {
     const idx = flowItems.value.findIndex(
       (item) => item.kind === "exercise" && item.pageId === pageId,
     );
+    if (idx < 0) return false;
+    const ok = navigateToIndex(idx);
+    if (ok && targetQuestionId) {
+      focusQuestionRequest.value = {
+        pageId,
+        questionId: targetQuestionId,
+        seq: ++focusSeq,
+      };
+    }
+    return ok;
+  }
+
+  function goToSummary(): boolean {
+    const idx = flowItems.value.findIndex((item) => item.kind === "summary");
     if (idx < 0) return false;
     return navigateToIndex(idx);
   }
@@ -718,6 +812,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     if (
       reviewBacktrack.value &&
       activeExerciseId.value === null &&
+      !activeSummary.value &&
       activeSlidePageNo.value === reviewBacktrack.value.targetPageNo &&
       items.some(
         (item) =>
@@ -735,7 +830,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       return false;
     }
 
-    if (activeExerciseId.value === null) {
+    if (activeExerciseId.value === null && !activeSummary.value) {
       const curPageNo = activeSlidePageNo.value;
       const blockerByPage = items.find(
         (item): item is LessonFlowExerciseItem =>
@@ -763,15 +858,78 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     return navigateToIndex(idx);
   }
 
-  function advanceFromLecture(fromPageNo: number): boolean {
-    const slideIdx = flowItems.value.findIndex(
+  function restoreToSummary(): boolean {
+    if (!hasSummary.value) {
+      enforceCurrentPositionGate();
+      return false;
+    }
+    return goToSummary();
+  }
+
+  function findLectureStopIndex(
+    fromPageNo: number,
+    nextPlayablePageNo?: number,
+  ): number | null {
+    const items = flowItems.value;
+    const slideIdx = items.findIndex(
       (item) => item.kind === "slide" && item.pageNo === fromPageNo,
     );
-    if (slideIdx >= 0 && slideIdx + 1 < flowItems.value.length) {
-      const next = flowItems.value[slideIdx + 1]!;
-      if (next.kind === "exercise") {
-        return navigateToIndex(slideIdx + 1);
+    if (slideIdx < 0) return null;
+
+    if (nextPlayablePageNo !== undefined) {
+      const targetSlideIdx = items.findIndex(
+        (item) =>
+          item.kind === "slide" && item.pageNo === nextPlayablePageNo,
+      );
+      const endIdx =
+        targetSlideIdx > slideIdx ? targetSlideIdx : items.length;
+      for (let i = slideIdx + 1; i < endIdx; i++) {
+        const candidate = items[i]!;
+        if (candidate.kind === "exercise" && !candidate.progress.completed) {
+          return i;
+        }
       }
+      return null;
+    }
+
+    let idx = slideIdx + 1;
+    while (idx < items.length) {
+      const candidate = items[idx]!;
+      if (candidate.kind === "exercise" && candidate.progress.completed) {
+        idx += 1;
+        continue;
+      }
+      break;
+    }
+    if (idx < items.length) {
+      const next = items[idx]!;
+      if (
+        next.kind === "exercise" ||
+        next.kind === "summary" ||
+        idx > slideIdx + 1
+      ) {
+        return idx;
+      }
+    }
+    return null;
+  }
+
+  function shouldBlockLectureAdvance(
+    fromPageNo: number,
+    nextPlayablePageNo: number | undefined,
+  ): boolean {
+    if (options.gatePendingOrFailed?.value) return true;
+    return findLectureStopIndex(fromPageNo, nextPlayablePageNo) !== null;
+  }
+
+  function advanceFromLecture(
+    fromPageNo: number,
+    nextPlayablePageNo?: number,
+  ): boolean {
+    if (options.gatePendingOrFailed?.value) return false;
+    const stopIdx = findLectureStopIndex(fromPageNo, nextPlayablePageNo);
+    if (stopIdx !== null) {
+      return navigateToIndex(stopIdx);
     }
     return false;
   }
@@ -803,6 +961,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     };
     focusQuestionRequest.value = null;
     gateBlockedExerciseId.value = null;
+    activeSummary.value = false;
     activeExerciseId.value = null;
     options.onSelectSlidePage(payload.targetPageNo);
   }
@@ -811,13 +970,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     if (!reviewBacktrack.value) return;
     const { fromExercisePageId, questionId } = reviewBacktrack.value;
     reviewBacktrack.value = null;
-    if (goToExercise(fromExercisePageId)) {
-      focusQuestionRequest.value = {
-        pageId: fromExercisePageId,
-        questionId,
-        seq: ++focusSeq,
-      };
-    }
+    goToExercise(fromExercisePageId, questionId);
   }
 
   function dismissReviewBacktrack() {
@@ -847,19 +1000,57 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       const questions = page.questions.map((q) => {
         if (q.id !== targetQuestionId) return q;
         matched = true;
+        const hadPriorAttempts =
+          q.attempt_count > 0 || q.latest_attempt !== null;
+        const nextAttemptCount = Math.max(
+          q.attempt_count,
+          result.attempt.attempt_no,
+        );
+        let firstAttemptCorrect = q.first_attempt_correct;
+        if (typeof firstAttemptCorrect !== "boolean") {
+          if (
+            !hadPriorAttempts ||
+            result.attempt.attempt_no === 1 ||
+            result.attempt.is_first_attempt === true
+          ) {
+            firstAttemptCorrect = result.attempt.is_correct;
+          }
+        }
+        const hadWrongAttempt =
+          q.had_wrong_attempt === true ||
+          !result.attempt.is_correct ||
+          firstAttemptCorrect === false
+            ? true
+            : q.had_wrong_attempt === false && result.attempt.is_correct
+              ? false
+              : hadPriorAttempts
+                ? q.had_wrong_attempt
+                : false;
         const prevAttemptNo = q.latest_attempt?.attempt_no ?? -1;
         if (result.attempt.attempt_no < prevAttemptNo) {
           return {
             ...q,
-            attempt_count: Math.max(q.attempt_count, result.attempt.attempt_no),
+            attempt_count: nextAttemptCount,
             ever_correct: q.ever_correct || result.attempt.is_correct,
+            ...(firstAttemptCorrect !== undefined
+              ? { first_attempt_correct: firstAttemptCorrect }
+              : {}),
+            ...(hadWrongAttempt !== undefined
+              ? { had_wrong_attempt: hadWrongAttempt }
+              : {}),
           };
         }
         return {
           ...q,
           latest_attempt: result.attempt,
-          attempt_count: Math.max(q.attempt_count, result.attempt.attempt_no),
+          attempt_count: nextAttemptCount,
           ever_correct: q.ever_correct || result.attempt.is_correct,
+          ...(firstAttemptCorrect !== undefined
+            ? { first_attempt_correct: firstAttemptCorrect }
+            : {}),
+          ...(hadWrongAttempt !== undefined
+            ? { had_wrong_attempt: hadWrongAttempt }
+            : {}),
         };
       });
       if (!matched) return page;
@@ -871,7 +1062,8 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       return {
         ...page,
         review_page_no: result.review_page_no ?? page.review_page_no,
-        knowledge_point_id: result.knowledge_point_id ?? page.knowledge_point_id,
+        knowledge_point_id:
+          result.knowledge_point_id ?? page.knowledge_point_id,
         knowledge_point_title:
           result.knowledge_point_title ?? page.knowledge_point_title,
         questions,
@@ -893,26 +1085,12 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
 
   function resetFlowState() {
     activeExerciseId.value = null;
-    visitedSlidePages.value = new Set();
+    activeSummary.value = false;
     skippedExerciseIds.value = new Set();
     gateBlockedExerciseId.value = null;
     reviewBacktrack.value = null;
     focusQuestionRequest.value = null;
   }
-
-  watch(
-    [activeExerciseId, activeSlidePageNo, isVideo],
-    ([exId, slideNo, video]) => {
-      if (exId === null && !video && slideNo > 0) {
-        if (!visitedSlidePages.value.has(slideNo)) {
-          const nextVisited = new Set(visitedSlidePages.value);
-          nextVisited.add(slideNo);
-          visitedSlidePages.value = nextVisited;
-        }
-      }
-    },
-    { immediate: true },
-  );
 
   watch(
     () => options.material.value?.id,
@@ -925,6 +1103,10 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     flowItems,
     flowGroups,
     structuredOutline,
+    slideDescriptors,
+    sortedExercises,
+    hasSummary,
+    isSummaryActive,
     activeFlowKey,
     activeFlowIndex,
     activeItem,
@@ -932,7 +1114,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     activeExerciseId,
     activeSlidePageNo,
     totalSlideCount,
-    visitedSlidePages,
     skippedExerciseIds,
     gateBlocked,
     reviewBacktrack,
@@ -947,8 +1128,11 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     goToKey,
     goToSlide,
     goToExercise,
+    goToSummary,
     enforceCurrentPositionGate,
     restoreToExercise,
+    restoreToSummary,
+    shouldBlockLectureAdvance,
     advanceFromLecture,
     handleLectureTargetPage,
     startReviewBacktrack,

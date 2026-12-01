@@ -8,6 +8,7 @@ import {
   Activity, ChartColumnIncreasing, Upload, LogOut, Plus, Copy, RefreshCw, Save,
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, ExternalLink,
   Check, Circle, CircleX, Clock, CircleAlert, PanelRightClose, PanelRightOpen, Search,
+  SkipBack, SkipForward, Volume2, Volume1, VolumeX, Maximize2, Minimize2, StretchHorizontal, Star,
 } from "@lucide/vue";
 const icons = {
   spinner: LoaderCircle, description: FileText, code: CodeXml, cases: ListChecks, terminal: Terminal, target: Target, list: List,
@@ -21,6 +22,8 @@ const icons = {
   external: ExternalLink, check: Check, circleX: CircleX, clock: Clock,
   circle: Circle, alertCircle: CircleAlert, panelClose: PanelRightClose, panelOpen: PanelRightOpen,
   search: Search,
+  skipBack: SkipBack, skipForward: SkipForward, volume: Volume2, volumeLow: Volume1, volumeMute: VolumeX,
+  maximize: Maximize2, minimize: Minimize2, wide: StretchHorizontal, star: Star,
 };
 defineProps<{ name: keyof typeof icons }>();
 </script>

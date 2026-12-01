@@ -52,28 +52,36 @@
         :video="video"
         :exercise-active="Boolean(lessonFlow.activeExercise.value)"
         :exercise-title="lessonFlow.activeExercise.value?.title"
+        :summary-active="lessonFlow.isSummaryActive.value"
         :has-top-banner="
           Boolean(
             insertedPagesError ||
-              (lessonFlow.reviewBacktrack.value && !lessonFlow.activeExercise.value),
+              (lessonFlow.reviewBacktrack.value && !stageOverlayActive),
           )
         "
         :next-is-block="lessonFlow.nextIsExercise.value"
-        :flow-groups="material.kind !== 'video' ? lessonFlow.flowGroups.value : undefined"
+        :should-block-advance="lessonFlow.shouldBlockLectureAdvance"
+        :has-flow="material.kind !== 'video' && lessonFlow.flowItems.value.length > 0"
+        :flow-groups="lessonFlow.flowGroups.value"
+        :flow-items="lessonFlow.flowItems.value"
         :active-flow-key="lessonFlow.activeFlowKey.value"
-        :visited-slides="lessonFlow.visitedSlidePages.value"
+        :has-summary="lessonFlow.hasSummary.value"
         :has-prev-flow="lessonFlow.hasPrev.value"
         :has-next-flow="!insertedPagesBlocked && lessonFlow.hasNext.value"
+        :visited-pages="outlineVisitedPages"
+        :has-server-read-evidence="hasServerReadEvidence"
+        :compact="compact"
         :focus-question-id="lessonFlow.focusQuestionId.value"
         @video-element="video.videoElement.value = $event"
         @page="onMaterialPage"
-        @page-ready="renderedPage = $event"
+        @page-ready="onPdfPageReady(material.id, $event)"
         @page-count="onPdfPageCount"
         @index="onMaterialIndex"
         @turn-prev="lessonFlow.goPrev()"
         @turn-next="lessonFlow.goNext()"
-        @select-flow-item="lessonFlow.goToKey($event)"
-        @block-advance="lessonFlow.advanceFromLecture($event)"
+        @select-exercise="selectExercisePage"
+        @select-summary="selectSummaryPage"
+        @block-advance="lessonFlow.advanceFromLecture"
         @timeline="lectureSegments = $event"
       >
         <template #top-banner>
@@ -96,7 +104,7 @@
             </button>
           </div>
           <div
-            v-else-if="lessonFlow.reviewBacktrack.value && !lessonFlow.activeExercise.value"
+            v-else-if="lessonFlow.reviewBacktrack.value && !stageOverlayActive"
             class="review-backtrack-banner"
             role="region"
             aria-label="错题回溯提示"
@@ -156,13 +164,26 @@
             @ask-assistant="onAskAssistant"
           />
         </template>
+        <template #summary>
+          <LessonSummaryCard
+            v-if="lessonFlow.isSummaryActive.value"
+            :material-title="material.title"
+            :slides="lessonFlow.slideDescriptors.value"
+            :visited-pages="confirmedVisitedPageSet"
+            :read-tracking-ready="hasServerReadEvidence"
+            :knowledge-segments="knowledgeSegments"
+            :exercises="lessonFlow.sortedExercises.value"
+            @select-slide="lessonFlow.goToSlide($event)"
+            @redo-exercise="lessonFlow.goToExercise($event.pageId, $event.questionId)"
+          />
+        </template>
       </LessonMaterial>
     </section>
     <LearningSupportPanel
-      ref="supportPanel"
       v-if="material"
-      :key="material.id"
       id="lesson-assistant-region"
+      ref="supportPanel"
+      :key="material.id"
       tabindex="-1"
       :hidden="compact && !showAssistant"
       :inert="compact && !showAssistant"
@@ -179,19 +200,32 @@
       :goals="learningGoals"
       :outline="documentOutline"
       :structured-outline="hasStructuredFlow ? lessonFlow.structuredOutline.value : undefined"
+      :has-summary-outline="hasStructuredFlow && lessonFlow.hasSummary.value"
       :active-flow-key="hasStructuredFlow ? lessonFlow.activeFlowKey.value : undefined"
       :time-outline="videoOutline"
       @cite="cite"
       @select-page="readRequiredPage"
       @select-exercise="selectExercisePage"
+      @select-summary="selectSummaryPage"
       @select-time="seekVideo"
       @clear-assistant-context="linkedExerciseContext = null"
     >
-      <template v-if="chapterTask" #goals>
-        <ChapterGoals :chapter-id="resolvedChapterId!" :current="chapterTask.id" />
-        <p v-if="chapterError" class="error" role="alert">{{ chapterError }} <button @click="retryChapter">重试保存</button></p>
+      <template v-if="hasChapterGoalsPanel" #goals>
+        <ChapterGoals
+          :chapter-id="resolvedChapterId"
+          :current="effectiveChapterTask?.id"
+          :fallback-title="material.title"
+          :current-task-override="effectiveChapterTask"
+          :knowledge-points="materialKnowledgeGoals"
+          @select-knowledge-point="onSelectKnowledgePointGoal"
+        />
+        <p v-if="chapterError" class="error" role="alert">
+          {{ chapterError }} <button @click="retryChapter">重试保存</button>
+        </p>
       </template>
-      <template #goals-footer><p v-if="material?.notice" class="notice">{{ material.notice }}</p></template>
+      <template #goals-footer>
+        <p v-if="material?.notice" class="notice">{{ material.notice }}</p>
+      </template>
     </LearningSupportPanel>
   </LearningSplitLayout>
 </template>
@@ -217,9 +251,13 @@ import { useLessonVideo } from "./useLessonVideo";
 import "../support/learningUi.css";
 import "./lessonUi.css";
 import "./inlineExerciseUi.css";
-import ChapterGoals from "../ChapterGoals.vue";
-import { useChapterParticipation, type ParticipationSample } from "./useChapterParticipation";
+import ChapterGoals, { type KnowledgePointGoalItem } from "../ChapterGoals.vue";
+import {
+  useChapterParticipation,
+  type ParticipationSample,
+} from "./useChapterParticipation";
 import InlineExerciseCard, { type InlineDraftRecord } from "./InlineExerciseCard.vue";
+import LessonSummaryCard from "./LessonSummaryCard.vue";
 import {
   fetchInsertedPages,
   type StudentInsertedPage,
@@ -227,7 +265,12 @@ import {
   type SubmitInsertedPageResult,
 } from "./insertedPagesApi";
 import LessonMaterial from "./LessonMaterial.vue";
-import { useLessonFlow } from "./useLessonFlow";
+import {
+  computeInsertedPageProgress,
+  findSegmentForPage,
+  resolveExerciseState,
+  useLessonFlow,
+} from "./useLessonFlow";
 import { useLessonSource } from "./useLessonSource";
 
 const props = defineProps<{
@@ -255,8 +298,8 @@ const insertedPagesLoading = ref(false);
 const insertedPagesError = ref("");
 const insertedPagesHydrated = ref(false);
 let pendingSavedInsertedPageRaw: string | null = null;
-let deferredGateTargetSlide: number | null = null;
 const pdfTotalPages = ref(0);
+const renderedPage = ref<number | null>(null);
 const inlineDraftCache = new Map<string, InlineDraftRecord>();
 const linkedExerciseContext = ref<{
   insertedPageId: number;
@@ -272,6 +315,7 @@ const {
   pageIndex,
   pdfPage,
   pendingSavedPdf,
+  deferredRestorePage,
   mediaBlob,
   mediaError,
   currentPage,
@@ -291,20 +335,39 @@ const {
     session.classroomId === contextClassroomId,
   materialId: () => props.materialId,
   initialPage: () => props.initialPage,
+  shouldDeferRestore: (loaded) =>
+    loaded.kind !== "video" && loaded.status === "ready",
   beforeLoad: () => {
     video.resetVideo();
+    renderedPage.value = null;
     knowledgeSegments.value = [];
     insertedPages.value = [];
     insertedPagesLoading.value = false;
     insertedPagesError.value = "";
     insertedPagesHydrated.value = false;
     pendingSavedInsertedPageRaw = null;
-    deferredGateTargetSlide = null;
     pdfTotalPages.value = 0;
     inlineDraftCache.clear();
     linkedExerciseContext.value = null;
   },
 });
+
+const supportsInsertedPages = computed(
+  () =>
+    Boolean(
+      material.value &&
+        material.value.kind !== "video" &&
+        material.value.status === "ready",
+    ),
+);
+
+const insertedPagesReady = computed(
+  () =>
+    !supportsInsertedPages.value ||
+    (insertedPagesHydrated.value &&
+      !insertedPagesLoading.value &&
+      !insertedPagesError.value),
+);
 
 const insertedPagesBlocked = computed(
   () =>
@@ -312,13 +375,113 @@ const insertedPagesBlocked = computed(
     (insertedPagesLoading.value || Boolean(insertedPagesError.value)),
 );
 
-const lectureSegments = ref<import("../../shared/lectureTimeline").LectureSegment[]>([]);
+const lectureSegments = ref<
+  import("../../shared/lectureTimeline").LectureSegment[]
+>([]);
 
-function persistActiveInsertedPage(pageId: number | null) {
+const activeMaterialId = computed(
+  () => material.value?.id ?? props.materialId,
+);
+
+const resolvedChapterId = computed(() => {
+  const mId = activeMaterialId.value;
+  if (mId === props.materialId && props.chapterId !== undefined) {
+    return props.chapterId;
+  }
+  if (
+    props.chapterId !== undefined &&
+    session.taskChapters
+      .find((c) => c.id === props.chapterId)
+      ?.tasks.some((t) => t.material_id === mId)
+  ) {
+    return props.chapterId;
+  }
+  return session.taskChapters.find((c) =>
+    c.tasks.some((t) => t.material_id === mId),
+  )?.id;
+});
+
+const chapterTask = computed(() =>
+  resolvedChapterId.value !== undefined
+    ? session.taskChapters
+        .find((c) => c.id === resolvedChapterId.value)
+        ?.tasks.find((t) => t.material_id === activeMaterialId.value)
+    : undefined,
+);
+
+const latestParticipationTaskRef = ref<
+  import("../../shared/chapterTasks").ChapterTask | null
+>(null);
+
+const matchingParticipationTask = computed(() => {
+  const task = latestParticipationTaskRef.value;
+  if (!task) return null;
+  if (
+    task.material_id !== undefined &&
+    task.material_id !== activeMaterialId.value
+  ) {
+    return null;
+  }
+  return task;
+});
+
+const effectiveChapterTask = computed(() => {
+  if (resolvedChapterId.value === undefined) return null;
+  if (chapterTask.value && matchingParticipationTask.value) {
+    return chapterTask.value.id === matchingParticipationTask.value.id
+      ? { ...chapterTask.value, ...matchingParticipationTask.value }
+      : chapterTask.value;
+  }
+  return chapterTask.value ?? matchingParticipationTask.value ?? null;
+});
+
+const hasServerReadEvidence = computed(() =>
+  Boolean(effectiveChapterTask.value),
+);
+
+const confirmedVisitedPageSet = computed<ReadonlySet<number>>(() => {
+  const pages = new Set<number>();
+  if (resolvedChapterId.value === undefined) return pages;
+  for (const p of chapterTask.value?.visited_pages ?? []) {
+    if (Number.isInteger(p) && p > 0) pages.add(p);
+  }
+  for (const p of matchingParticipationTask.value?.visited_pages ?? []) {
+    if (Number.isInteger(p) && p > 0) pages.add(p);
+  }
+  return pages;
+});
+
+const outlineVisitedPages = computed<ReadonlySet<number> | undefined>(() =>
+  hasServerReadEvidence.value ? confirmedVisitedPageSet.value : undefined,
+);
+
+const lessonFlow = useLessonFlow({
+  material,
+  usesPdfReader,
+  pdfPage,
+  pageIndex,
+  pdfTotalPages,
+  lectureSegments,
+  knowledgeSegments,
+  insertedPages,
+  visitedPages: outlineVisitedPages,
+  gatePendingOrFailed: insertedPagesBlocked,
+  onSelectSlidePage: (pageNo) => selectPage(pageNo),
+});
+
+const stageOverlayActive = computed(
+  () =>
+    lessonFlow.activeExercise.value !== null ||
+    lessonFlow.isSummaryActive.value,
+);
+
+function persistActiveFlowOverlay() {
   if (!currentOwner() || loading.value || !insertedPagesHydrated.value) return;
   const key = `${readingKey.value}:insertedPage`;
-  if (pageId !== null) {
-    sessionStorage.setItem(key, String(pageId));
+  if (lessonFlow.isSummaryActive.value) {
+    sessionStorage.setItem(key, "summary");
+  } else if (lessonFlow.activeExerciseId.value !== null) {
+    sessionStorage.setItem(key, String(lessonFlow.activeExerciseId.value));
   } else {
     sessionStorage.removeItem(key);
   }
@@ -334,12 +497,13 @@ watch(
       pendingSavedInsertedPageRaw = props.initialPage
         ? null
         : sessionStorage.getItem(`${readingKey.value}:insertedPage`);
-      deferredGateTargetSlide = null;
+      deferredRestorePage.value = null;
       insertedPagesHydrated.value = false;
       insertedPagesError.value = "";
       insertedPagesLoading.value = true;
       void loadInsertedPages(loaded.id);
     } else {
+      deferredRestorePage.value = null;
       insertedPagesLoading.value = false;
       insertedPagesError.value = "";
       insertedPagesHydrated.value = true;
@@ -368,29 +532,30 @@ async function loadInsertedPages(targetMaterialId: number) {
     insertedPages.value = payload.items;
     insertedPagesLoading.value = false;
 
-    const savedExId =
-      pendingSavedInsertedPageRaw !== null
-        ? Number(pendingSavedInsertedPageRaw)
-        : NaN;
+    const savedRaw = pendingSavedInsertedPageRaw;
     pendingSavedInsertedPageRaw = null;
+    const savedExId = savedRaw !== null ? Number(savedRaw) : NaN;
 
-    if (
+    if (savedRaw === "summary" && lessonFlow.hasSummary.value) {
+      deferredRestorePage.value = null;
+      lessonFlow.restoreToSummary();
+    } else if (
       Number.isInteger(savedExId) &&
       savedExId > 0 &&
       payload.items.some((p) => p.id === savedExId)
     ) {
-      deferredGateTargetSlide = null;
+      deferredRestorePage.value = null;
       lessonFlow.restoreToExercise(savedExId);
-    } else if (deferredGateTargetSlide !== null) {
-      const targetSlide = deferredGateTargetSlide;
-      deferredGateTargetSlide = null;
+    } else if (deferredRestorePage.value !== null) {
+      const targetSlide = deferredRestorePage.value;
+      deferredRestorePage.value = null;
       lessonFlow.goToSlide(targetSlide);
     } else {
       lessonFlow.enforceCurrentPositionGate();
     }
 
     insertedPagesHydrated.value = true;
-    persistActiveInsertedPage(lessonFlow.activeExerciseId.value);
+    persistActiveFlowOverlay();
   } catch (cause) {
     if (
       ticket !== insertedGeneration ||
@@ -406,7 +571,7 @@ async function loadInsertedPages(targetMaterialId: number) {
         : "随堂练习加载失败，请重试";
     const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
     if (lessonFlow.activeSlidePageNo.value > firstPageNo) {
-      deferredGateTargetSlide = lessonFlow.activeSlidePageNo.value;
+      deferredRestorePage.value = lessonFlow.activeSlidePageNo.value;
       selectPage(firstPageNo);
     }
   }
@@ -417,23 +582,10 @@ function retryInsertedPages() {
   void loadInsertedPages(material.value.id);
 }
 
-const lessonFlow = useLessonFlow({
-  material,
-  usesPdfReader,
-  pdfPage,
-  pageIndex,
-  pdfTotalPages,
-  lectureSegments,
-  knowledgeSegments,
-  insertedPages,
-  gatePendingOrFailed: insertedPagesBlocked,
-  onSelectSlidePage: (pageNo) => selectPage(pageNo),
-});
-
 watch(
-  () => lessonFlow.activeExerciseId.value,
-  (pageId) => {
-    persistActiveInsertedPage(pageId);
+  [() => lessonFlow.activeExerciseId.value, () => lessonFlow.isSummaryActive.value],
+  () => {
+    persistActiveFlowOverlay();
   },
 );
 
@@ -448,7 +600,7 @@ watch(
   (item) => {
     if (!item || !linkedExerciseContext.value) return;
     if (
-      item.kind === "slide" ||
+      item.kind !== "exercise" ||
       item.pageId !== linkedExerciseContext.value.insertedPageId
     ) {
       linkedExerciseContext.value = null;
@@ -460,19 +612,26 @@ const documentOutline = computed(() =>
   (material.value?.pages ?? []).map((p) => ({
     pageNo: p.page_no,
     title: p.title,
+    visited: hasServerReadEvidence.value
+      ? confirmedVisitedPageSet.value.has(p.page_no)
+      : undefined,
     timeSeconds: lectureSegments.value.find((s) => s.pageNo === p.page_no)?.start,
   })),
 );
+
 const videoOutline = computed(() =>
   material.value?.kind === "video" ? [{ timeSeconds: 0, title: "视频开始" }] : [],
 );
+
 const learningGoals = computed(() => [
   { title: material.value?.title ?? "当前资料" },
 ]);
+
 const roleName = computed(
   () => session.world?.default_role?.name ?? "图书管理员",
 );
 const rolePortrait = computed(() => session.world?.default_role?.portrait);
+
 const video = useLessonVideo({
   readingKey,
   initialTime: () => props.initialVideoTime,
@@ -480,19 +639,12 @@ const video = useLessonVideo({
     if (compact.value) void switchView(false);
   },
 });
-const renderedPage = ref<number | null>(null);
-const resolvedChapterId = computed(
-  () =>
-    props.chapterId ??
-    session.taskChapters.find((c) =>
-      c.tasks.some((t) => t.material_id === props.materialId),
-    )?.id,
-);
-const chapterTask = computed(() =>
-  session.taskChapters
-    .find((c) => c.id === resolvedChapterId.value)
-    ?.tasks.find((t) => t.material_id === props.materialId),
-);
+
+function onPdfPageReady(sourceMaterialId: number, page: number | null) {
+  if (material.value?.id !== sourceMaterialId) return;
+  renderedPage.value = page;
+}
+
 const playing = ref(false),
   playbackRate = ref(1);
 watch(video.videoElement, (el, _, cleanup) => {
@@ -518,14 +670,16 @@ watch(video.videoElement, (el, _, cleanup) => {
   cleanup(() => events.forEach((name) => el.removeEventListener(name, state)));
   state();
 });
+
 const sample = computed<ParticipationSample | null>(() => {
   const item = material.value;
   if (
     loading.value ||
     item?.status !== "ready" ||
-    item.id !== props.materialId ||
+    item.id !== activeMaterialId.value ||
     (compact.value && showAssistant.value) ||
-    lessonFlow.activeExercise.value !== null
+    stageOverlayActive.value ||
+    !insertedPagesReady.value
   )
     return null;
   if (item.kind === "video")
@@ -538,17 +692,165 @@ const sample = computed<ParticipationSample | null>(() => {
         }
       : null;
   const page = usesPdfReader.value
-    ? item.pages.find(
-        (p) => p.page_no === renderedPage.value && p.page_no === pdfPage.value,
-      )
+    ? renderedPage.value !== null && renderedPage.value === pdfPage.value
+      ? item.pages.find((p) => p.page_no === renderedPage.value)
+      : undefined
     : currentPage.value;
-  return page ? { visible: true, page_id: Number(page.id) } : null;
+  return page
+    ? { visible: true, page_id: Number(page.id), page_no: page.page_no }
+    : null;
 });
-const { error: chapterError, retry: retryChapter } = useChapterParticipation(
-  resolvedChapterId.value,
-  props.materialId,
+
+const {
+  error: chapterError,
+  retry: retryChapter,
+  latestTask: latestParticipationTask,
+} = useChapterParticipation(
+  resolvedChapterId,
+  activeMaterialId,
   sample,
 );
+
+watch(
+  latestParticipationTask,
+  (task) => {
+    latestParticipationTaskRef.value = task;
+  },
+  { immediate: true },
+);
+
+const materialKnowledgeGoals = computed<KnowledgePointGoalItem[]>(() => {
+  const segments = knowledgeSegments.value;
+  if (!segments.length || material.value?.kind === "video") return [];
+
+  const allSlideNos = lessonFlow.slideDescriptors.value.map((s) => s.pageNo);
+  const byKp = new Map<
+    number,
+    { title: string; section: string; pages: Set<number> }
+  >();
+
+  for (const seg of segments) {
+    let entry = byKp.get(seg.knowledge_point_id);
+    if (!entry) {
+      entry = {
+        title: seg.title,
+        section: seg.section,
+        pages: new Set<number>(),
+      };
+      byKp.set(seg.knowledge_point_id, entry);
+    }
+    if (Array.isArray(seg.pages) && seg.pages.length > 0) {
+      for (const p of seg.pages) {
+        if (Number.isInteger(p) && p > 0) entry.pages.add(p);
+      }
+    } else {
+      for (const p of allSlideNos) {
+        if (p >= seg.start_page && p <= seg.end_page) {
+          entry.pages.add(p);
+        }
+      }
+      if (entry.pages.size === 0 && seg.start_page > 0 && seg.end_page >= seg.start_page) {
+        for (let p = seg.start_page; p <= seg.end_page; p++) {
+          entry.pages.add(p);
+        }
+      }
+    }
+  }
+
+  const visitedSet = confirmedVisitedPageSet.value;
+  const exercises = lessonFlow.sortedExercises.value;
+  const outlineGroups = lessonFlow.structuredOutline.value;
+  const items: KnowledgePointGoalItem[] = [];
+
+  for (const [kpId, data] of byKp.entries()) {
+    const pages = [...data.pages].sort((a, b) => a - b);
+    const totalPages = pages.length;
+    const visitedCount = pages.filter((p) => visitedSet.has(p)).length;
+    const targetPageNo = pages.find((p) => !visitedSet.has(p)) ?? pages[0];
+
+    let readState: KnowledgePointGoalItem["readState"];
+    let readLabel: string;
+    if (!hasServerReadEvidence.value) {
+      readState = "pending";
+      readLabel = "待同步";
+    } else if (totalPages > 0 && visitedCount >= totalPages) {
+      readState = "done";
+      readLabel = "已看完";
+    } else if (visitedCount > 0) {
+      readState = "partial";
+      readLabel = `已看 ${visitedCount}/${totalPages} 页`;
+    } else {
+      readState = "unread";
+      readLabel = "未看";
+    }
+
+    const kpExercises = exercises.filter((ex) => {
+      const resolvedKpId =
+        ex.knowledge_point_id ??
+        findSegmentForPage(segments, ex.after_page_no)?.knowledge_point_id ??
+        null;
+      return resolvedKpId === kpId;
+    });
+
+    let exerciseBadge: string | null = null;
+    let exerciseState: KnowledgePointGoalItem["exerciseState"] = null;
+    if (kpExercises.length > 0) {
+      const mergedQuestions = kpExercises.flatMap((ex) => ex.questions);
+      const totalFallback = kpExercises.reduce(
+        (sum, ex) => sum + ex.progress.total_questions,
+        0,
+      );
+      const mergedProgress = computeInsertedPageProgress(
+        mergedQuestions,
+        totalFallback,
+      );
+      exerciseState = resolveExerciseState(mergedProgress);
+      if (exerciseState === "correct") {
+        exerciseBadge = "练习已答对";
+      } else if (exerciseState === "wrong") {
+        exerciseBadge = "练习待重做";
+      } else if (exerciseState === "in_progress") {
+        exerciseBadge = `练习 ${mergedProgress.answered_questions}/${mergedProgress.total_questions}`;
+      } else {
+        exerciseBadge = "含练习";
+      }
+    }
+
+    const unreadOutlineGroup = outlineGroups.find(
+      (g) =>
+        g.knowledgePointId === kpId &&
+        g.items.some((row) => row.kind === "slide" && row.visited !== true),
+    );
+    const firstSlideOutlineGroup = outlineGroups.find(
+      (g) =>
+        g.knowledgePointId === kpId &&
+        g.items.some((row) => row.kind === "slide"),
+    );
+
+    items.push({
+      knowledgePointId: kpId,
+      title: data.title,
+      section: data.section,
+      totalPages,
+      visitedCount,
+      readState,
+      readLabel,
+      exerciseBadge,
+      exerciseState,
+      targetGroupKey: unreadOutlineGroup?.key ?? firstSlideOutlineGroup?.key,
+      targetPageNo,
+    });
+  }
+
+  return items;
+});
+
+const hasChapterGoalsPanel = computed(
+  () =>
+    Boolean(effectiveChapterTask.value) ||
+    materialKnowledgeGoals.value.length > 0,
+);
+
 const { videoTime, seekVideo } = video;
 const currentContext = computed(() => ({
   ...learningContext(
@@ -598,11 +900,19 @@ const assistantState = computed<AssistantState>(() => {
 function onPdfPageCount(count: number) {
   pdfTotalPages.value = count;
   const desired = reconcilePdfTotalPages(count);
-  if (desired !== null && lessonFlow.activeExerciseId.value === null) {
-    if (insertedPagesLoading.value) {
-      selectPage(desired);
-    } else if (insertedPagesError.value) {
-      deferredGateTargetSlide = desired;
+  if (
+    desired !== null &&
+    lessonFlow.activeExerciseId.value === null &&
+    !lessonFlow.isSummaryActive.value
+  ) {
+    if (!insertedPagesReady.value) {
+      const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
+      if (desired > firstPageNo) {
+        deferredRestorePage.value = desired;
+      } else {
+        deferredRestorePage.value = null;
+        selectPage(desired);
+      }
     } else {
       lessonFlow.goToSlide(desired);
     }
@@ -643,6 +953,24 @@ function onReviewSlide(payload: {
   knowledgePointTitle: string | null;
 }) {
   lessonFlow.startReviewBacktrack(payload);
+}
+
+async function onSelectKnowledgePointGoal(payload: {
+  knowledgePointId: number;
+  targetGroupKey?: string;
+  targetPageNo?: number;
+}) {
+  if (compact.value) {
+    await switchView(true);
+  }
+  const kpGoal = materialKnowledgeGoals.value.find(
+    (item) => item.knowledgePointId === payload.knowledgePointId,
+  );
+  await supportPanel.value?.openOutlineForGroup({
+    groupKey: payload.targetGroupKey ?? kpGoal?.targetGroupKey,
+    knowledgePointId: payload.knowledgePointId,
+    fallbackPageNo: payload.targetPageNo ?? kpGoal?.targetPageNo,
+  });
 }
 
 async function onAskAssistant(payload: {
@@ -701,12 +1029,24 @@ function selectExercisePage(insertedPageId: number) {
   lessonFlow.goToExercise(insertedPageId);
   if (compact.value) void switchView(false);
 }
+function selectSummaryPage() {
+  lessonFlow.goToSummary();
+  if (compact.value) void switchView(false);
+}
 async function cite(id: number, page: number) {
   try {
     await session.flushParticipation();
     if (!currentOwner()) return;
     if (material.value?.id === id) {
       pendingSavedInsertedPageRaw = null;
+      if (!insertedPagesReady.value && supportsInsertedPages.value) {
+        const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
+        if (page > firstPageNo) {
+          deferredRestorePage.value = page;
+          await switchView(false);
+          return;
+        }
+      }
       lessonFlow.goToSlide(page);
       await switchView(false);
       return;
@@ -726,7 +1066,18 @@ async function cite(id: number, page: number) {
       return;
     }
     if (await showCitation(id, page)) {
-      lessonFlow.goToSlide(page);
+      pendingSavedInsertedPageRaw = null;
+      if (insertedPagesReady.value) {
+        lessonFlow.goToSlide(page);
+      } else {
+        const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
+        if (page > firstPageNo) {
+          deferredRestorePage.value = page;
+        } else {
+          deferredRestorePage.value = null;
+          lessonFlow.goToSlide(page);
+        }
+      }
       await switchView(false);
     }
   } catch (cause) {
@@ -735,7 +1086,7 @@ async function cite(id: number, page: number) {
   }
 }
 watch(pageIndex, (value) => {
-  if (currentOwner() && !loading.value) {
+  if (currentOwner() && !loading.value && insertedPagesReady.value) {
     sessionStorage.setItem(readingKey.value, String(value));
   }
 });
@@ -743,6 +1094,7 @@ watch(pdfPage, (value) => {
   if (
     currentOwner() &&
     !loading.value &&
+    insertedPagesReady.value &&
     (!usesPdfReader.value ||
       pdfTotalPages.value > 0 ||
       pendingSavedPdf.value === null)
@@ -754,7 +1106,15 @@ watch(() => props.materialId, load);
 watch(
   () => props.initialPage,
   (page) => {
-    if (page) lessonFlow.goToSlide(page);
+    if (!page) return;
+    if (!insertedPagesReady.value && supportsInsertedPages.value) {
+      const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
+      if (page > firstPageNo) {
+        deferredRestorePage.value = page;
+        return;
+      }
+    }
+    lessonFlow.goToSlide(page);
   },
 );
 onMounted(() => {

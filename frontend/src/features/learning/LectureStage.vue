@@ -1,63 +1,133 @@
 <template>
-  <div v-if="visible" v-show="!pausedByBlock" class="lecture-stage">
-    <p class="lecture-subtitle" :style="{ fontSize: `${preferences.subtitleSize}rem` }" :class="{ 'is-muted': !currentLine }" aria-live="polite">
-      {{ audioError || currentLine || emptyHint }}
-    </p>
-
-    <div class="lecture-bar">
-      <button
-        type="button"
-        class="lecture-play"
-        :disabled="!canPlay || !clip || pageReady === false"
-        :aria-label="playing ? '暂停讲解' : '播放讲解'"
-        @click="toggle"
-      >
-        <GameIcon :name="playing ? 'pause' : 'play'" />
-      </button>
-      <input
-        class="lecture-track"
-        type="range"
-        min="0"
-        :max="totalDuration"
-        step="0.2"
-        :value="globalPosition"
-        :style="{ '--progress': `${percent}%` }"
-        :disabled="!timeline.length"
-        aria-label="整篇讲解进度"
-        @input="seek"
-      />
-      <span class="lecture-time">{{ clock }}</span>
-      <GameSelect class="lecture-speed" :model-value="speed" aria-label="讲解语速" :options="SPEEDS.map(value => ({ value, label: `${value}×` }))" @update:model-value="setSpeed" />
-    </div>
-
+  <div
+    v-if="visible"
+    v-show="!pausedByBlock"
+    class="lecture-audio-engine"
+    aria-hidden="true"
+  >
     <audio
-      v-if="clip && pageReady !== false"
+      v-if="clip"
       ref="audio"
       :src="clip"
       preload="auto"
-      @canplay="resume"
+      @canplay="onCanPlay"
       @play="playing = true"
       @pause="playing = false"
       @timeupdate="tick"
       @loadedmetadata="readDuration"
       @ended="advance"
-      @error="audioError = '音频无法播放，可继续阅读或向助教提问。'"
+      @error="mediaError = '音频无法播放，可继续阅读或向助教提问。'"
     ></audio>
   </div>
 </template>
 
+<script lang="ts">
+import type { LectureSegment } from "../../shared/lectureTimeline";
+
+export const LECTURE_SPEEDS = [2, 1.5, 1.25, 1, 0.75, 0.5] as const;
+
+export interface LectureAudioState {
+  hasNarration: boolean;
+  hasPlayableAudio: boolean;
+  loading: boolean;
+  playing: boolean;
+  canPlay: boolean;
+  hasClip: boolean;
+  playablePages: number[];
+  durations: Record<number, number>;
+  currentLine: string;
+  audioError: string;
+  emptyHint: string;
+  timeline: LectureSegment[];
+  positionInPage: number;
+  pageDuration: number;
+  globalPosition: number;
+  totalDuration: number;
+  speed: number;
+  volume: number;
+  muted: boolean;
+  subtitlesVisible: boolean;
+}
+
+export function createEmptyLectureState(): LectureAudioState {
+  return {
+    hasNarration: false,
+    hasPlayableAudio: false,
+    loading: false,
+    playing: false,
+    canPlay: false,
+    hasClip: false,
+    playablePages: [],
+    durations: {},
+    currentLine: "",
+    audioError: "",
+    emptyHint: "",
+    timeline: [],
+    positionInPage: 0,
+    pageDuration: 0,
+    globalPosition: 0,
+    totalDuration: 0,
+    speed: 1,
+    volume: 80,
+    muted: false,
+    subtitlesVisible: true,
+  };
+}
+</script>
+
 <script setup lang="ts">
-import GameSelect from "../../shared/GameSelect.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import GameIcon from "../../shared/GameIcon.vue";
 import { api } from "../../shared/api";
 import { mediaCache } from "../../shared/mediaCache";
 import { useSession } from "../../shared/session";
-import { useUiPreferences } from "../../shared/uiPreferences";
-import { lectureTimeline, lectureTarget, lectureStamp, type LectureSegment } from "../../shared/lectureTimeline";
+import {
+  lectureTimeline,
+  lectureTarget,
+} from "../../shared/lectureTimeline";
 
-const SPEEDS = ["0.7", "0.8", "0.9", "1", "1.1", "1.2", "1.4", "1.6", "1.8", "2"];
 const LINE_CHARS = 44;
+const SPEED_STORAGE_KEY = "narration-speed";
+const VOLUME_STORAGE_KEY = "narration-volume";
+const MUTED_STORAGE_KEY = "narration-muted";
+const SUBTITLES_STORAGE_KEY = "narration-subtitles";
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Optional local playback preference. */
+  }
+}
+
+function parseSavedSpeed(): number {
+  const raw = readStorage(SPEED_STORAGE_KEY);
+  const parsed = raw !== null ? Number(raw) : 1;
+  return Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 2 ? parsed : 1;
+}
+
+function parseSavedVolume(): number {
+  const raw = readStorage(VOLUME_STORAGE_KEY);
+  const parsed = raw !== null ? Number(raw) : 80;
+  return Number.isFinite(parsed)
+    ? Math.round(Math.max(0, Math.min(100, parsed)))
+    : 80;
+}
+
+function parseSavedMuted(): boolean {
+  return readStorage(MUTED_STORAGE_KEY) === "true";
+}
+
+function parseSavedSubtitles(): boolean {
+  return readStorage(SUBTITLES_STORAGE_KEY) !== "false";
+}
 
 const props = withDefaults(
   defineProps<{
@@ -67,17 +137,28 @@ const props = withDefaults(
     pageReady?: boolean;
     pausedByBlock?: boolean;
     nextIsBlock?: boolean;
+    shouldBlockAdvance?: (
+      fromPageNo: number,
+      nextPlayablePageNo: number | undefined,
+    ) => boolean;
   }>(),
-  { pageReady: true, pausedByBlock: false, nextIsBlock: false },
+  {
+    pageReady: true,
+    pausedByBlock: false,
+    nextIsBlock: false,
+    shouldBlockAdvance: undefined,
+  },
 );
+
 const emit = defineEmits<{
   page: [value: number];
   timeline: [value: LectureSegment[]];
   availability: [value: boolean];
-  blockAdvance: [fromPageNo: number];
+  blockAdvance: [fromPageNo: number, nextPlayablePageNo?: number];
+  state: [value: LectureAudioState];
 }>();
+
 const session = useSession();
-const preferences = useUiPreferences();
 
 const loading = ref(true);
 const playable = ref<number[]>([]);
@@ -93,30 +174,77 @@ const duration = ref(0);
 const durations = ref<Record<number, number>>({});
 let pendingSeek: { pageNo: number; offset: number } | undefined;
 const lineIndex = ref(0);
-const speed = ref(localStorage.getItem("narration-speed") ?? "1");
+const speed = ref(parseSavedSpeed());
+const volume = ref(parseSavedVolume());
+const muted = ref(parseSavedMuted());
+const subtitlesVisible = ref(parseSavedSubtitles());
+let lastNonZeroVolume = volume.value > 0 ? volume.value : 80;
 let generation = 0;
 let audioGeneration = 0;
 let audioController: AbortController | undefined;
-const audioError = ref("");
+let clipCanPlay = false;
+const manifestError = ref("");
+const mediaError = ref("");
+const audioError = computed(() => manifestError.value || mediaError.value);
 
-const visible = computed(() => playable.value.length > 0 || !!audioError.value);
-watch(visible, value => emit("availability", value), { immediate: true });
+const hasPlayableAudio = computed(() => playable.value.length > 0);
+const visible = computed(() => hasPlayableAudio.value || !!audioError.value);
+watch(visible, (value) => emit("availability", value), { immediate: true });
 
 const canPlay = computed(() => playable.value.includes(props.pageNo));
-const emptyHint = computed(() => (loading.value ? "正在加载讲解…" : "这一页还没有可播放的讲解。"));
+const emptyHint = computed(() =>
+  loading.value ? "正在加载讲解…" : "这一页还没有可播放的讲解。",
+);
 
 /** 讲义按句切行，播放时一行一行换，不再整段堆在画面下。 */
 const lines = computed(() => splitLines(texts.value[props.pageNo] ?? ""));
 const currentLine = computed(() => lines.value[lineIndex.value] ?? "");
-const timeline = computed(() => lectureTimeline(playable.value, durations.value));
-watch(timeline, value => emit('timeline', value), { immediate: true });
-const totalDuration = computed(() => { const last = timeline.value.at(-1); return last ? last.start + last.seconds : 0; });
-const globalPosition = computed(() => {
-  const current = timeline.value.find(item => item.pageNo === props.pageNo);
-  return current ? current.start + Math.min(position.value, current.seconds) : timeline.value.find(item => item.pageNo > props.pageNo)?.start ?? totalDuration.value;
+const timeline = computed(() =>
+  lectureTimeline(playable.value, durations.value),
+);
+watch(timeline, (value) => emit("timeline", value), { immediate: true });
+
+const totalDuration = computed(() => {
+  const last = timeline.value.at(-1);
+  return last ? last.start + last.seconds : 0;
 });
-const percent = computed(() => totalDuration.value ? Math.min(100, globalPosition.value / totalDuration.value * 100) : 0);
-const clock = computed(() => timeline.value.length ? `${lectureStamp(globalPosition.value)} / ${lectureStamp(totalDuration.value)}` : '时长待加载');
+
+const globalPosition = computed(() => {
+  const current = timeline.value.find((item) => item.pageNo === props.pageNo);
+  return current
+    ? current.start + Math.min(position.value, current.seconds)
+    : (timeline.value.find((item) => item.pageNo > props.pageNo)?.start ??
+        totalDuration.value);
+});
+
+const pageDuration = computed(() =>
+  duration.value > 0 ? duration.value : (durations.value[props.pageNo] ?? 0),
+);
+
+const audioState = computed<LectureAudioState>(() => ({
+  hasNarration: visible.value,
+  hasPlayableAudio: hasPlayableAudio.value,
+  loading: loading.value,
+  playing: playing.value,
+  canPlay: canPlay.value,
+  hasClip: Boolean(clip.value),
+  playablePages: [...playable.value],
+  durations: { ...durations.value },
+  currentLine: currentLine.value,
+  audioError: audioError.value,
+  emptyHint: emptyHint.value,
+  timeline: timeline.value,
+  positionInPage: position.value,
+  pageDuration: pageDuration.value,
+  globalPosition: globalPosition.value,
+  totalDuration: totalDuration.value,
+  speed: speed.value,
+  volume: volume.value,
+  muted: muted.value,
+  subtitlesVisible: subtitlesVisible.value,
+}));
+
+watch(audioState, (value) => emit("state", value), { immediate: true });
 
 /** 先按整句（。！？；）切行；单句过长再按逗号切，避免把半句话单独留在屏上。 */
 function splitLines(text: string): string[] {
@@ -156,9 +284,17 @@ function query() {
   return `classroom_id=${session.classroomId}`;
 }
 
+function syncAudioElement() {
+  if (!audio.value) return;
+  audio.value.playbackRate = speed.value;
+  audio.value.volume = Math.max(0, Math.min(1, volume.value / 100));
+  audio.value.muted = muted.value || volume.value === 0;
+}
+
 function clearAudio() {
   audioController?.abort();
   ++audioGeneration;
+  clipCanPlay = false;
   audio.value?.pause();
   playing.value = false;
   if (currentAudioKey) {
@@ -166,7 +302,7 @@ function clearAudio() {
     currentAudioKey = "";
   }
   clip.value = "";
-  audioError.value = "";
+  mediaError.value = "";
   position.value = duration.value = lineIndex.value = 0;
 }
 
@@ -176,6 +312,7 @@ async function load() {
   if (loadedScope && loadedScope !== scope)
     mediaCache.clearPrefix(`audio:${loadedScope}:`);
   loadedScope = scope;
+  manifestError.value = "";
   clearAudio();
   wantsPlay.value = false;
   pendingSeek = undefined;
@@ -185,15 +322,28 @@ async function load() {
   loading.value = true;
   const id = props.materialId;
   try {
-    const data = await api.get<{ pages: { page_no: number; text: string; audio: boolean; audio_seconds?: number }[] }>(
-      `/materials/${id}/narrations?${query()}`,
-    );
+    const data = await api.get<{
+      pages: {
+        page_no: number;
+        text: string;
+        audio: boolean;
+        audio_seconds?: number;
+      }[];
+    }>(`/materials/${id}/narrations?${query()}`);
     if (ticket !== generation) return;
-    texts.value = Object.fromEntries(data.pages.map((page) => [page.page_no, page.text]));
-    durations.value = Object.fromEntries(data.pages.map(page => [page.page_no, page.audio_seconds ?? 0]));
-    playable.value = data.pages.filter((page) => page.audio).map((page) => page.page_no).sort((a, b) => a - b);
+    texts.value = Object.fromEntries(
+      data.pages.map((page) => [page.page_no, page.text]),
+    );
+    durations.value = Object.fromEntries(
+      data.pages.map((page) => [page.page_no, page.audio_seconds ?? 0]),
+    );
+    playable.value = data.pages
+      .filter((page) => page.audio)
+      .map((page) => page.page_no)
+      .sort((a, b) => a - b);
   } catch {
-    if (ticket === generation) audioError.value = "讲解暂时无法加载，可以继续阅读。";
+    if (ticket === generation)
+      manifestError.value = "讲解暂时无法加载，可以继续阅读。";
   } finally {
     if (ticket === generation) loading.value = false;
   }
@@ -201,7 +351,8 @@ async function load() {
 
 async function loadAudio() {
   clearAudio();
-  if (pendingSeek && pendingSeek.pageNo !== props.pageNo) pendingSeek = undefined;
+  if (pendingSeek && pendingSeek.pageNo !== props.pageNo)
+    pendingSeek = undefined;
   if (!canPlay.value) return;
   const ticket = audioGeneration;
   const controller = new AbortController();
@@ -211,7 +362,11 @@ async function loadAudio() {
     const url = await mediaCache.load(
       key,
       "audio",
-      () => api.blob(`/materials/${props.materialId}/narrations/${props.pageNo}/audio?${query()}`, controller.signal),
+      () =>
+        api.blob(
+          `/materials/${props.materialId}/narrations/${props.pageNo}/audio?${query()}`,
+          controller.signal,
+        ),
       { pin: true, signal: controller.signal },
     );
     if (ticket !== audioGeneration || controller.signal.aborted) {
@@ -221,7 +376,8 @@ async function loadAudio() {
     currentAudioKey = key;
     clip.value = url;
   } catch {
-    if (ticket === audioGeneration && !controller.signal.aborted) audioError.value = "音频暂时无法播放，可以继续阅读讲解文字。";
+    if (ticket === audioGeneration && !controller.signal.aborted)
+      mediaError.value = "音频暂时无法播放，可以继续阅读讲解文字。";
   }
 }
 
@@ -232,19 +388,53 @@ function pausePlayback() {
   playing.value = false;
 }
 
+function startPlayback() {
+  const el = audio.value;
+  if (!el || props.pausedByBlock || props.pageReady === false) return;
+  const ticket = audioGeneration;
+  mediaError.value = "";
+  syncAudioElement();
+  const result = el.play();
+  if (result && typeof result.catch === "function") {
+    void result.catch((cause) => {
+      if (ticket !== audioGeneration) return;
+      if (
+        cause instanceof DOMException &&
+        cause.name === "AbortError" &&
+        !wantsPlay.value
+      ) {
+        playing.value = false;
+        return;
+      }
+      wantsPlay.value = false;
+      playing.value = false;
+      mediaError.value = "音频无法播放，请重新点击播放或检查浏览器声音权限。";
+    });
+  }
+}
+
+function onCanPlay() {
+  clipCanPlay = true;
+  resume();
+}
+
 /** 用户点过播放后，翻页加载完成就接着播；没点过就停在待播状态。 */
 function resume() {
-  if (!audio.value || props.pausedByBlock) return;
-  audio.value.playbackRate = Number(speed.value);
+  if (!audio.value || props.pausedByBlock || props.pageReady === false) return;
+  syncAudioElement();
   if (!wantsPlay.value) return;
-  void audio.value.play().catch(() => (playing.value = false));
+  startPlayback();
 }
 
 function readDuration() {
+  syncAudioElement();
   duration.value = audio.value?.duration ?? 0;
-  if (duration.value > 0 && Number.isFinite(duration.value)) durations.value[props.pageNo] = duration.value;
+  if (duration.value > 0 && Number.isFinite(duration.value)) {
+    durations.value = { ...durations.value, [props.pageNo]: duration.value };
+  }
   if (audio.value && pendingSeek?.pageNo === props.pageNo) {
-    audio.value.currentTime = Math.min(pendingSeek.offset, duration.value);
+    const limit = duration.value > 0 ? duration.value : pendingSeek.offset;
+    audio.value.currentTime = Math.min(pendingSeek.offset, limit);
     pendingSeek = undefined;
     tick();
   }
@@ -269,43 +459,127 @@ function tick() {
   lineIndex.value = next;
 }
 
-function seek(event: Event) {
-  const target = lectureTarget(timeline.value, Number((event.target as HTMLInputElement).value));
+function applySeekOffset(pageNo: number, offsetSeconds = 0) {
+  if (props.pausedByBlock || props.pageNo !== pageNo) return;
+  if (!playable.value.includes(pageNo)) return;
+  const safeOffset = Math.max(
+    0,
+    Number.isFinite(offsetSeconds) ? offsetSeconds : 0,
+  );
+  if (audio.value && (duration.value > 0 || audio.value.readyState >= 1)) {
+    const maxDur =
+      duration.value > 0
+        ? duration.value
+        : (durations.value[pageNo] ?? safeOffset);
+    audio.value.currentTime = Math.min(safeOffset, maxDur);
+    pendingSeek = undefined;
+    tick();
+  } else {
+    pendingSeek = { pageNo, offset: safeOffset };
+  }
+}
+
+function seekTo(pageNo: number, offsetSeconds = 0) {
+  const safeOffset = Math.max(
+    0,
+    Number.isFinite(offsetSeconds) ? offsetSeconds : 0,
+  );
+  if (pageNo === props.pageNo && !props.pausedByBlock) {
+    applySeekOffset(pageNo, safeOffset);
+    return;
+  }
+  if (playable.value.includes(pageNo)) {
+    pendingSeek = { pageNo, offset: safeOffset };
+  }
+  emit("page", pageNo);
+}
+
+function seekGlobal(timeSeconds: number) {
+  const target = lectureTarget(timeline.value, timeSeconds);
   if (!target) return;
-  pendingSeek = target;
-  if (target.pageNo !== props.pageNo) emit('page', target.pageNo);
-  else if (audio.value) { audio.value.currentTime = target.offset; pendingSeek = undefined; tick(); }
+  seekTo(target.pageNo, target.offset);
 }
 
 function advance() {
   playing.value = false;
-  if (props.nextIsBlock) {
-    pausePlayback();
-    emit("blockAdvance", props.pageNo);
-    return;
-  }
   const index = playable.value.indexOf(props.pageNo);
   const next = index >= 0 ? playable.value[index + 1] : undefined;
-  if (next !== undefined) emit("page", next);
+  const blocked = props.shouldBlockAdvance
+    ? props.shouldBlockAdvance(props.pageNo, next)
+    : props.nextIsBlock;
+  if (blocked) {
+    pausePlayback();
+    emit("blockAdvance", props.pageNo, next);
+    return;
+  }
+  if (next !== undefined) {
+    emit("page", next);
+  } else {
+    pausePlayback();
+    emit("blockAdvance", props.pageNo, undefined);
+  }
 }
 
-function toggle() {
-  if (!audio.value || props.pausedByBlock) return;
+function togglePlay() {
+  if (!audio.value || props.pausedByBlock || props.pageReady === false) return;
   if (audio.value.paused) {
     wantsPlay.value = true;
-    audio.value.playbackRate = Number(speed.value);
-    void audio.value.play().catch(() => (playing.value = false));
+    startPlayback();
   } else {
     wantsPlay.value = false;
     audio.value.pause();
   }
 }
 
-function setSpeed(value: string) {
-  speed.value = value;
-  localStorage.setItem("narration-speed", value);
-  if (audio.value) audio.value.playbackRate = Number(value);
+function setSpeed(value: number | string) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return;
+  const clamped = Math.max(0.5, Math.min(2, parsed));
+  speed.value = clamped;
+  writeStorage(SPEED_STORAGE_KEY, String(clamped));
+  syncAudioElement();
 }
+
+function setVolume(value: number) {
+  if (!Number.isFinite(value)) return;
+  const next = Math.round(Math.max(0, Math.min(100, value)));
+  volume.value = next;
+  if (next > 0) lastNonZeroVolume = next;
+  muted.value = next === 0;
+  writeStorage(VOLUME_STORAGE_KEY, String(next));
+  writeStorage(MUTED_STORAGE_KEY, String(muted.value));
+  syncAudioElement();
+}
+
+function toggleMute() {
+  if (muted.value || volume.value === 0) {
+    muted.value = false;
+    if (volume.value === 0) {
+      volume.value = lastNonZeroVolume;
+      writeStorage(VOLUME_STORAGE_KEY, String(volume.value));
+    }
+  } else {
+    muted.value = true;
+  }
+  writeStorage(MUTED_STORAGE_KEY, String(muted.value));
+  syncAudioElement();
+}
+
+function toggleSubtitles() {
+  subtitlesVisible.value = !subtitlesVisible.value;
+  writeStorage(SUBTITLES_STORAGE_KEY, String(subtitlesVisible.value));
+}
+
+watch([audio, speed, volume, muted], syncAudioElement, { flush: "post" });
+
+watch(
+  () => props.pageReady,
+  (ready) => {
+    if (ready !== false && clipCanPlay && wantsPlay.value && audio.value?.paused) {
+      resume();
+    }
+  },
+);
 
 watch(
   () => props.pausedByBlock,
@@ -314,106 +588,59 @@ watch(
   },
   { immediate: true },
 );
-watch(() => [props.materialId, session.classroomId], () => void load(), { immediate: true });
-watch(() => [props.pageNo, playable.value], () => void loadAudio());
+watch(
+  () => [props.materialId, session.classroomId],
+  () => void load(),
+  { immediate: true },
+);
+watch(
+  () => [props.pageNo, playable.value],
+  () => void loadAudio(),
+);
+
 onBeforeUnmount(() => {
   ++generation;
   clearAudio();
   if (loadedScope) mediaCache.clearPrefix(`audio:${loadedScope}:`);
 });
+
+defineExpose({
+  hasNarration: visible,
+  hasPlayableAudio,
+  loading,
+  playing,
+  canPlay,
+  currentLine,
+  manifestError,
+  mediaError,
+  audioError,
+  emptyHint,
+  timeline,
+  globalPosition,
+  totalDuration,
+  speed,
+  volume,
+  muted,
+  subtitlesVisible,
+  state: audioState,
+  togglePlay,
+  seekTo,
+  seekGlobal,
+  applySeekOffset,
+  setSpeed,
+  setVolume,
+  toggleMute,
+  toggleSubtitles,
+  pausePlayback,
+});
 </script>
 
 <style scoped>
-.lecture-stage {
-  display: grid;
-  grid-template-rows: auto auto;
-  gap: 10px;
-  width: 100%;
-  padding: 0 12px 10px;
-  min-height: 0;
-}
-.lecture-frame {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
+.lecture-audio-engine {
+  position: absolute;
+  width: 0;
+  height: 0;
   overflow: hidden;
-  border-radius: var(--game-radius, 10px);
-  background: transparent;
+  pointer-events: none;
 }
-.lecture-page { width: 100%; height: 100%; object-fit: contain; border-radius: 3px; box-shadow: 0 3px 18px #382a1814; background: #fff; }
-.lecture-state { color: #d8ccb4; font-size: var(--game-body-size, .9375rem); padding: 24px; text-align: center; }
-.lecture-subtitle {
-  margin: 0;
-  min-height: 2.75em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 12px;
-  color: var(--game-ink, #513b28);
-  font-size: 1.0625rem;
-  line-height: 1.55;
-  text-align: center;
-  white-space: pre-wrap;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.lecture-subtitle.is-muted { color: var(--game-muted, #7c6b55); font-size: var(--game-body-size, .9375rem); }
-.lecture-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 2px 2px; }
-.lecture-play {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid #1b312a;
-  border-radius: 50%;
-  background: var(--game-forest, #284b43);
-  color: #f7f1df;
-  cursor: pointer;
-}
-.lecture-play:hover:not(:disabled) { background: var(--game-forest-deep, #203b32); }
-.lecture-play:disabled { opacity: .45; cursor: not-allowed; }
-.lecture-play :deep(.game-icon) { width: 18px; height: 18px; }
-.game-workspace .lecture-track {
-  flex: 1;
-  min-width: 0;
-  height: 6px;
-  min-height: 6px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  appearance: none;
-  border-radius: 999px;
-  background: linear-gradient(to right, var(--game-forest, #284b43) 0 var(--progress, 0%), #e0d3ba var(--progress, 0%) 100%);
-  cursor: pointer;
-}
-.lecture-track:disabled { opacity: .45; cursor: default; }
-.game-workspace .lecture-track::-webkit-slider-runnable-track {
-  height: 6px;
-  background: linear-gradient(to right, var(--game-forest) 0 var(--progress, 0%), #e0d3ba var(--progress, 0%) 100%);
-}
-.game-workspace .lecture-track::-moz-range-track {
-  height: 6px;
-  background: linear-gradient(to right, var(--game-forest) 0 var(--progress, 0%), #e0d3ba var(--progress, 0%) 100%);
-}
-.game-workspace .lecture-track::-webkit-slider-thumb {
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -4px;
-  border: 2px solid var(--game-forest, #284b43);
-  border-radius: 50%;
-  background: var(--game-paper, #fbf5e9);
-}
-.game-workspace .lecture-track::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--game-forest, #284b43);
-  border-radius: 50%;
-  background: var(--game-paper, #fbf5e9);
-}
-.lecture-time { flex: none; color: var(--game-muted, #7c6b55); font-size: var(--game-caption-size, .8125rem); font-variant-numeric: tabular-nums; }
-.lecture-bar > :deep(.game-select) { flex:none; width:4.8rem; }
 </style>
