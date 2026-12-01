@@ -82,12 +82,18 @@ export function useNarrationReview(
       setBusy("");
     }
   }, [courseId, materialId, initialPage]);
+  const lastAppliedJumpSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    lastAppliedJumpSeqRef.current = null;
+  }, [courseId, materialId]);
   useEffect(() => {
     void load();
     void reloadVoices();
   }, [load, reloadVoices]);
   useEffect(() => {
     if (!jumpTarget || !data) return;
+    if (lastAppliedJumpSeqRef.current === jumpTarget.seq) return;
+    lastAppliedJumpSeqRef.current = jumpTarget.seq;
     if (data.pages.some((item) => item.page_no === jumpTarget.pageNo)) {
       setPageNo(jumpTarget.pageNo);
     }

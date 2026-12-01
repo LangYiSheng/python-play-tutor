@@ -338,6 +338,7 @@ export function NarrationPagePreview({
         type="button"
         size="xs"
         variant="outline"
+        className="shrink-0 whitespace-nowrap"
         disabled={!jumpValue.trim()}
         onClick={commitJump}
       >
@@ -390,32 +391,45 @@ export function NarrationPagePreview({
   );
 
   if (isCanvas) {
+    const slideTitle = digest?.title || page.title || "";
     return (
       <div className="flex min-w-0 flex-col gap-1.5 lg:h-full lg:min-h-0 lg:overflow-hidden">
-        <div className="flex shrink-0 items-center gap-1 text-xs">
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!previous}
-            onClick={() => previous && setPageNo(previous)}
-          >
-            <ChevronLeft /> 上一页
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!next}
-            onClick={() => next && setPageNo(next)}
-          >
-            下一页 <ChevronRight />
-          </Button>
-          <span className="hint shrink-0 tabular-nums">
+        <div
+          className="flex shrink-0 items-center gap-1.5 overflow-hidden text-xs"
+          title="支持鼠标滚轮或键盘 ← / → 快速翻页"
+        >
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              size="xs"
+              variant="ghost"
+              className="shrink-0 px-1.5"
+              disabled={!previous}
+              onClick={() => previous && setPageNo(previous)}
+            >
+              <ChevronLeft /> 上一页
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="shrink-0 px-1.5"
+              disabled={!next}
+              onClick={() => next && setPageNo(next)}
+            >
+              下一页 <ChevronRight />
+            </Button>
+          </div>
+          <span className="hint shrink-0 whitespace-nowrap tabular-nums">
             第 {page.page_no} / {data.coverage.pages} 页
           </span>
-          <span className="min-w-0 flex-1 truncate px-1 font-medium text-foreground/85">
-            {digest?.title || page.title || ""}
+          <span
+            className="min-w-0 flex-1 truncate px-1 font-medium text-foreground/85"
+            title={slideTitle || undefined}
+          >
+            {slideTitle}
           </span>
-          <span className="hint hidden shrink-0 text-[11px] xl:inline">滚轮 / ← → 翻页</span>
+          <span className="hint hidden shrink-0 whitespace-nowrap text-[11px] 2xl:inline">
+            滚轮 / ← → 翻页
+          </span>
           {jumpControl}
         </div>
         <div

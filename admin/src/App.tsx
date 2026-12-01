@@ -134,7 +134,6 @@ const pages = [...hubNav, ...globalNav, ...courseNav] as const;
 type Page = (typeof pages)[number]["key"];
 const courseScreens = {
   synthesis: Synthesis,
-  courseware: Courseware,
   assessments: Assessments,
 };
 const legacyCoursewareRoutes = ["curriculum", "materials", "content-list"];
@@ -642,6 +641,17 @@ function Workbench() {
       const initialReview = entry?.initialReview && entry.courseGraph && entry.courseGraph.courseId !== course.id
         ? {} : entry?.initialReview;
       return <KnowledgeGraph courseId={course.id} initialReview={initialReview} />;
+    }
+    if (page === "courseware") {
+      return (
+        <Courseware
+          courseId={course.id}
+          classrooms={classes === null ? null : inCourseAll}
+          classroomsError={classError}
+          onReloadClassrooms={() => setClassListRevision((v) => v + 1)}
+          defaultClassroomId={classroomId}
+        />
+      );
     }
     if (!(page in courseScreens)) return null;
     const Screen = courseScreens[page as keyof typeof courseScreens];

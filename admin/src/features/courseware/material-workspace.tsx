@@ -1,12 +1,37 @@
-import { useState } from "react";
-import { Eye, Headphones, ListTodo, PanelLeftClose, PanelLeftOpen, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Eye,
+  Headphones,
+  HelpCircle,
+  ListTodo,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { NarrationPage } from "@/features/materials/narration/api";
 import { NarrationWorkbench } from "@/features/materials/narration/workbench";
+import { errorMessage } from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
+import { materialBlocksApi, type InsertedPageItem } from "@/lib/material-blocks-api";
 import { materialKindLabel } from "@/lib/material-kind";
-import type { Chapter, Material } from "@/lib/types";
+import type { Chapter, Classroom, Material } from "@/lib/types";
+import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
+import { ExerciseStatsPanel } from "./exercise-stats-panel";
+import { InsertedPagesPanel } from "./inserted-pages-panel";
 import { MaterialKnowledgePanel } from "./material-knowledge-panel";
 
 function statusText(status: string) {
@@ -21,12 +46,18 @@ export function MaterialWorkspace({
   courseId,
   material,
   chapters,
+  classrooms,
+  classroomsError,
+  onReloadClassrooms,
+  defaultClassroomId,
   materialPoints = [],
   chapterPoints = [],
   extractingKnowledge = false,
   taskCount = 0,
   busy,
   treeOpen = true,
+  requestedTab,
+  onConsumeIntent,
   onToggleTree,
   onOpenTasks,
   onExtractKnowledge,
@@ -41,12 +72,18 @@ export function MaterialWorkspace({
   courseId: number;
   material: Material;
   chapters: Chapter[];
+  classrooms?: Classroom[] | null;
+  classroomsError?: string;
+  onReloadClassrooms?: () => void;
+  defaultClassroomId?: number | null;
   materialPoints?: KnowledgePointItem[];
   chapterPoints?: KnowledgePointItem[];
   extractingKnowledge?: boolean;
   taskCount?: number;
   busy: boolean;
   treeOpen?: boolean;
+  requestedTab?: { tab: CoursewareTourTarget; seq: number } | null;
+  onConsumeIntent?: (seq: number) => void;
   onToggleTree?: () => void;
   onOpenTasks?: () => void;
   onExtractKnowledge?: () => void;
@@ -60,16 +97,93 @@ export function MaterialWorkspace({
 }) {
   const [activeTab, setActiveTab] = useState("source");
   const [jumpTarget, setJumpTarget] = useState<{ pageNo: number; seq: number } | null>(null);
+  const [expandVoiceToken, setExpandVoiceToken] = useState(0);
+  const [tourOpen, setTourOpen] = useState(false);
+
+  const [slidePages, setSlidePages] = useState<NarrationPage[] | null>(null);
+  const [insertedPages, setInsertedPages] = useState<InsertedPageItem[]>([]);
+  const [insertedTotalPages, setInsertedTotalPages] = useState(0);
+  const [insertedLoading, setInsertedLoading] = useState(false);
+  const [insertedError, setInsertedError] = useState("");
+  const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
+  const [statsClassroomByMaterial, setStatsClassroomByMaterial] = useState<Record<number, number | null>>({});
+
+  const selectedStatsClassroomId =
+    material.id in statsClassroomByMaterial
+      ? statsClassroomByMaterial[material.id]
+      : (defaultClassroomId ?? null);
+
+  const handleSelectStatsClassroom = useCallback(
+    (classroomId: number | null) => {
+      setStatsClassroomByMaterial((prev) =>
+        prev[material.id] === classroomId ? prev : { ...prev, [material.id]: classroomId },
+      );
+    },
+    [material.id],
+  );
+
   const narratable = ["pdf", "presentation"].includes(material.kind);
   const readyNarratable = narratable && material.status === "ready";
+  const canRetry = Boolean(onRetry && (material.status === "failed" || material.kind === "presentation"));
   const chapterNames = material.chapter_ids
     .map((id) => chapters.find((c) => c.id === id)?.title)
     .filter((v): v is string => Boolean(v));
+
+  const loadInsertedPages = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!readyNarratable) {
+        setInsertedPages([]);
+        setInsertedTotalPages(0);
+        return;
+      }
+      setInsertedLoading(true);
+      setInsertedError("");
+      try {
+        const res = await materialBlocksApi.list(courseId, material.id, signal);
+        if (signal?.aborted) return;
+        const list = Array.isArray(res?.items) ? res.items : [];
+        setInsertedPages(list);
+        setInsertedTotalPages(typeof res?.total_pages === "number" ? res.total_pages : 0);
+      } catch (e) {
+        if (!signal?.aborted) setInsertedError(errorMessage(e));
+      } finally {
+        if (!signal?.aborted) setInsertedLoading(false);
+      }
+    },
+    [courseId, material.id, readyNarratable],
+  );
+
+  useEffect(() => {
+    if (!readyNarratable) return;
+    const controller = new AbortController();
+    void loadInsertedPages(controller.signal);
+    return () => controller.abort();
+  }, [loadInsertedPages, readyNarratable]);
+
+  const applyTourTarget = useCallback((target: CoursewareTourTarget) => {
+    if (target === "voice") {
+      setActiveTab("script");
+      setExpandVoiceToken((n) => n + 1);
+      return;
+    }
+    setActiveTab(target);
+  }, []);
+
+  useEffect(() => {
+    if (!requestedTab || !readyNarratable) return;
+    applyTourTarget(requestedTab.tab);
+    onConsumeIntent?.(requestedTab.seq);
+  }, [requestedTab, readyNarratable, applyTourTarget, onConsumeIntent]);
 
   function jumpToSlide(pageNo: number) {
     setJumpTarget((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
     setActiveTab("source");
   }
+
+  const handleOpenInsertedPage = useCallback((insertedPageId: number) => {
+    setSelectedInsertedId(insertedPageId);
+    setActiveTab("inserted");
+  }, []);
 
   const settingsPane = (
     <div className="space-y-4 rounded-md border p-4 text-sm">
@@ -102,13 +216,13 @@ export function MaterialWorkspace({
           )}
         </div>
       </div>
-      <div className="flex flex-wrap gap-2 pt-2 border-t">
-        {onRetry && (material.status === "failed" || material.kind === "presentation") && (
+      <div className="flex flex-wrap gap-2 border-t pt-2">
+        {canRetry && (
           <Button
             variant={material.status === "failed" ? "default" : "outline"}
             size="sm"
             disabled={busy || material.status === "queued" || material.status === "processing"}
-            onClick={() => onRetry(material)}
+            onClick={() => onRetry?.(material)}
           >
             <RefreshCw /> 重新解析
           </Button>
@@ -128,10 +242,10 @@ export function MaterialWorkspace({
 
   return (
     <section
-      className="flex flex-1 min-w-0 min-h-0 flex-col gap-2 p-3 lg:h-full lg:overflow-hidden"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3 lg:h-full lg:overflow-hidden"
       aria-label={material.title}
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b pb-2">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b pb-2">
         <div className="flex min-w-0 items-center gap-2">
           {onToggleTree && (
             <Button
@@ -146,37 +260,85 @@ export function MaterialWorkspace({
               <span>{treeOpen ? "收起目录" : "展开目录"}</span>
             </Button>
           )}
-          <h2 className="truncate text-base font-semibold">{material.title}</h2>
-          <Badge variant="outline">{materialKindLabel(material.kind)}</Badge>
-          <Badge variant={material.status === "ready" ? "secondary" : "destructive"}>
+          <h2 className="min-w-0 truncate text-base font-semibold" title={material.title}>
+            {material.title}
+          </h2>
+          <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[11px]">
+            {materialKindLabel(material.kind)}
+          </Badge>
+          <Badge
+            variant={material.status === "ready" ? "secondary" : "destructive"}
+            className="h-5 shrink-0 px-1.5 text-[11px]"
+          >
             {statusText(material.status)}
           </Badge>
-          {chapterNames.length > 0 && (
-            <span className="hidden truncate text-xs text-muted-foreground xl:inline">
-              · {chapterNames.join("、")}
-            </span>
-          )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+
+        <div className="flex shrink-0 items-center gap-1.5">
           {onOpenTasks && (
             <Button size="xs" variant={taskCount > 0 ? "secondary" : "outline"} onClick={onOpenTasks}>
               <ListTodo /> 制作任务{taskCount > 0 ? ` ${taskCount}` : ""}
             </Button>
           )}
-          <Button size="xs" variant="outline" disabled={busy || material.status !== "ready"} onClick={() => onPreview(material)}>
-            <Eye /> 预览原件
-          </Button>
           {readyNarratable && (
             <Button size="xs" variant="outline" disabled={busy} onClick={() => onListen(material)}>
               <Headphones /> 试听配音
             </Button>
           )}
-          <Button size="xs" variant="outline" onClick={() => onEdit(material)}>
-            <Pencil /> 编辑资料
-          </Button>
-          <Button size="icon-xs" variant="ghost" aria-label={`删除${material.title}`} onClick={() => onDelete(material)}>
-            <Trash2 />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  aria-label="更多资料操作"
+                />
+              }
+            >
+              <MoreHorizontal /> 更多
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={busy || material.status !== "ready"}
+                onClick={() => onPreview(material)}
+              >
+                <Eye /> 预览原件
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onEdit(material)}>
+                <Pencil /> 编辑资料
+              </DropdownMenuItem>
+              {canRetry && (
+                <DropdownMenuItem
+                  disabled={busy || material.status === "queued" || material.status === "processing"}
+                  onClick={() => onRetry?.(material)}
+                >
+                  <RefreshCw /> 重新解析
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => onDelete(material)}>
+                <Trash2 /> 删除资料
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="rounded-full text-muted-foreground hover:text-foreground"
+                  aria-label="页面使用教程"
+                  onClick={() => setTourOpen(true)}
+                />
+              }
+            >
+              <HelpCircle />
+            </TooltipTrigger>
+            <TooltipContent>此页使用教程</TooltipContent>
+          </Tooltip>
         </div>
       </header>
 
@@ -184,21 +346,26 @@ export function MaterialWorkspace({
         <Tabs
           value={activeTab}
           onValueChange={(value) => setActiveTab(String(value))}
-          className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden"
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden"
         >
           <TabsList variant="line" aria-label="课件工作区" className="shrink-0">
             <TabsTrigger value="source">原文整理</TabsTrigger>
             <TabsTrigger value="script">口播与配音</TabsTrigger>
+            <TabsTrigger value="inserted">
+              随堂练习{insertedPages.length > 0 ? `（${insertedPages.length}）` : ""}
+            </TabsTrigger>
+            <TabsTrigger value="stats">错点统计</TabsTrigger>
             <TabsTrigger value="knowledge">
               知识点{materialPoints.length > 0 ? `（${materialPoints.length}）` : ""}
             </TabsTrigger>
             <TabsTrigger value="settings">资料设置</TabsTrigger>
           </TabsList>
+
           <div
             hidden={activeTab !== "source" && activeTab !== "script"}
             className={
               activeTab === "source" || activeTab === "script"
-                ? "min-h-0 flex-1 overflow-hidden flex flex-col"
+                ? "flex min-h-0 flex-1 flex-col overflow-hidden"
                 : "hidden"
             }
           >
@@ -207,16 +374,64 @@ export function MaterialWorkspace({
               courseId={courseId}
               materialId={material.id}
               title={material.title}
-              initialPage={jumpTarget?.pageNo}
               jumpTarget={jumpTarget}
               materialPoints={materialPoints}
+              insertedPages={insertedPages}
+              onOpenInsertedPage={handleOpenInsertedPage}
+              onPagesLoaded={setSlidePages}
+              expandVoiceSettingsToken={expandVoiceToken}
               onOpenKnowledgeTab={() => setActiveTab("knowledge")}
               onKnowledgeUpdated={onKnowledgeUpdated}
               taskRevision={taskRevision}
               mode={activeTab === "script" ? "script" : "source"}
             />
           </div>
-          <TabsContent value="knowledge" className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col">
+
+          <TabsContent
+            value="inserted"
+            className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col"
+          >
+            <InsertedPagesPanel
+              courseId={courseId}
+              materialId={material.id}
+              hasChapters={material.chapter_ids.length > 0}
+              totalPages={slidePages !== null ? slidePages.length : insertedTotalPages}
+              slidePages={slidePages ?? []}
+              materialPoints={materialPoints}
+              items={insertedPages}
+              loading={insertedLoading}
+              error={insertedError}
+              selectedPageId={selectedInsertedId}
+              onSelectPageId={setSelectedInsertedId}
+              onItemsChanged={setInsertedPages}
+              onReload={() => loadInsertedPages()}
+              onJumpSlide={jumpToSlide}
+            />
+          </TabsContent>
+
+          <TabsContent
+            value="stats"
+            className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col"
+          >
+            {activeTab === "stats" && (
+              <ExerciseStatsPanel
+                courseId={courseId}
+                materialId={material.id}
+                classrooms={classrooms}
+                classroomsError={classroomsError}
+                onReloadClassrooms={onReloadClassrooms}
+                defaultClassroomId={defaultClassroomId}
+                selectedClassroomId={selectedStatsClassroomId}
+                onSelectClassroomId={handleSelectStatsClassroom}
+                onJumpPage={jumpToSlide}
+              />
+            )}
+          </TabsContent>
+
+          <TabsContent
+            value="knowledge"
+            className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col"
+          >
             <MaterialKnowledgePanel
               courseId={courseId}
               material={material}
@@ -227,12 +442,13 @@ export function MaterialWorkspace({
               onJumpPage={jumpToSlide}
             />
           </TabsContent>
-          <TabsContent value="settings" className="flex-1 min-h-0 overflow-y-auto">
+
+          <TabsContent value="settings" className="min-h-0 flex-1 overflow-y-auto">
             {settingsPane}
           </TabsContent>
         </Tabs>
       ) : (
-        <div className="flex-1 min-h-0 space-y-3 overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           {narratable && (
             <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
               {material.status === "failed"
@@ -243,6 +459,12 @@ export function MaterialWorkspace({
           {settingsPane}
         </div>
       )}
+
+      <CoursewareTourDialog
+        open={tourOpen}
+        onOpenChange={setTourOpen}
+        onNavigateStep={readyNarratable ? applyTourTarget : undefined}
+      />
     </section>
   );
 }

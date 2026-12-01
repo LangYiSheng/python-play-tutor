@@ -1,9 +1,8 @@
-import { useMemo, useState } from "react";
-import { Check, Download, Mic, Sparkles, Timer, Volume2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, Download, Mic, SlidersHorizontal, Sparkles, Timer, Volume2 } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -33,15 +32,28 @@ import {
   type PacingPreview,
   type ScriptStylePreset,
 } from "@/lib/course-studio-api";
+import type { InsertedPageItem } from "@/lib/material-blocks-api";
+import type { NarrationPage } from "./api";
 import { CalibrationPanel } from "./calibration-panel";
 import { JobProgressBar } from "./job-progress-bar";
 import { NarrationPageEditor } from "./page-editor";
 import { NarrationPagePreview, NarrationSourceInspector } from "./page-preview";
-import { buildSlidePageGroups, SlidePageRail, type SlideRailMode } from "./slide-page-rail";
+import {
+  buildSlidePageGroups,
+  SlidePageRail,
+  type SlideInsertedPageHint,
+  type SlideRailMode,
+} from "./slide-page-rail";
 import { usePageMedia } from "./use-page-media";
 import { useNarrationReview } from "./use-review";
 
 export type WorkbenchMode = "full" | "source" | "script";
+
+const STYLE_PRESET_LABELS: Record<ScriptStylePreset, string> = {
+  natural: "自然授课",
+  concise: "精炼干货",
+  conversational: "启发互动",
+};
 
 export function NarrationWorkbench({
   courseId,
@@ -50,6 +62,10 @@ export function NarrationWorkbench({
   initialPage,
   mode = "full",
   materialPoints = [],
+  insertedPages = [],
+  onOpenInsertedPage,
+  onPagesLoaded,
+  expandVoiceSettingsToken = 0,
   onOpenKnowledgeTab,
   onKnowledgeUpdated,
   taskRevision = 0,
@@ -61,6 +77,10 @@ export function NarrationWorkbench({
   initialPage?: number;
   mode?: WorkbenchMode;
   materialPoints?: KnowledgePointItem[];
+  insertedPages?: InsertedPageItem[];
+  onOpenInsertedPage?: (insertedPageId: number) => void;
+  onPagesLoaded?: (pages: NarrationPage[]) => void;
+  expandVoiceSettingsToken?: number;
   onOpenKnowledgeTab?: () => void;
   onKnowledgeUpdated?: () => void;
   taskRevision?: number;
@@ -107,9 +127,28 @@ export function NarrationWorkbench({
   const [pacingInfo, setPacingInfo] = useState<PacingPreview | null>(null);
   const [pacingBusy, setPacingBusy] = useState(false);
   const [voicesOpen, setVoicesOpen] = useState(false);
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
   const [mismatchConfirmOpen, setMismatchConfirmOpen] = useState(false);
   const [customInstructionOpen, setCustomInstructionOpen] = useState(false);
   const [customInstructionDraft, setCustomInstructionDraft] = useState("");
+
+  useEffect(() => {
+    if (expandVoiceSettingsToken > 0) {
+      setVoiceSettingsOpen(true);
+    }
+  }, [expandVoiceSettingsToken]);
+
+  useEffect(() => {
+    if (jumpTarget?.seq) {
+      setTab("review");
+    }
+  }, [jumpTarget?.seq]);
+
+  useEffect(() => {
+    if (data?.pages) {
+      onPagesLoaded?.(data.pages);
+    }
+  }, [data?.pages, onPagesLoaded]);
 
   const readyMyVoices = useMemo(() => myVoices.filter((v) => v.status === "ready"), [myVoices]);
   const voiceSelectValue =
@@ -231,6 +270,26 @@ export function NarrationWorkbench({
     [data?.pages, materialPoints, materialId],
   );
   const currentPagePoints = page ? (pointsByPage.get(page.page_no) ?? []) : [];
+  const insertedPagesByAfterPage = useMemo(() => {
+    const map = new Map<number, SlideInsertedPageHint>();
+    for (const item of insertedPages) {
+      const qCount = item.questions?.length ?? item.config?.question_ids?.length ?? 0;
+      const existing = map.get(item.after_page_no);
+      if (existing) {
+        existing.count += 1;
+        existing.questionCount += qCount;
+        existing.required = existing.required || item.required;
+      } else {
+        map.set(item.after_page_no, {
+          count: 1,
+          questionCount: qCount,
+          firstPageId: item.id,
+          required: item.required,
+        });
+      }
+    }
+    return map;
+  }, [insertedPages]);
 
   async function handleExport(kind: "source" | "script", fmt: "docx" | "md") {
     setExporting(true);
@@ -279,11 +338,30 @@ export function NarrationWorkbench({
       railMode={railMode}
       onRailModeChange={setRailMode}
       fullHeight={fullHeight}
+      insertedPagesByAfterPage={insertedPagesByAfterPage}
+      onOpenInsertedPage={onOpenInsertedPage}
     />
   );
 
   const showSourceExport = mode === "source" || mode === "full";
   const showScriptExport = mode === "script" || mode === "full";
+  const digestedCount = data.pages.filter((p) => Boolean(p.digest?.text?.trim())).length;
+  const activeVoiceLabel =
+    audioState?.voice_name ||
+    (currentVoiceMode === "auto" && defaultPersonalVoice ? defaultPersonalVoice.name : "") ||
+    audioState?.system_voice ||
+    audioState?.voice ||
+    "默认音色";
+  const activeSpeedLabel = audioState?.effective_speed ? `${audioState.effective_speed}x` : "默认语速";
+  const activeInstructionLabel = !audioState?.instruction_supported
+    ? ""
+    : instructionSelectValue === "inherit"
+      ? "默认语气"
+      : instructionSelectValue === "none"
+        ? "无风格指令"
+        : instructionSelectValue.startsWith("preset:")
+          ? (instructionPresets.find((p) => p.id === instructionSelectValue.slice("preset:".length))?.label ?? "预设语气")
+          : "自定义语气";
 
   return (
     <Tabs
@@ -358,21 +436,36 @@ export function NarrationWorkbench({
           </DropdownMenu>
         )}
 
-        <div className="flex flex-wrap items-center gap-1 text-[11px]">
-          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">共 {data.coverage.pages} 页</Badge>
+        <div
+          aria-label="课件进度摘要"
+          className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-muted/45 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums"
+        >
+          <span className="font-medium text-foreground/85">共 {data.coverage.pages} 页</span>
           {mode === "source" && (
-            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">
-              已整理 {data.pages.filter((p) => Boolean(p.digest?.text?.trim())).length}
-            </Badge>
+            <>
+              <span aria-hidden="true" className="text-border">·</span>
+              <span>已整理 {digestedCount}</span>
+            </>
           )}
-          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">已生成 {data.coverage.covered}</Badge>
-          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">待审 {data.coverage.draft}</Badge>
-          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">已接受 {data.coverage.accepted}</Badge>
+          {mode === "full" && (
+            <>
+              <span aria-hidden="true" className="text-border">·</span>
+              <span>已生成 {data.coverage.covered}</span>
+            </>
+          )}
+          <span aria-hidden="true" className="text-border">·</span>
+          <span className={data.coverage.draft > 0 ? "font-medium text-amber-700" : undefined}>
+            待审 {data.coverage.draft}
+          </span>
+          <span aria-hidden="true" className="text-border">·</span>
+          <span className={data.coverage.accepted > 0 ? "font-medium text-emerald-700" : undefined}>
+            已接受 {data.coverage.accepted}
+          </span>
           {data.coverage.stale > 0 && (
-            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">已失效 {data.coverage.stale}</Badge>
-          )}
-          {!fullHeight && data.coverage.missing > 0 && (
-            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">未生成 {data.coverage.missing}</Badge>
+            <>
+              <span aria-hidden="true" className="text-border">·</span>
+              <span className="text-amber-700">已失效 {data.coverage.stale}</span>
+            </>
           )}
         </div>
 
@@ -395,167 +488,226 @@ export function NarrationWorkbench({
       </div>
 
       {mode !== "source" && (
-        <div className="flex shrink-0 flex-wrap items-center gap-3 rounded-md border bg-muted/20 px-3 py-1.5 text-xs">
-          <div className="flex items-center gap-2">
-            <Label htmlFor="narration-style" className="text-xs font-medium">授课风格</Label>
-            <SelectField
-              id="narration-style"
-              value={stylePreset}
-              onValueChange={(v) => setStylePreset(v as ScriptStylePreset)}
-              className="h-7 w-28 text-xs"
-            >
-              <option value="natural">自然授课</option>
-              <option value="concise">精炼干货</option>
-              <option value="conversational">启发互动</option>
-            </SelectField>
-          </div>
-          <Input
-            aria-label="补充风格要求"
-            placeholder="可选：补充口吻或举例要求"
-            className="h-7 w-48 text-xs"
-            value={customStyle}
-            maxLength={300}
-            onChange={(e) => setCustomStyle(e.target.value)}
-          />
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <Checkbox checked={usePacing} onCheckedChange={setUsePacing} />
-            <span>按节节奏控制</span>
-          </label>
-          {usePacing && (
-            <div className="flex items-center gap-1.5">
-              <span>单节</span>
-              <Input
-                type="number"
-                aria-label="单节目标分钟"
-                className="h-7 w-16 text-xs"
-                min={1}
-                max={120}
-                value={sectionMinutes}
-                onChange={(e) => setSectionMinutes(Math.max(1, Number(e.target.value) || 10))}
-              />
-              <span>分 · 整章上限</span>
-              <Input
-                type="number"
-                aria-label="整章上限分钟"
-                className="h-7 w-16 text-xs"
-                min={5}
-                max={600}
-                value={chapterMinutes}
-                onChange={(e) => setChapterMinutes(Math.max(5, Number(e.target.value) || 90))}
-              />
-              <span>分</span>
+        <div className="shrink-0 rounded-md border bg-muted/20 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
+              <SlidersHorizontal size={13} className="shrink-0 text-muted-foreground" />
+              <span className="font-medium text-foreground">音色：{activeVoiceLabel}</span>
+              {audioState && audioState.model !== "deepseek" && (
+                <>
+                  <span aria-hidden="true" className="text-border">·</span>
+                  <span>语速：{activeSpeedLabel}</span>
+                </>
+              )}
+              {activeInstructionLabel && (
+                <>
+                  <span aria-hidden="true" className="text-border">·</span>
+                  <span>语气：{activeInstructionLabel}</span>
+                </>
+              )}
+              <span aria-hidden="true" className="text-border">·</span>
+              <span>风格：{STYLE_PRESET_LABELS[stylePreset]}</span>
+              {usePacing && (
+                <>
+                  <span aria-hidden="true" className="text-border">·</span>
+                  <span>单节 {sectionMinutes} 分</span>
+                </>
+              )}
+              {pacingInfo && (
+                <>
+                  <span aria-hidden="true" className="text-border">·</span>
+                  <span className="truncate">{pacingInfo.summary}</span>
+                </>
+              )}
             </div>
-          )}
-          <Button size="xs" variant="ghost" disabled={pacingBusy} onClick={() => void checkPacing()}>
-            <Timer /> {pacingBusy ? "测算中…" : "测算节奏"}
-          </Button>
-          {pacingInfo && <span className="text-muted-foreground">{pacingInfo.summary}</span>}
-
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Label htmlFor="narration-voice-picker" className="text-xs font-medium">
-              配音音色
-            </Label>
-            <SelectField
-              id="narration-voice-picker"
-              aria-label="配音音色"
-              disabled={busyNow}
-              value={voiceSelectValue}
-              onValueChange={handleVoiceSelection}
-              className="h-7 min-w-40 max-w-56 text-xs"
-            >
-              <option value="auto">
-                自动（默认：{defaultPersonalVoice ? defaultPersonalVoice.name : audioState?.system_voice || audioState?.voice || "系统音色"}）
-              </option>
-              {readyMyVoices.map((v) => (
-                <option key={v.id} value={`custom:${v.id}`}>
-                  我的声音：{v.name}{v.is_default ? "（默认）" : ""}
-                </option>
-              ))}
-              <option value="system">
-                系统默认（{audioState?.system_voice || audioState?.voice || "全站音色"}）
-              </option>
-              <option value="__manage__">＋ 复刻 / 管理我的声音…</option>
-            </SelectField>
             <Button
+              type="button"
               size="xs"
-              variant="outline"
-              disabled={busyNow}
-              onClick={() => setVoicesOpen(true)}
+              variant="ghost"
+              aria-expanded={voiceSettingsOpen}
+              onClick={() => setVoiceSettingsOpen((prev) => !prev)}
             >
-              <Mic /> 我的声音
-            </Button>
-            {audioState?.instruction_supported && (
-              <>
-                <Label htmlFor="narration-instruction-picker" className="text-xs font-medium">
-                  朗读语气
-                </Label>
-                <SelectField
-                  id="narration-instruction-picker"
-                  aria-label="朗读语气"
-                  disabled={busyNow}
-                  value={customInstructionOpen ? "custom" : instructionSelectValue}
-                  onValueChange={handleInstructionSelection}
-                  className="h-7 w-28 text-xs"
-                >
-                  <option value="inherit">跟随默认</option>
-                  {instructionPresets.map((preset) => (
-                    <option key={preset.id} value={`preset:${preset.id}`}>
-                      {preset.label}
-                    </option>
-                  ))}
-                  <option value="none">关闭指令</option>
-                  <option value="custom">自定义…</option>
-                </SelectField>
-              </>
-            )}
-            {audioState && audioState.model !== "deepseek" && (
-              <SelectField
-                aria-label="合成语速"
-                disabled={busyNow}
-                value={speedSelectValue}
-                onValueChange={handleSpeedSelection}
-                className="h-7 w-24 text-xs"
-              >
-                <option value="inherit">
-                  语速 {audioState.effective_speed ? `${audioState.effective_speed}x` : "默认"}
-                </option>
-                <option value="0.95">0.95x</option>
-                <option value="1">1.0x</option>
-                <option value="1.05">1.05x</option>
-                <option value="1.1">1.1x</option>
-                <option value="1.15">1.15x</option>
-                <option value="1.2">1.2x</option>
-              </SelectField>
-            )}
-          </div>
-          {customInstructionOpen && audioState?.instruction_supported && (
-            <div className="flex w-full flex-wrap items-center gap-1.5 pt-1 border-t">
-              <Input
-                aria-label="自定义朗读风格指令"
-                className="h-7 min-w-56 flex-1 text-xs"
-                maxLength={200}
-                value={customInstructionDraft}
-                placeholder="例如：请用自然连贯的普通话大学课堂授课语气朗读，句中不要多余停顿。"
-                onChange={(e) => setCustomInstructionDraft(e.target.value)}
+              <span>{voiceSettingsOpen ? "收起配音与风格设置" : "展开配音与风格设置"}</span>
+              <ChevronDown
+                size={13}
+                className={`transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                  voiceSettingsOpen ? "rotate-180" : ""
+                }`}
               />
-              <Button
-                size="xs"
-                disabled={busyNow}
-                onClick={() => {
-                  setCustomInstructionOpen(false);
-                  void selectMaterialVoice(currentVoiceMode, currentVoiceId, {
-                    speechInstruction: customInstructionDraft.trim(),
-                    note: customInstructionDraft.trim() ? "已保存自定义朗读风格指令" : "已关闭本课件朗读风格指令",
-                  });
-                }}
-              >
-                应用指令
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => setCustomInstructionOpen(false)}>
-                取消
-              </Button>
+            </Button>
+          </div>
+
+          <div
+            aria-hidden={!voiceSettingsOpen || undefined}
+            inert={!voiceSettingsOpen || undefined}
+            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              voiceSettingsOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="overflow-hidden">
+              <div className="flex flex-wrap items-center gap-3 border-t px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="narration-style" className="text-xs font-medium">授课风格</Label>
+                  <SelectField
+                    id="narration-style"
+                    value={stylePreset}
+                    onValueChange={(v) => setStylePreset(v as ScriptStylePreset)}
+                    className="h-7 w-28 text-xs"
+                  >
+                    <option value="natural">自然授课</option>
+                    <option value="concise">精炼干货</option>
+                    <option value="conversational">启发互动</option>
+                  </SelectField>
+                </div>
+                <Input
+                  aria-label="补充风格要求"
+                  placeholder="可选：补充口吻或举例要求"
+                  className="h-7 w-48 text-xs"
+                  value={customStyle}
+                  maxLength={300}
+                  onChange={(e) => setCustomStyle(e.target.value)}
+                />
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <Checkbox checked={usePacing} onCheckedChange={setUsePacing} />
+                  <span>按节节奏控制</span>
+                </label>
+                {usePacing && (
+                  <div className="flex items-center gap-1.5">
+                    <span>单节</span>
+                    <Input
+                      type="number"
+                      aria-label="单节目标分钟"
+                      className="h-7 w-16 text-xs"
+                      min={1}
+                      max={120}
+                      value={sectionMinutes}
+                      onChange={(e) => setSectionMinutes(Math.max(1, Number(e.target.value) || 10))}
+                    />
+                    <span>分 · 整章上限</span>
+                    <Input
+                      type="number"
+                      aria-label="整章上限分钟"
+                      className="h-7 w-16 text-xs"
+                      min={5}
+                      max={600}
+                      value={chapterMinutes}
+                      onChange={(e) => setChapterMinutes(Math.max(5, Number(e.target.value) || 90))}
+                    />
+                    <span>分</span>
+                  </div>
+                )}
+                <Button size="xs" variant="ghost" disabled={pacingBusy} onClick={() => void checkPacing()}>
+                  <Timer /> {pacingBusy ? "测算中…" : "测算节奏"}
+                </Button>
+
+                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                  <Label htmlFor="narration-voice-picker" className="text-xs font-medium">
+                    配音音色
+                  </Label>
+                  <SelectField
+                    id="narration-voice-picker"
+                    aria-label="配音音色"
+                    disabled={busyNow}
+                    value={voiceSelectValue}
+                    onValueChange={handleVoiceSelection}
+                    className="h-7 min-w-40 max-w-56 text-xs"
+                  >
+                    <option value="auto">
+                      自动（默认：{defaultPersonalVoice ? defaultPersonalVoice.name : audioState?.system_voice || audioState?.voice || "系统音色"}）
+                    </option>
+                    {readyMyVoices.map((v) => (
+                      <option key={v.id} value={`custom:${v.id}`}>
+                        我的声音：{v.name}{v.is_default ? "（默认）" : ""}
+                      </option>
+                    ))}
+                    <option value="system">
+                      系统默认（{audioState?.system_voice || audioState?.voice || "全站音色"}）
+                    </option>
+                    <option value="__manage__">＋ 复刻 / 管理我的声音…</option>
+                  </SelectField>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busyNow}
+                    onClick={() => setVoicesOpen(true)}
+                  >
+                    <Mic /> 我的声音
+                  </Button>
+                  {audioState?.instruction_supported && (
+                    <>
+                      <Label htmlFor="narration-instruction-picker" className="text-xs font-medium">
+                        朗读语气
+                      </Label>
+                      <SelectField
+                        id="narration-instruction-picker"
+                        aria-label="朗读语气"
+                        disabled={busyNow}
+                        value={customInstructionOpen ? "custom" : instructionSelectValue}
+                        onValueChange={handleInstructionSelection}
+                        className="h-7 w-28 text-xs"
+                      >
+                        <option value="inherit">跟随默认</option>
+                        {instructionPresets.map((preset) => (
+                          <option key={preset.id} value={`preset:${preset.id}`}>
+                            {preset.label}
+                          </option>
+                        ))}
+                        <option value="none">关闭指令</option>
+                        <option value="custom">自定义…</option>
+                      </SelectField>
+                    </>
+                  )}
+                  {audioState && audioState.model !== "deepseek" && (
+                    <SelectField
+                      aria-label="合成语速"
+                      disabled={busyNow}
+                      value={speedSelectValue}
+                      onValueChange={handleSpeedSelection}
+                      className="h-7 w-24 text-xs"
+                    >
+                      <option value="inherit">
+                        语速 {audioState.effective_speed ? `${audioState.effective_speed}x` : "默认"}
+                      </option>
+                      <option value="0.95">0.95x</option>
+                      <option value="1">1.0x</option>
+                      <option value="1.05">1.05x</option>
+                      <option value="1.1">1.1x</option>
+                      <option value="1.15">1.15x</option>
+                      <option value="1.2">1.2x</option>
+                    </SelectField>
+                  )}
+                </div>
+                {customInstructionOpen && audioState?.instruction_supported && (
+                  <div className="flex w-full flex-wrap items-center gap-1.5 border-t pt-1">
+                    <Input
+                      aria-label="自定义朗读风格指令"
+                      className="h-7 min-w-56 flex-1 text-xs"
+                      maxLength={200}
+                      value={customInstructionDraft}
+                      placeholder="例如：请用自然连贯的普通话大学课堂授课语气朗读，句中不要多余停顿。"
+                      onChange={(e) => setCustomInstructionDraft(e.target.value)}
+                    />
+                    <Button
+                      size="xs"
+                      disabled={busyNow}
+                      onClick={() => {
+                        setCustomInstructionOpen(false);
+                        void selectMaterialVoice(currentVoiceMode, currentVoiceId, {
+                          speechInstruction: customInstructionDraft.trim(),
+                          note: customInstructionDraft.trim() ? "已保存自定义朗读风格指令" : "已关闭本课件朗读风格指令",
+                        });
+                      }}
+                    >
+                      应用指令
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={() => setCustomInstructionOpen(false)}>
+                      取消
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
 

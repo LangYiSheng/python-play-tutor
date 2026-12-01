@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { BookOpen, Eye, Headphones, Link2, ListTodo, PanelLeftOpen, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import { BookOpen, Eye, Headphones, HelpCircle, Link2, ListTodo, PanelLeftOpen, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CurriculumDialog } from "@/features/content-workspace/curriculum-dialog";
 import { useTaskCommands } from "@/features/content-workspace/task-queue";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
@@ -20,9 +21,10 @@ import { useMaterialEditor } from "@/features/materials/use-editor";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { courseStudioApi, useCourseStudioJobs, type KnowledgeOverview, type CourseStudioJob } from "@/lib/course-studio-api";
 import { materialKindLabel } from "@/lib/material-kind";
-import type { Chapter, Course, Material } from "@/lib/types";
+import type { Chapter, Classroom, Course, Material } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { ChapterTree } from "./chapter-tree";
+import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
 import { DropImportOverlay, filterUploadableCourseFiles, uploadMaterialsBatch } from "./drop-import-overlay";
 import { MaterialTasksDialog } from "./material-tasks-dialog";
 import { MaterialWorkspace } from "./material-workspace";
@@ -72,11 +74,44 @@ function AttachMaterial({ courseId, chapter, materials, onClose, onAttached }: {
   </Dialog>;
 }
 
-export function CoursewarePage({ courseId }: { courseId: number }) {
-  return <CoursewareInner key={courseId} courseId={courseId} />;
+export function CoursewarePage({
+  courseId,
+  classrooms,
+  classroomsError,
+  onReloadClassrooms,
+  defaultClassroomId,
+}: {
+  courseId: number;
+  classrooms?: Classroom[] | null;
+  classroomsError?: string;
+  onReloadClassrooms?: () => void;
+  defaultClassroomId?: number | null;
+}) {
+  return (
+    <CoursewareInner
+      key={courseId}
+      courseId={courseId}
+      classrooms={classrooms}
+      classroomsError={classroomsError}
+      onReloadClassrooms={onReloadClassrooms}
+      defaultClassroomId={defaultClassroomId}
+    />
+  );
 }
 
-function CoursewareInner({ courseId }: { courseId: number }) {
+function CoursewareInner({
+  courseId,
+  classrooms,
+  classroomsError,
+  onReloadClassrooms,
+  defaultClassroomId,
+}: {
+  courseId: number;
+  classrooms?: Classroom[] | null;
+  classroomsError?: string;
+  onReloadClassrooms?: () => void;
+  defaultClassroomId?: number | null;
+}) {
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
   const knowledge = useResource<KnowledgeOverview>(`/teacher/courses/${courseId}/course-studio/knowledge`);
@@ -129,6 +164,8 @@ function CoursewareInner({ courseId }: { courseId: number }) {
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchSkipped, setBatchSkipped] = useState<{ filename: string; reason: string }[]>([]);
   const [treeOpen, setTreeOpen] = useState(true);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [requestedTab, setRequestedTab] = useState<{ tab: CoursewareTourTarget; seq: number } | null>(null);
   const dragDepth = useRef(0);
 
   function toggleTree(next?: boolean) {
@@ -300,7 +337,12 @@ function CoursewareInner({ courseId }: { courseId: number }) {
     }
   }
 
-  function openMaterial(mat: Material, cid?: number | null) {
+  const consumeRequestedTab = useCallback((seq: number) => {
+    setRequestedTab((prev) => (prev && prev.seq === seq ? null : prev));
+  }, []);
+
+  function openMaterial(mat: Material, cid?: number | null, preserveIntent = false) {
+    if (!preserveIntent) setRequestedTab(null);
     setSelectedMaterialId(mat.id);
     if (cid !== undefined && cid !== null) setSelectedChapterId(cid);
     if (["pdf", "presentation"].includes(mat.kind)) {
@@ -348,6 +390,23 @@ function CoursewareInner({ courseId }: { courseId: number }) {
   const dropTargetLabel = activeChapter
     ? `PPT / PDF 自动按名称新建章节；其他资料归入「第 ${activeChapter.order_index} 章 · ${activeChapter.title}」`
     : "PPT / PDF 自动按名称新建章节；其他资料进入未归类";
+
+  function handleChapterTourNavigate(target: CoursewareTourTarget) {
+    const candidate =
+      chapterMaterials.find((m) => ["pdf", "presentation"].includes(m.kind) && m.status === "ready") ??
+      materials.find((m) => ["pdf", "presentation"].includes(m.kind) && m.status === "ready") ??
+      null;
+    if (!candidate) {
+      toast.add({
+        title: "当前还没有已就绪的 PDF / PPT 课件",
+        description: "请先上传或拖入课件文件，解析完成后即可体验该步骤。",
+        type: "info",
+      });
+      return;
+    }
+    setRequestedTab((prev) => ({ tab: target, seq: (prev?.seq ?? 0) + 1 }));
+    openMaterial(candidate, candidate.chapter_ids[0] ?? activeChapterId, true);
+  }
 
   return (
     <div
@@ -424,8 +483,16 @@ function CoursewareInner({ courseId }: { courseId: number }) {
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 min-h-0 flex-col gap-3 lg:flex-row lg:overflow-hidden">
-          {treeOpen && (
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+          <div
+            aria-hidden={!treeOpen || undefined}
+            inert={!treeOpen || undefined}
+            className={`flex shrink-0 flex-col transition-[width,opacity,max-height,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:h-full lg:min-h-0 lg:overflow-hidden ${
+              treeOpen
+                ? "mb-3 max-h-[60vh] opacity-100 lg:mb-0 lg:mr-3 lg:max-h-none lg:w-60"
+                : "pointer-events-none mb-0 max-h-0 overflow-hidden opacity-0 lg:mr-0 lg:w-0"
+            }`}
+          >
             <ChapterTree
               chapters={chapters}
               materials={materials}
@@ -434,6 +501,7 @@ function CoursewareInner({ courseId }: { courseId: number }) {
               selectedChapterId={activeMaterial ? null : activeChapterId}
               selectedMaterialId={activeMaterial?.id ?? null}
               onSelectChapter={(cid) => {
+                setRequestedTab(null);
                 setSelectedChapterId(cid);
                 setSelectedMaterialId(null);
               }}
@@ -450,7 +518,7 @@ function CoursewareInner({ courseId }: { courseId: number }) {
               onRetryMaterial={(mat) => void retryMaterial(mat)}
               onCollapse={() => toggleTree(false)}
             />
-          )}
+          </div>
 
           {activeMaterial ? (
             <MaterialWorkspace
@@ -458,12 +526,18 @@ function CoursewareInner({ courseId }: { courseId: number }) {
               courseId={courseId}
               material={activeMaterial}
               chapters={chapters}
+              classrooms={classrooms}
+              classroomsError={classroomsError}
+              onReloadClassrooms={onReloadClassrooms}
+              defaultClassroomId={defaultClassroomId}
               materialPoints={materialPoints}
               chapterPoints={chapterPoints}
               extractingKnowledge={extractingKnowledge}
               taskCount={taskJobs.length}
               busy={previewBusy}
               treeOpen={treeOpen}
+              requestedTab={requestedTab}
+              onConsumeIntent={consumeRequestedTab}
               onToggleTree={() => toggleTree()}
               onOpenTasks={() => setTasksOpen(true)}
               onExtractKnowledge={() => void extractMaterialKnowledge(activeMaterial)}
@@ -476,7 +550,7 @@ function CoursewareInner({ courseId }: { courseId: number }) {
               onRetry={(m) => void retryMaterial(m)}
             />
           ) : activeChapter ? (
-            <section key={activeChapter.id} className="page-enter flex flex-1 min-w-0 min-h-0 flex-col gap-4 overflow-y-auto p-5" aria-label={activeChapter.title}>
+            <section key={activeChapter.id} className="page-enter flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5" aria-label={activeChapter.title}>
               <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
                 <div className="flex items-center gap-2">
                   {!treeOpen && (
@@ -496,7 +570,7 @@ function CoursewareInner({ courseId }: { courseId: number }) {
                   </h2>
                   <Badge variant="secondary">{chapterMaterials.length} 份资料</Badge>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     variant={taskJobs.length > 0 ? "secondary" : "outline"}
@@ -512,6 +586,23 @@ function CoursewareInner({ courseId }: { courseId: number }) {
                   <Button size="sm" onClick={() => openUpload(activeChapter.id)}>
                     <Upload /> 上传资料到此章
                   </Button>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          className="rounded-full text-muted-foreground hover:text-foreground"
+                          aria-label="页面使用教程"
+                          onClick={() => setTourOpen(true)}
+                        />
+                      }
+                    >
+                      <HelpCircle />
+                    </TooltipTrigger>
+                    <TooltipContent>此页使用教程</TooltipContent>
+                  </Tooltip>
                 </div>
               </header>
               {chapterMaterials.length === 0 ? (
@@ -602,6 +693,11 @@ function CoursewareInner({ courseId }: { courseId: number }) {
           if (target) openMaterial(target, target.chapter_ids[0] ?? null);
         }}
         request={taskCommands.request}
+      />
+      <CoursewareTourDialog
+        open={tourOpen}
+        onOpenChange={setTourOpen}
+        onNavigateStep={handleChapterTourNavigate}
       />
     </div>
   );

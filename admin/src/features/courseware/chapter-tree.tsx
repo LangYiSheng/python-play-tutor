@@ -6,6 +6,7 @@ import {
   Film,
   FolderOpen,
   Headphones,
+  MoreHorizontal,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -18,7 +19,6 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -26,14 +26,21 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { materialKindLabel } from "@/lib/material-kind";
 import type { Chapter, Material } from "@/lib/types";
 
 function MaterialIcon({ kind }: { kind: string }) {
-  if (kind === "presentation") return <Presentation size={14} className="shrink-0 text-muted-foreground" />;
-  if (kind === "video") return <Film size={14} className="shrink-0 text-muted-foreground" />;
-  return <FileText size={14} className="shrink-0 text-muted-foreground" />;
+  if (kind === "presentation") return <Presentation size={14} className="shrink-0 opacity-75" />;
+  if (kind === "video") return <Film size={14} className="shrink-0 opacity-75" />;
+  return <FileText size={14} className="shrink-0 opacity-75" />;
 }
 
 const kindBadge = materialKindLabel;
@@ -107,11 +114,11 @@ export function ChapterTree({
             <button
               type="button"
               aria-current={matActive ? "true" : undefined}
-              className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs ${
-                matActive ? "bg-primary text-primary-foreground" : "hover:bg-muted"
+              className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none ${
+                matActive ? "bg-primary text-primary-foreground font-medium" : "text-foreground/85 hover:bg-muted/80"
               }`}
               onClick={() => onSelectMaterial(m, chapterId)}
-              title={`${m.title}（${kindBadge(m.kind)}，右键可编辑或删除）`}
+              title={`${m.title}（${kindBadge(m.kind)}）`}
             >
               <MaterialIcon kind={m.kind} />
               <span className="min-w-0 flex-1 truncate">{m.title}</span>
@@ -178,10 +185,10 @@ export function ChapterTree({
 
   return (
     <aside
-      className="panel-slide-left border-b border-border/60 lg:border-b-0 lg:border-r flex flex-col gap-2 p-2.5 lg:h-full lg:min-h-0 lg:w-56 shrink-0"
+      className="flex min-h-0 max-h-[60vh] w-full flex-1 flex-col gap-2 border-b border-border/60 p-2.5 lg:h-full lg:max-h-none lg:w-60 lg:border-r lg:border-b-0"
       aria-label="章节与资料目录"
     >
-      <div className="flex items-center justify-between gap-1 shrink-0">
+      <div className="flex shrink-0 items-center justify-between gap-1">
         <span className="px-0.5 text-xs font-medium text-muted-foreground">章节目录</span>
         {onCollapse && (
           <Button
@@ -196,7 +203,8 @@ export function ChapterTree({
           </Button>
         )}
       </div>
-      <div className="flex gap-1.5 shrink-0">
+
+      <div className="flex shrink-0 gap-1.5">
         <Button size="xs" className="flex-1" onClick={onAddChapter}>
           <Plus /> 新增章节
         </Button>
@@ -204,8 +212,9 @@ export function ChapterTree({
           <Upload /> 上传资料
         </Button>
       </div>
+
       <div className="relative shrink-0">
-        <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-muted-foreground" />
+        <Search size={14} className="pointer-events-none absolute left-2.5 top-2 text-muted-foreground" />
         <Input
           aria-label="筛选章节或资料"
           placeholder="搜索章节或资料"
@@ -215,7 +224,7 @@ export function ChapterTree({
         />
       </div>
 
-      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">
         {chapters.map((ch) => {
           const chMaterials = materials.filter((m) => m.chapter_ids.includes(ch.id));
           const visibleMats = chMaterials.filter(matchesMaterial);
@@ -225,53 +234,75 @@ export function ChapterTree({
           const active = selectedChapterId === ch.id && selectedMaterialId === null;
 
           return (
-            <div key={ch.id} className="rounded-md border border-border/60 bg-background">
+            <div key={ch.id} className="rounded-lg">
               <ContextMenu>
                 <ContextMenuTrigger>
                   <div
-                    className={`group flex items-center gap-1 px-2 py-1.5 text-sm ${
-                      active ? "bg-accent font-medium text-accent-foreground" : "hover:bg-muted/60"
+                    className={`group flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm transition-colors motion-reduce:transition-none ${
+                      active
+                        ? "bg-accent font-medium text-accent-foreground"
+                        : "hover:bg-muted/70"
                     }`}
                   >
                     <button
                       type="button"
                       aria-expanded={isOpen}
                       aria-label={`${isOpen ? "折叠" : "展开"}${ch.title}`}
-                      className="p-0.5 text-muted-foreground hover:text-foreground"
+                      className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
                       onClick={() => setCollapsed((prev) => ({ ...prev, [ch.id]: isOpen }))}
                     >
                       <ChevronDown
                         size={14}
-                        className={`transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${isOpen ? "" : "-rotate-90"}`}
+                        className={`transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                          isOpen ? "" : "-rotate-90"
+                        }`}
                       />
                     </button>
                     <button
                       type="button"
                       aria-current={active ? "true" : undefined}
-                      className="min-w-0 flex-1 truncate text-left"
+                      className="min-w-0 flex-1 truncate text-left text-[13px]"
                       onClick={() => onSelectChapter(ch.id)}
                       title={`第 ${ch.order_index} 章 ${ch.title}`}
                     >
-                      <span className="mr-1 text-xs text-muted-foreground">{ch.order_index}.</span>
+                      <span className="mr-1 text-xs text-muted-foreground tabular-nums">
+                        {ch.order_index}.
+                      </span>
                       {ch.title}
                     </button>
-                    <span className="text-xs text-muted-foreground tabular-nums">{chMaterials.length}</span>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={`编辑${ch.title}`}
-                      onClick={() => onEditChapter(ch)}
+                    <span
+                      className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums"
+                      aria-label={`${chMaterials.length} 份资料`}
                     >
-                      <Pencil />
-                    </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={`删除${ch.title}`}
-                      onClick={() => onDeleteChapter(ch)}
-                    >
-                      <Trash2 />
-                    </Button>
+                      {chMaterials.length}
+                    </span>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={`更多章节操作：${ch.title}`}
+                            className="shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 motion-reduce:transition-none"
+                          />
+                        }
+                      >
+                        <MoreHorizontal />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => onUploadMaterial(ch.id)}>
+                          <Upload /> 上传资料到此章
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onEditChapter(ch)}>
+                          <Pencil /> 编辑章节
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => onDeleteChapter(ch)}>
+                          <Trash2 /> 删除章节
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
@@ -287,24 +318,31 @@ export function ChapterTree({
                   </ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>
-              <Collapsible open={isOpen}>
-                <CollapsibleContent>
-                  <ul className="space-y-0.5 border-t border-border/50 px-1.5 py-1">
+
+              <div
+                aria-hidden={!isOpen || undefined}
+                inert={!isOpen || undefined}
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                  isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <ul className="space-y-0.5 py-1 pl-4 pr-0.5">
                     {visibleMats.length === 0 ? (
                       <li className="px-2 py-1 text-xs text-muted-foreground">暂无关联资料</li>
                     ) : (
                       visibleMats.map((m) => renderMaterialRow(m, ch.id))
                     )}
                   </ul>
-                </CollapsibleContent>
-              </Collapsible>
+                </div>
+              </div>
             </div>
           );
         })}
 
         {uncategorized.length > 0 && (
-          <div className="rounded-md border border-dashed border-border p-2">
-            <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <div className="mt-2 border-t border-border/50 pt-2">
+            <p className="mb-1 flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
               <FolderOpen size={13} /> 未归类资料（{uncategorized.length}）
             </p>
             <ul className="space-y-0.5">
@@ -313,9 +351,6 @@ export function ChapterTree({
           </div>
         )}
       </div>
-      <p className="shrink-0 border-t pt-2 text-[11px] leading-relaxed text-muted-foreground">
-        上传或拖入 PPT / PDF 默认按名称独立成章；右键资料或章节可快捷编辑、删除。
-      </p>
     </aside>
   );
 }

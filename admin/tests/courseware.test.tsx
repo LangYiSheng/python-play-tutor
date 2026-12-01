@@ -173,6 +173,8 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
   expect(await screen.findByLabelText(/整理稿正文/)).toBeVisible();
 
   await user.click(screen.getByRole("tab", { name: "口播与配音" }));
+  expect(screen.queryByRole("button", { name: "测算节奏" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /展开配音与风格设置/ }));
   expect(await screen.findByRole("button", { name: "测算节奏" })).toBeVisible();
 });
 

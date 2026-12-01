@@ -98,6 +98,69 @@
   }
 }
 
+@keyframes tourPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tourFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes tourWave {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes tourPulse {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes tourSlideInsert {
+  0% {
+    opacity: 0;
+    transform: translateX(-10px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes tourBarGrow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .skeleton-shimmer {
   background-color: color-mix(in oklch, var(--muted) 68%, var(--border));
   background-image: linear-gradient(
@@ -190,6 +253,43 @@ details[open] > :not(summary) {
   overflow: visible;
 }
 
+.tour-stage-enter {
+  animation: adminTabIn 200ms var(--ease-out-expo) both;
+}
+
+.tour-pop {
+  animation: tourPop 380ms var(--ease-out-expo) both;
+}
+
+.tour-pop-1 {
+  animation: tourPop 380ms var(--ease-out-expo) 90ms both;
+}
+
+.tour-pop-2 {
+  animation: tourPop 380ms var(--ease-out-expo) 180ms both;
+}
+
+.tour-float {
+  animation: tourFloat 3.6s ease-in-out infinite;
+}
+
+.tour-wave-bar {
+  transform-origin: center bottom;
+  animation: tourWave 1.25s ease-in-out infinite;
+}
+
+.tour-pulse {
+  animation: tourPulse 2.2s ease-in-out infinite;
+}
+
+.tour-slide-insert {
+  animation: tourSlideInsert 440ms var(--ease-out-expo) 160ms both;
+}
+
+.tour-bar-grow {
+  animation: tourBarGrow 520ms var(--ease-out-expo) 180ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer,
   .page-stage,
@@ -206,6 +306,15 @@ details[open] > :not(summary) {
   .synthesis-alert,
   .settings-sticky-bar,
   .sidebar-backdrop,
+  .tour-stage-enter,
+  .tour-pop,
+  .tour-pop-1,
+  .tour-pop-2,
+  .tour-float,
+  .tour-wave-bar,
+  .tour-pulse,
+  .tour-slide-insert,
+  .tour-bar-grow,
   details[open] > :not(summary) {
     animation: none !important;
   }

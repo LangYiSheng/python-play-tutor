@@ -119,6 +119,13 @@ export function buildSlidePageGroups(
   return { groups, hasKnowledgeGroups: true };
 }
 
+export interface SlideInsertedPageHint {
+  count: number;
+  questionCount: number;
+  firstPageId: number;
+  required: boolean;
+}
+
 export function SlidePageRail({
   pages,
   pageNo,
@@ -129,6 +136,8 @@ export function SlidePageRail({
   railMode,
   onRailModeChange,
   fullHeight,
+  insertedPagesByAfterPage,
+  onOpenInsertedPage,
 }: {
   pages: NarrationPage[];
   pageNo: number | null;
@@ -139,6 +148,8 @@ export function SlidePageRail({
   railMode: SlideRailMode;
   onRailModeChange: (mode: SlideRailMode) => void;
   fullHeight: boolean;
+  insertedPagesByAfterPage?: Map<number, SlideInsertedPageHint>;
+  onOpenInsertedPage?: (insertedPageId: number) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -185,31 +196,51 @@ export function SlidePageRail({
     const pts = pointsByPage.get(item.page_no) ?? [];
     const kpSuffix = pts.length ? ` · 知识点：${pts.map((p) => p.title).join("、")}` : "";
     const active = item.page_no === pageNo;
+    const exerciseHint = insertedPagesByAfterPage?.get(item.page_no);
     return (
-      <button
+      <div
         key={item.page_no}
-        type="button"
-        aria-current={active}
-        title={`第 ${item.page_no} 页 · ${dot.label}${kpSuffix}`}
-        className={`flex shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs lg:w-full ${
-          indented ? "pl-3" : ""
-        } ${
-          active ? "border-primary bg-primary/5 font-medium text-foreground" : "border-transparent hover:bg-muted"
-        }`}
-        onClick={() => onSelectPage(item.page_no)}
+        className="flex shrink-0 items-center gap-0.5 lg:w-full"
       >
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="shrink-0 tabular-nums">第 {item.page_no} 页</span>
-          {indented && pts.length > 1 && (
-            <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">+{pts.length - 1}</span>
+        <button
+          type="button"
+          aria-current={active}
+          title={`第 ${item.page_no} 页 · ${dot.label}${kpSuffix}`}
+          className={`flex min-w-0 flex-1 shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs ${
+            indented ? "pl-3" : ""
+          } ${
+            active ? "border-primary bg-primary/5 font-medium text-foreground" : "border-transparent hover:bg-muted"
+          }`}
+          onClick={() => onSelectPage(item.page_no)}
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="shrink-0 tabular-nums">第 {item.page_no} 页</span>
+            {indented && pts.length > 1 && (
+              <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">+{pts.length - 1}</span>
+            )}
+          </span>
+          {fullHeight ? (
+            <span className={`size-2 shrink-0 rounded-full ${dot.color}`} aria-label={dot.label} />
+          ) : (
+            <StatusBadge status={item.narration?.status} />
           )}
-        </span>
-        {fullHeight ? (
-          <span className={`size-2 shrink-0 rounded-full ${dot.color}`} aria-label={dot.label} />
-        ) : (
-          <StatusBadge status={item.narration?.status} />
+        </button>
+        {exerciseHint && (
+          <button
+            type="button"
+            aria-label={`查看第 ${item.page_no} 页后的随堂练习（${exerciseHint.questionCount} 题）`}
+            title={`第 ${item.page_no} 页后有 ${exerciseHint.count} 页随堂练习（共 ${exerciseHint.questionCount} 题${exerciseHint.required ? " · 必答" : ""}），点击前往编辑`}
+            onClick={() => onOpenInsertedPage?.(exerciseHint.firstPageId)}
+            className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium tabular-nums transition-colors motion-reduce:transition-none ${
+              exerciseHint.required
+                ? "bg-primary/15 text-primary hover:bg-primary/25"
+                : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            }`}
+          >
+            练{exerciseHint.questionCount > 0 ? exerciseHint.questionCount : ""}
+          </button>
         )}
-      </button>
+      </div>
     );
   }
 
