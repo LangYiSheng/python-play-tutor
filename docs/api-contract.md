@@ -46,7 +46,7 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 ## Teachers and authoring
 
-`GET /teacher/courses` 列出可管理课程，`POST /teacher/courses {name}` 创建空课程。课程可以没有班级。以 `/teacher/courses/{course_id}` 为前缀，`GET /onboarding` 返回开课引导七步就绪统计（在教班级与加入码、正式学生数、章节与就绪课件数、有效讲稿/配音页数与知识点数、可用/草稿题数、必读与已发布练习测验数、已开放与定时章节数），`GET/POST /classrooms` 列班或开班，`GET /insights` 汇总教学规模、活跃学生覆盖、开放必做完成率、测验表现、章节四阶段推进总览、在教班级横向对比、高频错题与智能体提问热点。`GET /teacher/classrooms/{id}/activity-report` 支持在教与已归档班级只读查看，返回开放章数统计、班级状态，并按章列出资料、练习和测验、必做状态、三态进度计数与各生进度（含练习补题数与测验题数统计），`?grades=true` 查看测验成绩；`GET /teacher/classrooms/{id}/activity-report/export?kind=grades|details&fmt=xlsx|csv&view=matrix|summary` 导出全班成绩单或任务点明细（`.xlsx` 包含双工作表，学号以文本格式保存；`.csv` 采用 UTF-8 BOM 并转义公式前缀）。班级独立设置各章的发布、暂停和开放时间。
+`GET /teacher/courses` 列出可管理课程，`POST /teacher/courses {name}` 创建空课程。课程可以没有班级。以 `/teacher/courses/{course_id}` 为前缀，`GET /onboarding` 返回开课引导七步就绪统计（在教班级与加入码、正式学生数、章节与就绪课件数、有效讲稿/配音页数与知识点数、可用/草稿题数、必读与已发布练习测验数、已开放与定时章节数），`GET/POST /classrooms` 列班或开班，`GET /insights` 汇总教学规模、活跃学生覆盖（含随堂练习）、开放必做完成率、测验表现与各测验已出分均分对比（`assessment_averages`）、章节四阶段推进总览、各在教班章节推进对比（`classroom_chapters`）、在教班级横向对比、高频错题与智能体提问热点（统一排除体验账号、已删除班级及教师/管理员本号助教会话，且错题仅计入已判定提交）。同前缀下 `GET /analytics/mistakes`（筛选 `classroom_id,source,chapter_id,knowledge_point_id,search,page,size`）按在教与已归档班级统一聚合随堂练习、普通练习与单元测验的已判错题、薄弱知识点分布与分页错题明细；`GET /analytics/assistant`（筛选 `classroom_id,scene,student_id,material_id,page_no,question_id,search,page,size`）汇总正式学生的课件页码热点、按随堂/普通练习区分的题目热点、学生提问排行及脱敏后的提问原文明细。`GET /teacher/classrooms/{id}/activity-report` 支持在教与已归档班级只读查看，返回开放章数统计、班级状态，并按章列出资料、练习和测验、必做状态、三态进度计数与各生进度（含练习补题数与测验题数统计），`?grades=true` 查看测验成绩；`GET /teacher/classrooms/{id}/activity-report/export?kind=grades|details&fmt=xlsx|csv&view=matrix|summary` 导出全班成绩单或任务点明细（`.xlsx` 包含双工作表，学号以文本格式保存；`.csv` 采用 UTF-8 BOM 并转义公式前缀）。班级独立设置各章的发布、暂停和开放时间。
 
 课程内容工作区的只读图谱入口为 `GET /teacher/courses/{course_id}/course-graph`，返回课程名称、章节及资料摘要和章节关系。子路径同样校验当前课程权限。
 
@@ -135,7 +135,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
   - `POST "/ai-draft"` 基于当前知识点或指定页码同步生成 1–5 道客观题内存预览草稿（不入库、未配置模型返回 409、失败如实报错不伪造）；`POST "/approve-and-insert"`（201）在课程排他锁内校验跨章节知识点与题型规则，原子执行审核通过入库（`status="ready"`）并挂接插页。
 - 教师错点统计：`GET /api/teacher/classrooms/{classroom_id}/materials/{material_id}/inserted-page-stats` 支持在教与已归档班级只读查阅，排除教师体验账号（`TownPreviewStudent`），汇总参与率（分母为在籍与历史作答正式学生并集）、首次与最新正确率、按首次错误率降序排列的高频易错知识点及对应 PPT 页码与逐题明细。
 - 学生阅读与作答（前缀 `/api/materials/{material_id}/inserted-pages`，经 `authorize_material` 鉴权并校验 `material.status == "ready"` 且 `after_page_no` 有效）：
-  - `GET ""?classroom_id=…` 返回本课件知识点分段 `knowledge_segments` 及可见插页列表（仅返回脱敏 `PublicQuestion` 含 `hints` 及学生本人历史 `latest_attempt`/`attempt_count`/`ever_correct` 与页级 `progress`，绝不返回标准答案）。
+  - `GET ""?classroom_id=…` 返回本课件知识点分段 `knowledge_segments` 及可见插页列表（仅返回脱敏 `PublicQuestion` 含 `hints` 及学生本人历史 `latest_attempt`/`attempt_count`/`ever_correct`/`first_attempt_correct`/`had_wrong_attempt` 与页级 `progress`，绝不返回标准答案）。
   - `POST "/{page_id}/submit"`（201）仅限学生账号，接收 `{classroom_id, question_id, answer, idempotency_key}`，服务端经 `grade_answer` 判题并按 `(user_id, classroom_id, idempotency_key)` 幂等回放（异参 409），返回本人作答状态、反馈与解析（不返回 `correct_answer`）、回溯页码 `review_page_no` 及最新页级进度。
 
 ### 课程工作室（知识图谱、智能出题与组卷）
@@ -163,7 +163,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 教师可用 `PUT /teacher/courses/{course_id}/chapters/{chapter_id}/activities/order` 调整本章练习和测验的顺序。请求传入原顺序 `previous` 与新顺序 `ordered`，两者均为本章可见的全部活动 ID。服务器在同一事务中保存并接受重复提交，活动列表变化时返回 409。候选题接口提供 `difficulty` 和最多 160 字符的 `prompt_preview`，完整题目按需读取教师题目详情接口。
 
-学生通过 `GET /chapter-tasks?classroom_id=…` 获取全部已开放章节。每章的 `tasks` 包含资料、客观题、编程题和测验的必做标记、`completed`、`locked`、`lock_reason` 及进度单位。正文阅读通过 `POST /chapters/{chapter_id}/materials/{material_id}/participation?classroom_id=…` 上报 `session_id,sequence,visible,page_id?`，视频另传 `position,playing,playback_rate`。服务端按学生、班级、章节和资料累计不同页面、有效前台时间或有效观看片段。
+学生通过 `GET /chapter-tasks?classroom_id=…` 获取全部已开放章节。每章的 `tasks` 包含资料、客观题、编程题和测验的必做标记、`completed`、`locked`、`lock_reason`、进度单位及分页资料的服务端已读页码列表 `visited_pages`/`visited_page_ids`。正文阅读通过 `POST /chapters/{chapter_id}/materials/{material_id}/participation?classroom_id=…` 上报 `session_id,sequence,visible,page_id?,discard_previous?`，视频另传 `position,playing,playback_rate`。服务端按学生、班级、章节和资料维护同页连续可见起点（`page_since`）并累计不同页面、有效前台时间或有效观看片段，`discard_previous=true` 用于快翻不足 1 秒离页时避免因网络延迟误记上一页。
 
 教师通过 `GET /teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks` 获取 `items`，同路径下 `PUT /{material_id}` 接收 `required,rule,order_index?`。同路径下的 `PUT /order` 接收原顺序 `previous` 与新顺序 `ordered`（本章全部资料 ID），在一个事务中保存排序。列表冲突返回 409。必读资料默认整份。分页资料支持 `scope=all|range|count` 和 `minimum_seconds`，视频支持观看时长和指定片段。学生完成必读资料后解锁两类练习，完成必做练习后解锁测验。追加必读资料会重新校验未完成活动，已有完成记录、已交试卷和成绩保留。
 
