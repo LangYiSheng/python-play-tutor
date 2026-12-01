@@ -1,5 +1,5 @@
 import { TablePreferences } from "@/components/management-table";
-import { SelectField } from "@/components/select-field";
+import { ClassPicker } from "@/components/class-picker";
 import { useState, useEffect, lazy, Suspense, type ReactNode } from "react";
 import {
   GraduationCap,
@@ -166,6 +166,17 @@ function currentPage(): Page {
   }
   return pages.some((n) => n.key === part) ? (part as Page) : "courses";
 }
+function clearClassroomStorage(userId?: number) {
+  const prefix = userId !== undefined ? `classroom:${userId}` : "classroom:";
+  const keys: string[] = [];
+  for (let i = 0; i < sessionStorage.length; i += 1) {
+    const key = sessionStorage.key(i);
+    if (key && (key === prefix || key.startsWith(`${prefix}:`) || (userId === undefined && key.startsWith(prefix)))) {
+      keys.push(key);
+    }
+  }
+  for (const key of keys) sessionStorage.removeItem(key);
+}
 function returnToCourses() {
   history.replaceState({}, "", "/teacher/courses");
   return "courses" as const;
@@ -287,11 +298,16 @@ function Workbench() {
   const canLeave = useCanLeave();
   const courses = useResource<CourseInstance[]>(user && !user.must_change_password ? "/teacher/courses" : null);
   const course = courses.data?.find(row => row.id === courseId) ?? (recentCourse?.id === courseId ? recentCourse : undefined);
-  const inCourse = (classes ?? []).filter(row => row.course_id === courseId).sort((a, b) => a.id - b.id);
+  const activeClasses = (classes ?? []).filter(row => row.status !== "archived" && row.status !== "deleted");
+  const inCourseActive = activeClasses.filter(row => row.course_id === courseId).sort((a, b) => a.id - b.id);
+  const inCourseArchived = (classes ?? []).filter(row => row.course_id === courseId && row.status === "archived").sort((a, b) => a.id - b.id);
+  const inCourseAll = [...inCourseActive, ...inCourseArchived];
   const storageKey = user && courseId ? `classroom:${user.id}:${courseId}` : null;
   const remembered = storageKey ? Number(sessionStorage.getItem(storageKey)) : null;
-  const classroom = inCourse.find(row => row.id === requestedClass) ?? inCourse.find(row => row.id === remembered) ?? inCourse[0];
+  const classroom = inCourseAll.find(row => row.id === requestedClass) ?? inCourseAll.find(row => row.id === remembered) ?? inCourseActive[0] ?? inCourseArchived[0];
   const classroomId = classroom?.id ?? null;
+  const isArchivedClassroom = classroom?.status === "archived";
+  const guideClassroomId = isArchivedClassroom ? (inCourseActive[0]?.id ?? null) : classroomId;
   const classPage = ["students", "teaching", "judge", "details", "grades"].includes(page);
   const usesClassPicker = classPage || page === "activities";
   useEffect(() => {
@@ -315,12 +331,12 @@ function Workbench() {
   }
   function openNewClassDialog() {
     setError("");
-    setClassName(nextClassName(inCourse.map(c => c.name)));
+    setClassName(nextClassName(inCourseAll.map(c => c.name)));
     setNewClass(true);
   }
   function selectCourse(id: number) {
     if (!canLeave()) return;
-    const hasActiveClass = (classes ?? []).some(row => row.course_id === id);
+    const hasActiveClass = activeClasses.some(row => row.course_id === id);
     const target: Page = hasActiveClass ? "classes" : "guide";
     setCourseId(id); setRequestedClass(null);
     history.pushState({}, "", pageUrl(target, id, null)); setPage(target);
@@ -366,6 +382,7 @@ function Workbench() {
     const expire = () => {
       toast.close();
       clearAssemblyDraftStorage();
+      clearClassroomStorage();
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
@@ -385,7 +402,7 @@ function Workbench() {
     const controller = new AbortController();
     const captured = token();
     api
-      .get<Classroom[]>("/classrooms", controller.signal)
+      .get<Classroom[]>("/classrooms?include_archived=true", controller.signal)
       .then((rows) => {
         if (controller.signal.aborted || captured !== token()) return;
         setClasses(rows);
@@ -458,7 +475,7 @@ function Workbench() {
       setToken(null);
       toast.close();
       clearAssemblyDraftStorage();
-      if (user) sessionStorage.removeItem(`classroom:${user.id}`);
+      clearClassroomStorage(user?.id);
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
@@ -507,13 +524,13 @@ function Workbench() {
   const globalPage = globalNav.find(item => item.key === page);
 
   const allowed = !globalPage || isAdmin;
-  async function openClass(id: number) {
+  async function openClass(id: number, target: "students" | "grades" = "students") {
     if (!user || !canLeave()) return;
     const session = token();
     let room = classes?.find(row => row.id === id);
     if (!room) {
       try {
-        const rows = await api.get<Classroom[]>("/classrooms");
+        const rows = await api.get<Classroom[]>("/classrooms?include_archived=true");
         if (session !== token()) return;
         setClasses(rows);
         room = rows.find(row => row.id === id);
@@ -525,8 +542,8 @@ function Workbench() {
     if (!room) { setError("此班级已无法访问，请刷新列表。"); return; }
     setRequestedClass(id);
     setCourseId(room.course_id);
-    history.pushState({}, "", pageUrl("students", room.course_id, id));
-    setPage("students");
+    history.pushState({}, "", pageUrl(target, room.course_id, id));
+    setPage(target);
   }
   type NavItem = (typeof globalNav | typeof courseNav)[number];
   function navLink({ key, title, icon: Icon }: NavItem, active: boolean) {
@@ -540,6 +557,7 @@ function Workbench() {
       case "classes":
         if (!course) break;
         return <ClassroomManagement courseId={course.id} isAdmin={isAdmin} onOpen={openClass}
+          onOpenAnalytics={id => void openClass(id, "grades")}
           onCreate={openNewClassDialog} onChanged={() => setClassListRevision(value => value + 1)} />;
       case "teachers":
       case "accounts":
@@ -547,10 +565,11 @@ function Workbench() {
       case "overview":
         return <GlobalOverview onOpen={openClass} />;
       case "global-courses":
-        return <GlobalCourses courses={courses} classes={classes ?? []} exporting={exporting}
+        return <GlobalCourses courses={courses} classes={activeClasses} exporting={exporting}
           exportCourse={exportCourse} onOpen={selectCourse} />;
       case "global-classes":
-        return <ClassroomManagement isAdmin={isAdmin} onOpen={openClass} onOpenCourse={selectCourse}
+        return <ClassroomManagement isAdmin={isAdmin} onOpen={openClass}
+          onOpenAnalytics={id => void openClass(id, "grades")} onOpenCourse={selectCourse}
           onChanged={() => setClassListRevision(value => value + 1)} />;
       case "global-packages":
         return <Packages adminMode revision={packageRevision} courses={courses.data ?? []} onCreated={courses.reload} />;
@@ -572,22 +591,23 @@ function Workbench() {
     if (!course) return courses.loading ? pageFallback(page) : <Empty title="课程不存在或无法访问" />;
     if (page === "guide") return <CourseGuide
       courseId={course.id}
-      classroomId={classroomId}
-      revision={classListRevision + inCourse.length}
+      classroomId={guideClassroomId}
+      revision={classListRevision + inCourseActive.length}
       openingTown={openingTown}
       onEnterTown={id => void enterTown(id)}
       onCreateClass={openNewClassDialog}
       onOpenStudents={id => void openClass(id)}
       onOpenReview={() => {
         if (!canLeave()) return;
-        const url = pageUrl("content-graph", course.id, classroomId);
+        const url = pageUrl("content-graph", course.id, guideClassroomId);
         history.pushState({ initialReview: {} }, "", url);
         setPage("content-graph");
       }}
-      pageHref={(target: GuideTarget, extra) => pageUrl(target, course.id, classroomId, extra)}
+      pageHref={(target: GuideTarget, extra) => pageUrl(target, course.id, guideClassroomId, extra)}
       onNavigate={(target: GuideTarget, extra) => {
         if (!canLeave()) return;
-        history.pushState({}, "", pageUrl(target, course.id, classroomId, extra));
+        if (guideClassroomId !== null) setRequestedClass(guideClassroomId);
+        history.pushState({}, "", pageUrl(target, course.id, guideClassroomId, extra));
         setPage(target);
       }}
     />;
@@ -597,17 +617,25 @@ function Workbench() {
       history.pushState({}, "", pageUrl(target, course.id, roomId));
       setPage(target);
     }}/>;
-    if (page === "activities") return <LearningTasks courseId={course.id} classroomId={classroomId} />;
+    if (page === "activities") return <LearningTasks
+      courseId={course.id}
+      classroomId={classroomId}
+      onOpenRelease={(chapterId) => {
+        if (!canLeave()) return;
+        history.pushState({}, "", pageUrl("teaching", course.id, classroomId, { chapter: String(chapterId) }));
+        setPage("teaching");
+      }}
+    />;
     if (classPage && classError) return <><ErrorNotice message={classError}/><Button variant="outline" onClick={() => setClassListRevision(v => v + 1)}>重新加载班级</Button></>;
     if (classPage && classes === null) return pageFallback(page);
     if (classPage && !classroom) return <div className="surface">
       <Empty title="本课程尚未创建班级" />
       <div className="flex justify-center pb-8"><Button onClick={openNewClassDialog}>创建班级</Button></div>
     </div>;
-    if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Students classroomId={classroom!.id}/></>;
-    if (page === "details") return <TaskDetailsPage classroomId={classroom!.id} />;
-    if (page === "grades") return <GradesPage classroomId={classroom!.id} classroomName={classroom!.name} onOpenJudge={() => navigate("judge")} />;
-    if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id}/>;
+    if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Students classroomId={classroom!.id} archived={isArchivedClassroom}/></>;
+    if (page === "details") return <TaskDetailsPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} />;
+    if (page === "grades") return <GradesPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} onOpenJudge={() => navigate("judge")} />;
+    if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id} archived={isArchivedClassroom}/>;
     if (page === "judge") return <Judge classroomId={classroom!.id} canManage={false} />;
     if (page === "content-graph") {
       const entry = history.state;
@@ -677,7 +705,7 @@ function Workbench() {
       <ErrorNotice message={error}/>
       <Tabs value={page} onValueChange={value => navigate(value === "packages" ? "packages" : "courses")}>
         <TabsList aria-label="教学工作台">{hubNav.map(item => <TabsTrigger key={item.key} value={item.key}>{item.title}</TabsTrigger>)}</TabsList>
-        <TabsContent value="courses"><CoursePicker classes={classes ?? []} exportCourse={exportCourse} exporting={exporting} courses={courses} items={myCourses} onOpen={selectCourse} onCreated={openCreatedCourse} teacherName={user.name} admin={isAdmin}/></TabsContent>
+        <TabsContent value="courses"><CoursePicker classes={activeClasses} exportCourse={exportCourse} exporting={exporting} courses={courses} items={myCourses} onOpen={selectCourse} onCreated={openCreatedCourse} teacherName={user.name} admin={isAdmin}/></TabsContent>
         <TabsContent value="packages"><Packages revision={packageRevision} courses={myCourses} onCreated={openCreatedCourse}/></TabsContent>
       </Tabs>
     </main> : <div className={`workbench ${sidebar ? "" : "sidebar-collapsed"}`}>
@@ -718,20 +746,15 @@ function Workbench() {
           <span>{pages.find((n) => n.key === page)?.title}</span>
           {usesClassPicker && classroom && <div className="class-picker">
             <span className="class-picker-label">当前班级</span>
-            {inCourse.length === 1 ? <span aria-label="当前班级">{classroom.name}</span> : <SelectField aria-label="当前班级"
-              id="active-class"
-              disabled={busy || inCourse.length === 0}
-              value={classroomId ?? ""}
-              onValueChange={(value) => changeClass(Number(value))}
-            >
-              {inCourse.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>}
+            {inCourseActive.length === 1 && inCourseArchived.length === 0 ? <span aria-label="当前班级">{classroom.name}</span> : <ClassPicker
+              activeClasses={inCourseActive}
+              archivedClasses={inCourseArchived}
+              value={classroom.id}
+              disabled={busy || inCourseAll.length === 0}
+              onChange={changeClass}
+            />}
           </div>}
-          {classPage && classroom && <Button
+          {classPage && classroom && !isArchivedClassroom && <Button
             className="shrink-0"
             variant="outline"
             size="sm"

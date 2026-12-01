@@ -14,6 +14,7 @@ export interface Classroom {
   teacher_id: number;
   teacher_name?: string;
   join_code?: string;
+  status?: "active" | "archived" | "deleted";
 }
 export interface Student {
   id: number;

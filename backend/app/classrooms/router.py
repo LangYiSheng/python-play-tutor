@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth import bearer, current_user, require_teacher
 from app.classrooms import lifecycle
 from app.classrooms.contracts import ClassroomInput, JoinInput, TransferInput
+from app.classrooms.service import ClassroomListItem
 from app.classrooms.service import create_classroom as _create_classroom
 from app.classrooms.service import join_classroom as _join_classroom
 from app.classrooms.service import list_classrooms as _list_classrooms
@@ -37,6 +38,11 @@ def archive_classroom(classroom_id: int, db: Database, user: Teacher):
     return lifecycle.archive(db, user, classroom_id)
 
 
+@router.post("/teacher/classrooms/{classroom_id}/restore")
+def restore_classroom(classroom_id: int, db: Database, user: Teacher) -> dict[str, bool]:
+    return lifecycle.restore(db, user, classroom_id)
+
+
 @router.delete("/teacher/classrooms/{classroom_id}")
 def delete_classroom(classroom_id: int, db: Database, user: Teacher):
     return lifecycle.delete_classroom(db, user, classroom_id)
@@ -58,8 +64,8 @@ def classroom_student_history(classroom_id: int, student_id: int, db: Database, 
 
 
 @router.get("/classrooms")
-def list_classrooms(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]):
-    return _list_classrooms(db=db, user=user)
+def list_classrooms(db: Database, user: Annotated[User, Depends(current_user)], include_archived: bool = False) -> list[ClassroomListItem]:
+    return _list_classrooms(db=db, user=user, include_archived=include_archived)
 
 
 @router.post("/teacher/courses/{course_id}/classrooms", status_code=201)

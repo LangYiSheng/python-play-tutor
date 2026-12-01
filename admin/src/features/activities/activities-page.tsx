@@ -27,7 +27,11 @@ const releaseIcons = {
   paused: { icon: CirclePause, label: "已暂停" },
 };
 
-export function LearningTasks({ courseId, classroomId }: { courseId: number; classroomId?: number | null }) {
+export function LearningTasks({ courseId, classroomId, onOpenRelease }: {
+  courseId: number;
+  classroomId?: number | null;
+  onOpenRelease?: (chapterId: number) => void;
+}) {
   const id = useId();
   const course = useResource<Course>(scoped("/teacher/catalog", courseId));
   const releases = useResource<ChapterRelease[]>(classroomId ? `/teacher/classrooms/${classroomId}/releases` : null);
@@ -55,14 +59,36 @@ export function LearningTasks({ courseId, classroomId }: { courseId: number; cla
           const state = releaseByChapter && chapterReleaseState(releaseByChapter.get(item.id));
           const status = state ? releaseIcons[state] : null;
           const statusId = `${id}-release-${item.id}`;
-          return <button type="button" key={item.id} aria-current={item.id === chapter.id ? "page" : undefined}
-            aria-describedby={status ? statusId : undefined} onClick={() => selectChapter(item.id)}>
-            <BookOpen size={16} aria-hidden="true"/><span>{item.title}</span>
-            {status && <span className="activity-chapter-status" data-state={state} title={status.label}>
-              <status.icon size={15} aria-hidden="true" />
-              <span id={statusId} hidden>{status.label}</span>
-            </span>}
-          </button>;
+          const isCurrent = item.id === chapter.id;
+          return <div key={item.id} className="activity-chapter-row" data-current={isCurrent || undefined}>
+            <button
+              type="button"
+              className="activity-chapter-select"
+              aria-current={isCurrent ? "page" : undefined}
+              aria-describedby={status ? statusId : undefined}
+              onClick={() => selectChapter(item.id)}
+            >
+              <BookOpen size={16} aria-hidden="true" />
+              <span>{item.title}</span>
+              {status && <span id={statusId} hidden>{status.label}</span>}
+            </button>
+            {status && (onOpenRelease ? (
+              <button
+                type="button"
+                className="activity-chapter-status"
+                data-state={state}
+                title={`${status.label} · 点击前往定时开放设置`}
+                aria-label={`设置「${item.title}」的定时开放（当前：${status.label}）`}
+                onClick={() => onOpenRelease(item.id)}
+              >
+                <status.icon size={15} aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="activity-chapter-status" data-state={state} title={status.label}>
+                <status.icon size={15} aria-hidden="true" />
+              </span>
+            ))}
+          </div>;
         })}</div>
       </nav>
       <div key={chapter.id} className="page-enter min-w-0 space-y-4">

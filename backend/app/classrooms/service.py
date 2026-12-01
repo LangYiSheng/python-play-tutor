@@ -8,21 +8,28 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password, issue, preview_classroom, token_hash
-from app.classrooms.access import classroom_payload, own_classroom
+from app.classrooms.access import ClassroomPayload, classroom_payload, own_classroom
 from app.classrooms.contracts import ClassroomInput, JoinInput
 from app.course_scope import lock_course
 from app.models import Classroom, CourseInstance, Membership, TownPreviewStudent, User
 from app.teacher_scope import own_course
 
 
-def list_classrooms(db: Session, user: User):
+class ClassroomListItem(ClassroomPayload):
+    course_name: str
+
+
+def list_classrooms(db: Session, user: User, include_archived: bool = False) -> list[ClassroomListItem]:
     query = (
         select(Classroom, User.name, CourseInstance.name)
         .select_from(Classroom).join(CourseInstance, CourseInstance.id == Classroom.course_id)
         .join(User, User.id == CourseInstance.teacher_id)
-        .where(Classroom.status == "active")
     )
     preview = db.get(TownPreviewStudent, user.id)
+    if include_archived and not preview and user.role in {"teacher", "admin"}:
+        query = query.where(Classroom.status.in_(("active", "archived"))).order_by((Classroom.status == "active").desc())
+    else:
+        query = query.where(Classroom.status == "active")
     if preview:
         classroom = preview_classroom(db, preview)
         query = query.where(Classroom.id == classroom.id)
@@ -31,7 +38,7 @@ def list_classrooms(db: Session, user: User):
     elif user.role != "admin":
         memberships = select(Membership.classroom_id).where(Membership.user_id == user.id)
         query = query.where(Classroom.id.in_(memberships))
-    return [{**classroom_payload(item, user, name), "course_name": course_name} for item, name, course_name in db.execute(query)]
+    return [{**classroom_payload(item, user, name), "course_name": course_name} for item, name, course_name in db.execute(query.order_by(Classroom.id))]
 
 
 def create_classroom(course_id: int, body: ClassroomInput, db: Session, user: User):

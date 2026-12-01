@@ -1,8 +1,13 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   ArrowUpRight,
+  ChevronDown,
   Download,
+  FileSpreadsheet,
+  FileText,
+  LoaderCircle,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -26,6 +31,14 @@ import {
 } from "@/components/ui/card";
 import { DistributionBarChart, type DistributionBin } from "@/components/ui/chart";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   TableBody,
   TableCell,
   TableHead,
@@ -33,9 +46,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useResource } from "@/lib/use-resource";
+import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
 import {
-  gradeLabel,
   pct,
   type ActivityStudentResult,
   type ClassroomActivityReport,
@@ -47,13 +60,6 @@ function medianOf(sortedValues: number[]): number | null {
   const mid = Math.floor(sortedValues.length / 2);
   if (sortedValues.length % 2 === 1) return sortedValues[mid];
   return Math.round(((sortedValues[mid - 1] + sortedValues[mid]) / 2) * 10) / 10;
-}
-
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replaceAll('"', '""')}"`;
-  }
-  return value;
 }
 
 function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
@@ -93,10 +99,12 @@ function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
 export function GradesPage({
   classroomId,
   classroomName,
+  archived = false,
   onOpenJudge,
 }: {
   classroomId: number;
   classroomName?: string;
+  archived?: boolean;
   onOpenJudge?: () => void;
 }) {
   const report = useResource<ClassroomActivityReport>(
@@ -108,6 +116,7 @@ export function GradesPage({
   const [gradeFilter, setGradeFilter] = useState("all");
   const [sortBy, setSortBy] = useState("student_id");
   const [learnerId, setLearnerId] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const d = report.data;
 
@@ -323,43 +332,20 @@ export function GradesPage({
     setGradeFilter("all");
   }
 
-  function exportCsv() {
-    if (!d) return;
-    const headers = [
-      "学号",
-      "姓名",
-      "在班状态",
-      "已交测验",
-      "应交测验",
-      "已判平均分",
-      ...d.activities.map((a) => `${a.chapter} · ${a.title}`),
-    ];
-    const lines = [headers.map(escapeCsvCell).join(",")];
-    for (const s of filteredStudents) {
-      const st = studentStats.get(s.id);
-      const row = [
-        `\t${s.student_id}`,
-        s.name,
-        s.enrolled ? "在班" : "已离班",
-        String(st?.submittedCount ?? 0),
-        String(d.activities.length),
-        st?.average != null ? String(st.average) : "",
-        ...d.activities.map((a) => gradeLabel(a.results[s.id])),
-      ];
-      lines.push(row.map(escapeCsvCell).join(","));
+  async function handleExport(fmt: "xlsx" | "csv") {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await exportActivityReport({
+        classroomId,
+        classroomName,
+        archived,
+        kind: "grades",
+        fmt,
+      });
+    } finally {
+      setExporting(false);
     }
-    const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const safeClass = (classroomName ?? `class-${classroomId}`).replace(/[\\/:*?"<>|]/g, "-");
-    link.href = url;
-    link.download = `成绩单-${safeClass}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
   }
 
   return (
@@ -369,11 +355,52 @@ export function GradesPage({
         description="汇总本班单元测验交卷情况、分数段分布与学生个人成绩档案。"
       >
         <div className="flex flex-wrap items-center gap-2">
-          {d.activities.length > 0 && filteredStudents.length > 0 && (
-            <Button variant="outline" size="sm" onClick={exportCsv}>
-              <Download />
-              导出 CSV 成绩单
-            </Button>
+          {d.activities.length > 0 && d.students.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={exporting}
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exporting}
+                    aria-busy={exporting}
+                  />
+                }
+              >
+                {exporting ? (
+                  <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Download />
+                )}
+                {exporting ? "导出中…" : "导出成绩"}
+                <ChevronDown data-icon="inline-end" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>导出本班全部成绩</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("xlsx")}
+                  >
+                    <FileSpreadsheet />
+                    <div className="flex flex-col">
+                      <span>导出 Excel 成绩表 (.xlsx)</span>
+                      <span className="text-xs text-muted-foreground">
+                        含全班成绩单与测验统计汇总
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("csv")}
+                  >
+                    <FileText />
+                    <span>导出 CSV 成绩单 (.csv)</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           <Button
             variant="outline"
@@ -386,6 +413,19 @@ export function GradesPage({
           </Button>
         </div>
       </PageHeader>
+
+      {archived && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          <Badge variant="secondary" className="gap-1">
+            <Archive className="size-3" aria-hidden="true" />
+            已归档班级
+          </Badge>
+          <span>当前查看的是历史归档班级的只读成绩数据，支持筛选查阅与导出。</span>
+        </div>
+      )}
 
       {d.activities.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-12">

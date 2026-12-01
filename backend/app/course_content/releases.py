@@ -1,7 +1,7 @@
 """Authorize and persist chapter release schedules."""
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Literal, TypedDict
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -52,8 +52,16 @@ def release_chapter(classroom_id: int, chapter_id: int, body: ReleaseInput, db: 
     }
 
 
-def list_releases(classroom_id: int, db: Session, user: User):
-    own_classroom(db, user, classroom_id)
+class ReleaseInfo(TypedDict):
+    classroom_id: int
+    chapter_id: int
+    status: str
+    opens_at: str | None
+    pause_policy: str
+
+
+def list_releases(classroom_id: int, db: Session, user: User) -> list[ReleaseInfo]:
+    own_classroom(db, user, classroom_id, statuses=("active", "archived"))
     return [
         {
             "classroom_id": r.classroom_id,

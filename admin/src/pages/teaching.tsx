@@ -1,8 +1,8 @@
-import { ListEmpty } from "@/components/common";
+import { ListEmpty, Pager } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { SelectField } from "@/components/select-field";
-import { useEffect, useState, type FormEvent } from "react";
-import { CalendarClock, Pause, Send } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Archive, CalendarClock, Pause, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,6 +34,7 @@ import { useDraft } from "@/lib/drafts";
 import { toast } from "@/components/ui/toast";
 import type { Chapter, Course } from "@/lib/types";
 import { formatTimestamp, isoToLocalDateTime, localDateTimeToIso, TIME_ZONE } from "@/lib/time";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
 
 export { StudentRecordSheet as RecordViewer } from "@/features/analytics/student-record-sheet";
@@ -45,7 +46,19 @@ const releaseLabels = {
   scheduled: "等待开放",
   published: "已发布",
 };
-export function Teaching({ classroomId, courseId }: { classroomId: number; courseId: number }) {
+function parseFocusedChapter() {
+  const value = Number(new URLSearchParams(location.search).get("chapter"));
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+export function Teaching({
+  classroomId,
+  courseId,
+  archived = false,
+}: {
+  classroomId: number;
+  courseId: number;
+  archived?: boolean;
+}) {
   const course = useResource<Course>(scoped("/teacher/catalog", courseId)),
     releases = useResource<ChapterRelease[]>(
       `/teacher/classrooms/${classroomId}/releases`,
@@ -56,19 +69,34 @@ export function Teaching({ classroomId, courseId }: { classroomId: number; cours
     [error, setError] = useState(""),
     [dirty, setDirty] = useState(false),
     [releaseQuery, setReleaseQuery] = useState(""),
-    [releaseFilter, setReleaseFilter] = useState("all");
-  useDraft(!!editing && dirty);
+    [releaseFilter, setReleaseFilter] = useState("all"),
+    [focusedChapterId, setFocusedChapterId] = useState<number | null>(parseFocusedChapter),
+    [manualPage, setManualPage] = useState<number | null>(null),
+    [size, setSize] = useState(DEFAULT_PAGE_SIZE);
+  const focusedRowRef = useRef<HTMLTableRowElement | null>(null);
+  const scrolledChapterRef = useRef<number | null>(null);
+  useEffect(() => {
+    const syncFocusedChapter = () => {
+      setFocusedChapterId(parseFocusedChapter());
+      setManualPage(null);
+      scrolledChapterRef.current = null;
+    };
+    window.addEventListener("popstate", syncFocusedChapter);
+    return () => window.removeEventListener("popstate", syncFocusedChapter);
+  }, []);
+  useDraft(!archived && !!editing && dirty);
   const nextOpening = Math.min(...(releases.data ?? [])
     .filter(row => row.status === "published" && row.opens_at)
     .map(row => Date.parse(row.opens_at!))
     .filter(time => time > Date.now()));
   const reload = releases.reload;
   useEffect(() => {
-    if (!Number.isFinite(nextOpening)) return;
+    if (archived || !Number.isFinite(nextOpening)) return;
     const timer = window.setTimeout(reload, Math.min(2_147_483_647, nextOpening - Date.now() + 1));
     return () => window.clearTimeout(timer);
-  }, [nextOpening, reload, releases.data]);
+  }, [archived, nextOpening, reload, releases.data]);
   function edit(chapter: Chapter) {
+    if (archived) return;
     const row = releases.data?.find((r) => r.chapter_id === chapter.id);
     setEditing(chapter);
     setOpensAt(
@@ -78,7 +106,7 @@ export function Teaching({ classroomId, courseId }: { classroomId: number; cours
     setError("");
   }
   async function updateRelease(chapter: Chapter, status: ChapterRelease["status"], scheduledTime?: string) {
-    if (busy) return;
+    if (archived || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -114,11 +142,43 @@ export function Teaching({ classroomId, courseId }: { classroomId: number; cours
     chapter.title.toLowerCase().includes(releaseQuery.trim().toLowerCase()) &&
     (releaseFilter === "all" || releaseFilter === state),
   );
+  const isUnfiltered = !releaseQuery.trim() && releaseFilter === "all";
+  const focusedIndex = focusedChapterId !== null && isUnfiltered
+    ? chapters.findIndex(({ chapter }) => chapter.id === focusedChapterId)
+    : -1;
+  const totalPages = Math.max(1, Math.ceil(chapters.length / size));
+  const autoPage = focusedIndex >= 0 ? Math.floor(focusedIndex / size) + 1 : 1;
+  const currentPage = Math.min(manualPage ?? autoPage, totalPages);
+  const visibleChapters = chapters.slice((currentPage - 1) * size, currentPage * size);
+  const hasFocusedRow = focusedChapterId !== null && visibleChapters.some(({ chapter }) => chapter.id === focusedChapterId);
+  useEffect(() => {
+    if (course.loading || releases.loading || !hasFocusedRow || !focusedChapterId) return;
+    if (scrolledChapterRef.current === focusedChapterId) return;
+    const row = focusedRowRef.current;
+    if (!row) return;
+    scrolledChapterRef.current = focusedChapterId;
+    row.scrollIntoView?.({
+      block: "center",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [course.loading, releases.loading, hasFocusedRow, focusedChapterId]);
   return (
     <>
       <PageHeader
         title="章节安排"
       />
+      {archived && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          <Badge variant="secondary" className="gap-1">
+            <Archive className="size-3" aria-hidden="true" />
+            已归档班级
+          </Badge>
+          <span>当前班级已归档，章节开放记录仅供只读查看，不可调整开放状态。</span>
+        </div>
+      )}
       <ErrorNotice
         message={
           course.error ||
@@ -127,8 +187,23 @@ export function Teaching({ classroomId, courseId }: { classroomId: number; cours
         }
       />
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <TableSearch label="搜索章节" placeholder="搜索章节名称" value={releaseQuery} onValueChange={setReleaseQuery} />
-        <SelectField aria-label="章节开放状态" value={releaseFilter} onValueChange={setReleaseFilter}>
+        <TableSearch
+          label="搜索章节"
+          placeholder="搜索章节名称"
+          value={releaseQuery}
+          onValueChange={(value) => {
+            setReleaseQuery(value);
+            setManualPage(1);
+          }}
+        />
+        <SelectField
+          aria-label="章节开放状态"
+          value={releaseFilter}
+          onValueChange={(value) => {
+            setReleaseFilter(value);
+            setManualPage(1);
+          }}
+        >
           <option value="all">全部开放状态</option>
           {Object.entries(releaseLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </SelectField>
@@ -145,95 +220,130 @@ export function Teaching({ classroomId, courseId }: { classroomId: number; cours
             reset={() => {
               setReleaseQuery("");
               setReleaseFilter("all");
+              setManualPage(1);
             }}
           />
         </div>
       ) : (
-        <ManagementTable toolsId="teaching-columns-0" paginate key={releaseQuery + releaseFilter}>
-          <TableHeader>
-            <TableRow>
-              <TableHead>章节</TableHead>
-              <TableHead>开放状态</TableHead>
-              <TableHead>开放时间</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {chapters.map(({ chapter: c, release: r, state }) => (
-              <TableRow key={c.id}>
-                <TableCell className="font-medium">{c.title}</TableCell>
-                <TableCell>
-                  <Badge
-                    variant={
-                      r?.status === "published" ? "outline" : "secondary"
-                    }
-                  >
-                    {releaseLabels[state]}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  {r?.opens_at ? date(r.opens_at) : state === "published" ? "立即开放" : "—"}
-                </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex flex-wrap justify-end gap-2">
-                    {state === "published" ? (
-                      <Button variant="outline" size="sm" disabled={busy} onClick={() => void updateRelease(c, "paused")}>
-                        <Pause /> 暂停
-                      </Button>
-                    ) : (
-                      <>
-                        <Button size="sm" disabled={busy} onClick={() => void updateRelease(c, "published")}>
-                          <Send /> 立即发布
-                        </Button>
-                        <Button variant="outline" size="sm" disabled={busy} onClick={() => edit(c)}>
-                          <CalendarClock /> 设置定时
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
+        <>
+          <ManagementTable
+            toolsId="teaching-columns-0"
+            key={`${releaseQuery}:${releaseFilter}:${archived ? "archived" : "active"}`}
+            pageSize={{ value: size, total: chapters.length, change: (next) => { setSize(next); setManualPage(1); } }}
+          >
+            <TableHeader>
+              <TableRow>
+                <TableHead>章节</TableHead>
+                <TableHead>开放状态</TableHead>
+                <TableHead>开放时间</TableHead>
+                {!archived && <TableHead className="text-right">操作</TableHead>}
               </TableRow>
-            ))}
-          </TableBody>
-        </ManagementTable>
+            </TableHeader>
+            <TableBody>
+              {visibleChapters.map(({ chapter: c, release: r, state }) => {
+                const isFocused = focusedChapterId === c.id;
+                return (
+                  <TableRow
+                    key={c.id}
+                    ref={isFocused ? focusedRowRef : undefined}
+                    data-state={isFocused ? "selected" : undefined}
+                    data-focused={isFocused ? "true" : undefined}
+                    className={isFocused ? "bg-accent/60" : undefined}
+                  >
+                    <TableCell className={isFocused ? "font-medium border-l-2 border-l-primary" : "font-medium"}>
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        <span>{c.title}</span>
+                        {isFocused && <Badge variant="outline" className="bg-background">当前定位</Badge>}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          r?.status === "published" ? "outline" : "secondary"
+                        }
+                      >
+                        {releaseLabels[state]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {r?.opens_at ? date(r.opens_at) : state === "published" ? "立即开放" : "—"}
+                    </TableCell>
+                    {!archived && (
+                      <TableCell className="text-right">
+                        <div className="flex flex-wrap justify-end gap-2">
+                          {state === "published" ? (
+                            <Button variant="outline" size="sm" disabled={busy} onClick={() => void updateRelease(c, "paused")}>
+                              <Pause /> 暂停
+                            </Button>
+                          ) : (
+                            <>
+                              <Button size="sm" disabled={busy} onClick={() => void updateRelease(c, "published")}>
+                                <Send /> 立即发布
+                              </Button>
+                              <Button variant="outline" size="sm" disabled={busy} onClick={() => edit(c)}>
+                                <CalendarClock /> 设置定时
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </ManagementTable>
+          <Pager
+            page={currentPage}
+            size={size}
+            total={chapters.length}
+            onPage={setManualPage}
+            onSize={(next) => {
+              setSize(next);
+              setManualPage(1);
+            }}
+          />
+        </>
       )}
-      <Dialog
-        open={!!editing}
-        onOpenChange={(v) => {
-          if (!v && !busy) {
-            setEditing(null);
-            setDirty(false);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>设置定时开放</DialogTitle>
-            <DialogDescription>
-              {editing?.title} · {TIME_ZONE}
-            </DialogDescription>
-          </DialogHeader>
-          <form inert={busy} aria-busy={busy} onSubmit={schedule} onChange={() => setDirty(true)}>
-            <ErrorNotice message={error} />
-            <div className="field">
-              <Label htmlFor="release-time">开放时间</Label>
-              <Input
-                id="release-time"
-                type="datetime-local"
-                required
-                value={opensAt}
-                onChange={(e) => setOpensAt(e.target.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button type="submit" disabled={busy}>
-                <CalendarClock />
-                {busy ? "保存中…" : "保存安排"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {!archived && (
+        <Dialog
+          open={!!editing}
+          onOpenChange={(v) => {
+            if (!v && !busy) {
+              setEditing(null);
+              setDirty(false);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>设置定时开放</DialogTitle>
+              <DialogDescription>
+                {editing?.title} · {TIME_ZONE}
+              </DialogDescription>
+            </DialogHeader>
+            <form inert={busy} aria-busy={busy} onSubmit={schedule} onChange={() => setDirty(true)}>
+              <ErrorNotice message={error} />
+              <div className="field">
+                <Label htmlFor="release-time">开放时间</Label>
+                <Input
+                  id="release-time"
+                  type="datetime-local"
+                  required
+                  value={opensAt}
+                  onChange={(e) => setOpensAt(e.target.value)}
+                />
+              </div>
+              <DialogFooter>
+                <Button type="submit" disabled={busy}>
+                  <CalendarClock />
+                  {busy ? "保存中…" : "保存安排"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

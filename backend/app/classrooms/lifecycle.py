@@ -2,14 +2,16 @@
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, union_all, update
+from sqlalchemy.orm import Session
 
+from app.classrooms.access import classroom_payload, own_classroom
+from app.classrooms.service import other_class_members
 from app.course_instances import CONTENT_MODELS
 from app.integration_models import AssistantSession
 from app.models import (
     ActivityProgress, AssessmentAttempt, Classroom, CourseInstance, LearningRecord,
     MaterialParticipation, Membership, PlayerPosition, PracticeSession, Submission, TownPreviewStudent, User,
 )
-from app.classrooms.access import classroom_payload, own_classroom
 
 # A removed membership does not remove the learner's evidence. Teacher experience saves
 # remain intact, but never count as evidence of a formal student's participation.
@@ -94,6 +96,34 @@ def transfer(db, user, course_id, teacher_id):
 def archive(db, user, classroom_id):
     item = managed_class(db, user, classroom_id, exclusive=True)
     item.status = "archived"
+    db.commit()
+    return {"ok": True}
+
+
+def restore(db: Session, user: User, classroom_id: int) -> dict[str, bool]:
+    item = managed_class(db, user, classroom_id, exclusive=True)
+    if item.status == "active":
+        return {"ok": True}
+    if item.status != "archived":
+        raise HTTPException(409, "只有已归档的班级可以恢复")
+
+    conflicts = db.execute(
+        select(User.name, User.student_id, func.count().over().label("total"))
+        .join(Membership, Membership.user_id == User.id)
+        .where(
+            Membership.classroom_id == item.id,
+            User.role == "student",
+            User.id.not_in(select(TownPreviewStudent.student_user_id)),
+            User.id.in_(other_class_members(item)),
+        )
+        .order_by(User.student_id, User.id).limit(3)
+    ).all()
+    if conflicts:
+        sample = "、".join(f"{row.name}（{row.student_id}）" if row.student_id else row.name for row in conflicts)
+        raise HTTPException(409, f"无法恢复：有 {conflicts[0].total} 名学生已加入本课程的其他在教班级，"
+                                 f"包括{sample}。请先从其他班级移出后再恢复")
+
+    item.status = "active"
     db.commit()
     return {"ok": True}
 

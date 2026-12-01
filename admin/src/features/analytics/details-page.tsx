@@ -1,13 +1,19 @@
 import { useMemo, useState } from "react";
 import {
+  Archive,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Code2,
+  Download,
   Eye,
   FileQuestionMark,
+  FileSpreadsheet,
+  FileText,
   LayoutGrid,
   List,
+  LoaderCircle,
   Lock,
   RefreshCw,
   Unlock,
@@ -31,6 +37,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Progress, SegmentedProgress } from "@/components/ui/progress";
 import {
   Sheet,
@@ -49,6 +63,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/lib/use-resource";
+import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
 import {
   activityProgressSummary,
@@ -110,7 +125,15 @@ function matrixCellBadge(activity: ReportActivity, result?: ActivityStudentResul
   );
 }
 
-export function TaskDetailsPage({ classroomId }: { classroomId: number }) {
+export function TaskDetailsPage({
+  classroomId,
+  classroomName,
+  archived = false,
+}: {
+  classroomId: number;
+  classroomName?: string;
+  archived?: boolean;
+}) {
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
   );
@@ -126,6 +149,7 @@ export function TaskDetailsPage({ classroomId }: { classroomId: number }) {
   const [drawerTab, setDrawerTab] = useState<"all" | "incomplete" | "in_progress" | "completed">("all");
   const [drawerQuery, setDrawerQuery] = useState("");
   const [learnerId, setLearnerId] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const d = report.data;
 
@@ -233,13 +257,33 @@ export function TaskDetailsPage({ classroomId }: { classroomId: number }) {
     ? Math.max(0, totalStudents - selectedActivity.completed - selectedInProgress)
     : 0;
 
+  async function handleExport(
+    fmt: "xlsx" | "csv",
+    exportView?: "matrix" | "summary",
+  ) {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await exportActivityReport({
+        classroomId,
+        classroomName,
+        archived,
+        kind: "details",
+        fmt,
+        view: exportView,
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="任务点明细"
         description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Tabs
             value={view}
             onValueChange={(v) => setView(v === "matrix" ? "matrix" : "list")}
@@ -255,6 +299,60 @@ export function TaskDetailsPage({ classroomId }: { classroomId: number }) {
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          {d.activities.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={exporting}
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exporting}
+                    aria-busy={exporting}
+                  />
+                }
+              >
+                {exporting ? (
+                  <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Download />
+                )}
+                {exporting ? "导出中…" : "导出明细"}
+                <ChevronDown data-icon="inline-end" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>导出本班全部任务明细</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("xlsx")}
+                  >
+                    <FileSpreadsheet />
+                    <div className="flex flex-col">
+                      <span>导出 Excel 明细表 (.xlsx)</span>
+                      <span className="text-xs text-muted-foreground">
+                        含全班学生矩阵与任务汇总
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("csv", "matrix")}
+                  >
+                    <FileText />
+                    <span>导出学生矩阵 (.csv)</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("csv", "summary")}
+                  >
+                    <FileText />
+                    <span>导出任务汇总 (.csv)</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -266,6 +364,19 @@ export function TaskDetailsPage({ classroomId }: { classroomId: number }) {
           </Button>
         </div>
       </PageHeader>
+
+      {archived && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          <Badge variant="secondary" className="gap-1">
+            <Archive className="size-3" aria-hidden="true" />
+            已归档班级
+          </Badge>
+          <span>当前查看的是历史归档班级的只读任务点明细，支持筛选查阅与导出。</span>
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card size="sm">

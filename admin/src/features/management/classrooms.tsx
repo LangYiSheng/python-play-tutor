@@ -1,7 +1,7 @@
 import { ListEmpty } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { useState, type FormEvent } from "react";
-import { Copy, Ellipsis, ExternalLink, LoaderCircle, Plus, Users } from "lucide-react";
+import { Copy, Ellipsis, ExternalLink, IdCard, LoaderCircle, Plus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorNotice, PageHeader, TableSearch } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
@@ -29,7 +29,7 @@ interface ManagedClass {
   student_count: number;
   has_learning_records: boolean;
 }
-const actions = { rename: "改名", archive: "归档", delete: "正式删除" };
+const actions = { rename: "改名", archive: "归档", restore: "恢复教学", delete: "正式删除" };
 type Action = keyof typeof actions;
 async function copyCode(code: string) {
   try {
@@ -41,10 +41,11 @@ async function copyCode(code: string) {
 }
 const states = { active: "教学中", archived: "已归档", deleted: "已删除" };
 
-export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenCourse, onCreate, onChanged }: {
+export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenAnalytics, onOpenCourse, onCreate, onChanged }: {
   courseId?: number;
   isAdmin: boolean;
   onOpen: (id: number) => void;
+  onOpenAnalytics?: (id: number) => void;
   onOpenCourse?: (courseId: number) => void;
   onCreate?: () => void;
   onChanged: () => void;
@@ -168,11 +169,18 @@ export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenCourse, o
           </Button>
         )}
         {row.status === "active" && <Button size="sm" variant="outline" onClick={() => onOpen(row.id)}><Users />学生管理</Button>}
-        {(row.status === "active" || (row.status === "archived" && (isAdmin || !row.has_learning_records))) && <DropdownMenu>
+        {row.status === "archived" && onOpenAnalytics && (
+          <Button size="sm" variant="outline" onClick={() => onOpenAnalytics(row.id)}>
+            <IdCard />
+            查看成绩
+          </Button>
+        )}
+        {(row.status === "active" || row.status === "archived") && <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} />}><Ellipsis /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "rename" })}>改名</DropdownMenuItem>}
             {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "archive" })}>归档</DropdownMenuItem>}
+            {row.status === "archived" && <DropdownMenuItem onClick={() => setChange({ row, action: "restore" })}>恢复教学</DropdownMenuItem>}
             {(isAdmin || !row.has_learning_records) && <DropdownMenuItem variant="destructive" onClick={() => setChange({ row, action: "delete" })}>正式删除</DropdownMenuItem>}
           </DropdownMenuContent></DropdownMenu>}
       </div></TableCell>
@@ -197,15 +205,19 @@ function ClassActionDialog({ row, action, onClose, onSaved }: {
       const url = `/teacher/classrooms/${row.id}`;
       if (action === "rename") await request(url, { method: "PATCH", body: JSON.stringify({ name: name.trim() }) });
       else if (action === "archive") await api.post(`${url}/archive`, {});
+      else if (action === "restore") await api.post(`${url}/restore`, {});
       else await api.delete(url);
       onSaved();
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
   }
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent showCloseButton={!busy}>
     <DialogHeader><DialogTitle>{actions[action]} · {row.name}</DialogTitle><DialogDescription>{
-      action === "rename" ? "修改后本班学生看到新的班级名称。" : action === "archive"
-        ? `当前班级有 ${row.student_count} 名学生。归档后班级离开教学中列表，学习记录继续保留。`
-        : `当前班级有 ${row.student_count} 名学生。正式删除会解除本班成员关系；学生账号和历史学习记录保留。`
+      action === "rename" ? "修改后本班学生看到新的班级名称。"
+        : action === "archive"
+          ? `当前班级有 ${row.student_count} 名学生。归档后班级离开教学中列表，学习记录继续保留。`
+          : action === "restore"
+            ? `恢复后，${row.name} 将回到教学中列表，原班级成员（${row.student_count} 人）与加入码将重新生效。若部分学生已加入本课程其他在教班级，系统会阻止恢复并提示冲突名单。`
+            : `当前班级有 ${row.student_count} 名学生。正式删除会解除本班成员关系；学生账号和历史学习记录保留。`
     }</DialogDescription></DialogHeader>
     <form className="space-y-4" onSubmit={submit} inert={busy}><ErrorNotice message={error} />
       {action === "rename" && <div className="field"><Label htmlFor="managed-class-name">班级名称</Label>

@@ -116,11 +116,11 @@ def queue_counts(db: Session, classroom_id: int | None = None, period=(None, Non
     return dict(db.execute(within_period(query, period).group_by(Submission.status).execution_options(include_deleted=True)).all())
 
 
-def authorize_scope(db, user, classroom_id):
+def authorize_scope(db: Session, user: User, classroom_id: int | None) -> None:
     if classroom_id is None:
         require_admin(user)
     else:
-        own_classroom(db, user, classroom_id)
+        own_classroom(db, user, classroom_id, statuses=("active", "archived"))
 
 
 @router.get("/service")

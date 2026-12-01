@@ -203,7 +203,7 @@ it("counts the class teacher's practice pool when an administrator creates an ac
   const question = { kind: "single_choice", status: "ready", chapter_ids: [1], knowledge_point_ids: [11], samples: [] };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
-    if (url.endsWith("/classrooms")) return json([{ id: 7, name: "一班", teacher_id: 9 }]);
+    if (new URL(url, location.origin).pathname.endsWith("/classrooms")) return json([{ id: 7, name: "一班", teacher_id: 9 }]);
     if (url.endsWith("/teacher/courses")) return json([{id: 32, name: "课程", teacher_id: 9}]);
     if (url.includes("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1, owner_id: null }],
       knowledge_points: [{ id: 11, chapter_id: 1, title: "变量" }], npcs: [], activities: [] });

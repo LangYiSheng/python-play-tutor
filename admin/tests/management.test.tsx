@@ -156,3 +156,63 @@ it("hides table headers and column tools when classroom list is empty", async ()
   expect(screen.queryByRole("columnheader", { name: "班级名称" })).toBeNull();
   expect(screen.queryByRole("button", { name: "列设置" })).toBeNull();
 });
+
+it("allows regular teachers to restore an archived classroom with learning records and displays 409 conflict details", async () => {
+  const archivedRow = {
+    id: 9,
+    name: "2025秋历史班",
+    teacher_id: 12,
+    teacher_name: "任老师",
+    status: "archived" as const,
+    student_count: 3,
+    has_learning_records: true,
+  };
+  const conflictMessage = "无法恢复：有 1 名学生已加入本课程的其他在教班级，包括张三（20250001）。请先从其他班级移出后再恢复";
+  let restoreAttempts = 0;
+  let restored = false;
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === "/api/teacher/classrooms/9/restore" && init.method === "POST") {
+      restoreAttempts += 1;
+      if (restoreAttempts === 1) {
+        return new Response(JSON.stringify({ detail: conflictMessage }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      restored = true;
+      return Response.json({ ok: true });
+    }
+    return Response.json([restored ? { ...archivedRow, status: "active" } : archivedRow]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup();
+  render(<ClassroomManagement {...props} isAdmin={false} />);
+
+  await user.click(await screen.findByRole("combobox", { name: "班级状态" }));
+  await user.click(await screen.findByRole("option", { name: "已归档" }));
+
+  const menuTrigger = await screen.findByRole("button", { name: "管理 2025秋历史班" });
+  menuTrigger.focus();
+  await user.keyboard("{Enter}");
+  const restoreItem = await screen.findByRole("menuitem", { name: "恢复教学" });
+  expect(restoreItem).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "正式删除" })).toBeNull();
+
+  await user.click(restoreItem);
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("恢复教学 · 2025秋历史班");
+  expect(dialog).toHaveTextContent("原班级成员（3 人）与加入码将重新生效");
+
+  const confirm = within(dialog).getByRole("button", { name: "确认恢复教学" });
+  await user.click(confirm);
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(conflictMessage);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(props.onChanged).not.toHaveBeenCalled();
+
+  await user.click(confirm);
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(props.onChanged).toHaveBeenCalledOnce();
+  expect(
+    fetch.mock.calls.filter(([url, init]) => url === "/api/teacher/classrooms/9/restore" && init.method === "POST"),
+  ).toHaveLength(2);
+});

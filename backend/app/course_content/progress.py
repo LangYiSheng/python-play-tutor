@@ -2,6 +2,7 @@
 
 from fastapi import HTTPException
 from collections import Counter
+from typing import Any, TypedDict
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +14,22 @@ from app.models import (Activity, AssessmentAttempt, Chapter, Classroom, Materia
                         PracticeSession, Question, Submission, TownPreviewStudent, User)
 
 
-def progress(classroom_id: int, db: Session, user: User):
-    room = own_classroom(db, user, classroom_id)
+class ClassroomProgress(TypedDict):
+    members: list[dict[str, Any]]
+    submissions: list[dict[str, Any]]
+    error_distribution: Counter[str]
+
+
+class StudentRecord(TypedDict):
+    student: dict[str, Any]
+    chapters: list[dict[str, Any]]
+    assessments: list[dict[str, Any]]
+    participation: list[dict[str, Any]]
+    submissions: list[dict[str, Any]]
+
+
+def progress(classroom_id: int, db: Session, user: User) -> ClassroomProgress:
+    room = own_classroom(db, user, classroom_id, statuses=("active", "archived"))
 
     chapters = open_chapters(db, room)
     members = db.scalars(select(User).join(Membership, Membership.user_id == User.id).where(Membership.classroom_id == classroom_id)).all()
@@ -47,8 +62,8 @@ def progress(classroom_id: int, db: Session, user: User):
     }
 
 
-def student_record(classroom_id: int, student_id: int, db: Session, user: User):
-    own_classroom(db, user, classroom_id)
+def student_record(classroom_id: int, student_id: int, db: Session, user: User) -> StudentRecord:
+    own_classroom(db, user, classroom_id, statuses=("active", "archived"))
     if not db.get(Membership, (student_id, classroom_id)):
         raise HTTPException(404, "学生不在当前班级")
     return record_payload(classroom_id, student_id, db)
@@ -86,7 +101,7 @@ def participation_rows(db, room, student):
     return sorted(records, key=lambda r: r["created_at"] or "", reverse=True)
 
 
-def record_payload(classroom_id: int, student_id: int, db: Session):
+def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRecord:
     room = db.get(Classroom, classroom_id)
     student = db.get(User, student_id)
     subs = list(

@@ -2,7 +2,7 @@
 from collections import Counter
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, select, union
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,8 @@ from app.chapter_tasks.service import activity_task
 from app.classrooms.access import own_classroom
 from app.course_content.insights_analytics import build_course_insights_extras
 from app.course_content.presentation import progress_payload
+from app.course_content.report_contracts import ClassroomReport, ReportActivity, TaskResult
+from app.course_content.report_export import ExportFormat, ExportKind, ExportView, export_report
 from app.course_scope import course_class_ids
 from app.db import get_db
 from app.integration_models import AssistantSession
@@ -124,8 +126,8 @@ def insights(course_id: int, db: Db, user: Teacher) -> dict[str, Any]:
 
 
 @router.get("/teacher/classrooms/{classroom_id}/activity-report")
-def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False) -> dict[str, Any]:
-    room = own_classroom(db, user, classroom_id)
+def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False) -> ClassroomReport:
+    room = own_classroom(db, user, classroom_id, statuses=("active", "archived"))
     members = select(Membership.user_id).where(Membership.classroom_id == room.id)
     roster = set(db.scalars(members))
     evidence = participation([room.id])
@@ -176,7 +178,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         and rel.status == "published"
         and (not rel.opens_at or as_utc(rel.opens_at) <= current_time)
     )
-    columns: list[dict[str, Any]] = []
+    columns: list[ReportActivity] = []
     if not grades:
         records = {
             (r.chapter_id, r.material_id, r.user_id): r.evidence
@@ -201,7 +203,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         )
         for link, material, chapter in links:
             release = releases.get(chapter.id)
-            results: dict[int, dict[str, Any]] = {}
+            results: dict[int, TaskResult] = {}
             for student in students:
                 evidence_key = (chapter.id, material.id, student.id)
                 if evidence_key not in records:
@@ -328,6 +330,9 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         )
     columns.sort(key=lambda row: chapter_order.get(row["chapter_id"], 0))
     return {
+        "classroom_status": room.status,
+        "classroom_name": room.name,
+        "course_name": room.course.name,
         "total_chapters": len(chapter_rows),
         "open_chapters": open_chapter_count,
         "activities": columns,
@@ -336,3 +341,10 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             for s in students
         ],
     }
+
+
+@router.get("/teacher/classrooms/{classroom_id}/activity-report/export")
+def download_class_report(classroom_id: int, db: Db, user: Teacher, kind: ExportKind = "grades",
+                          fmt: ExportFormat = "xlsx", view: ExportView = "matrix") -> Response:
+    report = class_report(classroom_id, db, user, grades=(kind == "grades"))
+    return export_report(report, kind, fmt, view)

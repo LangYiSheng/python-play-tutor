@@ -1,12 +1,16 @@
 """Authorize teacher ownership of classrooms and enforce unique class codes."""
 
+from typing import NotRequired, TypedDict
+
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
 from app.course_scope import lock_course
-from app.models import Classroom
+from app.models import Classroom, User
 
 
-def own_classroom(db, user, classroom_id, *, exclusive=False, statuses=("active",)):
+def own_classroom(db: Session, user: User, classroom_id: int, *, exclusive: bool = False,
+                  statuses: tuple[str, ...] = ("active",)) -> Classroom:
     lock_course(db, classroom_id, exclusive=exclusive)
     classroom = db.get(Classroom, classroom_id, populate_existing=True)
     if not classroom or classroom.status not in statuses:
@@ -16,8 +20,19 @@ def own_classroom(db, user, classroom_id, *, exclusive=False, statuses=("active"
     return classroom
 
 
-def classroom_payload(item, user, teacher_name=None):
-    payload = {"id": item.id, "course_id": item.course_id, "name": item.name, "teacher_id": item.teacher_id}
+class ClassroomPayload(TypedDict):
+    id: int
+    course_id: int
+    name: str
+    teacher_id: int
+    status: str
+    teacher_name: NotRequired[str]
+    join_code: NotRequired[str]
+
+
+def classroom_payload(item: Classroom, user: User, teacher_name: str | None = None) -> ClassroomPayload:
+    payload: ClassroomPayload = {"id": item.id, "course_id": item.course_id, "name": item.name,
+                                 "teacher_id": item.teacher_id, "status": item.status}
     if teacher_name is not None:
         payload["teacher_name"] = teacher_name
     if item.status == "active" and (item.teacher_id == user.id or user.role == "admin"):

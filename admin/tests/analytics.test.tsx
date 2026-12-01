@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InsightsPage } from "@/features/analytics/insights-page";
@@ -7,6 +7,7 @@ import { GradesPage } from "@/features/analytics/grades-page";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("learning analytics pages", () => {
@@ -236,7 +237,7 @@ describe("learning analytics pages", () => {
     render(<GradesPage classroomId={9} classroomName="计科一班" />);
 
     expect((await screen.findAllByText("65 分")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("button", { name: /导出 CSV 成绩单/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /导出成绩/ })).toBeVisible();
 
     screen.getByRole("combobox", { name: "成绩排序" }).focus();
     await user.keyboard("{ArrowDown}");
@@ -248,5 +249,132 @@ describe("learning analytics pages", () => {
     expect(await screen.findByText("乙同学的学习记录")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "作答记录" }));
     expect(await screen.findByText("求列表偶数和")).toBeVisible();
+  });
+
+  it("exports grades as Excel and CSV from backend and displays archived indicator", async () => {
+    const downloads: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-export");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/activity-report/export")) {
+        return new Response("mock-binary", { status: 200 });
+      }
+      return Response.json({
+        students: [{ id: 1, student_id: "20260001", name: "甲同学", enrolled: true }],
+        activities: [
+          {
+            id: "exam-1",
+            title: "第一单元测验",
+            chapter: "第一章",
+            kind: "assessment",
+            required: true,
+            material_titles: {},
+            opened: true,
+            completed: 1,
+            results: { 1: { completed: true, score: 90, assessment_status: "graded" } },
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<GradesPage classroomId={9} classroomName="计科一班" archived />);
+
+    expect(await screen.findByText("已归档班级")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("只读成绩数据");
+
+    await user.click(screen.getByRole("button", { name: /导出成绩/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /导出 Excel 成绩表/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/teacher/classrooms/9/activity-report/export?kind=grades&fmt=xlsx",
+        expect.anything(),
+      ),
+    );
+    expect(downloads[0]).toMatch(/^成绩表-计科一班-已归档-\d{8}\.xlsx$/);
+
+    await user.click(screen.getByRole("button", { name: /导出成绩/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /导出 CSV 成绩单/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/teacher/classrooms/9/activity-report/export?kind=grades&fmt=csv",
+        expect.anything(),
+      ),
+    );
+    expect(downloads[1]).toMatch(/^成绩单-计科一班-已归档-\d{8}\.csv$/);
+  });
+
+  it("exports task details as Excel, matrix CSV, and summary CSV and displays archived indicator", async () => {
+    const downloads: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-details");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/activity-report/export")) {
+        return new Response("mock-binary", { status: 200 });
+      }
+      return Response.json({
+        total_chapters: 1,
+        open_chapters: 1,
+        students: [{ id: 1, student_id: "20260001", name: "张同学", enrolled: true }],
+        activities: [
+          {
+            id: "prac-1",
+            title: "变量随堂练习",
+            chapter: "第一章",
+            kind: "objective",
+            required: true,
+            material_titles: {},
+            opened: true,
+            completed: 1,
+            in_progress: 0,
+            results: { 1: { completed: true, accepted: 5, assigned: 5 } },
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<TaskDetailsPage classroomId={12} classroomName="软工二班" archived />);
+
+    expect(await screen.findByText("已归档班级")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("只读任务点明细");
+
+    await user.click(screen.getByRole("button", { name: /导出明细/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /导出 Excel 明细表/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/teacher/classrooms/12/activity-report/export?kind=details&fmt=xlsx",
+        expect.anything(),
+      ),
+    );
+    expect(downloads[0]).toMatch(/^任务点明细表-软工二班-已归档-\d{8}\.xlsx$/);
+
+    await user.click(screen.getByRole("button", { name: /导出明细/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /导出学生矩阵/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/teacher/classrooms/12/activity-report/export?kind=details&fmt=csv&view=matrix",
+        expect.anything(),
+      ),
+    );
+    expect(downloads[1]).toMatch(/^学生任务矩阵-软工二班-已归档-\d{8}\.csv$/);
+
+    await user.click(screen.getByRole("button", { name: /导出明细/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /导出任务汇总/ }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/teacher/classrooms/12/activity-report/export?kind=details&fmt=csv&view=summary",
+        expect.anything(),
+      ),
+    );
+    expect(downloads[2]).toMatch(/^任务点汇总-软工二班-已归档-\d{8}\.csv$/);
   });
 });
