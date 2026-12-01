@@ -120,6 +120,10 @@
   padding: 16px;
 }
 
+.game-workspace .learning-layout .lesson-reading-card.with-narration .lesson-text {
+  padding-bottom: 56px;
+}
+
 .game-workspace .learning-layout .course-video {
   flex: 1;
   min-height: 0;

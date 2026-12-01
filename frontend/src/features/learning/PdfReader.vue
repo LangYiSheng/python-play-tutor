@@ -7,9 +7,10 @@
         'with-narration': materialId && hasNarration && !stageOverlayActive,
         'has-top-banner': hasTopBanner && !stageOverlayActive,
         'is-exercise-mode': stageOverlayActive,
-        'is-reading-fullscreen': isFullscreenFallback,
+        'is-reading-fullscreen': !workspaceFullscreen && isFullscreenFallback && !fullscreenTarget,
       }"
-      :data-escape-layer="isFullscreen ? 'true' : undefined"
+      :data-escape-layer="!workspaceFullscreen && isFullscreen ? 'true' : undefined"
+      :data-fullscreen-active="!workspaceFullscreen && isFullscreen ? 'true' : undefined"
     >
       <GamePanelHeader
         class="reader-card-title"
@@ -46,11 +47,14 @@
         :page-ready="pageReady"
         :paused-by-block="stageOverlayActive"
         :next-is-block="nextIsBlock"
+        :auto-resume-seq="autoResumeSeq"
         :should-block-advance="shouldBlockAdvance"
         @availability="hasNarration = $event"
         @state="lectureState = $event"
         @page="emit('page', $event)"
         @block-advance="(fromPageNo, nextPlayablePageNo) => emit('blockAdvance', fromPageNo, nextPlayablePageNo)"
+        @paused-by-block-active="emit('pausedByBlockActive')"
+        @manual-pause="emit('manualPause')"
         @timeline="emit('timeline', $event)"
       />
       <div v-if="error && !stageOverlayActive" class="pdf-reader-state" role="alert">
@@ -82,7 +86,7 @@
         :request-thumbnail="thumbnails.requestThumbnail"
         :get-cached-thumbnail="thumbnails.getCached"
         :compact="compact"
-        :fullscreen-target="getReaderSurface"
+        :fullscreen-target="resolveFullscreenTarget"
         position-anchor-id="pdf-reading-position"
         @turn-prev="onPrev"
         @turn-next="onNext"
@@ -94,8 +98,8 @@
         @set-volume="lectureRef?.setVolume($event)"
         @toggle-mute="lectureRef?.toggleMute()"
         @toggle-subtitles="lectureRef?.toggleSubtitles()"
-        @fullscreen-fallback-change="isFullscreenFallback = $event"
-        @fullscreen-change="isFullscreen = $event"
+        @fullscreen-fallback-change="onFullscreenFallbackChange"
+        @fullscreen-change="onFullscreenChange"
       />
     </div>
   </div>
@@ -118,9 +122,11 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue"
 import { api } from "../../shared/api";
 import { pdfCache } from "../../shared/pdfCache";
 import { fitPdfPage } from "../../shared/pdfPageLayout";
+import { useWorkspaceFullscreen } from "./workspaceFullscreen";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import "./pdfReader.css";
 
+const workspaceFullscreen = useWorkspaceFullscreen();
 const hasNarration = ref(false);
 const lectureRef = ref<InstanceType<typeof LectureStage>>();
 const lectureState = ref<LectureAudioState>(createEmptyLectureState());
@@ -155,6 +161,8 @@ const props = withDefaults(
       hasServerReadEvidence?: boolean;
       compact?: boolean;
       focusQuestionId?: string | null;
+      autoResumeSeq?: number;
+      fullscreenTarget?: () => HTMLElement | undefined;
     }>(),
     {
       exerciseActive: false,
@@ -172,6 +180,8 @@ const props = withDefaults(
       hasServerReadEvidence: false,
       compact: false,
       focusQuestionId: null,
+      autoResumeSeq: 0,
+      fullscreenTarget: undefined,
     },
   ),
   emit = defineEmits<{
@@ -184,6 +194,10 @@ const props = withDefaults(
     selectExercise: [pageId: number];
     selectSummary: [];
     blockAdvance: [fromPageNo: number, nextPlayablePageNo?: number];
+    pausedByBlockActive: [];
+    manualPause: [];
+    fullscreenChange: [active: boolean];
+    fullscreenFallbackChange: [active: boolean];
   }>(),
   canvas = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
@@ -239,8 +253,18 @@ let doc: PDFDocumentProxy | undefined,
 
 const thumbnails = usePdfThumbnails(() => doc);
 
-function getReaderSurface() {
-  return readerSurface.value;
+function resolveFullscreenTarget() {
+  return props.fullscreenTarget?.() ?? readerSurface.value;
+}
+
+function onFullscreenFallbackChange(active: boolean) {
+  isFullscreenFallback.value = active;
+  emit("fullscreenFallbackChange", active);
+}
+
+function onFullscreenChange(active: boolean) {
+  isFullscreen.value = active;
+  emit("fullscreenChange", active);
 }
 
 function ignoreCancellation(error: unknown) {

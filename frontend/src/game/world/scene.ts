@@ -182,8 +182,9 @@ export function createTownScene(
         },
       );
       this.scale.on("resize", () => this.resize());
-      callbacks.progress(1);
+      callbacks.progress(0.98, "正在对齐小镇镜头视角…");
       this.game.events.once("postrender", () => {
+        callbacks.progress(1, "青松学镇准备就绪");
         const camera = this.cameras.main;
         callbacks.cameraReady?.({
           x: camera.worldView.x,

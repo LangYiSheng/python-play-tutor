@@ -1,7 +1,25 @@
 <template>
   <div ref="root" class="world-canvas" tabindex="-1" aria-label="青松学镇">
-    <div v-if="progress < 1" class="world-loading">
-      正在进入小镇 {{ Math.round(progress * 100) }}%
+    <div v-if="progress < 1" class="world-loading" role="status" aria-live="polite">
+      <div class="world-loading-card">
+        <div class="world-loading-head">
+          <span class="world-loading-stage">{{ stageLabel }}</span>
+          <span class="world-loading-pct">{{ Math.round(progress * 100) }}%</span>
+        </div>
+        <div
+          class="world-loading-track"
+          role="progressbar"
+          aria-label="小镇场景加载进度"
+          :aria-valuemin="0"
+          :aria-valuemax="100"
+          :aria-valuenow="Math.round(progress * 100)"
+        >
+          <div
+            class="world-loading-fill"
+            :style="{ width: `${Math.round(progress * 100)}%` }"
+          />
+        </div>
+      </div>
     </div>
   </div>
   <div
@@ -142,14 +160,23 @@ const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
     interact: [target: string, type: "npc" | "object"];
     position: [player: Player];
     ready: [view: { x: number; y: number; zoom: number; map: string }];
+    loadProgress: [value: number, stage: string];
   }>();
 const preferences = useUiPreferences();
 const session = useSession(),
   root = ref<HTMLElement>(),
   progress = ref(0),
+  stageLabel = ref("正在载入青松学镇地图与场景…"),
   hint = ref(""),
   worldLabels = ref<WorldLabelItem[]>([]),
   worldSpeech = ref<WorldSpeechBubble | null>(null);
+
+function reportLoadProgress(value: number, stage?: string) {
+  const safe = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  progress.value = Math.max(progress.value, safe);
+  if (stage) stageLabel.value = stage;
+  emit("loadProgress", progress.value, stageLabel.value);
+}
 const showDebugBadge = computed(
   () =>
     !props.paused &&
@@ -299,6 +326,7 @@ onMounted(async () => {
   pointerMedia.addEventListener("change", updatePointer);
   window.addEventListener("keydown", onDebugHotkey);
   if (!session.world || !root.value) return;
+  reportLoadProgress(0.03, "正在启动小镇场景引擎…");
   const { createWorld } = await import("../game/adapters/world");
   if (!root.value || !currentContext() || !session.world) return;
   game = createWorld(
@@ -368,7 +396,9 @@ onMounted(async () => {
           canUseDevTools(session.user) && mapDebug.enabled ? snapshot : null,
         );
       },
-      progress: (value) => { progress.value = value; },
+      progress: (value, stage) => {
+        reportLoadProgress(value, stage);
+      },
       cameraReady: (view) => emit("ready", view),
       error: notify,
     },

@@ -27,6 +27,8 @@
       :has-server-read-evidence="hasServerReadEvidence"
       :compact="compact"
       :focus-question-id="focusQuestionId"
+      :auto-resume-seq="autoResumeSeq"
+      :fullscreen-target="fullscreenTarget"
       @ready="emit('pageReady', $event)"
       @page-count="emit('pageCount', $event)"
       @timeline="emit('timeline', $event)"
@@ -36,6 +38,10 @@
       @select-exercise="emit('selectExercise', $event)"
       @select-summary="emit('selectSummary')"
       @block-advance="(fromPageNo, nextPlayablePageNo) => emit('blockAdvance', fromPageNo, nextPlayablePageNo)"
+      @paused-by-block-active="emit('pausedByBlockActive')"
+      @manual-pause="emit('manualPause')"
+      @fullscreen-change="emit('fullscreenChange', $event)"
+      @fullscreen-fallback-change="emit('fullscreenFallbackChange', $event)"
     >
       <template #top-banner><slot name="top-banner" /></template>
       <template #exercise><slot name="exercise" /></template>
@@ -45,8 +51,12 @@
       <div
         ref="readingCardRef"
         class="lesson-reading-card"
-        :class="{ 'is-reading-fullscreen': isFullscreenFallback }"
-        :data-escape-layer="isFullscreen ? 'true' : undefined"
+        :class="{
+          'is-reading-fullscreen': !workspaceFullscreen && isFullscreenFallback && !fullscreenTarget,
+          'with-narration': lectureState.hasNarration && !stageOverlayActive,
+        }"
+        :data-escape-layer="!workspaceFullscreen && isFullscreen ? 'true' : undefined"
+        :data-fullscreen-active="!workspaceFullscreen && isFullscreen ? 'true' : undefined"
       >
         <GamePanelHeader
           class="reader-card-title"
@@ -83,10 +93,13 @@
           :total-pages="material.pages.length"
           :paused-by-block="stageOverlayActive"
           :next-is-block="nextIsBlock"
+          :auto-resume-seq="autoResumeSeq"
           :should-block-advance="shouldBlockAdvance"
           @state="lectureState = $event"
           @page="openLecturePage"
           @block-advance="(fromPageNo, nextPlayablePageNo) => emit('blockAdvance', fromPageNo, nextPlayablePageNo)"
+          @paused-by-block-active="emit('pausedByBlockActive')"
+          @manual-pause="emit('manualPause')"
           @timeline="emit('timeline', $event)"
         />
         <video
@@ -128,7 +141,7 @@
           :has-server-read-evidence="hasServerReadEvidence"
           :audio-state="lectureState"
           :compact="compact"
-          :fullscreen-target="getReadingCard"
+          :fullscreen-target="resolveReadingCard"
           @turn-prev="onPrev"
           @turn-next="onNext"
           @select-slide="onSelectSlide"
@@ -139,8 +152,8 @@
           @set-volume="lectureRef?.setVolume($event)"
           @toggle-mute="lectureRef?.toggleMute()"
           @toggle-subtitles="lectureRef?.toggleSubtitles()"
-          @fullscreen-fallback-change="isFullscreenFallback = $event"
-          @fullscreen-change="isFullscreen = $event"
+          @fullscreen-fallback-change="onFullscreenFallbackChange"
+          @fullscreen-change="onFullscreenChange"
         />
       </div>
     </template>
@@ -169,8 +182,10 @@ import type {
   LessonFlowItem,
 } from "./useLessonFlow";
 import type { useLessonVideo } from "./useLessonVideo";
+import { useWorkspaceFullscreen } from "./workspaceFullscreen";
 
 const PdfReader = defineAsyncComponent(() => import("./PdfReader.vue"));
+const workspaceFullscreen = useWorkspaceFullscreen();
 
 const props = withDefaults(
   defineProps<{
@@ -202,6 +217,8 @@ const props = withDefaults(
     hasServerReadEvidence?: boolean;
     compact?: boolean;
     focusQuestionId?: string | null;
+    autoResumeSeq?: number;
+    fullscreenTarget?: () => HTMLElement | undefined;
   }>(),
   {
     exerciseActive: false,
@@ -219,6 +236,8 @@ const props = withDefaults(
     hasServerReadEvidence: false,
     compact: false,
     focusQuestionId: null,
+    autoResumeSeq: 0,
+    fullscreenTarget: undefined,
   },
 );
 
@@ -228,8 +247,18 @@ const lectureState = ref<LectureAudioState>(createEmptyLectureState());
 const isFullscreenFallback = ref(false);
 const isFullscreen = ref(false);
 
-function getReadingCard() {
-  return readingCardRef.value;
+function resolveReadingCard() {
+  return props.fullscreenTarget?.() ?? readingCardRef.value;
+}
+
+function onFullscreenFallbackChange(active: boolean) {
+  isFullscreenFallback.value = active;
+  emit("fullscreenFallbackChange", active);
+}
+
+function onFullscreenChange(active: boolean) {
+  isFullscreen.value = active;
+  emit("fullscreenChange", active);
 }
 
 const stageOverlayActive = computed(
@@ -282,6 +311,10 @@ const emit = defineEmits<{
   selectExercise: [pageId: number];
   selectSummary: [];
   blockAdvance: [fromPageNo: number, nextPlayablePageNo?: number];
+  pausedByBlockActive: [];
+  manualPause: [];
+  fullscreenChange: [active: boolean];
+  fullscreenFallbackChange: [active: boolean];
 }>();
 
 const currentPage = computed(() => props.material.pages[props.pageIndex]);

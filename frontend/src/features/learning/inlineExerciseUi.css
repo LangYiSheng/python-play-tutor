@@ -320,6 +320,13 @@
   margin-top: 14px;
 }
 
+.game-workspace .inline-question-submit-bar .inline-submit-next-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+
 .game-workspace .inline-question-error {
   margin: 8px 0 0;
   color: #9b3b2e;

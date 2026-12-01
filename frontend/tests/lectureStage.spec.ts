@@ -308,3 +308,146 @@ it("keeps the same audio element and currentTime intact when pageReady flickers 
   expect(pauseSpy.mock.calls.length).toBe(pausesBefore);
   expect(playSpy).toHaveBeenCalledTimes(1);
 });
+
+it("emits pausedByBlockActive only when active playback is interrupted by a block, emits manualPause on user pause, and auto-resumes via autoResumeSeq only on playable slides", async () => {
+  const playSpy = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockResolvedValue(undefined);
+
+  const w = mount(LectureStage, {
+    props: {
+      materialId: 3,
+      pageNo: 1,
+      totalPages: 3,
+      pageReady: true,
+      pausedByBlock: false,
+      autoResumeSeq: 0,
+    },
+  });
+  wrappers.push(w);
+  await flushPromises();
+
+  // Entering block while silent does NOT emit pausedByBlockActive
+  await w.setProps({ pausedByBlock: true });
+  await flushPromises();
+  expect(w.emitted("pausedByBlockActive")).toBeUndefined();
+
+  // Return to slide 1, start playing, then user manually pauses -> emits manualPause
+  await w.setProps({ pausedByBlock: false });
+  await flushPromises();
+  const audioEl = w.get("audio").element as HTMLAudioElement;
+  Object.defineProperty(audioEl, "paused", { configurable: true, value: true });
+  w.vm.togglePlay();
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(1);
+  expect(w.vm.playing).toBe(true);
+
+  w.vm.togglePlay();
+  await flushPromises();
+  expect(w.vm.playing).toBe(false);
+  expect(w.emitted("manualPause")).toHaveLength(1);
+
+  // Start playing again, then enter exercise block -> emits pausedByBlockActive
+  w.vm.togglePlay();
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(2);
+  await w.setProps({ pausedByBlock: true });
+  await flushPromises();
+  expect(w.emitted("pausedByBlockActive")).toHaveLength(1);
+  expect(w.vm.playing).toBe(false);
+
+  // Exiting block onto silent page 2 with autoResumeSeq does NOT play
+  await w.setProps({ pausedByBlock: false, pageNo: 2, autoResumeSeq: 1 });
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(2);
+
+  // Exiting block onto playable page 3 with autoResumeSeq DOES auto-resume (and surfaces mediaError if blocked)
+  await w.setProps({ pageNo: 3, autoResumeSeq: 2 });
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(3);
+  expect(w.vm.playing).toBe(true);
+});
+
+it("clears wantsPlay on audio fetch failure and <audio @error>, and never marks failed/unstarted audio as pausedByBlockActive", async () => {
+  const playSpy = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockResolvedValue(undefined);
+
+  // 1) Audio fetch failure during auto-resume onto page 1 clears wantsPlay so flipping to page 3 stays silent!
+  vi.mocked(api.blob)
+    .mockRejectedValueOnce(new Error("audio fetch failed"))
+    .mockResolvedValue(new Blob(["audio-page-3"]));
+
+  const w = mount(LectureStage, {
+    props: {
+      materialId: 3,
+      pageNo: 1,
+      totalPages: 3,
+      pageReady: true,
+      pausedByBlock: false,
+      autoResumeSeq: 1,
+    },
+  });
+  wrappers.push(w);
+  await flushPromises();
+
+  expect(w.vm.audioError).toContain("音频暂时无法播放");
+  expect(w.vm.playing).toBe(false);
+  expect(playSpy).not.toHaveBeenCalled();
+
+  // Entering an exercise block from this failed state MUST NOT emit pausedByBlockActive
+  await w.setProps({ pausedByBlock: true });
+  await flushPromises();
+  expect(w.emitted("pausedByBlockActive")).toBeUndefined();
+
+  // Returning to page 3 whose audio loads fine MUST NOT auto-play (wantsPlay was cleared on failure)
+  await w.setProps({ pausedByBlock: false, pageNo: 3 });
+  await flushPromises();
+  await w.get("audio").trigger("canplay");
+  await flushPromises();
+  expect(playSpy).not.toHaveBeenCalled();
+
+  // 2) <audio @error> clears wantsPlay & playing so flipping to another page does NOT suddenly start playing
+  const audioPage3 = w.get("audio").element as HTMLAudioElement;
+  Object.defineProperty(audioPage3, "paused", { configurable: true, value: true });
+  w.vm.togglePlay();
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(1);
+  expect(w.vm.playing).toBe(true);
+
+  await w.get("audio").trigger("error");
+  await flushPromises();
+  expect(w.vm.playing).toBe(false);
+  expect(w.vm.audioError).toContain("音频无法播放");
+
+  // Entering block after <audio @error> does NOT emit pausedByBlockActive
+  await w.setProps({ pausedByBlock: true });
+  await flushPromises();
+  expect(w.emitted("pausedByBlockActive")).toBeUndefined();
+
+  // Flipping back to page 1 (now succeeding) and firing canplay MUST stay silent!
+  await w.setProps({ pausedByBlock: false, pageNo: 1 });
+  await flushPromises();
+  await w.get("audio").trigger("canplay");
+  await flushPromises();
+  expect(playSpy).toHaveBeenCalledTimes(1);
+
+  // 3) Cold unstarted auto-resume (audio blob still pending, never started playing) entering block does NOT emit pausedByBlockActive
+  let resolveSlowBlob!: (blob: Blob) => void;
+  mediaCache.clear();
+  vi.mocked(api.blob).mockImplementationOnce(
+    () =>
+      new Promise<Blob>((resolve) => {
+        resolveSlowBlob = resolve;
+      }),
+  );
+  await w.setProps({ pageNo: 3, autoResumeSeq: 2 });
+  await flushPromises();
+  expect(w.vm.playing).toBe(false);
+
+  await w.setProps({ pausedByBlock: true });
+  await flushPromises();
+  expect(w.emitted("pausedByBlockActive")).toBeUndefined();
+  resolveSlowBlob(new Blob(["late"]));
+  await flushPromises();
+});

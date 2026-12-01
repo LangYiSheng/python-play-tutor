@@ -4,7 +4,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import TownBackdrop from "../src/features/TownBackdrop.vue";
 import { paintMapPreview } from "../src/game/config/worldRender";
 import { getWorldMap, mapRenderBounds, worldConfig } from "../src/game/config/worldConfig";
-import { arrivalActive, arrivalCamera, arrivalFinished, backdropReady, resourceError, startArrival } from "../src/app/arrival";
+import { arrivalActive, arrivalCamera, arrivalFinished, backdropReady, resourceError, retryBackdrop, startArrival } from "../src/app/arrival";
 
 vi.mock("../src/game/config/worldRender", () => ({ paintMapPreview: vi.fn(async () => undefined) }));
 const mounted: VueWrapper[] = [];
@@ -74,5 +74,19 @@ describe("the arrival backdrop shares the real map composition", () => {
     reject(new Error("interrupted")); await flushPromises();
     expect(backdropReady.value).toBe(false);
     expect(resourceError.value).toBe("");
+  });
+  it("exposes resourceError on paint failure and recovers when retryBackdrop is triggered", async () => {
+    vi.mocked(paintMapPreview)
+      .mockRejectedValueOnce(new Error("tileset timeout"))
+      .mockResolvedValueOnce(undefined);
+    await backdrop();
+    expect(backdropReady.value).toBe(false);
+    expect(resourceError.value).toContain("地图资源加载失败");
+
+    retryBackdrop();
+    await flushPromises();
+    expect(paintMapPreview).toHaveBeenCalledTimes(2);
+    expect(resourceError.value).toBe("");
+    expect(backdropReady.value).toBe(true);
   });
 });

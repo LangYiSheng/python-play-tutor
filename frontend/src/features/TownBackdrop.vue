@@ -9,26 +9,51 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { getWorldMap, mapRenderBounds, worldConfig } from '../game/config/worldConfig';
 import { paintMapPreview } from '../game/config/worldRender';
 import { useUiPreferences } from '../shared/uiPreferences';
-import { arrivalActive, arrivalCamera, endArrival, backdropReady, resourceError } from "../app/arrival";
+import {
+  arrivalActive,
+  arrivalCamera,
+  endArrival,
+  backdropReady,
+  backdropRetrySeq,
+  resourceError,
+} from "../app/arrival";
 const backdrop = ref<HTMLElement>();
 let flight: Animation | undefined;
 let reveal: Animation | undefined;
 const preferences = useUiPreferences();
 const canvas = ref<HTMLCanvasElement>();
-const controller = new AbortController();
+let controller: AbortController | undefined;
+let paintGeneration = 0;
 const mapKey = worldConfig.default_spawn.map_key;
 const bounds = mapRenderBounds(getWorldMap(mapKey));
 const tourSize = {
   width: `max(145vw, ${145 * bounds.width / bounds.height}vh)`,
   height: `max(${145 * bounds.height / bounds.width}vw, 145vh)`,
 };
-onMounted(async () => {
+async function paintBackdrop() {
+  controller?.abort();
+  const nextController = new AbortController();
+  controller = nextController;
+  const generation = ++paintGeneration;
   backdropReady.value = false;
+  resourceError.value = "";
   try {
     if (!canvas.value) return;
-    await paintMapPreview(canvas.value, mapKey, controller.signal);
-    if (!controller.signal.aborted) backdropReady.value = true;
-  } catch { if (!controller.signal.aborted) resourceError.value = "地图资源加载失败，请刷新重试。"; }
+    await paintMapPreview(canvas.value, mapKey, nextController.signal);
+    if (!nextController.signal.aborted && generation === paintGeneration) {
+      backdropReady.value = true;
+    }
+  } catch {
+    if (!nextController.signal.aborted && generation === paintGeneration) {
+      resourceError.value = "地图资源加载失败，请刷新重试。";
+    }
+  }
+}
+onMounted(() => {
+  void paintBackdrop();
+});
+watch(backdropRetrySeq, () => {
+  void paintBackdrop();
 });
 watch([arrivalCamera, backdropReady], async ([view, ready]) => {
   if (!view || !ready || !canvas.value || !backdrop.value) return;
@@ -51,7 +76,13 @@ watch([arrivalCamera, backdropReady], async ([view, ready]) => {
     endArrival();
   } catch { /* An interrupted route cancels its visual handoff. */ }
 });
-onBeforeUnmount(()=>{controller.abort(); flight?.cancel(); reveal?.cancel(); backdropReady.value = false;});
+onBeforeUnmount(() => {
+  ++paintGeneration;
+  controller?.abort();
+  flight?.cancel();
+  reveal?.cancel();
+  backdropReady.value = false;
+});
 </script>
 <style scoped>
 .town-backdrop { position: fixed; inset: 0; overflow: hidden; background: #253e30; pointer-events: none; }

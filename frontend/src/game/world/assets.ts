@@ -132,7 +132,20 @@ export function preloadWorld(
   });
 
   queueCharacterSprites(scene, state);
-  scene.load.on("progress", (n: number) => callbacks.progress(n));
+  callbacks.progress(0.06, "正在读取青松学镇地图与素材清单…");
+  scene.load.on("progress", (n: number) => {
+    const clamped = Number.isFinite(n) ? Math.max(0, Math.min(0.95, n)) : 0;
+    const stage =
+      clamped < 0.35
+        ? "正在读取青松学镇地图与建筑素材…"
+        : clamped < 0.8
+          ? "正在载入青松学镇地图与场景…"
+          : "正在唤醒小镇居民与四季光影…";
+    callbacks.progress(clamped, stage);
+  });
+  scene.load.once("complete", () => {
+    callbacks.progress(0.96, "正在布置青松学镇场景…");
+  });
   scene.load.on("loaderror", (file: Phaser.Loader.File) =>
     callbacks.error(`素材未能加载：${file.key}`),
   );

@@ -635,17 +635,34 @@
   color: var(--game-muted, #7c6b55);
 }
 
+.game-workspace .support-outline-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-radius: 10px;
+  transition: background-color 0.32s ease, box-shadow 0.32s ease;
+}
+
 .game-workspace .support-outline-group.is-highlighted-group {
   padding: 6px;
   margin: -4px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--game-gold, #e6be76) 18%, var(--game-paper, #fbf5e9));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-forest, #284b43) 26%, transparent);
+  background: color-mix(in srgb, var(--game-gold, #e6be76) 11%, var(--game-paper, #fbf5e9));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-forest, #284b43) 20%, transparent);
 }
 
 .game-workspace .support-outline-list button.is-highlighted-slide {
-  background: color-mix(in srgb, var(--game-gold, #e6be76) 24%, var(--game-paper-raised, #fffaf0));
+  background: color-mix(in srgb, var(--game-gold, #e6be76) 16%, var(--game-paper-raised, #fffaf0));
   box-shadow: inset 3px 0 0 var(--game-forest, #284b43);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-workspace .support-outline-group {
+    transition: none;
+  }
+}
+
+[data-reduced-motion="true"] .game-workspace .support-outline-group {
+  transition: none;
 }
 
 .game-workspace .support-outline-summary-entry {

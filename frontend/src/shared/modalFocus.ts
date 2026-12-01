@@ -38,6 +38,18 @@ export function focusableControls(root: HTMLElement): HTMLElement[] {
   );
 }
 
+function activeFullscreenRoot(root: HTMLElement): HTMLElement | null {
+  const fsEl =
+    typeof document !== "undefined" &&
+    document.fullscreenElement instanceof HTMLElement &&
+    root.contains(document.fullscreenElement)
+      ? document.fullscreenElement
+      : null;
+  if (fsEl) return fsEl;
+  if (root.matches('[data-fullscreen-active="true"]')) return root;
+  return root.querySelector<HTMLElement>('[data-fullscreen-active="true"]');
+}
+
 /** Only the visible layer owns focus; closing returns to its invoker or the HUD. */
 export function useModalFocus(
   panel: Ref<HTMLElement | undefined>,
@@ -86,7 +98,8 @@ export function useModalFocus(
       event.stopImmediatePropagation();
       if (!event.repeat) close();
     } else if (event.key === "Tab") {
-      const items = focusableControls(panel.value);
+      const scope = activeFullscreenRoot(panel.value) ?? panel.value;
+      const items = focusableControls(scope);
       const index = items.indexOf(document.activeElement as HTMLElement);
       if (
         !items.length ||
@@ -96,18 +109,17 @@ export function useModalFocus(
       ) {
         event.preventDefault();
         (event.shiftKey ? items.at(-1) : items[0])?.focus();
-        if (!items.length) panel.value.focus();
+        if (!items.length) scope.focus();
       }
     }
   }
   function focusin(event: FocusEvent) {
-    if (
-      state() &&
-      panel.value &&
-      event.target instanceof Node &&
-      !panel.value.contains(event.target)
-    )
-      focusFirst();
+    if (state() && panel.value && event.target instanceof Node) {
+      const scope = activeFullscreenRoot(panel.value) ?? panel.value;
+      if (!scope.contains(event.target)) {
+        (focusableControls(scope)[0] ?? scope)?.focus({ preventScroll: true });
+      }
+    }
   }
   onMounted(() => {
     window.addEventListener("keydown", keydown, true);

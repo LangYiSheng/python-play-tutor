@@ -11,12 +11,12 @@
       :src="clip"
       preload="auto"
       @canplay="onCanPlay"
-      @play="playing = true"
+      @play="onAudioPlay"
       @pause="playing = false"
       @timeupdate="tick"
       @loadedmetadata="readDuration"
       @ended="advance"
-      @error="mediaError = '音频无法播放，可继续阅读或向助教提问。'"
+      @error="onAudioError"
     ></audio>
   </div>
 </template>
@@ -137,6 +137,7 @@ const props = withDefaults(
     pageReady?: boolean;
     pausedByBlock?: boolean;
     nextIsBlock?: boolean;
+    autoResumeSeq?: number;
     shouldBlockAdvance?: (
       fromPageNo: number,
       nextPlayablePageNo: number | undefined,
@@ -146,6 +147,7 @@ const props = withDefaults(
     pageReady: true,
     pausedByBlock: false,
     nextIsBlock: false,
+    autoResumeSeq: 0,
     shouldBlockAdvance: undefined,
   },
 );
@@ -155,6 +157,8 @@ const emit = defineEmits<{
   timeline: [value: LectureSegment[]];
   availability: [value: boolean];
   blockAdvance: [fromPageNo: number, nextPlayablePageNo?: number];
+  pausedByBlockActive: [];
+  manualPause: [];
   state: [value: LectureAudioState];
 }>();
 
@@ -181,6 +185,9 @@ const subtitlesVisible = ref(parseSavedSubtitles());
 let lastNonZeroVolume = volume.value > 0 ? volume.value : 80;
 let generation = 0;
 let audioGeneration = 0;
+let playbackStartedForTicket = -1;
+let pendingAutoResume = false;
+let continuingAcrossPages = false;
 let audioController: AbortController | undefined;
 let clipCanPlay = false;
 const manifestError = ref("");
@@ -294,6 +301,8 @@ function syncAudioElement() {
 function clearAudio() {
   audioController?.abort();
   ++audioGeneration;
+  playbackStartedForTicket = -1;
+  continuingAcrossPages = false;
   clipCanPlay = false;
   audio.value?.pause();
   playing.value = false;
@@ -306,6 +315,21 @@ function clearAudio() {
   position.value = duration.value = lineIndex.value = 0;
 }
 
+function onAudioPlay() {
+  playing.value = true;
+  continuingAcrossPages = false;
+}
+
+function onAudioError() {
+  wantsPlay.value = false;
+  playing.value = false;
+  pendingAutoResume = false;
+  continuingAcrossPages = false;
+  playbackStartedForTicket = -1;
+  clipCanPlay = false;
+  mediaError.value = "音频无法播放，可继续阅读或向助教提问。";
+}
+
 async function load() {
   const ticket = ++generation;
   const scope = `${session.classroomId}:${props.materialId}`;
@@ -315,6 +339,7 @@ async function load() {
   manifestError.value = "";
   clearAudio();
   wantsPlay.value = false;
+  pendingAutoResume = false;
   pendingSeek = undefined;
   durations.value = {};
   texts.value = {};
@@ -342,15 +367,31 @@ async function load() {
       .map((page) => page.page_no)
       .sort((a, b) => a - b);
   } catch {
-    if (ticket === generation)
+    if (ticket === generation) {
+      wantsPlay.value = false;
+      playing.value = false;
+      pendingAutoResume = false;
+      continuingAcrossPages = false;
       manifestError.value = "讲解暂时无法加载，可以继续阅读。";
+    }
   } finally {
-    if (ticket === generation) loading.value = false;
+    if (ticket === generation) {
+      loading.value = false;
+      if (pendingAutoResume) {
+        pendingAutoResume = false;
+        resumeAfterExercise();
+      }
+    }
   }
 }
 
 async function loadAudio() {
+  const hadActivePlayback =
+    playing.value || (wantsPlay.value && continuingAcrossPages);
   clearAudio();
+  continuingAcrossPages = Boolean(
+    hadActivePlayback && wantsPlay.value && canPlay.value,
+  );
   if (pendingSeek && pendingSeek.pageNo !== props.pageNo)
     pendingSeek = undefined;
   if (!canPlay.value) return;
@@ -376,13 +417,23 @@ async function loadAudio() {
     currentAudioKey = key;
     clip.value = url;
   } catch {
-    if (ticket === audioGeneration && !controller.signal.aborted)
+    if (ticket === audioGeneration && !controller.signal.aborted) {
+      wantsPlay.value = false;
+      playing.value = false;
+      pendingAutoResume = false;
+      continuingAcrossPages = false;
+      playbackStartedForTicket = -1;
+      clipCanPlay = false;
       mediaError.value = "音频暂时无法播放，可以继续阅读讲解文字。";
+    }
   }
 }
 
 function pausePlayback() {
   wantsPlay.value = false;
+  pendingAutoResume = false;
+  continuingAcrossPages = false;
+  playbackStartedForTicket = -1;
   pendingSeek = undefined;
   audio.value?.pause();
   playing.value = false;
@@ -392,25 +443,64 @@ function startPlayback() {
   const el = audio.value;
   if (!el || props.pausedByBlock || props.pageReady === false) return;
   const ticket = audioGeneration;
+  if (
+    playbackStartedForTicket === ticket &&
+    (playing.value || wantsPlay.value)
+  ) {
+    return;
+  }
+  playbackStartedForTicket = ticket;
   mediaError.value = "";
   syncAudioElement();
   const result = el.play();
-  if (result && typeof result.catch === "function") {
-    void result.catch((cause) => {
-      if (ticket !== audioGeneration) return;
-      if (
-        cause instanceof DOMException &&
-        cause.name === "AbortError" &&
-        !wantsPlay.value
-      ) {
+  if (result && typeof result.then === "function") {
+    void result.then(
+      () => {
+        if (
+          ticket === audioGeneration &&
+          wantsPlay.value &&
+          !props.pausedByBlock
+        ) {
+          playing.value = true;
+          continuingAcrossPages = false;
+        }
+      },
+      (cause) => {
+        if (ticket !== audioGeneration) return;
+        playbackStartedForTicket = -1;
+        continuingAcrossPages = false;
+        if (
+          cause instanceof DOMException &&
+          cause.name === "AbortError" &&
+          !wantsPlay.value
+        ) {
+          playing.value = false;
+          return;
+        }
+        wantsPlay.value = false;
         playing.value = false;
-        return;
-      }
-      wantsPlay.value = false;
-      playing.value = false;
-      mediaError.value = "音频无法播放，请重新点击播放或检查浏览器声音权限。";
-    });
+        pendingAutoResume = false;
+        mediaError.value = "音频无法播放，请重新点击播放或检查浏览器声音权限。";
+      },
+    );
   }
+}
+
+function resumeAfterExercise(): boolean {
+  if (props.pausedByBlock) return false;
+  if (loading.value) {
+    pendingAutoResume = true;
+    return true;
+  }
+  if (!playable.value.includes(props.pageNo) || audioError.value) {
+    wantsPlay.value = false;
+    return false;
+  }
+  wantsPlay.value = true;
+  if (audio.value && props.pageReady !== false) {
+    startPlayback();
+  }
+  return true;
 }
 
 function onCanPlay() {
@@ -501,6 +591,8 @@ function seekGlobal(timeSeconds: number) {
 }
 
 function advance() {
+  const wasPlaying = playing.value || wantsPlay.value;
+  playbackStartedForTicket = -1;
   playing.value = false;
   const index = playable.value.indexOf(props.pageNo);
   const next = index >= 0 ? playable.value[index + 1] : undefined;
@@ -513,6 +605,7 @@ function advance() {
     return;
   }
   if (next !== undefined) {
+    continuingAcrossPages = wasPlaying;
     emit("page", next);
   } else {
     pausePlayback();
@@ -522,12 +615,13 @@ function advance() {
 
 function togglePlay() {
   if (!audio.value || props.pausedByBlock || props.pageReady === false) return;
-  if (audio.value.paused) {
+  if (audio.value.paused && !playing.value) {
     wantsPlay.value = true;
+    playbackStartedForTicket = -1;
     startPlayback();
   } else {
-    wantsPlay.value = false;
-    audio.value.pause();
+    pausePlayback();
+    emit("manualPause");
   }
 }
 
@@ -573,18 +667,35 @@ function toggleSubtitles() {
 watch([audio, speed, volume, muted], syncAudioElement, { flush: "post" });
 
 watch(
-  () => props.pageReady,
-  (ready) => {
-    if (ready !== false && clipCanPlay && wantsPlay.value && audio.value?.paused) {
+  [audio, () => props.pageReady, () => props.pausedByBlock, wantsPlay],
+  ([el, ready, blocked, wants]) => {
+    if (!el || blocked || ready === false || !wants) return;
+    if (clipCanPlay || el.src) {
       resume();
     }
   },
+  { flush: "post" },
+);
+
+watch(
+  () => props.autoResumeSeq,
+  (seq, prevSeq) => {
+    if (!seq || seq === prevSeq) return;
+    resumeAfterExercise();
+  },
+  { flush: "post" },
 );
 
 watch(
   () => props.pausedByBlock,
   (blocked) => {
-    if (blocked) pausePlayback();
+    if (blocked) {
+      const wasActive =
+        !audioError.value &&
+        (playing.value || (wantsPlay.value && continuingAcrossPages));
+      pausePlayback();
+      if (wasActive) emit("pausedByBlockActive");
+    }
   },
   { immediate: true },
 );
@@ -632,6 +743,7 @@ defineExpose({
   toggleMute,
   toggleSubtitles,
   pausePlayback,
+  resumeAfterExercise,
 });
 </script>
 

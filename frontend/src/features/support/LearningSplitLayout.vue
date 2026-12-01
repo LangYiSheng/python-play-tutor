@@ -62,6 +62,7 @@ function resizeWithKeys(event: KeyboardEvent) {
   else if (event.key === "Home") reset();
   else { supportWidth.value = Math.min(42, Math.max(22, supportWidth.value + (event.key === "ArrowLeft" ? 2 : -2))); save(); }
 }
+defineExpose({ rootElement: layout });
 </script>
 <style>
 .game-workspace .learning-divider { grid-column: 2; grid-row: 1; min-width: 0; position: relative; }

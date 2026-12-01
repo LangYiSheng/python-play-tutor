@@ -265,7 +265,13 @@
             {{ clockText }}
           </span>
 
-          <!-- Clickable page-jump pill / compact numeric input -->
+          <span
+            v-if="showAudioControls"
+            class="lpb-meta-sep"
+            aria-hidden="true"
+          >·</span>
+
+          <!-- Clickable borderless page readout / compact numeric input -->
           <span class="lpb-page-jump-slot">
             <input
               v-if="editingPageJump"
@@ -284,16 +290,16 @@
               type="button"
               class="lpb-page-jump-pill"
               :aria-label="`当前位置：${pagePillAriaLabel}，点击输入页码跳转`"
-              title="点击输入页码快速跳转"
+              title="可点击输入跳页"
               @click="startPageJump"
             >
               <template v-if="summaryActive">总结</template>
               <template v-else-if="exerciseActive">随堂练</template>
               <template v-else-if="showAudioControls">
-                <strong>{{ currentSlidePage }}</strong>/{{ totalDisplayLabel }}
+                <strong>{{ currentSlidePage }}</strong> / {{ totalDisplayLabel }}
               </template>
               <template v-else>
-                第 <strong>{{ currentSlidePage }}</strong>/{{ totalDisplayLabel }} 页
+                第 <strong>{{ currentSlidePage }}</strong> / {{ totalDisplayLabel }} 页
               </template>
             </button>
           </span>
@@ -301,7 +307,9 @@
           <!-- Knowledge-point directory trigger (hidden automatically when 0 knowledge points) -->
           <div
             v-if="hasKnowledgePoints"
+            ref="kpAnchorRef"
             class="lpb-popover-anchor lpb-kp-anchor"
+            @keydown="onKpKeydown"
           >
             <button
               ref="kpTriggerRef"
@@ -330,108 +338,110 @@
                 <span v-if="allExercises.length > 0">含全部随堂练习</span>
               </div>
 
-              <div
-                v-for="chapter in directoryChapters"
-                :key="chapter.key"
-                class="lpb-kp-chapter-block"
-              >
+              <div class="lpb-kp-pop-body">
                 <div
-                  class="lpb-kp-chapter-row"
-                  :class="{ 'is-active': isChapterActive(chapter) }"
+                  v-for="chapter in directoryChapters"
+                  :key="chapter.key"
+                  class="lpb-kp-chapter-block"
                 >
-                  <button
-                    type="button"
-                    class="lpb-kp-chapter-main"
-                    role="menuitem"
-                    @click="onSelectChapter(chapter)"
+                  <div
+                    class="lpb-kp-chapter-row"
+                    :class="{ 'is-active': isChapterActive(chapter) }"
                   >
-                    <span class="lpb-kp-chapter-title">{{ chapter.title }}</span>
-                    <span
-                      class="lpb-kp-chapter-meta"
-                      :class="{ 'is-done': chapter.allVisited }"
+                    <button
+                      type="button"
+                      class="lpb-kp-chapter-main"
+                      role="menuitem"
+                      @click="onSelectChapter(chapter)"
                     >
-                      {{ chapter.metaLabel }}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="lpb-kp-expand-btn"
-                    :aria-expanded="expandedKpIds.has(chapter.key)"
-                    :aria-label="`展开或折叠 ${chapter.title}`"
-                    @click.stop="toggleChapterExpand(chapter.key)"
-                  >
-                    <GameIcon
-                      name="chevron"
-                      class="lpb-kp-expand-icon"
-                      :class="{ 'is-expanded': expandedKpIds.has(chapter.key) }"
-                    />
-                  </button>
-                </div>
-
-                <div
-                  v-if="expandedKpIds.has(chapter.key)"
-                  class="lpb-kp-sub-list"
-                >
-                  <button
-                    v-for="slide in chapter.slides"
-                    :key="`sub-slide-${slide.pageNo}`"
-                    type="button"
-                    class="lpb-kp-sub-row"
-                    :class="{
-                      'is-active':
-                        !stageOverlayActive && currentSlidePage === slide.pageNo,
-                    }"
-                    role="menuitem"
-                    @click="onSelectDirectorySlide(slide.pageNo)"
-                  >
-                    <span class="lpb-kp-chapter-title">
-                      P{{ slide.pageNo }} {{ slide.title || `第 ${slide.pageNo} 页` }}
-                    </span>
-                    <span
-                      class="lpb-kp-chapter-meta"
-                      :class="{ 'is-done': slideReadStatus(slide.pageNo) === '已看' }"
+                      <span class="lpb-kp-chapter-title">{{ chapter.title }}</span>
+                      <span
+                        class="lpb-kp-chapter-meta"
+                        :class="{ 'is-done': chapter.allVisited }"
+                      >
+                        {{ chapter.metaLabel }}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="lpb-kp-expand-btn"
+                      :aria-expanded="expandedKpIds.has(chapter.key)"
+                      :aria-label="`展开或折叠 ${chapter.title}`"
+                      @click.stop="toggleChapterExpand(chapter.key)"
                     >
-                      {{ slideReadStatus(slide.pageNo) }}
-                    </span>
-                  </button>
+                      <GameIcon
+                        name="chevron"
+                        class="lpb-kp-expand-icon"
+                        :class="{ 'is-expanded': expandedKpIds.has(chapter.key) }"
+                      />
+                    </button>
+                  </div>
 
-                  <button
-                    v-for="ex in chapter.exercises"
-                    :key="`sub-ex-${ex.pageId}`"
-                    type="button"
-                    class="lpb-kp-sub-row is-exercise"
-                    :class="{ 'is-active': activeFlowKey === ex.key }"
-                    role="menuitem"
-                    @click="onSelectDirectoryExercise(ex.pageId)"
+                  <div
+                    v-if="expandedKpIds.has(chapter.key)"
+                    class="lpb-kp-sub-list"
                   >
-                    <span class="lpb-kp-chapter-title lpb-kp-ex-label">
-                      <GameIcon name="practice" class="lpb-kp-sub-icon" />
-                      <span>{{ ex.title }}</span>
-                    </span>
-                    <span
-                      class="lpb-kp-chapter-meta"
+                    <button
+                      v-for="slide in chapter.slides"
+                      :key="`sub-slide-${slide.pageNo}`"
+                      type="button"
+                      class="lpb-kp-sub-row"
                       :class="{
-                        'is-done': ex.progress.completed && ex.progress.all_correct,
-                        'is-req': !ex.progress.completed && ex.required,
+                        'is-active':
+                          !stageOverlayActive && currentSlidePage === slide.pageNo,
                       }"
+                      role="menuitem"
+                      @click="onSelectDirectorySlide(slide.pageNo)"
                     >
-                      {{ exerciseShortStatus(ex) }}
-                    </span>
-                  </button>
-                </div>
-              </div>
+                      <span class="lpb-kp-chapter-title">
+                        P{{ slide.pageNo }} {{ slide.title || `第 ${slide.pageNo} 页` }}
+                      </span>
+                      <span
+                        class="lpb-kp-chapter-meta"
+                        :class="{ 'is-done': slideReadStatus(slide.pageNo) === '已看' }"
+                      >
+                        {{ slideReadStatus(slide.pageNo) }}
+                      </span>
+                    </button>
 
-              <button
-                v-if="hasSummary"
-                type="button"
-                class="lpb-kp-summary-btn"
-                :class="{ 'is-active': summaryActive }"
-                role="menuitem"
-                @click="onSelectDirectorySummary"
-              >
-                <GameIcon name="star" class="lpb-kp-sub-icon" />
-                <span>★ 本节观看总结</span>
-              </button>
+                    <button
+                      v-for="ex in chapter.exercises"
+                      :key="`sub-ex-${ex.pageId}`"
+                      type="button"
+                      class="lpb-kp-sub-row is-exercise"
+                      :class="{ 'is-active': activeFlowKey === ex.key }"
+                      role="menuitem"
+                      @click="onSelectDirectoryExercise(ex.pageId)"
+                    >
+                      <span class="lpb-kp-chapter-title lpb-kp-ex-label">
+                        <GameIcon name="practice" class="lpb-kp-sub-icon" />
+                        <span>{{ ex.title }}</span>
+                      </span>
+                      <span
+                        class="lpb-kp-chapter-meta"
+                        :class="{
+                          'is-done': ex.progress.completed && ex.progress.all_correct,
+                          'is-req': !ex.progress.completed && ex.required,
+                        }"
+                      >
+                        {{ exerciseShortStatus(ex) }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  v-if="hasSummary"
+                  type="button"
+                  class="lpb-kp-summary-btn"
+                  :class="{ 'is-active': summaryActive }"
+                  role="menuitem"
+                  @click="onSelectDirectorySummary"
+                >
+                  <GameIcon name="star" class="lpb-kp-sub-icon" />
+                  <span>★ 本节观看总结</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -551,11 +561,11 @@
             class="lpb-ctrl-btn lpb-wide-btn"
             :class="{ 'is-active': isWidescreen }"
             :aria-pressed="isWidescreen"
-            :aria-label="isWidescreen ? '退出宽屏模式' : '宽屏模式'"
-            :title="isWidescreen ? '恢复学习支持栏' : '宽屏模式（收起右侧栏）'"
+            :aria-label="isWidescreen ? '展开侧边栏（退出宽屏模式）' : '宽屏模式（收起侧边栏）'"
+            :title="isWidescreen ? '展开右侧学习支持栏' : '宽屏模式（收起右侧栏）'"
             @click="toggleWidescreen"
           >
-            <GameIcon name="wide" />
+            <GameIcon :name="isWidescreen ? 'panelOpen' : 'wide'" />
           </button>
 
           <!-- Fullscreen reading button -->
@@ -602,6 +612,7 @@ import {
   type LessonFlowItem,
   type LessonFlowSlideItem,
 } from "./useLessonFlow";
+import { useWorkspaceFullscreen } from "./workspaceFullscreen";
 import "./lessonPlayerBar.css";
 
 interface TrackSlideEntry {
@@ -763,12 +774,14 @@ const emit = defineEmits<{
 
 const preferences = useUiPreferences();
 const sidebar = useWorkspaceSidebar();
+const workspaceFullscreen = useWorkspaceFullscreen();
 
 const rootRef = ref<HTMLElement>();
 const shellRef = ref<HTMLElement>();
 const trackWrapRef = ref<HTMLElement>();
 const segTrackRef = ref<HTMLElement>();
 const pageJumpInputRef = ref<HTMLInputElement>();
+const kpAnchorRef = ref<HTMLElement>();
 const kpTriggerRef = ref<HTMLButtonElement>();
 const volAnchorRef = ref<HTMLElement>();
 const volBtnRef = ref<HTMLButtonElement>();
@@ -794,11 +807,15 @@ let suppressNextVolFocusOpen = false;
 
 const nativeFullscreen = ref(false);
 const fallbackFullscreen = ref(false);
-const isFullscreen = computed(
-  () => nativeFullscreen.value || fallbackFullscreen.value,
+const isFullscreen = computed(() =>
+  workspaceFullscreen
+    ? workspaceFullscreen.isFullscreen.value
+    : nativeFullscreen.value || fallbackFullscreen.value,
 );
 watch(isFullscreen, (active) => {
-  emit("fullscreenChange", active);
+  if (!workspaceFullscreen) {
+    emit("fullscreenChange", active);
+  }
 });
 
 const trackWidth = ref(0);
@@ -1691,7 +1708,7 @@ const hasActiveEscapeLayer = computed(
   () =>
     openMenu.value !== null ||
     editingPageJump.value ||
-    isFullscreen.value,
+    (!workspaceFullscreen && isFullscreen.value),
 );
 
 function updateKpPopoverPosition() {
@@ -2099,6 +2116,29 @@ function onSelectSpeed(speed: number) {
   emit("setSpeed", speed);
 }
 
+function isFocusInsideKp(): boolean {
+  return Boolean(
+    kpAnchorRef.value &&
+      typeof document !== "undefined" &&
+      document.activeElement &&
+      kpAnchorRef.value.contains(document.activeElement),
+  );
+}
+
+function closeKpAndFocusButton() {
+  openMenu.value = null;
+  kpTriggerRef.value?.focus();
+}
+
+function onKpKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape" || event.isComposing || openMenu.value !== "kp") {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  closeKpAndFocusButton();
+}
+
 function isFocusInsideVol(): boolean {
   return Boolean(
     volAnchorRef.value &&
@@ -2227,6 +2267,10 @@ function setFallbackFullscreen(active: boolean) {
 }
 
 async function exitFullscreen() {
+  if (workspaceFullscreen) {
+    await workspaceFullscreen.exitFullscreen();
+    return;
+  }
   if (typeof document !== "undefined" && document.fullscreenElement) {
     try {
       await document.exitFullscreen();
@@ -2239,6 +2283,10 @@ async function exitFullscreen() {
 }
 
 async function toggleFullscreen() {
+  if (workspaceFullscreen) {
+    await workspaceFullscreen.toggleFullscreen();
+    return;
+  }
   if (isFullscreen.value) {
     await exitFullscreen();
     return;
@@ -2281,10 +2329,13 @@ function onWindowKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape" || event.isComposing) return;
   if (openMenu.value !== null) {
     const restoreVolFocus = openMenu.value === "vol" && isFocusInsideVol();
+    const restoreKpFocus = openMenu.value === "kp" && isFocusInsideKp();
     event.preventDefault();
     event.stopPropagation();
     if (restoreVolFocus) {
       closeVolAndFocusButton();
+    } else if (restoreKpFocus) {
+      closeKpAndFocusButton();
     } else {
       openMenu.value = null;
     }
@@ -2296,7 +2347,7 @@ function onWindowKeydown(event: KeyboardEvent) {
     cancelPageJump();
     return;
   }
-  if (isFullscreen.value) {
+  if (!workspaceFullscreen && isFullscreen.value) {
     event.preventDefault();
     event.stopPropagation();
     void exitFullscreen();
@@ -2331,7 +2382,9 @@ onMounted(() => {
     trackResizeObserver.observe(segTrackRef.value);
   }
   document.addEventListener("click", onDocumentClick);
-  document.addEventListener("fullscreenchange", onFullscreenChange);
+  if (!workspaceFullscreen) {
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+  }
   window.addEventListener("keydown", onWindowKeydown);
 });
 
@@ -2340,10 +2393,12 @@ onBeforeUnmount(() => {
   clearVolCloseTimer();
   trackResizeObserver?.disconnect();
   document.removeEventListener("click", onDocumentClick);
-  document.removeEventListener("fullscreenchange", onFullscreenChange);
-  window.removeEventListener("keydown", onWindowKeydown);
-  if (isFullscreen.value) {
-    void exitFullscreen();
+  if (!workspaceFullscreen) {
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
+    if (isFullscreen.value) {
+      void exitFullscreen();
+    }
   }
+  window.removeEventListener("keydown", onWindowKeydown);
 });
 </script>

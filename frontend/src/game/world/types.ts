@@ -107,7 +107,7 @@ export interface WorldCallbacks {
   speech?: (bubble: WorldSpeechBubble | null) => void;
   labels?: (items: WorldLabelItem[]) => void;
   debugState?: (snapshot: TownDebugSnapshot | null) => void;
-  progress: (value: number) => void;
+  progress: (value: number, stage?: string) => void;
   error: (text: string) => void;
 }
 

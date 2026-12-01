@@ -618,7 +618,9 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
     expect(wrapper.find(".lpb-subtitle").exists()).toBe(false);
 
     // Click page-jump pill -> enter 42 + Enter -> emits selectSlide(42)
-    expect(wrapper.get(".lpb-page-jump-pill").text()).toContain("第 8/100 页");
+    expect(wrapper.get(".lpb-page-jump-pill").text()).toContain("第 8 / 100 页");
+    expect(wrapper.find(".lpb-meta-sep").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill").attributes("title")).toBe("可点击输入跳页");
     await wrapper.get(".lpb-page-jump-pill").trigger("click");
     const input = wrapper.get(".lpb-page-jump-input");
     await input.setValue("42");
@@ -1540,5 +1542,408 @@ describe("LessonWorkspace unified player bar integration", () => {
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+  });
+
+  it("renders borderless page readout with dot separator, inner scrollable .lpb-kp-pop-body, PowerPoint floating subtitle with error state, and full-workspace fullscreen with right support sidebar toggle & layered Escape", async () => {
+    const completedEx = makeExerciseItem(702, 2, 11, "基础变量", {
+      title: "巩固小测",
+      required: false,
+      completed: true,
+      allCorrect: true,
+    }).insertedPage;
+    setupWorkspaceMocks({ insertedPages: [completedEx], narrated: true });
+
+    const closeWorkspace = vi.fn();
+    const open = ref(true);
+    let fullscreenEl: Element | null = null;
+    const exitFullscreenMock = vi.fn(async () => {
+      fullscreenEl = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => fullscreenEl,
+    });
+    Object.defineProperty(document, "exitFullscreen", {
+      configurable: true,
+      value: exitFullscreenMock,
+    });
+
+    const sidebar = createWorkspaceSidebar();
+    const Host = defineComponent({
+      setup() {
+        provideWorkspaceSidebar(sidebar);
+        const panel = ref<HTMLElement>();
+        useModalFocus(panel, () => open.value, closeWorkspace);
+        return () =>
+          h(
+            "div",
+            { ref: panel, class: "game-workspace", role: "dialog", "aria-modal": "true" },
+            [h(LessonWorkspace, { materialId: 201, initialPage: 1 })],
+          );
+      },
+    });
+
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find(".pdf-reader").exists()).toBe(true);
+      expect(wrapper.get(".pdf-reader").attributes("aria-busy")).toBe("false");
+    });
+    await flushPromises();
+
+    // 1) Item 4: Borderless page readout ("1 / 4") separated from clock by "·"
+    expect(wrapper.get(".lpb-meta-sep").text()).toBe("·");
+    expect(wrapper.get(".lpb-page-jump-pill").text().replace(/\s+/g, " ").trim()).toBe("1 / 4");
+    expect(wrapper.get(".lpb-page-jump-pill").attributes("title")).toBe("可点击输入跳页");
+
+    // 2) Item 5: KP directory popover keeps header fixed outside .lpb-kp-pop-body and scrolls chapters/summary inside .lpb-kp-pop-body
+    await wrapper.get(".lpb-kp-trigger").trigger("click");
+    await flushPromises();
+    const kpPopover = wrapper.get(".lpb-kp-popover");
+    expect(kpPopover.find(".lpb-kp-pop-header").exists()).toBe(true);
+    const kpBody = kpPopover.get(".lpb-kp-pop-body");
+    expect(kpBody.find(".lpb-kp-pop-header").exists()).toBe(false);
+    expect(kpBody.findAll(".lpb-kp-chapter-block").length).toBeGreaterThan(0);
+    expect(kpBody.find(".lpb-kp-summary-btn").exists()).toBe(true);
+    await wrapper.get(".lpb-kp-trigger").trigger("click");
+    await flushPromises();
+
+    // 3) Item 6: PowerPoint floating subtitle respects subtitleSize and surfaces distinct alert on audioError
+    const subtitle = wrapper.get(".lpb-subtitle");
+    expect(subtitle.text()).toContain("第一页字幕内容");
+    expect(subtitle.attributes("role")).toBe("status");
+    await wrapper.get(".lecture-audio-engine audio").trigger("error");
+    await flushPromises();
+    expect(wrapper.get(".lpb-subtitle").classes()).toContain("is-error");
+    expect(wrapper.get(".lpb-subtitle").attributes("role")).toBe("alert");
+
+    // 4) Item 7: Fullscreen targets the whole .lesson-workspace container (covering main card + right support sidebar)
+    const workspaceRoot = wrapper.get(".lesson-workspace").element as HTMLElement;
+    const requestFullscreenMock = vi.fn(async () => {
+      fullscreenEl = workspaceRoot;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    workspaceRoot.requestFullscreen = requestFullscreenMock;
+
+    // Start playing narration at 17s before toggling sidebar in fullscreen
+    const audioEl = wrapper.get(".lecture-audio-engine audio").element as HTMLAudioElement;
+    Object.defineProperty(audioEl, "paused", { configurable: true, value: true });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    audioEl.currentTime = 17;
+    Object.defineProperty(audioEl, "paused", { configurable: true, value: false });
+    await wrapper.get(".lecture-audio-engine audio").trigger("play");
+    await wrapper.get(".lecture-audio-engine audio").trigger("timeupdate");
+
+    await wrapper.get(".lpb-full-btn").trigger("click");
+    await flushPromises();
+    expect(requestFullscreenMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBe("true");
+    expect(wrapper.get(".lesson-workspace").element.contains(wrapper.get(".learning-support").element)).toBe(true);
+
+    // Collapse right support sidebar inside fullscreen via bottom player bar button -> floating expand button appears!
+    expect(wrapper.find(".lesson-fullscreen-sidebar-expand").exists()).toBe(false);
+    await wrapper.get(".lpb-wide-btn").trigger("click");
+    await flushPromises();
+    expect(sidebar.collapsed.value).toBe(true);
+    expect(wrapper.get(".lesson-workspace").classes()).toContain("is-sidebar-collapsed");
+    expect(wrapper.find(".lesson-fullscreen-sidebar-expand").exists()).toBe(true);
+    expect(audioEl.currentTime).toBe(17);
+
+    // Re-expand right support sidebar inside fullscreen via the right-edge floating button!
+    await wrapper.get(".lesson-fullscreen-sidebar-expand").trigger("click");
+    await flushPromises();
+    expect(sidebar.collapsed.value).toBe(false);
+    expect(wrapper.get(".lesson-workspace").classes()).not.toContain("is-sidebar-collapsed");
+    expect(wrapper.find(".lesson-fullscreen-sidebar-expand").exists()).toBe(false);
+    expect(audioEl.currentTime).toBe(17);
+
+    // Layered Escape: 1st Escape exits fullscreen ONLY; 2nd Escape closes workspace!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(exitFullscreenMock).toHaveBeenCalledTimes(1);
+    expect(closeWorkspace).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(closeWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores focus to kpTriggerRef on Escape from KP directory popover and respects 3-layer Escape inside fullscreen", async () => {
+    setupWorkspaceMocks({ insertedPages: [], narrated: false });
+    const closeWorkspace = vi.fn();
+    const open = ref(true);
+
+    const sidebar = createWorkspaceSidebar();
+    const Host = defineComponent({
+      setup() {
+        provideWorkspaceSidebar(sidebar);
+        const panel = ref<HTMLElement>();
+        useModalFocus(panel, () => open.value, closeWorkspace);
+        return () =>
+          h(
+            "div",
+            { ref: panel, class: "game-workspace", role: "dialog", "aria-modal": "true" },
+            [h(LessonWorkspace, { materialId: 201, initialPage: 1 })],
+          );
+      },
+    });
+
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find(".pdf-reader").exists()).toBe(true);
+      expect(wrapper.get(".pdf-reader").attributes("aria-busy")).toBe("false");
+    });
+    await flushPromises();
+
+    // Enter fallback fullscreen (jsdom has no requestFullscreen)
+    await wrapper.get(".lpb-full-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBe("true");
+    expect(wrapper.get(".lesson-workspace").attributes("data-fullscreen-active")).toBe("true");
+
+    // Open KP directory popover and focus an item inside it
+    const kpTrigger = wrapper.get(".lpb-kp-trigger");
+    await kpTrigger.trigger("click");
+    await flushPromises();
+    const chapterMain = wrapper.get(".lpb-kp-chapter-main");
+    (chapterMain.element as HTMLButtonElement).focus();
+
+    // 1st Escape: closes KP directory popover ONLY, restores focus to kpTriggerRef, stays in fullscreen!
+    await chapterMain.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find(".lpb-kp-popover").exists()).toBe(false);
+    expect(document.activeElement).toBe(kpTrigger.element);
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBe("true");
+    expect(closeWorkspace).not.toHaveBeenCalled();
+
+    // 2nd Escape: exits workspace fullscreen and restores focus to .lpb-full-btn!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBeUndefined();
+    expect(wrapper.get(".lesson-workspace").attributes("data-fullscreen-active")).toBeUndefined();
+    expect(document.activeElement).toBe(wrapper.get(".lpb-full-btn").element);
+    expect(closeWorkspace).not.toHaveBeenCalled();
+
+    // 3rd Escape: closes workspace modal!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(closeWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps data-escape-layer synced across cited material switches in fullscreen and traps sidebar focus + Tab inside fallback fullscreen", async () => {
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/file")) {
+          return new Response(null, {
+            status: 206,
+            headers: { "Content-Range": "bytes 0-0/2048" },
+          });
+        }
+        if (url.includes("/api/assistant/sessions/sess-fs/messages")) {
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    'event: meta\ndata: {"request_id":"req-fs","revision":1}\n\nevent: token\ndata: {"text":"参考补充资料。"}\n\nevent: references\ndata: {"items":[{"material_id":202,"page_no":1,"title":"补充文本资料 B"}]}\n\n',
+                  ),
+                );
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) {
+        return {
+          id: 201,
+          title: "主课件 A",
+          kind: "presentation",
+          status: "ready",
+          media_url: "/materials/201/file",
+          pages: [
+            { id: 1001, page_no: 1, title: "第一页", text: "一" },
+            { id: 1002, page_no: 2, title: "第二页", text: "二" },
+          ],
+        } as never;
+      }
+      if (path.startsWith("/materials/202?")) {
+        return {
+          id: 202,
+          title: "补充文本资料 B",
+          kind: "text",
+          status: "ready",
+          media_url: null,
+          pages: [{ id: 2001, page_no: 1, title: "补充页", text: "补充正文" }],
+        } as never;
+      }
+      if (path.includes("/inserted-pages")) {
+        return { material_id: 201, knowledge_segments: [], items: [] } as never;
+      }
+      if (path.includes("/narrations")) {
+        return { pages: [] } as never;
+      }
+      if (path === "/assistant/status") {
+        return { available: true, reason: "" } as never;
+      }
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path === "/assistant/sessions") return { id: "sess-fs" } as never;
+      return { id: "ok" } as never;
+    });
+
+    const closeWorkspace = vi.fn();
+    const open = ref(true);
+    const panelRef = ref<HTMLElement>();
+    const sidebar = createWorkspaceSidebar(() => panelRef.value);
+
+    const Host = defineComponent({
+      setup() {
+        provideWorkspaceSidebar(sidebar);
+        useModalFocus(panelRef, () => open.value, closeWorkspace);
+        return () =>
+          h(
+            "section",
+            {
+              ref: panelRef,
+              class: "workspace-shell game-workspace",
+              role: "dialog",
+              "aria-modal": "true",
+              tabindex: -1,
+            },
+            [
+              h("header", { class: "workspace-topbar" }, [
+                sidebar.collapsed.value
+                  ? h(
+                      "button",
+                      {
+                        type: "button",
+                        class: "workspace-sidebar-expand",
+                        onClick: sidebar.expand,
+                      },
+                      "顶栏展开侧边栏",
+                    )
+                  : null,
+                h(
+                  "button",
+                  { type: "button", class: "return-to-town", onClick: closeWorkspace },
+                  "回到小镇",
+                ),
+              ]),
+              h(LessonWorkspace, { materialId: 201, initialPage: 1 }),
+            ],
+          );
+      },
+    });
+
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find(".pdf-reader").exists()).toBe(true);
+      expect(wrapper.get(".pdf-reader").attributes("aria-busy")).toBe("false");
+    });
+    await flushPromises();
+
+    // 1) Enter CSS fallback fullscreen (no requestFullscreen in jsdom)
+    await wrapper.get(".lpb-full-btn").trigger("click");
+    await flushPromises();
+    const fsRoot = wrapper.get(".lesson-workspace").element as HTMLElement;
+    expect(fsRoot.getAttribute("data-escape-layer")).toBe("true");
+    expect(fsRoot.getAttribute("data-fullscreen-active")).toBe("true");
+
+    // 2) Collapse sidebar in fallback fullscreen -> focus MUST land on .lesson-fullscreen-sidebar-expand inside fsRoot, NOT occluded topbar .workspace-sidebar-expand!
+    await wrapper.get(".lpb-wide-btn").trigger("click");
+    await flushPromises();
+    const fsExpandBtn = wrapper.get(".lesson-fullscreen-sidebar-expand").element as HTMLElement;
+    const topbarExpandBtn = wrapper.get(".workspace-sidebar-expand").element as HTMLElement;
+    expect(document.activeElement).toBe(fsExpandBtn);
+    expect(document.activeElement).not.toBe(topbarExpandBtn);
+
+    // 3) Shift+Tab from the FIRST focusable control inside fallback fullscreen wraps to the LAST control inside fsRoot, never penetrating to occluded topbar!
+    const topbarReturnBtn = wrapper.get(".return-to-town").element as HTMLElement;
+    fsExpandBtn.focus();
+    const shiftTabEvent = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fsExpandBtn.dispatchEvent(shiftTabEvent);
+    await flushPromises();
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
+    expect(fsRoot.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(topbarExpandBtn);
+    expect(document.activeElement).not.toBe(topbarReturnBtn);
+
+    // Tab forward from the last control inside fsRoot wraps back to the first control inside fsRoot!
+    const lastInside = document.activeElement as HTMLElement;
+    const forwardTabEvent = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    lastInside.dispatchEvent(forwardTabEvent);
+    await flushPromises();
+    expect(forwardTabEvent.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(fsExpandBtn);
+
+    // 4) Re-expand sidebar, switch to cited Material B (destroys old LessonMaterial & mounts new one!)
+    await wrapper.get(".lesson-fullscreen-sidebar-expand").trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("图书管理员"))!
+      .trigger("click");
+    await wrapper.get(".assistant-composer textarea").setValue("查看补充资料");
+    await wrapper.get("form.assistant-composer").trigger("submit");
+    await flushPromises();
+    await wrapper.get(".assistant-references summary").trigger("click");
+    await wrapper.get(".citation").trigger("click");
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.get(".lesson-reading-card").text()).toContain("补充文本资料 B");
+    });
+
+    // Fullscreen state, data-escape-layer, and new player bar's aria-pressed remain synchronized!
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBe("true");
+    expect(wrapper.get(".lesson-workspace").attributes("data-fullscreen-active")).toBe("true");
+    expect(wrapper.get(".lpb-full-btn").attributes("aria-pressed")).toBe("true");
+
+    // 1st Escape exits fullscreen cleanly and restores focus to Material B's fullscreen button!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.get(".lesson-workspace").attributes("data-escape-layer")).toBeUndefined();
+    expect(wrapper.get(".lesson-workspace").attributes("data-fullscreen-active")).toBeUndefined();
+    expect(wrapper.get(".lpb-full-btn").attributes("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(wrapper.get(".lpb-full-btn").element);
+    expect(closeWorkspace).not.toHaveBeenCalled();
+
+    // 2nd Escape closes workspace!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(closeWorkspace).toHaveBeenCalledTimes(1);
   });
 });

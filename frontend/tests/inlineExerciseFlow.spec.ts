@@ -7,6 +7,7 @@ import { api, ApiError } from "../src/shared/api";
 import { mediaCache } from "../src/shared/mediaCache";
 import { pdfCache } from "../src/shared/pdfCache";
 import { useSession } from "../src/shared/session";
+import { useUiPreferences } from "../src/shared/uiPreferences";
 import type {
   StudentInsertedPage,
   StudentInsertedPagesPayload,
@@ -460,13 +461,13 @@ describe("inline exercise living textbook flow", () => {
     await continueBtn.trigger("click");
     await flushPromises();
 
-    // Now on Slide 3: exercise hidden, LectureStage visible again, audio NOT auto-playing behind user's back
+    // Now on Slide 3: exercise hidden, LectureStage visible again, narration auto-resumes because it was interrupted by Exercise 501!
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     expect(
       (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
     ).not.toBe("none");
-    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
   it("blocks forward navigation on incomplete required exercises while allowing backward review, and marks skipped optional exercises as incomplete", async () => {
@@ -3736,5 +3737,373 @@ describe("inline exercise living textbook flow", () => {
     expect(
       wrapper.findAll(".inline-question-pill").map((p) => p.attributes("tabindex")),
     ).toEqual(["0", "-1", "-1"]);
+  });
+
+  it("renders submit-bar '下一题 →' button for non-final questions and honors useUiPreferences().autoAdvancePractice with safe timer cleanup", async () => {
+    vi.useFakeTimers();
+    try {
+      setupDefaultFetch();
+      const exercise = createInsertedPage();
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages"))
+          return createInsertedPayload([exercise]) as never;
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
+        if (path.includes("/inserted-pages/501/submit")) {
+          const payload = body as { question_id: string; answer: unknown };
+          const isCorrect =
+            payload.question_id === "q-var-1"
+              ? payload.answer === "user_name"
+              : payload.answer === false;
+          return {
+            attempt: {
+              id: `att-${payload.question_id}`,
+              attempt_no: 1,
+              is_first_attempt: true,
+              answer: payload.answer,
+              is_correct: isCorrect,
+              status: isCorrect ? "accepted" : "wrong_answer",
+              feedback: {
+                status: isCorrect ? "accepted" : "wrong_answer",
+                detail: isCorrect ? "回答正确" : "回答错误",
+              },
+              created_at: "2026-12-01T00:00:00Z",
+              inserted_page_id: 501,
+              question_id: payload.question_id,
+            },
+            review_page_no: 2,
+            knowledge_point_id: 11,
+            knowledge_point_title: "变量与赋值",
+            page_progress: {
+              total_questions: 2,
+              answered_questions: 1,
+              correct_questions: isCorrect ? 1 : 0,
+              completed: false,
+              all_correct: false,
+              has_wrong: !isCorrect,
+            },
+          } satisfies SubmitInsertedPageResult as never;
+        }
+        return { id: "ok" } as never;
+      });
+
+      const prefs = useUiPreferences();
+      prefs.autoAdvancePractice = false;
+
+      const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+      await wrapper.get('[aria-label="下一页"]').trigger("click");
+      await flushPromises();
+
+      // 1) Question 1 shows "下一题 →" in .inline-question-submit-bar; Question 2 (last) hides it so footer continue is not duplicated
+      expect(wrapper.find(".inline-submit-next-btn").exists()).toBe(true);
+      expect(wrapper.get(".inline-submit-next-btn").text()).toContain("下一题");
+      await wrapper.get(".inline-submit-next-btn").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-2");
+      expect(wrapper.find(".inline-submit-next-btn").exists()).toBe(false);
+
+      // Return to Question 1; with autoAdvancePractice = false, answering correctly does NOT auto-advance even after 1500ms
+      await wrapper.get(".inline-question-prev").trigger("click");
+      await flushPromises();
+      await wrapper.get('input[value="user_name"]').setValue();
+      await wrapper.get(".inline-question-submit-bar button.primary").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".inline-question-feedback").text()).toContain("回答正确");
+
+      vi.advanceTimersByTime(1500);
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-1");
+
+      // 2) Turn autoAdvancePractice = true: answering correctly keeps "回答正确" visible initially, then auto-advances at ~650ms!
+      prefs.autoAdvancePractice = true;
+      await wrapper.get('input[value="2fast"]').setValue();
+      await wrapper.get('input[value="user_name"]').setValue();
+      await wrapper.get(".inline-question-submit-bar button.primary").trigger("click");
+      await flushPromises();
+
+      // At 300ms: still on Q1 showing green feedback
+      vi.advanceTimersByTime(300);
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-1");
+
+      // At 650ms+: automatically switches to Q2!
+      vi.advanceTimersByTime(400);
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("auto-resumes narration via bottom-bar Next when interrupted by exercise, but stays silent when entering exercise from silent mode or after manual pause", async () => {
+    setupDefaultFetch();
+    const exercise = createInsertedPage({
+      questions: [
+        {
+          id: "q-only",
+          title: "单题速测",
+          kind: "boolean",
+          prompt: "Python 支持动态类型绑定。",
+          options: [],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([exercise]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return {
+          pages: [
+            { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 12 },
+            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 18 },
+            { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 20 },
+          ],
+        } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
+
+    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+
+    // Case A: Silent reading mode -> enter Exercise 501 -> click bottom-bar "下一页" -> Slide 3 MUST stay silent
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(playSpy).not.toHaveBeenCalled();
+
+    // Case B: Return to Slide 2, play narration, then MANUALLY pause before entering Exercise 501 -> Slide 3 MUST stay silent
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Exercise 501
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
+    await flushPromises();
+
+    const audio2 = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio2.element, "paused", { configurable: true, value: true });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    await flushPromises();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Manually click pause ("暂停讲解")
+    await wrapper.get('[aria-label="暂停讲解"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Exercise 501
+    await flushPromises();
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Slide 3
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Case C: Return to Slide 2, play narration, click Next mid-playback into Exercise 501 (auto-paused by block), then click bottom-bar "下一页" -> Slide 3 auto-resumes!
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Exercise 501
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
+    await flushPromises();
+
+    const audio2Again = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio2Again.element, "paused", { configurable: true, value: true });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    await flushPromises();
+    expect(playSpy).toHaveBeenCalledTimes(2);
+
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Exercise 501 (auto-paused!)
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Slide 3 via bottom bar!
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(playSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("saves receipt without triggering stale auto-advance when switching away and back before submission resolves", async () => {
+    vi.useFakeTimers();
+    try {
+      setupDefaultFetch();
+      const exercise = createInsertedPage();
+      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages"))
+          return createInsertedPayload([exercise]) as never;
+        if (path.startsWith("/materials/201/narrations"))
+          return { pages: [] } as never;
+        if (path.startsWith("/assistant/status"))
+          return { available: true, reason: "" } as never;
+        throw new Error(`Unexpected api.get: ${path}`);
+      });
+
+      let resolveSubmit!: (value: SubmitInsertedPageResult) => void;
+      vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+        if (path.includes("/inserted-pages/501/submit")) {
+          return new Promise<SubmitInsertedPageResult>((resolve) => {
+            resolveSubmit = resolve;
+          }) as never;
+        }
+        return { id: "ok" } as never;
+      });
+
+      const prefs = useUiPreferences();
+      prefs.autoAdvancePractice = true;
+
+      const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+      await wrapper.get('[aria-label="下一页"]').trigger("click");
+      await flushPromises();
+
+      // Submit Q1 while request stays in-flight
+      await wrapper.get('input[value="user_name"]').setValue();
+      await wrapper.get(".inline-question-submit-bar button.primary").trigger("click");
+      await flushPromises();
+
+      // Switch to Q2 and switch BACK to Q1 BEFORE Q1's receipt returns!
+      await wrapper.get(".inline-question-next").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-2");
+
+      await wrapper.get(".inline-question-prev").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-1");
+
+      // Now Q1's correct receipt arrives!
+      resolveSubmit({
+        attempt: {
+          id: "att-q1-stale-nav",
+          attempt_no: 1,
+          is_first_attempt: true,
+          answer: "user_name",
+          is_correct: true,
+          status: "accepted",
+          feedback: { status: "accepted", detail: "回答正确" },
+          created_at: "2026-12-01T00:00:00Z",
+          inserted_page_id: 501,
+          question_id: "q-var-1",
+        },
+        review_page_no: 2,
+        knowledge_point_id: 11,
+        knowledge_point_title: "变量与赋值",
+        page_progress: {
+          total_questions: 2,
+          answered_questions: 1,
+          correct_questions: 1,
+          completed: false,
+          all_correct: false,
+          has_wrong: false,
+        },
+      });
+      await flushPromises();
+
+      // Receipt state IS saved and rendered on Q1...
+      expect(wrapper.get(".inline-question-feedback").text()).toContain("回答正确");
+      expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain("1 / 2 题已完成");
+
+      // ...but advancing past 650ms MUST NOT auto-advance to Q2 because navigationSeq changed!
+      vi.advanceTimersByTime(1500);
+      await flushPromises();
+      expect(wrapper.get(".inline-question-item").attributes("data-question-id")).toBe("q-var-1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not carry Exercise A's narration resume intent to Exercise B when jumping directly via directory", async () => {
+    setupDefaultFetch();
+    const exerciseA = createInsertedPage({
+      id: 501,
+      after_page_no: 2,
+      title: "练习 A",
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      required: false,
+    });
+    const exerciseB = createInsertedPage({
+      id: 502,
+      after_page_no: 3,
+      title: "练习 B",
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      required: false,
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([exerciseA, exerciseB]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return {
+          pages: [
+            { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 10 },
+            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 12 },
+            { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 14 },
+            { page_no: 4, text: "第四页讲解", audio: true, audio_seconds: 16 },
+          ],
+        } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
+
+    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
+
+    // Start playing Slide 2, then audio finishes -> auto-enters Exercise A (recording resume intent for 501)
+    const audio2 = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio2.element, "paused", { configurable: true, value: true });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    await flushPromises();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    await audio2.trigger("ended");
+    await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 A");
+
+    // Jump directly from Exercise A to Exercise B via the KP directory popover!
+    await wrapper.get(".lpb-kp-trigger").trigger("click");
+    await flushPromises();
+    const expandBtns = wrapper.findAll(".lpb-kp-expand-btn");
+    // KP "变量与赋值" is the second chapter block (index 1, after intro Slide 1)
+    await expandBtns[1]!.trigger("click");
+    await flushPromises();
+    const exBBtn = wrapper
+      .findAll(".lpb-kp-sub-row.is-exercise")
+      .find((b) => b.text().includes("练习 B"))!;
+    await exBBtn.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 B");
+
+    // Advance from Exercise B onto Slide 4 -> MUST stay silent (Exercise A's resume intent was cleared)!
+    await wrapper.get(".inline-skip-next").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+    expect(playSpy).toHaveBeenCalledTimes(1);
   });
 });

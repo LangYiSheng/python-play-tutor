@@ -1,18 +1,44 @@
 <template>
   <main class="world-page">
-    <div v-if="loading" class="screen-message" :class="{ 'arrival-blackout': welcome }">正在连接小镇存档…</div>
+    <div
+      v-if="loading && !welcome"
+      class="screen-message world-connect-loading"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="world-loading-card">
+        <div class="world-loading-head">
+          <span class="world-loading-stage">{{ arrivalStageLabel }}</span>
+          <span class="world-loading-pct">{{ Math.round(arrivalProgress * 100) }}%</span>
+        </div>
+        <div
+          class="world-loading-track"
+          role="progressbar"
+          aria-label="连接小镇进度"
+          :aria-valuemin="0"
+          :aria-valuemax="100"
+          :aria-valuenow="Math.round(arrivalProgress * 100)"
+        >
+          <div
+            class="world-loading-fill"
+            :style="{ width: `${Math.round(arrivalProgress * 100)}%` }"
+          />
+        </div>
+      </div>
+    </div>
     <section v-else-if="error" class="screen-message">
       <h1>暂时无法进入小镇</h1>
       <p>{{ error }}</p>
-      <button @click="load">重试</button
+      <button @click="load()">重试</button
       ><button @click="logout">返回入场</button>
     </section>
-    <template v-else-if="session.classroomId && (session.world || session.resetBusy)"
+    <template v-else-if="!loading && session.classroomId && (session.world || session.resetBusy)"
       ><WorldCanvas
         v-if="session.world"
         :key="session.classroomId"
         ref="canvas"
         :paused="Boolean(session.workspace || line || welcome || busy || session.resetBusy)"
+        @load-progress="onCanvasLoadProgress"
         @ready="onWorldReady"
         @position="positionChanged"
         @interact="interact" /><GameHUD
@@ -24,7 +50,7 @@
         />
       <OverlayHost @close="closeWorkspace" @complete="closeWorkspace"
     /></template>
-    <section v-else class="arrival-page">
+    <section v-else-if="!loading" class="arrival-page">
 
       <div class="arrival-brand">
         <strong class="arrival-brand-title">游戏化Python教学智能体</strong>
@@ -40,11 +66,22 @@
       <button class="text-button" @click="logout">退出账号</button>
       </div>
     </section>
-    <ArrivalWelcome v-if="welcome && !proceeding && session.world && session.classroomId && !loading && !error" :ready="worldReady && backdropReady" :name="session.user?.name ?? ''" @continue="finishArrival" />
+    <ArrivalWelcome
+      v-if="welcome && !proceeding && !error && (loading || (session.world && session.classroomId))"
+      :ready="!loading && worldReady && backdropReady"
+      :progress="arrivalProgress"
+      :stage-label="arrivalStageLabel"
+      :backdrop-error="backdropFailureMessage"
+      :name="session.user?.name ?? ''"
+      @continue="finishArrival"
+      @retry="retryBackdrop"
+      @enter-direct="enterTownDirectly"
+    />
   </main>
 </template>
 <script setup lang="ts">
 import {
+  computed,
   nextTick,
   onMounted,
   onBeforeUnmount,
@@ -64,16 +101,33 @@ import { greeting, farewell, taskKinds, taskRoles, type TaskKind, type TaskChapt
 import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
 import { useUiPreferences } from "../shared/uiPreferences";
 import { resolveWeatherRain } from "../game/world/atmosphere";
-import { arrivalActive, arrivalCamera, arrivalFinished, backdropReady, startArrival, endArrival, type ArrivalCamera } from "../app/arrival";
+import {
+  arrivalActive,
+  arrivalCamera,
+  arrivalFinished,
+  backdropReady,
+  resourceError,
+  retryBackdrop,
+  startArrival,
+  endArrival,
+  type ArrivalCamera,
+} from "../app/arrival";
 import ArrivalWelcome from "./ArrivalWelcome.vue";
 const welcome = ref(true);
 if (!arrivalActive.value) startArrival();
 const worldReady = ref(false);
+const canvasProgress = ref(0);
+const canvasStage = ref("正在载入青松学镇地图与场景…");
 const entered = ref(false);
 const proceeding = ref(false);
 const playerCamera = ref<ArrivalCamera | null>(null);
+function onCanvasLoadProgress(value: number, stage: string) {
+  canvasProgress.value = Math.max(0, Math.min(1, value));
+  if (stage) canvasStage.value = stage;
+}
 function onWorldReady(camera: ArrivalCamera) {
   playerCamera.value = camera;
+  canvasProgress.value = 1;
   worldReady.value = true;
 }
 watch(arrivalFinished, value => {
@@ -83,9 +137,21 @@ watch(arrivalFinished, value => {
   sessionStorage.removeItem("reborn-arrival");
 });
 function finishArrival() {
-  if (proceeding.value || !playerCamera.value || !backdropReady.value) return;
+  if (proceeding.value || !playerCamera.value) return;
+  if (!backdropReady.value) {
+    if (resourceError.value) enterTownDirectly();
+    return;
+  }
   proceeding.value = true;
   arrivalCamera.value = playerCamera.value;
+}
+function enterTownDirectly() {
+  if (proceeding.value || !playerCamera.value) return;
+  proceeding.value = true;
+  entered.value = true;
+  welcome.value = false;
+  sessionStorage.removeItem("reborn-arrival");
+  endArrival();
 }
 const session = useSession(),
   preferences = useUiPreferences(),
@@ -94,6 +160,31 @@ const session = useSession(),
   error = ref(""),
   joinCode = ref(""),
   canvas = ref<InstanceType<typeof WorldCanvas>>();
+
+const arrivalProgress = computed(() => {
+  if (loading.value) return 0.12;
+  if (worldReady.value && backdropReady.value) return 1;
+  const combined =
+    0.15 + canvasProgress.value * 0.75 + (backdropReady.value ? 0.1 : 0);
+  return Math.min(0.99, Math.max(0.15, combined));
+});
+
+const backdropFailureMessage = computed(() =>
+  !loading.value && worldReady.value && !backdropReady.value
+    ? resourceError.value
+    : "",
+);
+
+const arrivalStageLabel = computed(() => {
+  if (loading.value) return "正在连接小镇存档…";
+  if (worldReady.value && backdropReady.value) return "青松学镇准备就绪";
+  if (backdropFailureMessage.value) return "远景地图绘制失败";
+  if (canvasProgress.value < 1) {
+    return canvasStage.value || "正在载入青松学镇地图与场景…";
+  }
+  if (!backdropReady.value) return "正在绘制青松学镇远景地图…";
+  return "正在进入青松学镇…";
+});
 
 function currentCopyContext(): CopyContext {
   const now = new Date();
@@ -167,11 +258,11 @@ watch(() => session.navigationTarget, async target => {
   session.navigationTarget = null;
   await guide(target);
 });
-async function load() {
+async function loadWorldData(forceWorld = false) {
   loading.value = true;
   error.value = "";
   try {
-    if (!session.world) await session.load();
+    if (forceWorld || !session.world) await session.load();
     await session.refreshTasks();
     if (!session.classroomId) endArrival();
   } catch (e) {
@@ -180,16 +271,29 @@ async function load() {
     loading.value = false;
   }
 }
+async function load() {
+  await loadWorldData(false);
+}
 async function join() {
   try {
     await api.post("/classrooms/join", { join_code: joinCode.value });
-    worldReady.value = false;
-    startArrival();
-    await session.load();
-    await load();
   } catch (e) {
-    endArrival();
     notify(e instanceof Error ? e.message : "加入失败");
+    return;
+  }
+  worldReady.value = false;
+  playerCamera.value = null;
+  proceeding.value = false;
+  entered.value = false;
+  canvasProgress.value = 0;
+  canvasStage.value = "正在载入青松学镇地图与场景…";
+  loading.value = true;
+  welcome.value = true;
+  startArrival();
+  await loadWorldData(true);
+  if (error.value) {
+    endArrival();
+    welcome.value = false;
   }
 }
 async function logout() {

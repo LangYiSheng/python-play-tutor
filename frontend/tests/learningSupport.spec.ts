@@ -148,3 +148,106 @@ it("offers video timestamps in quick jump without marking progress", async () =>
   expect(items[1]!.text()).toContain('1:25');await items[1]!.trigger('click');
   expect(wrapper.emitted('selectTime')).toEqual([[85]]);expect(post).not.toHaveBeenCalled();wrapper.unmount();
 });
+
+it("auto-clears outline highlight after 1.8s and clears it immediately on item click or tab switch", async () => {
+  vi.useFakeTimers();
+  try {
+    const { pinia } = setup();
+    const wrapper = mount(LearningSupportPanel, {
+      attachTo: document.body,
+      props: {
+        materialId: 201,
+        allowed: false,
+        roleName: "图书管理员",
+        goals: [],
+        hasSummaryOutline: true,
+        structuredOutline: [
+          {
+            key: "kp:11#0",
+            knowledgePointId: 11,
+            title: "变量与赋值",
+            pageRangeLabel: "第 1–2 页",
+            items: [
+              { kind: "slide", key: "slide:1", pageNo: 1, title: "导言", visited: true },
+              { kind: "slide", key: "slide:2", pageNo: 2, title: "变量命名", visited: false },
+            ],
+          },
+          {
+            key: "kp:12#1",
+            knowledgePointId: 12,
+            title: "条件分支",
+            pageRangeLabel: "第 3 页",
+            items: [
+              { kind: "slide", key: "slide:3", pageNo: 3, title: "if 语句", visited: false },
+            ],
+          },
+        ],
+      },
+      global: { plugins: [pinia] },
+    });
+
+    // 1) Auto-clears after 1800ms
+    await wrapper.vm.openOutlineForGroup({ groupKey: "kp:11#0", knowledgePointId: 11 });
+    await nextTick();
+    const group0 = wrapper.get('[data-outline-group-key="kp:11#0"]');
+    expect(group0.attributes("data-highlighted")).toBe("true");
+    expect(group0.classes()).toContain("is-highlighted-group");
+
+    vi.advanceTimersByTime(1700);
+    await nextTick();
+    expect(group0.attributes("data-highlighted")).toBe("true");
+
+    vi.advanceTimersByTime(150);
+    await nextTick();
+    expect(group0.attributes("data-highlighted")).toBeUndefined();
+    expect(group0.classes()).not.toContain("is-highlighted-group");
+
+    // 2) Clears immediately when clicking an outline slide button
+    await wrapper.vm.openOutlineForGroup({ groupKey: "kp:12#1", knowledgePointId: 12 });
+    await nextTick();
+    const group1 = wrapper.get('[data-outline-group-key="kp:12#1"]');
+    expect(group1.attributes("data-highlighted")).toBe("true");
+
+    await group1.get(".support-outline-slide-btn").trigger("click");
+    await nextTick();
+    expect(group1.attributes("data-highlighted")).toBeUndefined();
+    expect(wrapper.emitted("selectPage")?.at(-1)).toEqual([3]);
+
+    // 3) Clears immediately when switching away from the outline tab
+    await wrapper.vm.openOutlineForGroup({ groupKey: "kp:11#0", knowledgePointId: 11 });
+    await nextTick();
+    expect(wrapper.get('[data-outline-group-key="kp:11#0"]').attributes("data-highlighted")).toBe("true");
+
+    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("学习目标"))!.trigger("click");
+    await nextTick();
+    expect(wrapper.get('[data-outline-group-key="kp:11#0"]').attributes("data-highlighted")).toBeUndefined();
+
+    wrapper.unmount();
+
+    // 4) Flat outline fallback highlight also clears immediately on click
+    const flatWrapper = mount(LearningSupportPanel, {
+      attachTo: document.body,
+      props: {
+        materialId: 202,
+        allowed: false,
+        roleName: "图书管理员",
+        goals: [],
+        outline: [
+          { pageNo: 1, title: "第一页" },
+          { pageNo: 2, title: "第二页" },
+        ],
+      },
+      global: { plugins: [pinia] },
+    });
+    await flatWrapper.vm.openOutlineForGroup({ fallbackPageNo: 2 });
+    await nextTick();
+    const flatBtn = flatWrapper.get('[data-page-no="2"]');
+    expect(flatBtn.attributes("data-highlighted")).toBe("true");
+    await flatBtn.trigger("click");
+    await nextTick();
+    expect(flatBtn.attributes("data-highlighted")).toBeUndefined();
+    flatWrapper.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -26,8 +26,16 @@
           >
           <button v-if="sidebarCollapsed && hasSidebar" class="workspace-sidebar-expand" type="button" :disabled="session.resetBusy" aria-expanded="false" @click="sidebar.expand()"><GameIcon name="panelOpen" />展开侧边栏</button>
           <div v-if="session.workspace.kind === 'practice'" id="assessment-mode-toolbar"></div>
-        <button class="return-to-town" aria-label="关闭当前工作区" :disabled="session.resetBusy" @click="close">
-          <GameIcon name="close" /><span>回到小镇</span><kbd v-if="!session.canGoBack">Esc</kbd>
+        <button
+          class="return-to-town"
+          :class="{ 'is-goal-completed': currentGoalCompleted }"
+          :aria-label="currentGoalCompleted ? '目标已完成，返回小镇' : '关闭当前工作区'"
+          :disabled="session.resetBusy"
+          @click="close"
+        >
+          <GameIcon :name="currentGoalCompleted ? 'check' : 'close'" />
+          <span>{{ currentGoalCompleted ? "目标已完成，返回小镇" : "回到小镇" }}</span>
+          <kbd v-if="!session.canGoBack">Esc</kbd>
         </button>
         </div>
       </header>
@@ -36,9 +44,9 @@
         :key="`material-${session.workspace.material_id}`"
         :material-id="session.workspace.material_id"
         :chapter-id="session.workspace.chapter_id"
-
         :initial-page="session.workspace.page_no"
         :initial-video-time="session.workspace.video_time"
+        @active-material="activeMaterialState = $event"
       />
       <PracticeWorkspace
         v-else-if="session.workspace.kind === 'practice'"
@@ -92,7 +100,18 @@ const session = useSession(),
   panel = ref<HTMLElement>();
 const sidebar = createWorkspaceSidebar(() => panel.value), sidebarCollapsed = sidebar.collapsed;
 const practiceKind = ref("practice");
+const activeMaterialState = ref<{ materialId: number; chapterId?: number } | null>(null);
 watch(() => session.workspace?.kind === "practice" ? session.workspace.activity_id : "", () => { practiceKind.value = "practice"; }, { flush: "sync" });
+watch(
+  () =>
+    session.workspace?.kind === "material"
+      ? `${session.workspace.material_id}:${session.workspace.chapter_id ?? ""}`
+      : "",
+  () => {
+    activeMaterialState.value = null;
+  },
+  { flush: "sync" },
+);
 provideWorkspaceSidebar(sidebar);
 const hasSidebar = computed(() => session.workspace && ["material", "practice"].includes(session.workspace.kind));
 watch(() => session.workspace?.kind, () => { sidebarCollapsed.value = false; });
@@ -114,6 +133,38 @@ const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
   session.previousWorkspace ? titles[session.previousWorkspace.kind] : "",
 );
+const currentGoalCompleted = computed(() => {
+  const ws = session.workspace;
+  if (!ws) return false;
+  if (ws.kind === "material") {
+    const activeMaterialId = activeMaterialState.value?.materialId ?? ws.material_id;
+    const activeChapterId = activeMaterialState.value
+      ? activeMaterialState.value.chapterId
+      : ws.chapter_id;
+    if (activeMaterialState.value && activeChapterId === undefined) {
+      return false;
+    }
+    const chapters =
+      activeChapterId !== undefined
+        ? session.taskChapters.filter((chapter) => chapter.id === activeChapterId)
+        : session.taskChapters;
+    for (const chapter of chapters) {
+      const task = chapter.tasks.find(
+        (item) => item.kind === "reading" && item.material_id === activeMaterialId,
+      );
+      if (task) return Boolean(task.completed);
+    }
+    return false;
+  }
+  if (ws.kind === "practice") {
+    for (const chapter of session.taskChapters) {
+      const task = chapter.tasks.find((item) => item.activity_id === ws.activity_id);
+      if (task) return Boolean(task.completed);
+    }
+    return false;
+  }
+  return false;
+});
 async function back() {
   try { await session.flushParticipation(); session.back(); await session.refreshTasks(); }
   catch (e) { notify(e instanceof Error ? e.message : "进度读取失败，请重试。"); }

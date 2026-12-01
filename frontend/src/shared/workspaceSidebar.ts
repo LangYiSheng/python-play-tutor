@@ -11,12 +11,29 @@ export function createWorkspaceSidebar(container?: () => HTMLElement | undefined
   const collapsed = ref(false);
   const focus = async (selector: string) => {
     await nextTick();
-    (container?.() ?? document).querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    const containerEl = container?.();
+    const nativeFsRoot =
+      typeof document !== "undefined" &&
+      document.fullscreenElement instanceof HTMLElement
+        ? document.fullscreenElement
+        : undefined;
+    const fallbackFsRoot =
+      (containerEl ?? (typeof document !== "undefined" ? document : undefined))
+        ?.querySelector<HTMLElement>('[data-fullscreen-active="true"]') ??
+      undefined;
+    const scope = nativeFsRoot ?? fallbackFsRoot ?? containerEl ?? document;
+    scope.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   };
   return {
     collapsed,
-    collapse() { collapsed.value = true; void focus(".workspace-sidebar-expand"); },
-    expand() { collapsed.value = false; void focus(".sidebar-toggle"); },
+    collapse() {
+      collapsed.value = true;
+      void focus(".lesson-fullscreen-sidebar-expand, .workspace-sidebar-expand");
+    },
+    expand() {
+      collapsed.value = false;
+      void focus(".sidebar-toggle");
+    },
   };
 }
 

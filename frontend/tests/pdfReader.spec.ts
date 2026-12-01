@@ -86,7 +86,7 @@ describe("PDF reading surface", () => {
     expect(canvas.style.height).toBe("450px");
     expect(wrapper.get(".game-panel-header-detail").text()).toContain("Python 语言基础");
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("34");
-    expect(wrapper.get(".lpb-page-jump-pill").text()).toContain("第 34/45 页");
+    expect(wrapper.get(".lpb-page-jump-pill").text()).toContain("第 34 / 45 页");
     expect(wrapper.find(".pdf-pagination").exists()).toBe(false);
     expect(wrapper.find(".lesson-progress-bar").exists()).toBe(false);
     expect(wrapper.findAll(".lpb-kp-seg")).toHaveLength(1);

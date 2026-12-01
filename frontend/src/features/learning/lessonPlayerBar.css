@@ -24,30 +24,48 @@
   border: 0;
 }
 
-/* Warm-paper subtitle row above segmented track */
+/* PowerPoint-style centered floating subtitle above bottom bar */
 .lesson-player-bar .lpb-subtitle {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(84%, 760px);
   margin: 0;
-  padding: 6px 14px;
-  background: #f3ead7;
-  border-top: 1px solid rgba(215, 199, 169, 0.78);
-  color: var(--game-ink, #513b28);
+  padding: 6px 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(230, 190, 118, 0.28);
+  background: rgba(20, 38, 31, 0.86);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 20px rgba(10, 24, 19, 0.28);
+  color: #fff8ea;
   font-size: 1rem;
   line-height: 1.5;
   text-align: center;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 8;
 }
 
 .lesson-player-bar .lpb-subtitle.is-muted {
-  color: var(--game-muted, #7c6b55);
+  padding: 4px 14px;
+  background: rgba(20, 38, 31, 0.74);
+  border-color: rgba(230, 190, 118, 0.2);
+  color: rgba(255, 248, 234, 0.78);
   font-size: var(--game-label-size, 0.875rem);
 }
 
 .lesson-player-bar .lpb-subtitle.is-error {
-  background: #fbf1ea;
-  border-top-color: #dec0b1;
-  color: #8c3428;
+  padding: 6px 16px;
+  background: rgba(253, 241, 234, 0.97);
+  border-color: #d98a76;
+  box-shadow: 0 6px 20px rgba(42, 16, 12, 0.24);
+  color: #8c2d1f;
   font-size: var(--game-label-size, 0.875rem);
+  font-weight: 600;
 }
 
 /* Bottom player shell */
@@ -605,15 +623,25 @@
 }
 
 .lesson-player-bar .lpb-clock {
+  font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
   color: var(--game-muted, #7c6b55);
-  padding: 0 4px;
+  padding: 0 2px 0 4px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-/* Clickable page jump pill & compact input */
+.lesson-player-bar .lpb-meta-sep {
+  color: rgba(124, 107, 85, 0.56);
+  font-size: 0.76rem;
+  line-height: 1;
+  padding: 0 2px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+/* Borderless page readout & compact numeric input */
 .lesson-player-bar .lpb-page-jump-slot {
   display: inline-flex;
   align-items: center;
@@ -624,15 +652,17 @@
 .game-workspace .lesson-player-bar .lpb-page-jump-pill,
 .lesson-player-bar .lpb-page-jump-pill {
   appearance: none;
-  border: 1px solid rgba(215, 199, 169, 0.92);
-  background: var(--game-paper, #fbf5e9);
-  color: var(--game-forest, #284b43);
+  border: 0;
+  border-bottom: 1px dashed transparent;
+  background: transparent;
+  color: var(--game-muted, #7c6b55);
   height: 24px;
   min-height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono, "JetBrains Mono", Consolas, monospace);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   flex-shrink: 0;
@@ -642,24 +672,28 @@
   align-items: center;
   gap: 2px;
   box-shadow: none;
+  text-decoration: none;
 }
 
 .game-workspace .lesson-player-bar .lpb-page-jump-pill strong,
 .lesson-player-bar .lpb-page-jump-pill strong {
   font-weight: 700;
+  color: var(--game-forest, #284b43);
 }
 
 .game-workspace .lesson-player-bar .lpb-page-jump-pill:hover,
 .lesson-player-bar .lpb-page-jump-pill:hover {
-  border-color: var(--game-forest, #284b43);
-  background: #eef4ef;
+  background: rgba(235, 224, 200, 0.55);
+  border-bottom-color: rgba(40, 75, 67, 0.55);
+  color: var(--game-forest, #284b43);
 }
 
 .game-workspace .lesson-player-bar .lpb-page-jump-pill:focus-visible,
 .lesson-player-bar .lpb-page-jump-pill:focus-visible {
   outline: none;
-  border-color: var(--game-forest, #284b43);
-  background: #e8eddf;
+  background: rgba(235, 224, 200, 0.68);
+  border-bottom-color: var(--game-forest, #284b43);
+  color: var(--game-forest, #284b43);
   text-decoration: none;
 }
 
@@ -745,21 +779,62 @@
   box-sizing: border-box;
   width: min(296px, calc(100% - 16px));
   max-width: calc(100% - 16px);
-  max-height: 248px;
-  overflow-y: auto;
-  padding: 6px;
+  max-height: min(440px, 60vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
 }
 
 .lesson-player-bar .lpb-kp-pop-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 3px 7px 5px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid rgba(230, 190, 118, 0.2);
+  padding: 8px 12px 7px;
+  margin: 0;
+  border-bottom: 1px solid rgba(230, 190, 118, 0.22);
   font-size: 0.72rem;
   color: #c7d6cc;
+}
+
+.game-workspace .lesson-player-bar .lpb-kp-pop-body,
+.lesson-player-bar .lpb-kp-pop-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(230, 190, 118, 0.36) transparent;
+}
+
+.game-workspace .lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar,
+.lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.game-workspace .lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-track,
+.lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.game-workspace .lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-thumb,
+.lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-thumb {
+  background: rgba(230, 190, 118, 0.36);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+
+.game-workspace .lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-thumb:hover,
+.lesson-player-bar .lpb-kp-pop-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(230, 190, 118, 0.58);
+  border: 1px solid transparent;
+  background-clip: padding-box;
 }
 
 .lesson-player-bar .lpb-kp-chapter-row {
@@ -1055,7 +1130,82 @@
   border: 2px solid var(--game-forest-deep, #203b32);
 }
 
-/* Fullscreen reading fallback & native fullscreen */
+/* Fullscreen workspace (main reading card + right support sidebar) & standalone fallback */
+.game-workspace .learning-layout.lesson-workspace.is-workspace-fullscreen,
+.learning-layout.lesson-workspace.is-workspace-fullscreen {
+  position: relative;
+}
+
+.game-workspace .learning-layout.lesson-workspace.is-workspace-fullscreen-fallback,
+.learning-layout.lesson-workspace.is-workspace-fullscreen-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  padding: 10px;
+  background: #142820;
+}
+
+.game-workspace .learning-layout.lesson-workspace:fullscreen,
+.learning-layout.lesson-workspace:fullscreen {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  background: #142820;
+}
+
+.game-workspace .lesson-fullscreen-sidebar-expand,
+.lesson-fullscreen-sidebar-expand {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 25;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(230, 190, 118, 0.44);
+  background: rgba(24, 48, 39, 0.92);
+  color: #fff4dd;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 3px 10px rgba(8, 22, 17, 0.28);
+  cursor: pointer;
+}
+
+.game-workspace .lesson-fullscreen-sidebar-expand > .game-icon,
+.lesson-fullscreen-sidebar-expand > .game-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--game-gold, #e6be76);
+  flex-shrink: 0;
+}
+
+.game-workspace .lesson-fullscreen-sidebar-expand:hover,
+.lesson-fullscreen-sidebar-expand:hover {
+  background: #24473a;
+  border-color: rgba(230, 190, 118, 0.72);
+  color: #fff9ec;
+}
+
+.game-workspace .lesson-fullscreen-sidebar-expand:focus-visible,
+.lesson-fullscreen-sidebar-expand:focus-visible {
+  outline: none;
+  background: #24473a;
+  border-color: #ffe8aa;
+  color: #fff9ec;
+  text-decoration: none;
+}
+
 .game-workspace .pdf-page-surface.is-reading-fullscreen,
 .game-workspace .lesson-reading-card.is-reading-fullscreen {
   position: fixed;

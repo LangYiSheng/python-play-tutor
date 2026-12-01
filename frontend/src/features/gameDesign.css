@@ -121,6 +121,22 @@
   background: #203b32b8;
 }
 
+.game-workspace .workspace-topbar .return-to-town.is-goal-completed {
+  border-color: var(--game-gold);
+  background: #2a5b46;
+  color: #fff6de;
+  font-weight: 600;
+}
+
+.game-workspace .workspace-topbar .return-to-town.is-goal-completed:hover {
+  background: #336d54;
+  color: #fffaf0;
+}
+
+.game-workspace .workspace-topbar .return-to-town.is-goal-completed > .game-icon {
+  color: var(--game-gold);
+}
+
 .game-workspace .workspace-topbar button > .game-icon {
   width: 18px;
   height: 18px;

@@ -1,9 +1,27 @@
 <template>
   <LearningSplitLayout
+    ref="splitLayoutRef"
     class="lesson-workspace"
+    :class="{
+      'is-workspace-fullscreen': isWorkspaceFullscreen,
+      'is-workspace-fullscreen-fallback': isWorkspaceFullscreenFallback,
+    }"
+    :data-escape-layer="isWorkspaceFullscreen ? 'true' : undefined"
+    :data-fullscreen-active="isWorkspaceFullscreen ? 'true' : undefined"
     :has-support="true"
     :compact="compact"
   >
+    <button
+      v-if="isWorkspaceFullscreen && sidebarCollapsed && !compact"
+      type="button"
+      class="lesson-fullscreen-sidebar-expand"
+      aria-label="展开学习支持"
+      title="展开右侧学习支持栏（学习目标 / 快速跳转 / 助教）"
+      @click="sidebar.expand()"
+    >
+      <GameIcon name="panelOpen" />
+      <span>展开学习支持</span>
+    </button>
     <nav
       v-if="compact"
       class="workspace-view-switch game-segmented"
@@ -72,16 +90,19 @@
         :has-server-read-evidence="hasServerReadEvidence"
         :compact="compact"
         :focus-question-id="lessonFlow.focusQuestionId.value"
+        :auto-resume-seq="autoResumeSeq"
         @video-element="video.videoElement.value = $event"
         @page="onMaterialPage"
         @page-ready="onPdfPageReady(material.id, $event)"
         @page-count="onPdfPageCount"
         @index="onMaterialIndex"
         @turn-prev="lessonFlow.goPrev()"
-        @turn-next="lessonFlow.goNext()"
+        @turn-next="onTurnNext"
         @select-exercise="selectExercisePage"
         @select-summary="selectSummaryPage"
-        @block-advance="lessonFlow.advanceFromLecture"
+        @block-advance="onLectureBlockAdvance"
+        @paused-by-block-active="onLecturePausedByBlock"
+        @manual-pause="resumeNarrationExerciseId = null"
         @timeline="lectureSegments = $event"
       >
         <template #top-banner>
@@ -158,8 +179,8 @@
             :focus-question-seq="lessonFlow.focusQuestionSeq.value"
             :commit-result="onExerciseSubmitted"
             @submitted="onExerciseSubmitted"
-            @continue-next="lessonFlow.goNext()"
-            @skip-next="lessonFlow.goNext()"
+            @continue-next="onTurnNext"
+            @skip-next="onTurnNext"
             @review-slide="onReviewSlide"
             @ask-assistant="onAskAssistant"
           />
@@ -272,6 +293,7 @@ import {
   useLessonFlow,
 } from "./useLessonFlow";
 import { useLessonSource } from "./useLessonSource";
+import { provideWorkspaceFullscreen } from "./workspaceFullscreen";
 
 const props = defineProps<{
   initialPage?: number;
@@ -280,12 +302,131 @@ const props = defineProps<{
   chapterId?: number;
 }>();
 
+const emit = defineEmits<{
+  activeMaterial: [payload: { materialId: number; chapterId?: number }];
+}>();
+
 const session = useSession();
 const contextUserId = session.user?.id;
 const contextClassroomId = session.classroomId;
 const showAssistant = ref(false);
 const compact = ref(false);
-const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
+const sidebar = useWorkspaceSidebar();
+const sidebarCollapsed = sidebar.collapsed;
+const splitLayoutRef = ref<InstanceType<typeof LearningSplitLayout>>();
+const nativeWorkspaceFullscreen = ref(false);
+const isWorkspaceFullscreenFallback = ref(false);
+const isWorkspaceFullscreen = computed(
+  () => nativeWorkspaceFullscreen.value || isWorkspaceFullscreenFallback.value,
+);
+const resumeNarrationExerciseId = ref<number | null>(null);
+const autoResumeSeq = ref(0);
+let unmounting = false;
+
+function getFullscreenContainer() {
+  return splitLayoutRef.value?.rootElement;
+}
+
+async function restoreFocusAfterFullscreenExit() {
+  await nextTick();
+  if (unmounting) return;
+  const root = getFullscreenContainer();
+  if (!root) return;
+  const fullBtn = root.querySelector<HTMLElement>(".lpb-full-btn:not(:disabled)");
+  if (fullBtn) {
+    fullBtn.focus({ preventScroll: true });
+    return;
+  }
+  document
+    .getElementById("lesson-reading-region")
+    ?.focus({ preventScroll: true });
+}
+
+async function exitWorkspaceFullscreen() {
+  const root = getFullscreenContainer();
+  if (
+    typeof document !== "undefined" &&
+    document.fullscreenElement &&
+    (!root || document.fullscreenElement === root)
+  ) {
+    try {
+      await document.exitFullscreen();
+    } catch {
+      /* Ignore fullscreen exit rejections. */
+    }
+  }
+  nativeWorkspaceFullscreen.value = false;
+  isWorkspaceFullscreenFallback.value = false;
+}
+
+async function toggleWorkspaceFullscreen() {
+  if (isWorkspaceFullscreen.value) {
+    await exitWorkspaceFullscreen();
+    return;
+  }
+  const target = getFullscreenContainer();
+  if (target && typeof target.requestFullscreen === "function") {
+    try {
+      await target.requestFullscreen();
+      nativeWorkspaceFullscreen.value = document.fullscreenElement === target;
+      if (!nativeWorkspaceFullscreen.value) {
+        isWorkspaceFullscreenFallback.value = true;
+      }
+      return;
+    } catch {
+      isWorkspaceFullscreenFallback.value = true;
+      return;
+    }
+  }
+  isWorkspaceFullscreenFallback.value = true;
+}
+
+function onWorkspaceFullscreenChange() {
+  const target = getFullscreenContainer();
+  nativeWorkspaceFullscreen.value = Boolean(
+    target &&
+      typeof document !== "undefined" &&
+      document.fullscreenElement === target,
+  );
+}
+
+function onWorkspaceEscapeKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== "Escape" ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    !isWorkspaceFullscreen.value
+  ) {
+    return;
+  }
+  const root = getFullscreenContainer();
+  if (
+    (event.target instanceof Element &&
+      event.target.closest('[role="combobox"][aria-expanded="true"]')) ||
+    root?.querySelector('[data-escape-layer="true"]')
+  ) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) {
+    void exitWorkspaceFullscreen();
+  }
+}
+
+watch(isWorkspaceFullscreen, (active, wasActive) => {
+  if (wasActive && !active && !unmounting) {
+    void restoreFocusAfterFullscreenExit();
+  }
+});
+
+provideWorkspaceFullscreen({
+  isFullscreen: isWorkspaceFullscreen,
+  isFallbackFullscreen: isWorkspaceFullscreenFallback,
+  toggleFullscreen: toggleWorkspaceFullscreen,
+  exitFullscreen: exitWorkspaceFullscreen,
+});
+
 watch(sidebarCollapsed, (value) => {
   if (value) showAssistant.value = false;
 });
@@ -349,6 +490,7 @@ const {
     pdfTotalPages.value = 0;
     inlineDraftCache.clear();
     linkedExerciseContext.value = null;
+    resumeNarrationExerciseId.value = null;
   },
 });
 
@@ -392,20 +534,30 @@ const resolvedChapterId = computed(() => {
     props.chapterId !== undefined &&
     session.taskChapters
       .find((c) => c.id === props.chapterId)
-      ?.tasks.some((t) => t.material_id === mId)
+      ?.tasks.some((t) => t.kind === "reading" && t.material_id === mId)
   ) {
     return props.chapterId;
   }
   return session.taskChapters.find((c) =>
-    c.tasks.some((t) => t.material_id === mId),
+    c.tasks.some((t) => t.kind === "reading" && t.material_id === mId),
   )?.id;
 });
+
+watch(
+  [activeMaterialId, resolvedChapterId],
+  ([materialId, chapterId]) => {
+    emit("activeMaterial", { materialId, chapterId });
+  },
+  { immediate: true },
+);
 
 const chapterTask = computed(() =>
   resolvedChapterId.value !== undefined
     ? session.taskChapters
         .find((c) => c.id === resolvedChapterId.value)
-        ?.tasks.find((t) => t.material_id === activeMaterialId.value)
+        ?.tasks.find(
+          (t) => t.kind === "reading" && t.material_id === activeMaterialId.value,
+        )
     : undefined,
 );
 
@@ -475,6 +627,50 @@ const stageOverlayActive = computed(
     lessonFlow.isSummaryActive.value,
 );
 
+watch(
+  () => lessonFlow.activeExerciseId.value,
+  (nextExerciseId, prevExerciseId) => {
+    if (nextExerciseId !== prevExerciseId) {
+      resumeNarrationExerciseId.value = null;
+    }
+  },
+  { flush: "sync" },
+);
+
+function onLectureBlockAdvance(
+  fromPageNo: number,
+  nextPlayablePageNo?: number,
+) {
+  const moved = lessonFlow.advanceFromLecture(fromPageNo, nextPlayablePageNo);
+  resumeNarrationExerciseId.value =
+    moved && lessonFlow.activeExerciseId.value !== null
+      ? lessonFlow.activeExerciseId.value
+      : null;
+}
+
+function onLecturePausedByBlock() {
+  if (lessonFlow.activeExerciseId.value !== null) {
+    resumeNarrationExerciseId.value = lessonFlow.activeExerciseId.value;
+  }
+}
+
+function onTurnNext() {
+  const currentExerciseId = lessonFlow.activeExerciseId.value;
+  const shouldResume =
+    currentExerciseId !== null &&
+    resumeNarrationExerciseId.value === currentExerciseId;
+  const moved = lessonFlow.goNext();
+  if (!moved) return;
+  if (lessonFlow.activeExerciseId.value !== null) {
+    resumeNarrationExerciseId.value = null;
+    return;
+  }
+  resumeNarrationExerciseId.value = null;
+  if (shouldResume && !lessonFlow.isSummaryActive.value) {
+    autoResumeSeq.value += 1;
+  }
+}
+
 function persistActiveFlowOverlay() {
   if (!currentOwner() || loading.value || !insertedPagesHydrated.value) return;
   const key = `${readingKey.value}:insertedPage`;
@@ -492,6 +688,7 @@ watch(
   (loaded, previous) => {
     if (loaded?.id !== previous?.id) {
       lectureSegments.value = [];
+      resumeNarrationExerciseId.value = null;
     }
     if (loaded && loaded.kind !== "video" && loaded.status === "ready") {
       pendingSavedInsertedPageRaw = props.initialPage
@@ -1121,11 +1318,19 @@ onMounted(() => {
   compactMedia = window.matchMedia?.("(max-width: 900px), (max-height: 540px)");
   updateCompact();
   compactMedia?.addEventListener("change", updateCompact);
+  document.addEventListener("fullscreenchange", onWorkspaceFullscreenChange);
+  window.addEventListener("keydown", onWorkspaceEscapeKeydown);
   void load();
 });
 onBeforeUnmount(() => {
+  unmounting = true;
   insertedGeneration++;
   inlineDraftCache.clear();
   compactMedia?.removeEventListener("change", updateCompact);
+  document.removeEventListener("fullscreenchange", onWorkspaceFullscreenChange);
+  window.removeEventListener("keydown", onWorkspaceEscapeKeydown);
+  if (isWorkspaceFullscreen.value) {
+    void exitWorkspaceFullscreen();
+  }
 });
 </script>

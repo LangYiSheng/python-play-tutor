@@ -84,7 +84,7 @@
                 :data-highlighted="highlightedSlidePageNo === row.pageNo ? 'true' : undefined"
                 :title="row.visited !== undefined ? `${row.title || `第 ${row.pageNo} 页`} · ${row.visited ? '已看' : '未看'}` : (row.title || `第 ${row.pageNo} 页`)"
                 :aria-current="isSlideRowCurrent(row) ? 'page' : undefined"
-                @click="$emit('selectPage', row.pageNo)"
+                @click="clearOutlineHighlight(); $emit('selectPage', row.pageNo)"
               >
                 <span class="support-outline-page">{{ row.pageNo }}</span>
                 <span v-if="row.timeSeconds !== undefined" class="support-outline-time">{{ lectureStamp(row.timeSeconds) }}</span>
@@ -108,7 +108,7 @@
                 class="support-outline-exercise-btn"
                 :title="`${row.title} · ${exerciseStateText[row.state]}`"
                 :aria-current="activeFlowKey === row.key ? 'step' : undefined"
-                @click="$emit('selectExercise', row.insertedPageId)"
+                @click="clearOutlineHighlight(); $emit('selectExercise', row.insertedPageId)"
               >
                 <span class="support-outline-exercise-icon" aria-hidden="true">
                   <GameIcon name="practice" />
@@ -138,7 +138,7 @@
             type="button"
             class="support-outline-summary-btn"
             :aria-current="activeFlowKey === 'summary' ? 'page' : undefined"
-            @click="$emit('selectSummary')"
+            @click="clearOutlineHighlight(); $emit('selectSummary')"
           >
             <span class="support-outline-summary-icon" aria-hidden="true">
               <GameIcon name="target" />
@@ -151,7 +151,7 @@
       <nav v-else-if="outline?.length" aria-label="文档页面目录">
         <ol class="support-outline-list">
           <li v-for="item in outline" :key="item.pageNo">
-            <button :class="{ 'is-highlighted-slide': highlightedSlidePageNo === item.pageNo }" :data-page-no="item.pageNo" :data-highlighted="highlightedSlidePageNo === item.pageNo ? 'true' : undefined" :title="item.visited !== undefined ? `${item.title || `第 ${item.pageNo} 页`} · ${item.visited ? '已看' : '未看'}` : (item.title || `第 ${item.pageNo} 页`)" :aria-current="pageNo === item.pageNo ? 'page' : undefined" @click="$emit('selectPage', item.pageNo)">
+            <button :class="{ 'is-highlighted-slide': highlightedSlidePageNo === item.pageNo }" :data-page-no="item.pageNo" :data-highlighted="highlightedSlidePageNo === item.pageNo ? 'true' : undefined" :title="item.visited !== undefined ? `${item.title || `第 ${item.pageNo} 页`} · ${item.visited ? '已看' : '未看'}` : (item.title || `第 ${item.pageNo} 页`)" :aria-current="pageNo === item.pageNo ? 'page' : undefined" @click="clearOutlineHighlight(); $emit('selectPage', item.pageNo)">
               <span class="support-outline-page">{{ item.pageNo }}</span>
               <span v-if="item.timeSeconds !== undefined" class="support-outline-time">{{ lectureStamp(item.timeSeconds) }}</span>
               <span class="support-outline-title">{{ item.title || `第 ${item.pageNo} 页` }}</span>
@@ -219,7 +219,7 @@ import type {
   StructuredOutlineGroup,
   StructuredOutlineSlideRow,
 } from "../learning/useLessonFlow";
-import { Comment, Fragment, Text, computed, isVNode, nextTick, ref, useAttrs, useSlots, watch, type VNodeChild } from "vue";
+import { Comment, Fragment, Text, computed, isVNode, nextTick, onBeforeUnmount, ref, useAttrs, useSlots, watch, type VNodeChild } from "vue";
 import AssistantPanel from "../assistant/AssistantPanel.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
@@ -299,13 +299,40 @@ const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
   assistantTab = ref<HTMLButtonElement>(),
   assistantPanel = ref<InstanceType<typeof AssistantPanel>>();
 
+let highlightClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearOutlineHighlight() {
+  if (highlightClearTimer !== undefined) {
+    clearTimeout(highlightClearTimer);
+    highlightClearTimer = undefined;
+  }
+  highlightedGroupKey.value = null;
+  highlightedSlidePageNo.value = null;
+}
+
+function scheduleOutlineHighlightClear() {
+  if (highlightClearTimer !== undefined) clearTimeout(highlightClearTimer);
+  highlightClearTimer = setTimeout(() => {
+    highlightClearTimer = undefined;
+    highlightedGroupKey.value = null;
+    highlightedSlidePageNo.value = null;
+  }, 1800);
+}
+
 watch(
   () => props.materialId,
   () => {
-    highlightedGroupKey.value = null;
-    highlightedSlidePageNo.value = null;
+    clearOutlineHighlight();
   },
 );
+
+watch(tab, (nextTab) => {
+  if (nextTab !== "outline") clearOutlineHighlight();
+});
+
+onBeforeUnmount(() => {
+  if (highlightClearTimer !== undefined) clearTimeout(highlightClearTimer);
+});
 
 function isSlideRowCurrent(row: StructuredOutlineSlideRow): boolean {
   if (props.activeFlowKey) return props.activeFlowKey === row.key;
@@ -380,6 +407,9 @@ defineExpose({
       null;
     if (!hasSlideInMatchedGroup && target.fallbackPageNo !== undefined) {
       highlightedSlidePageNo.value = target.fallbackPageNo;
+    }
+    if (highlightedGroupKey.value !== null || highlightedSlidePageNo.value !== null) {
+      scheduleOutlineHighlightClear();
     }
     await nextTick();
     const outlineRoot = document.getElementById(`${panelId.value}-outline`);

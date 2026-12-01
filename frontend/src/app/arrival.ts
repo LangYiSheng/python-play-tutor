@@ -12,6 +12,12 @@ export const arrivalFinished = ref(false);
 export const backdropReady = ref(false);
 export const worldAssetsReady = ref(false);
 export const resourceError = ref("");
+export const backdropRetrySeq = ref(0);
+export function retryBackdrop() {
+  resourceError.value = "";
+  backdropReady.value = false;
+  backdropRetrySeq.value += 1;
+}
 let preload: Promise<void> | undefined;
 export function preloadWorld() {
   return (preload ??= Promise.all([

@@ -188,6 +188,14 @@
                     : "提交本题"
             }}
           </button>
+          <button
+            v-if="hasNextQuestion"
+            type="button"
+            class="town-secondary inline-submit-next-btn"
+            @click="selectQuestionIndex(safeQuestionIndex + 1)"
+          >
+            下一题 →
+          </button>
         </div>
 
         <p
@@ -287,6 +295,7 @@ import {
 } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
 import type { Question } from "../../shared/types";
+import { useUiPreferences } from "../../shared/uiPreferences";
 import { randomUUID } from "../../shared/uuid";
 import ChoiceAnswer from "../practice/questions/ChoiceAnswer.vue";
 import FillAnswer from "../practice/questions/FillAnswer.vue";
@@ -367,6 +376,7 @@ const emit = defineEmits<{
 }>();
 
 const kindLabels = questionKindLabels;
+const preferences = useUiPreferences();
 const cardRoot = ref<HTMLElement>();
 const activeQuestionEl = ref<HTMLElement>();
 const pillButtons = ref<HTMLButtonElement[]>([]);
@@ -377,9 +387,19 @@ const localKeys = ref<Record<string, string>>({});
 const submitting = ref<Record<string, boolean>>({});
 const errors = ref<Record<string, string>>({});
 let unmounted = false;
+let navigationSeq = 0;
+let autoAdvanceTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearAutoAdvanceTimer() {
+  if (autoAdvanceTimer !== undefined) {
+    clearTimeout(autoAdvanceTimer);
+    autoAdvanceTimer = undefined;
+  }
+}
 
 onBeforeUnmount(() => {
   unmounted = true;
+  clearAutoAdvanceTimer();
 });
 
 const safeQuestionIndex = computed(() => {
@@ -387,6 +407,10 @@ const safeQuestionIndex = computed(() => {
   if (total <= 0) return 0;
   return Math.min(Math.max(0, activeQuestionIndex.value), total - 1);
 });
+
+const hasNextQuestion = computed(
+  () => safeQuestionIndex.value < props.page.questions.length - 1,
+);
 
 const activeQuestion = computed<StudentInlineQuestion | null>(
   () => props.page.questions[safeQuestionIndex.value] ?? null,
@@ -400,8 +424,10 @@ const targetReviewPage = computed(
 );
 
 function selectQuestionIndex(nextIdx: number) {
+  clearAutoAdvanceTimer();
   const total = props.page.questions.length;
   if (nextIdx < 0 || nextIdx >= total) return;
+  navigationSeq += 1;
   activeQuestionIndex.value = nextIdx;
   if (
     highlightedQuestionId.value &&
@@ -573,8 +599,17 @@ function syncDraftsFromPage(page: StudentInsertedPage) {
 }
 
 watch(
+  () => preferences.autoAdvancePractice,
+  (enabled) => {
+    if (!enabled) clearAutoAdvanceTimer();
+  },
+);
+
+watch(
   () => props.materialId,
   () => {
+    navigationSeq += 1;
+    clearAutoAdvanceTimer();
     localDrafts.value = {};
     localKeys.value = {};
     submitting.value = {};
@@ -588,6 +623,8 @@ watch(
   () => props.page,
   (nextPage, prevPage) => {
     if (prevPage && prevPage.id !== nextPage.id) {
+      navigationSeq += 1;
+      clearAutoAdvanceTimer();
       if (!props.focusQuestionId) {
         activeQuestionIndex.value = 0;
         highlightedQuestionId.value = null;
@@ -604,10 +641,12 @@ watch(
   [() => props.focusQuestionId, () => props.focusQuestionSeq, () => props.page.id],
   async ([targetQuestionId]) => {
     if (!targetQuestionId) return;
+    clearAutoAdvanceTimer();
     const targetIdx = props.page.questions.findIndex(
       (q) => q.id === targetQuestionId,
     );
     if (targetIdx < 0) return;
+    navigationSeq += 1;
     activeQuestionIndex.value = targetIdx;
     highlightedQuestionId.value = targetQuestionId;
     await nextTick();
@@ -682,6 +721,7 @@ function draftAnswer(question: StudentInlineQuestion): AnswerValue {
 }
 
 function updateAnswer(question: StudentInlineQuestion, value: AnswerValue) {
+  clearAutoAdvanceTimer();
   const pageId = props.page.id;
   const key = stateKey(pageId, question.id);
   localDrafts.value[key] = value;
@@ -729,6 +769,8 @@ async function submitQuestion(question: StudentInlineQuestion) {
   ) {
     return;
   }
+  clearAutoAdvanceTimer();
+  const submittedNavSeq = navigationSeq;
   const currentAnswer = draftAnswer(question);
   const serialized = questionType(question.kind).serialize(currentAnswer);
   if (
@@ -781,6 +823,38 @@ async function submitQuestion(question: StudentInlineQuestion) {
     };
     if (!unmounted) {
       emit("submitted", targetPageId, targetQuestionId, normalizedResult);
+      if (
+        normalizedResult.attempt.is_correct === true &&
+        preferences.autoAdvancePractice &&
+        navigationSeq === submittedNavSeq &&
+        props.page.id === targetPageId &&
+        activeQuestion.value?.id === targetQuestionId
+      ) {
+        const currentIdx = props.page.questions.findIndex(
+          (q) => q.id === targetQuestionId,
+        );
+        if (currentIdx >= 0 && currentIdx < props.page.questions.length - 1) {
+          clearAutoAdvanceTimer();
+          autoAdvanceTimer = setTimeout(() => {
+            autoAdvanceTimer = undefined;
+            if (
+              unmounted ||
+              !preferences.autoAdvancePractice ||
+              navigationSeq !== submittedNavSeq ||
+              props.page.id !== targetPageId ||
+              activeQuestion.value?.id !== targetQuestionId
+            ) {
+              return;
+            }
+            const idx = props.page.questions.findIndex(
+              (q) => q.id === targetQuestionId,
+            );
+            if (idx >= 0 && idx < props.page.questions.length - 1) {
+              selectQuestionIndex(idx + 1);
+            }
+          }, 650);
+        }
+      }
     } else {
       props.commitResult?.(targetPageId, targetQuestionId, normalizedResult);
     }
