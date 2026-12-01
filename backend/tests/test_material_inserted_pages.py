@@ -893,3 +893,132 @@ def test_per_question_source_page_rag_alignment_and_anti_spoiler_recommendations
     assert tools["search_material_pages"].invoke({"query": "差分机"}) == []
     assert "error" in tools["read_material_page"].invoke({"page_no": 3})
     assert "再核一遍原文" in assistant_context.system_prompt(ctx)
+
+
+def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_is_idempotent(
+    ex: Example, teacher: dict[str, Any]
+) -> None:
+    from app.course_studio import knowledge_service
+    from app.de_ai import strip_ai_crutches
+
+    # Spoken narration reminder crutches from live courseware must be stripped losslessly.
+    spoken = "算盘是手动计算工具。这里提醒大家一个易错点：演变不等于旧工具被淘汰。容易踩的坑是，二进制每一位只有零和一。"
+    stripped = strip_ai_crutches(spoken)
+    assert "这里提醒大家" not in stripped and "容易踩的坑是" not in stripped
+    assert "演变不等于旧工具被淘汰" in stripped and "二进制每一位只有零和一" in stripped
+
+    mat = ex.db.get(Material, ex.material)
+    mat.content = {
+        **(mat.content or {}),
+        "pages": [
+            {"id": 10723, "page_no": 1, "title": "结绳计数", "text": "手动结绳计数"},
+            {"id": 10724, "page_no": 2, "title": "中国算盘", "text": "上二下五珠算"},
+            {"id": 10725, "page_no": 3, "title": "穿孔制表机", "text": "何乐礼机电制表机"},
+        ],
+    }
+    kp1 = ex.db.get(KnowledgePoint, ex.point)
+    kp1.title = "计算工具演变历程"
+    kp1.content = {
+        "course_studio": {
+            "section": "1.1",
+            "brief": "计算工具演进",
+            "sources": [{"material_stable_id": mat.stable_id, "pages": [1, 2, 3]}],
+        }
+    }
+    ex.db.commit()
+
+    # 1. Calling /apply-recommendations twice for the same KP must upsert in-place instead of duplicating cards!
+    item_payload = {
+        "knowledge_point_id": ex.point,
+        "question_ids": ["inline-s"],
+        "required": False,
+        "after_page_no": 3,
+        "review_page_no": 1,
+        "title": "计算工具演变历程 · 随堂练习",
+    }
+    first_apply = ex.client.post(ex.teacher_path + "/apply-recommendations", headers=ex.staff, json={"items": [item_payload]})
+    assert first_apply.status_code == 201
+    second_apply = ex.client.post(
+        ex.teacher_path + "/apply-recommendations",
+        headers=ex.staff,
+        json={"items": [{**item_payload, "question_ids": ["inline-s", "inline-b"], "required": True}]},
+    )
+    assert second_apply.status_code == 201
+    listed_items = second_apply.json()["items"]
+    assert len(listed_items) == 1
+    assert listed_items[0]["config"]["question_ids"] == ["inline-s", "inline-b"]
+    assert listed_items[0]["required"] is True
+    assert listed_items[0]["after_page_no"] == 3
+
+    # 2. Re-extracting knowledge points shrinks KP1 from [1, 2, 3] -> [1, 2] and creates KP2 on [3]:
+    #    the inserted page must automatically move from after_page_no=3 back to after_page_no=2!
+    class StubKnowledgeLLM:
+        model = "stub-model"
+
+        def chat_json(self, messages, **kwargs):
+            return (
+                {
+                    "sections": [
+                        {
+                            "section": "1.1",
+                            "points": [
+                                {"name": "计算工具演变历程", "pages": [1, 2], "brief": "结绳与算盘"},
+                                {"name": "机电计算起步", "pages": [3], "brief": "穿孔制表机"},
+                            ],
+                        }
+                    ]
+                },
+                {},
+            )
+
+    res = knowledge_service.extract_material_knowledge(ex.db, mat, llm=StubKnowledgeLLM())
+    assert not res.get("skipped")
+    after_reextract = ex.client.get(ex.teacher_path, headers=ex.staff).json()["items"]
+    assert len(after_reextract) == 1
+    assert after_reextract[0]["knowledge_point_id"] == ex.point
+    assert after_reextract[0]["after_page_no"] == 2
+    assert after_reextract[0]["review_page_no"] == 1
+
+    # 3. Legacy duplicate & orphan cards with matching title stem collapse cleanly via /deduplicate
+    #    and /clear removes all cards while preserving student attempt history!
+    orphan_dup = ex.client.post(
+        ex.teacher_path,
+        headers=ex.staff,
+        json={
+            "after_page_no": 3,
+            "knowledge_point_id": None,
+            "review_page_no": 1,
+            "required": False,
+            "title": "计算工具演变历程 · 随堂练习",
+            "config": {"question_ids": ["inline-s"]},
+        },
+    )
+    assert orphan_dup.status_code == 201
+    same_page_dup = ex.client.post(
+        ex.teacher_path,
+        headers=ex.staff,
+        json={
+            "after_page_no": 2,
+            "knowledge_point_id": ex.point,
+            "review_page_no": 1,
+            "required": False,
+            "title": "计算工具演变历程 · 随堂练习",
+            "config": {"question_ids": ["inline-s"]},
+        },
+    )
+    assert same_page_dup.status_code == 201
+    dup_attempt = ex.submit(orphan_dup.json()["id"], "inline-s", "一", "orphan-dup-attempt")
+    assert len(ex.client.get(ex.teacher_path, headers=ex.staff).json()["items"]) == 3
+
+    dedup_res = ex.client.post(ex.teacher_path + "/deduplicate", headers=ex.staff)
+    assert dedup_res.status_code == 200, dedup_res.text
+    dedup_body = dedup_res.json()
+    assert dedup_body["removed"] == 2
+    assert len(dedup_body["items"]) == 1
+    assert dedup_body["items"][0]["after_page_no"] == 2
+    assert dedup_body["items"][0]["knowledge_point_id"] == ex.point
+    assert ex.db.get(Attempt, dup_attempt["attempt"]["id"]) is not None
+
+    clear_res = ex.client.post(ex.teacher_path + "/clear", headers=ex.staff)
+    assert clear_res.status_code == 200 and clear_res.json() == {"removed": 1, "realigned": 0, "items": []}
+    assert ex.db.get(Attempt, dup_attempt["attempt"]["id"]) is not None

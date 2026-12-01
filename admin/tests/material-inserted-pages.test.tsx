@@ -1362,3 +1362,182 @@ it("disarms slide-rail inserted-page button on knowledge group toggle and blur",
   fireEvent.blur(exerciseBtn);
   expect(exerciseBtn).toHaveAttribute("aria-pressed", "false");
 });
+
+it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommendation dialog", async () => {
+  const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    if (method !== "GET") calls.push({ url: url.pathname, method, body });
+
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages") && method === "GET") {
+      return json({
+        material_id: 9,
+        total_pages: 3,
+        items: [
+          {
+            id: 101,
+            material_id: 9,
+            after_page_no: 2,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "变量概念 · 随堂练习",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 2,
+            required: true,
+            config: { question_ids: ["q-existing-1"] },
+            questions: [
+              {
+                id: "q-existing-1",
+                title: "已有第一题",
+                kind: "single_choice",
+                prompt: "变量是什么？",
+                options: ["引用", "常量"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            missing_question_ids: [],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            section: "1.1 变量",
+            pages: [2],
+            after_page_no: 2,
+            review_page_no: 2,
+            title: "变量概念 · 随堂练习",
+            already_exists: true,
+            available_ready_count: 1,
+            recommended_questions: [
+              {
+                id: "q-existing-1",
+                title: "已有第一题",
+                kind: "single_choice",
+                prompt: "变量是什么？",
+                options: ["引用", "常量"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            needs_ai_generation: true,
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/ai-draft") && method === "POST") {
+      return json({
+        skipped: 0,
+        drafts: [
+          {
+            temp_id: "tmp-append-1",
+            title: "补充第二题",
+            kind: "boolean",
+            prompt: "Python 变量无需显式声明类型。",
+            options: ["正确", "错误"],
+            answer: true,
+            explanation: "动态类型绑定。",
+            difficulty: "易",
+            page_no: 2,
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/approve-and-insert") && method === "POST") {
+      return json({
+        created_questions: [{ id: "q-ai-2", title: "补充第二题", kind: "boolean" }],
+        inserted_page: {
+          id: 101,
+          material_id: 9,
+          after_page_no: 2,
+          sort_order: 0,
+          block_type: "exercise",
+          title: "变量概念 · 随堂练习",
+          knowledge_point_id: 81,
+          knowledge_point_title: "变量概念",
+          review_page_no: 2,
+          required: true,
+          config: { question_ids: ["q-existing-1", "q-ai-2"] },
+          questions: [],
+          missing_question_ids: [],
+        },
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/deduplicate") && method === "POST") {
+      return json({
+        removed: 1,
+        realigned: 1,
+        items: [
+          {
+            id: 101,
+            material_id: 9,
+            after_page_no: 2,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "变量概念 · 随堂练习",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 2,
+            required: true,
+            config: { question_ids: ["q-existing-1", "q-ai-2"] },
+            questions: [],
+            missing_question_ids: [],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/clear") && method === "POST") {
+      return json({ removed: 1, realigned: 0, items: [] });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: /随堂练习/ }));
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+
+  const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  await user.click(within(recDialog).getByRole("button", { name: /去 AI 补题/ }));
+
+  const aiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
+  await user.click(within(aiDialog).getByRole("button", { name: "生成随堂题草稿" }));
+  await user.click(await within(aiDialog).findByRole("button", { name: /审核通过并插入/ }));
+
+  const approveCall = calls.find((c) => c.url.endsWith("/inserted-pages/approve-and-insert"));
+  expect(approveCall).toBeDefined();
+  expect(approveCall?.body?.inserted_page_id).toBe(101);
+  expect(approveCall?.body?.existing_question_ids).toEqual(["q-existing-1"]);
+
+  // Top toolbar '清理插页' menu supports one-click deduplicate and clear-all
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: /清理插页/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "一键去重归位" }));
+  expect(calls.some((c) => c.url.endsWith("/inserted-pages/deduplicate"))).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: /清理插页/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /清空全部插页/ }));
+  expect(calls.some((c) => c.url.endsWith("/inserted-pages/clear"))).toBe(true);
+});

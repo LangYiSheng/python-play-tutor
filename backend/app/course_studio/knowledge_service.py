@@ -367,6 +367,97 @@ def _stable_existing_titles(
     ]
 
 
+def _realign_inserted_pages(
+    db: Session,
+    *,
+    course_instance_id: int,
+    reextracted_mats: dict[str, Material],
+    valid_pages_by_mat_id: dict[int, set[int]],
+    existing: Sequence[KnowledgePoint],
+    created_kps: Sequence[KnowledgePoint],
+    old_kp_titles: dict[int, str],
+    old_kp_pages: dict[tuple[int, str], list[int]],
+    retired_ids: Sequence[int],
+) -> None:
+    """Keep KP-bound inline exercise pages aligned with updated KP boundaries or replacement KPs."""
+    if not reextracted_mats:
+        return
+    db.flush()
+    retired_set = set(retired_ids)
+    live_kps = {kp.id: kp for kp in [*existing, *created_kps] if kp.deleted_at is None and kp.id is not None}
+    for m_stable, mat in reextracted_mats.items():
+        valid_nos = valid_pages_by_mat_id.get(mat.id) or set()
+        if not valid_nos:
+            continue
+        mat_pages = list(
+            db.scalars(
+                select(MaterialInsertedPage)
+                .where(
+                    MaterialInsertedPage.course_instance_id == course_instance_id,
+                    MaterialInsertedPage.material_id == mat.id,
+                    MaterialInsertedPage.block_type == "exercise",
+                )
+                .order_by(MaterialInsertedPage.after_page_no, MaterialInsertedPage.sort_order, MaterialInsertedPage.id)
+            )
+        )
+        if not mat_pages:
+            continue
+        curr_kp_pages = {
+            kid: pgs
+            for kid, kp in live_kps.items()
+            if (pgs := sorted(p for p in _kp_pages_for_material(kp, m_stable) if p in valid_nos))
+        }
+        claimed_kps = {p.knowledge_point_id for p in mat_pages if p.knowledge_point_id in live_kps}
+        for page in mat_pages:
+            kid = page.knowledge_point_id
+            if kid in curr_kp_pages:
+                kp = live_kps[kid]
+                prev_pgs = [x for x in old_kp_pages.get((kid, m_stable), []) if x in valid_nos]
+                new_pgs = curr_kp_pages[kid]
+                old_title = old_kp_titles.get(kid, "")
+                if (prev_pgs and page.after_page_no == prev_pgs[-1]) or (page.after_page_no not in new_pgs):
+                    page.after_page_no = new_pgs[-1]
+                if (prev_pgs and page.review_page_no == prev_pgs[0]) or (
+                    page.review_page_no is not None and page.review_page_no not in new_pgs
+                ):
+                    page.review_page_no = new_pgs[0]
+                if old_title and old_title != kp.title and page.title == f"{old_title} · 随堂练习":
+                    page.title = f"{kp.title} · 随堂练习"
+            elif kid in retired_set:
+                prev_set = {x for x in old_kp_pages.get((kid, m_stable), []) if x in valid_nos} or (
+                    {page.after_page_no} if page.after_page_no in valid_nos else set()
+                )
+                best_kid: int | None = None
+                best_rank = (0, False, False)
+                for cand_kid, cand_pgs in curr_kp_pages.items():
+                    if cand_kid in claimed_kps:
+                        continue
+                    overlap = len(set(cand_pgs) & prev_set)
+                    if overlap <= 0:
+                        continue
+                    rank = (overlap, page.review_page_no in cand_pgs, page.after_page_no in cand_pgs)
+                    if rank > best_rank:
+                        best_rank = rank
+                        best_kid = cand_kid
+                if best_kid is not None:
+                    kp = live_kps[best_kid]
+                    new_pgs = curr_kp_pages[best_kid]
+                    prev_sorted = sorted(prev_set)
+                    old_title = old_kp_titles.get(kid, "")
+                    page.knowledge_point_id = best_kid
+                    claimed_kps.add(best_kid)
+                    if (prev_sorted and page.after_page_no == prev_sorted[-1]) or (page.after_page_no not in new_pgs):
+                        page.after_page_no = new_pgs[-1]
+                    if (prev_sorted and page.review_page_no == prev_sorted[0]) or (
+                        page.review_page_no is not None and page.review_page_no not in new_pgs
+                    ):
+                        page.review_page_no = new_pgs[0]
+                    if old_title and page.title == f"{old_title} · 随堂练习":
+                        page.title = f"{kp.title} · 随堂练习"
+                else:
+                    page.knowledge_point_id = None
+
+
 def _persist_extracted_points(
     db: Session,
     *,
@@ -385,10 +476,19 @@ def _persist_extracted_points(
     if course is None or live_chapter is None:
         raise ValueError("章节已在抽取期间删除，未写入知识点")
 
-    live_mat_stables = {
-        m.stable_id
-        for m in db.scalars(select(Material).where(Material.course_instance_id == course_instance_id))
+    live_materials = [
+        m for m in db.scalars(select(Material).where(Material.course_instance_id == course_instance_id))
         if m.stable_id
+    ]
+    live_mat_stables = {m.stable_id for m in live_materials if m.stable_id}
+    reextracted_mats = {m.stable_id: m for m in live_materials if m.stable_id in succeeded_stables}
+    valid_pages_by_mat_id: dict[int, set[int]] = {
+        m.id: {
+            int(p.get("page_no") or p.get("id"))
+            for p in ((m.content or {}).get("pages") or [])
+            if isinstance(p, dict) and isinstance(p.get("page_no") or p.get("id"), int)
+        }
+        for m in reextracted_mats.values()
     }
     existing = list(
         db.scalars(
@@ -398,6 +498,13 @@ def _persist_extracted_points(
             )
         )
     )
+    old_kp_titles: dict[int, str] = {kp.id: kp.title for kp in existing if kp.id is not None}
+    old_kp_pages: dict[tuple[int, str], list[int]] = {
+        (kp.id, m_stable): sorted(_kp_pages_for_material(kp, m_stable))
+        for kp in existing
+        if kp.id is not None
+        for m_stable in reextracted_mats
+    }
     linked_q_kps: set[int] = set()
     if existing:
         linked_q_kps = set(
@@ -410,6 +517,7 @@ def _persist_extracted_points(
     by_key = {squeeze_text(pt.title): pt for pt in existing}
     touched_mat_pairs: set[tuple[int, str]] = set()
     touched_kp_ids: set[int] = set()
+    created_kps: list[KnowledgePoint] = []
     created = 0
     updated = 0
 
@@ -468,6 +576,7 @@ def _persist_extracted_points(
                 content={"course_studio": studio_meta},
             )
             db.add(kp)
+            created_kps.append(kp)
             by_key[key] = kp
             created += 1
 
@@ -500,6 +609,17 @@ def _persist_extracted_points(
                 ]
                 kp.content = {**kp.content, "course_studio": {**studio_meta, "sources": kept}}
 
+    _realign_inserted_pages(
+        db,
+        course_instance_id=course_instance_id,
+        reextracted_mats=reextracted_mats,
+        valid_pages_by_mat_id=valid_pages_by_mat_id,
+        existing=existing,
+        created_kps=created_kps,
+        old_kp_titles=old_kp_titles,
+        old_kp_pages=old_kp_pages,
+        retired_ids=retired_ids,
+    )
     if retired_ids:
         db.execute(update(MaterialInsertedPage).where(
             MaterialInsertedPage.course_instance_id == course_instance_id,

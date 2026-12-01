@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from functools import cached_property
+import re
 from typing import AbstractSet, Iterable, TypeVar
 
 from fastapi import HTTPException
@@ -17,6 +18,13 @@ from . import contracts as c
 from .models import MaterialExerciseAttempt, MaterialInsertedPage
 
 T = TypeVar("T", bound=c.Request)
+
+
+_EXERCISE_TITLE_SUFFIX_RE = re.compile(r"\s*[·•\-—]?\s*随堂(?:练习|检验|测验)?$")
+
+
+def _title_stem(title: str) -> str:
+    return _EXERCISE_TITLE_SUFFIX_RE.sub("", (title or "").strip()).strip()
 
 
 def validate(model: type[T], data: dict[str, object]) -> T:
@@ -311,6 +319,82 @@ class Catalog:
                 )
             )
         return c.Recommendations(material_id=self.material.id, has_knowledge_points=bool(self.segments), recommendations=result)
+
+    def deduplicate(self) -> c.CleanupResult:
+        pages = [p for p in self.pages() if p.block_type == "exercise"]
+        if not pages:
+            return c.CleanupResult(removed=0, realigned=0, items=self.listing().items)
+        seg_by_kp = {s.knowledge_point_id: s for s in self.segments}
+        seg_by_stem = {s.title.strip(): s for s in self.segments if s.title.strip()}
+        live_q = self.questions({qid for p in pages for qid in p.config.get("question_ids", [])})
+        groups: dict[tuple[object, ...], list[MaterialInsertedPage]] = defaultdict(list)
+        for p in pages:
+            seg = seg_by_kp.get(p.knowledge_point_id) if p.knowledge_point_id is not None else None
+            if seg is None and p.knowledge_point_id is None:
+                seg = seg_by_stem.get(_title_stem(p.title))
+            key: tuple[object, ...] = (
+                ("kp", seg.knowledge_point_id)
+                if seg is not None
+                else ("slot", p.after_page_no, _title_stem(p.title) or p.title.strip())
+            )
+            groups[key].append(p)
+
+        removed = 0
+        realigned = 0
+        for key, group_pages in groups.items():
+            seg = seg_by_kp.get(int(key[1])) if key[0] == "kp" and isinstance(key[1], int) else None
+
+            def _rank(item: MaterialInsertedPage) -> tuple[bool, bool, int, bool, int]:
+                qids = [
+                    qid
+                    for qid in item.config.get("question_ids", [])
+                    if qid in live_q
+                    and (
+                        seg is None
+                        or (q_no := self.question_page_no(live_q[qid])) is None
+                        or q_no <= seg.end_page
+                    )
+                ]
+                return (
+                    seg is not None and item.knowledge_point_id == seg.knowledge_point_id,
+                    seg is not None and item.after_page_no == seg.end_page,
+                    len(qids),
+                    bool(item.required),
+                    item.id,
+                )
+
+            keeper = max(group_pages, key=_rank)
+            aligned_this = False
+            if seg is not None:
+                stem_matches = _title_stem(keeper.title) == seg.title.strip()
+                if keeper.knowledge_point_id != seg.knowledge_point_id:
+                    keeper.knowledge_point_id = seg.knowledge_point_id
+                    aligned_this = True
+                if keeper.after_page_no != seg.end_page and (keeper.after_page_no not in seg.pages or stem_matches):
+                    keeper.after_page_no = seg.end_page
+                    aligned_this = True
+                if keeper.review_page_no != seg.start_page and (
+                    keeper.review_page_no is None or keeper.review_page_no not in seg.pages or stem_matches
+                ):
+                    keeper.review_page_no = seg.start_page
+                    aligned_this = True
+            if any(dup.required for dup in group_pages) and not keeper.required:
+                keeper.required = True
+            if aligned_this:
+                realigned += 1
+            for dup in group_pages:
+                if dup.id != keeper.id:
+                    remove_page(self.db, dup)
+                    removed += 1
+        self.db.flush()
+        return c.CleanupResult(removed=removed, realigned=realigned, items=self.listing().items)
+
+    def clear_all(self) -> c.CleanupResult:
+        pages = self.pages()
+        for p in pages:
+            remove_page(self.db, p)
+        self.db.flush()
+        return c.CleanupResult(removed=len(pages), realigned=0, items=[])
 
 
 def remove_page(db: Session, page: MaterialInsertedPage) -> None:

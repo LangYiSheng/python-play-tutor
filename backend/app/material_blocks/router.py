@@ -105,11 +105,26 @@ def recommend(cat: Read, body: c.Recommend = c.Recommend()) -> c.Recommendations
 @teacher.post("/apply-recommendations", status_code=201)
 def apply_recommendations(body: c.Apply, cat: Edit, user: Teacher) -> c.Applied:
     with edit(cat):
-        created = []
+        existing_pages = [p for p in cat.pages() if p.block_type == "exercise"]
+        by_kp = {p.knowledge_point_id: p for p in existing_pages if p.knowledge_point_id is not None}
+        by_slot = {(p.after_page_no, p.title.strip()): p for p in existing_pages}
+        saved_pages = []
+        seen_ids: set[int] = set()
         for item in body.items:
             data = validate(c.CreatePage, {**item.model_dump(exclude={"question_ids"}), "config": {"question_ids": item.question_ids}})
-            created.append(cat.save(data, user))
-        return c.Applied(created=cat.items(created), items=cat.listing().items)
+            point = cat.point(data.knowledge_point_id)
+            resolved_title = data.title.strip() or (f"{point.title} · 随堂练习" if point else f"第 {data.after_page_no} 页随堂练习")
+            target = (
+                by_kp.get(data.knowledge_point_id) if data.knowledge_point_id is not None else None
+            ) or by_slot.get((data.after_page_no, resolved_title))
+            page = cat.save(data, user, target)
+            if page.knowledge_point_id is not None:
+                by_kp[page.knowledge_point_id] = page
+            by_slot[(page.after_page_no, page.title.strip())] = page
+            if page.id not in seen_ids:
+                seen_ids.add(page.id)
+                saved_pages.append(page)
+        return c.Applied(created=cat.items(saved_pages), items=cat.listing().items)
 
 
 @teacher.post("/ai-draft")
@@ -137,6 +152,18 @@ def delete_page(page_id: PathId, cat: Edit) -> Response:
     with edit(cat):
         remove_page(cat.db, cat.page(page_id))
     return Response(status_code=204)
+
+
+@teacher.post("/deduplicate")
+def deduplicate_pages(cat: Edit) -> c.CleanupResult:
+    with edit(cat):
+        return cat.deduplicate()
+
+
+@teacher.post("/clear")
+def clear_pages(cat: Edit) -> c.CleanupResult:
+    with edit(cat):
+        return cat.clear_all()
 
 
 router.include_router(teacher)

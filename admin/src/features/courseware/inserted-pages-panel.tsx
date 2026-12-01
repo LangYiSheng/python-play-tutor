@@ -467,6 +467,69 @@ export function InsertedPagesPanel({
     }
   }
 
+  async function handleDeduplicate() {
+    if (busy || sortedItems.length === 0) return;
+    if (
+      !window.confirm(
+        "将按知识点合并重复或历史错位的随堂练习页（每个知识点保留最优 1 页并对齐页码，已产生的学生作答历史保留）。继续？",
+      )
+    ) {
+      return;
+    }
+    setBusy("deduplicate");
+    setActionError("");
+    try {
+      const res = await materialBlocksApi.deduplicate(courseId, materialId);
+      const nextItems = res.items ?? [];
+      onItemsChanged(nextItems);
+      const nextSelected =
+        (selectedPageId !== null ? nextItems.find((it) => it.id === selectedPageId) : null) ??
+        nextItems[0] ??
+        null;
+      onSelectPageId(nextSelected?.id ?? null);
+      setDraft(nextSelected ? draftFromItem(nextSelected) : null);
+      if (res.removed > 0 || res.realigned > 0) {
+        const parts: string[] = [];
+        if (res.removed > 0) parts.push(`清理重复 ${res.removed} 页`);
+        if (res.realigned > 0) parts.push(`归位对齐 ${res.realigned} 页`);
+        toast.add({ title: `已完成随堂练习整编：${parts.join("，")}`, type: "success" });
+      } else {
+        toast.add({ title: "当前没有需要合并或归位的重复随堂插页", type: "info" });
+      }
+    } catch (e) {
+      setActionError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleClearAll() {
+    if (busy || sortedItems.length === 0) return;
+    if (
+      !window.confirm(
+        `确定清空本课件全部 ${sortedItems.length} 页随堂练习？已产生的学生作答历史会继续保留，清空后可重新一键推荐插页。`,
+      )
+    ) {
+      return;
+    }
+    setBusy("clear-all");
+    setActionError("");
+    try {
+      const res = await materialBlocksApi.clearAll(courseId, materialId);
+      onItemsChanged(res.items ?? []);
+      onSelectPageId(null);
+      setDraft(null);
+      toast.add({
+        title: `已清空全部 ${res.removed ?? sortedItems.length} 页随堂练习`,
+        type: "success",
+      });
+    } catch (e) {
+      setActionError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   function moveQuestionInDraft(idx: number, dir: -1 | 1) {
     setDraft((prev) => {
       if (!prev) return prev;
@@ -506,14 +569,29 @@ export function InsertedPagesPanel({
   function openAiFromRecommendation(rec: InsertedPageRecommendation, defaultRequired: boolean) {
     if (!canUseAi) return;
     const validRecPages = rec.pages.filter((p) => availablePageNos.includes(p));
+    const existingPage = sortedItems.find(
+      (it) =>
+        (rec.knowledge_point_id !== null && it.knowledge_point_id === rec.knowledge_point_id) ||
+        it.after_page_no === rec.after_page_no,
+    );
+    const existingIds = existingPage
+      ? (existingPage.config?.question_ids ?? existingPage.questions.map((q) => q.id))
+      : rec.recommended_questions.map((q) => q.id);
+    const canAppendExisting = Boolean(existingPage && existingIds.length < 5);
     setAiContext({
-      insertedPageId: null,
-      afterPageNo: rec.after_page_no,
-      title: rec.title || `${rec.knowledge_point_title} · 随堂练习`,
+      insertedPageId: canAppendExisting && existingPage ? existingPage.id : null,
+      afterPageNo: canAppendExisting && existingPage ? existingPage.after_page_no : rec.after_page_no,
+      title:
+        canAppendExisting && existingPage
+          ? existingPage.title
+          : rec.title || `${rec.knowledge_point_title} · 随堂练习`,
       knowledgePointId: rec.knowledge_point_id,
-      reviewPageNo: rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no,
-      required: defaultRequired,
-      existingQuestionIds: rec.recommended_questions.map((q) => q.id),
+      reviewPageNo:
+        canAppendExisting && existingPage
+          ? existingPage.review_page_no
+          : (rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no),
+      required: canAppendExisting && existingPage ? existingPage.required : defaultRequired,
+      existingQuestionIds: canAppendExisting ? existingIds : existingPage ? [] : existingIds,
       defaultPageNos: validRecPages.length > 0 ? validRecPages : [rec.after_page_no],
     });
   }
@@ -674,6 +752,35 @@ export function InsertedPagesPanel({
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => void handleBatchRequired(false)}>
                   全部取消必答
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {sortedItems.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={Boolean(busy)}
+                  />
+                }
+              >
+                <Trash2 />
+                清理插页
+                <ChevronDown />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onClick={() => void handleDeduplicate()}>
+                  一键去重归位
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => void handleClearAll()}
+                >
+                  清空全部插页（{sortedItems.length}）
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

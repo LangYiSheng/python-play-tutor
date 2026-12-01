@@ -193,6 +193,12 @@ class RequiredResult(BaseModel):
     items: list[InsertedPageItem]
 
 
+class CleanupResult(BaseModel):
+    removed: int
+    realigned: int = 0
+    items: list[InsertedPageItem]
+
+
 class Segment(BaseModel):
     knowledge_point_id: int
     title: str

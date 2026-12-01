@@ -85,6 +85,12 @@ export interface InsertedPageBatchRequiredResponse {
   items: InsertedPageItem[];
 }
 
+export interface InsertedPageCleanupResponse {
+  removed: number;
+  realigned: number;
+  items: InsertedPageItem[];
+}
+
 export interface CandidateQuestionsParams {
   knowledge_point_id?: number | null;
   kind?: string | null;
@@ -339,6 +345,18 @@ export const materialBlocksApi = {
     api.post<ApproveAndInsertResponse>(
       `${base(courseId, materialId)}/approve-and-insert`,
       body,
+    ),
+
+  deduplicate: (courseId: number, materialId: number) =>
+    api.post<InsertedPageCleanupResponse>(
+      `${base(courseId, materialId)}/deduplicate`,
+      {},
+    ),
+
+  clearAll: (courseId: number, materialId: number) =>
+    api.post<InsertedPageCleanupResponse>(
+      `${base(courseId, materialId)}/clear`,
+      {},
     ),
 
   getStats: (classroomId: number, materialId: number, signal?: AbortSignal) =>
