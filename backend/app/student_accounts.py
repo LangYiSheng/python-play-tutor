@@ -1,10 +1,14 @@
 """Teacher-owned classroom account provisioning and bounded roster imports."""
 import csv
 import io
+import re
 import zipfile
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from itertools import islice
 from xml.etree.ElementTree import ParseError
 from defusedxml.common import DefusedXmlException
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -15,12 +19,14 @@ from .account_ids import normalize_student_id
 from .auth import hash_password, require_teacher
 from app.classrooms.access import own_classroom
 from .db import get_db
-from .models import AuthSession, Membership, TownPreviewStudent, User
+from .models import AuthSession, Classroom, Membership, TownPreviewStudent, User
 from .password_policy import MIN_PASSWORD_LENGTH
 
 router = APIRouter(prefix="/teacher/classrooms/{classroom_id}/students", tags=["student accounts"])
 MAX_ROWS = 500
 MAX_FILE = 2 * 1024 * 1024
+HEADER_ROWS = 20
+HEADER_COLUMNS = 50
 
 
 class AccountNameInput(BaseModel):
@@ -29,7 +35,7 @@ class AccountNameInput(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def valid_name(cls, value):
+    def valid_name(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("姓名不能为空")
         return value.strip()
@@ -40,7 +46,7 @@ class StudentInput(AccountNameInput):
 
     @field_validator("student_id")
     @classmethod
-    def valid_id(cls, value):
+    def valid_id(cls, value: str) -> str:
         return normalize_student_id(value)
 
 
@@ -54,17 +60,26 @@ def new_student_account(student_id: str, name: str) -> User:
                 password_hash=hash_password(student_id), must_change_password=True)
 
 
-def inspect_students(db, classroom_id, students):
-    seen, errors, result = set(), [], []
+class InspectedStudent(TypedDict):
+    student_id: str
+    name: str
+    action: Literal["existing", "bind", "create"]
+
+
+def inspect_students(db: Session, classroom_id: int, students: list[StudentInput],
+                     row_numbers: list[int] | None = None) -> list[InspectedStudent]:
+    seen: set[str] = set()
+    errors: list[str] = []
+    result: list[InspectedStudent] = []
     existing = {u.student_id: u for u in db.scalars(select(User).where(User.student_id.in_([s.student_id for s in students])))}
     previews = set(db.scalars(select(TownPreviewStudent.student_user_id).where(
         TownPreviewStudent.student_user_id.in_([u.id for u in existing.values()]))))
     members = set(db.scalars(select(Membership.user_id).where(Membership.classroom_id == classroom_id)))
     from .classrooms.service import other_class_members
-    from .models import Classroom
     elsewhere = set(db.scalars(other_class_members(db.get(Classroom, classroom_id)).where(
         Membership.user_id.in_([u.id for u in existing.values()]))))
-    for index, student in enumerate(students, 2):
+    indices = range(2, len(students) + 2) if row_numbers is None else row_numbers
+    for index, student in zip(indices, students, strict=True):
         old = existing.get(student.student_id)
         if student.student_id in seen:
             errors.append(f"第{index}行：学号重复")
@@ -77,17 +92,25 @@ def inspect_students(db, classroom_id, students):
         elif not old and len(student.student_id) < MIN_PASSWORD_LENGTH:
             errors.append(f"第{index}行：新生学号至少须有{MIN_PASSWORD_LENGTH}位，用于设置初始密码")
         else:
-            action = ("existing" if old.id in members else "bind") if old else "create"
-            result.append({**student.model_dump(), "name": old.name if old else student.name, "action": action})
+            action: Literal["existing", "bind", "create"] = ("existing" if old.id in members else "bind") if old else "create"
+            result.append({"student_id": student.student_id, "name": old.name if old else student.name, "action": action})
         seen.add(student.student_id)
     if errors:
         raise HTTPException(422, "；".join(errors[:20]))
     return result
 
 
+class RosterStudent(TypedDict):
+    id: int
+    student_id: str | None
+    name: str
+    must_change_password: bool
+    disabled: bool
+
+
 @router.get("")
-def roster(classroom_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
-    own_classroom(db, user, classroom_id)
+def roster(classroom_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]) -> list[RosterStudent]:
+    own_classroom(db, user, classroom_id, statuses=("active", "archived"))
     rows = db.scalars(select(User).join(Membership).where(Membership.classroom_id == classroom_id, User.role == "student").order_by(User.student_id))
     return [{"id": u.id, "student_id": u.student_id, "name": u.name, "must_change_password": u.must_change_password,
              "disabled": u.disabled} for u in rows]
@@ -119,68 +142,147 @@ def create_students(classroom_id: int, body: CreateInput, db: Annotated[Session,
     return {"created": created, "bound": bound, "existing": len(rows) - created - bound}
 
 
-def parse_table(filename, data):
-    if len(data) > MAX_FILE:
-        raise ValueError("文件不能超过2MB")
-    if filename.lower().endswith(".csv"):
-        rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True))
-    elif filename.lower().endswith(".xlsx"):
-        from openpyxl import load_workbook
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if len(archive.infolist()) > 100 or sum(i.file_size for i in archive.infolist()) > 10 * 1024 * 1024:
-                raise ValueError("工作簿解压后过大")
-        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
-        try:
-            if len(workbook.worksheets) != 1:
-                raise ValueError("请仅保留一个工作表")
-            sheet = workbook.worksheets[0]
-            if (sheet.max_column or 0) > 2 or (sheet.max_row or 0) > MAX_ROWS + 1:
-                raise ValueError("表格仅支持学号、姓名两列及最多500名学生")
-            sheet.reset_dimensions()
-            rows = []
-            for cells in sheet.iter_rows(max_row=MAX_ROWS + 2, max_col=3):
-                if any(c.data_type == "f" for c in cells):
-                    raise ValueError("表格不能包含公式")
-                values = [c.value for c in cells]
-                if values[2] is not None:
-                    raise ValueError("表格只能包含学号、姓名两列")
-                rows.append(values[:2])
-            if len(rows) > MAX_ROWS + 1:
-                raise ValueError("每次导入最多500名学生")
-        finally:
-            workbook.close()
+class DetectedColumns(TypedDict):
+    header_row: int
+    student_id_header: str
+    student_id_column: int
+    name_header: str
+    name_column: int
+
+
+@dataclass
+class ParsedTable:
+    students: list[StudentInput]
+    row_numbers: list[int]
+    detected_columns: DetectedColumns
+
+
+class RosterParseError(ValueError):
+    """User-facing validation failure during roster table parsing."""
+
+
+MAX_TRAILING_EMPTY_ROWS = 200
+
+
+@dataclass
+class TableRow:
+    values: Sequence[object]
+    formulas: frozenset[int] = frozenset()
+
+
+def header_pair(labels: Sequence[str]) -> tuple[int, int] | None:
+    ids = sorted((i for i, label in enumerate(labels) if "学号" in label), key=lambda i: ("姓名" in labels[i], i))
+    names = sorted((i for i, label in enumerate(labels) if "姓名" in label), key=lambda i: ("学号" in labels[i], i))
+    return next(((i, j) for i in ids for j in names if i != j), None)
+
+
+def parse_rows(rows: Iterable[TableRow]) -> ParsedTable:
+    numbered = enumerate(rows, 1)
+    formula_header = False
+    for row_no, row in islice(numbered, HEADER_ROWS):
+        labels = [re.sub(r"\s+", "", v) if isinstance(v, str) and i not in row.formulas else ""
+                  for i, v in enumerate(row.values[:HEADER_COLUMNS])]
+        pair = header_pair(labels)
+        if pair:
+            id_index, name_index = pair
+            columns: DetectedColumns = {
+                "header_row": row_no, "student_id_column": id_index + 1, "name_column": name_index + 1,
+                "student_id_header": str(row.values[id_index]).strip(), "name_header": str(row.values[name_index]).strip(),
+            }
+            break
+        if row.formulas:
+            for i in row.formulas:
+                labels[i] = str(row.values[i])
+            formula_header |= header_pair(labels) is not None
     else:
-        raise ValueError("仅支持UTF-8 CSV或.xlsx文件")
-    while rows and not any(v is not None and str(v).strip() for v in rows[-1]):
-        rows.pop()
-    if not rows or [str(v).strip() for v in rows[0]] != ["学号", "姓名"]:
-        raise ValueError("首行必须依次为：学号、姓名")
-    if not 1 <= len(rows) - 1 <= MAX_ROWS:
-        raise ValueError("每次导入1–500名学生")
-    students = []
-    for index, row in enumerate(rows[1:], 2):
-        if len(row) != 2:
-            raise ValueError(f"第{index}行：需要学号和姓名两列")
-        # Reject numeric Excel IDs: Excel may already have lost zeros or precision.
-        if not isinstance(row[0], str):
-            raise ValueError(f"第{index}行：请将学号设为文本格式后重新填写，以保留前导零")
+        if formula_header:
+            raise RosterParseError("表格不能包含公式")
+        raise RosterParseError("未找到同时包含「学号」和「姓名」的表头列")
+
+    students: list[StudentInput] = []
+    row_numbers: list[int] = []
+    empty_streak = 0
+    for row_no, row in numbered:
+        if not any(v is not None and (not isinstance(v, str) or v.strip()) for v in row.values):
+            empty_streak += 1
+            if empty_streak >= MAX_TRAILING_EMPTY_ROWS:
+                break
+            continue
+        empty_streak = 0
+        if len(students) == MAX_ROWS:
+            raise RosterParseError("每次导入最多500名学生")
+        if id_index in row.formulas or name_index in row.formulas:
+            raise RosterParseError("表格不能包含公式")
+        sid = row.values[id_index] if id_index < len(row.values) else None
+        name = row.values[name_index] if name_index < len(row.values) else None
+        if sid is not None and not isinstance(sid, str):
+            raise RosterParseError(f"第{row_no}行：请将学号设为文本格式后重新填写，以保留前导零")
         try:
-            students.append(StudentInput(student_id=row[0], name=row[1]))
-        except ValidationError:
-            raise ValueError(f"第{index}行：学号须为1–32位数字，姓名须为1–80字")
-    return students
+            students.append(StudentInput.model_validate({"student_id": sid, "name": name}))
+        except ValidationError as exc:
+            raise RosterParseError(f"第{row_no}行：学号须为1–32位数字，姓名须为1–80字") from exc
+        row_numbers.append(row_no)
+    if not students:
+        raise RosterParseError("每次导入1–500名学生")
+    return ParsedTable(students, row_numbers, columns)
+
+
+def parse_table_with_meta(filename: str, data: bytes) -> ParsedTable:
+    if len(data) > MAX_FILE:
+        raise RosterParseError("文件不能超过2MB")
+    if filename.lower().endswith(".csv"):
+        try:
+            content = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            content = data.decode("gb18030")
+        reader = csv.reader(io.StringIO(content, newline=""), strict=True)
+        return parse_rows(TableRow(row) for row in reader)
+    if not filename.lower().endswith(".xlsx"):
+        raise RosterParseError("仅支持CSV或.xlsx文件")
+
+    from openpyxl import load_workbook
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        files = archive.infolist()
+        if len(files) > 100 or sum(i.file_size for i in files) > 10 * 1024 * 1024:
+            raise RosterParseError("工作簿解压后过大")
+    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+    try:
+        if len(workbook.worksheets) != 1:
+            raise RosterParseError("请仅保留一个工作表")
+        sheet = workbook.worksheets[0]
+        sheet.reset_dimensions()
+
+        def excel_rows() -> Iterator[TableRow]:
+            # Read actual XML rows even when the producer supplied inaccurate sheet dimensions.
+            for cells in sheet.iter_rows(max_col=HEADER_COLUMNS, max_row=1_048_576):
+                yield TableRow([c.value for c in cells], frozenset(i for i, c in enumerate(cells) if c.data_type == "f"))
+
+        return parse_rows(excel_rows())
+    finally:
+        workbook.close()
+
+
+def parse_table(filename: str, data: bytes) -> list[StudentInput]:
+    return parse_table_with_meta(filename, data).students
+
+
+class ImportPreview(TypedDict):
+    students: list[InspectedStudent]
+    detected_columns: DetectedColumns
 
 
 @router.post("/import-preview")
-def preview_import(classroom_id: int, file: UploadFile, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
+def preview_import(classroom_id: int, file: UploadFile, db: Annotated[Session, Depends(get_db)],
+                   user: Annotated[User, Depends(require_teacher)]) -> ImportPreview:
     own_classroom(db, user, classroom_id)
     try:
-        students = parse_table(file.filename or "", file.file.read(MAX_FILE + 1))
-    except (ValueError, UnicodeError, csv.Error, zipfile.BadZipFile, KeyError, OSError, ParseError, DefusedXmlException) as exc:
-        raise HTTPException(422, str(exc) if isinstance(exc, ValueError) else "表格无法读取，请检查文件格式")
+        table = parse_table_with_meta(file.filename or "", file.file.read(MAX_FILE + 1))
+    except (RosterParseError, ValueError, UnicodeError, csv.Error, zipfile.BadZipFile, KeyError, IndexError, TypeError, OSError, ParseError, DefusedXmlException) as exc:
+        raise HTTPException(422, str(exc) if isinstance(exc, RosterParseError) else "表格无法读取，请检查文件格式")
     finally:
         file.file.close()
-    return {"students": inspect_students(db, classroom_id, students)}
+    return {"students": inspect_students(db, classroom_id, table.students, table.row_numbers),
+            "detected_columns": table.detected_columns}
 
 
 class BatchInput(BaseModel):

@@ -2,9 +2,9 @@ import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { ListEmpty } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { SelectField } from "@/components/select-field";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import {
-  Download,
+  Archive,
   Upload,
   RefreshCw,
   Search,
@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/components/ui/toast";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -43,12 +42,20 @@ import { api, errorMessage } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 import { AddStudentDialog } from "@/features/management/add-student-dialog";
-import { downloadRosterTemplate } from "@/lib/roster-template";
-import type { Student, StudentPreview } from "@/lib/types";
-export function Students({ classroomId }: { classroomId: number }) {
+import { ImportStudentsDialog } from "@/features/management/import-students-dialog";
+import type { Student } from "@/lib/types";
+
+export function Students({
+  classroomId,
+  archived = false,
+}: {
+  classroomId: number;
+  archived?: boolean;
+}) {
   const base = `/teacher/classrooms/${classroomId}/students`;
   const list = useResource<Student[]>(base);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState("all"),
     [sort, setSort] = useState("student_id"),
@@ -56,18 +63,32 @@ export function Students({ classroomId }: { classroomId: number }) {
     [size, setSize] = useState(DEFAULT_PAGE_SIZE),
     [selected, setSelected] = useState<string[]>([]),
     [targets, setTargets] = useState<string[]>([]),
-    [modal, setModal] = useState<
-      "import" | "reset-password" | "remove" | null
-    >(null),
-    [preview, setPreview] = useState<StudentPreview[]>([]),
+    [modal, setModal] = useState<"reset-password" | "remove" | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  useDraft(modal !== null && (busy || preview.length > 0));
+
+  useDraft(!archived && modal !== null && busy);
+
+  useEffect(() => {
+    setSelected([]);
+    setTargets([]);
+    setError("");
+    if (archived) {
+      setAdding(false);
+      setImporting(false);
+      setModal(null);
+    }
+  }, [classroomId, archived]);
+
   const rows = (list.data ?? [])
     .filter(
       (s) =>
-        (s.name.toLowerCase().includes(query.trim().toLowerCase()) || s.student_id.includes(query.trim())) &&
-        (status === "all" || (status === "disabled" ? s.disabled : !s.disabled && (status === "pending") === s.must_change_password)),
+        (s.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+          s.student_id.includes(query.trim())) &&
+        (status === "all" ||
+          (status === "disabled"
+            ? s.disabled
+            : !s.disabled && (status === "pending") === s.must_change_password)),
     )
     .sort((a, b) =>
       (sort === "name" ? a.name : a.student_id).localeCompare(
@@ -80,6 +101,7 @@ export function Students({ classroomId }: { classroomId: number }) {
   const visible = rows.slice((safePage - 1) * size, safePage * size);
   const allPage =
     visible.length > 0 && visible.every((s) => selected.includes(s.student_id));
+
   function filter(field: string, value: string) {
     setPage(1);
     setSelected([]);
@@ -87,57 +109,16 @@ export function Students({ classroomId }: { classroomId: number }) {
     else if (field === "status") setStatus(value);
     else setSort(value);
   }
-  function open(value: typeof modal) {
-    setError("");
-    setPreview([]);
-    setModal(value);
-  }
+
   function openAction(action: "reset-password" | "remove", ids: string[]) {
+    if (archived) return;
+    setError("");
     setTargets(ids);
-    open(action);
+    setModal(action);
   }
-  async function confirmImport(e: FormEvent) {
-    e.preventDefault();
-    if (busy || !preview.length) return;
-    setBusy(true);
-    setError("");
-    try {
-      const students = preview.map(({ student_id, name }) => ({ student_id, name }));
-      const result = await api.post<{ created: number; existing: number; bound: number }>(
-        base,
-        { students },
-      );
-      toast.add({ title: "名册已导入", description: `新建 ${result.created} 人，加入 ${result.bound} 人，${result.existing} 人已在本班。`, type: "success" });
-      setModal(null);
-      setPreview([]);
-      list.reload();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function importFile(file: File | undefined) {
-    if (!file) return;
-    setBusy(true);
-    setError("");
-    setPreview([]);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const result = await api.upload<{ students: StudentPreview[] }>(
-        `${base}/import-preview`,
-        form,
-      );
-      setPreview(result.students);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+
   async function batch() {
-    if ((modal !== "reset-password" && modal !== "remove") || !targets.length) return;
+    if (archived || !modal || !targets.length) return;
     setBusy(true);
     setError("");
     try {
@@ -155,18 +136,52 @@ export function Students({ classroomId }: { classroomId: number }) {
       setBusy(false);
     }
   }
+
   return (
     <>
-      <PageHeader
-        title="学生管理"
-      >
-        <Button variant="outline" onClick={() => open("import")}>
-          <Upload />
-          导入学生
-        </Button>
-        <Button onClick={() => setAdding(true)}><UserPlus />添加学生</Button>
+      <PageHeader title="学生管理">
+        {!archived ? (
+          <>
+            <Button variant="outline" onClick={() => setImporting(true)}>
+              <Upload />
+              导入学生
+            </Button>
+            <Button onClick={() => setAdding(true)}>
+              <UserPlus />
+              添加学生
+            </Button>
+          </>
+        ) : null}
       </PageHeader>
-      {adding && <AddStudentDialog classroomId={classroomId} onClose={() => setAdding(false)} onAdded={list.reload} />}
+      {archived ? (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <Archive
+            className="size-4 shrink-0 text-amber-700 dark:text-amber-400"
+            aria-hidden="true"
+          />
+          <span>
+            该班级已归档，当前仅支持查阅学生名册，不支持导入、添加或修改成员。
+          </span>
+        </div>
+      ) : null}
+      {!archived && adding && (
+        <AddStudentDialog
+          classroomId={classroomId}
+          onClose={() => setAdding(false)}
+          onAdded={list.reload}
+        />
+      )}
+      {!archived && (
+        <ImportStudentsDialog
+          classroomId={classroomId}
+          open={importing}
+          onOpenChange={setImporting}
+          onImported={list.reload}
+        />
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="search">
           <Search size={16} />
@@ -206,7 +221,7 @@ export function Students({ classroomId }: { classroomId: number }) {
         </Button>
         <span id="students-columns-0" className="ml-auto" />
       </div>
-      {selected.length > 0 ? (
+      {!archived && selected.length > 0 ? (
         <div className="selection-bar mb-3 rounded-lg border">
           <span>已选择 {selected.length} 名学生</span>
           {rows.length <= 500 ? (
@@ -248,84 +263,140 @@ export function Students({ classroomId }: { classroomId: number }) {
         <div className="surface">
           <ListEmpty
             title="本班还没有学生"
+            description={archived ? "该班级归档前未添加学生。" : undefined}
             filtered={Boolean(list.data.length)}
             reset={() => {
               filter("query", "");
               filter("status", "all");
             }}
-            action={<Button onClick={() => open("import")}>导入学生名册</Button>}
+            action={
+              !archived ? (
+                <Button onClick={() => setImporting(true)}>导入学生名册</Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (
         <>
-          <ManagementTable toolsId="students-columns-0" pageSize={{value:size,total:rows.length,change:v => {setSize(v);setPage(1);}}}>
+          <ManagementTable
+            key={archived ? "archived" : "active"}
+            toolsId="students-columns-0"
+            pageSize={{
+              value: size,
+              total: rows.length,
+              change: (v) => {
+                setSize(v);
+                setPage(1);
+              },
+            }}
+          >
             <TableHeader>
               <TableRow>
-                <TableHead className="w-12">
-                  <Checkbox
-                    aria-label="选择本页学生"
-                    checked={allPage}
-                    indeterminate={!allPage && visible.some((s) => selected.includes(s.student_id))}
-                    onCheckedChange={() =>
-                      setSelected(
-                        allPage
-                          ? selected.filter(
-                              (id) => !visible.some((s) => s.student_id === id),
-                            )
-                          : [
-                              ...new Set([
-                                ...selected,
-                                ...visible.map((s) => s.student_id),
-                              ]),
-                            ].slice(0, 500),
-                      )
-                    }
-                  />
-                </TableHead>
+                {!archived ? (
+                  <TableHead className="w-12">
+                    <Checkbox
+                      aria-label="选择本页学生"
+                      checked={allPage}
+                      indeterminate={
+                        !allPage &&
+                        visible.some((s) => selected.includes(s.student_id))
+                      }
+                      onCheckedChange={() =>
+                        setSelected(
+                          allPage
+                            ? selected.filter(
+                                (id) =>
+                                  !visible.some((s) => s.student_id === id),
+                              )
+                            : [
+                                ...new Set([
+                                  ...selected,
+                                  ...visible.map((s) => s.student_id),
+                                ]),
+                              ].slice(0, 500),
+                        )
+                      }
+                    />
+                  </TableHead>
+                ) : null}
                 <TableHead>学号</TableHead>
                 <TableHead>姓名</TableHead>
                 <TableHead>密码状态</TableHead>
-                <TableHead className="text-right">操作</TableHead>
+                {!archived ? (
+                  <TableHead className="text-right">操作</TableHead>
+                ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {visible.map((s) => (
-                <TableRow key={s.id} data-state={selected.includes(s.student_id) ? "selected" : undefined}>
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`选择${s.student_id}`}
-                      checked={selected.includes(s.student_id)}
-                      disabled={
-                        !selected.includes(s.student_id) &&
-                        selected.length >= 500
-                      }
-                      onCheckedChange={() =>
-                        setSelected((v) =>
-                          v.includes(s.student_id)
-                            ? v.filter((id) => id !== s.student_id)
-                            : [...v, s.student_id],
-                        )
-                      }
-                    />
-                  </TableCell>
+                <TableRow
+                  key={s.id}
+                  data-state={
+                    !archived && selected.includes(s.student_id)
+                      ? "selected"
+                      : undefined
+                  }
+                >
+                  {!archived ? (
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`选择${s.student_id}`}
+                        checked={selected.includes(s.student_id)}
+                        disabled={
+                          !selected.includes(s.student_id) &&
+                          selected.length >= 500
+                        }
+                        onCheckedChange={() =>
+                          setSelected((v) =>
+                            v.includes(s.student_id)
+                              ? v.filter((id) => id !== s.student_id)
+                              : [...v, s.student_id],
+                          )
+                        }
+                      />
+                    </TableCell>
+                  ) : null}
                   <TableCell className="font-mono">{s.student_id}</TableCell>
                   <TableCell>{s.name}</TableCell>
                   <TableCell>
                     <Badge
-                      variant={s.disabled || s.must_change_password ? "secondary" : "outline"}
+                      variant={
+                        s.disabled || s.must_change_password
+                          ? "secondary"
+                          : "outline"
+                      }
                     >
-                      {s.disabled ? "已停用" : s.must_change_password ? "待修改初始密码" : "已设置"}
+                      {s.disabled
+                        ? "已停用"
+                        : s.must_change_password
+                          ? "待修改初始密码"
+                          : "已设置"}
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon-sm" title="重置密码" aria-label={`重置${s.name}（${s.student_id}）的密码`} onClick={() => openAction("reset-password", [s.student_id])}>
-                      <KeyRound />
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" title="移出班级" aria-label={`将${s.name}（${s.student_id}）移出班级`} onClick={() => openAction("remove", [s.student_id])}>
-                      <UserMinus />
-                    </Button>
-
-                  </TableCell>
+                  {!archived ? (
+                    <TableCell className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="重置密码"
+                        aria-label={`重置${s.name}（${s.student_id}）的密码`}
+                        onClick={() =>
+                          openAction("reset-password", [s.student_id])
+                        }
+                      >
+                        <KeyRound />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="移出班级"
+                        aria-label={`将${s.name}（${s.student_id}）移出班级`}
+                        onClick={() => openAction("remove", [s.student_id])}
+                      >
+                        <UserMinus />
+                      </Button>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               ))}
             </TableBody>
@@ -343,7 +414,7 @@ export function Students({ classroomId }: { classroomId: number }) {
         </>
       )}
       <Dialog
-        open={modal !== null}
+        open={!archived && modal !== null}
         onOpenChange={(value) => {
           if (!value && !busy) setModal(null);
         }}
@@ -351,112 +422,31 @@ export function Students({ classroomId }: { classroomId: number }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {modal === "import"
-                  ? "导入学生"
-                  : modal === "remove"
-                    ? "移出学生"
-                    : "重置学生密码"}
+              {modal === "remove" ? "移出学生" : "重置学生密码"}
             </DialogTitle>
             <DialogDescription>
-              {modal === "import"
-                ? "已有账号按学号、姓名加入本班，沿用原密码。新账号以学号为初始密码，首次登录须修改。"
-                : modal === "remove"
-                  ? `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}移出当前班级，账号及学习记录保留。`
-                  : `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}的密码重置为其学号，现有登录会话将失效。`}
+              {modal === "remove"
+                ? `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}移出当前班级，账号及学习记录保留。`
+                : `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}的密码重置为其学号，现有登录会话将失效。`}
             </DialogDescription>
           </DialogHeader>
           <ErrorNotice message={error} />
-          {modal === "import" ? (
-            <form inert={busy} aria-busy={busy} onSubmit={confirmImport}>
-              <div className="field">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Label htmlFor="roster-file">CSV 或 XLSX 文件</Label>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void downloadRosterTemplate("xlsx")}
-                    >
-                      <Download />
-                      下载 Excel 模板
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void downloadRosterTemplate("csv")}
-                    >
-                      下载 CSV 模板
-                    </Button>
-                  </div>
-                </div>
-                <Input
-                  id="roster-file"
-                  type="file"
-                  accept=".csv,.xlsx"
-                  disabled={busy}
-                  onChange={(e) => void importFile(e.target.files?.[0])}
-                />
-                <p className="hint">
-                  首行依次为「学号」「姓名」，学号使用文本格式（Excel 模板已预设文本列）；最多 500
-                  人，2 MB。
-                </p>
-              </div>
-              {preview.length ? (
-                <div className="preview-list">
-                  <p>
-                    将新建{" "}
-                    {preview.filter((s) => s.action === "create").length}{" "}
-                    人，加入已有账号 {preview.filter((s) => s.action === "bind").length} 人，已在本班{" "}
-                    {preview.filter((s) => s.action === "existing").length}{" "}
-                    人。
-                  </p>
-                  {preview.map((s) => (
-                    <p key={s.student_id}>
-                      {s.student_id} · {s.name} ·{" "}
-                      {s.action === "create" ? "新建" : s.action === "bind" ? "加入本班" : "已在本班"}
-                    </p>
-                  ))}
-                </div>
-              ) : null}
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setModal(null)}
-                  disabled={busy}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={busy || !preview.length}
-                >
-                  {busy ? "处理中…" : "确认导入"}
-                </Button>
-              </DialogFooter>
-            </form>
-          ) : (
-            <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => setModal(null)}
-                disabled={busy}
-              >
-                取消
-              </Button>
-              <Button
-                variant={modal === "remove" ? "destructive" : "default"}
-                onClick={() => void batch()}
-                disabled={busy}
-              >
-                确认操作
-              </Button>
-            </DialogFooter>
-          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setModal(null)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button
+              variant={modal === "remove" ? "destructive" : "default"}
+              onClick={() => void batch()}
+              disabled={busy}
+            >
+              确认操作
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

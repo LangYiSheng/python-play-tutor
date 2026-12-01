@@ -1,11 +1,16 @@
 import io
+from typing import Any
+
 import pytest
+from fastapi.testclient import TestClient
+from httpx import Response
 from openpyxl import Workbook
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 from app.auth import hash_password, verify_password
 from app.bootstrap import bootstrap_admin
 from app.models import AuthSession, Membership, User
-from app.student_accounts import parse_table
+from app.student_accounts import parse_table, parse_table_with_meta
 
 
 def test_bootstrap_admin_once_and_collision(db, monkeypatch):
@@ -126,15 +131,20 @@ def test_import_preview_and_invalid_rows(client, teacher, classroom):
         assert client.post(path, headers=teacher["headers"], files={"file": ("students.csv", content.encode())}).status_code == 422
 
 
-def workbook_bytes(value):
+def workbook_rows(rows: list[list[str | int | None]]) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
-    sheet.append(["学号", "姓名"])
-    sheet.append([value, "同学"])
+    assert sheet is not None
+    for row in rows:
+        sheet.append(row)
     buffer = io.BytesIO()
     workbook.save(buffer)
     workbook.close()
     return buffer.getvalue()
+
+
+def workbook_bytes(value: str | int) -> bytes:
+    return workbook_rows([["学号", "姓名"], [value, "同学"]])
 
 
 def test_eight_character_password_boundary(client, student):
@@ -174,3 +184,72 @@ def test_roster_templates_round_trip_through_import_preview(client, teacher, stu
         assert res.status_code == 200, res.text
         ids = [row["student_id"] for row in res.json()["students"]]
         assert ids == ["20260001", "20260002"]
+
+
+
+@pytest.mark.parametrize(("headers", "values", "id_col", "name_col"), [
+    (["学 号/工号", "其他学号", "学生\n姓名", "备用姓名"], ["00000001", 9, "甲", "乙"], 1, 3),
+    (["学号/姓名", "姓名"], ["00000001", "甲"], 1, 2),
+    (["学号/姓名", "学生学号"], ["甲", "00000001"], 2, 1),
+    (["学号/姓名", "学号", "姓名"], ["合并展示", "00000001", "甲"], 2, 3),
+    (["学生姓名", "学号/工号", "学号"], ["甲", "00000001", "=1+2"], 2, 1),
+])
+def test_excel_header_pair(headers: list[str], values: list[str | int], id_col: int, name_col: int) -> None:
+    table = parse_table_with_meta("教务.xlsx", workbook_rows([["教务名册"], headers, [], values]))
+    assert table.row_numbers == [4]
+    assert [(s.student_id, s.name) for s in table.students] == [("00000001", "甲")]
+    assert table.detected_columns == {"header_row": 2, "student_id_column": id_col, "name_column": name_col,
+                                      "student_id_header": headers[id_col - 1], "name_header": headers[name_col - 1]}
+
+
+@pytest.mark.parametrize(("values", "message"), [
+    (["=1+1", "甲", "备注"], "表格不能包含公式"),
+    (["00000023", '="甲"', "备注"], "表格不能包含公式"),
+    ([23, "甲"], "第5行：请将学号设为文本格式后重新填写，以保留前导零"),
+    ([None, None, "非空备注"], "第5行：学号须为1–32位数字，姓名须为1–80字"),
+    (["00000023"], "第5行：学号须为1–32位数字，姓名须为1–80字"),
+])
+def test_excel_rejects_invalid_selected_cells(values: list[str | int | None], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        parse_table("名册.xlsx", workbook_rows([["大标题"], [], ["学号", "姓名", "备注"], [], values]))
+
+
+def test_header_and_student_count_limits() -> None:
+    header = ["备注"] * 48 + ["学号", "姓名"]
+    student_row = [None] * 48 + ["00000001", "同学"]
+    prefix = [["标题"]] * 19 + [header]
+    assert len(parse_table("学生.xlsx", workbook_rows(prefix + [student_row] * 500))) == 500
+    with pytest.raises(ValueError, match="每次导入最多500名学生"):
+        parse_table("学生.xlsx", workbook_rows(prefix + [student_row] * 500 + [[]] * 10 + [student_row]))
+    with pytest.raises(ValueError, match="每次导入1–500名学生"):
+        parse_table("学生.xlsx", workbook_rows(prefix + [[]]))
+    for rows in [[["说明"]] + prefix, [["说明"] + header], [["学号/姓名"]]]:
+        with pytest.raises(ValueError, match="未找到同时包含「学号」和「姓名」的表头列"):
+            parse_table("学生.xlsx", workbook_rows(rows))
+    with pytest.raises(ValueError, match="表格不能包含公式"):
+        parse_table("学生.xlsx", workbook_rows([['="学号"', "姓名"]]))
+
+
+def test_gb18030_preview_preserves_headers_and_error_rows(client: TestClient, db: Session, teacher: dict[str, Any],
+                                                        classroom: dict[str, Any]) -> None:
+    path = f"/api/teacher/classrooms/{classroom['id']}/students/import-preview"
+    csv_text = "学生名册\r\n序号,学生姓名,学号/工号,备注\r\n\r\n1,小明,00000023,甲\r\n"
+
+    def preview(data: str) -> Response:
+        return client.post(path, headers=teacher["headers"], files={"file": ("名册.csv", data.encode("gb18030"))})
+
+    response = preview(csv_text)
+    assert response.status_code == 200
+    assert response.json() == {
+        "students": [{"student_id": "00000023", "name": "小明", "action": "create"}],
+        "detected_columns": {"header_row": 2, "student_id_header": "学号/工号", "student_id_column": 3,
+                             "name_header": "学生姓名", "name_column": 2},
+    }
+    response = preview(csv_text + "\r\n2,小明,00000023,乙")
+    assert response.status_code == 422 and response.json()["detail"] == "第6行：学号重复"
+    db.add(User(student_id="00000024", name="其他姓名", password_hash="unused", role="student"))
+    db.commit()
+    response = preview(csv_text + "\r\n\r\n2,小明,00000024,乙")
+    assert response.status_code == 422 and response.json()["detail"] == "第7行：学号与姓名不匹配，请核对名册"
+    bad_csv = client.post(path, headers=teacher["headers"], files={"file": ("bad.csv", b"\xff\xfe\x00\x00\x80\xff")})
+    assert bad_csv.status_code == 422 and bad_csv.json()["detail"] == "表格无法读取，请检查文件格式"
