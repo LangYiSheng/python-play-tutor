@@ -17,11 +17,16 @@ export interface AssistantFeedback {
   displayed?: 'local_run' | 'submission';
   selected_case?: number;
 }
+export interface InlineExerciseState {
+  inserted_page_id: number;
+  question_id: string;
+}
 export interface AssistantState extends AssistantFeedback {
   material_id?: number;
   page_no?: number;
   video_time?: number;
   question_id?: string;
+  inline_exercise?: InlineExerciseState;
   answer?: AnswerValue;
   code?: string;
   interactive_state?: { available: true; value: JsonValue } | { available: false };

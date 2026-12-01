@@ -50,7 +50,73 @@
       <slot name="goals-footer" />
     </section>
     <section v-if="hasOutline" :id="`${panelId}-outline`" class="support-outline" role="tabpanel" :aria-labelledby="`${panelId}-outline-tab`" tabindex="0" :hidden="tab !== 'outline'" :inert="tab !== 'outline'">
-      <nav aria-label="文档页面目录">
+      <nav v-if="structuredOutline?.length" class="support-structured-outline" aria-label="文档页面目录">
+        <section
+          v-for="group in structuredOutline"
+          :key="group.key"
+          class="support-outline-group"
+        >
+          <header class="support-outline-group-header">
+            <h4 class="support-outline-group-title" :title="group.title">{{ group.title }}</h4>
+            <div class="support-outline-group-meta">
+              <span v-if="group.pageRangeLabel" class="support-outline-group-range">{{ group.pageRangeLabel }}</span>
+              <span
+                v-if="group.summaryLabel"
+                class="support-outline-group-summary"
+                :class="{ 'is-complete': group.completed }"
+              >
+                {{ group.summaryLabel }}
+              </span>
+            </div>
+          </header>
+          <ol class="support-outline-list">
+            <li v-for="row in group.items" :key="row.key">
+              <button
+                v-if="row.kind === 'slide'"
+                type="button"
+                class="support-outline-slide-btn"
+                :title="row.title || `第 ${row.pageNo} 页`"
+                :aria-current="isSlideRowCurrent(row) ? 'page' : undefined"
+                @click="$emit('selectPage', row.pageNo)"
+              >
+                <span class="support-outline-page">{{ row.pageNo }}</span>
+                <span v-if="row.timeSeconds !== undefined" class="support-outline-time">{{ lectureStamp(row.timeSeconds) }}</span>
+                <span class="support-outline-title">{{ row.title || `第 ${row.pageNo} 页` }}</span>
+                <span v-if="row.important" class="support-outline-important">{{ row.highlightLabel || "重点" }}</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="support-outline-exercise-btn"
+                :title="`${row.title} · ${exerciseStateText[row.state]}`"
+                :aria-current="activeFlowKey === row.key ? 'step' : undefined"
+                @click="$emit('selectExercise', row.insertedPageId)"
+              >
+                <span class="support-outline-exercise-icon" aria-hidden="true">
+                  <GameIcon name="practice" />
+                </span>
+                <span class="support-outline-title">{{ row.title }}</span>
+                <span class="support-outline-exercise-tags">
+                  <span v-if="row.required" class="support-outline-required-tag">必答</span>
+                  <span
+                    v-if="row.skippedIncomplete && !row.completed"
+                    class="support-outline-incomplete-tag"
+                  >
+                    未完成
+                  </span>
+                  <span
+                    class="support-outline-state-badge"
+                    :data-state="row.state"
+                  >
+                    {{ exerciseStateText[row.state] }}
+                  </span>
+                </span>
+              </button>
+            </li>
+          </ol>
+        </section>
+      </nav>
+      <nav v-else-if="outline?.length" aria-label="文档页面目录">
         <ol class="support-outline-list">
           <li v-for="item in outline" :key="item.pageNo">
             <button :title="item.title || `第 ${item.pageNo} 页`" :aria-current="pageNo === item.pageNo ? 'page' : undefined" @click="$emit('selectPage', item.pageNo)">
@@ -73,7 +139,24 @@
       </nav>
     </section>
     <section :id="`${panelId}-assistant`" class="support-chat" role="tabpanel" :aria-labelledby="`${panelId}-assistant-tab`" :hidden="tab !== 'assistant'" :inert="tab !== 'assistant'">
-      <AssistantPanel v-if="activityId || materialId" :activity-id="activityId" :material-id="materialId" :allowed="allowed" :role-name="roleName" :portrait-url="portraitUrl" :sprite="sprite" :page-no="pageNo" :video-time="videoTime" :code="code" :state="assistantState" :read-interactive-state="readInteractiveState" @cite="(materialId, page) => $emit('cite', materialId, page)" />
+      <AssistantPanel
+        v-if="activityId || materialId"
+        ref="assistantPanel"
+        :activity-id="activityId"
+        :material-id="materialId"
+        :allowed="allowed"
+        :role-name="roleName"
+        :portrait-url="portraitUrl"
+        :sprite="sprite"
+        :page-no="pageNo"
+        :video-time="videoTime"
+        :code="code"
+        :state="assistantState"
+        :context-label="assistantContextLabel"
+        :read-interactive-state="readInteractiveState"
+        @cite="(materialId, page) => $emit('cite', materialId, page)"
+        @clear-context="$emit('clearAssistantContext')"
+      />
       <div v-else class="support-unlinked">
         <img v-if="characterImage" class="assistant-portrait" :src="characterImage" alt="" aria-hidden="true" />
         <p>当前资料尚未加载，可继续阅读。</p>
@@ -87,6 +170,11 @@ import QuestionOutlineList from "./QuestionOutlineList.vue";
 import { useCharacterImage } from "../../shared/characterImage";
 import type { Npc } from "../../shared/types";
 import type { AssistantState, ReadInteractiveState } from "../../shared/assistantState";
+import type {
+  ExerciseOutlineState,
+  StructuredOutlineGroup,
+  StructuredOutlineSlideRow,
+} from "../learning/useLessonFlow";
 import { Comment, Fragment, Text, computed, isVNode, nextTick, ref, useAttrs, useSlots, watch, type VNodeChild } from "vue";
 import AssistantPanel from "../assistant/AssistantPanel.vue";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -111,6 +199,13 @@ function containsContent(nodes: VNodeChild[]): boolean {
 }
 function hasQuestionActions() { return containsContent(slots["question-actions"]?.({}) ?? []); }
 
+const exerciseStateText: Record<ExerciseOutlineState, string> = {
+  correct: "已答对",
+  wrong: "待重做",
+  in_progress: "作答中",
+  unanswered: "未作答",
+};
+
 const props = defineProps<{
   goalsLabel?: string;
   activityId?: string;
@@ -128,6 +223,8 @@ const props = defineProps<{
     items?: { title: string; pageNo?: number; timeSeconds?: number; completed?: boolean }[];
   }[];
   outline?: { pageNo: number; title: string; important?: boolean; highlightLabel?: string; timeSeconds?: number }[];
+  structuredOutline?: StructuredOutlineGroup[];
+  activeFlowKey?: string;
   timeOutline?: { timeSeconds: number; title: string }[];
   questionOutline?: QuestionOutlineItem[];
   currentQuestionId?: string;
@@ -135,17 +232,35 @@ const props = defineProps<{
   videoTime?: number;
   code?: string;
   assistantState?: AssistantState;
+  assistantContextLabel?: string;
   readInteractiveState?: ReadInteractiveState;
 }>();
-defineEmits<{ cite: [materialId: number, page: number]; selectPage: [page: number]; selectTime: [seconds: number]; selectQuestion: [questionId: string] }>();
+defineEmits<{
+  cite: [materialId: number, page: number];
+  selectPage: [page: number];
+  selectExercise: [insertedPageId: number];
+  selectTime: [seconds: number];
+  selectQuestion: [questionId: string];
+  clearAssistantContext: [];
+}>();
 const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
-  goalsTab = ref<HTMLButtonElement>(), outlineTab = ref<HTMLButtonElement>(), questionsTab = ref<HTMLButtonElement>(), assistantTab = ref<HTMLButtonElement>();
+  goalsTab = ref<HTMLButtonElement>(),
+  outlineTab = ref<HTMLButtonElement>(),
+  questionsTab = ref<HTMLButtonElement>(),
+  assistantTab = ref<HTMLButtonElement>(),
+  assistantPanel = ref<InstanceType<typeof AssistantPanel>>();
+
+function isSlideRowCurrent(row: StructuredOutlineSlideRow): boolean {
+  if (props.activeFlowKey) return props.activeFlowKey === row.key;
+  return props.pageNo === row.pageNo;
+}
+
 const questionGroups = computed(() => {
   const items = (props.questionOutline ?? []).map((question, index) => ({ ...question, index: question.index ?? index + 1 }));
   return [...new Set(items.map(question => question.kind ?? 'unknown' as const))].map(kind => ({ kind, items: items.filter(question => (question.kind ?? 'unknown') === kind) }));
 });
-const hasOutline = computed(() => Boolean(props.outline?.length || props.timeOutline?.length));
+const hasOutline = computed(() => Boolean(props.structuredOutline?.length || props.outline?.length || props.timeOutline?.length));
 const panelId = computed(() => `learning-support-${props.activityId || 'material'}`);
 const tabs = computed(() => ["goals", ...(hasOutline.value ? ["outline"] : []), ...(props.questionOutline?.length ? ["questions"] : []), "assistant"]);
 watch(hasOutline, value => { if (!value && tab.value === "outline") tab.value = "goals"; });
@@ -159,11 +274,41 @@ async function moveTab(event: KeyboardEvent) {
   await nextTick();
   (tab.value === "goals" ? goalsTab.value : tab.value === "outline" ? outlineTab.value : tab.value === "questions" ? questionsTab.value : assistantTab.value)?.focus();
 }
-defineExpose({ openAssistant: async () => {
-  sidebarCollapsed.value = false;
-  tab.value = "assistant";
-  await nextTick();
-  document.querySelector<HTMLTextAreaElement>(`#${panelId.value}-assistant textarea`)?.focus();
-} });
+defineExpose({
+  openAssistant: async (options?: {
+    draft?: string;
+    contextLabel?: string;
+    preserveExistingDraft?: boolean;
+  }) => {
+    sidebarCollapsed.value = false;
+    tab.value = "assistant";
+    await nextTick();
+    const panel = assistantPanel.value as
+      | {
+          setComposerDraft?: (opts?: {
+            draft?: string;
+            contextLabel?: string;
+            preserveExistingDraft?: boolean;
+          }) => Promise<void>;
+        }
+      | undefined;
+    if (options && panel && typeof panel.setComposerDraft === "function") {
+      await panel.setComposerDraft(options);
+    } else {
+      const textarea = document.querySelector<HTMLTextAreaElement>(
+        `#${panelId.value}-assistant textarea`,
+      );
+      if (
+        options?.draft !== undefined &&
+        textarea &&
+        (options.preserveExistingDraft === false || !textarea.value.trim())
+      ) {
+        textarea.value = options.draft;
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      textarea?.focus();
+    }
+  },
+});
 const characterImage = useCharacterImage(computed(() => props.portraitUrl));
 </script>

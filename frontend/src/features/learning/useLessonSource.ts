@@ -23,6 +23,7 @@ export function useLessonSource(context: LessonSourceContext) {
   const error = ref("");
   const pageIndex = ref(0);
   const pdfPage = ref(1);
+  const pendingSavedPdf = ref<string | null>(null);
   const mediaBlob = ref("");
   const mediaError = ref("");
   let generation = 0;
@@ -82,12 +83,28 @@ export function useLessonSource(context: LessonSourceContext) {
       Math.max(0, Number.isFinite(requested) ? requested : 0),
       Math.max(0, (material.value?.pages.length ?? 1) - 1),
     );
+    const rawPdf = sessionStorage.getItem(`${readingKey.value}:pdf`);
+    pendingSavedPdf.value = initial ? rawPdf : null;
     pdfPage.value = pdfResumePage(
       material.value?.pages ?? [],
       resumePage,
-      sessionStorage.getItem(`${readingKey.value}:pdf`),
+      rawPdf,
       pageIndex.value,
     );
+  }
+
+  function reconcilePdfTotalPages(totalPages: number): number | null {
+    if (totalPages <= 0 || pendingSavedPdf.value === null) return null;
+    const savedRaw = pendingSavedPdf.value;
+    pendingSavedPdf.value = null;
+    const desired = pdfResumePage(
+      material.value?.pages ?? [],
+      context.initialPage(),
+      savedRaw,
+      pageIndex.value,
+      totalPages,
+    );
+    return desired !== pdfPage.value ? desired : null;
   }
 
   async function loadMedia(request: number) {
@@ -156,6 +173,7 @@ export function useLessonSource(context: LessonSourceContext) {
     error,
     pageIndex,
     pdfPage,
+    pendingSavedPdf,
     mediaBlob,
     mediaError,
     currentPage,
@@ -166,6 +184,7 @@ export function useLessonSource(context: LessonSourceContext) {
     generation: () => generation,
     load,
     selectPage,
+    reconcilePdfTotalPages,
     showCitation,
   };
 }

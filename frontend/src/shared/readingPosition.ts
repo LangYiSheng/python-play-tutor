@@ -28,10 +28,28 @@ export function pdfResumePage(
   requested: number | null | undefined,
   savedPdf: string | null,
   textIndex: number,
+  totalPages?: number,
 ) {
-  const candidates = [requested, savedPdf === null ? undefined : Number(savedPdf), pages[textIndex]?.page_no, 1];
-  return candidates.find((page): page is number =>
-    typeof page === "number" && Number.isInteger(page) && page > 0 &&
-    (!pages.length || pages.some(item => item.page_no === page)),
-  ) ?? 1;
+  const maxPageNo =
+    totalPages && totalPages > 0
+      ? totalPages
+      : pages.reduce((max, item) => Math.max(max, item.page_no), 0);
+  const candidates = [
+    requested,
+    savedPdf === null ? undefined : Number(savedPdf),
+    pages[textIndex]?.page_no,
+    1,
+  ];
+  return (
+    candidates.find((page): page is number => {
+      if (typeof page !== "number" || !Number.isInteger(page) || page <= 0) {
+        return false;
+      }
+      if (totalPages && totalPages > 0) {
+        return page <= totalPages;
+      }
+      if (!pages.length) return true;
+      return page <= maxPageNo;
+    }) ?? 1
+  );
 }

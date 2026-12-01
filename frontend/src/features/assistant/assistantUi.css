@@ -106,6 +106,63 @@
   overflow-wrap: anywhere;
 }
 
+.game-workspace .assistant-context-chip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid #d5ab59;
+  border-radius: var(--game-control-radius, 8px);
+  background: #fbf1d8;
+  color: var(--game-ink, #513b28);
+  font-size: var(--game-caption-size, 0.8125rem);
+  line-height: 1.4;
+}
+
+.game-workspace .assistant-context-chip > .game-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--game-forest, #284b43);
+}
+
+.game-workspace .assistant-context-chip-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.game-workspace .assistant-context-chip-clear {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--game-muted, #7c6b55);
+}
+
+.game-workspace .assistant-context-chip-clear:hover {
+  background: #efe2c1;
+  color: var(--game-ink, #513b28);
+}
+
+.game-workspace .assistant-context-chip-clear .game-icon {
+  width: 13px;
+  height: 13px;
+}
+
 .game-workspace .assistant-composer {
   flex: 0 0 auto;
   display: grid;

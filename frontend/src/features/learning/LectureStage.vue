@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="lecture-stage">
+  <div v-if="visible" v-show="!pausedByBlock" class="lecture-stage">
     <p class="lecture-subtitle" :style="{ fontSize: `${preferences.subtitleSize}rem` }" :class="{ 'is-muted': !currentLine }" aria-live="polite">
       {{ audioError || currentLine || emptyHint }}
     </p>
@@ -59,8 +59,23 @@ import { lectureTimeline, lectureTarget, lectureStamp, type LectureSegment } fro
 const SPEEDS = ["0.7", "0.8", "0.9", "1", "1.1", "1.2", "1.4", "1.6", "1.8", "2"];
 const LINE_CHARS = 44;
 
-const props = withDefaults(defineProps<{ materialId: number; pageNo: number; totalPages: number; pageReady?: boolean }>(), { pageReady: true });
-const emit = defineEmits<{ page: [value: number]; timeline: [value: LectureSegment[]]; availability: [value: boolean] }>();
+const props = withDefaults(
+  defineProps<{
+    materialId: number;
+    pageNo: number;
+    totalPages: number;
+    pageReady?: boolean;
+    pausedByBlock?: boolean;
+    nextIsBlock?: boolean;
+  }>(),
+  { pageReady: true, pausedByBlock: false, nextIsBlock: false },
+);
+const emit = defineEmits<{
+  page: [value: number];
+  timeline: [value: LectureSegment[]];
+  availability: [value: boolean];
+  blockAdvance: [fromPageNo: number];
+}>();
 const session = useSession();
 const preferences = useUiPreferences();
 
@@ -210,9 +225,16 @@ async function loadAudio() {
   }
 }
 
+function pausePlayback() {
+  wantsPlay.value = false;
+  pendingSeek = undefined;
+  audio.value?.pause();
+  playing.value = false;
+}
+
 /** 用户点过播放后，翻页加载完成就接着播；没点过就停在待播状态。 */
 function resume() {
-  if (!audio.value) return;
+  if (!audio.value || props.pausedByBlock) return;
   audio.value.playbackRate = Number(speed.value);
   if (!wantsPlay.value) return;
   void audio.value.play().catch(() => (playing.value = false));
@@ -257,13 +279,18 @@ function seek(event: Event) {
 
 function advance() {
   playing.value = false;
+  if (props.nextIsBlock) {
+    pausePlayback();
+    emit("blockAdvance", props.pageNo);
+    return;
+  }
   const index = playable.value.indexOf(props.pageNo);
   const next = index >= 0 ? playable.value[index + 1] : undefined;
   if (next !== undefined) emit("page", next);
 }
 
 function toggle() {
-  if (!audio.value) return;
+  if (!audio.value || props.pausedByBlock) return;
   if (audio.value.paused) {
     wantsPlay.value = true;
     audio.value.playbackRate = Number(speed.value);
@@ -280,6 +307,13 @@ function setSpeed(value: string) {
   if (audio.value) audio.value.playbackRate = Number(value);
 }
 
+watch(
+  () => props.pausedByBlock,
+  (blocked) => {
+    if (blocked) pausePlayback();
+  },
+  { immediate: true },
+);
 watch(() => [props.materialId, session.classroomId], () => void load(), { immediate: true });
 watch(() => [props.pageNo, playable.value], () => void loadAudio());
 onBeforeUnmount(() => {

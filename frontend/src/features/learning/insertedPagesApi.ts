@@ -1,0 +1,232 @@
+import { api, ApiError } from "../../shared/api";
+
+export type SubmittedInlineAnswer = string | boolean | string[];
+export type InlineAnswerValue = SubmittedInlineAnswer | null;
+
+export interface StudentKnowledgeSegment {
+  knowledge_point_id: number;
+  title: string;
+  section: string;
+  pages: number[];
+  start_page: number;
+  end_page: number;
+}
+
+export interface StudentInlineAttempt {
+  id: string;
+  attempt_no: number;
+  is_first_attempt: boolean;
+  answer?: InlineAnswerValue;
+  is_correct: boolean;
+  status: "accepted" | "wrong_answer";
+  feedback: { status: string; detail: string; explanation?: string };
+  created_at: string;
+  question_id?: string;
+  inserted_page_id?: number | null;
+}
+
+export type InlineQuestionKind =
+  | "single_choice"
+  | "multiple_choice"
+  | "boolean"
+  | "fill";
+
+export interface StudentInlineQuestion {
+  id: string;
+  title: string;
+  kind: InlineQuestionKind;
+  prompt: string;
+  options: string[];
+  hints?: string[];
+  latest_attempt: StudentInlineAttempt | null;
+  attempt_count: number;
+  ever_correct: boolean;
+}
+
+export interface StudentInsertedPageProgress {
+  total_questions: number;
+  answered_questions: number;
+  correct_questions: number;
+  completed: boolean;
+  all_correct: boolean;
+  has_wrong: boolean;
+}
+
+export interface StudentInsertedPage {
+  id: number;
+  after_page_no: number;
+  sort_order: number;
+  block_type: "exercise" | string;
+  title: string;
+  knowledge_point_id: number | null;
+  knowledge_point_title: string | null;
+  review_page_no: number | null;
+  required: boolean;
+  questions: StudentInlineQuestion[];
+  progress: StudentInsertedPageProgress;
+}
+
+export interface StudentInsertedPagesPayload {
+  material_id: number;
+  knowledge_segments: StudentKnowledgeSegment[];
+  items: StudentInsertedPage[];
+}
+
+export interface SubmitInsertedPageRequest {
+  classroom_id: number;
+  question_id: string;
+  answer: SubmittedInlineAnswer;
+  idempotency_key: string;
+}
+
+export interface SubmitInsertedPageResult {
+  attempt: StudentInlineAttempt;
+  review_page_no: number | null;
+  knowledge_point_id: number | null;
+  knowledge_point_title: string | null;
+  page_progress: StudentInsertedPageProgress;
+}
+
+type RawAttempt = Omit<StudentInlineAttempt, "status"> & {
+  status?: "accepted" | "wrong_answer";
+};
+
+function normalizeAttempt(
+  attempt: RawAttempt | null | undefined,
+  fallbackAnswer?: InlineAnswerValue,
+  fallbackPageId?: number,
+  fallbackQuestionId?: string,
+): StudentInlineAttempt | null {
+  if (!attempt || typeof attempt !== "object") return null;
+  const accepted =
+    attempt.status === "accepted" ||
+    attempt.is_correct === true ||
+    attempt.feedback?.status === "accepted";
+  return {
+    ...attempt,
+    ...(attempt.answer === undefined && fallbackAnswer !== undefined
+      ? { answer: fallbackAnswer }
+      : {}),
+    ...(attempt.inserted_page_id === undefined && fallbackPageId !== undefined
+      ? { inserted_page_id: fallbackPageId }
+      : {}),
+    ...(attempt.question_id === undefined && fallbackQuestionId !== undefined
+      ? { question_id: fallbackQuestionId }
+      : {}),
+    is_correct: accepted,
+    status: accepted ? "accepted" : "wrong_answer",
+    feedback: {
+      status: attempt.feedback?.status ?? (accepted ? "accepted" : "wrong_answer"),
+      detail: attempt.feedback?.detail ?? "",
+      ...(attempt.feedback?.explanation
+        ? { explanation: attempt.feedback.explanation }
+        : {}),
+    },
+  };
+}
+
+function emptyPayload(materialId: number): StudentInsertedPagesPayload {
+  return {
+    material_id: materialId,
+    knowledge_segments: [],
+    items: [],
+  };
+}
+
+function shouldFallbackEmptyInsertedPages(cause: unknown): boolean {
+  if (cause instanceof ApiError) {
+    return cause.status === 404;
+  }
+  if (
+    cause &&
+    typeof cause === "object" &&
+    "status" in cause &&
+    typeof (cause as { status?: unknown }).status === "number"
+  ) {
+    return (cause as { status: number }).status === 404;
+  }
+  if (cause instanceof Error) {
+    const msg = cause.message || "";
+    if (
+      cause.name === "TypeError" &&
+      (msg.includes("Failed to parse URL") || msg.includes("Invalid URL"))
+    ) {
+      return true;
+    }
+    if (/^Unexpected\b/i.test(msg)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function fetchInsertedPages(
+  materialId: number,
+  classroomId: number | null | undefined,
+): Promise<StudentInsertedPagesPayload> {
+  if (!materialId || classroomId === null || classroomId === undefined) {
+    return emptyPayload(materialId);
+  }
+  try {
+    const raw = await api.get<Partial<StudentInsertedPagesPayload> | undefined>(
+      `/materials/${materialId}/inserted-pages?classroom_id=${classroomId}`,
+    );
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) {
+      return emptyPayload(materialId);
+    }
+    const knowledgeSegments = Array.isArray(raw.knowledge_segments)
+      ? raw.knowledge_segments
+      : [];
+    const items = raw.items.map((page) => ({
+      ...page,
+      questions: Array.isArray(page.questions)
+        ? page.questions.map((question) => ({
+            ...question,
+            options: Array.isArray(question.options) ? question.options : [],
+            latest_attempt: normalizeAttempt(
+              question.latest_attempt,
+              undefined,
+              page.id,
+              question.id,
+            ),
+          }))
+        : [],
+    }));
+    return {
+      material_id: typeof raw.material_id === "number" ? raw.material_id : materialId,
+      knowledge_segments: knowledgeSegments,
+      items,
+    };
+  } catch (cause) {
+    if (shouldFallbackEmptyInsertedPages(cause)) {
+      return emptyPayload(materialId);
+    }
+    throw cause;
+  }
+}
+
+export async function submitInsertedPageAnswer(
+  materialId: number,
+  pageId: number,
+  payload: SubmitInsertedPageRequest,
+): Promise<SubmitInsertedPageResult> {
+  const result = await api.post<SubmitInsertedPageResult>(
+    `/materials/${materialId}/inserted-pages/${pageId}/submit`,
+    {
+      classroom_id: payload.classroom_id,
+      question_id: payload.question_id,
+      answer: payload.answer,
+      idempotency_key: payload.idempotency_key,
+    },
+  );
+  const normalizedAttempt = normalizeAttempt(
+    result.attempt,
+    payload.answer,
+    pageId,
+    payload.question_id,
+  )!;
+  return {
+    ...result,
+    attempt: normalizedAttempt,
+  };
+}

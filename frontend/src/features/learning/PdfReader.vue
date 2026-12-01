@@ -1,8 +1,22 @@
 <template>
   <div class="pdf-reader" :aria-busy="loading || rendering">
-    <div class="pdf-page-surface" :class="{ 'with-narration': materialId && hasNarration }">
-      <GamePanelHeader class="reader-card-title" :title="kind === 'presentation' ? 'PPT 浏览' : 'PDF 浏览'" icon="description" heading />
-      <div ref="stage" class="pdf-page-stage">
+    <div
+      class="pdf-page-surface"
+      :class="{
+        'with-narration': materialId && hasNarration && !exerciseActive,
+        'has-top-banner': hasTopBanner && !exerciseActive,
+        'is-exercise-mode': exerciseActive,
+      }"
+    >
+      <GamePanelHeader
+        class="reader-card-title"
+        :title="exerciseActive ? '随堂练习' : kind === 'presentation' ? 'PPT 浏览' : 'PDF 浏览'"
+        :icon="exerciseActive ? 'practice' : 'description'"
+        :detail="exerciseActive ? exerciseTitle : undefined"
+        heading
+      />
+      <slot v-if="hasTopBanner && !exerciseActive" name="top-banner" />
+      <div v-show="!exerciseActive" ref="stage" class="pdf-page-stage">
         <canvas
           v-show="rendered && !error"
           ref="canvas"
@@ -11,32 +25,57 @@
           role="img"
         ></canvas>
       </div>
-      <LectureStage v-if="materialId" :key="materialId" @availability="hasNarration = $event" :material-id="materialId" :page-no="page" :total-pages="count" :page-ready="rendered && !rendering && !loading && !error" @page="emit('page', $event)" @timeline="emit('timeline', $event)" />
-      <div v-if="error" class="pdf-reader-state" role="alert">
+      <div v-if="exerciseActive" ref="exerciseStage" class="pdf-exercise-stage">
+        <slot name="exercise" />
+      </div>
+      <LectureStage
+        v-if="materialId"
+        :key="materialId"
+        :material-id="materialId"
+        :page-no="page"
+        :total-pages="count"
+        :page-ready="!exerciseActive && rendered && !rendering && !loading && !error"
+        :paused-by-block="exerciseActive"
+        :next-is-block="nextIsBlock"
+        @availability="hasNarration = $event"
+        @page="emit('page', $event)"
+        @block-advance="emit('blockAdvance', $event)"
+        @timeline="emit('timeline', $event)"
+      />
+      <div v-if="error && !exerciseActive" class="pdf-reader-state" role="alert">
         <p>{{ error }}</p>
         <button @click="load">重新加载课件</button>
       </div>
-      <p v-else-if="loading" class="pdf-reader-state" role="status">
+      <p v-else-if="loading && !exerciseActive" class="pdf-reader-state" role="status">
         正在加载 PDF 课件…
       </p>
     </div>
     <nav class="reader-toolbar pdf-pagination" aria-label="PDF 分页">
       <button
-        :disabled="loading || page <= 1"
+        :disabled="loading || (flowGroups?.length ? !hasPrevFlow : page <= 1)"
         aria-label="上一页 PDF"
-        @click="turn(-1)"
+        @click="onPrev"
       >
         <GameIcon name="arrowLeft" /> 上一页
       </button>
       <div id="pdf-reading-position" class="reader-position" aria-live="polite">
         <span class="pdf-document-title" :title="title">{{ title || "PDF 课件" }}</span>
-        <span>第 <strong>{{ page }}</strong> / {{ loading ? "…" : count }} 页</span>
-        <progress class="reader-position-progress" :value="loading ? 0 : page" :max="count" aria-label="阅读位置" :aria-valuetext="`第 ${page} / ${count} 页`" />
+        <LessonProgressBar
+          :groups="flowGroups"
+          :active-key="activeFlowKey"
+          :current-slide-page="page"
+          :total-slides="count"
+          :visited-slides="visitedSlides"
+          :loading="loading"
+          :is-presentation="kind === 'presentation'"
+          @select-item="emit('selectFlowItem', $event)"
+          @select-slide="emit('page', $event)"
+        />
       </div>
       <button
-        :disabled="loading || page >= count"
+        :disabled="loading || (flowGroups?.length ? !hasNextFlow : page >= count)"
         aria-label="下一页 PDF"
-        @click="turn(1)"
+        @click="onNext"
       >
         下一页 <GameIcon name="arrowRight" />
       </button>
@@ -45,10 +84,12 @@
 </template>
 <script setup lang="ts">
 import LectureStage from "./LectureStage.vue";
+import LessonProgressBar from "./LessonProgressBar.vue";
 import type { LectureSegment } from "../../shared/lectureTimeline";
+import type { FlowKey, LessonFlowGroup } from "./useLessonFlow";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
-import { onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../../shared/api";
 import { pdfCache } from "../../shared/pdfCache";
 import { fitPdfPage } from "../../shared/pdfPageLayout";
@@ -57,15 +98,52 @@ import "./pdfReader.css";
 
 const hasNarration = ref(false);
 
-const props = defineProps<{ url: string; page: number; title?: string; kind?: string; materialId?: number }>(),
-  emit = defineEmits<{ page: [value: number]; ready: [page: number | null]; timeline: [value: LectureSegment[]] }>(),
+const props = withDefaults(
+    defineProps<{
+      url: string;
+      page: number;
+      title?: string;
+      kind?: string;
+      materialId?: number;
+      exerciseActive?: boolean;
+      exerciseTitle?: string;
+      hasTopBanner?: boolean;
+      nextIsBlock?: boolean;
+      flowGroups?: LessonFlowGroup[];
+      activeFlowKey?: FlowKey;
+      visitedSlides?: Set<number> | number[];
+      hasPrevFlow?: boolean;
+      hasNextFlow?: boolean;
+      focusQuestionId?: string | null;
+    }>(),
+    {
+      exerciseActive: false,
+      hasTopBanner: false,
+      nextIsBlock: false,
+      hasPrevFlow: false,
+      hasNextFlow: false,
+      focusQuestionId: null,
+    },
+  ),
+  emit = defineEmits<{
+    page: [value: number];
+    ready: [page: number | null];
+    timeline: [value: LectureSegment[]];
+    pageCount: [count: number];
+    turnPrev: [];
+    turnNext: [];
+    selectFlowItem: [key: FlowKey];
+    blockAdvance: [fromPageNo: number];
+  }>(),
   canvas = ref<HTMLCanvasElement>(),
   stage = ref<HTMLElement>(),
+  exerciseStage = ref<HTMLElement>(),
   count = ref(1),
   error = ref(""),
   loading = ref(true),
   rendering = ref(false),
-  rendered = ref(false);
+  rendered = ref(false),
+  renderedPageNo = ref<number | null>(null);
 let doc: PDFDocumentProxy | undefined,
   docUrl = "",
   documentTask: PDFDocumentLoadingTask | undefined,
@@ -105,6 +183,7 @@ async function load() {
   loading.value = true;
   rendering.value = false;
   rendered.value = false;
+  renderedPageNo.value = null;
   error.value = "";
   const current = () => !disposed && generation === loadGeneration;
   try {
@@ -141,9 +220,10 @@ async function load() {
     doc = loaded;
     docUrl = url;
     count.value = loaded.numPages;
+    emit("pageCount", loaded.numPages);
     const valid = Math.min(count.value, Math.max(1, props.page));
     if (valid !== props.page) emit("page", valid);
-    await render();
+    if (!props.exerciseActive) await render();
   } catch (cause) {
     if (current() && !ignoreCancellation(cause))
       error.value = cause instanceof Error ? cause.message : "PDF加载失败";
@@ -166,7 +246,8 @@ async function render() {
     // PDF.js must finish cancelling before reusing the same canvas.
     await previous?.promise.catch(() => undefined);
     if (!current()) return;
-    const page = await document.getPage(Math.min(Math.max(1, props.page), document.numPages));
+    const targetPage = Math.min(Math.max(1, props.page), document.numPages);
+    const page = await document.getPage(targetPage);
     if (!current() || !canvas.value || !stage.value) return;
     const natural = page.getViewport({ scale: 1 }),
       fitted = fitPdfPage(natural.width, natural.height, stage.value.clientWidth, stage.value.clientHeight, window.devicePixelRatio);
@@ -183,7 +264,11 @@ async function render() {
     const pending = page.render({ canvasContext: context, viewport: view });
     task = pending;
     await pending.promise;
-    if (current()) {rendered.value = true; emit("ready", props.page);}
+    if (current()) {
+      rendered.value = true;
+      renderedPageNo.value = props.page;
+      emit("ready", props.page);
+    }
   } catch (cause) {
     if (current() && !ignoreCancellation(cause))
       error.value = cause instanceof Error ? cause.message : "课件显示失败";
@@ -194,11 +279,47 @@ async function render() {
 function turn(delta: number) {
   emit("page", Math.min(count.value, Math.max(1, props.page + delta)));
 }
-watch(() => props.page, render);
+function onPrev() {
+  if (props.flowGroups?.length) emit("turnPrev");
+  else turn(-1);
+}
+function onNext() {
+  if (props.flowGroups?.length) emit("turnNext");
+  else turn(1);
+}
+watch(
+  () => props.page,
+  () => {
+    if (!props.exerciseActive) void render();
+  },
+);
+watch(
+  [() => props.activeFlowKey, () => props.exerciseActive],
+  async ([, active]) => {
+    if (active && !props.focusQuestionId) {
+      await nextTick();
+      if (exerciseStage.value) {
+        exerciseStage.value.scrollTop = 0;
+      }
+    }
+  },
+);
+watch(
+  () => props.exerciseActive,
+  async (active) => {
+    if (!active) {
+      await nextTick();
+      if (!rendered.value || renderedPageNo.value !== props.page) {
+        void render();
+      }
+    }
+  },
+);
 watch(() => props.url, load);
 onMounted(() => {
   if (typeof ResizeObserver !== "undefined" && stage.value) {
     resizeObserver = new ResizeObserver((entries) => {
+      if (props.exerciseActive) return;
       const size = entries[0]?.contentRect,
         key = `${Math.floor(size?.width ?? 0)}:${Math.floor(size?.height ?? 0)}`;
       if (key === lastSize) return;

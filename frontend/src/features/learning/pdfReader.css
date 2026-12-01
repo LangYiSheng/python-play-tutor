@@ -125,3 +125,15 @@
 .game-workspace .pdf-page-surface.with-narration {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
+
+.game-workspace .pdf-page-surface.has-top-banner {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.game-workspace .pdf-page-surface.has-top-banner.with-narration {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.game-workspace .pdf-page-surface.is-exercise-mode {
+  grid-template-rows: auto minmax(0, 1fr);
+}

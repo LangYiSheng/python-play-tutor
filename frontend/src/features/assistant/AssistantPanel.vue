@@ -43,10 +43,24 @@
       {{ unavailable || "助教暂不可用，可以继续阅读或练习。" }}
     </p>
     <p v-if="roleChanged" class="assistant-service-notice">角色设置已更新，开启新对话后生效。</p>
+    <div v-if="activeContextLabel" class="assistant-context-chip" role="status">
+      <GameIcon name="practice" />
+      <span class="assistant-context-chip-label">{{ activeContextLabel }}</span>
+      <button
+        type="button"
+        class="assistant-context-chip-clear"
+        aria-label="清除关联上下文"
+        title="清除关联上下文"
+        @click="clearContext"
+      >
+        <GameIcon name="close" />
+      </button>
+    </div>
     <form class="assistant-composer" @submit.prevent="send">
       <label class="assistant-sr-only" :for="inputId"
         >向助教提问</label
       ><textarea
+        ref="textareaRef"
         :id="inputId"
         v-model="question"
         placeholder="向助教提问"
@@ -94,16 +108,20 @@ const props = defineProps<{
   videoTime?: number;
   code?: string;
   state?: AssistantState;
+  contextLabel?: string;
   readInteractiveState?: ReadInteractiveState;
   roleName: string;
   portraitUrl?: string;
   sprite?: Npc["sprite"];
 }>();
-defineEmits<{ cite: [materialId: number, page: number] }>();
+const emit = defineEmits<{ cite: [materialId: number, page: number]; clearContext: [] }>();
 const session = useSession(),
   available = ref(false),
   unavailable = ref(""),
   question = ref(""),
+  textareaRef = ref<HTMLTextAreaElement>(),
+  localContextLabel = ref(""),
+  contextClearedLocally = ref(false),
   busy = ref(false),
   startingConversation = ref(false),
   copiedIndex = ref<number | null>(null),
@@ -117,6 +135,47 @@ const storageKey = computed(() => `assistant:${session.user?.id}:${session.class
 const inputId = computed(() => `assistant-message-${targetKey.value}`);
 const questionLength = computed(() => Array.from(question.value).length);
 const overLimit = computed(() => questionLength.value > 2000);
+const activeContextLabel = computed(() =>
+  contextClearedLocally.value ? "" : (props.contextLabel || localContextLabel.value),
+);
+watch(
+  () =>
+    props.state?.inline_exercise
+      ? `${props.state.inline_exercise.inserted_page_id}:${props.state.inline_exercise.question_id}`
+      : "",
+  (nextKey) => {
+    if (nextKey) {
+      contextClearedLocally.value = false;
+    } else {
+      localContextLabel.value = "";
+      contextClearedLocally.value = false;
+    }
+  },
+);
+function clearContext() {
+  localContextLabel.value = "";
+  contextClearedLocally.value = true;
+  emit("clearContext");
+}
+async function setComposerDraft(options?: {
+  draft?: string;
+  contextLabel?: string;
+  preserveExistingDraft?: boolean;
+}) {
+  contextClearedLocally.value = false;
+  if (options?.contextLabel !== undefined) {
+    localContextLabel.value = options.contextLabel;
+  }
+  if (options?.draft !== undefined) {
+    const shouldPreserve = options.preserveExistingDraft !== false;
+    if (!shouldPreserve || !question.value.trim()) {
+      question.value = options.draft;
+    }
+  }
+  await nextTick();
+  textareaRef.value?.focus();
+}
+defineExpose({ setComposerDraft, clearContext });
 let sessionId = "",
   requestId = "",
   controller: AbortController | undefined,
@@ -129,6 +188,8 @@ async function restore() {
   available.value = false;
   unavailable.value = "正在连接助教…";
   question.value = "";
+  localContextLabel.value = "";
+  contextClearedLocally.value = false;
   messages.value = [];
   startingConversation.value = false;
   copiedIndex.value = null;
@@ -180,6 +241,8 @@ async function newConversation() {
     sessionId = created.id;
     revision = 0; roleChanged.value = false;
     messages.value = []; question.value = ""; copiedIndex.value = null;
+    localContextLabel.value = ""; contextClearedLocally.value = false;
+    emit("clearContext");
     startingConversation.value = false;
     generation++;
   } catch (error) {
@@ -209,6 +272,9 @@ async function send() {
   controller = activeController;
   const text = question.value;
   const state: AssistantState = JSON.parse(JSON.stringify(props.state ?? { page_no: props.pageNo, video_time: props.videoTime, code: props.code }));
+  if (contextClearedLocally.value) {
+    delete state.inline_exercise;
+  }
   const clientRequestId = randomUUID();
   phase.value = '正在回复…';
   question.value = "";
