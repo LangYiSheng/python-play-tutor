@@ -940,3 +940,89 @@ def test_dedicated_explanation_prompt_cleans_markdown_rejects_rambling_and_isola
     assert 3 in res["explanations"] and "n ** 2" in res["explanations"][3]
     assert 2 not in res["explanations"] and "实际输出 6" in res["flags"][2]
     assert res["rejected"] == []
+
+
+def test_de_ai_crutch_strip_and_quota_never_assigns_later_page_question_to_earlier_kp() -> None:
+    from app.de_ai import NARRATION_DE_AI_PROMPT, strip_ai_crutches
+    from app.narration import prompts as narration_prompts, service as narration_service
+
+    assert "值得注意的是" in NARRATION_DE_AI_PROMPT
+    assert "需要特别提醒的是" in narration_prompts.WINDOW_TEMPLATE
+    raw_narration = "中国算盘采用上二下五结构。值得注意的是，每一档代表十进制的一位。需要特别提醒的是，拨珠时有专门口诀。"
+    cleaned_narr = strip_ai_crutches(raw_narration)
+    assert "值得注意的是" not in cleaned_narr
+    assert "需要特别提醒的是" not in cleaned_narr
+    assert "每一档代表十进制的一位" in cleaned_narr
+    assert "拨珠时有专门口诀" in cleaned_narr
+
+    parsed_pages = narration_service.parse(
+        {"raw": {"pages": [{"page_no": 1, "text": raw_narration, "anchors": ["中国算盘"]}]}, "text": "", "bridge_in": "", "anchors": [], "usage": {}, "model": "m"},
+        [1],
+    )
+    assert "值得注意的是" not in parsed_pages[0]["text"]
+    assert "需要特别提醒的是" not in parsed_pages[0]["text"]
+
+    # Quota batch with KP1 (pages 4..6) and KP2 (pages 7..8): a question from page 8 must NEVER be forced onto KP1.
+    pages = [
+        {"page_no": 4, "text": "结绳与算筹计数"},
+        {"page_no": 6, "text": "手动计算工具：中国算盘"},
+        {"page_no": 8, "text": "机械式计算工具：巴贝奇差分机"},
+    ]
+
+    class StubQuotaLLM:
+        def chat_json(self, messages, **kwargs):
+            return (
+                {
+                    "questions": [
+                        {
+                            "title": "中国算盘结构",
+                            "type": "single",
+                            "question": "传统中国算盘每一档的算珠分布通常是什么？",
+                            "page_number": 6,
+                            "difficulty": "易",
+                            "options": {"a": "上二下五", "b": "上三下四", "c": "上一下六", "d": "上四下五"},
+                            "answer": "a",
+                            "explanation": "核心依据：传统算盘每档上二珠下五珠。\n干扰项排错：其余珠数不符合传统形制。\n易错提醒：需要特别提醒的是，上珠一珠当五。",
+                            "knowledge_points": ["计算工具演变历程"],
+                        },
+                        {
+                            "title": "巴贝奇差分机",
+                            "type": "single",
+                            "question": "1822 年设计差分机用于多项式差分运算的学者是谁？",
+                            "page_number": 8,
+                            "difficulty": "中",
+                            "options": {"a": "巴贝奇", "b": "莱布尼茨", "c": "帕斯卡", "d": "图灵"},
+                            "answer": "a",
+                            "explanation": "核心依据：查尔斯·巴贝奇于 1822 年设计差分机。\n干扰项排错：帕斯卡设计加法器，莱布尼茨改进乘法器。\n易错提醒：值得注意的是，差分机是机械装置。",
+                            "knowledge_points": ["机械计算装置"],
+                        },
+                        {
+                            "title": "差分机齿轮进位",
+                            "type": "single",
+                            "question": "差分机主要依靠什么机械结构自动完成加减与进位？",
+                            "page_number": 8,
+                            "difficulty": "中",
+                            "options": {"a": "精密齿轮组", "b": "真空电子管", "c": "晶体管", "d": "算珠"},
+                            "answer": "a",
+                            "explanation": "核心依据：差分机依靠精密齿轮啮合完成差分计算。\n干扰项排错：电子管与晶体管属于电子计算机时代。\n易错提醒：区分机械与电子元件时代。",
+                            "knowledge_points": ["机械计算装置"],
+                        },
+                    ],
+                    "summary": "计算工具",
+                },
+                {},
+            )
+
+    out = exercises.generate_by_point_quotas(
+        pages,
+        StubQuotaLLM(),
+        quotas=[
+            {"title": "计算工具演变历程", "section": "1.1", "pages": [4, 6], "single": 2},
+            {"title": "机械计算装置", "section": "1.2", "pages": [8], "single": 1},
+        ],
+    )
+    by_title = {q["title"]: q for q in out["questions"]}
+    assert by_title["中国算盘结构"]["knowledge_points"] == ["计算工具演变历程"]
+    assert "需要特别提醒的是" not in by_title["中国算盘结构"]["explanation"]
+    # The extra page-8 question must NOT be misassigned onto KP1 (pages [4, 6])!
+    assert "差分机齿轮进位" not in by_title or "计算工具演变历程" not in by_title["差分机齿轮进位"]["knowledge_points"]

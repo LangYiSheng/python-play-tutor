@@ -57,6 +57,32 @@ class Catalog:
             raise HTTPException(422, "页码不属于本课件")
 
     @cached_property
+    def _page_no_by_ref(self) -> dict[int, int]:
+        out: dict[int, int] = {}
+        for no, page in page_map(self.material).items():
+            ref = page.get("id")
+            if type(ref) is int and ref > 0:
+                out[ref] = no
+        return out
+
+    def question_page_no(self, q: Question) -> int | None:
+        src = q.source if isinstance(q.source, dict) else {}
+        mid = src.get("material_id")
+        pno = src.get("page_no")
+        if type(pno) is int and pno in self.numbers and (mid is None or mid == self.material.id):
+            return pno
+        if mid is None and isinstance(src.get("page_ids"), list):
+            for ref in src["page_ids"]:
+                if type(ref) is int and ref in self._page_no_by_ref:
+                    return self._page_no_by_ref[ref]
+        return None
+
+    def public_question(self, q: Question) -> c.PublicQuestion:
+        return c.PublicQuestion.model_validate(
+            {**public_question(q, include_interactive=False), "source_page_no": self.question_page_no(q)}
+        )
+
+    @cached_property
     def points(self) -> dict[int, KnowledgePoint]:
         stmt = select(KnowledgePoint).where(
             KnowledgePoint.course_instance_id == self.course_id,
@@ -126,7 +152,7 @@ class Catalog:
                 links[qid].append(kid)
         return {
             q.id: c.TeacherQuestion(
-                **public(q).model_dump(),
+                **self.public_question(q).model_dump(),
                 status=q.status,
                 difficulty=str(q.source.get("difficulty") or ""),
                 explanation=str(q.source.get("explanation") or ""),
@@ -248,9 +274,18 @@ class Catalog:
         for q in eligible.values():
             for kid in q.knowledge_point_ids:
                 by_point[kid].append(q)
+        seg_start_by_kp = {s.knowledge_point_id: s.start_page for s in self.segments}
         result = []
         for s in self.segments:
-            pool = by_point[s.knowledge_point_id].copy()
+            pool = [
+                q
+                for q in by_point[s.knowledge_point_id]
+                if (q.source_page_no is None or q.source_page_no <= s.end_page)
+                and not any(
+                    other_kid != s.knowledge_point_id and seg_start_by_kp.get(other_kid, 0) > s.end_page
+                    for other_kid in q.knowledge_point_ids
+                )
+            ]
             available = len(pool)
             selected: list[c.TeacherQuestion] = []
             while pool and len(selected) < size:

@@ -456,8 +456,16 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
 
     const groups: LessonFlowGroup[] = [];
     let seenKnowledgePoint = false;
+    let lastKnowledgePointIndex = -1;
+    for (let i = contentItems.length - 1; i >= 0; i--) {
+      if (contentItems[i]!.knowledgePointId !== null) {
+        lastKnowledgePointIndex = i;
+        break;
+      }
+    }
 
-    for (const item of contentItems) {
+    for (let idx = 0; idx < contentItems.length; idx++) {
+      const item = contentItems[idx]!;
       let groupKey: string;
       let groupTitle: string;
       let section: string | null = null;
@@ -474,9 +482,12 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       } else if (!seenKnowledgePoint) {
         groupKey = "unassigned:intro";
         groupTitle = "导言 / 课件页";
+      } else if (idx < lastKnowledgePointIndex) {
+        groupKey = "unassigned:transition";
+        groupTitle = "章节过渡";
       } else {
-        groupKey = "unassigned:other";
-        groupTitle = "其他页";
+        groupKey = "unassigned:outro";
+        groupTitle = "小结 / 结语";
       }
 
       const previous = groups.at(-1);

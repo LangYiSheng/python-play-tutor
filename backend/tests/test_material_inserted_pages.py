@@ -772,3 +772,124 @@ def test_package_removal_cleans_pages_and_subsequent_attempt_fences_imports(
     assert compatible["can_apply"] and apply_package(client, teacher, source.id, compatible).is_success
     db.refresh(row)
     assert row.receipt == submitted.json()
+
+
+def test_per_question_source_page_rag_alignment_and_anti_spoiler_recommendations(
+    ex: Example, student: dict[str, Any], teacher: dict[str, Any]
+) -> None:
+    url = ex.teacher_path
+    # Add a second knowledge point on Slide 3 so KP1 covers [1, 2] and KP2 covers [3].
+    kp_later = KnowledgePoint(
+        course_instance_id=ex.course,
+        chapter_id=179,
+        title="后序差分机原理",
+        owner_id=teacher["id"],
+        content={"course_studio": {"section": "进阶", "sources": [{"material_stable_id": "inline-source", "pages": [3]}]}},
+    )
+    ex.db.add(kp_later)
+    ex.db.flush()
+
+    # Cross-KP spoiler question linked to both KP1 and KP2, plus a future-page question on page 3.
+    q_cross = Question(
+        id="inline-cross-spoiler",
+        stable_id="inline-cross-spoiler",
+        course_instance_id=ex.course,
+        owner_id=teacher["id"],
+        title="跨后序知识点剧透题",
+        prompt="混合了第3页未讲概念的选项",
+        options=["甲", "乙"],
+        kind="single_choice",
+        status="ready",
+        source={"material_id": ex.material, "page_no": 2},
+    )
+    q_future_page = Question(
+        id="inline-future-page",
+        stable_id="inline-future-page",
+        course_instance_id=ex.course,
+        owner_id=teacher["id"],
+        title="出处在第3页的题",
+        prompt="明明挂了KP1但实际出自第3页",
+        options=["甲", "乙"],
+        kind="single_choice",
+        status="ready",
+        source={"material_id": ex.material, "page_no": 3},
+    )
+    ex.db.add_all([q_cross, q_future_page])
+    ex.db.flush()
+    ex.db.add_all(
+        [
+            QuestionChapter(question_id=q_cross.id, chapter_id=179),
+            QuestionChapter(question_id=q_future_page.id, chapter_id=179),
+            QuestionKnowledgePoint(question_id=q_cross.id, knowledge_point_id=ex.point),
+            QuestionKnowledgePoint(question_id=q_cross.id, knowledge_point_id=kp_later.id),
+            QuestionKnowledgePoint(question_id=q_future_page.id, knowledge_point_id=ex.point),
+            QuestionSecret(question_id=q_cross.id, answer="甲"),
+            QuestionSecret(question_id=q_future_page.id, answer="甲"),
+        ]
+    )
+    ex.db.commit()
+
+    recs = ex.client.post(url + "/recommend", headers=ex.staff, json={"questions_per_page": 3}).json()["recommendations"]
+    kp1_rec = next(r for r in recs if r["knowledge_point_id"] == ex.point)
+    rec_ids = {q["id"] for q in kp1_rec["recommended_questions"]}
+    assert "inline-cross-spoiler" not in rec_ids
+    assert "inline-future-page" not in rec_ids
+
+    # Approve 2 AI questions on an inserted page whose page-level review_page_no=1,
+    # where Question 1 comes from Slide 1 and Question 2 comes from Slide 2 (like 算盘 on page 6 vs start page 4).
+    approved = ex.client.post(
+        url + "/approve-and-insert",
+        headers=ex.staff,
+        json={
+            "after_page_no": 2,
+            "review_page_no": 1,
+            "knowledge_point_id": ex.point,
+            "approved_questions": [
+                {
+                    "title": "第一页算筹题",
+                    "kind": "single_choice",
+                    "prompt": "算筹计数规则是什么？",
+                    "options": ["纵横相间", "二进制"],
+                    "answer": "纵横相间",
+                    "explanation": "算筹采用纵横相间表示数位。",
+                    "page_no": 1,
+                },
+                {
+                    "title": "第二页算盘题",
+                    "kind": "single_choice",
+                    "prompt": "传统算盘的算珠结构是什么？",
+                    "options": ["上二下五", "上一下四"],
+                    "answer": "上二下五",
+                    "explanation": "传统算盘为上二下五。",
+                    "page_no": 2,
+                },
+            ],
+        },
+    )
+    assert approved.status_code == 201, approved.text
+    body = approved.json()
+    q1_id, q2_id = [q["id"] for q in body["created_questions"]]
+    assert [q["source_page_no"] for q in body["created_questions"]] == [1, 2]
+    page_id = body["inserted_page"]["id"]
+
+    # Student payload carries per-question source_page_no, and submitting Q2 wrong returns review_page_no == 2 (not 1!).
+    student_view = ex.read()["items"][0]
+    assert [q["source_page_no"] for q in student_view["questions"]] == [1, 2]
+    sub_q2 = ex.submit(page_id, q2_id, "上一下四", "wrong-abacus-q2")
+    assert sub_q2["review_page_no"] == 2
+
+    # Even if client sends page_no=1 (page-level review_page_no), Assistant RAG locks onto Q2's real Slide 2!
+    actor = ex.db.get(User, student["id"])
+    session = AssistantSession(classroom_id=ex.classroom, user_id=actor.id, material_id=ex.material)
+    msg = assistant_context.MessageInput.model_validate(
+        {"message": "这题算盘对应哪页", "state": {"inline_exercise": {"inserted_page_id": page_id, "question_id": q2_id}, "page_no": 1}}
+    )
+    ctx = assistant_context.build_context(ex.db, actor, session, None, msg)
+    assert ctx["current_page"]["page_no"] == 2
+    assert "第 2 页" in ctx["snapshot"]["当前页"]
+    # Assistant RAG tools during inline_exercise must NOT access future unlearned Slide 3!
+    assert [p["page_no"] for p in ctx["pages"]] == [1, 2]
+    tools = {t.name: t for t in assistant_context.build_tools(ctx, {})}
+    assert tools["search_material_pages"].invoke({"query": "差分机"}) == []
+    assert "error" in tools["read_material_page"].invoke({"page_no": 3})
+    assert "再核一遍原文" in assistant_context.system_prompt(ctx)

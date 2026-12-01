@@ -38,6 +38,7 @@ export interface StudentInlineQuestion {
   prompt: string;
   options: string[];
   hints?: string[];
+  source_page_no?: number | null;
   latest_attempt: StudentInlineAttempt | null;
   attempt_count: number;
   ever_correct: boolean;

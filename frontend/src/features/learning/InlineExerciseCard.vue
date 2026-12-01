@@ -373,6 +373,7 @@ const emit = defineEmits<{
       answer: AnswerValue;
     },
   ];
+  activeQuestionPageChange: [pageNo: number];
 }>();
 
 const kindLabels = questionKindLabels;
@@ -419,8 +420,24 @@ const activeQuestion = computed<StudentInlineQuestion | null>(
 const resolvedKpTitle = computed(
   () => props.page.knowledge_point_title || props.knowledgePointTitle || null,
 );
-const targetReviewPage = computed(
-  () => props.page.review_page_no ?? props.page.after_page_no,
+function resolveQuestionReviewPage(
+  question: StudentInlineQuestion | null | undefined,
+): number {
+  const qPage = question?.source_page_no;
+  if (typeof qPage === "number" && Number.isInteger(qPage) && qPage >= 1) {
+    return qPage;
+  }
+  return props.page.review_page_no ?? props.page.after_page_no;
+}
+const targetReviewPage = computed(() =>
+  resolveQuestionReviewPage(activeQuestion.value),
+);
+watch(
+  targetReviewPage,
+  (nextPageNo) => {
+    emit("activeQuestionPageChange", nextPageNo);
+  },
+  { immediate: true },
 );
 
 function selectQuestionIndex(nextIdx: number) {
@@ -875,7 +892,7 @@ function emitReviewSlide(question: StudentInlineQuestion) {
     pageId: props.page.id,
     pageTitle: props.page.title || "随堂练习",
     questionId: question.id,
-    targetPageNo: targetReviewPage.value,
+    targetPageNo: resolveQuestionReviewPage(question),
     knowledgePointTitle: resolvedKpTitle.value,
   });
 }
@@ -889,7 +906,7 @@ function emitAskAssistant(question: StudentInlineQuestion) {
     pageId: props.page.id,
     questionId: question.id,
     questionTitle: question.title,
-    targetPageNo: targetReviewPage.value,
+    targetPageNo: resolveQuestionReviewPage(question),
     knowledgePointTitle: resolvedKpTitle.value,
     answer: wireAnswer,
   });

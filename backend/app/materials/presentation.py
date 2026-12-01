@@ -1,8 +1,27 @@
 """Present material metadata and authenticated delivery links."""
 
 from math import isfinite
+import re
+
+from sqlalchemy import select
 
 from app.content_relations import material_chapter_ids
+
+_PLACEHOLDER_PAGE_TITLE_RE = re.compile(r"^第\s*\d+\s*页$")
+
+
+def _resolved_page_title(raw_title: object, digest_row: object | None) -> str:
+    base = str(raw_title or "").strip()
+    if digest_row is None or getattr(digest_row, "status", None) == "stale":
+        return base
+    cand = str(getattr(digest_row, "title", "") or "").strip()
+    if not cand or _PLACEHOLDER_PAGE_TITLE_RE.fullmatch(cand):
+        return base
+    if getattr(digest_row, "source", None) == "teacher":
+        return cand
+    if not base or _PLACEHOLDER_PAGE_TITLE_RE.fullmatch(base):
+        return cand
+    return base
 
 
 def embeddable_media(material):
@@ -24,10 +43,35 @@ def material_payload(db, material, *, chapter_ids=None, include_notes=False):
     duration = material.content.get("duration_seconds")
     if material.kind != "video" or type(duration) not in (int, float) or (type(duration) is float and not isfinite(duration)) or duration <= 0:
         duration = None
-    pages = material.content.get("pages", [])
-    if material.kind == "presentation":
-        pages = [{**{key: value for key, value in page.items() if key != "speaker_notes"},
-                  "text": authoring_page_text(page) if include_notes else page.get("text", "")} for page in pages]
+    raw_pages = material.content.get("pages", [])
+    digests = {}
+    if raw_pages and material.kind != "video" and getattr(material, "id", None) is not None:
+        from app.narration.models import PageContent
+
+        digests = {
+            row.page_no: row
+            for row in db.scalars(select(PageContent).where(PageContent.material_id == material.id))
+        }
+    pages = []
+    for page in raw_pages:
+        if not isinstance(page, dict):
+            pages.append(page)
+            continue
+        p_no = page.get("page_no") or page.get("id")
+        digest_row = digests.get(p_no) if isinstance(p_no, int) else None
+        title = _resolved_page_title(page.get("title"), digest_row)
+        if material.kind == "presentation":
+            pages.append(
+                {
+                    **{key: value for key, value in page.items() if key != "speaker_notes"},
+                    **({"title": title} if title else {}),
+                    "text": authoring_page_text(page) if include_notes else page.get("text", ""),
+                }
+            )
+        elif title and title != page.get("title"):
+            pages.append({**page, "title": title})
+        else:
+            pages.append(page)
     return {
         "id": material.id,
         "title": material.title,

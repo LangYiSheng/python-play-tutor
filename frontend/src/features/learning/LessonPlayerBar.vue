@@ -1000,8 +1000,16 @@ const trackSegments = computed<TrackSegment[]>(() => {
   const segments: TrackSegment[] = [];
   let seenKnowledgePoint = false;
   let cursorWeight = 0;
+  let lastKnowledgePointIndex = -1;
+  for (let i = slides.length - 1; i >= 0; i--) {
+    if (slides[i]!.knowledgePointId !== null) {
+      lastKnowledgePointIndex = i;
+      break;
+    }
+  }
 
-  for (const slide of slides) {
+  for (let idx = 0; idx < slides.length; idx++) {
+    const slide = slides[idx]!;
     let groupKey: string;
     let groupTitle: string;
     if (slide.knowledgePointId !== null) {
@@ -1012,9 +1020,12 @@ const trackSegments = computed<TrackSegment[]>(() => {
     } else if (!seenKnowledgePoint) {
       groupKey = "unassigned:intro";
       groupTitle = "导言 / 课件页";
+    } else if (idx < lastKnowledgePointIndex) {
+      groupKey = "unassigned:transition";
+      groupTitle = "章节过渡";
     } else {
-      groupKey = "unassigned:other";
-      groupTitle = "其他页";
+      groupKey = "unassigned:outro";
+      groupTitle = "小结 / 结语";
     }
 
     const previous = segments.at(-1);

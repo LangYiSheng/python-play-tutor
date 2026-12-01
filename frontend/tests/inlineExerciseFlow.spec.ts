@@ -1757,7 +1757,7 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     expect(wrapper.get("#pdf-reading-position").text()).toContain("首尾跳跃知识点");
 
-    // Outline separates Page 2 into "其他页"
+    // Outline separates middle unassigned Page 2 into "章节过渡" and trailing Page 4 into "小结 / 结语"
     await wrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("快速跳转"))!
@@ -1765,9 +1765,9 @@ describe("inline exercise living textbook flow", () => {
     const groups = wrapper.findAll(".support-outline-group");
     expect(groups.map((g) => g.get(".support-outline-group-title").text())).toEqual([
       "首尾跳跃知识点",
-      "其他页",
+      "章节过渡",
       "首尾跳跃知识点",
-      "其他页",
+      "小结 / 结语",
     ]);
   });
 
@@ -4105,5 +4105,99 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
     expect(playSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses each question's own source_page_no for review backtrack and assistant RAG page_no instead of pinning all questions to page review_page_no", async () => {
+    setupDefaultFetch();
+    const exercise = createInsertedPage({
+      id: 501,
+      after_page_no: 3,
+      review_page_no: 2,
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+      questions: [
+        {
+          id: "q-slide-2",
+          title: "命名规则判断",
+          kind: "single_choice",
+          prompt: "下列哪一项是合法变量名？",
+          options: ["user_name", "2fast"],
+          source_page_no: 2,
+          latest_attempt: {
+            id: "att-1",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: "2fast",
+            is_correct: false,
+            status: "wrong_answer",
+            feedback: { status: "wrong_answer", detail: "回答错误", explanation: "不能数字开头" },
+            created_at: "2026-12-01T10:00:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: false,
+        },
+        {
+          id: "q-slide-3",
+          title: "赋值绑定机制",
+          kind: "single_choice",
+          prompt: "Python 中等号 = 的作用是什么？",
+          options: ["绑定对象引用", "判断相等"],
+          source_page_no: 3,
+          latest_attempt: {
+            id: "att-2",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: "判断相等",
+            is_correct: false,
+            status: "wrong_answer",
+            feedback: { status: "wrong_answer", detail: "回答错误", explanation: "= 用于赋值绑定" },
+            created_at: "2026-12-01T10:01:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 2,
+        answered_questions: 2,
+        correct_questions: 0,
+        completed: true,
+        all_correct: false,
+        has_wrong: true,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([exercise]) as never;
+      if (path.startsWith("/materials/201/narrations"))
+        return { pages: [] } as never;
+      if (path.startsWith("/assistant/status"))
+        return { available: true, reason: "" } as never;
+      if (path.startsWith("/assistant/sessions"))
+        return [] as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
+
+    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 3 });
+
+    // Advance from Slide 3 onto the inline exercise page
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.get(".inline-action-review").text()).toContain("第 2 页");
+
+    // Switch to Question 2 (sourced from Slide 3 while page.review_page_no is 2!)
+    const pills = wrapper.findAll(".inline-question-pill");
+    await pills[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".inline-action-review").text()).toContain("第 3 页");
+
+    // Clicking review jumps directly to Slide 3 (not Slide 2!)
+    await wrapper.get(".inline-action-review").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
   });
 });

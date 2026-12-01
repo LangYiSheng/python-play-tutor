@@ -107,6 +107,7 @@ class Counts(Request):
 class DraftRequest(Request):
     knowledge_point_id: PositiveInteger | None = None
     page_nos: list[PositiveInteger] | None = Field(default=None, min_length=1)
+    after_page_no: PositiveInteger | None = None
     counts: Counts | None = None
     difficulty: Literal["easy", "balanced", "hard"] = "balanced"
 
@@ -119,6 +120,7 @@ class ReviewedQuestion(Request):
     answer: Answer
     explanation: str = Field(default="", max_length=2000)
     difficulty: str = Field(default="", max_length=32)
+    page_no: PositiveInteger | None = None
 
 
 class Approve(PageFields):
@@ -141,6 +143,7 @@ class PublicQuestion(BaseModel):
     prompt: str
     options: list[str]
     hints: list[str]
+    source_page_no: int | None = None
 
 
 class TeacherQuestion(PublicQuestion):

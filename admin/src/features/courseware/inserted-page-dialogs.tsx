@@ -162,6 +162,10 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
   const title = draft.title.trim() || prompt.slice(0, 32);
   const explanation = draft.explanation.trim();
   const difficulty = draft.difficulty?.trim() || undefined;
+  const pageNo =
+    typeof draft.page_no === "number" && Number.isInteger(draft.page_no) && draft.page_no >= 1
+      ? draft.page_no
+      : undefined;
 
   if (draft.kind === "single_choice") {
     const cleanedOptions = draft.options.map((o) => o.trim()).filter(Boolean);
@@ -185,6 +189,7 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
         answer: trimmedAnswer,
         explanation,
         difficulty,
+        ...(pageNo !== undefined ? { page_no: pageNo } : {}),
       },
     };
   }
@@ -218,6 +223,7 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
         answer: cleanedAnswers,
         explanation,
         difficulty,
+        ...(pageNo !== undefined ? { page_no: pageNo } : {}),
       },
     };
   }
@@ -237,6 +243,7 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
         answer: draft.answer,
         explanation,
         difficulty,
+        ...(pageNo !== undefined ? { page_no: pageNo } : {}),
       },
     };
   }
@@ -261,6 +268,7 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
         answer: normalizedFill,
         explanation,
         difficulty,
+        ...(pageNo !== undefined ? { page_no: pageNo } : {}),
       },
     };
   }
@@ -279,6 +287,7 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
       answer: trimmedFill,
       explanation,
       difficulty,
+      ...(pageNo !== undefined ? { page_no: pageNo } : {}),
     },
   };
 }
@@ -850,9 +859,11 @@ export function AiInsertedPageDialog({
     if (!open || !context) return;
     const cap = Math.max(1, 5 - context.existingQuestionIds.length);
     setKpId(context.knowledgePointId ? String(context.knowledgePointId) : "none");
-    const initPages = context.defaultPageNos?.length
+    const rawInitPages = context.defaultPageNos?.length
       ? context.defaultPageNos
       : [context.afterPageNo];
+    const cappedInitPages = rawInitPages.filter((p) => p <= context.afterPageNo);
+    const initPages = cappedInitPages.length > 0 ? cappedInitPages : rawInitPages;
     setPageNosText(initPages.join(", "));
     setDifficulty("balanced");
     setCounts({ single: Math.min(2, cap), multiple: 0, true_false: 0, fill_blank: 0 });
@@ -902,7 +913,10 @@ export function AiInsertedPageDialog({
       const pt = materialPoints.find((p) => String(p.id) === value);
       const src = pt?.sources.find((s) => s.material_id === materialId);
       if (src?.pages?.length) {
-        setPageNosText(src.pages.join(", "));
+        const capped = context
+          ? src.pages.filter((p) => p <= context.afterPageNo)
+          : src.pages;
+        setPageNosText((capped.length > 0 ? capped : src.pages).join(", "));
       }
     }
   }
@@ -925,6 +939,7 @@ export function AiInsertedPageDialog({
       const res = await materialBlocksApi.aiDraft(courseId, materialId, {
         knowledge_point_id: requestedKpId,
         page_nos: requestedPageNos,
+        after_page_no: context.afterPageNo,
         counts,
         difficulty,
       });
@@ -1201,6 +1216,11 @@ export function AiInsertedPageDialog({
                       {draft.difficulty && (
                         <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
                           {draft.difficulty}
+                        </Badge>
+                      )}
+                      {typeof draft.page_no === "number" && draft.page_no >= 1 && (
+                        <Badge variant="outline" className="h-5 px-1.5 text-[10px] tabular-nums">
+                          第 {draft.page_no} 页
                         </Badge>
                       )}
                       <Input

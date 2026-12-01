@@ -534,3 +534,55 @@ def test_coding_generate_validation_production_guard_and_scope(client, db, teach
     db.commit()
     other_headers = {"Authorization": "Bearer " + issue(db, other)["access_token"]}
     assert client.post(url, json={"counts": {"design": 1}}, headers=other_headers).status_code == 403
+
+
+def test_coding_focus_points_exclude_future_slide_syntax(monkeypatch) -> None:
+    pages = [
+        {"page_no": 4, "text": "变量赋值与 input()/print() 基本输入输出"},
+        {"page_no": 5, "text": "int() 与整除 //、取余 % 算术运算"},
+        {"page_no": 20, "text": "for 循环遍历与列表推导式 [x for x in nums]"},
+    ]
+    captured_prompts: list[str] = []
+
+    def fake_chat_json(self, messages, **kwargs):
+        user_msg = "\n".join(m["content"] for m in messages if m["role"] == "user")
+        captured_prompts.append(user_msg)
+        return (
+            {
+                "title": "两数整除求商",
+                "prompt": "【题目描述】读入两个正整数 a 和 b，输出 a 整除 b 的商。\n【输入格式】两行各一个正整数。\n【输出格式】一行一个整数。",
+                "starter_code": "",
+                "reference_solution": "a = int(input())\nb = int(input())\nprint(a // b)\n",
+                "hints": ["使用 int(input()) 读取并用 // 计算整除"],
+                "explanation": "解题思路：读取两个正整数求整除商。\n关键细节：使用 // 获得整数商。\n易错提醒：不要误用 / 导致输出浮点数。",
+                "samples": [
+                    {"input": "7\n2\n", "expected_output": "3\n"},
+                    {"input": "8\n4\n", "expected_output": "2\n"},
+                    {"input": "1\n3\n", "expected_output": "0\n"},
+                ],
+                "hidden_cases": [
+                    {"input": "9\n2\n", "expected_output": "4\n"},
+                    {"input": "5\n5\n", "expected_output": "1\n"},
+                    {"input": "10\n3\n", "expected_output": "3\n"},
+                    {"input": "100\n7\n", "expected_output": "14\n"},
+                    {"input": "2\n9\n", "expected_output": "0\n"},
+                ],
+            },
+            {},
+        )
+
+    monkeypatch.setattr(studio_llm.LLMClient, "chat_json", fake_chat_json)
+    llm = studio_llm.LLMClient({"api_key": "test-key", "base_url": "http://127.0.0.1:9999", "model": "deepseek-chat"})
+    res = coding_engine.generate_coding_exercises_from_pages(
+        pages,
+        llm,
+        coding_engine.LocalSubprocessCodingRunner(),
+        counts={"design": 1},
+        chapter_label="第 2 章 · Python 语言基础",
+        focus_points=[{"title": "变量与算术运算", "pages": [4, 5], "brief": "顺序结构与整除取余"}],
+        enable_blind_solve=False,
+    )
+    assert len(res["questions"]) == 1
+    assert captured_prompts
+    assert "列表推导式" not in captured_prompts[0]
+    assert "第 5 页及之前" in captured_prompts[0]

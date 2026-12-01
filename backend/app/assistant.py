@@ -191,6 +191,7 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
 
     async def stream():
         started, tokens, final_status, text = time.monotonic(), 0, "failed", ""
+        last_text_turn = None
         references, stats = {}, {"model_calls": 0}
         final_messages = messages
         _active_tasks[request_id] = asyncio.current_task()
@@ -225,6 +226,11 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
                     content = chunk.content
                     fragment = content if isinstance(content, str) else "".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
                     if fragment:
+                        turn_key = metadata.get("langgraph_step") if metadata.get("langgraph_step") is not None else getattr(chunk, "id", None)
+                        if last_text_turn is not None and turn_key is not None and turn_key != last_text_turn and text and not text.endswith("\n"):
+                            fragment = "\n\n" + fragment
+                        if turn_key is not None:
+                            last_text_turn = turn_key
                         text += fragment
                         yield sse("token", {"text": fragment})
             final_status = "complete"

@@ -32,11 +32,15 @@ def generate(cat: Catalog, body: c.DraftRequest) -> c.Drafts:
         raise HTTPException(409, reason)
     point = cat.point(body.knowledge_point_id)
     chapters = chapter_ids(cat)
+    if body.after_page_no is not None:
+        cat.check_page(body.after_page_no)
     selected = set(body.page_nos or [])
     if point and not selected:
-        selected = {n for s in cat.segments if s.knowledge_point_id == point.id for n in s.pages}
-        if not selected:
+        seg_pages = {n for s in cat.segments if s.knowledge_point_id == point.id for n in s.pages}
+        if not seg_pages:
             raise HTTPException(422, "该知识点在本课件中没有页码，请指定出题页码")
+        capped = {n for n in seg_pages if body.after_page_no is None or n <= body.after_page_no}
+        selected = capped or seg_pages
     for no in selected:
         cat.check_page(no)
     pages = [
@@ -84,6 +88,8 @@ def generate(cat: Catalog, body: c.DraftRequest) -> c.Drafts:
                 continue
             q = QuestionInput.model_validate({**data, "status": "ready"}, strict=True)
             no = int(raw.get("page") or raw.get("page_no") or 0)
+            if no not in used_pages and len(used_pages) == 1:
+                no = next(iter(used_pages))
             draft = c.Draft.model_validate(
                 {
                     **q.model_dump(include={"title", "kind", "prompt", "options", "answer"}),
@@ -114,11 +120,14 @@ def approve(cat: Catalog, user: User, body: c.Approve) -> c.Approval:
         raise HTTPException(422, "每页随堂练习须选择 1 至 5 道不同题目")
     created = []
     for reviewed in body.approved_questions:
+        if reviewed.page_no is not None:
+            cat.check_page(reviewed.page_no)
+        resolved_page_no = reviewed.page_no if reviewed.page_no is not None else body.after_page_no
         stable = f"ai-{uuid4().hex}"
         try:
             q = QuestionInput.model_validate(
                 {
-                    **reviewed.model_dump(exclude={"explanation", "difficulty"}),
+                    **reviewed.model_dump(exclude={"explanation", "difficulty", "page_no"}),
                     "id": stable,
                     "source_type": "ai_generated",
                     "status": "ready",
@@ -126,7 +135,7 @@ def approve(cat: Catalog, user: User, body: c.Approve) -> c.Approval:
                     "knowledge_point_ids": [point.id] if point else [],
                     "source": {
                         "material_id": cat.material.id,
-                        "page_no": body.after_page_no,
+                        "page_no": resolved_page_no,
                         "explanation": reviewed.explanation,
                         **({"difficulty": reviewed.difficulty} if reviewed.difficulty else {}),
                     },

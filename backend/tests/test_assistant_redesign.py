@@ -263,3 +263,47 @@ def test_model_settings_validate_context_headroom():
         ModelInput(expected_revision=0, base_url="https://example.invalid", model="test", compression_threshold=32000)
     with pytest.raises(ValueError, match="地址"):
         ModelInput(expected_revision=0, base_url="https://secret@example.invalid", model="test")
+
+
+def test_student_material_exposes_digest_titles_and_practice_assistant_links_source_page(client, db, student, classroom):
+    from app.models import Material
+    from app.narration.models import PageContent
+
+    mat = db.get(Material, 186)
+    mat.content = {
+        **(mat.content or {}),
+        "pages": [
+            {"id": 1, "page_no": 1, "title": "第1页", "text": "封面粗糙文本"},
+            {"id": 6, "page_no": 6, "title": "第6页", "text": "OCR残缺文本"},
+        ],
+    }
+    db.add(PageContent(material_id=mat.id, page_no=1, title="过期标题", text="旧整理稿", status="stale", source="ai"))
+    db.add(PageContent(material_id=mat.id, page_no=6, title="手动式计算工具：中国算盘", text="中国算盘每档上二珠下五珠。", status="draft", source="ai"))
+    q = make_question(
+        db,
+        chapter_ids=[179],
+        activity_id="ch1-practice",
+        id="abacus-practice-q",
+        title="算盘算珠分布",
+        kind="single_choice",
+        prompt="传统中国算盘每档算珠分布是什么？",
+        options=["上二下五", "上三下四"],
+        source={"material_id": mat.id, "page_no": 6},
+    )
+    db.commit()
+
+    # 1. Student material payload overlays fresh PageContent title onto placeholder "第6页", while ignoring stale row on page 1.
+    mat_res = client.get(f"/api/materials/{mat.id}?classroom_id={classroom['id']}", headers=student["headers"])
+    assert mat_res.status_code == 200, mat_res.text
+    pages_by_no = {p["page_no"]: p["title"] for p in mat_res.json()["pages"]}
+    assert pages_by_no[1] == "第1页"
+    assert pages_by_no[6] == "手动式计算工具：中国算盘"
+
+    # 2. Practice assistant context automatically resolves question's source slide & digested text.
+    sid = create_session(client, student, classroom, "ch1-practice").json()["id"]
+    user = db.get(User, student["id"])
+    session, activity = assistant.authorized_session(db, user, sid)
+    ctx = assistant.build_context(db, user, session, activity, MessageInput(message="给点提示", state={"question_id": q.id}))
+    assert ctx["current_page"]["page_no"] == 6
+    assert "手动式计算工具：中国算盘" in ctx["snapshot"]["关联课件页"]
+    assert "上二珠下五珠" in ctx["snapshot"]["关联课件内容"]

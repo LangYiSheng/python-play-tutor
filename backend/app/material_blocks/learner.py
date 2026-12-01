@@ -11,7 +11,7 @@ from app.question_types import grade_answer, question_type
 
 from . import contracts as c
 from .models import MaterialExerciseAttempt as Attempt, MaterialInsertedPage
-from .service import Catalog, public
+from .service import Catalog
 
 
 def progress(questions: list[c.StudentQuestion]) -> c.Progress:
@@ -51,7 +51,7 @@ def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[M
             attempts = history[page.id, qid]
             questions.append(
                 c.StudentQuestion(
-                    **public(eligible[qid]).model_dump(),
+                    **cat.public_question(eligible[qid]).model_dump(),
                     attempt_count=len(attempts),
                     latest_attempt=c.AttemptView.model_validate(attempts[-1]) if attempts else None,
                     ever_correct=any(a.is_correct for a in attempts),
@@ -139,9 +139,10 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
     db.add(attempt)
     db.flush()
     view = student_pages(cat, user, body.classroom_id, [page])[0]
+    q_review = cat.question_page_no(q)
     result = c.SubmitResult(
         attempt=c.AttemptView.model_validate(attempt),
-        review_page_no=page.review_page_no,
+        review_page_no=q_review if q_review is not None else page.review_page_no,
         knowledge_point_id=page.knowledge_point_id,
         knowledge_point_title=view.knowledge_point_title,
         page_progress=view.progress,

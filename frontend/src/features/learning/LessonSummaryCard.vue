@@ -210,6 +210,7 @@ const emit = defineEmits<{
 interface WeakQuestionIssue {
   questionId: string;
   questionTitle: string;
+  sourcePageNo: number | null;
   kind: "wrong" | "unanswered" | "corrected";
   tagLabel: string;
 }
@@ -307,11 +308,18 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
     let correctedCount = 0;
 
     for (const q of ex.questions) {
+      const qSourcePage =
+        typeof q.source_page_no === "number" &&
+        Number.isInteger(q.source_page_no) &&
+        q.source_page_no >= 1
+          ? q.source_page_no
+          : null;
       if (!q.latest_attempt) {
         unansweredCount += 1;
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
+          sourcePageNo: qSourcePage,
           kind: "unanswered",
           tagLabel: "尚未作答",
         });
@@ -320,6 +328,7 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
+          sourcePageNo: qSourcePage,
           kind: "wrong",
           tagLabel: "待重做",
         });
@@ -328,6 +337,7 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
         issues.push({
           questionId: q.id,
           questionTitle: q.title,
+          sourcePageNo: qSourcePage,
           kind: "corrected",
           tagLabel:
             q.first_attempt_correct === true
@@ -352,13 +362,16 @@ const weakDiagnostics = computed<WeakDiagnosticEntry[]>(() => {
       ex.title ||
       "随堂巩固知识点";
 
-    const reviewPageNo =
-      ex.review_page_no ?? fallbackSeg?.start_page ?? ex.after_page_no;
-
     const prioritizedFocus =
       issues.find((i) => i.kind === "wrong") ??
       issues.find((i) => i.kind === "unanswered") ??
       issues[0];
+
+    const reviewPageNo =
+      prioritizedFocus?.sourcePageNo ??
+      ex.review_page_no ??
+      fallbackSeg?.start_page ??
+      ex.after_page_no;
 
     let severity: "wrong" | "unanswered" | "corrected";
     let badgeLabel: string;

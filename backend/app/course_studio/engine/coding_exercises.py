@@ -544,12 +544,20 @@ def _format_knowledge_block(
 ) -> str:
     if focus_points:
         lines = ["本次命题重点考查以下知识点（knowledge_points 请优先从中选用原名）："]
+        max_kp_page = 0
         for pt in focus_points:
             title = str(pt.get("title") or "").strip()
             brief = str(pt.get("brief") or "").strip()
-            pages = pt.get("pages") or []
+            pages = [int(p) for p in (pt.get("pages") or []) if isinstance(p, int) and p > 0]
+            if pages:
+                max_kp_page = max(max_kp_page, max(pages))
             p_str = f"（页码：{'、'.join(str(p) for p in pages[:6])}）" if pages else ""
             lines.append(f"- {title}{p_str}" + (f"：{brief}" if brief else ""))
+        if max_kp_page > 0:
+            lines.append(
+                f"防超前硬约束：仅允许使用第 {max_kp_page} 页及之前材料已讲授的 Python 语法与函数，"
+                f"严禁要求或使用第 {max_kp_page} 页之后才讲授的分支、循环、容器结构或自定义函数。"
+            )
         return "\n".join(lines)
     if not catalog or not isinstance(catalog.get("sections"), list):
         return "（本章尚未抽取结构化知识点，knowledge_points 可留空数组 []）"
@@ -683,15 +691,20 @@ def generate_coding_exercises_from_pages(
     if total == 0:
         return {"questions": [], "warnings": [], "failures": [], "notes": ["未指定任何编程题生成数量"]}
 
-    # Prioritize pages linked to focused knowledge points while preserving chapter-wide context.
+    # Restrict to pages up to the target knowledge points' ceiling so later unlearned syntax never leaks in.
     focus_page_nums: set[int] = set()
     for pt in focus_points or []:
         for pno in pt.get("pages") or []:
             if isinstance(pno, int) and pno > 0:
                 focus_page_nums.add(pno)
     if focus_page_nums:
+        max_focus_page = max(focus_page_nums)
+        capped_pages = [
+            p for p in pages if int(p.get("page_no") or p.get("index") or 0) <= max_focus_page
+        ]
+        pool_pages = capped_pages if capped_pages else list(pages)
         ordered_pages = sorted(
-            pages,
+            pool_pages,
             key=lambda p: (0 if int(p.get("page_no") or 0) in focus_page_nums else 1, int(p.get("page_no") or 0)),
         )
     else:

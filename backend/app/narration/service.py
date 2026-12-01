@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..course_studio.engine import pacing
+from ..de_ai import strip_ai_crutches
 from ..models import Material, now
 from . import client as model_client
 from . import config, defaults, prompts, repository
@@ -246,7 +247,7 @@ def parse(reply: ChatReply, expected: list[int]) -> list[dict[str, Any]]:
         raise ValueError(f"讲稿页码与输入不一致：{detail}")
     out: list[dict[str, Any]] = []
     for page_no in expected:
-        text = str(found[page_no].get("text") or "").strip()
+        text = strip_ai_crutches(str(found[page_no].get("text") or "").strip())
         if not text:
             raise ValueError(f"第 {page_no} 页讲稿为空")
         anchors = [str(a).strip()[:200] for a in (found[page_no].get("anchors") or []) if str(a).strip()]

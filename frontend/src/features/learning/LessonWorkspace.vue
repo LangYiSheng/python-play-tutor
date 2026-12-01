@@ -183,6 +183,7 @@
             @skip-next="onTurnNext"
             @review-slide="onReviewSlide"
             @ask-assistant="onAskAssistant"
+            @active-question-page-change="activeInlineQuestionPageNo = $event"
           />
         </template>
         <template #summary>
@@ -320,6 +321,7 @@ const isWorkspaceFullscreen = computed(
   () => nativeWorkspaceFullscreen.value || isWorkspaceFullscreenFallback.value,
 );
 const resumeNarrationExerciseId = ref<number | null>(null);
+const activeInlineQuestionPageNo = ref<number | null>(null);
 const autoResumeSeq = ref(0);
 let unmounting = false;
 
@@ -1062,12 +1064,21 @@ const effectiveSupportPageNo = computed(() => {
   if (linkedExerciseContext.value) return linkedExerciseContext.value.pageNo;
   if (lessonFlow.activeExercise.value) {
     return (
+      activeInlineQuestionPageNo.value ??
+      lessonFlow.activeExercise.value.questions[0]?.source_page_no ??
       lessonFlow.activeExercise.value.review_page_no ??
       lessonFlow.activeExercise.value.after_page_no
     );
   }
   return currentContext.value.page_no;
 });
+
+watch(
+  () => lessonFlow.activeExercise.value?.id ?? null,
+  (nextId) => {
+    if (nextId === null) activeInlineQuestionPageNo.value = null;
+  },
+);
 
 const assistantState = computed<AssistantState>(() => {
   if (linkedExerciseContext.value) {
@@ -1084,6 +1095,8 @@ const assistantState = computed<AssistantState>(() => {
     return {
       material_id: material.value?.id,
       page_no:
+        activeInlineQuestionPageNo.value ??
+        lessonFlow.activeExercise.value.questions[0]?.source_page_no ??
         lessonFlow.activeExercise.value.review_page_no ??
         lessonFlow.activeExercise.value.after_page_no,
     };

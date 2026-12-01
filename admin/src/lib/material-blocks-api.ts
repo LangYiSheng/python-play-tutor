@@ -28,6 +28,7 @@ export interface InsertedPageQuestion {
   status: string;
   difficulty?: string | null;
   explanation?: string | null;
+  source_page_no?: number | null;
   knowledge_point_ids: number[];
   matched_knowledge_point?: boolean;
 }
@@ -141,6 +142,7 @@ export interface AiDraftCounts {
 export interface AiDraftPayload {
   knowledge_point_id?: number | null;
   page_nos?: number[] | null;
+  after_page_no?: number | null;
   counts?: Partial<AiDraftCounts> | null;
   difficulty?: AiDraftDifficulty;
 }
@@ -170,6 +172,7 @@ export interface ApprovedQuestionInput {
   answer: ObjectiveQuestionAnswer;
   explanation: string;
   difficulty?: string;
+  page_no?: number;
 }
 
 export interface ApproveAndInsertPayload {

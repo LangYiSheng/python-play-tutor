@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from ...de_ai import strip_ai_crutches
 from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
@@ -305,6 +306,7 @@ def clean_explanation(text: Any) -> str:
     cleaned = _EXPLANATION_MD_HEADING_RE.sub("", cleaned)
     cleaned = _EXPLANATION_MD_BOLD_RE.sub(r"\1", cleaned)
     cleaned = _EXPLANATION_INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = strip_ai_crutches(cleaned)
     cleaned = re.sub(r"^[，,。；;：:\s]+", "", cleaned)
     cleaned = re.sub(r"([，,；;。！？!?])[，,；;：:]+", r"\1", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
@@ -678,10 +680,12 @@ def build_quota_blocks(
         lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一标准答案字符串。")
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字）。")
-    lines.append("请严格按照以下每个知识点的指定题量命题（knowledge_points 数组必须包含对应知识点原名，page_number 填对应编号）：")
+    lines.append("请严格按照以下每个知识点的指定题量命题（knowledge_points 数组必须包含对应知识点原名，page_number 填本题真实依据的具体材料编号）：")
     for kp, n in batch_items:
-        pages_str = "、".join(str(p) for p in (kp.get("pages") or []))
-        lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}）：必须出 {n} 道{label}")
+        kp_pgs = sorted(int(p) for p in (kp.get("pages") or []) if int(p) > 0)
+        pages_str = "、".join(str(p) for p in kp_pgs)
+        ceil_note = f"，且本题题干与全部选项严禁超前引用第 {max(kp_pgs)} 页之后的未学内容" if kp_pgs else ""
+        lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：必须出 {n} 道{label}")
     lines.append(f"本批合计共 {batch_total} 道{label}，各知识点题量必须严格对齐。")
     if avoid:
         lines.append("下面这些题已经有了，不要出重复、只改措辞或换题型考同一句话的题：")
@@ -1328,20 +1332,38 @@ def generate_by_point_quotas(
 
         title_by_key = {squeeze_text(kp["title"]): kp["title"] for kp, _ in batch}
         rem_quota = {kp["title"]: cnt for kp, cnt in batch}
+        max_page_by_title = {
+            kp["title"]: max(int(p) for p in kp["pages"]) if kp.get("pages") else 0
+            for kp, _ in batch
+        }
         batch_out: list[dict[str, Any]] = []
         for q in qs:
             if _is_duplicate_in_pool(q["question"], k, seen_pool):
                 continue
+            q_page = int(q.get("page") or 0)
+
+            def _fits_kp_ceiling(title_candidate: str, page_val: int = q_page) -> bool:
+                ceil = max_page_by_title.get(title_candidate, 0)
+                return not ceil or not page_val or page_val <= ceil
+
             matched_title = next(
                 (title_by_key[squeeze_text(pt)] for pt in q["knowledge_points"] if squeeze_text(pt) in title_by_key),
                 None,
             )
+            if matched_title is None or not _fits_kp_ceiling(matched_title):
+                matched_title = next(
+                    (t for t, rem in rem_quota.items() if rem > 0 and _fits_kp_ceiling(t)),
+                    None,
+                )
             if matched_title is None:
-                matched_title = next((t for t, rem in rem_quota.items() if rem > 0), batch[0][0]["title"])
+                continue
             if rem_quota.get(matched_title, 0) <= 0:
-                fallback = next((t for t, rem in rem_quota.items() if rem > 0), None)
+                fallback = next(
+                    (t for t, rem in rem_quota.items() if rem > 0 and _fits_kp_ceiling(t)),
+                    None,
+                )
                 if fallback is None:
-                    break
+                    continue
                 matched_title = fallback
             seen_pool.append((q["question"], k))
             rem_quota[matched_title] -= 1
