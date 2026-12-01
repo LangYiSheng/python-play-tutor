@@ -16,7 +16,7 @@
         </div>
         <section class="welcome-panel">
           <template v-if="ready">
-            <h1>欢迎回到小镇，{{ name }}。</h1>
+            <h1>{{ welcomeHeading }}</h1>
             <button type="button" @click.stop="proceed">按任意键继续</button>
           </template>
           <div v-else-if="backdropError" class="welcome-backdrop-error" role="alert">
@@ -53,6 +53,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from "vue";
+import { formatStudentAddress } from "../shared/dialogueCopy";
 
 const props = withDefaults(
   defineProps<{
@@ -70,6 +71,11 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ continue: []; retry: []; enterDirect: [] }>();
 const panel = ref<HTMLElement>();
+
+const welcomeHeading = computed(() => {
+  const address = formatStudentAddress(props.name);
+  return address ? `欢迎回到小镇，${address}。` : "欢迎回到小镇。";
+});
 
 const percentValue = computed(() => {
   const raw = Number.isFinite(props.progress) ? props.progress : 0;

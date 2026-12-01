@@ -68,6 +68,16 @@ describe("arrival input gate and town loading progress bar", () => {
       expect(document.body.textContent).toContain("按任意键继续");
       expect(document.body.textContent?.toLowerCase()).not.toContain("pythontopia");
 
+      await wrapper.setProps({ name: "教师体验学生" });
+      expect(document.body.textContent).toContain("欢迎回到小镇，教师体验学生。");
+      expect(document.body.textContent).not.toContain("教师体验学生同学");
+
+      await wrapper.setProps({ name: "Alice" });
+      expect(document.body.textContent).toContain("欢迎回到小镇，Alice 同学。");
+
+      await wrapper.setProps({ name: "   " });
+      expect(document.body.querySelector(".welcome-panel h1")?.textContent).toBe("欢迎回到小镇。");
+
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", repeat: true, cancelable: true }));
       expect(wrapper.emitted("continue")).toBeUndefined();
@@ -150,7 +160,7 @@ describe("arrival input gate and town loading progress bar", () => {
       await flushPromises();
 
       expect(document.body.querySelector('[role="progressbar"]')).toBeNull();
-      expect(document.body.textContent).toContain("欢迎回到小镇，小松。");
+      expect(document.body.textContent).toContain("欢迎回到小镇，小松同学。");
       expect(document.body.textContent).toContain("按任意键继续");
     } finally {
       wrapper.unmount();
