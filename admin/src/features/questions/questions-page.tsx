@@ -141,6 +141,10 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export function Questions({
   courseId,
+  chapterId,
+  onChapterChange,
+  initialQuestionId,
+  onConsumeQuestion,
   pointId,
   clearPoint,
   status,
@@ -150,6 +154,10 @@ export function Questions({
   recentIds,
 }: {
   courseId: number;
+  chapterId?: string;
+  onChapterChange?: (value: string) => void;
+  initialQuestionId?: string;
+  onConsumeQuestion?: () => void;
   pointId?: string;
   clearPoint: () => void;
   status: string;
@@ -159,14 +167,25 @@ export function Questions({
   recentIds?: ReadonlySet<string>;
 }) {
   const [query, setQuery] = useState(""),
-    [chapterFilter, setChapterFilter] = useState("all"),
+    [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
     [sourceFilter, setSourceFilter] = useState("all"),
     [difficultyFilter, setDifficultyFilter] = useState("all"),
     [usageFilter, setUsageFilter] = useState<"all" | "both" | "practice" | "assessment">("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [codingTypeFilter, setCodingTypeFilter] = useState("all"),
     [importCodingOpen, setImportCodingOpen] = useState(false),
-    [localRecentIds, setLocalRecentIds] = useState<string[]>([]);
+    [localRecentIds, setLocalRecentIds] = useState<string[]>([]),
+    [highlightedQuestionId, setHighlightedQuestionId] = useState<string | null>(
+      () => initialQuestionId ?? null,
+    );
+  const chapterFilter = onChapterChange ? (chapterId ?? "all") : localChapterFilter;
+  const setChapterFilter = useCallback(
+    (value: string) => {
+      if (onChapterChange) onChapterChange(value);
+      else setLocalChapterFilter(value);
+    },
+    [onChapterChange],
+  );
   const list = useCatalogPage<QuestionRow>("/teacher/questions", courseId, query, {
     status: status === "reviewable" ? "draft" : status,
     reviewable: status === "reviewable" ? "true" : "all",
@@ -210,6 +229,11 @@ export function Questions({
   );
   const pending = useRef<AbortController | null>(null);
   const approveAllAbortRef = useRef<AbortController | null>(null);
+  const consumedQuestionRef = useRef<string | null>(null);
+  const openEditorRef = useRef(openEditor);
+  openEditorRef.current = openEditor;
+  const onConsumeQuestionRef = useRef(onConsumeQuestion);
+  onConsumeQuestionRef.current = onConsumeQuestion;
   const [detailError, setDetailError] = useState("");
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -237,14 +261,49 @@ export function Questions({
     [courseId],
   );
 
+  useEffect(() => {
+    if (!initialQuestionId || consumedQuestionRef.current === initialQuestionId) return;
+    const controller = new AbortController();
+    pending.current?.abort();
+    pending.current = controller;
+    setDetailError("");
+    setLoadingDetail(true);
+    setHighlightedQuestionId(initialQuestionId);
+    api
+      .get<Question>(
+        scoped("/teacher/questions/" + encodeURIComponent(initialQuestionId), courseId),
+        controller.signal,
+      )
+      .then((question) => {
+        if (controller.signal.aborted) return;
+        consumedQuestionRef.current = initialQuestionId;
+        openEditorRef.current(question);
+        onConsumeQuestionRef.current?.();
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        consumedQuestionRef.current = initialQuestionId;
+        setDetailError(errorMessage(cause));
+        onConsumeQuestionRef.current?.();
+      })
+      .finally(() => {
+        if (pending.current === controller) setLoadingDetail(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [courseId, initialQuestionId]);
+
   const edit = useCallback(
     async (row: QuestionRow | null) => {
       pending.current?.abort();
       setDetailError("");
       if (!row) {
+        setHighlightedQuestionId(null);
         openEditor(null);
         return;
       }
+      setHighlightedQuestionId((prev) => (prev === row.id ? prev : null));
       const controller = new AbortController();
       pending.current = controller;
       setLoadingDetail(true);
@@ -585,6 +644,7 @@ export function Questions({
     setDifficultyFilter("all");
     setUsageFilter("all");
     setSourceFilter("all");
+    setHighlightedQuestionId(null);
     if (status !== "all") onStatusChange("all");
     list.firstPage();
     deletion.clear();
@@ -844,6 +904,7 @@ export function Questions({
             <TableBody>
               {visible.map((q) => {
                 const fresh = isFreshQuestion(q, combinedRecentIds);
+                const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
                 const chapterText =
                   q.chapter_ids
@@ -855,13 +916,16 @@ export function Questions({
                 return (
                   <TableRow
                     key={q.id}
-                    data-state={deletion.isSelected(q) ? "selected" : undefined}
+                    data-focused={focused ? "true" : undefined}
+                    data-state={deletion.isSelected(q) || focused ? "selected" : undefined}
                     className={
-                      fresh && !deletion.isSelected(q)
-                        ? q.source_type === "ai_generated"
-                          ? "bg-violet-50/35"
-                          : "bg-sky-50/30"
-                        : undefined
+                      focused && !deletion.isSelected(q)
+                        ? "bg-accent/60"
+                        : fresh && !deletion.isSelected(q)
+                          ? q.source_type === "ai_generated"
+                            ? "bg-violet-50/35"
+                            : "bg-sky-50/30"
+                          : undefined
                     }
                   >
                     <TableCell>
@@ -881,6 +945,11 @@ export function Questions({
                         >
                           {q.title}
                         </button>
+                        {focused && (
+                          <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[11px] font-medium">
+                            当前定位
+                          </Badge>
+                        )}
                         {fresh && (
                           <Badge
                             variant="outline"

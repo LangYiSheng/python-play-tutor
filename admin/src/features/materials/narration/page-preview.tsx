@@ -324,7 +324,7 @@ export function NarrationPagePreview({
         type="text"
         inputMode="numeric"
         aria-label="跳到页码"
-        className="h-7 w-14 shrink-0 px-2 text-center text-xs tabular-nums"
+        className="h-7 w-14 shrink-0 rounded-md border-input bg-background px-2 text-center text-xs tabular-nums focus-visible:border-foreground/40 focus-visible:ring-1 focus-visible:ring-foreground/20"
         placeholder="页码"
         value={jumpValue}
         onChange={(event) => setJumpValue(event.target.value.replace(/[^\d]/g, ""))}
@@ -336,9 +336,9 @@ export function NarrationPagePreview({
       />
       <Button
         type="button"
-        size="xs"
+        size="sm"
         variant="outline"
-        className="shrink-0 whitespace-nowrap"
+        className="h-7 shrink-0 rounded-md px-2 text-xs whitespace-nowrap"
         disabled={!jumpValue.trim()}
         onClick={commitJump}
       >

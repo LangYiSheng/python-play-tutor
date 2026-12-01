@@ -28,9 +28,8 @@ import { errorMessage } from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import { materialBlocksApi, type InsertedPageItem } from "@/lib/material-blocks-api";
 import { materialKindLabel } from "@/lib/material-kind";
-import type { Chapter, Classroom, Material } from "@/lib/types";
+import type { Chapter, Material } from "@/lib/types";
 import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
-import { ExerciseStatsPanel } from "./exercise-stats-panel";
 import { InsertedPagesPanel } from "./inserted-pages-panel";
 import { MaterialKnowledgePanel } from "./material-knowledge-panel";
 
@@ -46,10 +45,6 @@ export function MaterialWorkspace({
   courseId,
   material,
   chapters,
-  classrooms,
-  classroomsError,
-  onReloadClassrooms,
-  defaultClassroomId,
   materialPoints = [],
   chapterPoints = [],
   extractingKnowledge = false,
@@ -58,6 +53,8 @@ export function MaterialWorkspace({
   treeOpen = true,
   requestedTab,
   onConsumeIntent,
+  requestedPage,
+  onConsumePageIntent,
   onToggleTree,
   onOpenTasks,
   onExtractKnowledge,
@@ -72,10 +69,6 @@ export function MaterialWorkspace({
   courseId: number;
   material: Material;
   chapters: Chapter[];
-  classrooms?: Classroom[] | null;
-  classroomsError?: string;
-  onReloadClassrooms?: () => void;
-  defaultClassroomId?: number | null;
   materialPoints?: KnowledgePointItem[];
   chapterPoints?: KnowledgePointItem[];
   extractingKnowledge?: boolean;
@@ -84,6 +77,8 @@ export function MaterialWorkspace({
   treeOpen?: boolean;
   requestedTab?: { tab: CoursewareTourTarget; seq: number } | null;
   onConsumeIntent?: (seq: number) => void;
+  requestedPage?: { pageNo: number; seq: number } | null;
+  onConsumePageIntent?: (seq: number) => void;
   onToggleTree?: () => void;
   onOpenTasks?: () => void;
   onExtractKnowledge?: () => void;
@@ -97,6 +92,7 @@ export function MaterialWorkspace({
 }) {
   const [activeTab, setActiveTab] = useState("source");
   const [jumpTarget, setJumpTarget] = useState<{ pageNo: number; seq: number } | null>(null);
+  const [unavailablePageNotice, setUnavailablePageNotice] = useState("");
   const [expandVoiceToken, setExpandVoiceToken] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
 
@@ -106,21 +102,6 @@ export function MaterialWorkspace({
   const [insertedLoading, setInsertedLoading] = useState(false);
   const [insertedError, setInsertedError] = useState("");
   const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
-  const [statsClassroomByMaterial, setStatsClassroomByMaterial] = useState<Record<number, number | null>>({});
-
-  const selectedStatsClassroomId =
-    material.id in statsClassroomByMaterial
-      ? statsClassroomByMaterial[material.id]
-      : (defaultClassroomId ?? null);
-
-  const handleSelectStatsClassroom = useCallback(
-    (classroomId: number | null) => {
-      setStatsClassroomByMaterial((prev) =>
-        prev[material.id] === classroomId ? prev : { ...prev, [material.id]: classroomId },
-      );
-    },
-    [material.id],
-  );
 
   const narratable = ["pdf", "presentation"].includes(material.kind);
   const readyNarratable = narratable && material.status === "ready";
@@ -174,6 +155,23 @@ export function MaterialWorkspace({
     applyTourTarget(requestedTab.tab);
     onConsumeIntent?.(requestedTab.seq);
   }, [requestedTab, readyNarratable, applyTourTarget, onConsumeIntent]);
+
+  useEffect(() => {
+    if (!requestedPage) return;
+    if (readyNarratable) {
+      setUnavailablePageNotice("");
+      setJumpTarget((prev) => ({ pageNo: requestedPage.pageNo, seq: (prev?.seq ?? 0) + 1 }));
+      setActiveTab("source");
+      onConsumePageIntent?.(requestedPage.seq);
+      return;
+    }
+    setUnavailablePageNotice(
+      narratable
+        ? `原定位第 ${requestedPage.pageNo} 页暂不可查看（当前课件状态：${statusText(material.status)}）。`
+        : `当前资料类型不支持按 PPT 页码定位（原定位第 ${requestedPage.pageNo} 页）。`,
+    );
+    onConsumePageIntent?.(requestedPage.seq);
+  }, [requestedPage, readyNarratable, narratable, material.status, onConsumePageIntent]);
 
   function jumpToSlide(pageNo: number) {
     setJumpTarget((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
@@ -352,11 +350,26 @@ export function MaterialWorkspace({
             <TabsTrigger value="source">原文整理</TabsTrigger>
             <TabsTrigger value="script">口播与配音</TabsTrigger>
             <TabsTrigger value="inserted">
-              随堂练习{insertedPages.length > 0 ? `（${insertedPages.length}）` : ""}
+              <span>随堂练习</span>
+              {insertedPages.length > 0 && (
+                <Badge
+                  variant="secondary"
+                  className="h-5 min-w-5 rounded-full px-1.5 text-[11px] font-medium tabular-nums"
+                >
+                  {insertedPages.length}
+                </Badge>
+              )}
             </TabsTrigger>
-            <TabsTrigger value="stats">错点统计</TabsTrigger>
             <TabsTrigger value="knowledge">
-              知识点{materialPoints.length > 0 ? `（${materialPoints.length}）` : ""}
+              <span>知识点</span>
+              {materialPoints.length > 0 && (
+                <Badge
+                  variant="secondary"
+                  className="h-5 min-w-5 rounded-full px-1.5 text-[11px] font-medium tabular-nums"
+                >
+                  {materialPoints.length}
+                </Badge>
+              )}
             </TabsTrigger>
             <TabsTrigger value="settings">资料设置</TabsTrigger>
           </TabsList>
@@ -410,25 +423,6 @@ export function MaterialWorkspace({
           </TabsContent>
 
           <TabsContent
-            value="stats"
-            className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col"
-          >
-            {activeTab === "stats" && (
-              <ExerciseStatsPanel
-                courseId={courseId}
-                materialId={material.id}
-                classrooms={classrooms}
-                classroomsError={classroomsError}
-                onReloadClassrooms={onReloadClassrooms}
-                defaultClassroomId={defaultClassroomId}
-                selectedClassroomId={selectedStatsClassroomId}
-                onSelectClassroomId={handleSelectStatsClassroom}
-                onJumpPage={jumpToSlide}
-              />
-            )}
-          </TabsContent>
-
-          <TabsContent
             value="knowledge"
             className="min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col"
           >
@@ -449,6 +443,23 @@ export function MaterialWorkspace({
         </Tabs>
       ) : (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+          {unavailablePageNotice && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200"
+            >
+              <span>{unavailablePageNotice}</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label="关闭页码提示"
+                onClick={() => setUnavailablePageNotice("")}
+              >
+                知道了
+              </Button>
+            </div>
+          )}
           {narratable && (
             <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
               {material.status === "failed"

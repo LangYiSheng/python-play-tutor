@@ -41,7 +41,7 @@ import { NarrationPagePreview, NarrationSourceInspector } from "./page-preview";
 import {
   buildSlidePageGroups,
   SlidePageRail,
-  type SlideInsertedPageHint,
+  type SlideInsertedPageEntry,
   type SlideRailMode,
 } from "./slide-page-rail";
 import { usePageMedia } from "./use-page-media";
@@ -94,6 +94,8 @@ export function NarrationWorkbench({
     audioState,
     pageNo,
     setPageNo,
+    jumpWarning,
+    clearJumpWarning,
     busy,
     error,
     job,
@@ -271,22 +273,21 @@ export function NarrationWorkbench({
   );
   const currentPagePoints = page ? (pointsByPage.get(page.page_no) ?? []) : [];
   const insertedPagesByAfterPage = useMemo(() => {
-    const map = new Map<number, SlideInsertedPageHint>();
-    for (const item of insertedPages) {
+    const map = new Map<number, SlideInsertedPageEntry[]>();
+    const sorted = [...insertedPages].sort(
+      (a, b) => a.after_page_no - b.after_page_no || a.sort_order - b.sort_order || a.id - b.id,
+    );
+    for (const item of sorted) {
       const qCount = item.questions?.length ?? item.config?.question_ids?.length ?? 0;
-      const existing = map.get(item.after_page_no);
-      if (existing) {
-        existing.count += 1;
-        existing.questionCount += qCount;
-        existing.required = existing.required || item.required;
-      } else {
-        map.set(item.after_page_no, {
-          count: 1,
-          questionCount: qCount,
-          firstPageId: item.id,
-          required: item.required,
-        });
-      }
+      const list = map.get(item.after_page_no) ?? [];
+      list.push({
+        id: item.id,
+        title: item.title,
+        afterPageNo: item.after_page_no,
+        questionCount: qCount,
+        required: item.required,
+      });
+      map.set(item.after_page_no, list);
     }
     return map;
   }, [insertedPages]);
@@ -325,7 +326,7 @@ export function NarrationWorkbench({
   }
 
   const fullHeight = mode !== "full";
-  const groupedRail = hasKnowledgeGroups && railMode === "knowledge";
+  const wideRail = hasKnowledgeGroups || insertedPages.length > 0;
 
   const pageList = (
     <SlidePageRail
@@ -370,6 +371,24 @@ export function NarrationWorkbench({
       className={fullHeight ? "flex flex-1 min-h-0 flex-col gap-2 overflow-hidden" : "space-y-3"}
     >
       <ErrorNotice message={error} />
+
+      {jumpWarning && (
+        <div
+          role="status"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <span>{jumpWarning}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label="关闭页码提示"
+            onClick={clearJumpWarning}
+          >
+            知道了
+          </Button>
+        </div>
+      )}
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b pb-2">
         <Button
@@ -720,14 +739,14 @@ export function NarrationWorkbench({
         <div
           className={
             mode === "source"
-              ? groupedRail
+              ? wideRail
                 ? "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[184px_minmax(0,1fr)_256px] xl:grid-cols-[204px_minmax(0,1fr)_280px] 2xl:grid-cols-[224px_minmax(0,1fr)_312px]"
-                : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[84px_minmax(0,1fr)_256px] xl:grid-cols-[92px_minmax(0,1fr)_280px] 2xl:grid-cols-[100px_minmax(0,1fr)_320px]"
+                : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[96px_minmax(0,1fr)_256px] xl:grid-cols-[104px_minmax(0,1fr)_280px] 2xl:grid-cols-[112px_minmax(0,1fr)_320px]"
               : mode === "script"
-                ? groupedRail
+                ? wideRail
                   ? "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[184px_minmax(0,1fr)_308px] xl:grid-cols-[204px_minmax(0,1fr)_348px] 2xl:grid-cols-[224px_minmax(0,1fr)_372px]"
-                  : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[84px_minmax(0,1fr)_320px] xl:grid-cols-[92px_minmax(0,1fr)_360px]"
-                : groupedRail
+                  : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[96px_minmax(0,1fr)_320px] xl:grid-cols-[104px_minmax(0,1fr)_360px]"
+                : wideRail
                   ? "grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)_380px]"
                   : "grid gap-4 lg:grid-cols-[140px_minmax(0,1fr)_400px]"
           }

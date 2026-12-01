@@ -40,6 +40,7 @@ function ToastList() {
             className={cn(
               "mt-0.5 size-4 shrink-0",
               item.type === "error" && "text-destructive",
+              item.type === "warning" && "text-amber-600 dark:text-amber-400",
               item.type === "success" && "text-(--chart-4)",
               isLoading && "animate-spin text-primary motion-reduce:animate-none",
             )}

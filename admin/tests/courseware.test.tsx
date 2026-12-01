@@ -140,7 +140,10 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
   await user.click(screen.getByRole("button", { name: "打开工作区" }));
   expect(await screen.findByRole("tab", { name: "原文整理" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "口播与配音" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "知识点（1）" })).toBeVisible();
+  const knowledgeTab = screen.getByRole("tab", { name: /^知识点\s*1$/ });
+  expect(knowledgeTab).toBeVisible();
+  expect(knowledgeTab.textContent).not.toContain("（1）");
+  expect(knowledgeTab.querySelector('[data-slot="badge"]')).toHaveTextContent("1");
   expect(screen.getByRole("tab", { name: "资料设置" })).toBeVisible();
 
   // Current slide displays mapped knowledge point pills directly on the PPT view (without numeric section prefixes)
@@ -167,7 +170,7 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
   expect(savedContents[0]).toMatchObject({ text: "修订后的整理稿" });
 
   // Knowledge tab lists sections + clickable page jump back to slide
-  await user.click(screen.getByRole("tab", { name: "知识点（1）" }));
+  await user.click(screen.getByRole("tab", { name: /^知识点\s*1$/ }));
   expect(await screen.findByText("理解变量绑定")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /第 1 页/ }));
   expect(await screen.findByLabelText(/整理稿正文/)).toBeVisible();
@@ -486,11 +489,17 @@ it("groups PPT slide rail by section and knowledge points with toggle to flat pa
   await user.click(within(rail).getByRole("button", { name: /第 3 页/ }));
   expect(await screen.findByText("第 3 / 4 页")).toBeVisible();
 
-  // Toggle to flat page mode and back to knowledge-grouped mode
-  await user.click(within(rail).getByRole("button", { name: "页码" }));
+  // Toggle to flat page mode and back to knowledge-grouped mode via shadcn Tabs
+  const modeTabs = within(rail).getByRole("tablist", { name: "页码概览视图" });
+  expect(modeTabs).toHaveAttribute("data-slot", "tabs-list");
+  await user.click(within(rail).getByRole("tab", { name: "页码" }));
   expect(within(rail).queryByText("变量概念")).not.toBeInTheDocument();
-  await user.click(within(rail).getByRole("button", { name: "按知识点" }));
+  await user.click(within(rail).getByRole("tab", { name: "知识点" }));
   expect(within(rail).getByText("变量概念")).toBeVisible();
+
+  // Verify jump page input uses refined focus ring instead of heavy ring-3
+  const jumpInput = screen.getByLabelText("跳到页码");
+  expect(jumpInput.className).toContain("focus-visible:ring-1");
 });
 
 it("keeps open PPT workspace mounted without flashing during background conversion polling", async () => {
@@ -622,5 +631,106 @@ it("refreshes knowledge points when opening a deck whose pipeline completed in b
 
   const rail = await screen.findByLabelText("幻灯片页码概览");
   expect(await within(rail).findByText("变量概念")).toBeVisible();
-  expect(screen.getByRole("tab", { name: "知识点（1）" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: /^知识点\s*1$/ })).toBeVisible();
+});
+
+it("opens target material and slide directly from URL query parameters ?material=9&page=3", async () => {
+  history.replaceState({}, "", "/teacher/courseware?course=12&material=9&page=3");
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) {
+      return json({
+        pages: [1, 2, 3].map((n) => ({
+          page_no: n,
+          title: `第${n}页`,
+          has_text: true,
+          source_chars: 10,
+          source_text: `内容 ${n}`,
+          raw_text: `内容 ${n}`,
+          digest: { title: `第${n}页`, topic: "", tags: [], text: `内容 ${n}`, status: "draft", source: "ai", image_state: "none", model: "m" },
+          narration: null,
+        })),
+        coverage: { pages: 3, covered: 0, missing: 3, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+      });
+    }
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
+    return json({});
+  });
+
+  render(<CoursewarePage courseId={12} />);
+  expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "错点统计" })).not.toBeInTheDocument();
+});
+
+it("shows clear alert and clears deep-link when ?material=999 no longer exists", async () => {
+  history.replaceState({}, "", "/teacher/courseware?course=12&material=999&page=2");
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("目标课件（#999 · 第 2 页）已移除或不可用");
+  expect(within(alert).getByRole("button", { name: "返回" })).toBeVisible();
+
+  await user.click(within(alert).getByRole("button", { name: "清除定位" }));
+  expect(screen.queryByText(/已移除或不可用/)).not.toBeInTheDocument();
+  expect(location.search).toBe("?course=12");
+});
+
+it("shows clear warning banner when deep-link ?page=99 exceeds actual slide count", async () => {
+  history.replaceState({}, "", "/teacher/courseware?course=12&material=9&page=99");
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) {
+      return json({
+        pages: [1, 2, 3].map((n) => ({
+          page_no: n,
+          title: `第${n}页`,
+          has_text: true,
+          source_chars: 10,
+          source_text: `内容 ${n}`,
+          raw_text: `内容 ${n}`,
+          digest: { title: `第${n}页`, topic: "", tags: [], text: `内容 ${n}`, status: "draft", source: "ai", image_state: "none", model: "m" },
+          narration: null,
+        })),
+        coverage: { pages: 3, covered: 0, missing: 3, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+      });
+    }
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+
+  expect(await screen.findByText(/原定位第 99 页已超出当前课件页数（共 3 页）/)).toBeVisible();
+  expect(screen.getByText("第 3 / 3 页")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "关闭页码提示" }));
+  expect(screen.queryByText(/原定位第 99 页已超出当前课件页数/)).not.toBeInTheDocument();
 });

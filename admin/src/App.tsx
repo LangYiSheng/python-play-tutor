@@ -2,6 +2,8 @@ import { TablePreferences } from "@/components/management-table";
 import { ClassPicker } from "@/components/class-picker";
 import { useState, useEffect, lazy, Suspense, type ReactNode } from "react";
 import {
+  AlertTriangle,
+  Bot,
   GraduationCap,
   Compass,
   School,
@@ -72,9 +74,11 @@ import { openTownPreview } from "@/lib/town-preview";
 import type { User, Classroom } from "@/lib/types";
 import { CoursePicker } from "@/pages/course-workspace";
 import { CourseGuide, type GuideTarget } from "@/pages/course-guide";
-import { InsightsPage } from "@/features/analytics/insights-page";
+import { InsightsPage, type AnalyticsTarget } from "@/features/analytics/insights-page";
 import { TaskDetailsPage } from "@/features/analytics/details-page";
 import { GradesPage } from "@/features/analytics/grades-page";
+import { MistakesPage } from "@/features/analytics/mistakes-page";
+import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
 import { useResource } from "@/lib/use-resource";
 import type { CourseInstance } from "@/lib/types";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -102,11 +106,14 @@ const globalNav = [
   { key: "system", title: "全站设置", icon: Settings },
 ] as const;
 const guideNav = { key: "guide", title: "开课引导", icon: Compass } as const;
-const statisticsNav = [
-  { key: "insights", title: "学情洞察", icon: ChartNoAxesCombined },
+const statisticsRoot = { key: "insights", title: "学情统计", icon: ChartNoAxesCombined } as const;
+const statisticsChildren = [
   { key: "details", title: "任务点明细", icon: List },
   { key: "grades", title: "学生成绩", icon: IdCard },
+  { key: "mistakes", title: "错题与薄弱点", icon: AlertTriangle },
+  { key: "assistant-stats", title: "AI 助教统计", icon: Bot },
 ] as const;
+const statisticsNav = [statisticsRoot, ...statisticsChildren] as const;
 const classNav = [
   { key: "classes", title: "班级管理", icon: School },
   { key: "teaching", title: "定时开放", icon: CalendarDays },
@@ -190,16 +197,50 @@ export default function App() {
 function pageFallback(target: Page) {
   if (target === "content-graph") return <GraphSkeleton />;
   if (target === "courseware" || target === "activities") return <WorkspaceSkeleton />;
-  if (target === "insights" || target === "details" || target === "grades") return <DashboardSkeleton />;
+  if (
+    target === "insights" ||
+    target === "details" ||
+    target === "grades" ||
+    target === "mistakes" ||
+    target === "assistant-stats"
+  ) {
+    return <DashboardSkeleton />;
+  }
   if (target === "system") return <SettingsSkeleton />;
   if (target === "guide") return <GuideSkeleton />;
   return <TableSkeleton />;
 }
-function SidebarGroup({ id, label, icon: Icon, active, sidebar, expandSidebar, children }: {
-  id: string; label: string; icon: typeof Settings; active: boolean; sidebar: boolean;
-  expandSidebar: () => void; children: ReactNode;
+function readRouteClassroomId(search: string): number | null {
+  const raw = Number(new URLSearchParams(search).get("classroom_id"));
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+}
+function SidebarGroup({
+  id,
+  label,
+  icon: Icon,
+  href,
+  exactActive = false,
+  active,
+  sidebar,
+  expandSidebar,
+  onNavigate,
+  children,
+}: {
+  id: string;
+  label: string;
+  icon: typeof Settings;
+  href?: string;
+  exactActive?: boolean;
+  active: boolean;
+  sidebar: boolean;
+  expandSidebar: () => void;
+  onNavigate?: () => void;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(active);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
   const expanded = sidebar && open;
   return (
     <Collapsible
@@ -210,17 +251,55 @@ function SidebarGroup({ id, label, icon: Icon, active, sidebar, expandSidebar, c
         setOpen(next);
       }}
     >
-      <CollapsibleTrigger
-        type="button"
-        className="nav-group-trigger"
-        aria-label={label}
-        title={sidebar ? undefined : label}
-        data-current={active || undefined}
-      >
-        <Icon size={18} aria-hidden />
-        <span className="nav-text">{label}</span>
-        <ChevronDown size={15} aria-hidden className="group-chevron" />
-      </CollapsibleTrigger>
+      {href && onNavigate ? (
+        <div
+          className="nav-group-row"
+          data-current={active || undefined}
+          data-exact={exactActive || undefined}
+          data-collapsed={!expanded || undefined}
+        >
+          <a
+            href={href}
+            className="nav-group-link"
+            aria-label={label}
+            title={sidebar ? undefined : label}
+            aria-current={exactActive ? "page" : active ? "location" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!sidebar) expandSidebar();
+              setOpen(true);
+              onNavigate();
+            }}
+          >
+            <Icon size={18} aria-hidden />
+            <span className="nav-text">{label}</span>
+          </a>
+          <CollapsibleTrigger
+            type="button"
+            className="nav-group-toggle"
+            aria-label={expanded ? `收起${label}子菜单` : `展开${label}子菜单`}
+            title={sidebar ? (expanded ? `收起${label}子菜单` : `展开${label}子菜单`) : undefined}
+            aria-expanded={expanded}
+            aria-controls={id}
+            tabIndex={sidebar ? undefined : -1}
+            aria-hidden={sidebar ? undefined : true}
+          >
+            <ChevronDown size={15} aria-hidden className="group-chevron" />
+          </CollapsibleTrigger>
+        </div>
+      ) : (
+        <CollapsibleTrigger
+          type="button"
+          className="nav-group-trigger"
+          aria-label={label}
+          title={sidebar ? undefined : label}
+          data-current={active || undefined}
+        >
+          <Icon size={18} aria-hidden />
+          <span className="nav-text">{label}</span>
+          <ChevronDown size={15} aria-hidden className="group-chevron" />
+        </CollapsibleTrigger>
+      )}
       <CollapsibleContent id={id}>
         <div className="nav-children">{children}</div>
       </CollapsibleContent>
@@ -247,6 +326,7 @@ function Workbench() {
   const [packageRevision, setPackageRevision] = useState(0);
   const [recentCourse, setRecentCourse] = useState<Pick<CourseInstance, "id" | "name"> | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);
+  const [routeSearch, setRouteSearch] = useState(() => location.search);
   async function exportCourse(course: CourseInstance) {
     if (exporting !== null) return;
     const session = token();
@@ -322,11 +402,16 @@ function Workbench() {
     if (!courseNav.some(item => item.key === next)) return `/teacher/${next}`;
     const params = new URLSearchParams();
     params.set("course", String(cid));
-    if (room) params.set("class", String(room));
+    const roomScoped = ["students", "teaching", "judge", "details", "grades", "activities"].includes(next);
+    if (room && roomScoped) params.set("class", String(room));
     if (extra) {
       for (const [k, v] of Object.entries(extra)) params.set(k, v);
     }
     return `/teacher/${next}?${params}`;
+  }
+  function pushUrl(url: string, state: unknown = {}) {
+    history.pushState(state, "", url);
+    setRouteSearch(new URL(url, location.origin).search);
   }
   function openNewClassDialog() {
     setError("");
@@ -417,6 +502,7 @@ function Workbench() {
         const next = currentPage();
         setCourseId(Number(new URLSearchParams(location.search).get("course")));
         setRequestedClass(Number(new URLSearchParams(location.search).get("class")) || null);
+        setRouteSearch(location.search);
         setPage(user?.role !== "admin" && globalNav.some(item => item.key === next) ? returnToCourses() : next);
       }
       else history.pushState({}, "", pageUrl(page));
@@ -428,7 +514,7 @@ function Workbench() {
     if (next !== page && !canLeave()) return;
     if (window.matchMedia?.("(max-width: 700px)").matches) setSidebar(false);
     if (next === page) return;
-    history.pushState({}, "", pageUrl(next));
+    pushUrl(pageUrl(next));
     setPage(next);
     if (next === "courses") courses.reload();
   }
@@ -493,11 +579,12 @@ function Workbench() {
   async function enterTown(id: number) {
     const capturedToken = token();
     setOpeningTown(true);
-    setError("");
     try {
       await openTownPreview(id);
     } catch (e) {
-      if (capturedToken === token()) setError(errorMessage(e));
+      if (capturedToken === token()) {
+        toast.add({ title: errorMessage(e), type: "warning" });
+      }
     } finally {
       setOpeningTown(false);
     }
@@ -550,6 +637,39 @@ function Workbench() {
       onClick={event => { event.preventDefault(); navigate(key); }}><Icon size={18} aria-hidden /><span className="nav-text">{title}</span></a>;
   }
   function link(item: NavItem) { return navLink(item, item.key === page); }
+  function openAnalyticsTarget(target: AnalyticsTarget, roomId?: number | null) {
+    if (!course || !canLeave()) return;
+    if (target === "details" || target === "grades") {
+      const targetRoom = roomId ?? classroomId;
+      if (roomId !== undefined && roomId !== null) setRequestedClass(roomId);
+      pushUrl(pageUrl(target, course.id, targetRoom));
+      setPage(target);
+      return;
+    }
+    const extra = roomId ? { classroom_id: String(roomId) } : undefined;
+    pushUrl(pageUrl(target, course.id, null, extra));
+    setPage(target);
+  }
+  function openCoursewarePage(materialId: number, pageNo?: number | null) {
+    if (!course || !canLeave()) return;
+    const extra: Record<string, string> = { material: String(materialId) };
+    if (pageNo && pageNo > 0) extra.page = String(pageNo);
+    pushUrl(pageUrl("courseware", course.id, null, extra));
+    setPage("courseware");
+  }
+  function openQuestionBank(opts?: {
+    questionId?: string | null;
+    chapterId?: number | null;
+    pointId?: number | null;
+  }) {
+    if (!course || !canLeave()) return;
+    const extra: Record<string, string> = { tab: "bank" };
+    if (opts?.questionId) extra.question = opts.questionId;
+    if (opts?.pointId) extra.point = String(opts.pointId);
+    if (opts?.chapterId) extra.chapter = String(opts.chapterId);
+    pushUrl(pageUrl("assessments", course.id, null, extra));
+    setPage("assessments");
+  }
   function renderPage() {
     if (!allowed) return <ErrorNotice message="此页面仅管理员可访问。" />;
     switch (page) {
@@ -606,22 +726,46 @@ function Workbench() {
       onNavigate={(target: GuideTarget, extra) => {
         if (!canLeave()) return;
         if (guideClassroomId !== null) setRequestedClass(guideClassroomId);
-        history.pushState({}, "", pageUrl(target, course.id, guideClassroomId, extra));
+        pushUrl(pageUrl(target, course.id, guideClassroomId, extra));
         setPage(target);
       }}
     />;
-    if (page === "insights") return <InsightsPage courseId={course.id} onOpenClassAnalytics={(roomId, target) => {
-      if (!canLeave()) return;
-      setRequestedClass(roomId);
-      history.pushState({}, "", pageUrl(target, course.id, roomId));
-      setPage(target);
-    }}/>;
+    if (page === "insights") {
+      return (
+        <InsightsPage
+          courseId={course.id}
+          onOpenClassAnalytics={(roomId, target) => openAnalyticsTarget(target, roomId)}
+          onNavigateAnalytics={(target, roomId) => openAnalyticsTarget(target, roomId)}
+        />
+      );
+    }
+    if (page === "mistakes") {
+      return (
+        <MistakesPage
+          key={course.id}
+          courseId={course.id}
+          initialClassroomId={readRouteClassroomId(routeSearch)}
+          onOpenCoursewarePage={openCoursewarePage}
+          onOpenQuestionBank={openQuestionBank}
+        />
+      );
+    }
+    if (page === "assistant-stats") {
+      return (
+        <AssistantStatsPage
+          key={course.id}
+          courseId={course.id}
+          initialClassroomId={readRouteClassroomId(routeSearch)}
+          onOpenCoursewarePage={openCoursewarePage}
+        />
+      );
+    }
     if (page === "activities") return <LearningTasks
       courseId={course.id}
       classroomId={classroomId}
       onOpenRelease={(chapterId) => {
         if (!canLeave()) return;
-        history.pushState({}, "", pageUrl("teaching", course.id, classroomId, { chapter: String(chapterId) }));
+        pushUrl(pageUrl("teaching", course.id, classroomId, { chapter: String(chapterId) }));
         setPage("teaching");
       }}
     />;
@@ -632,7 +776,7 @@ function Workbench() {
       <div className="flex justify-center pb-8"><Button onClick={openNewClassDialog}>创建班级</Button></div>
     </div>;
     if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Students classroomId={classroom!.id} archived={isArchivedClassroom}/></>;
-    if (page === "details") return <TaskDetailsPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} />;
+    if (page === "details") return <TaskDetailsPage courseId={course.id} classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} />;
     if (page === "grades") return <GradesPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} onOpenJudge={() => navigate("judge")} />;
     if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id} archived={isArchivedClassroom}/>;
     if (page === "judge") return <Judge classroomId={classroom!.id} canManage={false} />;
@@ -646,10 +790,15 @@ function Workbench() {
       return (
         <Courseware
           courseId={course.id}
-          classrooms={classes === null ? null : inCourseAll}
-          classroomsError={classError}
-          onReloadClassrooms={() => setClassListRevision((v) => v + 1)}
-          defaultClassroomId={classroomId}
+          routeSearch={routeSearch}
+        />
+      );
+    }
+    if (page === "assessments") {
+      return (
+        <Assessments
+          courseId={course.id}
+          routeSearch={routeSearch}
         />
       );
     }
@@ -657,10 +806,24 @@ function Workbench() {
     const Screen = courseScreens[page as keyof typeof courseScreens];
     return <Screen courseId={course.id} />;
   }
-  function group(id: string, label: string, icon: typeof Settings, items: typeof statisticsNav | typeof settingsNav) {
-    const active = items.some(item => item.key === page);
-    return <SidebarGroup key={`${courseId}:${id}:${active}`} id={id} label={label} icon={icon}
-      active={active} sidebar={sidebar} expandSidebar={() => setSidebar(true)}>{items.map(link)}</SidebarGroup>;
+  function statisticsGroup() {
+    const active = statisticsNav.some(item => item.key === page);
+    return (
+      <SidebarGroup
+        key={`${courseId}:statistics-nav`}
+        id="statistics-nav"
+        label={statisticsRoot.title}
+        icon={statisticsRoot.icon}
+        href={pageUrl(statisticsRoot.key, courseId, null)}
+        exactActive={page === statisticsRoot.key}
+        active={active}
+        sidebar={sidebar}
+        expandSidebar={() => setSidebar(true)}
+        onNavigate={() => navigate(statisticsRoot.key)}
+      >
+        {statisticsChildren.map(link)}
+      </SidebarGroup>
+    );
   }
   const hub = page === "courses" || page === "packages";
   const brand = (<a
@@ -728,7 +891,7 @@ function Workbench() {
           {course && !globalPage && <nav aria-label="课程导航">
             {link(guideNav)}
             {navLink(classNav[0], page === "classes" || page === "students")}
-            {group("statistics-nav", "学情统计", ChartNoAxesCombined, statisticsNav)}
+            {statisticsGroup()}
             {link(classNav[1])}
             <p className="nav-label">课程内容</p>{contentNav.map(link)}
             <div className="course-settings-nav">{settingsNav.map(link)}</div>

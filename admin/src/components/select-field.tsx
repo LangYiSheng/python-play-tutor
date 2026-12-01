@@ -1,7 +1,10 @@
 import { Children, isValidElement, type ComponentProps, type ReactNode } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-type Props = Pick<ComponentProps<"button">, "id" | "aria-label" | "aria-labelledby" | "disabled" | "className"> & {
+type Props = Pick<
+  ComponentProps<"button">,
+  "id" | "aria-label" | "aria-labelledby" | "aria-invalid" | "disabled" | "className" | "ref"
+> & {
   value: string | number;
   onValueChange: (value: string) => void;
   children: ReactNode;

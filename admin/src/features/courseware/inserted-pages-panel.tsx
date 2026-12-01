@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -19,6 +19,11 @@ import { WorkspaceSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -140,6 +145,13 @@ export function InsertedPagesPanel({
   );
 
   const [draft, setDraft] = useState<EditorDraft | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [pendingFocusField, setPendingFocusField] = useState<{
+    target: "after" | "review";
+    seq: number;
+  } | null>(null);
+  const afterSelectRef = useRef<HTMLButtonElement | null>(null);
+  const reviewSelectRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState("");
   const [actionError, setActionError] = useState("");
   const [recommendOpen, setRecommendOpen] = useState(false);
@@ -188,6 +200,29 @@ export function InsertedPagesPanel({
       onSelectPageId(sortedItems[0]?.id ?? null);
     }
   }, [selectedItem, sortedItems, selectedPageId, onSelectPageId, draft?.mode]);
+
+  useEffect(() => {
+    setAdvancedOpen(false);
+    setPendingFocusField(null);
+  }, [draft?.mode, draft?.id]);
+
+  useEffect(() => {
+    if (!pendingFocusField || !advancedOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const targetEl =
+        pendingFocusField.target === "after"
+          ? afterSelectRef.current
+          : reviewSelectRef.current;
+      targetEl?.focus();
+      setPendingFocusField(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingFocusField, advancedOpen]);
+
+  function focusAdvancedField(target: "after" | "review") {
+    setAdvancedOpen(true);
+    setPendingFocusField((prev) => ({ target, seq: (prev?.seq ?? 0) + 1 }));
+  }
 
   const requiredCount = sortedItems.filter((item) => item.required).length;
 
@@ -363,10 +398,12 @@ export function InsertedPagesPanel({
     if (!draft || busy) return;
     if (!hasAvailablePages || !availablePageNos.includes(draft.afterPageNo)) {
       setActionError("当前插入位置不在本课件有效页码范围内，请选择有效的课件页码。");
+      focusAdvancedField("after");
       return;
     }
     if (draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo)) {
       setActionError("答错回溯页码不在本课件有效页码范围内，请重新选择。");
+      focusAdvancedField("review");
       return;
     }
     const questionIds = draft.questions.map((q) => q.id);
@@ -525,7 +562,7 @@ export function InsertedPagesPanel({
           return (
             <div
               key={item.id}
-              className={`ml-3 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+              className={`flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors motion-reduce:transition-none ${
                 isSelected
                   ? "border-primary bg-primary/8 text-foreground shadow-2xs"
                   : "border-primary/25 bg-primary/[0.03] hover:border-primary/45 hover:bg-primary/[0.06]"
@@ -787,8 +824,8 @@ export function InsertedPagesPanel({
                 </div>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1 sm:col-span-2">
+              <div className="space-y-3">
+                <div className="space-y-1">
                   <Label htmlFor="inserted-page-title" className="text-xs">插页标题</Label>
                   <Input
                     id="inserted-page-title"
@@ -801,95 +838,139 @@ export function InsertedPagesPanel({
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <Label htmlFor="inserted-page-after" className="text-xs">插入位置</Label>
-                  <SelectField
-                    id="inserted-page-after"
-                    aria-label="插入位置"
-                    value={String(draft.afterPageNo)}
-                    disabled={Boolean(busy) || !hasAvailablePages}
-                    onValueChange={(v) =>
-                      setDraft((prev) =>
-                        prev ? { ...prev, afterPageNo: Number(v) || availablePageNos[0] || prev.afterPageNo } : prev,
-                      )
-                    }
-                    className="h-8 text-xs"
+                <Collapsible
+                  open={advancedOpen}
+                  onOpenChange={setAdvancedOpen}
+                  className="rounded-lg border bg-muted/15"
+                >
+                  <CollapsibleTrigger
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/40 rounded-lg"
                   >
-                    {!availablePageNos.includes(draft.afterPageNo) && (
-                      <option value={draft.afterPageNo}>
-                        第 {draft.afterPageNo} 页 PPT 后（原页不存在）
-                      </option>
-                    )}
-                    {availablePageNos.map((no) => (
-                      <option key={no} value={no}>
-                        第 {no} 页 PPT 后
-                      </option>
-                    ))}
-                  </SelectField>
-                </div>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="shrink-0 font-medium text-foreground">
+                        位置、回溯与知识点设置
+                      </span>
+                      <span className="min-w-0 truncate text-muted-foreground tabular-nums">
+                        {`第 ${draft.afterPageNo} 页后 · ${
+                          draft.reviewPageNo ? `回溯 P${draft.reviewPageNo}` : "默认回溯"
+                        } · ${
+                          draft.knowledgePointId
+                            ? cleanGraphLabel(
+                                materialPoints.find((pt) => pt.id === draft.knowledgePointId)?.title ?? "已选知识点",
+                              )
+                            : "不限定知识点"
+                        }`}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      size={14}
+                      aria-hidden="true"
+                      className={`shrink-0 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                        advancedOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="grid gap-3 border-t px-3 py-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <Label htmlFor="inserted-page-after" className="text-xs">插入位置</Label>
+                        <SelectField
+                          ref={afterSelectRef}
+                          id="inserted-page-after"
+                          aria-label="插入位置"
+                          aria-invalid={!availablePageNos.includes(draft.afterPageNo) || undefined}
+                          value={String(draft.afterPageNo)}
+                          disabled={Boolean(busy) || !hasAvailablePages}
+                          onValueChange={(v) =>
+                            setDraft((prev) =>
+                              prev ? { ...prev, afterPageNo: Number(v) || availablePageNos[0] || prev.afterPageNo } : prev,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        >
+                          {!availablePageNos.includes(draft.afterPageNo) && (
+                            <option value={draft.afterPageNo}>
+                              第 {draft.afterPageNo} 页 PPT 后（原页不存在）
+                            </option>
+                          )}
+                          {availablePageNos.map((no) => (
+                            <option key={no} value={no}>
+                              第 {no} 页 PPT 后
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
 
-                <div className="space-y-1">
-                  <Label htmlFor="inserted-page-review" className="text-xs">答错回溯页码</Label>
-                  <SelectField
-                    id="inserted-page-review"
-                    aria-label="答错回溯页码"
-                    value={draft.reviewPageNo ? String(draft.reviewPageNo) : "auto"}
-                    disabled={Boolean(busy) || !hasAvailablePages}
-                    onValueChange={(v) =>
-                      setDraft((prev) =>
-                        prev ? { ...prev, reviewPageNo: v === "auto" ? null : Number(v) } : prev,
-                      )
-                    }
-                    className="h-8 text-xs"
-                  >
-                    <option value="auto">默认（知识点起始页 / 当前页）</option>
-                    {draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo) && (
-                      <option value={draft.reviewPageNo}>
-                        回溯到第 {draft.reviewPageNo} 页（原页不存在）
-                      </option>
-                    )}
-                    {availablePageNos.map((no) => (
-                      <option key={no} value={no}>
-                        回溯到第 {no} 页
-                      </option>
-                    ))}
-                  </SelectField>
-                </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="inserted-page-review" className="text-xs">答错回溯页码</Label>
+                        <SelectField
+                          ref={reviewSelectRef}
+                          id="inserted-page-review"
+                          aria-label="答错回溯页码"
+                          aria-invalid={
+                            (draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo)) || undefined
+                          }
+                          value={draft.reviewPageNo ? String(draft.reviewPageNo) : "auto"}
+                          disabled={Boolean(busy) || !hasAvailablePages}
+                          onValueChange={(v) =>
+                            setDraft((prev) =>
+                              prev ? { ...prev, reviewPageNo: v === "auto" ? null : Number(v) } : prev,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        >
+                          <option value="auto">默认（知识点起始页 / 当前页）</option>
+                          {draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo) && (
+                            <option value={draft.reviewPageNo}>
+                              回溯到第 {draft.reviewPageNo} 页（原页不存在）
+                            </option>
+                          )}
+                          {availablePageNos.map((no) => (
+                            <option key={no} value={no}>
+                              回溯到第 {no} 页
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
 
-                <div className="space-y-1 sm:col-span-2">
-                  <Label htmlFor="inserted-page-kp" className="text-xs">关联知识点</Label>
-                  <SelectField
-                    id="inserted-page-kp"
-                    aria-label="关联知识点"
-                    value={draft.knowledgePointId ? String(draft.knowledgePointId) : "none"}
-                    disabled={Boolean(busy)}
-                    onValueChange={(v) => {
-                      const nextKpId = v === "none" ? null : Number(v);
-                      const pt = materialPoints.find((p) => p.id === nextKpId);
-                      const kpPages = (
-                        pt?.sources.find((s) => s.material_id === materialId)?.pages ?? []
-                      ).filter((p) => availablePageNos.includes(p));
-                      setDraft((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              knowledgePointId: nextKpId,
-                              reviewPageNo:
-                                kpPages.length > 0 ? Math.min(...kpPages) : prev.reviewPageNo,
-                            }
-                          : prev,
-                      );
-                    }}
-                    className="h-8 text-xs"
-                  >
-                    <option value="none">不限定知识点</option>
-                    {materialPoints.map((pt) => (
-                      <option key={pt.id} value={pt.id}>
-                        {cleanGraphLabel(pt.title)}
-                      </option>
-                    ))}
-                  </SelectField>
-                </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <Label htmlFor="inserted-page-kp" className="text-xs">关联知识点</Label>
+                        <SelectField
+                          id="inserted-page-kp"
+                          aria-label="关联知识点"
+                          value={draft.knowledgePointId ? String(draft.knowledgePointId) : "none"}
+                          disabled={Boolean(busy)}
+                          onValueChange={(v) => {
+                            const nextKpId = v === "none" ? null : Number(v);
+                            const pt = materialPoints.find((p) => p.id === nextKpId);
+                            const kpPages = (
+                              pt?.sources.find((s) => s.material_id === materialId)?.pages ?? []
+                            ).filter((p) => availablePageNos.includes(p));
+                            setDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    knowledgePointId: nextKpId,
+                                    reviewPageNo:
+                                      kpPages.length > 0 ? Math.min(...kpPages) : prev.reviewPageNo,
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className="h-8 text-xs"
+                        >
+                          <option value="none">不限定知识点</option>
+                          {materialPoints.map((pt) => (
+                            <option key={pt.id} value={pt.id}>
+                              {cleanGraphLabel(pt.title)}
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
               </div>
 
               <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">

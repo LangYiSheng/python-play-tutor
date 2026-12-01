@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
 import { render } from "./render-with-toasts";
@@ -155,7 +155,7 @@ it("simplifies chapter tree actions into compact dropdown, animates collapse, an
   await user.click(screen.getByRole("button", { name: "打开工作区" }));
   expect(await screen.findByRole("tab", { name: "原文整理" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "随堂练习" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "错点统计" })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "错点统计" })).not.toBeInTheDocument();
 
   // Top bar moves low-frequency actions into '更多' dropdown
   await user.click(screen.getByRole("button", { name: "更多资料操作" }));
@@ -181,7 +181,7 @@ it("simplifies chapter tree actions into compact dropdown, animates collapse, an
   // Reopen tour and jump from step 4 to '随堂练习' tab
   await user.click(screen.getByRole("button", { name: "页面使用教程" }));
   const tourAgain = await screen.findByRole("dialog", { name: "课件工作台使用教程" });
-  await user.click(within(tourAgain).getByRole("button", { name: /随堂练习插页与错点统计/ }));
+  await user.click(within(tourAgain).getByRole("button", { name: /随堂练习插页编排/ }));
   await user.click(within(tourAgain).getByRole("button", { name: "前往这一步" }));
   expect(await screen.findByRole("button", { name: "按知识点一键推荐插页" })).toBeVisible();
 });
@@ -411,12 +411,43 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
   await waitFor(() =>
     expect(calls.some((c) => c.url.endsWith("/inserted-pages/apply-recommendations"))).toBe(true),
   );
-  expect(await screen.findByRole("tab", { name: "随堂练习（1）" })).toBeVisible();
+  const insertedTab1 = await screen.findByRole("tab", { name: /^随堂练习\s*1$/ });
+  expect(insertedTab1).toBeVisible();
+  expect(insertedTab1.textContent).not.toContain("（1）");
+  expect(insertedTab1.querySelector('[data-slot="badge"]')).toHaveTextContent("1");
 
-  // Verify slide rail shows '练' badge on page 2 and clicking it returns to '随堂练习'
+  // Outline exercise card aligns flush with normal PPT rows (no ml-3 indent)
+  const outlineAside = screen.getByLabelText("课件与插页页面大纲");
+  const outlineCard = within(outlineAside).getByText("变量概念 · 随堂练习").closest("div.rounded-lg")!;
+  expect(outlineCard.className).not.toContain("ml-3");
+
+  // Verify slide rail embeds inserted page as an independent full-width row (no '练1' badge)
+  // Single-click arms it with hint; clicking another slide cancels arming; second click or double-click jumps to editor
   await user.click(screen.getByRole("tab", { name: "原文整理" }));
-  const railBadge = await screen.findByRole("button", { name: /查看第 2 页后的随堂练习（1 题）/ });
-  await user.click(railBadge);
+  const rail = await screen.findByLabelText("幻灯片页码概览");
+  expect(within(rail).queryByText(/^练\d*$/)).not.toBeInTheDocument();
+  const railExerciseRow = await within(rail).findByRole("button", { name: /变量概念 · 随堂练习/ });
+  expect(railExerciseRow).toHaveAttribute("aria-pressed", "false");
+
+  await user.click(railExerciseRow);
+  expect(railExerciseRow).toHaveAttribute("aria-pressed", "true");
+  expect(within(rail).getByText("再点一次前往编辑随堂练习")).toBeVisible();
+  expect(screen.queryByLabelText("随堂练习插页配置")).not.toBeInTheDocument();
+
+  // Clicking another slide disarms the exercise row
+  await user.click(within(rail).getByRole("button", { name: /第 1 页/ }));
+  expect(within(rail).queryByText("再点一次前往编辑随堂练习")).not.toBeInTheDocument();
+
+  // Clicking twice opens the inserted page editor
+  await user.click(railExerciseRow);
+  expect(within(rail).getByText("再点一次前往编辑随堂练习")).toBeVisible();
+  await user.click(railExerciseRow);
+  expect(await screen.findByLabelText("随堂练习插页配置")).toBeVisible();
+
+  // Double-clicking directly opens the inserted page editor too
+  await user.click(screen.getByRole("tab", { name: "原文整理" }));
+  const railAgain = await screen.findByLabelText("幻灯片页码概览");
+  fireEvent.doubleClick(within(railAgain).getByRole("button", { name: /变量概念 · 随堂练习/ }));
   expect(await screen.findByLabelText("随堂练习插页配置")).toBeVisible();
 
   // Single-page required switch invokes PATCH /required with page_ids
@@ -453,7 +484,7 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
   await waitFor(() =>
     expect(calls.some((c) => c.url.endsWith("/inserted-pages") && c.method === "POST")).toBe(true),
   );
-  expect(await screen.findByRole("tab", { name: "随堂练习（2）" })).toBeVisible();
+  expect(await screen.findByRole("tab", { name: /^随堂练习\s*2$/ })).toBeVisible();
 
   // Trigger AI generation & teacher approval from recommend dialog's empty-bank KP
   await user.click(screen.getByRole("button", { name: "按知识点一键推荐插页" }));
@@ -481,168 +512,12 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
       }),
     ],
   });
-  expect(await screen.findByRole("tab", { name: "随堂练习（3）" })).toBeVisible();
+  expect(await screen.findByRole("tab", { name: /^随堂练习\s*3$/ })).toBeVisible();
 });
 
-it("loads exercise stats lazily on tab switch, supports switching to archived classrooms, and jumps to PPT slide", async () => {
-  const statsRequests: string[] = [];
-
-  vi.stubGlobal("fetch", async (path: string) => {
-    const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
-    if (url.pathname.endsWith("/materials")) return json([deck]);
-    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
-    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
-    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
-    if (url.pathname.endsWith("/narrations/job")) {
-      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
-    }
-    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
-    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
-    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
-    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
-
-    if (url.pathname.includes("/inserted-page-stats")) {
-      statsRequests.push(url.pathname);
-      if (url.pathname.includes("/classrooms/20/")) {
-        return json({
-          classroom_id: 20,
-          classroom_name: "2025秋一班",
-          classroom_status: "archived",
-          material_id: 9,
-          material_title: deck.title,
-          summary: {
-            inserted_page_count: 1,
-            question_count: 2,
-            participating_students: 28,
-            total_students: 30,
-            total_attempts: 70,
-            first_attempt_count: 56,
-            first_attempt_correct_rate: 0.5,
-            latest_correct_rate: 0.85,
-          },
-          knowledge_points: [
-            {
-              knowledge_point_id: 82,
-              knowledge_point_title: "命名规则",
-              pages: [3],
-              review_page_no: 3,
-              after_page_no: 3,
-              attempt_students: 28,
-              first_attempts: 28,
-              first_wrong_count: 16,
-              first_accuracy: 0.43,
-              first_error_rate: 0.57,
-              total_attempts: 40,
-              wrong_attempts: 20,
-              retry_count: 12,
-              latest_accuracy: 0.86,
-            },
-          ],
-          questions: [
-            {
-              inserted_page_id: 102,
-              inserted_page_title: "命名规则 · 随堂练习",
-              after_page_no: 3,
-              review_page_no: 3,
-              knowledge_point_id: 82,
-              knowledge_point_title: "命名规则",
-              question_id: "q-2",
-              question_title: "标识符数字开头陷阱",
-              question_kind: "single_choice",
-              attempt_students: 28,
-              first_attempts: 28,
-              first_correct_count: 12,
-              first_wrong_count: 16,
-              first_accuracy: 0.43,
-              first_error_rate: 0.57,
-              total_attempts: 40,
-              retry_count: 12,
-              latest_correct_count: 24,
-              latest_accuracy: 0.86,
-            },
-          ],
-        });
-      }
-      return json({
-        classroom_id: 10,
-        classroom_name: "2026春一班",
-        classroom_status: "active",
-        material_id: 9,
-        material_title: deck.title,
-        summary: {
-          inserted_page_count: 1,
-          question_count: 1,
-          participating_students: 18,
-          total_students: 20,
-          total_attempts: 26,
-          first_attempt_count: 18,
-          first_attempt_correct_rate: 0.67,
-          latest_correct_rate: 0.9,
-        },
-        knowledge_points: [
-          {
-            knowledge_point_id: 81,
-            knowledge_point_title: "变量概念",
-            pages: [2],
-            review_page_no: 2,
-            after_page_no: 2,
-            attempt_students: 18,
-            first_attempts: 18,
-            first_wrong_count: 6,
-            first_accuracy: 0.67,
-            first_error_rate: 0.33,
-            total_attempts: 26,
-            wrong_attempts: 8,
-            retry_count: 8,
-            latest_accuracy: 0.9,
-          },
-        ],
-        questions: [],
-      });
-    }
-    return json({});
-  });
-
-  const classrooms = [
-    { id: 10, course_id: 12, name: "2026春一班", teacher_id: 2, status: "active" as const },
-    { id: 20, course_id: 12, name: "2025秋一班", teacher_id: 2, status: "archived" as const },
-  ];
-
-  const user = userEvent.setup();
-  render(<CoursewarePage courseId={12} classrooms={classrooms} defaultClassroomId={10} />);
-  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
-  expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
-
-  // Stats endpoint must NOT be called before switching to '错点统计'
-  expect(statsRequests).toHaveLength(0);
-
-  await user.click(screen.getByRole("tab", { name: "错点统计" }));
-  const kpSection = await screen.findByLabelText("高频易错知识点排行");
-  expect(await within(kpSection).findByText("变量概念")).toBeVisible();
-  expect(statsRequests).toEqual(["/api/teacher/classrooms/10/materials/9/inserted-page-stats"]);
-
-  // Switch to archived classroom via ClassPicker
-  await user.click(screen.getByRole("button", { name: "当前班级" }));
-  const archivedSub = await screen.findByRole("menuitem", { name: /已归档/ });
-  archivedSub.focus();
-  await user.keyboard("{ArrowRight}");
-  await user.click(await screen.findByRole("menuitemradio", { name: "2025秋一班" }));
-
-  expect(await screen.findByText("已归档 · 只读统计")).toBeVisible();
-  expect(await screen.findByText("标识符数字开头陷阱")).toBeVisible();
-  expect(statsRequests).toContain("/api/teacher/classrooms/20/materials/9/inserted-page-stats");
-
-  // Click '定位课件页' jumps directly back to slide 3 in the PPT viewer
-  await user.click(screen.getByRole("button", { name: "定位课件页" }));
-  expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
-});
-
-it("falls back to fetching course classrooms in stats tab and surfaces real AI draft errors", async () => {
-  const fetchedUrls: string[] = [];
+it("collapses advanced inserted-page fields by default with summary, omits removed stats tab, and surfaces real AI draft errors", async () => {
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
-    fetchedUrls.push(url.pathname + url.search);
     if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
@@ -654,36 +529,41 @@ it("falls back to fetching course classrooms in stats tab and surfaces real AI d
     if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
     if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
-    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
+    if (url.pathname.endsWith("/inserted-pages")) {
+      return json({
+        material_id: 9,
+        total_pages: 3,
+        items: [
+          {
+            id: 101,
+            material_id: 9,
+            after_page_no: 2,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "变量概念 · 随堂练习",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 1,
+            required: false,
+            config: { question_ids: ["q-1"] },
+            questions: [
+              {
+                id: "q-1",
+                title: "变量绑定基础题",
+                kind: "single_choice",
+                prompt: "题干",
+                options: ["A", "B"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            missing_question_ids: [],
+          },
+        ],
+      });
+    }
     if (url.pathname.endsWith("/inserted-pages/ai-draft") && init?.method === "POST") {
       return json({ detail: "作者期 AI 模型未配置，无法生成随堂草稿" }, 409);
-    }
-    if (url.pathname.endsWith("/classrooms")) {
-      return json([
-        { id: 31, course_id: 12, name: "兜底在教班", teacher_id: 2, status: "active" },
-        { id: 99, course_id: 999, name: "其他课程班", teacher_id: 2, status: "active" },
-      ]);
-    }
-    if (url.pathname.endsWith("/classrooms/31/materials/9/inserted-page-stats")) {
-      return json({
-        classroom_id: 31,
-        classroom_name: "兜底在教班",
-        classroom_status: "active",
-        material_id: 9,
-        material_title: deck.title,
-        summary: {
-          inserted_page_count: 0,
-          question_count: 0,
-          participating_students: 0,
-          total_students: 15,
-          total_attempts: 0,
-          first_attempt_count: 0,
-          first_attempt_correct_rate: null,
-          latest_correct_rate: null,
-        },
-        knowledge_points: [],
-        questions: [],
-      });
     }
     return json({});
   });
@@ -692,21 +572,30 @@ it("falls back to fetching course classrooms in stats tab and surfaces real AI d
   render(<CoursewarePage courseId={12} />);
   await user.click(await screen.findByRole("button", { name: "打开工作区" }));
 
+  // Removed '错点统计' tab is no longer rendered inside MaterialWorkspace
+  expect(screen.queryByRole("tab", { name: "错点统计" })).not.toBeInTheDocument();
+
+  await user.click(await screen.findByRole("tab", { name: /^随堂练习\s*1$/ }));
+  expect(await screen.findByLabelText("插页标题")).toHaveValue("变量概念 · 随堂练习");
+
+  // Advanced position/review/knowledge point fields are collapsed by default with concise summary
+  const advTrigger = screen.getByRole("button", { name: /位置、回溯与知识点设置/ });
+  expect(advTrigger).toHaveAttribute("aria-expanded", "false");
+  expect(advTrigger).toHaveTextContent("第 2 页后 · 回溯 P1 · 变量概念");
+  expect(screen.queryByRole("combobox", { name: "插入位置" })).not.toBeInTheDocument();
+
+  await user.click(advTrigger);
+  expect(advTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("combobox", { name: "插入位置" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "答错回溯页码" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "关联知识点" })).toBeVisible();
+
   // Check AI error honesty
-  await user.click(await screen.findByRole("tab", { name: "随堂练习" }));
   await user.click(screen.getByRole("button", { name: "手动插入练习页" }));
   await user.click(await screen.findByRole("button", { name: "AI 生题并审核" }));
   const aiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
   await user.click(within(aiDialog).getByRole("button", { name: "生成随堂题草稿" }));
   expect(await within(aiDialog).findByText("作者期 AI 模型未配置，无法生成随堂草稿")).toBeVisible();
-  await user.click(within(aiDialog).getByRole("button", { name: "取消" }));
-
-  // Verify fallback classrooms fetch only triggers on entering '错点统计'
-  expect(fetchedUrls.some((u) => u.includes("/classrooms"))).toBe(false);
-  await user.click(screen.getByRole("tab", { name: "错点统计" }));
-  expect(await screen.findByText("兜底在教班")).toBeVisible();
-  expect(fetchedUrls).toContain("/api/classrooms?include_archived=true");
-  expect(fetchedUrls).toContain("/api/teacher/classrooms/31/materials/9/inserted-page-stats");
 });
 
 it("preserves unsaved draft edits on single required toggle, retains cross-search picks, and avoids refetching recommendations on defaultRequired toggle", async () => {
@@ -862,14 +751,15 @@ it("preserves unsaved draft edits on single required toggle, retains cross-searc
   const user = userEvent.setup();
   render(<CoursewarePage courseId={12} />);
   await user.click(await screen.findByRole("button", { name: "打开工作区" }));
-  await user.click(await screen.findByRole("tab", { name: "随堂练习（1）" }));
+  await user.click(await screen.findByRole("tab", { name: /^随堂练习\s*1$/ }));
 
-  // 1. Edit unsaved title & review page, then toggle single required switch: unsaved edits must stay intact
+  // 1. Edit unsaved title & review page (inside collapsible), then toggle single required switch: unsaved edits must stay intact
   const titleInput = await screen.findByLabelText("插页标题");
   expect(titleInput).toHaveValue("初始标题");
   await user.clear(titleInput);
   await user.type(titleInput, "未保存的新标题");
-  const reviewSelect = screen.getByRole("combobox", { name: "答错回溯页码" });
+  await user.click(screen.getByRole("button", { name: /位置、回溯与知识点设置/ }));
+  const reviewSelect = await screen.findByRole("combobox", { name: "答错回溯页码" });
   await user.click(reviewSelect);
   await user.click(await screen.findByRole("option", { name: "回溯到第 1 页" }));
   expect(reviewSelect).toHaveTextContent("回溯到第 1 页");
@@ -1192,8 +1082,9 @@ it("handles 0-page empty decks, sparse real page numbers, and disables AI for un
   // Switch to uncategorized sparse deck (pages [2, 5, 8])
   await user.click(screen.getByRole("button", { name: "展开章节目录" }));
   await user.click(screen.getByRole("button", { name: /未关联章节稀疏课件/ }));
-  await user.click(await screen.findByRole("tab", { name: "随堂练习（1）" }));
+  await user.click(await screen.findByRole("tab", { name: /^随堂练习\s*1$/ }));
 
+  await user.click(await screen.findByRole("button", { name: /位置、回溯与知识点设置/ }));
   const afterSelect = await screen.findByRole("combobox", { name: "插入位置" });
   await user.click(afterSelect);
   const optionLabels = (await screen.findAllByRole("option")).map((o) => o.textContent?.trim());
@@ -1212,30 +1103,8 @@ it("handles 0-page empty decks, sparse real page numbers, and disables AI for un
   });
 });
 
-it("recovers from calibration on stats jump without snapping back on save, preserves archived classroom, paginates 11+ questions, and distinguishes classroom load error", async () => {
-  const retryClassrooms = vi.fn();
-  const twelveQuestions = Array.from({ length: 12 }, (_, idx) => ({
-    inserted_page_id: 102,
-    inserted_page_title: "命名规则 · 随堂练习",
-    after_page_no: 3,
-    review_page_no: 3,
-    knowledge_point_id: 82,
-    knowledge_point_title: "命名规则",
-    question_id: `q-${idx + 1}`,
-    question_title: `随堂明细题 ${idx + 1}`,
-    question_kind: "single_choice",
-    attempt_students: 20,
-    first_attempts: 20,
-    first_correct_count: 10,
-    first_wrong_count: 10,
-    first_accuracy: 0.5,
-    first_error_rate: 0.5,
-    total_attempts: 25,
-    retry_count: 5,
-    latest_correct_count: 18,
-    latest_accuracy: 0.9,
-  }));
-
+it("applies URL deep-link ?material=9&page=3 once without snapping back after saving edits on another slide", async () => {
+  history.replaceState({}, "", "/teacher/courseware?course=12&material=9&page=3");
   let digestSaveCount = 0;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -1243,10 +1112,14 @@ it("recovers from calibration on stats jump without snapping back on save, prese
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations/1/content") && init?.method === "PUT") {
       digestSaveCount += 1;
-      return json({ page_no: 1, title: "封面导入", topic: "主题 1", tags: ["变量"], text: "已修改第1页整理稿", source: "teacher" });
-    }
-    if (url.pathname.endsWith("/narrations/calibration")) {
-      return json({ material_id: 9, fixes: [], issues: [], tag_merges: [] });
+      return json({
+        page_no: 1,
+        title: "封面导入",
+        topic: "主题 1",
+        tags: ["变量"],
+        text: "已修改第1页整理稿",
+        source: "teacher",
+      });
     }
     if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
     if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
@@ -1258,125 +1131,11 @@ it("recovers from calibration on stats jump without snapping back on save, prese
     if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
     if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
-    if (url.pathname.includes("/classrooms/20/materials/9/inserted-page-stats")) {
-      return json({
-        classroom_id: 20,
-        classroom_name: "2025秋一班",
-        classroom_status: "archived",
-        material_id: 9,
-        material_title: deck.title,
-        summary: {
-          inserted_page_count: 1,
-          question_count: 12,
-          participating_students: 20,
-          total_students: 25,
-          total_attempts: 40,
-          first_attempt_count: 20,
-          first_attempt_correct_rate: 0.5,
-          latest_correct_rate: 0.9,
-        },
-        knowledge_points: [
-          {
-            knowledge_point_id: 82,
-            knowledge_point_title: "命名规则",
-            pages: [3],
-            review_page_no: 3,
-            after_page_no: 3,
-            attempt_students: 20,
-            first_attempts: 20,
-            first_wrong_count: 10,
-            first_accuracy: 0.5,
-            first_error_rate: 0.5,
-            total_attempts: 25,
-            wrong_attempts: 12,
-            retry_count: 5,
-            latest_accuracy: 0.9,
-          },
-        ],
-        questions: twelveQuestions,
-      });
-    }
-    if (url.pathname.includes("/classrooms/10/materials/9/inserted-page-stats")) {
-      return json({
-        classroom_id: 10,
-        classroom_name: "2026春一班",
-        classroom_status: "active",
-        material_id: 9,
-        material_title: deck.title,
-        summary: {
-          inserted_page_count: 1,
-          question_count: 1,
-          participating_students: 10,
-          total_students: 20,
-          total_attempts: 12,
-          first_attempt_count: 10,
-          first_attempt_correct_rate: 0.8,
-          latest_correct_rate: 0.9,
-        },
-        knowledge_points: [],
-        questions: [],
-      });
-    }
     return json({});
   });
 
   const user = userEvent.setup();
-  const classrooms = [
-    { id: 10, course_id: 12, name: "2026春一班", teacher_id: 2, status: "active" as const },
-    { id: 20, course_id: 12, name: "2025秋一班", teacher_id: 2, status: "archived" as const },
-  ];
-
-  // First render with classrooms=null & classroomsError to verify error vs empty separation
-  const view = render(
-    <CoursewarePage
-      courseId={12}
-      classrooms={null}
-      classroomsError="班级列表加载失败，请稍后重试"
-      onReloadClassrooms={retryClassrooms}
-      defaultClassroomId={null}
-    />,
-  );
-  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
-  await user.click(await screen.findByRole("tab", { name: "错点统计" }));
-  expect(await screen.findByText("班级列表加载失败，请稍后重试")).toBeVisible();
-  expect(screen.queryByText("本课程暂无教学班")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "重试加载班级" }));
-  expect(retryClassrooms).toHaveBeenCalledTimes(1);
-
-  // Re-render with loaded classrooms
-  view.rerender(
-    <CoursewarePage
-      courseId={12}
-      classrooms={classrooms}
-      classroomsError=""
-      onReloadClassrooms={retryClassrooms}
-      defaultClassroomId={10}
-    />,
-  );
-
-  // Switch to source -> inner '校准' tab, then back to '错点统计'
-  await user.click(screen.getByRole("tab", { name: "原文整理" }));
-  await user.click(await screen.findByRole("tab", { name: /校准/ }));
-  expect(screen.queryByText("第 1 / 3 页")).not.toBeInTheDocument();
-
-  await user.click(screen.getByRole("tab", { name: "错点统计" }));
-  await user.click(await screen.findByRole("button", { name: "当前班级" }));
-  const archivedSub = await screen.findByRole("menuitem", { name: /已归档/ });
-  archivedSub.focus();
-  await user.keyboard("{ArrowRight}");
-  await user.click(await screen.findByRole("menuitemradio", { name: "2025秋一班" }));
-
-  // Verify 12 questions paginate at 10 per page
-  expect(await screen.findByText("随堂明细题 1")).toBeVisible();
-  expect(screen.queryByText("随堂明细题 11")).not.toBeInTheDocument();
-  expect(screen.getByText("1 / 2")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("随堂明细题 11")).toBeVisible();
-  expect(screen.getByText("随堂明细题 12")).toBeVisible();
-  expect(screen.getByText("2 / 2")).toBeVisible();
-
-  // Jump from stats back to slide 3: must exit '校准' tab and display slide 3
-  await user.click(screen.getByRole("button", { name: "定位课件页" }));
+  render(<CoursewarePage courseId={12} />);
   expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
 
   // Navigate to slide 1, edit and save digest: must STAY on slide 1 (not snap back to 3)
@@ -1388,11 +1147,6 @@ it("recovers from calibration on stats jump without snapping back on save, prese
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(digestSaveCount).toBe(1));
   expect(screen.getByText("第 1 / 3 页")).toBeVisible();
-
-  // Return to '错点统计': must preserve archived classroom 20 instead of resetting to active class 10
-  await user.click(screen.getByRole("tab", { name: "错点统计" }));
-  expect(await screen.findByText("已归档 · 只读统计")).toBeVisible();
-  expect(await screen.findByText("随堂明细题 1")).toBeVisible();
 });
 
 it("consumes chapter tour navigation intent once and keeps narrow-screen chapter tree scrollable", async () => {
@@ -1446,4 +1200,165 @@ it("consumes chapter tour navigation intent once and keeps narrow-screen chapter
   await user.click(screen.getByRole("button", { name: /循环语句课件/ }));
   expect(await screen.findByLabelText(/整理稿正文/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "测算节奏" })).not.toBeInTheDocument();
+});
+
+it("auto-expands collapsed advanced settings and focuses the invalid page select on validation failure", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) {
+      return json({
+        material_id: 9,
+        total_pages: 3,
+        items: [
+          {
+            id: 201,
+            material_id: 9,
+            after_page_no: 8,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "越界插页A",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 2,
+            required: false,
+            config: { question_ids: ["q-1"] },
+            questions: [
+              {
+                id: "q-1",
+                title: "基础题",
+                kind: "single_choice",
+                prompt: "题干",
+                options: ["A", "B"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            missing_question_ids: [],
+          },
+          {
+            id: 202,
+            material_id: 9,
+            after_page_no: 2,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "越界回溯插页B",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 9,
+            required: false,
+            config: { question_ids: ["q-1"] },
+            questions: [
+              {
+                id: "q-1",
+                title: "基础题",
+                kind: "single_choice",
+                prompt: "题干",
+                options: ["A", "B"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            missing_question_ids: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: /^随堂练习\s*2$/ }));
+
+  // First select out-of-range after_page_no item (id 201, after_page_no=8 > 3)
+  await user.click(await screen.findByRole("button", { name: /越界插页A/ }));
+  const advTrigger = screen.getByRole("button", { name: /位置、回溯与知识点设置/ });
+  expect(advTrigger).toHaveAttribute("aria-expanded", "false");
+
+  await user.click(screen.getByRole("button", { name: "保存插页设置" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("当前插入位置不在本课件有效页码范围内");
+  expect(advTrigger).toHaveAttribute("aria-expanded", "true");
+  const afterSelect = await screen.findByRole("combobox", { name: "插入位置" });
+  await waitFor(() => expect(afterSelect).toHaveFocus());
+
+  // Switch to out-of-range review_page_no item (id 202, review_page_no=9 > 3)
+  await user.click(screen.getByRole("button", { name: /^越界回溯插页B/ }));
+  expect(advTrigger).toHaveAttribute("aria-expanded", "false");
+  await user.click(screen.getByRole("button", { name: "保存插页设置" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("答错回溯页码不在本课件有效页码范围内");
+  expect(advTrigger).toHaveAttribute("aria-expanded", "true");
+  const reviewSelect = await screen.findByRole("combobox", { name: "答错回溯页码" });
+  await waitFor(() => expect(reviewSelect).toHaveFocus());
+});
+
+it("disarms slide-rail inserted-page button on knowledge group toggle and blur", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) {
+      return json({
+        material_id: 9,
+        total_pages: 3,
+        items: [
+          {
+            id: 101,
+            material_id: 9,
+            after_page_no: 2,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "变量概念 · 随堂练习",
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            review_page_no: 2,
+            required: false,
+            config: { question_ids: ["q-1"] },
+            questions: [],
+            missing_question_ids: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+
+  const rail = await screen.findByLabelText("幻灯片页码概览");
+  const exerciseBtn = await within(rail).findByRole("button", { name: /变量概念 · 随堂练习/ });
+
+  // Arm via single click, then collapse another knowledge group -> must disarm
+  await user.click(exerciseBtn);
+  expect(exerciseBtn).toHaveAttribute("aria-pressed", "true");
+  await user.click(within(rail).getByRole("button", { name: /命名规则/ }));
+  expect(exerciseBtn).toHaveAttribute("aria-pressed", "false");
+
+  // Arm again, then blur -> must disarm
+  await user.click(exerciseBtn);
+  expect(exerciseBtn).toHaveAttribute("aria-pressed", "true");
+  fireEvent.blur(exerciseBtn);
+  expect(exerciseBtn).toHaveAttribute("aria-pressed", "false");
 });

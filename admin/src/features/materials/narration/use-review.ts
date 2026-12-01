@@ -42,6 +42,16 @@ export function useNarrationReview(
   const [chapterMinutes, setChapterMinutes] = useState(90);
   const [myVoices, setMyVoices] = useState<TeacherVoice[]>([]);
   const [speechStyleDirty, setSpeechStyleDirty] = useState(false);
+  const [jumpWarning, setJumpWarning] = useState("");
+
+  const selectPageNo = useCallback(
+    (next: number | null | ((prev: number | null) => number | null)) => {
+      setJumpWarning("");
+      setPageNo(next);
+    },
+    [],
+  );
+  const clearJumpWarning = useCallback(() => setJumpWarning(""), []);
 
   const reloadVoices = useCallback(async () => {
     try {
@@ -85,6 +95,7 @@ export function useNarrationReview(
   const lastAppliedJumpSeqRef = useRef<number | null>(null);
   useEffect(() => {
     lastAppliedJumpSeqRef.current = null;
+    setJumpWarning("");
   }, [courseId, materialId]);
   useEffect(() => {
     void load();
@@ -95,7 +106,24 @@ export function useNarrationReview(
     if (lastAppliedJumpSeqRef.current === jumpTarget.seq) return;
     lastAppliedJumpSeqRef.current = jumpTarget.seq;
     if (data.pages.some((item) => item.page_no === jumpTarget.pageNo)) {
+      setJumpWarning("");
       setPageNo(jumpTarget.pageNo);
+      return;
+    }
+    const totalPages = data.pages.length;
+    const fallbackPage =
+      data.pages.find((item) => item.page_no >= jumpTarget.pageNo)?.page_no ??
+      data.pages[totalPages - 1]?.page_no ??
+      null;
+    if (fallbackPage !== null) {
+      setPageNo(fallbackPage);
+      setJumpWarning(
+        `原定位第 ${jumpTarget.pageNo} 页已超出当前课件页数（共 ${totalPages} 页），已停留在可用页（第 ${fallbackPage} 页）。`,
+      );
+    } else {
+      setJumpWarning(
+        `原定位第 ${jumpTarget.pageNo} 页已超出当前课件页数（共 0 页），当前课件暂无可用页面。`,
+      );
     }
   }, [jumpTarget, data]);
   const page: NarrationPage | undefined = data?.pages.find(
@@ -439,7 +467,9 @@ export function useNarrationReview(
     audioState,
     setAudioState,
     pageNo,
-    setPageNo,
+    setPageNo: selectPageNo,
+    jumpWarning,
+    clearJumpWarning,
     draft,
     setDraft,
     busy,

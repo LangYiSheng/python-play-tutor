@@ -21,7 +21,7 @@ import { useMaterialEditor } from "@/features/materials/use-editor";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { courseStudioApi, useCourseStudioJobs, type KnowledgeOverview, type CourseStudioJob } from "@/lib/course-studio-api";
 import { materialKindLabel } from "@/lib/material-kind";
-import type { Chapter, Classroom, Course, Material } from "@/lib/types";
+import type { Chapter, Course, Material } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { ChapterTree } from "./chapter-tree";
 import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
@@ -74,43 +74,41 @@ function AttachMaterial({ courseId, chapter, materials, onClose, onAttached }: {
   </Dialog>;
 }
 
+function parseCoursewareRouteParams(search: string): {
+  materialId: number | null;
+  pageNo: number | null;
+} {
+  const params = new URLSearchParams(search);
+  const rawMaterial = Number(params.get("material"));
+  const rawPage = Number(params.get("page"));
+  return {
+    materialId: Number.isSafeInteger(rawMaterial) && rawMaterial > 0 ? rawMaterial : null,
+    pageNo: Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : null,
+  };
+}
+
 export function CoursewarePage({
   courseId,
-  classrooms,
-  classroomsError,
-  onReloadClassrooms,
-  defaultClassroomId,
+  routeSearch,
 }: {
   courseId: number;
-  classrooms?: Classroom[] | null;
-  classroomsError?: string;
-  onReloadClassrooms?: () => void;
-  defaultClassroomId?: number | null;
+  routeSearch?: string;
 }) {
   return (
     <CoursewareInner
       key={courseId}
       courseId={courseId}
-      classrooms={classrooms}
-      classroomsError={classroomsError}
-      onReloadClassrooms={onReloadClassrooms}
-      defaultClassroomId={defaultClassroomId}
+      routeSearch={routeSearch}
     />
   );
 }
 
 function CoursewareInner({
   courseId,
-  classrooms,
-  classroomsError,
-  onReloadClassrooms,
-  defaultClassroomId,
+  routeSearch,
 }: {
   courseId: number;
-  classrooms?: Classroom[] | null;
-  classroomsError?: string;
-  onReloadClassrooms?: () => void;
-  defaultClassroomId?: number | null;
+  routeSearch?: string;
 }) {
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
@@ -166,7 +164,29 @@ function CoursewareInner({
   const [treeOpen, setTreeOpen] = useState(true);
   const [tourOpen, setTourOpen] = useState(false);
   const [requestedTab, setRequestedTab] = useState<{ tab: CoursewareTourTarget; seq: number } | null>(null);
+  const [requestedPage, setRequestedPage] = useState<{ pageNo: number; seq: number } | null>(null);
+  const [missingMaterialNotice, setMissingMaterialNotice] = useState<{
+    materialId: number;
+    pageNo: number | null;
+  } | null>(null);
+  const [urlSearch, setUrlSearch] = useState(() => routeSearch ?? location.search);
+  const appliedDeepLinkRef = useRef<string | null>(null);
   const dragDepth = useRef(0);
+
+  useEffect(() => {
+    if (routeSearch !== undefined) {
+      setUrlSearch(routeSearch);
+    }
+  }, [routeSearch]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      appliedDeepLinkRef.current = null;
+      setUrlSearch(location.search);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   function toggleTree(next?: boolean) {
     setTreeOpen((prev) => (next === undefined ? !prev : next));
@@ -341,8 +361,62 @@ function CoursewareInner({
     setRequestedTab((prev) => (prev && prev.seq === seq ? null : prev));
   }, []);
 
+  const consumeRequestedPage = useCallback((seq: number) => {
+    setRequestedPage((prev) => (prev && prev.seq === seq ? null : prev));
+  }, []);
+
+  const clearDeepLinkLocation = useCallback(() => {
+    setMissingMaterialNotice(null);
+    setRequestedPage(null);
+    const url = new URL(location.href);
+    url.searchParams.delete("material");
+    url.searchParams.delete("page");
+    const nextSearch = url.search;
+    history.replaceState(history.state, "", `${url.pathname}${nextSearch}`);
+    appliedDeepLinkRef.current = null;
+    setUrlSearch(nextSearch);
+  }, []);
+
+  useEffect(() => {
+    const { materialId, pageNo } = parseCoursewareRouteParams(urlSearch);
+    if (!materialId) {
+      setMissingMaterialNotice(null);
+      return;
+    }
+    const linkKey = `${materialId}:${pageNo ?? ""}:${urlSearch}`;
+    if (appliedDeepLinkRef.current === linkKey) return;
+    if (matResource.loading || matResource.data === null || matResource.error) return;
+    const target = materials.find((m) => m.id === materialId);
+    if (!target) {
+      appliedDeepLinkRef.current = linkKey;
+      setSelectedMaterialId(null);
+      setRequestedPage(null);
+      toggleTree(true);
+      setMissingMaterialNotice({ materialId, pageNo });
+      return;
+    }
+    appliedDeepLinkRef.current = linkKey;
+    setMissingMaterialNotice(null);
+    setRequestedTab(null);
+    setSelectedMaterialId(target.id);
+    if (target.chapter_ids[0] !== undefined) {
+      setSelectedChapterId(target.chapter_ids[0]);
+    }
+    if (["pdf", "presentation"].includes(target.kind)) {
+      toggleTree(false);
+      knowledge.reload();
+    }
+    if (pageNo !== null) {
+      setRequestedPage((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
+    }
+  }, [urlSearch, materials, matResource.loading, matResource.data, matResource.error, knowledge.reload]);
+
   function openMaterial(mat: Material, cid?: number | null, preserveIntent = false) {
-    if (!preserveIntent) setRequestedTab(null);
+    setMissingMaterialNotice(null);
+    if (!preserveIntent) {
+      setRequestedTab(null);
+      setRequestedPage(null);
+    }
     setSelectedMaterialId(mat.id);
     if (cid !== undefined && cid !== null) setSelectedChapterId(cid);
     if (["pdf", "presentation"].includes(mat.kind)) {
@@ -440,6 +514,26 @@ function CoursewareInner({
       <DropImportOverlay visible={dragActive} targetLabel={dropTargetLabel} />
 
       <ErrorNotice message={course.error || matResource.error || previewError || (!editor.open ? editor.error : "")} />
+      {missingMaterialNotice && (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50/80 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <span>
+            目标课件（#{missingMaterialNotice.materialId}
+            {missingMaterialNotice.pageNo ? ` · 第 ${missingMaterialNotice.pageNo} 页` : ""}
+            ）已移除或不可用，无法直接定位。
+          </span>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="xs" variant="outline" onClick={() => history.back()}>
+              返回
+            </Button>
+            <Button type="button" size="xs" variant="ghost" onClick={clearDeepLinkLocation}>
+              清除定位
+            </Button>
+          </div>
+        </div>
+      )}
       {batchBusy && (
         <p role="status" className="shrink-0 rounded-md border bg-muted/30 px-4 py-2 text-sm">
           正在批量导入资料并解析文件，请稍候…
@@ -501,6 +595,7 @@ function CoursewareInner({
               selectedChapterId={activeMaterial ? null : activeChapterId}
               selectedMaterialId={activeMaterial?.id ?? null}
               onSelectChapter={(cid) => {
+                setMissingMaterialNotice(null);
                 setRequestedTab(null);
                 setSelectedChapterId(cid);
                 setSelectedMaterialId(null);
@@ -526,10 +621,6 @@ function CoursewareInner({
               courseId={courseId}
               material={activeMaterial}
               chapters={chapters}
-              classrooms={classrooms}
-              classroomsError={classroomsError}
-              onReloadClassrooms={onReloadClassrooms}
-              defaultClassroomId={defaultClassroomId}
               materialPoints={materialPoints}
               chapterPoints={chapterPoints}
               extractingKnowledge={extractingKnowledge}
@@ -538,6 +629,8 @@ function CoursewareInner({
               treeOpen={treeOpen}
               requestedTab={requestedTab}
               onConsumeIntent={consumeRequestedTab}
+              requestedPage={requestedPage}
+              onConsumePageIntent={consumeRequestedPage}
               onToggleTree={() => toggleTree()}
               onOpenTasks={() => setTasksOpen(true)}
               onExtractKnowledge={() => void extractMaterialKnowledge(activeMaterial)}

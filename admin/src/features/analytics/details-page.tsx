@@ -32,11 +32,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { GroupedBarChart, type ChartConfig, type GroupedBarRow } from "@/components/ui/chart";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,9 +79,49 @@ import {
   pct,
   taskKindLabels,
   type ActivityStudentResult,
+  type ChapterStageCount,
   type ClassroomActivityReport,
+  type InsightsOverview,
   type ReportActivity,
 } from "./types";
+
+const STAGE_KEYS = ["reading", "objective", "programming", "assessment"] as const;
+
+const chapterStageChartConfig: ChartConfig = {
+  reading: { label: "必读资料", color: "var(--chart-1)" },
+  objective: { label: "客观练习", color: "var(--chart-2)" },
+  programming: { label: "编程练习", color: "var(--chart-3)" },
+  assessment: { label: "单元测验", color: "var(--chart-4)" },
+};
+
+function buildStageCells(
+  stages: Record<(typeof STAGE_KEYS)[number], ChapterStageCount>,
+) {
+  return STAGE_KEYS.map((key) => {
+    const s = stages[key];
+    if (!s || s.task_count === 0) {
+      return {
+        key,
+        value: null,
+        mutedLabel: "未设",
+        detail: "本章未设置该类型的必做任务",
+      };
+    }
+    if (s.total === 0) {
+      return {
+        key,
+        value: 0,
+        detail: `共 ${s.task_count} 项任务，当前班级暂无在籍学生`,
+      };
+    }
+    const rate = (s.completed / s.total) * 100;
+    return {
+      key,
+      value: rate,
+      detail: `${s.task_count} 项任务 · 已完成 ${s.completed} / ${s.total} 人次（${Math.round(rate)}%）`,
+    };
+  });
+}
 
 function KindIcon({ kind }: { kind: string }) {
   if (kind === "reading") return <BookOpen className="size-3.5 text-(--chart-1)" aria-hidden="true" />;
@@ -126,10 +173,12 @@ function matrixCellBadge(activity: ReportActivity, result?: ActivityStudentResul
 }
 
 export function TaskDetailsPage({
+  courseId,
   classroomId,
   classroomName,
   archived = false,
 }: {
+  courseId?: number;
   classroomId: number;
   classroomName?: string;
   archived?: boolean;
@@ -137,7 +186,13 @@ export function TaskDetailsPage({
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
   );
+  const insights = useResource<InsightsOverview>(
+    courseId ? `/teacher/courses/${courseId}/insights` : null,
+  );
   const [view, setView] = useState<"list" | "matrix">("list");
+  const [chartOpen, setChartOpen] = useState(true);
+  const [chartMode, setChartMode] = useState<"class" | "compare">("class");
+  const [compareChapter, setCompareChapter] = useState("all");
   const [query, setQuery] = useState("");
   const [chapterFilter, setChapterFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState("all");
@@ -166,7 +221,152 @@ export function TaskDetailsPage({
     return list;
   }, [d]);
 
-  if (!d) return report.loading ? <DashboardSkeleton /> : <ErrorNotice message={report.error} />;
+  const classroomChapters = useMemo(
+    () => insights.data?.classroom_chapters ?? [],
+    [insights.data?.classroom_chapters],
+  );
+
+  const distinctCompareClassrooms = useMemo(
+    () => new Set(classroomChapters.map((item) => item.classroom_id)).size,
+    [classroomChapters],
+  );
+  const canCompareClassrooms = distinctCompareClassrooms > 1;
+
+  const compareChapterOptions = useMemo(() => {
+    const seen = new Map<number, { id: number; title: string; order: number }>();
+    for (const item of classroomChapters) {
+      if (!seen.has(item.chapter_id)) {
+        seen.set(item.chapter_id, {
+          id: item.chapter_id,
+          title: item.chapter_title,
+          order: item.chapter_order,
+        });
+      }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.order - b.order || a.id - b.id);
+  }, [classroomChapters]);
+
+  const classChapterChartRows = useMemo<GroupedBarRow[]>(() => {
+    const matched = classroomChapters
+      .filter((item) => item.classroom_id === classroomId)
+      .sort((a, b) => a.chapter_order - b.chapter_order || a.chapter_id - b.chapter_id);
+    if (matched.length > 0) {
+      return matched.map((item) => ({
+        id: `cls:${item.classroom_id}:ch:${item.chapter_id}`,
+        label: item.chapter_title,
+        sublabel: `${item.student_count} 名学生`,
+        cells: buildStageCells(item.stages),
+      }));
+    }
+    if (!d) return [];
+    const studentCount = d.students.length;
+    const grouped = new Map<
+      string,
+      {
+        title: string;
+        order: number;
+        opened: boolean;
+        stages: Record<(typeof STAGE_KEYS)[number], ChapterStageCount>;
+      }
+    >();
+    for (const act of d.activities) {
+      const key = act.chapter_id !== undefined ? String(act.chapter_id) : act.chapter;
+      let bucket = grouped.get(key);
+      if (!bucket) {
+        bucket = {
+          title: act.chapter,
+          order: act.chapter_order ?? grouped.size,
+          opened: false,
+          stages: {
+            reading: { task_count: 0, completed: 0, total: 0 },
+            objective: { task_count: 0, completed: 0, total: 0 },
+            programming: { task_count: 0, completed: 0, total: 0 },
+            assessment: { task_count: 0, completed: 0, total: 0 },
+          },
+        };
+        grouped.set(key, bucket);
+      }
+      if (act.opened) bucket.opened = true;
+      if (!act.opened || !act.required) continue;
+      const stageKey: (typeof STAGE_KEYS)[number] =
+        act.kind === "reading"
+          ? "reading"
+          : act.kind === "programming"
+            ? "programming"
+            : act.kind === "assessment"
+              ? "assessment"
+              : "objective";
+      const stage = bucket.stages[stageKey];
+      stage.task_count += 1;
+      stage.completed += act.completed;
+      stage.total += studentCount;
+    }
+    return Array.from(grouped.entries())
+      .filter(([, bucket]) => bucket.opened)
+      .sort(([, a], [, b]) => a.order - b.order)
+      .map(([key, bucket]) => ({
+        id: `local:${key}`,
+        label: bucket.title,
+        sublabel: `${studentCount} 名学生`,
+        cells: buildStageCells(bucket.stages),
+      }));
+  }, [classroomChapters, classroomId, d]);
+
+  const compareChartRows = useMemo<GroupedBarRow[]>(() => {
+    const filtered = classroomChapters
+      .filter((item) => compareChapter === "all" || String(item.chapter_id) === compareChapter)
+      .sort(
+        (a, b) =>
+          a.chapter_order - b.chapter_order ||
+          a.chapter_id - b.chapter_id ||
+          a.classroom_id - b.classroom_id,
+      );
+    return filtered.map((item) => ({
+      id: `cmp:${item.chapter_id}:${item.classroom_id}`,
+      label: `${item.chapter_title} · ${item.classroom_name}`,
+      sublabel: `${item.student_count} 名学生`,
+      badge: item.classroom_id === classroomId ? "当前班级" : undefined,
+      cells: buildStageCells(item.stages),
+    }));
+  }, [classroomChapters, compareChapter, classroomId]);
+
+  const insightsFailed = Boolean(courseId) && Boolean(insights.error);
+  const refreshing = report.loading || (Boolean(courseId) && insights.loading);
+  const effectiveChartMode = canCompareClassrooms ? chartMode : "class";
+
+  function reloadAll() {
+    report.reload();
+    if (courseId) insights.reload();
+  }
+
+  if (!d) {
+    if (report.loading) return <DashboardSkeleton />;
+    return (
+      <div className="space-y-4">
+        <PageHeader
+          title="任务点明细"
+          description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={reloadAll}
+            disabled={refreshing}
+          >
+            <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+            刷新
+          </Button>
+        </PageHeader>
+        <ErrorNotice message={report.error || "加载任务点明细失败，请稍后重试。"} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={reloadAll}>
+            <RefreshCw />
+            重试
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const totalStudents = d.students.length;
   const needle = query.trim().toLowerCase();
@@ -356,14 +556,16 @@ export function TaskDetailsPage({
           <Button
             variant="outline"
             size="sm"
-            onClick={report.reload}
-            disabled={report.loading}
+            onClick={reloadAll}
+            disabled={refreshing}
           >
-            <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+            <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
             刷新
           </Button>
         </div>
       </PageHeader>
+
+      <ErrorNotice message={report.error} />
 
       {archived && (
         <div
@@ -445,6 +647,115 @@ export function TaskDetailsPage({
           </CardContent>
         </Card>
       </div>
+
+      <Collapsible open={chartOpen} onOpenChange={setChartOpen}>
+        <Card size="sm">
+          <CardHeader className={chartOpen ? "border-b" : undefined}>
+            <CardTitle className="flex items-center gap-2">
+              <span>章节流程推进图表</span>
+              {insightsFailed && (
+                <Badge variant="destructive" className="font-normal">
+                  图表加载失败
+                </Badge>
+              )}
+            </CardTitle>
+            <CardDescription>
+              按「必读资料 → 客观练习 → 编程练习 → 单元测验」四阶段展示已开放章节的必做完成率。
+            </CardDescription>
+            <CardAction>
+              <div className="flex flex-wrap items-center gap-2">
+                {!insightsFailed && canCompareClassrooms && chartOpen && (
+                  <Tabs
+                    value={effectiveChartMode}
+                    onValueChange={(v) => setChartMode(v === "compare" ? "compare" : "class")}
+                  >
+                    <TabsList variant="default" aria-label="章节推进图表范围" className="h-7">
+                      <TabsTrigger value="class" className="px-2 text-xs">
+                        本班各章进度
+                      </TabsTrigger>
+                      <TabsTrigger value="compare" className="px-2 text-xs">
+                        全课各班对比
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                )}
+                <CollapsibleTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label={chartOpen ? "收起章节推进图表" : "展开章节推进图表"}
+                    />
+                  }
+                >
+                  <span>{chartOpen ? "收起图表" : "展开图表"}</span>
+                  <ChevronDown
+                    className={`size-3.5 transition-transform duration-200 motion-reduce:transition-none ${
+                      chartOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </CollapsibleTrigger>
+              </div>
+            </CardAction>
+          </CardHeader>
+          <CollapsibleContent>
+            <CardContent className="space-y-3 pt-3">
+              {insightsFailed ? (
+                <div className="space-y-3">
+                  <ErrorNotice message={insights.error} />
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3.5 py-2.5 text-xs text-muted-foreground">
+                    <span>章节流程推进与跨班对比数据加载失败，请重试以加载最新图表。</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={insights.reload}
+                      disabled={insights.loading}
+                    >
+                      <RefreshCw className={insights.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+                      重试
+                    </Button>
+                  </div>
+                </div>
+              ) : effectiveChartMode === "compare" ? (
+                <>
+                  {compareChapterOptions.length > 1 && (
+                    <div className="flex items-center gap-2">
+                      <SelectField
+                        aria-label="对比章节筛选"
+                        value={compareChapter}
+                        onValueChange={setCompareChapter}
+                        className="h-7 text-xs"
+                      >
+                        <option value="all">全部已开放章节</option>
+                        {compareChapterOptions.map((ch) => (
+                          <option key={ch.id} value={String(ch.id)}>
+                            第 {ch.order} 章 · {ch.title}
+                          </option>
+                        ))}
+                      </SelectField>
+                    </div>
+                  )}
+                  {compareChartRows.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-muted-foreground">
+                      暂无可对比的在教班级章节推进数据。
+                    </p>
+                  ) : (
+                    <GroupedBarChart config={chapterStageChartConfig} rows={compareChartRows} />
+                  )}
+                </>
+              ) : classChapterChartRows.length === 0 ? (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  当前班级尚未开放包含必做任务点的章节，开放章节后将自动呈现四阶段推进图。
+                </p>
+              ) : (
+                <GroupedBarChart config={chapterStageChartConfig} rows={classChapterChartRows} />
+              )}
+            </CardContent>
+          </CollapsibleContent>
+        </Card>
+      </Collapsible>
 
       <div className="flex flex-wrap items-center gap-2">
         <TableSearch

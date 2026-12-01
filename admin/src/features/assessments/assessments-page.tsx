@@ -26,6 +26,7 @@ interface RouteParams {
   point?: string;
   status: string;
   chapter?: number;
+  question?: string;
   category?: ActivityAssemblyCategory;
 }
 
@@ -35,8 +36,8 @@ const ASSEMBLY_CATEGORIES: readonly ActivityAssemblyCategory[] = [
   "programming_practice",
 ];
 
-function readParams(): RouteParams {
-  const params = new URLSearchParams(location.search);
+function readParams(search: string = location.search): RouteParams {
+  const params = new URLSearchParams(search);
   const rawTab = params.get("tab");
   const tab: AssessmentTab =
     rawTab === "exams" ? "exams" : rawTab === "assembly" ? "assembly" : "bank";
@@ -49,6 +50,7 @@ function readParams(): RouteParams {
         ? rawStatus
         : "all";
   const rawChapter = Number(params.get("chapter"));
+  const rawQuestion = params.get("question")?.trim() ?? "";
   const rawCategory = params.get("category");
   const category = ASSEMBLY_CATEGORIES.includes(rawCategory as ActivityAssemblyCategory)
     ? (rawCategory as ActivityAssemblyCategory)
@@ -58,12 +60,20 @@ function readParams(): RouteParams {
     point: Number.isSafeInteger(rawPoint) && rawPoint > 0 ? String(rawPoint) : undefined,
     status,
     chapter: Number.isSafeInteger(rawChapter) && rawChapter > 0 ? rawChapter : undefined,
+    question: rawQuestion || undefined,
     category,
   };
 }
 
-export function AssessmentsPage({ courseId }: { courseId: number }) {
-  const [route, setRoute] = useState<RouteParams>(readParams);
+export function AssessmentsPage({
+  courseId,
+  routeSearch,
+}: {
+  courseId: number;
+  routeSearch?: string;
+}) {
+  const [route, setRoute] = useState<RouteParams>(() => readParams(routeSearch ?? location.search));
+  const lastRouteSearchRef = useRef<string | undefined>(routeSearch);
   const [aiOpen, setAiOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [examRevision, setExamRevision] = useState(0);
@@ -150,20 +160,30 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
   ).length;
 
   useEffect(() => {
+    if (routeSearch !== undefined && routeSearch !== lastRouteSearchRef.current) {
+      lastRouteSearchRef.current = routeSearch;
+      setRoute(readParams(routeSearch));
+    }
+  }, [routeSearch]);
+
+  useEffect(() => {
     const sync = () => setRoute(readParams());
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
   }, []);
 
-  function updateSearch(mutate: (params: URLSearchParams) => void, mode: "push" | "replace" = "replace") {
-    const params = new URLSearchParams(location.search);
-    mutate(params);
-    const qs = params.toString();
-    const target = `${location.pathname}${qs ? `?${qs}` : ""}`;
-    if (mode === "push") history.pushState({}, "", target);
-    else history.replaceState(history.state, "", target);
-    setRoute(readParams());
-  }
+  const updateSearch = useCallback(
+    (mutate: (params: URLSearchParams) => void, mode: "push" | "replace" = "replace") => {
+      const params = new URLSearchParams(location.search);
+      mutate(params);
+      const qs = params.toString();
+      const target = `${location.pathname}${qs ? `?${qs}` : ""}`;
+      if (mode === "push") history.pushState({}, "", target);
+      else history.replaceState(history.state, "", target);
+      setRoute(readParams());
+    },
+    [],
+  );
 
   function switchTab(next: string) {
     if (next !== "bank" && next !== "exams" && next !== "assembly") return;
@@ -176,6 +196,7 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
         params.delete("pointName");
         params.delete("status");
         params.delete("reviewable");
+        params.delete("question");
       }
       if (next !== "assembly") {
         params.delete("chapter");
@@ -191,6 +212,20 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
       params.delete("pointName");
     });
   }
+
+  function changeChapter(value: string) {
+    updateSearch((params) => {
+      params.set("tab", "bank");
+      if (value === "all") params.delete("chapter");
+      else params.set("chapter", value);
+    });
+  }
+
+  const consumeQuestion = useCallback(() => {
+    updateSearch((params) => {
+      params.delete("question");
+    });
+  }, [updateSearch]);
 
   function changeStatus(value: string) {
     updateSearch((params) => {
@@ -242,6 +277,10 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
           <Questions
             key={courseId}
             courseId={courseId}
+            chapterId={route.chapter ? String(route.chapter) : "all"}
+            onChapterChange={changeChapter}
+            initialQuestionId={route.question}
+            onConsumeQuestion={consumeQuestion}
             pointId={route.point}
             clearPoint={clearPoint}
             status={route.status}
@@ -293,6 +332,7 @@ export function AssessmentsPage({ courseId }: { courseId: number }) {
                 params.delete("pointName");
                 params.delete("chapter");
                 params.delete("category");
+                params.delete("question");
               }, "push");
             }}
           />

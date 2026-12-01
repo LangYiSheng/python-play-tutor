@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../src/App";
 import { setToken } from "../src/lib/api";
+import { Toaster } from "../src/components/ui/toast";
 vi.mock("../src/features/courseware/courseware-page", async () => {
   const { useDraft } = await import("../src/lib/drafts");
   return { CoursewarePage: () => { useDraft(true); return <input aria-label="未保存资料" defaultValue="保留草稿" />; } };
@@ -86,8 +87,19 @@ it("opens the administrator workspace before any class exists", async () => {
 it("distinguishes global and classroom navigation and exposes the sidebar's toggle state", async () => {
   setToken("admin-session");
   history.replaceState({}, "", "/teacher/content-graph?course=3");
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/auth/me")
-    ? { id: 1, name: "管理员", role: "admin" } : [{ id: 3, name: "一班", teacher_id: 1 }])));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
+    if (url.endsWith("/insights")) {
+      return json({
+        name: "一班课程",
+        teacher: "管理员",
+        totals: { classrooms: 1, students: 10 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+      });
+    }
+    return json([{ id: 3, name: "一班", teacher_id: 1 }]);
+  }));
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("heading", { name: "图谱课程 3" });
@@ -96,8 +108,7 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
     ["开课引导", "班级管理", "学情统计", "定时开放"], ["章节与课件", "题库与组卷", "学习任务", "任务管理", "评测管理"],
   ]) {
     const icons = group.map(name => {
-      const role = name === "学情统计" ? "button" : "link";
-      const icon = screen.getByRole(role, { name }).querySelector("svg");
+      const icon = screen.getByRole("link", { name }).querySelector("svg");
       expect(icon).toHaveAttribute("aria-hidden", "true");
       return icon!.innerHTML;
     });
@@ -106,16 +117,35 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   const toggle = screen.getByRole("button", { name: "收起导航" });
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(screen.getByRole("navigation", { name: "课程导航" }));
+
+  // Independent chevron button toggles the statistics submenu without changing the active route
+  const statsToggle = screen.getByRole("button", { name: "展开学情统计子菜单" });
+  expect(statsToggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(statsToggle);
+  expect(screen.getByRole("button", { name: "收起学情统计子菜单" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("link", { name: "任务点明细" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "学生成绩" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "AI 助教统计" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "学情洞察" })).not.toBeInTheDocument();
+  expect(location.pathname).toBe("/teacher/content-graph");
+
+  await user.click(screen.getByRole("button", { name: "收起学情统计子菜单" }));
+  expect(screen.queryByRole("link", { name: "学生成绩" })).toBeNull();
+
+  // Collapsing the sidebar removes hidden submenu chevron from Tab order and assistive tree,
+  // then clicking '学情统计' expands the sidebar, opens the submenu, and navigates to insights
   await user.click(toggle);
   expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
-  const stats = screen.getByRole("button", { name: "学情统计" });
-  await user.click(stats);
-  expect(stats).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("link", { name: "学生成绩" })).toBeVisible();
-  await user.click(stats);
-  expect(screen.queryByRole("link", { name: "学生成绩" })).toBeNull();
-  expect(location.pathname).toBe("/teacher/content-graph");
+  expect(screen.queryByRole("button", { name: /学情统计子菜单/ })).not.toBeInTheDocument();
+  const hiddenToggle = document.querySelector<HTMLButtonElement>(".nav-group-toggle")!;
+  expect(hiddenToggle).toHaveAttribute("tabindex", "-1");
+  expect(hiddenToggle).toHaveAttribute("aria-hidden", "true");
+  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  expect(location.pathname).toBe("/teacher/insights");
   expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "收起学情统计子菜单" })).not.toHaveAttribute("tabindex", "-1");
+  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
 });
 it("redirects a teacher from an admin deep link without loading site-wide data", async () => {
   setToken("teacher-session");
@@ -157,11 +187,13 @@ it("已有班级的课程进入班级管理，洞察汇总两班，成绩页按�
   await user.click(await screen.findByRole("button", {name: "进入课程"}));
   expect(location.pathname).toBe("/teacher/classes");
   expect(await screen.findByRole("heading", {name: "班级管理"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "学情统计"}));
-  await user.click(screen.getByRole("link", {name: "学情洞察"}));
+  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  expect(location.pathname).toBe("/teacher/insights");
   expect(await screen.findByText("200")).toBeVisible();
   expect(screen.queryByLabelText("当前班级")).toBeNull();
-  await user.click(screen.getByRole("link", {name: "学生成绩"}));
+  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "AI 助教统计" })).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "学生成绩" }));
   expect(screen.getByRole("button", {name:"当前班级"})).toHaveTextContent("下午班");
   expect(await screen.findByRole("cell", {name: "0"})).toBeVisible();
   expect(screen.getByRole("cell", {name: "待判定"})).toBeVisible();
@@ -598,4 +630,168 @@ it("opens teaching release settings and highlights the clicked chapter from lear
   expect(finalRow).toHaveAttribute("data-focused", "true");
   expect(within(finalRow).getByText("当前定位")).toBeVisible();
   expect(within(finalRow).getByRole("button", { name: "设置定时" })).toBeVisible();
+});
+
+it("shows a bottom-right warning toast instead of a global top error banner when popup is blocked on enterTown", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/grades?course=80&class=14");
+  vi.spyOn(window, "open").mockReturnValue(null);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
+    if (isClassroomsUrl(url)) return json([{ id: 14, name: "计科一班", course_id: 80, status: "active" }]);
+    if (url.includes("/activity-report")) return json({ students: [], activities: [] });
+    return json([]);
+  }));
+
+  const user = userEvent.setup();
+  render(<Toaster><App /></Toaster>);
+  const enterBtn = await screen.findByRole("button", { name: "进入小镇" });
+  await user.click(enterBtn);
+
+  expect(await screen.findByText("浏览器拦截了小镇标签页，请允许打开新标签页后重试")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("navigates across mistakes, assistant stats, and deep-links directly to courseware material & page", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/mistakes?course=80");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
+    if (isClassroomsUrl(url)) return json([{ id: 14, name: "计科一班", course_id: 80, status: "active" }]);
+    if (url.includes("/analytics/mistakes")) {
+      return json({
+        course_id: 80,
+        classroom_id: null,
+        source: "all",
+        classrooms: [{ id: 14, name: "计科一班", status: "active" }],
+        chapters: [{ id: 1, title: "第一章", order_index: 1 }],
+        summary: {
+          total_wrong_attempts: 4,
+          total_attempts: 10,
+          overall_error_rate: 40,
+          affected_students: 3,
+          wrong_question_count: 1,
+          weak_kp_count: 1,
+          by_source: {
+            inline: { attempts: 10, wrong_attempts: 4, error_rate: 40 },
+            practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+            assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+          },
+        },
+        knowledge_points: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "print 输出",
+            chapter_id: 1,
+            chapter_title: "第一章",
+            material_id: 5,
+            material_title: "第一章讲义",
+            pages: [2],
+            review_page_no: 2,
+            total_attempts: 10,
+            wrong_attempts: 4,
+            error_rate: 40,
+            learners: 5,
+            wrong_learners: 3,
+            question_count: 1,
+            by_source: { inline: 4, practice: 0, assessment: 0 },
+          },
+        ],
+        questions: {
+          total: 1,
+          page: 1,
+          size: 10,
+          items: [
+            {
+              question_id: "q-jump-1",
+              title: "print 参数题",
+              kind: "single_choice",
+              prompt: "题干",
+              options: ["A", "B"],
+              difficulty: "易",
+              explanation: "",
+              chapter_id: 1,
+              chapter_title: "第一章",
+              knowledge_points: [{ id: 81, title: "print 输出" }],
+              material_id: 5,
+              material_title: "第一章讲义",
+              page_no: 2,
+              total_attempts: 10,
+              wrong_attempts: 4,
+              error_rate: 40,
+              learners: 5,
+              accepted_learners: 3,
+              wrong_learners: 3,
+              appended_count: 0,
+              sources: ["inline"],
+              by_source: {
+                inline: { attempts: 10, wrong: 4 },
+                practice: { attempts: 0, wrong: 0 },
+                assessment: { attempts: 0, wrong: 0 },
+              },
+            },
+          ],
+        },
+      });
+    }
+    if (url.includes("/analytics/assistant")) {
+      return json({
+        course_id: 80,
+        classroom_id: null,
+        scene: "all",
+        classrooms: [{ id: 14, name: "计科一班", status: "active" }],
+        summary: {
+          total_questions: 2,
+          total_sessions: 1,
+          asking_students: 1,
+          learning_questions: 2,
+          practice_questions: 0,
+          inline_exercise_questions: 1,
+        },
+        page_hotspots: [
+          {
+            material_id: 5,
+            material_title: "第一章讲义",
+            page_no: 2,
+            chapter_title: "第一章",
+            question_count: 2,
+            student_count: 1,
+            session_count: 1,
+          },
+        ],
+        question_hotspots: [],
+        students: [],
+        messages: { total: 0, page: 1, size: 10, items: [] },
+      });
+    }
+    return json([]);
+  }));
+
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "错题与薄弱点" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toHaveAttribute("aria-current", "page");
+
+  // Jump from MistakesPage question detail to Question Bank preserving question, point, and chapter
+  const pushSpy = vi.spyOn(history, "pushState");
+  await user.click(await screen.findByRole("button", { name: /查看详情/ }));
+  const detailSheet = await screen.findByRole("dialog");
+  await user.click(within(detailSheet).getByRole("button", { name: /在题库中查看/ }));
+  const pushedBankUrl = String(pushSpy.mock.calls.at(-1)?.[2] ?? "");
+  const bankUrl = new URL(pushedBankUrl, location.origin);
+  expect(bankUrl.pathname).toBe("/teacher/assessments");
+  expect(bankUrl.searchParams.get("course")).toBe("80");
+  expect(bankUrl.searchParams.get("tab")).toBe("bank");
+  expect(bankUrl.searchParams.get("chapter")).toBe("1");
+  expect(bankUrl.searchParams.get("point")).toBe("81");
+  expect(bankUrl.searchParams.get("question")).toBe("q-jump-1");
+
+  await user.click(screen.getByRole("link", { name: "AI 助教统计" }));
+  expect(await screen.findByRole("heading", { name: "AI 助教统计" })).toBeVisible();
+  expect(location.pathname).toBe("/teacher/assistant-stats");
+
+  await user.click(await screen.findByRole("button", { name: "查看该 PPT 页" }));
+  expect(location.pathname + location.search).toBe("/teacher/courseware?course=80&material=5&page=2");
 });

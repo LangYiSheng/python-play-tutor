@@ -211,12 +211,12 @@ export function CoursewareTourDialog({
       {
         id: "inserted",
         badge: "步骤 4 · 活态教材",
-        title: "随堂练习插页与错点统计",
+        title: "随堂练习插页编排",
         summary:
-          "在「随堂练习」点击「按知识点一键推荐插页」或经 AI 生成审核后插入随堂检验题；切到「错点统计」即可按班级追踪易错点并一键回溯 PPT 原页。",
+          "在「随堂练习」点击「按知识点一键推荐插页」或经 AI 生成审核后插入随堂检验题；学生的随堂与全课错题可在左侧「学情统计 → 错题与薄弱点」统一分析并一键回溯 PPT 原页。",
         highlights: [
           "支持单页及全课件批量必答开关，精准控制学生翻页节奏",
-          "错点看板支持在教与已归档班级只读回看，点击页码直达幻灯片",
+          "左侧幻灯片页码栏可直接展示随堂练习页，再次点击或双击前往编辑",
         ],
         actionLabel: "前往这一步",
         onAction: onNavigateStep ? () => onNavigateStep("inserted") : undefined,

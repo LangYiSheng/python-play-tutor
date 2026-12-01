@@ -63,11 +63,12 @@ export function PageHeader({
     </div>
   );
 }
-export function TableSearch({ label, placeholder, value, onValueChange }: {
+export function TableSearch({ label, placeholder, value, onValueChange, maxLength }: {
   label: string;
   placeholder?: string;
   value: string;
   onValueChange: (value: string) => void;
+  maxLength?: number;
 }) {
   return (
     <div className="search">
@@ -76,7 +77,11 @@ export function TableSearch({ label, placeholder, value, onValueChange }: {
         aria-label={label}
         placeholder={placeholder ?? label}
         value={value}
-        onChange={(e) => onValueChange(e.target.value)}
+        maxLength={maxLength}
+        onChange={(e) => {
+          const next = maxLength !== undefined ? e.target.value.slice(0, maxLength) : e.target.value;
+          onValueChange(next);
+        }}
       />
     </div>
   );

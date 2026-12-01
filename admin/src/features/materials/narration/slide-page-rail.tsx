@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Layers, List } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, FileCheck2, Layers, List } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import type { NarrationPage } from "./api";
@@ -119,10 +121,11 @@ export function buildSlidePageGroups(
   return { groups, hasKnowledgeGroups: true };
 }
 
-export interface SlideInsertedPageHint {
-  count: number;
+export interface SlideInsertedPageEntry {
+  id: number;
+  title: string;
+  afterPageNo: number;
   questionCount: number;
-  firstPageId: number;
   required: boolean;
 }
 
@@ -148,16 +151,22 @@ export function SlidePageRail({
   railMode: SlideRailMode;
   onRailModeChange: (mode: SlideRailMode) => void;
   fullHeight: boolean;
-  insertedPagesByAfterPage?: Map<number, SlideInsertedPageHint>;
+  insertedPagesByAfterPage?: Map<number, SlideInsertedPageEntry[]>;
   onOpenInsertedPage?: (insertedPageId: number) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [armedInsertedId, setArmedInsertedId] = useState<number | null>(null);
+  const skipNextDblClickRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const grouped = hasKnowledgeGroups && railMode === "knowledge";
 
   const activeGroupKey = grouped
     ? groups.find((g) => g.pages.some((p) => p.page_no === pageNo))?.key ?? null
     : null;
+
+  useEffect(() => {
+    setArmedInsertedId(null);
+  }, [pageNo, grouped]);
 
   useEffect(() => {
     if (!activeGroupKey) return;
@@ -180,6 +189,7 @@ export function SlidePageRail({
   const othersCollapsed = hasOtherGroups && groups.every((g) => g.key === activeGroupKey || Boolean(collapsed[g.key]));
 
   function toggleAllGroups() {
+    setArmedInsertedId(null);
     if (othersCollapsed) {
       setCollapsed({});
     } else {
@@ -191,27 +201,58 @@ export function SlidePageRail({
     }
   }
 
+  function openInsertedPageOnce(insertedPageId: number, fromClick: boolean) {
+    if (fromClick) {
+      skipNextDblClickRef.current = insertedPageId;
+      window.setTimeout(() => {
+        if (skipNextDblClickRef.current === insertedPageId) {
+          skipNextDblClickRef.current = null;
+        }
+      }, 0);
+    } else {
+      skipNextDblClickRef.current = null;
+    }
+    setArmedInsertedId(null);
+    onOpenInsertedPage?.(insertedPageId);
+  }
+
+  function handleInsertedClick(insertedPageId: number) {
+    if (armedInsertedId === insertedPageId) {
+      openInsertedPageOnce(insertedPageId, true);
+    } else {
+      setArmedInsertedId(insertedPageId);
+    }
+  }
+
+  function handleInsertedDoubleClick(insertedPageId: number) {
+    if (skipNextDblClickRef.current === insertedPageId) {
+      skipNextDblClickRef.current = null;
+      return;
+    }
+    openInsertedPageOnce(insertedPageId, false);
+  }
+
   function renderPageButton(item: NarrationPage, indented: boolean) {
     const dot = pageStatusDot(item.narration?.status);
     const pts = pointsByPage.get(item.page_no) ?? [];
     const kpSuffix = pts.length ? ` · 知识点：${pts.map((p) => p.title).join("、")}` : "";
     const active = item.page_no === pageNo;
-    const exerciseHint = insertedPagesByAfterPage?.get(item.page_no);
+    const attached = insertedPagesByAfterPage?.get(item.page_no) ?? [];
     return (
-      <div
-        key={item.page_no}
-        className="flex shrink-0 items-center gap-0.5 lg:w-full"
-      >
+      <Fragment key={item.page_no}>
         <button
           type="button"
           aria-current={active}
           title={`第 ${item.page_no} 页 · ${dot.label}${kpSuffix}`}
-          className={`flex min-w-0 flex-1 shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs ${
+          className={`flex min-w-0 shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
             indented ? "pl-3" : ""
           } ${
             active ? "border-primary bg-primary/5 font-medium text-foreground" : "border-transparent hover:bg-muted"
           }`}
-          onClick={() => onSelectPage(item.page_no)}
+          onClick={() => {
+            setArmedInsertedId(null);
+            onSelectPage(item.page_no);
+          }}
         >
           <span className="flex min-w-0 items-center gap-1">
             <span className="shrink-0 tabular-nums">第 {item.page_no} 页</span>
@@ -225,22 +266,45 @@ export function SlidePageRail({
             <StatusBadge status={item.narration?.status} />
           )}
         </button>
-        {exerciseHint && (
-          <button
-            type="button"
-            aria-label={`查看第 ${item.page_no} 页后的随堂练习（${exerciseHint.questionCount} 题）`}
-            title={`第 ${item.page_no} 页后有 ${exerciseHint.count} 页随堂练习（共 ${exerciseHint.questionCount} 题${exerciseHint.required ? " · 必答" : ""}），点击前往编辑`}
-            onClick={() => onOpenInsertedPage?.(exerciseHint.firstPageId)}
-            className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium tabular-nums transition-colors motion-reduce:transition-none ${
-              exerciseHint.required
-                ? "bg-primary/15 text-primary hover:bg-primary/25"
-                : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-            }`}
-          >
-            练{exerciseHint.questionCount > 0 ? exerciseHint.questionCount : ""}
-          </button>
-        )}
-      </div>
+        {attached.map((entry) => {
+          const isArmed = armedInsertedId === entry.id;
+          return (
+            <button
+              key={`inserted-${entry.id}`}
+              type="button"
+              aria-pressed={isArmed}
+              title={`第 ${item.page_no} 页后的随堂练习（${entry.questionCount} 题${entry.required ? " · 必答" : ""}），再点一次或双击前往编辑`}
+              className={`flex min-w-0 shrink-0 flex-col items-stretch gap-0.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
+                indented ? "pl-3" : ""
+              } ${
+                isArmed
+                  ? "border-primary bg-primary/10 font-medium text-foreground"
+                  : "border-primary/20 bg-primary/[0.03] text-foreground/85 hover:border-primary/40 hover:bg-primary/[0.07]"
+              }`}
+              onClick={() => handleInsertedClick(entry.id)}
+              onDoubleClick={() => handleInsertedDoubleClick(entry.id)}
+              onBlur={() => setArmedInsertedId((prev) => (prev === entry.id ? null : prev))}
+            >
+              <span className="flex min-w-0 items-center justify-between gap-1.5">
+                <span className="flex min-w-0 items-center gap-1">
+                  <FileCheck2 size={12} className="shrink-0 text-primary" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{entry.title}</span>
+                </span>
+                {entry.questionCount > 0 && (
+                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                    {entry.questionCount}题
+                  </span>
+                )}
+              </span>
+              {isArmed && (
+                <span className="text-[10px] font-normal text-primary">
+                  再点一次前往编辑随堂练习
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </Fragment>
     );
   }
 
@@ -256,57 +320,52 @@ export function SlidePageRail({
       aria-label="幻灯片页码概览"
     >
       {hasKnowledgeGroups && (
-        grouped ? (
-          <div className="flex shrink-0 items-center justify-between gap-1">
-            <div
-              role="group"
-              aria-label="页码概览视图"
-              className="inline-flex flex-1 rounded-md border bg-muted/40 p-0.5 text-[11px]"
-            >
-              <button
-                type="button"
-                aria-pressed
-                title="按知识点分组查看页面"
-                className="flex flex-1 items-center justify-center gap-1 rounded bg-background px-1.5 py-0.5 font-medium text-foreground shadow-xs"
-                onClick={() => onRailModeChange("knowledge")}
-              >
-                <Layers size={11} />
-                <span>知识点</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={false}
-                title="按页码顺序平铺查看"
-                className="flex flex-1 items-center justify-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                onClick={() => onRailModeChange("page")}
-              >
-                <List size={11} />
-                <span>页码</span>
-              </button>
-            </div>
-            {hasOtherGroups && (
-              <button
-                type="button"
-                aria-label={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
-                title={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
-                className="flex size-6 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
-                onClick={toggleAllGroups}
-              >
-                {othersCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
-              </button>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            title="切换回按知识点分组查看页面"
-            className="flex w-full shrink-0 items-center justify-center gap-1 rounded-md border bg-muted/40 px-1.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            onClick={() => onRailModeChange("knowledge")}
+        <div className="flex shrink-0 items-center gap-1">
+          <Tabs
+            value={railMode}
+            onValueChange={(value) => {
+              setArmedInsertedId(null);
+              onRailModeChange(value === "page" ? "page" : "knowledge");
+            }}
+            className="min-w-0 flex-1 gap-0"
           >
-            <Layers size={11} />
-            <span className="truncate">按知识点</span>
-          </button>
-        )
+            <TabsList
+              variant="default"
+              aria-label="页码概览视图"
+              className="h-7 w-full p-0.5"
+            >
+              <TabsTrigger
+                value="knowledge"
+                title="按知识点分组查看页面"
+                className="gap-1 px-1.5 py-0.5 text-[11px] [&_svg:not([class*='size-'])]:size-3"
+              >
+                <Layers />
+                <span>知识点</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="page"
+                title="按页码顺序平铺查看"
+                className="gap-1 px-1.5 py-0.5 text-[11px] [&_svg:not([class*='size-'])]:size-3"
+              >
+                <List />
+                <span>页码</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          {grouped && hasOtherGroups && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
+              title={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+              onClick={toggleAllGroups}
+            >
+              {othersCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+            </Button>
+          )}
+        </div>
       )}
 
       <div
@@ -351,12 +410,13 @@ export function SlidePageRail({
                       aria-expanded={!isCollapsed}
                       title={`${group.section ? `${group.section} · ` : ""}${group.title}（共 ${group.pages.length} 页 · ${gDot.label}）`}
                       className="flex w-full items-center gap-1 px-1.5 py-1.5 text-left text-[11px] hover:bg-muted/50 rounded-t-md"
-                      onClick={() =>
+                      onClick={() => {
+                        setArmedInsertedId(null);
                         setCollapsed((prev) => ({
                           ...prev,
                           [group.key]: !prev[group.key],
-                        }))
-                      }
+                        }));
+                      }}
                     >
                       <ChevronDown
                         size={12}

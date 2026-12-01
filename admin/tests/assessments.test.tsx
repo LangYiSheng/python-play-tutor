@@ -2010,3 +2010,79 @@ it("disables confirm when only interactive drafts exist and keeps dialog open on
   ).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "重试未通过题目" })).toBeEnabled();
 });
+
+it("applies chapter filter and opens highlighted target question once from ?tab=bank&chapter=17&question=q-target", async () => {
+  const questionRequests: URL[] = [];
+  let detailFetches = 0;
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/materials")) return json([]);
+    if (url.pathname.endsWith("/questions/q-target")) {
+      detailFetches += 1;
+      return json({
+        id: "q-target",
+        title: "print 参数定位题",
+        kind: "single_choice",
+        prompt: "执行 print(1, 2, sep='-') 输出什么？",
+        options: ["1-2", "1 2"],
+        answer: "1-2",
+        hints: [],
+        starter_code: "",
+        chapter_ids: [17],
+        knowledge_point_ids: [],
+        source_type: "imported",
+        status: "ready",
+        source: {},
+      });
+    }
+    if (url.pathname.endsWith("/questions")) {
+      questionRequests.push(url);
+      return json({
+        page: 1,
+        total: 1,
+        items: [
+          {
+            id: "q-target",
+            title: "print 参数定位题",
+            kind: "single_choice",
+            source_type: "imported",
+            status: "ready",
+            chapter_ids: [17],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank&chapter=17&question=q-target");
+  const user = userEvent.setup();
+  render(<AssessmentsPage courseId={12} />);
+
+  // Opens target question detail dialog automatically and consumes ?question once
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByDisplayValue("print 参数定位题")).toBeVisible();
+  expect(detailFetches).toBe(1);
+  expect(new URLSearchParams(location.search).has("question")).toBe(false);
+  expect(questionRequests.some((u) => u.searchParams.get("chapter_id") === "17")).toBe(true);
+
+  // Close editor dialog -> target row remains highlighted and chapter filter is applied
+  await user.click(within(dialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const row = screen.getByRole("button", { name: "print 参数定位题" }).closest("tr")!;
+  expect(row).toHaveAttribute("data-focused", "true");
+  expect(within(row).getByText("当前定位")).toBeVisible();
+
+  const chapterSelect = screen.getByRole("combobox", { name: "所属章节" });
+  expect(chapterSelect).toHaveTextContent("第 1 章 · 基础语法");
+
+  // Changing chapter filter to all chapters must NOT snap back or re-open the consumed question
+  await user.click(chapterSelect);
+  await user.click(await screen.findByRole("option", { name: "全部章节" }));
+  await waitFor(() => expect(questionRequests.at(-1)?.searchParams.has("chapter_id")).toBe(false));
+  expect(detailFetches).toBe(1);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
