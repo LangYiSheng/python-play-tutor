@@ -45,11 +45,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useResource } from "@/lib/use-resource";
+import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
 import {
   pct,
+  taskKindLabels,
   type ActivityStudentResult,
   type ClassroomActivityReport,
   type ReportStudent,
@@ -348,6 +355,22 @@ export function GradesPage({
     }
   }
 
+  const activeExamFullLabel = activeExam
+    ? `${activeExam.chapter} · ${activeExam.title}`
+    : "全部测验（个人均分）";
+  const selectedSortExam = sortBy.startsWith("exam:")
+    ? d.activities.find((item) => item.id === sortBy.slice(5)) ?? null
+    : null;
+  const sortLabelMap: Record<string, string> = {
+    student_id: "按学号升序",
+    avg_desc: "按个人均分从高到低",
+    avg_asc: "按个人均分从低到高",
+    submitted_desc: "按已交场次从多到少",
+  };
+  const activeSortTitle = selectedSortExam
+    ? `按「${selectedSortExam.title}」从高到低`
+    : (sortLabelMap[sortBy] ?? "成绩排序");
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -429,26 +452,37 @@ export function GradesPage({
 
       {d.activities.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-12">
-          <Card className="lg:col-span-5">
+          <Card className="min-w-0 lg:col-span-5">
             <CardHeader className="border-b">
               <CardTitle>测验成绩统计</CardTitle>
               <CardDescription>
                 按在班正式学生统计；未交与待判定试卷不按 0 分混入已判平均分。
               </CardDescription>
               {d.activities.length > 1 && (
-                <CardAction>
-                  <SelectField
-                    aria-label="选择统计测验"
-                    value={selectedExamId}
-                    onValueChange={setSelectedExamId}
-                  >
-                    <option value="all">全部测验（个人均分）</option>
-                    {d.activities.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.chapter} · {a.title}
-                      </option>
-                    ))}
-                  </SelectField>
+                <CardAction className="max-w-[200px] sm:max-w-[240px]">
+                  <Tooltip>
+                    <TooltipTrigger render={<div className="max-w-full" />}>
+                      <SelectField
+                        aria-label="选择统计测验"
+                        title={activeExamFullLabel}
+                        className="max-w-[200px] sm:max-w-[240px] [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
+                        value={selectedExamId}
+                        onValueChange={setSelectedExamId}
+                      >
+                        <option value="all">全部测验（个人均分）</option>
+                        {d.activities.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.chapter} · {a.title}
+                          </option>
+                        ))}
+                      </SelectField>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-[min(24rem,var(--available-width))]">
+                      <p className="font-medium leading-snug break-words [overflow-wrap:anywhere]">
+                        {activeExamFullLabel}
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
                 </CardAction>
               )}
             </CardHeader>
@@ -522,12 +556,31 @@ export function GradesPage({
             </CardContent>
           </Card>
 
-          <Card className="lg:col-span-7">
+          <Card className="min-w-0 lg:col-span-7">
             <CardHeader className="border-b">
-              <CardTitle>
-                {activeExam
-                  ? `${activeExam.chapter} · ${activeExam.title} 分数段分布`
-                  : "全班个人测验均分分布"}
+              <CardTitle className="min-w-0">
+                {activeExam ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          tabIndex={0}
+                          title={`${activeExamFullLabel} 分数段分布`}
+                          className="line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                      }
+                    >
+                      {activeExamFullLabel} 分数段分布
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-sm">
+                      <p className="font-medium leading-snug break-words">
+                        {activeExamFullLabel} 分数段分布
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  "全班个人测验均分分布"
+                )}
               </CardTitle>
               <CardDescription>
                 直观查看未交人数与各分数段人数聚集情况（悬浮柱体查看比例）。
@@ -574,6 +627,8 @@ export function GradesPage({
             </SelectField>
             <SelectField
               aria-label="成绩排序"
+              title={activeSortTitle}
+              className="max-w-60 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
               value={sortBy}
               onValueChange={setSortBy}
             >
@@ -612,11 +667,24 @@ export function GradesPage({
                 <TableHead className="min-w-44">学生</TableHead>
                 <TableHead>已交 / 应交</TableHead>
                 <TableHead>个人均分</TableHead>
-                {d.activities.map((a) => (
-                  <TableHead key={a.id} className="min-w-28">
-                    {a.chapter} · {a.title}
-                  </TableHead>
-                ))}
+                {d.activities.map((a) => {
+                  const meta = [
+                    a.kind ? (taskKindLabels[a.kind] ?? a.kind) : null,
+                    a.required !== undefined ? (a.required ? "必做" : "选做") : null,
+                    a.opened === false ? "尚未开放" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <CompactTableHead
+                      key={a.id}
+                      chapter={a.chapter}
+                      chapterOrder={a.chapter_order}
+                      title={a.title}
+                      meta={meta || undefined}
+                    />
+                  );
+                })}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -651,7 +719,7 @@ export function GradesPage({
                       )}
                     </TableCell>
                     {d.activities.map((a) => (
-                      <TableCell key={a.id}>
+                      <TableCell key={a.id} className="px-3">
                         <GradeCellContent result={a.results[s.id]} />
                       </TableCell>
                     ))}

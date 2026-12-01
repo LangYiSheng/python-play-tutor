@@ -69,7 +69,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useResource } from "@/lib/use-resource";
+import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
 import {
@@ -724,9 +730,21 @@ export function TaskDetailsPage({
                     <div className="flex items-center gap-2">
                       <SelectField
                         aria-label="对比章节筛选"
+                        title={
+                          compareChapter === "all"
+                            ? "全部已开放章节"
+                            : (() => {
+                                const found = compareChapterOptions.find(
+                                  (ch) => String(ch.id) === compareChapter,
+                                );
+                                return found
+                                  ? `第 ${found.order} 章 · ${found.title}`
+                                  : "对比章节筛选";
+                              })()
+                        }
                         value={compareChapter}
                         onValueChange={setCompareChapter}
-                        className="h-7 text-xs"
+                        className="h-7 max-w-64 text-xs [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
                       >
                         <option value="all">全部已开放章节</option>
                         {compareChapterOptions.map((ch) => (
@@ -766,6 +784,8 @@ export function TaskDetailsPage({
         />
         <SelectField
           aria-label="筛选章节"
+          title={chapterFilter === "all" ? "全部章节" : chapterFilter}
+          className="max-w-56 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
           value={chapterFilter}
           onValueChange={setChapterFilter}
         >
@@ -835,8 +855,8 @@ export function TaskDetailsPage({
             >
               <TableHeader>
                 <TableRow>
-                  <TableHead>章节</TableHead>
-                  <TableHead>任务点</TableHead>
+                  <TableHead className="w-44 max-w-48">章节</TableHead>
+                  <TableHead className="min-w-52 max-w-72">任务点</TableHead>
                   <TableHead>类型 / 要求</TableHead>
                   <TableHead>开放状态</TableHead>
                   <TableHead className="min-w-64">班级推进（已完成 / 进行中 / 未开始）</TableHead>
@@ -866,16 +886,51 @@ export function TaskDetailsPage({
 
                   return (
                     <TableRow key={a.id}>
-                      <TableCell className="text-muted-foreground">{a.chapter}</TableCell>
-                      <TableCell>
-                        <button
-                          type="button"
-                          onClick={() => openTaskDrawer(a.id)}
-                          className="inline-flex items-center gap-2 text-left font-medium text-foreground underline-offset-4 hover:underline"
-                        >
-                          <KindIcon kind={a.kind} />
-                          <span>{a.title}</span>
-                        </button>
+                      <TableCell className="w-44 max-w-48 whitespace-normal text-muted-foreground">
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <span
+                                tabIndex={0}
+                                title={a.chapter}
+                                className="line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              />
+                            }
+                          >
+                            {a.chapter}
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-sm">
+                            <p className="leading-snug break-words">{a.chapter}</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell className="max-w-72 whitespace-normal">
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                title={`${a.chapter} · ${a.title}`}
+                                onClick={() => openTaskDrawer(a.id)}
+                                className="inline-flex max-w-full items-start gap-2 text-left font-medium text-foreground underline-offset-4 hover:underline"
+                              />
+                            }
+                          >
+                            <span className="mt-0.5 shrink-0">
+                              <KindIcon kind={a.kind} />
+                            </span>
+                            <span className="line-clamp-2 break-words">{a.title}</span>
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-sm space-y-1">
+                            <p className="font-medium leading-snug break-words">
+                              {a.chapter} · {a.title}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {taskKindLabels[a.kind] ?? a.kind} · {a.required ? "必做" : "选做"} ·{" "}
+                              {a.opened ? "已开放" : "尚未开放"}
+                            </p>
+                          </TooltipContent>
+                        </Tooltip>
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -955,20 +1010,20 @@ export function TaskDetailsPage({
                 <TableHead className="min-w-44">学生</TableHead>
                 <TableHead className="min-w-36">开放必做完成</TableHead>
                 {filteredActivities.map((a) => (
-                  <TableHead key={a.id} className="min-w-32">
-                    <button
-                      type="button"
-                      onClick={() => openTaskDrawer(a.id)}
-                      className="text-left hover:underline"
-                    >
-                      <span className="block text-[11px] font-normal text-muted-foreground">
-                        {a.chapter}
-                      </span>
-                      <span className="line-clamp-1 font-medium text-foreground">
-                        {a.title}
-                      </span>
-                    </button>
-                  </TableHead>
+                  <CompactTableHead
+                    key={a.id}
+                    chapter={a.chapter}
+                    chapterOrder={a.chapter_order}
+                    title={a.title}
+                    meta={[
+                      taskKindLabels[a.kind] ?? a.kind,
+                      a.required ? "必做" : "选做",
+                      a.opened ? "已开放" : "尚未开放",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    onClick={() => openTaskDrawer(a.id)}
+                  />
                 ))}
               </TableRow>
             </TableHeader>
@@ -1005,7 +1060,7 @@ export function TaskDetailsPage({
                       )}
                     </TableCell>
                     {filteredActivities.map((a) => (
-                      <TableCell key={a.id}>
+                      <TableCell key={a.id} className="px-3">
                         <button
                           type="button"
                           onClick={() => openTaskDrawer(a.id)}

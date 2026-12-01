@@ -75,15 +75,23 @@ function readClassroomFromUrl(): number | null {
 export function AssistantStatsPage({
   courseId,
   initialClassroomId,
+  classroomId: controlledClassroomId,
+  onClassroomChange,
   onOpenCoursewarePage,
 }: {
   courseId: number;
   initialClassroomId?: number | null;
+  classroomId?: number | null;
+  onClassroomChange?: (classroomId: number | null) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
-  const [classroomId, setClassroomId] = useState<number | null>(
-    () => initialClassroomId ?? readClassroomFromUrl(),
+  const isClassroomControlled = onClassroomChange !== undefined;
+  const [internalClassroomId, setInternalClassroomId] = useState<number | null>(
+    () => controlledClassroomId ?? initialClassroomId ?? readClassroomFromUrl(),
   );
+  const classroomId = isClassroomControlled
+    ? (controlledClassroomId ?? null)
+    : internalClassroomId;
   const [scene, setScene] = useState<AssistantSceneFilter>("all");
   const [studentFilter, setStudentFilter] = useState<{ id: number; label: string } | null>(null);
   const [pageFilter, setPageFilter] = useState<{
@@ -103,6 +111,7 @@ export function AssistantStatsPage({
   const [studentPage, setStudentPage] = useState(1);
   const [studentPageSize, setStudentPageSize] = useState(STUDENTS_PAGE_SIZE);
   const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
+  const [prevScope, setPrevScope] = useState({ courseId, classroomId });
   const [filterMeta, setFilterMeta] = useState<{
     courseId: number;
     loaded: boolean;
@@ -113,13 +122,21 @@ export function AssistantStatsPage({
     classrooms: [],
   });
 
+  if (prevScope.courseId !== courseId || prevScope.classroomId !== classroomId) {
+    setPrevScope({ courseId, classroomId });
+    setStudentFilter(null);
+    setPage(1);
+    setStudentPage(1);
+    setExpandedMessages({});
+  }
+
   useEffect(() => {
-    if (initialClassroomId !== undefined) {
-      setClassroomId(initialClassroomId);
+    if (!isClassroomControlled && initialClassroomId !== undefined) {
+      setInternalClassroomId(initialClassroomId);
       setPage(1);
       setStudentPage(1);
     }
-  }, [initialClassroomId]);
+  }, [isClassroomControlled, initialClassroomId]);
 
   const requestPath = useMemo(() => {
     const params = new URLSearchParams();
@@ -202,8 +219,19 @@ export function AssistantStatsPage({
     safeStudentPage * studentPageSize,
   );
 
+  function updateClassroomId(next: number | null) {
+    if (isClassroomControlled) {
+      onClassroomChange(next);
+    } else {
+      setInternalClassroomId(next);
+    }
+    setStudentFilter(null);
+    setPage(1);
+    setStudentPage(1);
+  }
+
   function clearAllFilters() {
-    setClassroomId(null);
+    updateClassroomId(null);
     setScene("all");
     setStudentFilter(null);
     setPageFilter(null);
@@ -214,9 +242,7 @@ export function AssistantStatsPage({
   }
 
   function resetToAllClassrooms() {
-    setClassroomId(null);
-    setPage(1);
-    setStudentPage(1);
+    updateClassroomId(null);
   }
 
   function clearQuestionFilter() {
@@ -313,39 +339,54 @@ export function AssistantStatsPage({
 
       {d && <ErrorNotice message={report.error} />}
 
+      {isClassroomControlled && isArchivedSelected && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          <Badge variant="secondary" className="gap-1">
+            <Archive className="size-3" aria-hidden="true" />
+            已归档班级
+          </Badge>
+          <span>当前查看的是历史归档班级的只读 AI 助教统计数据。</span>
+        </div>
+      )}
+
       {hasLoadedMeta && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <SelectField
-              aria-label="统计班级"
-              value={classroomId !== null ? String(classroomId) : "all"}
-              onValueChange={(value) => {
-                setClassroomId(value === "all" ? null : Number(value));
-                setPage(1);
-                setStudentPage(1);
-              }}
-            >
-              <option value="all">全部班级</option>
-              {classroomId !== null && !selectedClassroom && (
-                <option value={String(classroomId)}>班级 #{classroomId}</option>
-              )}
-              {activeClassrooms.map((room) => (
-                <option key={room.id} value={String(room.id)}>
-                  {room.name}
-                </option>
-              ))}
-              {archivedClassrooms.map((room) => (
-                <option key={room.id} value={String(room.id)}>
-                  {room.name}（已归档）
-                </option>
-              ))}
-            </SelectField>
+            {!isClassroomControlled && (
+              <>
+                <SelectField
+                  aria-label="统计班级"
+                  value={classroomId !== null ? String(classroomId) : "all"}
+                  onValueChange={(value) => {
+                    updateClassroomId(value === "all" ? null : Number(value));
+                  }}
+                >
+                  <option value="all">全部班级</option>
+                  {classroomId !== null && !selectedClassroom && (
+                    <option value={String(classroomId)}>班级 #{classroomId}</option>
+                  )}
+                  {activeClassrooms.map((room) => (
+                    <option key={room.id} value={String(room.id)}>
+                      {room.name}
+                    </option>
+                  ))}
+                  {archivedClassrooms.map((room) => (
+                    <option key={room.id} value={String(room.id)}>
+                      {room.name}（已归档）
+                    </option>
+                  ))}
+                </SelectField>
 
-            {isArchivedSelected && (
-              <Badge variant="secondary" className="gap-1">
-                <Archive className="size-3" aria-hidden="true" />
-                已归档
-              </Badge>
+                {isArchivedSelected && (
+                  <Badge variant="secondary" className="gap-1">
+                    <Archive className="size-3" aria-hidden="true" />
+                    已归档
+                  </Badge>
+                )}
+              </>
             )}
 
             <Tabs
@@ -627,12 +668,19 @@ export function AssistantStatsPage({
                           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-[11px] font-medium text-muted-foreground">
                             {idx + 1}
                           </span>
-                          <span className="truncate font-medium text-foreground">{matTitle}</span>
+                          <span className="max-w-full truncate font-medium text-foreground" title={matTitle}>
+                            {matTitle}
+                          </span>
                           <Badge variant="secondary" className="font-mono tabular-nums">
                             第 {spot.page_no} 页
                           </Badge>
                           {spot.chapter_title && (
-                            <span className="text-muted-foreground">{spot.chapter_title}</span>
+                            <span
+                              className="max-w-44 truncate text-muted-foreground"
+                              title={spot.chapter_title}
+                            >
+                              {spot.chapter_title}
+                            </span>
                           )}
                         </button>
                         {onOpenCoursewarePage && (
@@ -712,7 +760,9 @@ export function AssistantStatsPage({
                           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-[11px] font-medium text-muted-foreground">
                             {idx + 1}
                           </span>
-                          <span className="truncate font-medium text-foreground">{title}</span>
+                          <span className="max-w-full truncate font-medium text-foreground" title={title}>
+                            {title}
+                          </span>
                           <Badge
                             variant={spot.source === "inline" ? "default" : "secondary"}
                             className="text-[11px]"
@@ -803,14 +853,14 @@ export function AssistantStatsPage({
                           data-state={active ? "selected" : undefined}
                           className={active ? "bg-primary/[0.06]" : undefined}
                         >
-                          <TableCell>
+                          <TableCell className="max-w-52 whitespace-normal">
                             <button
                               type="button"
                               aria-pressed={active}
                               onClick={() => toggleStudent(st)}
-                              className="inline-flex items-center gap-1.5 text-left font-medium text-foreground underline-offset-4 hover:underline"
+                              className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-left font-medium text-foreground underline-offset-4 hover:underline"
                             >
-                              <span>{st.name}</span>
+                              <span className="break-words">{st.name}</span>
                               {st.student_id && (
                                 <span className="font-mono text-xs font-normal text-muted-foreground">
                                   {st.student_id}
@@ -818,7 +868,12 @@ export function AssistantStatsPage({
                               )}
                             </button>
                           </TableCell>
-                          <TableCell className="text-muted-foreground">{st.classroom_name}</TableCell>
+                          <TableCell
+                            className="max-w-44 truncate text-muted-foreground"
+                            title={st.classroom_name}
+                          >
+                            {st.classroom_name}
+                          </TableCell>
                           <TableCell className="text-right font-mono font-semibold tabular-nums">
                             {st.question_count}
                           </TableCell>
@@ -901,7 +956,7 @@ export function AssistantStatsPage({
                           <TableCell className="align-top text-xs text-muted-foreground tabular-nums">
                             {safeFormatTime(msg.created_at)}
                           </TableCell>
-                          <TableCell className="align-top">
+                          <TableCell className="max-w-44 align-top whitespace-normal">
                             <button
                               type="button"
                               onClick={() => {
@@ -913,16 +968,19 @@ export function AssistantStatsPage({
                                 });
                                 setPage(1);
                               }}
-                              className="text-left font-medium text-foreground underline-offset-4 hover:underline"
+                              className="break-words text-left font-medium text-foreground underline-offset-4 hover:underline"
                             >
                               {msg.student_name}
                             </button>
-                            <div className="text-xs text-muted-foreground">
+                            <div
+                              className="truncate text-xs text-muted-foreground"
+                              title={`${msg.student_id ? `${msg.student_id} · ` : ""}${msg.classroom_name}`}
+                            >
                               {msg.student_id ? `${msg.student_id} · ` : ""}
                               {msg.classroom_name}
                             </div>
                           </TableCell>
-                          <TableCell className="align-top whitespace-normal">
+                          <TableCell className="w-60 max-w-64 align-top whitespace-normal">
                             <div className="flex flex-wrap items-center gap-1">
                               <Badge variant="outline" className="text-[11px]">
                                 {msg.scene === "practice" ? "练习辅导" : "课件答疑"}
@@ -939,16 +997,20 @@ export function AssistantStatsPage({
                                   {onOpenCoursewarePage ? (
                                     <button
                                       type="button"
+                                      title={`${msg.material_title || `课件 #${msg.material_id}`}${msg.page_no ? ` · 第 ${msg.page_no} 页` : ""}`}
                                       onClick={() =>
                                         onOpenCoursewarePage(msg.material_id!, msg.page_no)
                                       }
-                                      className="text-left text-primary underline-offset-4 hover:underline"
+                                      className="line-clamp-2 break-words text-left text-primary underline-offset-4 hover:underline"
                                     >
                                       {msg.material_title || `课件 #${msg.material_id}`}
                                       {msg.page_no ? ` · 第 ${msg.page_no} 页` : ""}
                                     </button>
                                   ) : (
-                                    <span>
+                                    <span
+                                      className="line-clamp-2 break-words"
+                                      title={`${msg.material_title || `课件 #${msg.material_id}`}${msg.page_no ? ` · 第 ${msg.page_no} 页` : ""}`}
+                                    >
                                       {msg.material_title || `课件 #${msg.material_id}`}
                                       {msg.page_no ? ` · 第 ${msg.page_no} 页` : ""}
                                     </span>
@@ -956,16 +1018,21 @@ export function AssistantStatsPage({
                                 </div>
                               )}
                               {msg.question_title && (
-                                <div className="text-foreground/80">
+                                <div
+                                  className="line-clamp-2 break-words text-foreground/80"
+                                  title={`${msg.is_inline_exercise ? "随堂练习" : "练习题"} · ${msg.question_title}`}
+                                >
                                   {msg.is_inline_exercise ? "随堂练习" : "练习题"} · {msg.question_title}
                                 </div>
                               )}
                               {!msg.question_title && msg.activity_title && (
-                                <div>{msg.activity_title}</div>
+                                <div className="line-clamp-2 break-words" title={msg.activity_title}>
+                                  {msg.activity_title}
+                                </div>
                               )}
                             </div>
                           </TableCell>
-                          <TableCell className="align-top whitespace-normal">
+                          <TableCell className="min-w-64 align-top whitespace-normal">
                             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
                               {displayContent || "（无提问文本）"}
                             </p>

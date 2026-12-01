@@ -389,6 +389,8 @@ function Workbench() {
   const guideClassroomId = isArchivedClassroom ? (inCourseActive[0]?.id ?? null) : classroomId;
   const classPage = ["students", "teaching", "judge", "details", "grades"].includes(page);
   const usesClassPicker = classPage || page === "activities";
+  const analyticsAllClassPage = page === "mistakes" || page === "assistant-stats";
+  const analyticsClassroomId = analyticsAllClassPage ? readRouteClassroomId(routeSearch) : null;
   useEffect(() => {
     if (!classroomId || !storageKey || !usesClassPicker) return;
     sessionStorage.setItem(storageKey, String(classroomId));
@@ -474,6 +476,7 @@ function Workbench() {
       setVoicesOpen(false);
       setNewClass(false);
       setClassName("");
+      setRouteSearch("");
       setPage(returnToCourses());
       setError("登录已失效，请重新登录。");
     };
@@ -527,6 +530,22 @@ function Workbench() {
     history.pushState({}, "", url);
     setError("");
   }
+  function changeAnalyticsClass(id: number | null) {
+    if (id === analyticsClassroomId || !canLeave()) return;
+    const extra = id !== null ? { classroom_id: String(id) } : undefined;
+    pushUrl(pageUrl(page, courseId, null, extra));
+    setError("");
+  }
+  useEffect(() => {
+    if (!analyticsAllClassPage) return;
+    const params = new URLSearchParams(routeSearch);
+    if (params.has("classroom_id") && readRouteClassroomId(routeSearch) === null) {
+      const url = new URL(location.href);
+      url.searchParams.delete("classroom_id");
+      history.replaceState(history.state, "", url);
+      setRouteSearch(url.search);
+    }
+  }, [analyticsAllClassPage, routeSearch]);
   async function createClass() {
     if (!canLeave()) return;
     const capturedToken = token();
@@ -569,6 +588,7 @@ function Workbench() {
       setNewClass(false);
       setClassName("");
       setError("");
+      setRouteSearch("");
       setPage(returnToCourses());
     } catch (e) {
       if (token()) toast.add({ title: errorMessage(e), type: "error" });
@@ -744,7 +764,8 @@ function Workbench() {
         <MistakesPage
           key={course.id}
           courseId={course.id}
-          initialClassroomId={readRouteClassroomId(routeSearch)}
+          classroomId={analyticsClassroomId}
+          onClassroomChange={changeAnalyticsClass}
           onOpenCoursewarePage={openCoursewarePage}
           onOpenQuestionBank={openQuestionBank}
         />
@@ -755,7 +776,8 @@ function Workbench() {
         <AssistantStatsPage
           key={course.id}
           courseId={course.id}
-          initialClassroomId={readRouteClassroomId(routeSearch)}
+          classroomId={analyticsClassroomId}
+          onClassroomChange={changeAnalyticsClass}
           onOpenCoursewarePage={openCoursewarePage}
         />
       );
@@ -926,6 +948,22 @@ function Workbench() {
               disabled={busy || inCourseAll.length === 0}
               onChange={changeClass}
             />}
+          </div>}
+          {analyticsAllClassPage && course && classError && <div className="class-picker">
+            <span className="class-picker-label">统计班级</span>
+            <Button variant="outline" size="sm" onClick={() => setClassListRevision(v => v + 1)}>重新加载班级</Button>
+          </div>}
+          {analyticsAllClassPage && course && !classError && inCourseAll.length > 0 && <div className="class-picker">
+            <span className="class-picker-label">统计班级</span>
+            <ClassPicker
+              allowAll
+              ariaLabel="统计班级"
+              activeClasses={inCourseActive}
+              archivedClasses={inCourseArchived}
+              value={analyticsClassroomId}
+              disabled={busy}
+              onChange={changeAnalyticsClass}
+            />
           </div>}
           {classPage && classroom && !isArchivedClassroom && <Button
             className="shrink-0"

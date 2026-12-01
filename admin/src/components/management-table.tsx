@@ -24,6 +24,25 @@ function labelOf(node: ReactNode): string {
     ? labelOf(child.props.children) : String(child)).join("");
 }
 
+type HeaderElement = ReactElement<{
+  children?: ReactNode;
+  className?: string;
+  "data-column-label"?: string;
+  chapter?: string;
+  title?: string;
+}>;
+function columnLabelOf(header: HeaderElement): string {
+  const explicit = header.props["data-column-label"];
+  if (typeof explicit === "string" && explicit.trim()) return explicit.trim();
+  const fromChildren = labelOf(header.props.children).trim();
+  if (fromChildren) return fromChildren;
+  const chapter = typeof header.props.chapter === "string" ? header.props.chapter.trim() : "";
+  const title = typeof header.props.title === "string" ? header.props.title.trim() : "";
+  if (chapter && title) return `${chapter} · ${title}`;
+  if (title) return title;
+  return "选择";
+}
+
 export function ManagementTable({ children, paginate = false, toolsId, columnTools = true, pageSize, ...props }: React.ComponentProps<typeof Table> & { paginate?: boolean; toolsId?: string; columnTools?: boolean; pageSize?: { value: number; total: number; change: (size: number) => void } }) {
   const [host,setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => { setHost(toolsId ? document.getElementById(toolsId) : null); }, [toolsId]);
@@ -32,9 +51,19 @@ export function ManagementTable({ children, paginate = false, toolsId, columnToo
   const body = sections.find(child => child.type === TableBody);
   const headers = elements(elements(head?.props.children)[0]?.props.children);
   const rows = elements(body?.props.children);
-  const columns = headers.map((header, index) => ({
-    id: String(header.key ?? index), label: labelOf(header.props.children) || "选择",
+  const rawColumns = headers.map((header, index) => ({
+    id: String(header.key ?? index), label: columnLabelOf(header as HeaderElement),
   }));
+  const labelTotals = new Map<string, number>();
+  for (const col of rawColumns) labelTotals.set(col.label, (labelTotals.get(col.label) ?? 0) + 1);
+  const labelSeen = new Map<string, number>();
+  const columns = rawColumns.map(col => {
+    const totalCount = labelTotals.get(col.label) ?? 0;
+    if (totalCount <= 1) return { ...col, displayLabel: col.label };
+    const idx = (labelSeen.get(col.label) ?? 0) + 1;
+    labelSeen.set(col.label, idx);
+    return { ...col, displayLabel: `${col.label}（${idx}）` };
+  });
   const firstData = columns[0]?.label === "选择" ? 1 : 0;
   const action = columns.at(-1)?.label === "操作";
   const settings = useContext(Preferences);
@@ -96,8 +125,8 @@ export function ManagementTable({ children, paginate = false, toolsId, columnToo
   const pageControl = paginate ? { value: size, total: rows.length, change: (value: number) => { setSize(value); setPage(1); } } : pageSize;
   const menu = <Popover><PopoverTrigger render={<Button type="button" variant="ghost" />}><Columns3/>列设置</PopoverTrigger>
       <PopoverContent align="end" className="max-h-[75vh] overflow-y-auto w-60 p-4"><PopoverTitle>显示列</PopoverTitle>
-        {columns.map((col,i) => <label key={col.id} className="flex items-center gap-2"><input type="checkbox" checked={!hidden.includes(col.id)}
-          disabled={i <= firstData || (action && i === columns.length-1)} onChange={e => setHidden(e.target.checked ? hidden.filter(id => id !== col.id) : [...hidden,col.id])}/>{col.label}</label>)}
+        {columns.map((col,i) => <label key={col.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 shrink-0" checked={!hidden.includes(col.id)}
+          disabled={i <= firstData || (action && i === columns.length-1)} onChange={e => setHidden(e.target.checked ? hidden.filter(id => id !== col.id) : [...hidden,col.id])}/><span className="min-w-0 break-words leading-snug">{col.displayLabel}</span></label>)}
         {pageControl && pageControl.total > 10 && pageControl.total <= pageControl.value && <label className="flex justify-between items-center">
           每页条数<SelectField aria-label="每页条数" value={pageControl.value} onValueChange={value => pageControl.change(Number(value))}>
             {[10,25,50,100].map(n => <option key={n}>{n}</option>)}

@@ -1402,4 +1402,350 @@ describe("learning analytics pages", () => {
     expect(await screen.findByText("学生11号")).toBeVisible();
     expect(screen.getByText("学生15号")).toBeVisible();
   });
+
+  it("renders compact constrained headers with full-title tooltips for ultra-long exam and task titles in GradesPage and TaskDetailsPage", async () => {
+    const longChapter =
+      "第1章 Python程序设计基础与计算思维核心导论完整超长章节标题示例";
+    const longExamTitle =
+      "面向大一新生的变量类型运算符表达式与标准输入输出综合阶段性单元测试卷";
+    const secondExamTitle = "第二单元分支循环综合测验";
+    const longTaskTitle =
+      "必读讲义：计算工具演进与图灵机模型以及现代计算机体系结构全景梳理";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("grades=true")) {
+          return Response.json({
+            students: [{ id: 1, student_id: "20260001", name: "甲同学", enrolled: true }],
+            activities: [
+              {
+                id: "exam-long",
+                title: longExamTitle,
+                chapter: longChapter,
+                chapter_id: 1,
+                chapter_order: 1,
+                kind: "assessment",
+                required: true,
+                material_titles: {},
+                opened: true,
+                completed: 1,
+                results: { 1: { completed: true, score: 95, assessment_status: "graded" } },
+              },
+              {
+                id: "exam-short",
+                title: secondExamTitle,
+                chapter: "第二章 流程控制",
+                chapter_id: 2,
+                chapter_order: 2,
+                kind: "assessment",
+                required: true,
+                material_titles: {},
+                opened: true,
+                completed: 1,
+                results: { 1: { completed: true, score: 88, assessment_status: "graded" } },
+              },
+            ],
+          });
+        }
+        return Response.json({
+          total_chapters: 1,
+          open_chapters: 1,
+          students: [{ id: 1, student_id: "20260001", name: "张同学", enrolled: true }],
+          activities: [
+            {
+              id: "task-long",
+              title: longTaskTitle,
+              chapter: longChapter,
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "reading",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              in_progress: 0,
+              results: { 1: { completed: true } },
+            },
+          ],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { unmount } = render(<GradesPage classroomId={9} classroomName="计科一班" />);
+
+    expect(await screen.findByText("95")).toBeVisible();
+    const gradeHeaders = document.querySelectorAll<HTMLTableCellElement>(
+      'th[data-slot="compact-table-head"]',
+    );
+    expect(gradeHeaders).toHaveLength(2);
+    const longGradeHeader = gradeHeaders[0]!;
+    expect(longGradeHeader).toHaveClass("w-[156px]", "max-w-[168px]", "whitespace-normal");
+    expect(longGradeHeader).toHaveAttribute(
+      "title",
+      `${longChapter} · ${longExamTitle}（单元测验 · 必做）`,
+    );
+    expect(within(longGradeHeader).getByText("第 1 章")).toBeVisible();
+    expect(within(longGradeHeader).queryByText(longChapter)).not.toBeInTheDocument();
+
+    // Hover/focus compact header reveals full untruncated chapter + title in shadcn Tooltip
+    const triggerDiv = longGradeHeader.querySelector<HTMLElement>("[data-slot='tooltip-trigger']")!;
+    await user.hover(triggerDiv);
+    expect(await screen.findByText(`${longChapter} · ${longExamTitle}`)).toBeVisible();
+
+    // ManagementTable column settings reads full label instead of falling back to "选择"
+    await user.click(screen.getByRole("button", { name: /列设置/ }));
+    expect(
+      await screen.findByRole("checkbox", { name: `${longChapter} · ${longExamTitle}` }),
+    ).toBeChecked();
+
+    // Switching the exam selector constrains trigger width & chart title with full title fallback
+    await user.click(screen.getByRole("combobox", { name: "选择统计测验" }));
+    await user.click(
+      await screen.findByRole("option", { name: `${longChapter} · ${longExamTitle}` }),
+    );
+    const examSelect = screen.getByRole("combobox", { name: "选择统计测验" });
+    expect(examSelect).toHaveClass("max-w-[200px]");
+    expect(examSelect).toHaveAttribute("title", `${longChapter} · ${longExamTitle}`);
+    expect(
+      screen.getByTitle(`${longChapter} · ${longExamTitle} 分数段分布`),
+    ).toHaveClass("line-clamp-2");
+    unmount();
+
+    // TaskDetailsPage: list view + student matrix compact headers
+    render(<TaskDetailsPage classroomId={9} classroomName="计科一班" />);
+    const listTitleBtn = await screen.findByRole("button", { name: longTaskTitle });
+    expect(listTitleBtn).toHaveAttribute("title", `${longChapter} · ${longTaskTitle}`);
+    expect(listTitleBtn.closest("td")).toHaveClass("max-w-72", "whitespace-normal");
+
+    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
+    const matrixHeader = await waitFor(() => {
+      const th = document.querySelector<HTMLTableCellElement>(
+        'th[data-slot="compact-table-head"]',
+      );
+      expect(th).not.toBeNull();
+      return th!;
+    });
+    expect(matrixHeader).toHaveClass("w-[156px]", "max-w-[168px]", "whitespace-normal");
+    expect(matrixHeader).toHaveAttribute(
+      "title",
+      `${longChapter} · ${longTaskTitle}（资料阅读 · 必做 · 已开放）`,
+    );
+    expect(within(matrixHeader).getByText("第 1 章")).toBeVisible();
+    const matrixHeaderBtn = within(matrixHeader).getByRole("button");
+    await user.hover(matrixHeaderBtn);
+    expect(await screen.findByText(`${longChapter} · ${longTaskTitle}`)).toBeVisible();
+
+    // Clicking compact matrix header still opens the task detail drawer
+    await user.click(matrixHeaderBtn);
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText(longTaskTitle)).toBeVisible();
+  });
+
+  it("hides inline class selector in controlled mode and syncs classroom reset, drawer close, and pagination reset", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requestedUrls.push(url);
+        const parsed = new URL(url, location.origin);
+        const roomId = parsed.searchParams.get("classroom_id");
+        const page = Number(parsed.searchParams.get("page") ?? 1);
+        if (roomId === "20") {
+          return Response.json({ detail: "二班统计暂不可用" }, { status: 500 });
+        }
+        if (url.includes("/analytics/mistakes")) {
+          return Response.json({
+            course_id: 9,
+            classroom_id: roomId ? Number(roomId) : null,
+            source: "all",
+            classrooms: [
+              { id: 10, name: "甲班", status: "active" },
+              { id: 20, name: "乙班", status: "active" },
+            ],
+            chapters: [{ id: 1, title: "第一章", order_index: 1 }],
+            summary: {
+              total_wrong_attempts: 5,
+              total_attempts: 10,
+              overall_error_rate: 50,
+              affected_students: 2,
+              wrong_question_count: 1,
+              weak_kp_count: 0,
+              by_source: {
+                inline: { attempts: 10, wrong_attempts: 5, error_rate: 50 },
+                practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+                assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+              },
+            },
+            knowledge_points: [],
+            questions: {
+              total: 15,
+              page,
+              size: 10,
+              items: [
+                {
+                  question_id: `q-r${roomId ?? "all"}-p${page}`,
+                  title: `第${page}页错题-${roomId ?? "all"}`,
+                  kind: "single_choice",
+                  prompt: "题干内容",
+                  options: ["A", "B"],
+                  difficulty: "中",
+                  explanation: "",
+                  chapter_id: 1,
+                  chapter_title: "第一章",
+                  knowledge_points: [],
+                  material_id: null,
+                  material_title: null,
+                  page_no: null,
+                  total_attempts: 10,
+                  wrong_attempts: 5,
+                  error_rate: 50,
+                  learners: 4,
+                  accepted_learners: 2,
+                  wrong_learners: 2,
+                  appended_count: 0,
+                  sources: ["inline"],
+                  by_source: {
+                    inline: { attempts: 10, wrong: 5 },
+                    practice: { attempts: 0, wrong: 0 },
+                    assessment: { attempts: 0, wrong: 0 },
+                  },
+                },
+              ],
+            },
+          });
+        }
+        return Response.json({
+          course_id: 9,
+          classroom_id: roomId ? Number(roomId) : null,
+          scene: "all",
+          classrooms: [
+            { id: 10, name: "甲班", status: "active" },
+            { id: 20, name: "乙班", status: "active" },
+          ],
+          summary: {
+            total_questions: 3,
+            total_sessions: 1,
+            asking_students: 1,
+            learning_questions: 3,
+            practice_questions: 0,
+            inline_exercise_questions: 0,
+          },
+          page_hotspots: [],
+          question_hotspots: [],
+          students: [
+            {
+              user_id: 101,
+              student_id: "20260001",
+              name: "甲班张同学",
+              classroom_id: 10,
+              classroom_name: "甲班",
+              question_count: 3,
+              session_count: 1,
+              learning_count: 3,
+              practice_count: 0,
+              last_asked_at: "2026-12-01T04:00:00Z",
+            },
+          ],
+          messages: {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                id: "m-10",
+                session_id: "s-1",
+                created_at: "2026-12-01T04:00:00Z",
+                user_id: 101,
+                student_id: "20260001",
+                student_name: "甲班张同学",
+                classroom_id: 10,
+                classroom_name: "甲班",
+                scene: "learning",
+                material_id: null,
+                material_title: null,
+                page_no: null,
+                activity_id: null,
+                activity_title: null,
+                question_id: null,
+                question_title: null,
+                is_inline_exercise: false,
+                content: "甲班专属提问",
+              },
+            ],
+          },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const onMistakeRoomChange = vi.fn();
+    const { rerender, unmount } = render(
+      <MistakesPage
+        courseId={9}
+        classroomId={10}
+        onClassroomChange={onMistakeRoomChange}
+      />,
+    );
+
+    expect(await screen.findByText("第1页错题-10")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
+
+    // Go to page 2 and open detail sheet, then switch controlled classroomId -> closes sheet & resets to page 1
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第2页错题-10")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /查看详情/ }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+
+    rerender(
+      <MistakesPage
+        courseId={9}
+        classroomId={20}
+        onClassroomChange={onMistakeRoomChange}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("第2页错题-10")).not.toBeInTheDocument();
+    expect(
+      requestedUrls.some((u) => u.includes("classroom_id=20") && u.includes("page=1")),
+    ).toBe(true);
+    expect(
+      requestedUrls.some((u) => u.includes("classroom_id=20") && u.includes("page=2")),
+    ).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
+    expect(onMistakeRoomChange).toHaveBeenCalledWith(null);
+    unmount();
+
+    // AssistantStatsPage controlled mode: hides inline selector, clears student drilldown on class switch
+    const onAssistantRoomChange = vi.fn();
+    const view = render(
+      <AssistantStatsPage
+        courseId={9}
+        classroomId={10}
+        onClassroomChange={onAssistantRoomChange}
+      />,
+    );
+    expect(await screen.findByText("甲班专属提问")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /甲班张同学\s*20260001/ }));
+    expect(await screen.findByText("学生：甲班张同学（20260001）")).toBeVisible();
+
+    view.rerender(
+      <AssistantStatsPage
+        courseId={9}
+        classroomId={20}
+        onClassroomChange={onAssistantRoomChange}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
+    expect(screen.queryByText(/甲班张同学/)).not.toBeInTheDocument();
+    expect(screen.queryByText("甲班专属提问")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
+    expect(onAssistantRoomChange).toHaveBeenCalledWith(null);
+  });
 });

@@ -16,31 +16,64 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Classroom } from "@/lib/types";
 
-export function ClassPicker({
-  activeClasses,
-  archivedClasses,
-  value,
-  disabled,
-  onChange,
-}: {
+const ALL_VALUE = "all";
+
+type BaseClassPickerProps = {
   activeClasses: Classroom[];
   archivedClasses: Classroom[];
-  value: number;
   disabled?: boolean;
+  ariaLabel?: string;
+  allLabel?: string;
+};
+
+type SingleClassPickerProps = BaseClassPickerProps & {
+  allowAll?: false;
+  value: number;
   onChange: (id: number) => void;
-}) {
+};
+
+type AllClassPickerProps = BaseClassPickerProps & {
+  allowAll: true;
+  value: number | null;
+  onChange: (id: number | null) => void;
+};
+
+export type ClassPickerProps = SingleClassPickerProps | AllClassPickerProps;
+
+export function ClassPicker(props: ClassPickerProps) {
+  const {
+    activeClasses,
+    archivedClasses,
+    value,
+    disabled,
+    allowAll = false,
+    ariaLabel = "当前班级",
+    allLabel = "全部班级",
+  } = props;
+
+  const isAll = Boolean(allowAll) && value === null;
   const current =
-    activeClasses.find((c) => c.id === value) ??
-    archivedClasses.find((c) => c.id === value);
+    value !== null
+      ? (activeClasses.find((c) => c.id === value) ??
+        archivedClasses.find((c) => c.id === value))
+      : undefined;
   const isArchived =
-    current?.status === "archived" ||
-    archivedClasses.some((c) => c.id === value);
+    value !== null &&
+    (current?.status === "archived" ||
+      archivedClasses.some((c) => c.id === value));
   const hasArchived = archivedClasses.length > 0;
-  const selectedValue = String(value);
+  const selectedValue = value === null ? ALL_VALUE : String(value);
+  const triggerLabel = isAll
+    ? allLabel
+    : (current?.name ?? (value !== null ? `班级 #${value}` : "请选择班级"));
 
   function handleSelect(next: string) {
+    if (next === ALL_VALUE) {
+      if (props.allowAll) props.onChange(null);
+      return;
+    }
     const id = Number(next);
-    if (Number.isFinite(id)) onChange(id);
+    if (Number.isFinite(id)) props.onChange(id);
   }
 
   return (
@@ -51,15 +84,18 @@ export function ClassPicker({
           <button
             type="button"
             id="active-class"
-            aria-label="当前班级"
+            aria-label={ariaLabel}
             aria-describedby="active-class-value"
             className="class-picker-trigger"
           />
         }
       >
-        <span id="active-class-value" className="inline-flex min-w-0 items-center gap-1.5">
-          <span className="class-picker-trigger-name" title={current?.name}>
-            {current?.name ?? "请选择班级"}
+        <span
+          id="active-class-value"
+          className="inline-flex min-w-0 items-center gap-1.5"
+        >
+          <span className="class-picker-trigger-name" title={triggerLabel}>
+            {triggerLabel}
           </span>
           {isArchived && (
             <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px]">
@@ -73,6 +109,19 @@ export function ClassPicker({
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto min-w-48 max-w-72">
+        {allowAll && (
+          <>
+            <DropdownMenuRadioGroup
+              value={selectedValue}
+              onValueChange={handleSelect}
+            >
+              <DropdownMenuRadioItem value={ALL_VALUE} closeOnClick>
+                <span className="min-w-0 break-words">{allLabel}</span>
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {activeClasses.length > 0 ? (
           hasArchived ? (
             <DropdownMenuGroup>
@@ -116,7 +165,10 @@ export function ClassPicker({
             <DropdownMenuSeparator />
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
-                <Archive aria-hidden="true" className="text-muted-foreground" />
+                <Archive
+                  aria-hidden="true"
+                  className="text-muted-foreground"
+                />
                 <span>
                   已归档
                   <span className="tabular-nums text-muted-foreground">

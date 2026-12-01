@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 type Props = Pick<
   ComponentProps<"button">,
-  "id" | "aria-label" | "aria-labelledby" | "aria-invalid" | "disabled" | "className" | "ref"
+  "id" | "aria-label" | "aria-labelledby" | "aria-invalid" | "disabled" | "className" | "ref" | "title"
 > & {
   value: string | number;
   onValueChange: (value: string) => void;

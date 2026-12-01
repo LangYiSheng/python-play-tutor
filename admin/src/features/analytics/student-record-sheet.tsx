@@ -285,12 +285,18 @@ export function StudentRecordSheet({
                       <TableBody>
                         {visible.map((item) => (
                           <TableRow key={item.id}>
-                            <TableCell>
-                              <p className="font-medium">
+                            <TableCell className="max-w-60 whitespace-normal">
+                              <p
+                                className="line-clamp-2 break-words font-medium"
+                                title={item.activity_title || item.activity_id}
+                              >
                                 {item.activity_title || item.activity_id}
                               </p>
                               {item.chapter_title && (
-                                <p className="text-xs text-muted-foreground">
+                                <p
+                                  className="truncate text-xs text-muted-foreground"
+                                  title={item.chapter_title}
+                                >
                                   {item.chapter_title}
                                 </p>
                               )}

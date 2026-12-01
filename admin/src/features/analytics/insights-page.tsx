@@ -508,10 +508,19 @@ export function InsightsPage({
                       className="rounded-lg border border-border/75 bg-muted/15 px-3.5 py-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="font-medium text-sm text-foreground">{item.title}</span>
-                          <Badge variant="secondary" className="text-[11px] font-normal">
-                            {item.chapter_title}
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span
+                            className="line-clamp-2 break-words text-sm font-medium text-foreground"
+                            title={item.title}
+                          >
+                            {item.title}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className="max-w-52 text-[11px] font-normal"
+                            title={item.chapter_title}
+                          >
+                            <span className="truncate">{item.chapter_title}</span>
                           </Badge>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 tabular-nums">
@@ -761,7 +770,12 @@ export function InsightsPage({
                           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-medium text-muted-foreground">
                             {idx + 1}
                           </span>
-                          <span className="font-medium text-foreground">{q.title}</span>
+                          <span
+                            className="line-clamp-2 break-words font-medium text-foreground"
+                            title={q.title}
+                          >
+                            {q.title}
+                          </span>
                           <Badge variant="secondary">{questionLabel(q.kind)}</Badge>
                           {q.chapter_title && (
                             <span className="text-xs text-muted-foreground">{q.chapter_title}</span>
@@ -829,7 +843,12 @@ export function InsightsPage({
                         <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-medium text-muted-foreground">
                           {idx + 1}
                         </span>
-                        <span className="font-medium text-foreground">{spot.title}</span>
+                        <span
+                          className="line-clamp-2 break-words font-medium text-foreground"
+                          title={spot.title}
+                        >
+                          {spot.title}
+                        </span>
                         <Badge variant="outline">
                           {spot.kind === "material" ? (
                             <>

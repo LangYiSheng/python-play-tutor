@@ -49,6 +49,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useResource } from "@/lib/use-resource";
 import {
   formatRate,
@@ -123,11 +128,15 @@ function readClassroomFromUrl(): number | null {
 export function MistakesPage({
   courseId,
   initialClassroomId,
+  classroomId: controlledClassroomId,
+  onClassroomChange,
   onOpenCoursewarePage,
   onOpenQuestionBank,
 }: {
   courseId: number;
   initialClassroomId?: number | null;
+  classroomId?: number | null;
+  onClassroomChange?: (classroomId: number | null) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenQuestionBank?: (opts?: {
     questionId?: string | null;
@@ -135,9 +144,13 @@ export function MistakesPage({
     pointId?: number | null;
   }) => void;
 }) {
-  const [classroomId, setClassroomId] = useState<number | null>(
-    () => initialClassroomId ?? readClassroomFromUrl(),
+  const isClassroomControlled = onClassroomChange !== undefined;
+  const [internalClassroomId, setInternalClassroomId] = useState<number | null>(
+    () => controlledClassroomId ?? initialClassroomId ?? readClassroomFromUrl(),
   );
+  const classroomId = isClassroomControlled
+    ? (controlledClassroomId ?? null)
+    : internalClassroomId;
   const [source, setSource] = useState<MistakeSourceFilter>("all");
   const [chapterId, setChapterId] = useState<number | null>(null);
   const [knowledgePointId, setKnowledgePointId] = useState<number | null>(null);
@@ -146,6 +159,7 @@ export function MistakesPage({
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
   const [detailQuestion, setDetailQuestion] = useState<MistakeQuestionItem | null>(null);
+  const [prevScope, setPrevScope] = useState({ courseId, classroomId });
   const [filterMeta, setFilterMeta] = useState<{
     courseId: number;
     loaded: boolean;
@@ -158,16 +172,18 @@ export function MistakesPage({
     chapters: [],
   });
 
-  useEffect(() => {
-    if (initialClassroomId !== undefined) {
-      setClassroomId(initialClassroomId);
-      setPage(1);
-    }
-  }, [initialClassroomId]);
+  if (prevScope.courseId !== courseId || prevScope.classroomId !== classroomId) {
+    setPrevScope({ courseId, classroomId });
+    setPage(1);
+    setDetailQuestion(null);
+  }
 
   useEffect(() => {
-    setDetailQuestion(null);
-  }, [courseId, classroomId]);
+    if (!isClassroomControlled && initialClassroomId !== undefined) {
+      setInternalClassroomId(initialClassroomId);
+      setPage(1);
+    }
+  }, [isClassroomControlled, initialClassroomId]);
 
   const requestPath = useMemo(() => {
     const params = new URLSearchParams();
@@ -241,8 +257,17 @@ export function MistakesPage({
     knowledgePoints.find((kp) => kp.knowledge_point_id === knowledgePointId)?.knowledge_point_title ||
     (knowledgePointId !== null ? `知识点 #${knowledgePointId}` : "");
 
+  function updateClassroomId(next: number | null) {
+    if (isClassroomControlled) {
+      onClassroomChange(next);
+    } else {
+      setInternalClassroomId(next);
+    }
+    setPage(1);
+  }
+
   function resetAllFilters() {
-    setClassroomId(null);
+    updateClassroomId(null);
     setSource("all");
     setChapterId(null);
     setKnowledgePointId(null);
@@ -252,8 +277,7 @@ export function MistakesPage({
   }
 
   function resetToAllClassrooms() {
-    setClassroomId(null);
-    setPage(1);
+    updateClassroomId(null);
   }
 
   function handleSelectKnowledgePoint(kp: MistakeKnowledgePoint) {
@@ -271,6 +295,12 @@ export function MistakesPage({
   const practiceWrong = summary?.by_source?.practice?.wrong_attempts ?? 0;
   const assessmentWrong = summary?.by_source?.assessment?.wrong_attempts ?? 0;
   const sourceWrongTotal = inlineWrong + practiceWrong + assessmentWrong;
+
+  const selectedChapterOption =
+    chapterId !== null ? chapters.find((ch) => ch.id === chapterId) ?? null : null;
+  const activeChapterTitle = selectedChapterOption
+    ? `第 ${selectedChapterOption.order_index} 章 · ${selectedChapterOption.title}`
+    : "全部章节";
 
   return (
     <div className="space-y-4">
@@ -291,37 +321,53 @@ export function MistakesPage({
 
       {d && <ErrorNotice message={report.error} />}
 
+      {isClassroomControlled && isArchivedSelected && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          <Badge variant="secondary" className="gap-1">
+            <Archive className="size-3" aria-hidden="true" />
+            已归档班级
+          </Badge>
+          <span>当前查看的是历史归档班级的只读错题统计数据。</span>
+        </div>
+      )}
+
       {hasLoadedMeta && (
         <div className="flex flex-wrap items-center gap-2">
-          <SelectField
-            aria-label="统计班级"
-            value={classroomId !== null ? String(classroomId) : "all"}
-            onValueChange={(value) => {
-              setClassroomId(value === "all" ? null : Number(value));
-              setPage(1);
-            }}
-          >
-            <option value="all">全部班级</option>
-            {classroomId !== null && !selectedClassroom && (
-              <option value={String(classroomId)}>班级 #{classroomId}</option>
-            )}
-            {activeClassrooms.map((room) => (
-              <option key={room.id} value={String(room.id)}>
-                {room.name}
-              </option>
-            ))}
-            {archivedClassrooms.map((room) => (
-              <option key={room.id} value={String(room.id)}>
-                {room.name}（已归档）
-              </option>
-            ))}
-          </SelectField>
+          {!isClassroomControlled && (
+            <>
+              <SelectField
+                aria-label="统计班级"
+                value={classroomId !== null ? String(classroomId) : "all"}
+                onValueChange={(value) => {
+                  updateClassroomId(value === "all" ? null : Number(value));
+                }}
+              >
+                <option value="all">全部班级</option>
+                {classroomId !== null && !selectedClassroom && (
+                  <option value={String(classroomId)}>班级 #{classroomId}</option>
+                )}
+                {activeClassrooms.map((room) => (
+                  <option key={room.id} value={String(room.id)}>
+                    {room.name}
+                  </option>
+                ))}
+                {archivedClassrooms.map((room) => (
+                  <option key={room.id} value={String(room.id)}>
+                    {room.name}（已归档）
+                  </option>
+                ))}
+              </SelectField>
 
-          {isArchivedSelected && (
-            <Badge variant="secondary" className="gap-1">
-              <Archive className="size-3" aria-hidden="true" />
-              已归档
-            </Badge>
+              {isArchivedSelected && (
+                <Badge variant="secondary" className="gap-1">
+                  <Archive className="size-3" aria-hidden="true" />
+                  已归档
+                </Badge>
+              )}
+            </>
           )}
 
           <Tabs
@@ -341,6 +387,8 @@ export function MistakesPage({
 
           <SelectField
             aria-label="筛选章节"
+            title={activeChapterTitle}
+            className="max-w-56 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
             value={chapterId !== null ? String(chapterId) : "all"}
             onValueChange={(value) => {
               setChapterId(value === "all" ? null : Number(value));
@@ -560,13 +608,17 @@ export function MistakesPage({
                             type="button"
                             aria-pressed={selected}
                             onClick={() => handleSelectKnowledgePoint(kp)}
-                            className="text-left text-sm font-semibold text-foreground underline-offset-4 hover:underline"
+                            className="break-words text-left text-sm font-semibold text-foreground underline-offset-4 hover:underline"
                           >
                             {kp.knowledge_point_title}
                           </button>
                           {kp.chapter_title && (
-                            <Badge variant="secondary" className="text-[11px] font-normal">
-                              {kp.chapter_title}
+                            <Badge
+                              variant="secondary"
+                              className="max-w-52 text-[11px] font-normal"
+                              title={kp.chapter_title}
+                            >
+                              <span className="truncate">{kp.chapter_title}</span>
                             </Badge>
                           )}
                           <Badge
@@ -669,10 +721,10 @@ export function MistakesPage({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>题目</TableHead>
+                      <TableHead className="w-72 max-w-72">题目</TableHead>
                       <TableHead>题型</TableHead>
                       <TableHead>来源</TableHead>
-                      <TableHead>所属知识点</TableHead>
+                      <TableHead className="w-52 max-w-52">所属知识点</TableHead>
                       <TableHead className="text-right">作答人数</TableHead>
                       <TableHead className="text-right">错误次数</TableHead>
                       <TableHead className="text-right">错误率</TableHead>
@@ -682,16 +734,36 @@ export function MistakesPage({
                   <TableBody>
                     {questions.map((q) => (
                       <TableRow key={q.question_id}>
-                        <TableCell className="max-w-72 whitespace-normal">
-                          <button
-                            type="button"
-                            onClick={() => setDetailQuestion(q)}
-                            className="text-left font-medium text-foreground underline-offset-4 hover:underline"
-                          >
-                            {q.title}
-                          </button>
+                        <TableCell className="w-72 max-w-72 whitespace-normal">
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  title={q.title}
+                                  onClick={() => setDetailQuestion(q)}
+                                  className="line-clamp-2 break-words text-left font-medium text-foreground underline-offset-4 hover:underline"
+                                />
+                              }
+                            >
+                              {q.title}
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-sm">
+                              <p className="font-medium leading-snug break-words">{q.title}</p>
+                              {q.chapter_title && (
+                                <p className="mt-0.5 text-[11px] text-muted-foreground break-words">
+                                  {q.chapter_title}
+                                </p>
+                              )}
+                            </TooltipContent>
+                          </Tooltip>
                           {q.chapter_title && (
-                            <p className="mt-0.5 text-xs text-muted-foreground">{q.chapter_title}</p>
+                            <p
+                              className="mt-0.5 truncate text-xs text-muted-foreground"
+                              title={q.chapter_title}
+                            >
+                              {q.chapter_title}
+                            </p>
                           )}
                         </TableCell>
                         <TableCell>
@@ -710,12 +782,17 @@ export function MistakesPage({
                             ))}
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-52 whitespace-normal">
+                        <TableCell className="w-52 max-w-52 whitespace-normal">
                           {q.knowledge_points.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
                               {q.knowledge_points.map((pt) => (
-                                <Badge key={pt.id} variant="secondary" className="font-normal">
-                                  {pt.title}
+                                <Badge
+                                  key={pt.id}
+                                  variant="secondary"
+                                  className="max-w-44 font-normal"
+                                  title={pt.title}
+                                >
+                                  <span className="truncate">{pt.title}</span>
                                 </Badge>
                               ))}
                             </div>
