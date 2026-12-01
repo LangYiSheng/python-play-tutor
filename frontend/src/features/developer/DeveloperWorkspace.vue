@@ -21,20 +21,18 @@
         <div :id="`developer-panel-${activeTab}`" role="tabpanel" :aria-labelledby="`developer-tab-${activeTab}`">
           <AccountPanel v-show="activeTab === 'account'" :key="identity" />
           <MapDebugPanel v-show="activeTab === 'map-debug'" />
-          <template v-if="requiresOverview">
-            <template v-if="!classroom">
-              <p class="developer-help">请先选择已加入的班级。</p>
-            </template>
-            <template v-else>
-              <div v-if="loading && !overview" class="town-empty" role="status">正在加载体验工具…</div>
-              <div v-if="loadError" class="developer-load-error">
-                <ToolFeedback :error="loadError" />
-                <button class="town-secondary" :disabled="busy || loading" @click="load">重新加载</button>
-              </div>
-              <template v-if="overview">
-                <ContentPanel v-show="activeTab === 'content'" :key="`content-${identity}`" />
-                <CheckpointPanel v-show="activeTab === 'checkpoints'" :key="`checkpoints-${identity}`" />
-              </template>
+          <template v-if="!classroom">
+            <p v-if="requiresOverview" class="developer-help">请先选择已加入的班级。</p>
+          </template>
+          <template v-else>
+            <div v-if="requiresOverview && loading && !overview" class="town-empty" role="status">正在加载体验工具…</div>
+            <div v-if="requiresOverview && loadError" class="developer-load-error">
+              <ToolFeedback :error="loadError" />
+              <button class="town-secondary" :disabled="busy || loading" @click="load">重新加载</button>
+            </div>
+            <template v-if="overview">
+              <ContentPanel v-show="activeTab === 'content'" :key="`content-${identity}`" />
+              <CheckpointPanel v-show="activeTab === 'checkpoints'" :key="`checkpoints-${identity}`" />
             </template>
           </template>
         </div>
