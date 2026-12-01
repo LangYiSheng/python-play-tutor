@@ -120,9 +120,23 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 - POST /teacher/courses/{course_id}/materials/{id}/narrations/{page_no}/audio 合成单页语音：仅 accepted 可合成（draft/未就绪409），无TTS引擎409且不伪造音频，引擎失败502。GET .../narrations/audio 返回逐页就绪状态与音色/模型；GET .../{page_no}/audio/file 为教师试听流（audio/mpeg）。
 - GET /materials/{id}/narrations/{page_no}/page-image?classroom_id -> image/jpeg：学生播放讲解用的大页面，鉴权与讲解列表一致；没有可读来源时404。
 - GET /materials/{id}/narrations?classroom_id 学生只读到 accepted 且未 stale 的页，字段仅 page_no/text/target_seconds/audio/audio_seconds。GET /materials/{id}/narrations/{page_no}/audio?classroom_id 为 audio/mpeg 流，未接受或无录音404。
-- 逐页提问复用 `/assistant/sessions` 与现有消息/SSE接口，state.page_no 指定当前页；独立讲解 `/ask` 已移除（404），历史问答表保留。授权、课程开关、全站模型配置、额度、幂等和会话修订均沿用学习助教。工具可读取当前资料的有效已审校讲解，长内容分段读取，草稿不外泄。
+- 逐页提问复用 `/assistant/sessions` 与现有消息/SSE接口，state.page_no 指定当前页；独立讲解 `/ask` 已移除（404），历史问答表保留。阅读助教另接受可选 `state.inline_exercise: {inserted_page_id, question_id}`（仅限当前授权资料的就绪随堂练习页，后端校验归属后只注入脱敏公开题面与本人最近作答状态，不向模型暴露答案或私有用例）。授权、课程开关、全站模型配置、额度、幂等和会话修订均沿用学习助教。工具可读取当前资料的有效已审校讲解，长内容分段读取，草稿不外泄。
 
 讲解、审校、音频与提问均不改变成绩、解锁、任务进度或阅读完成；翻页、播放与浏览不产生模型调用。课程包携带讲稿状态及有效配音，详见内容规范的交换契约。
+
+### 课件插入页与随堂练习
+
+课件插入页不改写原 PDF/PPT 文件，模型结构为 `material_inserted_pages`（本期实现 `block_type="exercise"` 随堂客观练习页，预留 `code_playground` 扩展位），仅允许绑定同课程未删除且 `status="ready"` 的客观题（`single_choice`/`multiple_choice`/`boolean`/`fill`，每页 1–5 题，含 `QuestionSecret`）。学生随堂作答持久化于 `material_exercise_attempts`（区分 `attempt_no`/`is_first_attempt` 首次作答与重做；课程包替换、题型修改与知识点硬删均保护已有随堂历史；删号、删课与进度重置按范围清理）。
+
+- 教师编排（前缀 `/api/teacher/courses/{course_id}/materials/{material_id}/inserted-pages`，`require_teacher` + 课程/资料所有权校验）：
+  - `GET ""` 列出全部插页与已解析题目；`POST ""`（201）、`PUT "/{page_id}"`、`DELETE "/{page_id}"`（204）增改删插页（`after_page_no`、`sort_order`、`title`、`knowledge_point_id`、`review_page_no` 默认取知识点起始页、`required`、`config.question_ids`）；`PUT "/reorder"` 批量调整位置与顺序；`PATCH "/required"` 批量切换单页或全课件必答开关。
+  - `GET "/candidate-questions"` 检索同课程就绪客观题（支持按 `knowledge_point_id`、`kind`、`search` 筛选）。
+  - `POST "/recommend"` 按课件已有知识点分段预览每个知识点末尾的推荐插页方案（不落库，标明已配置与缺题知识点）；`POST "/apply-recommendations"`（201）单事务批量确认落库。
+  - `POST "/ai-draft"` 基于当前知识点或指定页码同步生成 1–5 道客观题内存预览草稿（不入库、未配置模型返回 409、失败如实报错不伪造）；`POST "/approve-and-insert"`（201）在课程排他锁内校验跨章节知识点与题型规则，原子执行审核通过入库（`status="ready"`）并挂接插页。
+- 教师错点统计：`GET /api/teacher/classrooms/{classroom_id}/materials/{material_id}/inserted-page-stats` 支持在教与已归档班级只读查阅，排除教师体验账号（`TownPreviewStudent`），汇总参与率（分母为在籍与历史作答正式学生并集）、首次与最新正确率、按首次错误率降序排列的高频易错知识点及对应 PPT 页码与逐题明细。
+- 学生阅读与作答（前缀 `/api/materials/{material_id}/inserted-pages`，经 `authorize_material` 鉴权并校验 `material.status == "ready"` 且 `after_page_no` 有效）：
+  - `GET ""?classroom_id=…` 返回本课件知识点分段 `knowledge_segments` 及可见插页列表（仅返回脱敏 `PublicQuestion` 含 `hints` 及学生本人历史 `latest_attempt`/`attempt_count`/`ever_correct` 与页级 `progress`，绝不返回标准答案）。
+  - `POST "/{page_id}/submit"`（201）仅限学生账号，接收 `{classroom_id, question_id, answer, idempotency_key}`，服务端经 `grade_answer` 判题并按 `(user_id, classroom_id, idempotency_key)` 幂等回放（异参 409），返回本人作答状态、反馈与解析（不返回 `correct_answer`）、回溯页码 `review_page_no` 及最新页级进度。
 
 ### 课程工作室（知识图谱、智能出题与组卷）
 
