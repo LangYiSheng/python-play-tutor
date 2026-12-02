@@ -49,6 +49,10 @@
   z-index: 2;
   margin-top: auto;
   width: min(430px, 100%);
+  min-height: min(
+    calc(100dvh - max(32px, var(--safe-top))),
+    calc(50dvh + 236px)
+  );
   padding: clamp(28px, 3.2vw, 44px) clamp(28px, 3.2vw, 44px) max(28px, var(--safe-bottom));
   border: 1px solid rgba(214, 177, 102, 0.44);
   border-bottom: 0;
