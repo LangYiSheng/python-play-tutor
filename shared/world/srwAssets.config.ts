@@ -7,7 +7,7 @@
  *
  * 贴图键统一为 `srw_<文件名>`，与 generate-maps.mjs 地图对象里的 sprite 字段同名。
  */
-export const SRW_ASSET_VERSION = '840b5bd87d' as const;
+export const SRW_ASSET_VERSION = '8b793c9d7d' as const;
 export function withWorldAssetVersion(path: string): string {
   if (!path.startsWith('/assets/pixel/') && !path.startsWith('/assets/maps/')) return path;
   return path.includes('?') ? `${path}&v=${SRW_ASSET_VERSION}` : `${path}?v=${SRW_ASSET_VERSION}`;
