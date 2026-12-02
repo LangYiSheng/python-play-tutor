@@ -125,18 +125,25 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  padding: 64px max(6vw, var(--safe-right)) max(24px, var(--safe-bottom)) max(6vw, var(--safe-left));
-  background: linear-gradient(0deg, #102820d8, #10282066 58%, transparent);
-  color: #fff3d5;
+  padding: 64px max(6vw, var(--safe-right)) max(26px, var(--safe-bottom)) max(6vw, var(--safe-left));
+  background: linear-gradient(
+    0deg,
+    rgba(12, 29, 23, 0.9) 0%,
+    rgba(15, 35, 28, 0.54) 58%,
+    transparent 100%
+  );
+  color: #fff6e2;
   animation: welcome-rise 0.5s both;
 }
 .welcome-footer .arrival-brand {
   position: static;
   flex-shrink: 0;
   max-width: 52%;
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   gap: 4px;
-  text-shadow: 0 2px 6px #10282099;
+  text-shadow:
+    0 2px 8px rgba(6, 18, 13, 0.78),
+    0 1px 2px rgba(6, 18, 13, 0.62);
 }
 .welcome-footer .arrival-brand-title {
   font-size: clamp(0.95rem, 1.7vw, 1.4rem);
@@ -145,7 +152,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
 .welcome-footer .arrival-brand-subtitle {
   font-size: clamp(0.78rem, 1.05vw, 0.95rem);
   letter-spacing: 0.05em;
-  color: #eed39b;
+  color: #ebd29a;
 }
 .welcome-panel {
   min-width: 0;
@@ -153,38 +160,111 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   text-align: right;
 }
 .welcome-panel h1 {
-  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  font-family: var(--font-heading);
+  font-size: clamp(1.02rem, 1.45vw, 1.24rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
   line-height: 1.5;
   margin: 0;
+  color: #fff7e2;
+  text-shadow: 0 1px 4px rgba(6, 18, 13, 0.78);
   overflow-wrap: anywhere;
 }
-.welcome-panel button {
+.welcome-panel > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
-  padding: 6px 0;
-  color: #eed39b;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  font-size: 1rem;
+  margin-top: 10px;
+  padding: 8px 18px;
+  border: 1px solid rgba(226, 188, 114, 0.52);
+  border-radius: 8px;
+  background: linear-gradient(
+    180deg,
+    rgba(21, 47, 37, 0.86) 0%,
+    rgba(13, 31, 24, 0.92) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 6px 18px rgba(6, 18, 13, 0.34),
+    inset 0 1px 0 rgba(255, 246, 224, 0.14);
+  color: #f6db9a;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
-.welcome-panel button:hover,
-.welcome-panel button:focus-visible {
-  background: transparent;
-  color: #fff4d2;
+.welcome-panel > button:hover,
+.welcome-panel > button:focus-visible {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(230, 190, 118, 0.22) 0%,
+      rgba(230, 190, 118, 0.08) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(24, 54, 43, 0.9) 0%,
+      rgba(15, 36, 28, 0.94) 100%
+    );
+  border-color: rgba(244, 213, 145, 0.8);
+  color: #fff6dc;
+  text-decoration: none;
+  outline: none;
+  box-shadow:
+    0 8px 20px rgba(6, 18, 13, 0.4),
+    inset 0 0 0 1px rgba(244, 213, 145, 0.42);
+}
+.welcome-panel > button:active:not(:disabled) {
+  background: linear-gradient(
+    180deg,
+    rgba(17, 39, 31, 0.94) 0%,
+    rgba(11, 27, 21, 0.96) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(6, 18, 13, 0.3);
 }
 .welcome-loading {
-  width: min(360px, 44vw);
-  margin: 0 0 8px auto;
+  width: min(368px, 44vw);
+  margin: 0 0 4px auto;
+  padding: 11px 14px;
+  border: 1px solid rgba(214, 177, 102, 0.36);
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    rgba(20, 44, 35, 0.84) 0%,
+    rgba(13, 31, 24, 0.9) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 8px 22px rgba(6, 18, 13, 0.34),
+    inset 0 1px 0 rgba(255, 245, 222, 0.1);
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: left;
 }
 .welcome-backdrop-error {
-  width: min(380px, 46vw);
+  width: min(388px, 46vw);
   margin: 0 0 4px auto;
+  padding: 13px 16px;
+  border: 1px solid rgba(214, 177, 102, 0.4);
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    rgba(20, 44, 35, 0.88) 0%,
+    rgba(13, 31, 24, 0.93) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 10px 26px rgba(6, 18, 13, 0.38),
+    inset 0 1px 0 rgba(255, 245, 222, 0.1);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -192,50 +272,64 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
 }
 .welcome-error-title {
   margin: 0;
-  font-size: clamp(0.95rem, 1.3vw, 1.08rem);
+  font-size: clamp(0.92rem, 1.25vw, 1.04rem);
   font-weight: 700;
-  color: #ffd89b;
+  color: #f6db9a;
 }
 .welcome-error-detail {
   margin: 0;
-  font-size: clamp(0.82rem, 1vw, 0.9rem);
+  font-size: clamp(0.82rem, 1vw, 0.88rem);
   line-height: 1.5;
-  color: #f4e6c9;
+  color: #e8dec5;
 }
 .welcome-error-actions {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 16px;
-  margin-top: 2px;
+  gap: 10px;
+  margin-top: 4px;
 }
 .welcome-error-actions button {
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid rgba(230, 190, 118, 0.55);
-  background: rgba(24, 52, 42, 0.85);
-  text-decoration: none;
-}
-.welcome-error-actions button.welcome-enter-btn {
-  background: #2f654e;
-  border-color: #e6be76;
-  color: #fff6de;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(226, 188, 114, 0.48);
+  background: rgba(230, 190, 118, 0.14);
+  color: #f7dc9b;
+  font-size: 0.875rem;
   font-weight: 600;
+  text-decoration: none;
+  box-shadow: none;
 }
 .welcome-error-actions button:hover,
 .welcome-error-actions button:focus-visible {
-  background: #3a755c;
-  color: #fffaf0;
+  background: rgba(230, 190, 118, 0.25);
+  border-color: rgba(244, 213, 145, 0.78);
+  color: #fff6dc;
+  text-decoration: none;
+  outline: none;
+}
+.welcome-error-actions button.welcome-enter-btn {
+  background: linear-gradient(180deg, #e9cb8b 0%, #dab670 100%);
+  border-color: #efd59a;
+  color: #193126;
+  font-weight: 700;
+}
+.welcome-error-actions button.welcome-enter-btn:hover,
+.welcome-error-actions button.welcome-enter-btn:focus-visible {
+  background: linear-gradient(180deg, #f2d9a0 0%, #e4c27f 100%);
+  border-color: #fae8ba;
+  color: #12261d;
 }
 .welcome-loading-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  font-size: clamp(0.84rem, 1.1vw, 0.95rem);
+  font-size: clamp(0.84rem, 1.05vw, 0.9rem);
   line-height: 1.4;
-  color: #fff3d5;
-  text-shadow: 0 1px 4px #0b1c16cc;
+  color: #fff6e2;
+  text-shadow: none;
 }
 .welcome-loading-stage {
   min-width: 0;
@@ -247,14 +341,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   flex-shrink: 0;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: #e6be76;
+  color: #f0cf86;
 }
 .welcome-progress-track {
   width: 100%;
   height: 7px;
   border-radius: 999px;
-  background: rgba(255, 243, 213, 0.16);
-  border: 1px solid rgba(230, 190, 118, 0.38);
+  background: rgba(255, 243, 213, 0.14);
+  border: 1px solid rgba(230, 190, 118, 0.36);
   box-shadow: inset 0 1px 2px rgba(8, 22, 17, 0.45);
   overflow: hidden;
 }
@@ -296,9 +390,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   }
   .welcome-panel {
     max-width: 100%;
+    text-align: left;
   }
   .welcome-panel h1,
-  .welcome-panel button {
+  .welcome-panel > button {
     font-size: 0.88rem;
   }
   .welcome-loading {
@@ -318,14 +413,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   .welcome-footer {
     animation: none;
   }
-  .welcome-progress-fill {
+  .welcome-progress-fill,
+  .welcome-panel > button {
     transition: none;
   }
 }
 :global([data-reduced-motion="true"]) .welcome-footer {
   animation: none;
 }
-:global([data-reduced-motion="true"]) .welcome-progress-fill {
+:global([data-reduced-motion="true"]) .welcome-progress-fill,
+:global([data-reduced-motion="true"]) .welcome-panel > button {
   transition: none;
 }
 </style>

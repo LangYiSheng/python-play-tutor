@@ -50,8 +50,10 @@
   padding: 0 0 4px;
   box-shadow: none;
   text-align: right;
-  color: #fff3d4;
-  text-shadow: none;
+  color: #fff6e0;
+  text-shadow:
+    0 1px 4px rgba(7, 20, 15, 0.74),
+    0 0 12px rgba(7, 20, 15, 0.28);
 }
 
 .resident-badge > div {
@@ -67,14 +69,20 @@
 }
 
 .resident-badge strong {
-  font-size: clamp(1.1rem, 1.5vw, 1.5rem);
+  font-size: clamp(1.05rem, 1.35vw, 1.35rem);
   font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: #fff7e2;
 }
 
 .resident-badge small {
-  color: #e0d1ab;
-  font-size: 0.9rem;
-  margin-top: 8px;
+  color: #e6cf99;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  margin-top: 4px;
 }
 
 /* Compact frosted top-left objective card. */
@@ -282,15 +290,15 @@
   }
 }
 
-/* Bottom-left world menu dock. */
+/* Bottom-left world menu dock: frosted deep-pine gold-rimmed tiles. */
 .world-ui .hud-dock {
   grid-area: 2 / 1;
   justify-self: start;
   align-self: end;
   display: flex;
-  gap: clamp(8px, 1.5vw, 28px);
+  gap: clamp(8px, 1.3vw, 20px);
   max-width: 100%;
-  padding: 4px;
+  padding: 4px 2px;
   border: 0;
   border-radius: 0;
   background: none;
@@ -304,43 +312,119 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  padding: 6px;
-  min-width: 66px;
+  gap: 7px;
+  padding: 4px 5px;
+  min-width: 64px;
   min-height: 48px;
-  font-size: 0.9rem;
-  color: #fff2d4;
-  text-shadow: 0 2px 3px #071c16;
+  font-size: 0.84375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  color: #f9edd2;
+  text-shadow:
+    0 1px 3px rgba(6, 18, 13, 0.8),
+    0 0 10px rgba(6, 18, 13, 0.32);
   border: 0;
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   box-shadow: none;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: color 0.16s ease;
 }
 
 .hud-dock button > .game-icon {
-  width: 52px;
-  height: 52px;
+  width: 50px;
+  height: 50px;
   padding: 12px;
-  color: #edd39b;
-  background: #18372ce8;
-  border: 1px solid #bba16b;
-  border-radius: 5px;
-  box-shadow: none;
+  color: #efd498;
+  background: linear-gradient(
+    180deg,
+    rgba(20, 45, 36, 0.86) 0%,
+    rgba(13, 31, 24, 0.92) 100%
+  );
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(214, 177, 102, 0.42);
+  border-radius: 8px;
+  box-shadow:
+    0 6px 16px rgba(7, 20, 15, 0.34),
+    0 1px 4px rgba(7, 20, 15, 0.22),
+    inset 0 1px 0 rgba(255, 246, 224, 0.12);
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
 .hud-dock button:hover,
 .hud-dock button:focus-visible {
-  background: #ead29b18;
-  color: #ffe4a4;
+  background: transparent;
+  color: #fff8e4;
   text-decoration: none;
+  outline: none;
+  box-shadow: none;
 }
 
 .hud-dock button:hover > .game-icon,
 .hud-dock button:focus-visible > .game-icon {
-  background: #365442;
-  border-color: #f4d591;
+  color: #fff4d2;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(230, 190, 118, 0.24) 0%,
+      rgba(230, 190, 118, 0.09) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(24, 54, 43, 0.9) 0%,
+      rgba(15, 36, 28, 0.94) 100%
+    );
+  border-color: rgba(244, 213, 145, 0.78);
+  box-shadow:
+    0 8px 20px rgba(7, 20, 15, 0.42),
+    0 2px 6px rgba(7, 20, 15, 0.26),
+    inset 0 1px 0 rgba(255, 248, 228, 0.22);
+  transform: translateY(-2px);
+}
+
+.hud-dock button:focus-visible > .game-icon {
+  border-color: #f7dc9b;
+  box-shadow:
+    0 8px 20px rgba(7, 20, 15, 0.42),
+    inset 0 0 0 1px rgba(247, 220, 155, 0.58);
+}
+
+.hud-dock button:focus-visible > span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: rgba(247, 220, 155, 0.72);
+}
+
+.hud-dock button:active:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.hud-dock button:active:not(:disabled) > .game-icon {
+  transform: translateY(0);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(230, 190, 118, 0.14) 0%,
+      rgba(230, 190, 118, 0.05) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(16, 37, 29, 0.94) 0%,
+      rgba(11, 27, 21, 0.96) 100%
+    );
+  border-color: rgba(230, 190, 118, 0.62);
+  box-shadow:
+    0 3px 8px rgba(7, 20, 15, 0.3),
+    inset 0 1px 2px rgba(7, 20, 15, 0.28);
 }
 
 .hud-dock kbd {
@@ -380,6 +464,7 @@
     grid-area: 2 / 1;
     justify-self: start;
     gap: 6px;
+    padding: 6px 2px 4px;
     overflow-x: auto;
   }
   .hud-dock button {
@@ -391,6 +476,7 @@
     width: 44px;
     height: 44px;
     padding: 10px;
+    border-radius: 7px;
   }
 }
 
@@ -500,10 +586,28 @@
   .is-entering .resident-badge {
     animation: none;
   }
+  .hud-dock button,
+  .hud-dock button > .game-icon {
+    transition: none;
+  }
+  .hud-dock button:hover > .game-icon,
+  .hud-dock button:focus-visible > .game-icon {
+    transform: none;
+  }
 }
 
 :global([data-reduced-motion="true"]) .is-entering .quest-tracker,
 :global([data-reduced-motion="true"]) .is-entering .hud-dock button,
 :global([data-reduced-motion="true"]) .is-entering .resident-badge {
   animation: none;
+}
+
+:global([data-reduced-motion="true"]) .hud-dock button,
+:global([data-reduced-motion="true"]) .hud-dock button > .game-icon {
+  transition: none;
+}
+
+:global([data-reduced-motion="true"]) .hud-dock button:hover > .game-icon,
+:global([data-reduced-motion="true"]) .hud-dock button:focus-visible > .game-icon {
+  transform: none;
 }

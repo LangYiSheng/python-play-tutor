@@ -41,6 +41,8 @@ it("switches from login into password setup in the same entry card", async () =>
   expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(false);
   expect(wrapper.findAll('.password-form small[aria-live="polite"]')).toHaveLength(2);
   expect(wrapper.find(".password-form .error").exists()).toBe(false);
+  expect(wrapper.get('.password-form button[type="submit"]').classes()).toContain("primary");
+  expect(wrapper.find('a[href="/credits"]').exists()).toBe(true);
 });
 
 it("validates confirmation, retains failed input, then rotates session and continues", async () => {
@@ -85,6 +87,7 @@ it("keeps current password verification in ordinary account settings", async () 
   const post = vi.spyOn(api, "post").mockRejectedValue(new Error("当前密码不正确"));
   const inputs = wrapper.findAll("input");
   expect(inputs).toHaveLength(3);
+  expect(wrapper.get('button[type="submit"]').classes()).toContain("town-primary");
   expect(wrapper.find(".error").exists()).toBe(false);
   await inputs[1].setValue("short");
   expect(wrapper.get("small.error").text()).toBe("密码至少需要 8 位");

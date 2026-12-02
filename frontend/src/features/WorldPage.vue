@@ -57,13 +57,16 @@
         <span class="arrival-brand-subtitle">欢迎来到 青松学镇 ！</span>
       </div>
       <div class="arrival-panel">
-      <h1>加入班级</h1>
-      <p>向老师领取班级加入码。</p>
-      <form @submit.prevent="join">
-        <label>班级加入码<input v-model="joinCode" required /></label>
-        <button class="primary">加入班级</button>
-      </form>
-      <button class="text-button" @click="logout">退出账号</button>
+        <div class="arrival-heading">
+          <p class="eyebrow">欢迎来到青松学镇</p>
+          <h1>加入班级</h1>
+        </div>
+        <p class="muted arrival-intro">向老师领取班级加入码。</p>
+        <form @submit.prevent="join">
+          <label>班级加入码<input v-model="joinCode" autocomplete="off" required /></label>
+          <button class="primary">加入班级</button>
+        </form>
+        <button class="text-button" @click="logout">退出账号</button>
       </div>
     </section>
     <ArrivalWelcome

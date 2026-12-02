@@ -7,8 +7,10 @@
     </div>
     <section class="arrival-panel" :class="{ departing }" :inert="departing">
       <template v-if="passwordSetup">
-        <p class="eyebrow">欢迎来到青松学镇</p>
-        <h2>设置密码</h2>
+        <div class="arrival-heading">
+          <p class="eyebrow">欢迎来到青松学镇</p>
+          <h2>设置密码</h2>
+        </div>
         <p class="muted arrival-intro">你已登录。设置自己的密码后，即可继续进入青松学镇。</p>
         <PasswordForm v-if="session.user?.must_change_password" compact initial-setup @changed="continueAfterPassword" @busy-change="passwordBusy = $event" />
         <template v-else>
@@ -19,8 +21,10 @@
         <button class="text-button" :disabled="busy || passwordBusy" @click="logout">换个账号？退出登录</button>
       </template>
       <template v-else>
-        <p class="eyebrow">欢迎来到青松学镇</p>
-        <h2>登录</h2>
+        <div class="arrival-heading">
+          <p class="eyebrow">欢迎来到青松学镇</p>
+          <h2>登录</h2>
+        </div>
         <form @submit.prevent="submit">
           <label
             >学号<input
@@ -43,9 +47,11 @@
             {{ !backdropReady || !worldAssetsReady ? "正在准备小镇…" : busy ? "正在进入…" : "进入小镇" }}
           </button>
         </form>
-        <p class="muted">学生账号由教师提供。</p>
+        <p class="muted arrival-note">学生账号由教师提供。</p>
       </template>
-      <RouterLink to="/credits">素材许可与来源</RouterLink>
+      <div class="arrival-footer">
+        <RouterLink to="/credits">素材许可与来源</RouterLink>
+      </div>
     </section>
 
   </main>

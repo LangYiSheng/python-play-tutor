@@ -1,7 +1,7 @@
 <template>
   <form class="password-form" @submit.prevent="submit">
-    <h3 v-if="!compact" class="game-card-title"><GameIcon name="settings"/>修改密码</h3>
-    <p v-if="!initialSetup">修改后其他设备需要重新登录。</p>
+    <h3 v-if="!compact" class="game-card-title"><GameIcon name="settings" />修改密码</h3>
+    <p v-if="!initialSetup" class="password-hint">修改后其他设备需要重新登录。</p>
     <label v-if="!initialSetup">当前密码<input v-model="currentPassword" type="password" autocomplete="current-password" maxlength="200" required :disabled="busy" /></label>
     <div class="password-field">
       <label>新密码<input v-model="newPassword" type="password" autocomplete="new-password" required :disabled="busy"
@@ -14,8 +14,8 @@
       <small :id="confirmationFeedback" :class="{ error: confirmationError }" aria-live="polite">{{ confirmationError }}</small>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="success" role="status">密码已修改，其他设备的登录已失效。</p>
-    <button type="submit" :class="{ primary: initialSetup }" :disabled="busy || !ready">{{ busy ? '正在保存…' : initialSetup ? '设置密码并继续' : '保存新密码' }}</button>
+    <p v-if="success" role="status" class="password-success">密码已修改，其他设备的登录已失效。</p>
+    <button type="submit" :class="initialSetup ? 'primary' : 'town-primary'" :disabled="busy || !ready">{{ busy ? '正在保存…' : initialSetup ? '设置密码并继续' : '保存新密码' }}</button>
   </form>
 </template>
 <script setup lang="ts">
@@ -57,15 +57,163 @@ async function submit() {
 }
 </script>
 <style scoped>
-.password-form { display:grid; gap:14px; max-width:520px; padding:20px; }
-.password-form h3, .password-form p { margin:0; }
-.password-form label { display:grid; gap:6px; }
-.password-field { display:grid; gap:4px; }
-.password-form input { width:100%; min-height:44px; }
-.password-form input[aria-invalid="true"] { border-color: var(--game-danger, #af3427); }
-.password-form small:empty { position:absolute; }
-.password-form button { min-height:44px; }
-.arrival-panel .password-form { padding:0; max-width:none; }
-.game-workspace .password-form { padding:0; gap:10px; }
-.game-workspace .password-form :is(input, button) { min-height:var(--game-control-height); }
+.password-form {
+  display: grid;
+  gap: 14px;
+  max-width: 32rem;
+  padding: 20px;
+}
+
+.password-form h3,
+.password-form p {
+  margin: 0;
+}
+
+.password-hint {
+  color: #6b6150;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.password-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.password-field {
+  display: grid;
+  gap: 5px;
+}
+
+.password-form input {
+  width: 100%;
+  min-height: 44px;
+}
+
+.password-form input[aria-invalid="true"] {
+  border-color: var(--game-danger, #b43827);
+}
+
+.password-form small {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.password-form small.error {
+  color: #b43827;
+}
+
+.password-form small:empty {
+  position: absolute;
+}
+
+.password-form p.error {
+  padding: 8px 12px;
+  border: 1px solid #e0b4a6;
+  border-radius: 8px;
+  background: #fdf1ec;
+  color: #9c3222;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.password-success {
+  padding: 8px 12px;
+  border: 1px solid #bed0b3;
+  border-radius: 8px;
+  background: #ebf2e6;
+  color: #244938;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.password-form button {
+  min-height: 44px;
+}
+
+/* Host 1: Frosted deep-pine arrival card (initial password setup). */
+:global(.arrival-panel) .password-form {
+  padding: 0;
+  max-width: none;
+  gap: 14px;
+}
+
+:global(.arrival-panel) .password-hint {
+  color: #ced8c8;
+  font-size: 0.84375rem;
+}
+
+:global(.arrival-panel) .password-form input[aria-invalid="true"] {
+  border-color: #e27d6b;
+  background: #fff8f5;
+}
+
+:global(.arrival-panel) .password-form small.error {
+  color: #ffbfb2;
+}
+
+:global(.arrival-panel) .password-form p.error {
+  border-color: rgba(235, 134, 114, 0.44);
+  background: rgba(142, 46, 33, 0.3);
+  color: #ffd6ca;
+  font-size: 0.84375rem;
+}
+
+:global(.arrival-panel) .password-success {
+  border-color: rgba(230, 190, 118, 0.34);
+  background: rgba(230, 190, 118, 0.12);
+  color: #f8e5b8;
+}
+
+/* Host 2: Warm-paper SettingsPanel workspace. */
+:global(.game-workspace) .password-form {
+  padding: 0;
+  max-width: 30rem;
+  gap: 12px;
+}
+
+:global(.game-workspace) .password-form h3 {
+  margin-bottom: 2px;
+}
+
+:global(.game-workspace) .password-hint {
+  margin-top: -6px;
+  color: var(--game-muted);
+  font-size: var(--game-label-size);
+}
+
+:global(.game-workspace) .password-form label {
+  font-size: var(--game-label-size);
+  font-weight: 600;
+  color: var(--game-ink);
+}
+
+:global(.game-workspace) .password-form :is(input, button) {
+  min-height: var(--game-control-height);
+}
+
+:global(.game-workspace) .password-form input[aria-invalid="true"] {
+  border-color: #b43827;
+  background-color: #fffaf8;
+}
+
+:global(.game-workspace) .password-form small {
+  font-size: var(--game-caption-size);
+}
+
+:global(.game-workspace) .password-form p.error,
+:global(.game-workspace) .password-success {
+  border-radius: var(--game-control-radius);
+  font-size: var(--game-label-size);
+}
+
+:global(.game-workspace) .password-form button[type="submit"] {
+  justify-self: start;
+  padding-inline: 16px;
+}
 </style>
