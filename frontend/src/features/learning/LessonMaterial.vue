@@ -102,17 +102,49 @@
           @manual-pause="emit('manualPause')"
           @timeline="emit('timeline', $event)"
         />
-        <video
+        <div
           v-if="material.kind === 'video' && mediaBlob"
-          :ref="setVideoElement"
-          controls
-          :src="mediaBlob"
-          @timeupdate="video.updateTime"
-          @loadedmetadata="video.restoreVideoPosition"
-          preload="metadata"
-          class="course-video"
-          aria-label="课程视频"
-        ></video>
+          class="course-video-stage"
+          :class="{ 'is-paused': !videoPlaying && !videoBuffering }"
+          @click="onVideoStageClick"
+          @dblclick="onVideoStageDblClick"
+        >
+          <video
+            :ref="setVideoElement"
+            :src="mediaBlob"
+            preload="metadata"
+            playsinline
+            class="course-video"
+            aria-label="课程视频"
+            @timeupdate="onVideoTimeUpdate"
+            @loadedmetadata="onVideoLoadedMetadata"
+            @durationchange="syncVideoMetrics"
+            @progress="syncVideoBuffered"
+            @play="syncVideoPlayback"
+            @playing="onVideoPlaying"
+            @pause="syncVideoPlayback"
+            @ended="syncVideoPlayback"
+            @ratechange="syncVideoPlayback"
+            @volumechange="syncVideoVolume"
+            @waiting="videoBuffering = true"
+            @canplay="onVideoCanPlay"
+            @error="onVideoError"
+          ></video>
+          <span
+            v-if="videoBuffering && !videoLoadError"
+            class="course-video-center-badge is-buffering"
+            aria-hidden="true"
+          >
+            <GameIcon name="spinner" />
+          </span>
+          <span
+            v-else-if="!videoPlaying && !videoLoadError"
+            class="course-video-center-badge"
+            aria-hidden="true"
+          >
+            <GameIcon name="play" />
+          </span>
+        </div>
         <p v-if="material.kind === 'video' && !mediaBlob" class="notice">
           {{ mediaError || "正在加载视频…" }}
         </p>
@@ -122,8 +154,32 @@
         >
           当前材料没有可展示内容。
         </p>
+        <VideoPlayerBar
+          v-if="material.kind === 'video' && mediaBlob"
+          ref="videoBarRef"
+          :material-id="material.id"
+          :title="material.title"
+          :current-time="videoCurrentTime"
+          :duration="videoDuration"
+          :buffered-ratio="videoBufferedRatio"
+          :playing="videoPlaying"
+          :ready="Boolean(mediaBlob)"
+          :speed="videoSpeed"
+          :volume="videoVolume"
+          :muted="videoMuted"
+          :error="videoLoadError"
+          :compact="compact"
+          :fullscreen-target="resolveReadingCard"
+          @toggle-play="onVideoTogglePlay"
+          @seek="onVideoSeek"
+          @set-speed="onVideoSetSpeed"
+          @set-volume="onVideoSetVolume"
+          @toggle-mute="onVideoToggleMute"
+          @fullscreen-fallback-change="onFullscreenFallbackChange"
+          @fullscreen-change="onFullscreenChange"
+        />
         <LessonPlayerBar
-          v-if="material.kind !== 'video' && (material.pages.length || hasFlow)"
+          v-else-if="material.kind !== 'video' && (material.pages.length || hasFlow)"
           :material-id="material.id"
           :title="material.title"
           :current-slide-page="currentPage?.page_no ?? 1"
@@ -164,12 +220,11 @@ import {
   computed,
   defineAsyncComponent,
   nextTick,
-  onBeforeUnmount,
-  onMounted,
   ref,
   watch,
   type ComponentPublicInstance,
 } from "vue";
+import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import type { Material } from "../../shared/types";
 import type { LectureSegment } from "../../shared/lectureTimeline";
@@ -178,7 +233,7 @@ import LectureStage, {
   type LectureAudioState,
 } from "./LectureStage.vue";
 import LessonPlayerBar from "./LessonPlayerBar.vue";
-import { isSpaceKey, isSpaceShortcutBlocked } from "./playbackShortcut";
+import VideoPlayerBar from "./VideoPlayerBar.vue";
 import type {
   FlowKey,
   LessonFlowGroup,
@@ -322,31 +377,258 @@ const emit = defineEmits<{
 
 const currentPage = computed(() => props.material.pages[props.pageIndex]);
 
+const VIDEO_SPEED_KEY = "video-speed";
+const VIDEO_VOLUME_KEY = "video-volume";
+const VIDEO_MUTED_KEY = "video-muted";
+
+function readVideoPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeVideoPref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Optional local playback preference. */
+  }
+}
+
+function parseSavedVideoSpeed(): number {
+  const raw = readVideoPref(VIDEO_SPEED_KEY);
+  const parsed = raw !== null ? Number(raw) : 1;
+  return Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 2 ? parsed : 1;
+}
+
+function parseSavedVideoVolume(): number {
+  const raw = readVideoPref(VIDEO_VOLUME_KEY);
+  const parsed = raw !== null ? Number(raw) : 80;
+  return Number.isFinite(parsed)
+    ? Math.round(Math.max(0, Math.min(100, parsed)))
+    : 80;
+}
+
+const videoBarRef = ref<InstanceType<typeof VideoPlayerBar>>();
+const localVideoEl = ref<HTMLVideoElement>();
+const videoPlaying = ref(false);
+const videoBuffering = ref(false);
+const videoCurrentTime = ref(0);
+const videoDuration = ref(props.material.duration_seconds ?? 0);
+const videoBufferedRatio = ref(0);
+const videoSpeed = ref(parseSavedVideoSpeed());
+const videoVolume = ref(parseSavedVideoVolume());
+const videoMuted = ref(readVideoPref(VIDEO_MUTED_KEY) === "true");
+const videoLoadError = ref("");
+let lastNonZeroVideoVolume = videoVolume.value > 0 ? videoVolume.value : 80;
+
+function activeVideoEl(): HTMLVideoElement | undefined {
+  return props.video.videoElement.value ?? localVideoEl.value;
+}
+
+function applyVideoPreferences(el: HTMLVideoElement) {
+  el.playbackRate = videoSpeed.value;
+  el.volume = Math.max(0, Math.min(1, videoVolume.value / 100));
+  el.muted = videoMuted.value || videoVolume.value === 0;
+}
+
 function setVideoElement(element: Element | ComponentPublicInstance | null) {
-  emit("videoElement", element instanceof HTMLVideoElement ? element : undefined);
+  const el = element instanceof HTMLVideoElement ? element : undefined;
+  localVideoEl.value = el;
+  emit("videoElement", el);
+  if (el) {
+    applyVideoPreferences(el);
+    syncVideoMetrics();
+  }
 }
-function onVideoSpaceKeydown(event: KeyboardEvent) {
-  if (!isSpaceKey(event) || props.material.kind !== "video" || !props.mediaBlob) {
+
+function syncVideoMetrics() {
+  const el = activeVideoEl();
+  if (!el) return;
+  if (Number.isFinite(el.duration) && el.duration > 0) {
+    videoDuration.value = el.duration;
+  } else if (props.material.duration_seconds && props.material.duration_seconds > 0) {
+    videoDuration.value = props.material.duration_seconds;
+  }
+  if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
+    videoCurrentTime.value = el.currentTime;
+  }
+  syncVideoBuffered();
+}
+
+function syncVideoBuffered() {
+  const el = activeVideoEl();
+  const total = videoDuration.value;
+  if (!el || total <= 0 || !el.buffered || el.buffered.length === 0) {
+    videoBufferedRatio.value = 0;
     return;
   }
-  const videoEl = props.video.videoElement.value;
-  if (!videoEl || isSpaceShortcutBlocked(event, readingCardRef.value)) {
+  const now = el.currentTime;
+  let end = 0;
+  for (let i = 0; i < el.buffered.length; i += 1) {
+    const start = el.buffered.start(i);
+    const rangeEnd = el.buffered.end(i);
+    if (start <= now + 0.5 && rangeEnd > end) {
+      end = rangeEnd;
+    }
+  }
+  if (end === 0) {
+    end = el.buffered.end(el.buffered.length - 1);
+  }
+  videoBufferedRatio.value = Math.max(0, Math.min(1, end / total));
+}
+
+function syncVideoPlayback() {
+  const el = activeVideoEl();
+  if (!el) {
+    videoPlaying.value = false;
     return;
   }
-  event.preventDefault();
-  if (event.repeat) return;
-  if (videoEl.paused) {
-    void videoEl.play?.()?.catch(() => {});
+  videoPlaying.value = !el.paused && !el.ended;
+  if (Number.isFinite(el.playbackRate) && el.playbackRate > 0) {
+    videoSpeed.value = el.playbackRate;
+  }
+  if (el.paused || el.ended) {
+    videoBuffering.value = false;
+  }
+}
+
+function onVideoPlaying() {
+  videoBuffering.value = false;
+  videoLoadError.value = "";
+  syncVideoPlayback();
+}
+
+function onVideoCanPlay() {
+  videoBuffering.value = false;
+  videoLoadError.value = "";
+  syncVideoMetrics();
+}
+
+function syncVideoVolume() {
+  const el = activeVideoEl();
+  if (!el) return;
+  const vol = Math.round(Math.max(0, Math.min(100, el.volume * 100)));
+  videoVolume.value = vol;
+  if (vol > 0) lastNonZeroVideoVolume = vol;
+  videoMuted.value = el.muted || vol === 0;
+}
+
+function onVideoTimeUpdate(event: Event) {
+  props.video.updateTime(event);
+  syncVideoMetrics();
+}
+
+function onVideoLoadedMetadata(event: Event) {
+  props.video.restoreVideoPosition(event);
+  const el = event.target as HTMLVideoElement | null;
+  if (el) applyVideoPreferences(el);
+  videoLoadError.value = "";
+  syncVideoMetrics();
+}
+
+function onVideoError() {
+  videoBuffering.value = false;
+  videoPlaying.value = false;
+  videoLoadError.value = "视频加载或播放失败，请稍后重试。";
+}
+
+function onVideoTogglePlay() {
+  const el = activeVideoEl();
+  if (!el) return;
+  if (el.paused || el.ended) {
+    videoLoadError.value = "";
+    const promise = el.play?.();
+    if (promise && typeof promise.catch === "function") {
+      void promise.catch(() => {
+        videoPlaying.value = false;
+        videoLoadError.value = "当前浏览器阻止了视频播放，请再点击播放。";
+      });
+    }
   } else {
-    videoEl.pause?.();
+    el.pause?.();
   }
 }
-onMounted(() => {
-  window.addEventListener("keydown", onVideoSpaceKeydown);
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onVideoSpaceKeydown);
-});
+
+function onVideoStageClick() {
+  onVideoTogglePlay();
+}
+
+function onVideoStageDblClick() {
+  void videoBarRef.value?.toggleFullscreen();
+}
+
+function onVideoSeek(seconds: number) {
+  const clamped = Math.max(
+    0,
+    videoDuration.value > 0 ? Math.min(seconds, videoDuration.value) : seconds,
+  );
+  videoCurrentTime.value = clamped;
+  props.video.seekVideo(clamped);
+}
+
+function onVideoSetSpeed(rate: number) {
+  const clamped = Math.max(0.5, Math.min(2, rate));
+  videoSpeed.value = clamped;
+  writeVideoPref(VIDEO_SPEED_KEY, String(clamped));
+  const el = activeVideoEl();
+  if (el) el.playbackRate = clamped;
+}
+
+function onVideoSetVolume(vol: number) {
+  const next = Math.round(Math.max(0, Math.min(100, vol)));
+  videoVolume.value = next;
+  if (next > 0) lastNonZeroVideoVolume = next;
+  videoMuted.value = next === 0;
+  writeVideoPref(VIDEO_VOLUME_KEY, String(next));
+  writeVideoPref(VIDEO_MUTED_KEY, String(videoMuted.value));
+  const el = activeVideoEl();
+  if (el) {
+    el.volume = next / 100;
+    el.muted = videoMuted.value;
+  }
+}
+
+function onVideoToggleMute() {
+  if (videoMuted.value || videoVolume.value === 0) {
+    videoMuted.value = false;
+    if (videoVolume.value === 0) {
+      videoVolume.value = lastNonZeroVideoVolume;
+      writeVideoPref(VIDEO_VOLUME_KEY, String(videoVolume.value));
+    }
+  } else {
+    videoMuted.value = true;
+  }
+  writeVideoPref(VIDEO_MUTED_KEY, String(videoMuted.value));
+  const el = activeVideoEl();
+  if (el) {
+    el.volume = videoVolume.value / 100;
+    el.muted = videoMuted.value;
+  }
+}
+
+watch(
+  () => [props.material.id, props.mediaBlob],
+  () => {
+    videoPlaying.value = false;
+    videoBuffering.value = false;
+    videoCurrentTime.value = 0;
+    videoDuration.value = props.material.duration_seconds ?? 0;
+    videoBufferedRatio.value = 0;
+    videoLoadError.value = "";
+  },
+);
+
+watch(
+  () => props.video?.videoTime?.value,
+  (t) => {
+    if (typeof t === "number" && Number.isFinite(t) && t >= 0) {
+      videoCurrentTime.value = t;
+    }
+  },
+);
 function openLecturePage(pageNo: number) {
   if (props.hasFlow) {
     emit("page", pageNo);
