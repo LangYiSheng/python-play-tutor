@@ -569,29 +569,24 @@ export function InsertedPagesPanel({
   function openAiFromRecommendation(rec: InsertedPageRecommendation, defaultRequired: boolean) {
     if (!canUseAi) return;
     const validRecPages = rec.pages.filter((p) => availablePageNos.includes(p));
-    const existingPage = sortedItems.find(
-      (it) =>
-        (rec.knowledge_point_id !== null && it.knowledge_point_id === rec.knowledge_point_id) ||
-        it.after_page_no === rec.after_page_no,
+    const matches = sortedItems.filter(
+      (page) => page.block_type === "exercise" && page.knowledge_point_id === rec.knowledge_point_id,
     );
-    const existingIds = existingPage
-      ? (existingPage.config?.question_ids ?? existingPage.questions.map((q) => q.id))
-      : rec.recommended_questions.map((q) => q.id);
-    const canAppendExisting = Boolean(existingPage && existingIds.length < 5);
+    if (rec.ambiguous_existing_pages || (rec.existing_page_id == null && matches.length > 1)) {
+      toast.add({ title: "该知识点已有多个插页，请先在插页列表中清理重复项。", type: "error" });
+      return;
+    }
+    const existingPage = rec.existing_page_id != null
+      ? matches.find((page) => page.id === rec.existing_page_id)
+      : matches[0];
     setAiContext({
-      insertedPageId: canAppendExisting && existingPage ? existingPage.id : null,
-      afterPageNo: canAppendExisting && existingPage ? existingPage.after_page_no : rec.after_page_no,
-      title:
-        canAppendExisting && existingPage
-          ? existingPage.title
-          : rec.title || `${rec.knowledge_point_title} · 随堂练习`,
+      insertedPageId: rec.existing_page_id ?? existingPage?.id ?? null,
+      afterPageNo: rec.existing_after_page_no ?? existingPage?.after_page_no ?? rec.after_page_no,
+      title: rec.existing_title || existingPage?.title || rec.title || `${rec.knowledge_point_title} · 随堂练习`,
       knowledgePointId: rec.knowledge_point_id,
-      reviewPageNo:
-        canAppendExisting && existingPage
-          ? existingPage.review_page_no
-          : (rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no),
-      required: canAppendExisting && existingPage ? existingPage.required : defaultRequired,
-      existingQuestionIds: canAppendExisting ? existingIds : existingPage ? [] : existingIds,
+      reviewPageNo: rec.existing_review_page_no ?? existingPage?.review_page_no ?? rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no,
+      required: rec.existing_required ?? existingPage?.required ?? defaultRequired,
+      existingQuestionIds: rec.recommended_questions.map((question) => question.id),
       defaultPageNos: validRecPages.length > 0 ? validRecPages : [rec.after_page_no],
     });
   }
@@ -1252,6 +1247,7 @@ export function InsertedPagesPanel({
 
       <RecommendInsertedPagesDialog
         open={recommendOpen}
+        singleAiOpen={Boolean(aiContext)}
         onOpenChange={setRecommendOpen}
         courseId={courseId}
         materialId={materialId}
@@ -1300,6 +1296,7 @@ export function InsertedPagesPanel({
         materialPoints={materialPoints}
         context={aiContext}
         onApproved={(res) => {
+          setRecommendOpen(false);
           void onReload().then(() => {
             if (res.inserted_page) {
               onSelectPageId(res.inserted_page.id);

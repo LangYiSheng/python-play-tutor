@@ -1,7 +1,7 @@
 <template>
   <section class="town-workspace library-workspace">
-    <div class="chapter-book">
-      <aside class="chapter-index-panel library-sidebar">
+    <div class="chapter-book" :class="{ 'chapter-book--single': scope === 'chapter' }">
+      <aside v-if="scope !== 'chapter'" class="chapter-index-panel library-sidebar">
         <GamePanelHeader icon="book" title="章节目录" />
         <div class="chapter-index-body">
           <nav class="town-directory" aria-label="资料章节">
@@ -44,7 +44,7 @@
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <p v-else-if="loading" class="town-empty" role="status">正在加载资料…</p>
           <template v-else>
-            <ChapterCardGroup v-for="group in filteredChapters" :key="group.id" :number="group.number" :title="group.title" :heading-id="`library-chapter-${group.id}`" :summary="group.readingProgress" :progress="group.progress">
+            <ChapterCardGroup v-for="group in filteredChapters" :key="group.id" :single="scope === 'chapter'" :number="group.number" :title="group.title" :heading-id="`library-chapter-${group.id}`" :summary="group.readingProgress" :progress="group.progress">
               <ChapterContentCard v-for="material in group.materials" :key="material.id" :title="material.title"
                 :icon="material.kind === 'video' ? 'video' : 'book'" :badge="group.tasks.get(material.id)?.required ? '必读' : undefined"
                 :completed="Boolean(group.tasks.get(material.id)?.completed)"
@@ -54,7 +54,7 @@
                 {{ kindLabels[material.kind] ?? '课程资料' }}<template v-if="group.tasks.has(material.id)">{{ group.tasks.get(material.id)!.required ? '' : ' · 选读' }} · {{ taskProgress(group.tasks.get(material.id)!) }}</template><template v-if="duration(material)"> · {{ duration(material) }}</template>
               </ChapterContentCard>
             </ChapterCardGroup>
-            <div v-if="!filteredCount" class="town-empty library-empty"><GameIcon name="book"/><p>{{ materials.length ? '没有找到匹配的资料' : '当前班级还没有开放资料' }}</p><button v-if="materials.length" class="town-secondary" @click="clearFilters">清除筛选</button></div>
+            <div v-if="!filteredCount" class="town-empty library-empty"><GameIcon name="book"/><p>{{ query ? '没有找到匹配的资料' : scope === 'chapter' ? '本章暂无学习资料' : '当前班级还没有开放资料' }}</p><button v-if="query" class="town-secondary" @click="clearFilters">清除筛选</button></div>
           </template>
         </main>
       </section>
@@ -75,6 +75,7 @@ import type { Material } from "../shared/types";
 
 type ChapterSelection = "all" | number;
 interface SavedView { query?: string; chapter?: ChapterSelection; scroll?: number; }
+const props = defineProps<{ scope?: "all" | "chapter"; chapterId?: number }>();
 const session = useSession(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
 const query = ref(""), chapter = ref<ChapterSelection>("all");
 const kindLabels: Record<string, string> = { text: "文本课件", pdf: "PDF 课件", presentation: "演示课件", video: "课程视频" };
@@ -89,7 +90,7 @@ const chapters = computed(() => {
       groups.set(id, list);
     }
   }
-  return [...groups].map(([id, items]) => {
+  return [...groups].filter(([id]) => props.scope !== 'chapter' || id === props.chapterId).map(([id, items]) => {
     const details = session.taskChapters.find(c => c.id === id) ?? session.world?.chapters.find(item => item.id === id);
     const entries = session.taskChapters.find(c => c.id === id)?.tasks.filter(t => t.kind === "reading") ?? [];
     const tasks = new Map(entries.map(task => [task.material_id, task]));
@@ -112,7 +113,7 @@ const chapters = computed(() => {
       materials: items.sort((a, b) => entries.findIndex(t => t.material_id === a.id) - entries.findIndex(t => t.material_id === b.id)) };
   }).sort((a, b) => a.order - b.order || a.id - b.id);
 });
-const activeChapterTitle = computed(() => chapter.value === "all" ? "全部资料" : chapters.value.find(item => item.id === chapter.value)?.title ?? "课程资料");
+const activeChapterTitle = computed(() => props.scope === "chapter" ? "本章资料清单" : chapter.value === "all" ? "全部资料" : chapters.value.find(item => item.id === chapter.value)?.title ?? "课程资料");
 function cardProgress(material: Material, task?: ChapterTask): CardProgress | undefined {
   if (!task || task.total <= 0) return undefined;
   return { value: task.completed ? task.total : Math.min(task.total, Math.max(0, task.current)), max: task.total, label: `${material.title}阅读进度` };
@@ -143,10 +144,10 @@ function selectChapter(id: ChapterSelection) { chapter.value = id; resetScroll()
 function clearFilters() { query.value = ""; chapter.value = "all"; resetScroll(); }
 function open(material: Material, chapterId: number) { saveView(); session.navigate({ kind: "material", material_id: material.id, chapter_id: chapterId }); }
 watch([query, chapter], saveView, { flush: "post" });
-watch(() => [session.user?.id, session.classroomId] as const, async ([userId, classroomId]) => {
+watch(() => [session.user?.id, session.classroomId, props.scope, props.chapterId] as const, async ([userId, classroomId]) => {
   saveView();
   const current = ++generation;
-  ownerKey = userId !== undefined && classroomId !== null ? `${userId}:${classroomId}` : "";
+  ownerKey = userId !== undefined && classroomId !== null ? `${userId}:${classroomId}${props.scope === "chapter" ? `:chapter:${props.chapterId}` : ""}` : "";
   materials.value = [];
   error.value = "";
   loading.value = true;
@@ -179,12 +180,14 @@ onBeforeUnmount(() => { saveView(); disposed = true; generation++; });
 </script>
 <style scoped>
 .library-content { border: 0; border-radius: 0; }
-.library-toolbar { align-items: center; gap: 10px; margin-bottom: 16px; }
-.library-search { position: relative; flex: 1; min-width: min(240px, 100%); max-width: 480px; }
-.library-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--game-muted); pointer-events: none; }
-.library-search > input { width: 100%; padding-left: 34px; }
-.library-empty { padding: 32px 16px; }
-.library-empty > svg { width: 28px; height: 28px; color: #9e8b68; }
-.library-empty p { margin: 16px 0 20px; }
-@media (max-width: 700px) { .library-search { max-width: none; flex-basis: 100%; } }
+.library-toolbar { align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.library-search { position: relative; flex: 1; min-width: min(240px, 100%); max-width: 28rem; }
+.chapter-book--single .library-search { max-width: 26rem; }
+.library-search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--game-muted); pointer-events: none; }
+.library-search > input { width: 100%; --game-field-padding-start: 34px; padding-left: 34px; background-color: var(--game-paper-raised); }
+.library-empty { display: flex; flex-direction: column; align-items: center; padding: 36px 16px; border: 1px dashed #d8c8ab; border-radius: var(--game-control-radius); background: #f7f1e3; }
+.library-empty > svg { width: 28px; height: 28px; margin-bottom: 0; color: #9e8b68; }
+.library-empty p { margin: 12px 0 16px; line-height: 1.5; }
+.library-empty p:last-child { margin-bottom: 0; }
+@media (max-width: 700px) { .library-search, .chapter-book--single .library-search { max-width: none; flex-basis: 100%; } }
 </style>

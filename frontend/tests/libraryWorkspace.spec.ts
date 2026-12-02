@@ -39,6 +39,21 @@ async function library() {
   return wrapper;
 }
 describe("chapter library", () => {
+  it("keeps a role visit in its chapter and preserves the overview search and scroll", async () => {
+    vi.spyOn(api, "get").mockResolvedValue(items);
+    const overview = JSON.stringify({ chapter: 181, query: "信息", scroll: 98 });
+    sessionStorage.setItem("library-view:1:2", overview);
+    const wrapper = mount(LibraryWorkspace, { props: { scope: "chapter", chapterId: 179 } });
+    mounted.push(wrapper);
+    await flushPromises();
+    expect(wrapper.find(".library-sidebar").exists()).toBe(false);
+    expect(wrapper.findAll(".library-card")).toHaveLength(2);
+    await wrapper.get('input[type="search"]').setValue("小游戏");
+    await wrapper.get(".library-card").trigger("click");
+    expect(useSession().workspace).toEqual({ kind: "material", chapter_id: 179, material_id: 193 });
+    expect(sessionStorage.getItem("library-view:1:2")).toBe(overview);
+    expect(JSON.parse(sessionStorage.getItem("library-view:1:2:chapter:179")!).query).toBe("小游戏");
+  });
   it("shows reused material in both authorized chapters and counts it once", async () => {
     vi.spyOn(api, "get").mockResolvedValue([{ ...material(205, 179, "共用讲义"), chapter_ids: [179, 180] }]);
     const wrapper = await library();

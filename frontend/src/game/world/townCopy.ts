@@ -47,29 +47,13 @@ export const PYTHON_WISHES: readonly string[] = [
   "水底泛起柔和微光：先让代码正确运行，再去打磨得更优雅简洁。",
 ];
 
-const CHIME_BASE_LINES: readonly string[] = [
-  "风铃晶柱响起清澈和弦，细碎星光在星松广场上缓缓流转。",
-  "指尖轻触晶柱，一串透亮的泛音荡开，仿佛把杂乱的思绪都理顺了。",
-  "晶柱奏出三声清脆的宫商和鸣，连枝头停歇的小蓝雀也歪头张望。",
-  "蓝青色的微光沿着晶面轻轻跳动，清越铃声穿过整片星松广场。",
-  "微风替你拨响了风铃晶柱，清冽乐音像刚刚跑通全部测试一样让人舒心。",
-  "晶柱传来悠长余韵，空气里仿佛飘起淡淡松木清香。",
-];
-
-const CHIME_ATMOSPHERE_LINES: Partial<Record<TownTimePhase | "rain", readonly string[]>> = {
-  dawn: ["晨光穿过风铃晶柱折射出淡金光斑，清脆铃声唤醒了整个青松学镇。"],
-  dusk: ["晚霞映在青色晶柱上泛出柔和紫金，暮色里的和弦听起来格外温柔。"],
-  night: ["星夜下的风铃晶柱流转着萤蓝微光，清澈乐声与夏夜萤火轻轻呼应。"],
-  rain: ["细雨滴在晶柱表面溅出清脆铃音，雨声与和弦交织成青松学镇独有的小夜曲。"],
-};
-
 const VILLAGER_ATMOSPHERE_EXTRAS: Record<
   string,
   Partial<Record<TownTimePhase | "rain", readonly string[]>>
 > = {
   villager_plaza: {
     dawn: ["早呀！清晨广场石板上还沾着露水，走过这儿听听泉声，比喝冰美式还提神。"],
-    dusk: ["你快看，傍晚广场的路灯一盏盏亮起来，配着风铃晶柱的蓝光，怎么拍都像明信片。"],
+    dusk: ["你快看，傍晚广场的路灯一盏盏亮起来，配着传送晶柱的蓝光，怎么拍都像明信片。"],
     night: ["夜里广场安静极了，连橘猫团子都蜷到路灯底下的暖光里打小呼噜了。"],
     rain: ["下雨天石板路有点滑，走慢点呀！躲进图书馆听着雨声翻两页书其实挺爽的。"],
   },
@@ -119,17 +103,6 @@ const INTERACTABLE_ATMOSPHERE_EXTRAS: Partial<
 
 export function pickWishLine(rng?: () => number): string {
   return pickTownLine("micro:well", PYTHON_WISHES, rng);
-}
-
-export function pickChimeLine(
-  phase: TownTimePhase,
-  raining: boolean,
-  rng?: () => number,
-): string {
-  const pool: string[] = [...CHIME_BASE_LINES];
-  if (CHIME_ATMOSPHERE_LINES[phase]?.length) pool.push(...CHIME_ATMOSPHERE_LINES[phase]!);
-  if (raining && CHIME_ATMOSPHERE_LINES.rain?.length) pool.push(...CHIME_ATMOSPHERE_LINES.rain!);
-  return pickTownLine("micro:chime", pool, rng);
 }
 
 export function pickVillagerLine(

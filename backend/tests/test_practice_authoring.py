@@ -575,3 +575,121 @@ def test_same_chapter_assessment_practice_mutual_exclusion_and_goal_guard(client
     )
     assert blocked_by_session.status_code == 409
     assert "个人题单" in blocked_by_session.json()["detail"]
+
+
+def test_activity_edit_confirm_clear_existing_records(client, authored_class, teacher, student, db):
+    from app.models import AssessmentAttempt, Classroom, LearningRecord, Submission
+
+    classroom = authored_class
+    course_id = classroom["course_id"]
+    ch1 = classroom["chapter_1"]
+    headers = teacher["headers"]
+    scope = f"?classroom_id={classroom['id']}"
+    q_url = f"/api/teacher/courses/{course_id}/questions"
+    a_url = f"/api/teacher/courses/{course_id}/activities"
+
+    def make_bool(qid):
+        r = client.post(
+            q_url + scope,
+            headers=headers,
+            json={
+                "id": qid,
+                "title": qid,
+                "kind": "boolean",
+                "prompt": f"判断 {qid}",
+                "answer": True,
+                "status": "ready",
+                "chapter_ids": [ch1],
+                "knowledge_point_ids": [],
+            },
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    q1, q2 = make_bool("clr-q1"), make_bool("clr-q2")
+    assess = client.post(
+        a_url + scope,
+        headers=headers,
+        json={"id": "clr-exam", "chapter_id": ch1, "title": "可清记录测验", "kind": "assessment", "question_ids": [q1]},
+    )
+    assert assess.status_code == 201, assess.text
+    exam_id = assess.json()["id"]
+
+    attempt = AssessmentAttempt(
+        user_id=student["id"],
+        classroom_id=classroom["id"],
+        activity_id=exam_id,
+        state="submitted",
+        question_ids=[q1],
+        answers={q1: True},
+    )
+    db.add(attempt)
+    db.commit()
+
+    # Without clear_existing_records -> 409 with structured confirm_clear_records detail
+    conflict = client.put(f"{a_url}/{exam_id}{scope}", headers=headers, json={"question_ids": [q2, q1]})
+    assert conflict.status_code == 409
+    detail = conflict.json()["detail"]
+    assert isinstance(detail, dict) and detail["code"] == "confirm_clear_records"
+    assert detail["student_count"] == 1 and detail["attempt_count"] == 1
+
+    assert detail["classrooms"] == [{"id": classroom["id"], "name": classroom["name"]}]
+    token = detail["clear_records_token"]
+    assert len(token) == 64
+    edit_url = f"{a_url}/{exam_id}/questions{scope}"
+    confirm = {"question_ids": [q2, q1], "clear_existing_records": True}
+    missing = client.put(edit_url, headers=headers, json=confirm)
+    assert missing.status_code == 409 and missing.json()["detail"]["stale"]
+    assert missing.json()["detail"]["clear_records_token"] == token
+
+    # Pending judge submission still blocks clearing with 409
+    pending_sub = Submission(
+        user_id=student["id"],
+        classroom_id=classroom["id"],
+        activity_id=exam_id,
+        question_id=q1,
+        idempotency_key="pending-clear-check",
+        status="queued",
+    )
+    db.add(pending_sub)
+    db.commit()
+    stale = client.put(edit_url, headers=headers, json={**confirm, "clear_records_token": token})
+    assert stale.status_code == 409
+    latest = stale.json()["detail"]
+    assert latest["stale"] and latest["code"] == "confirm_clear_records" and latest["submission_count"] == 1
+    assert latest["clear_records_token"] != token
+    confirm["clear_records_token"] = latest["clear_records_token"]
+    blocked_pending = client.put(edit_url, headers=headers, json=confirm)
+    assert blocked_pending.status_code == 409
+    assert "未完成" in str(blocked_pending.json()["detail"])
+
+    # Once submission is settled, clear_existing_records=True clears attempt + submission and updates question order
+    pending_sub.status = "accepted"
+    db.commit()
+    ok = client.put(
+        f"{a_url}/{exam_id}{scope}",
+        headers=headers,
+        json=confirm,
+    )
+    assert ok.status_code == 200, ok.text
+    assert db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.activity_id == exam_id)) is None
+    assert db.scalar(select(Submission).where(Submission.activity_id == exam_id)) is None
+    from app.content_relations import activity_questions
+
+    assert [q.id for q in activity_questions(db, db.get(Activity, exam_id))] == [q2, q1]
+
+    history_room = Classroom(course_id=course_id, name="往届班", join_code="history-test", status="archived")
+    db.add(history_room)
+    db.flush()
+    history = LearningRecord(user_id=student["id"], classroom_id=history_room.id, activity_id=exam_id)
+    db.add(history)
+    db.commit()
+    for status in ("archived", "deleted"):
+        history_room.status = status
+        db.commit()
+        for flags in ({}, {"clear_existing_records": True, "clear_records_token": token}):
+            protected = client.put(edit_url, headers=headers, json={"question_ids": [q1], **flags})
+            assert protected.status_code == 409
+            assert "为保护历史成绩不可清除" in protected.json()["detail"]
+        assert db.scalar(select(LearningRecord.id).where(LearningRecord.id == history.id)) == history.id
+        assert [q.id for q in activity_questions(db, db.get(Activity, exam_id))] == [q2, q1]

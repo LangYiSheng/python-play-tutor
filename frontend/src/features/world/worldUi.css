@@ -365,25 +365,28 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 24px);
   margin: 0;
-  padding: 0;
+  padding: 0 8px;
   pointer-events: none;
-  color: #f3d28b;
+  color: #f6db96;
   font-family: var(--font-heading);
   font-size: clamp(1.1rem, 1.8vw, 1.5rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-shadow:
     0 1px 3px #08170f,
-    0 0 14px #08170fcc;
+    0 0 16px #08170fd9;
 }
 
 .world-location::after {
   content: "";
   display: block;
-  width: 2.4rem;
+  width: min(3.2rem, 48%);
   height: 1px;
   margin: 0.45rem auto 0;
   background: linear-gradient(90deg, transparent, #e6be76, transparent);
@@ -400,6 +403,18 @@
 .world-location-leave-to {
   opacity: 0;
   transform: translate(-50%, -6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .world-location-enter-active,
+  .world-location-leave-active {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .world-location-enter-active,
+:root[data-reduced-motion="true"] .world-location-leave-active {
+  transition: none;
 }
 
 @media (max-width: 700px) {
@@ -532,11 +547,152 @@
 }
 
 .world-label--portal:hover,
-.world-label--portal:focus-visible {
+.world-label--portal:focus-visible,
+.world-label--portal.is-near {
   border-color: #e4bf6b;
   background: #2c4a39f0;
   color: #fff7df;
   text-decoration: none;
+}
+
+/* Stage landmark nameplates: shrine, south entry gate, and east exit gate */
+.world-label[data-landmark="teleport_shrine"] {
+  padding: 3px 10px 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #7cd8c9;
+  background: linear-gradient(180deg, rgba(18, 54, 50, 0.94) 0%, rgba(12, 37, 35, 0.97) 100%);
+  color: #ebfdf8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow:
+    0 2px 8px rgba(8, 23, 20, 0.54),
+    inset 0 1px 0 rgba(188, 250, 240, 0.16);
+}
+
+.world-label[data-landmark="teleport_shrine"] .world-label-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: #9cf5e6;
+  box-shadow: 0 0 6px rgba(124, 216, 201, 0.75);
+}
+
+.world-label[data-landmark="teleport_shrine"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4.5px;
+  width: 6px;
+  height: 6px;
+  background: #0c2523;
+  border-right: 1px solid #7cd8c9;
+  border-bottom: 1px solid #7cd8c9;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.world-label[data-landmark="teleport_shrine"]:hover,
+.world-label[data-landmark="teleport_shrine"]:focus-visible,
+.world-label[data-landmark="teleport_shrine"].is-near {
+  border-color: #efd184;
+  background: linear-gradient(180deg, rgba(23, 66, 61, 0.97) 0%, rgba(15, 45, 42, 0.99) 100%);
+  color: #ffffff;
+  box-shadow:
+    0 3px 12px rgba(8, 24, 21, 0.65),
+    0 0 10px rgba(124, 216, 201, 0.24);
+}
+
+.world-label[data-landmark="teleport_shrine"]:hover::after,
+.world-label[data-landmark="teleport_shrine"]:focus-visible::after,
+.world-label[data-landmark="teleport_shrine"].is-near::after {
+  border-right-color: #efd184;
+  border-bottom-color: #efd184;
+}
+
+.world-label[data-landmark="chapter_entry"] {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid #d8bc7a;
+  background: linear-gradient(180deg, rgba(25, 52, 40, 0.93) 0%, rgba(17, 36, 28, 0.96) 100%);
+  color: #faeed2;
+  font-size: 0.76rem;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(9, 23, 17, 0.48);
+}
+
+.world-label[data-landmark="chapter_entry"] .world-label-dot {
+  background: #f2d48b;
+}
+
+.world-label[data-landmark="chapter_entry"]:hover,
+.world-label[data-landmark="chapter_entry"]:focus-visible,
+.world-label[data-landmark="chapter_entry"].is-near {
+  border-color: #f4d88e;
+  background: linear-gradient(180deg, rgba(31, 64, 49, 0.96) 0%, rgba(21, 44, 34, 0.98) 100%);
+  color: #fff8e6;
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="false"] {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid #f0ce7b;
+  background: linear-gradient(180deg, rgba(30, 68, 49, 0.95) 0%, rgba(19, 46, 33, 0.98) 100%);
+  color: #fff6d6;
+  font-size: 0.76rem;
+  font-weight: 700;
+  box-shadow:
+    0 3px 10px rgba(9, 24, 17, 0.52),
+    inset 0 1px 0 rgba(255, 246, 214, 0.16);
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="false"] .world-label-dot {
+  background: #fbe094;
+  box-shadow: 0 0 6px rgba(248, 221, 140, 0.78);
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="false"]:hover,
+.world-label[data-landmark="chapter_exit"][data-locked="false"]:focus-visible,
+.world-label[data-landmark="chapter_exit"][data-locked="false"].is-near {
+  border-color: #ffe39a;
+  background: linear-gradient(180deg, rgba(36, 79, 57, 0.97) 0%, rgba(23, 54, 39, 0.99) 100%);
+  color: #fffbef;
+  box-shadow:
+    0 4px 12px rgba(9, 24, 17, 0.62),
+    0 0 8px rgba(240, 206, 123, 0.22);
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="true"] {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px dashed #aa9b89;
+  background: rgba(44, 41, 37, 0.88);
+  color: #dcd2c4;
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(12, 16, 14, 0.4);
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="true"] .world-label-dot {
+  background: #ab9c8a;
+  box-shadow: none;
+}
+
+.world-label[data-landmark="chapter_exit"][data-locked="true"]:hover,
+.world-label[data-landmark="chapter_exit"][data-locked="true"]:focus-visible,
+.world-label[data-landmark="chapter_exit"][data-locked="true"].is-near {
+  border-color: #cdbda8;
+  background: rgba(55, 51, 46, 0.93);
+  color: #f1e8db;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .world-label {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .world-label {
+  transition: none;
 }
 
 .world-label:focus-visible {

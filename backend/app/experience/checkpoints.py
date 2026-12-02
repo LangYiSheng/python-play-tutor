@@ -68,7 +68,7 @@ def restore_checkpoint(checkpoint_id: str, body: RestoreInput, request: Request,
         validate_point(saved["map_key"], saved["tile_x"], saved["tile_y"])
     db.execute(delete(PlayerPosition).where(PlayerPosition.user_id == user.id, PlayerPosition.classroom_id == body.classroom_id))
     for saved in data[PlayerPosition.__tablename__]:
-        db.add(PlayerPosition(**owner, **{key: saved[key] for key in POSITION_FIELDS}))
+        db.add(PlayerPosition(**owner, **{key: saved.get(key) for key in POSITION_FIELDS}))
     db.commit()
     return {"ok": True, **owner, "client_state": data.get("client_state", {})}
 

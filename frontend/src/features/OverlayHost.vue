@@ -60,8 +60,9 @@
       /><QuestJournal
         v-else-if="session.workspace.kind === 'journal'"
       /><LibraryWorkspace
-        v-else-if="session.workspace.kind === 'library'"
-      /><ChapterActivityList v-else-if="session.workspace.kind === 'taskList'" :category="session.workspace.category" /><MapWorkspace
+        v-else-if="session.workspace.kind === 'library'" :scope="session.workspace.scope" :chapter-id="session.workspace.chapter_id"
+      /><ChapterActivityList v-else-if="session.workspace.kind === 'taskList'" :category="session.workspace.category" :chapter-id="session.workspace.chapter_id" />
+      <TeleportWorkspace v-else-if="session.workspace.kind === 'teleport'" /><MapWorkspace
         v-else-if="session.workspace.kind === 'map'"
       /><ClassroomPanel
         v-else-if="session.workspace.kind === 'classroom'"
@@ -83,6 +84,8 @@ import WorkspaceLoadState from "../shared/WorkspaceLoadState.vue";
 import "./townWorkspaces.css";
 import "./gameDesign.css";
 import QuestJournal from "./QuestJournal.vue";
+import type { Workspace } from "../shared/types";
+import TeleportWorkspace from "./TeleportWorkspace.vue";
 import LibraryWorkspace from "./LibraryWorkspace.vue";
 import ClassroomPanel from "./ClassroomPanel.vue";
 import SettingsPanel from "./SettingsPanel.vue";
@@ -119,19 +122,24 @@ const titles = {
     material: "资料阅读",
     practice: "练习",
     journal: "任务日志", taskList:"章节活动",
-    library: "小镇图书馆",
+    library: "资料总览", teleport: "章节传送",
     map: "小镇地图",
     classroom: "我的班级",
     settings: "设置",
     developer: "开发工具",
-  },
-  title = computed(() =>
-    session.workspace?.kind === "taskList" ? taskRoles[session.workspace.category].label : session.workspace?.kind === "practice" && practiceKind.value === "assessment" ? "单元测验" : session.workspace ? titles[session.workspace.kind] : "",
-  );
-const icons = { taskList: "practice", material: "book", practice: "practice", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
+  };
+function workspaceTitle(workspace?: Workspace) {
+  if (!workspace) return "";
+  if (workspace.kind === "taskList") return taskRoles[workspace.category].label;
+  if (workspace.kind === "library" && workspace.scope === "chapter") return "学习资料";
+  return titles[workspace.kind];
+}
+const title = computed(() => session.workspace?.kind === "practice" && practiceKind.value === "assessment"
+  ? "单元测验" : workspaceTitle(session.workspace));
+const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
 const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
-  session.previousWorkspace ? titles[session.previousWorkspace.kind] : "",
+  workspaceTitle(session.previousWorkspace),
 );
 const currentGoalCompleted = computed(() => {
   const ws = session.workspace;
@@ -184,6 +192,7 @@ useModalFocus(
 );
 function closeMapWithEscape(event: KeyboardEvent) {
   if (session.workspace?.kind !== "map" || event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+  if (panel.value?.querySelector('.map-chapter-picker [aria-expanded="true"]')) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!event.repeat) {

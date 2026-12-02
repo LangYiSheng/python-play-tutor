@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
 import { useSession } from "../src/shared/session";
-import { api } from "../src/shared/api";
+import { api, notices } from "../src/shared/api";
 describe("one workspace and account isolation", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -90,6 +90,30 @@ describe("classroom switching", () => {
     store.open({ kind: "classroom" });
     return store;
   }
+  it("orders open chapters, waits for real tasks and clears travel intent on reset", () => {
+    const store = context();
+    store.world!.current_chapter_id = 13;
+    store.world!.chapters = [11, 13, 12, 14].map(id => ({ id, title: String(id), order_index: id, available: id !== 12 }));
+    expect(store.orderedChapters.map(c => c.id)).toEqual([11, 13, 14]);
+    expect(store.currentChapter?.id).toBe(13);
+    expect(store.prevChapter?.id).toBe(11);
+    expect(store.nextChapter?.id).toBe(14);
+    expect(store.currentChapterCompleted).toBe(false);
+    store.taskChapters = [{ id: 13, title: "循环", order_index: 13, completed: false, tasks: [{
+      id: "paper", title: "卷一", kind: "assessment", required: true, completed: false, locked: false,
+      lock_reason: null, current: 0, total: 1, unit: "份",
+    }] }];
+    expect(store.currentChapterRemainingSummary).toBe("章节测验");
+    expect(store.canUseChapterExit).toBe(false);
+    store.taskChapters[0]!.tasks[0]!.required = false;
+    expect(store.canUseChapterExit).toBe(true);
+    store.teleportToChapter(14, "statue");
+    expect(store.navigationTarget).toEqual({ target: "", chapterId: 14, travelMode: "statue" });
+    store.reset();
+    expect(store.navigationTarget).toBeNull();
+    expect(store.currentChapterId).toBeNull();
+    expect(store.orderedChapters).toEqual([]);
+  });
   it("keeps the current class and page if the new class cannot load", async () => {
     const store = context();
     vi.spyOn(api, "get").mockRejectedValueOnce(new Error("网络中断"));
@@ -142,5 +166,95 @@ describe("classroom switching", () => {
     expect(await pending).toBe(false);
     expect(store.classroomId).toBe(1);
     expect(store.world?.flags).toEqual(["reloaded"]);
+  });
+  it.each(["chapter", "all"] as const)("reloads the server position after a prerequisite reset with a %s library open", async scope => {
+    const store = context();
+    const chapters = [1, 2].map(id => ({ id, order_index: id, title: String(id), available: true }));
+    Object.assign(store.world!, { current_chapter_id: 2, unlocked_chapter_ids: [1, 2], chapters });
+    store.open({ kind: "library", scope, ...(scope === "chapter" && { chapter_id: 2 }) });
+    const get = vi.spyOn(api, "get").mockImplementation(async path =>
+      path.startsWith("/chapter-tasks") ? { chapters: chapters.map(ch => ({
+        ...ch, tasks: ch.id === 1 ? [{ kind: "reading", required: true, completed: false }] : [],
+      })) } : { ...store.world, current_chapter_id: 1, unlocked_chapter_ids: [1],
+        player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "up" } });
+    await store.refreshTasks();
+    expect(get).toHaveBeenCalledWith("/world?classroom_id=1");
+    expect(store.world?.current_chapter_id).toBe(1);
+    expect(store.world?.player.tile_y).toBe(38);
+    expect(store.workspace).toEqual(scope === "all" ? { kind: "library", scope } : null);
+  });
+  it.each(["library", "town_hub"])("resyncs a first-chapter reset from %s and closes the relocked assessment", async mapKey => {
+    const store = context();
+    const chapter = { id: 1, order_index: 1, title: "第一章", available: true };
+    const oldPlayer = { map_key: mapKey, tile_x: 8, tile_y: 9, direction: "left" };
+    const spawn = { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "up" };
+    Object.assign(store.world!, { current_chapter_id: 1, chapters: [chapter], player: oldPlayer });
+    store.setMapPosition(oldPlayer);
+    store.open({ kind: "practice", activity_id: "first-quiz" });
+    notices.value = [];
+    const get = vi.spyOn(api, "get").mockImplementation(async path => path.startsWith("/chapter-tasks") ? {
+      chapters: [{ ...chapter, tasks: [{ activity_id: "first-quiz", kind: "assessment", required: true, locked: true }] }],
+      player_position: { ...spawn, chapter_id: 1 },
+    } : { ...store.world, player: spawn });
+    await store.refreshTasks();
+    expect(get).toHaveBeenCalledWith("/world?classroom_id=1");
+    expect(store.currentChapterId).toBe(1);
+    expect(store.world?.player).toEqual(spawn);
+    expect(store.mapPosition).toEqual(spawn);
+    expect(store.workspace).toBeNull();
+    expect(notices.value.map(n => n.text)).toContain("当前活动因章节进度调整已重新锁定，请先完成前置任务。");
+  });
+  it.each(["lesson", "practice"] as const)("closes an unpublished %s even when the player has not moved", async kind => {
+    const store = context();
+    const chapter = { id: 1, title: "第一章", order_index: 1, available: true };
+    Object.assign(store.world!, { current_chapter_id: 1, chapters: [chapter] });
+    store.open({ kind, activity_id: "removed" });
+    const get = vi.spyOn(api, "get").mockResolvedValue({
+      chapters: [{ ...chapter, tasks: [] }], player_position: { ...store.world!.player, chapter_id: 1 },
+    });
+    await store.refreshTasks();
+    expect(store.workspace).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  it("recovers cleanly when the active chapter is paused mid-session or all chapters close", async () => {
+    const store = context();
+    store.world!.current_chapter_id = 2;
+    store.world!.unlocked_chapter_ids = [1, 2];
+    store.world!.chapters = [
+      { id: 1, title: "第一章", order_index: 1, available: true },
+      { id: 2, title: "第二章", order_index: 2, available: true },
+    ];
+    store.open({ kind: "taskList", category: "objective", chapter_id: 2 });
+    const get = vi.spyOn(api, "get").mockImplementation((path) => {
+      if (path.startsWith("/chapter-tasks")) {
+        return Promise.resolve({
+          chapters: [{ id: 1, title: "第一章", order_index: 1, completed: true, tasks: [] }],
+        }) as Promise<never>;
+      }
+      return Promise.resolve({
+        ...store.world,
+        current_chapter_id: 1,
+        unlocked_chapter_ids: [1],
+        chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+      }) as Promise<never>;
+    });
+    await store.refreshTasks();
+    expect(get).toHaveBeenCalledWith("/world?classroom_id=1");
+    expect(store.currentChapterId).toBe(1);
+    expect(store.workspace).toBeNull();
+
+    // Pause remaining chapter too -> falls back to null chapter cleanly
+    get.mockImplementation((path) => {
+      if (path.startsWith("/chapter-tasks")) return Promise.resolve({ chapters: [] }) as Promise<never>;
+      return Promise.resolve({
+        ...store.world,
+        current_chapter_id: null,
+        unlocked_chapter_ids: [],
+        chapters: [],
+      }) as Promise<never>;
+    });
+    await store.refreshTasks();
+    expect(store.currentChapterId).toBeNull();
+    expect(store.orderedChapters).toEqual([]);
   });
 });

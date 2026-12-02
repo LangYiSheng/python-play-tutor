@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, FileText, Search, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, Search, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { DialogSkeleton } from "@/components/skeletons";
@@ -18,7 +18,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { pageRanges } from "@/features/content-workspace/graph-layout";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import { errorMessage } from "@/lib/api";
@@ -29,19 +28,17 @@ import {
   type AiDraftCounts,
   type AiDraftDifficulty,
   type AiDraftQuestion,
-  type ApplyRecommendationItem,
   type ApproveAndInsertResponse,
   type ApprovedQuestionInput,
-  type InsertedPageItem,
   type InsertedPageQuestion,
-  type InsertedPageRecommendation,
   type ObjectiveQuestionAnswer,
-  type RecommendInsertedPagesResponse,
 } from "@/lib/material-blocks-api";
+
+export { RecommendInsertedPagesDialog } from "./recommend-inserted-pages-dialog";
 
 export const NO_CHAPTER_AI_HINT = "请先在编辑资料中关联章节后再使用 AI 生题";
 
-const DIFFICULTY_LABELS: Record<AiDraftDifficulty, string> = {
+export const DIFFICULTY_LABELS: Record<AiDraftDifficulty, string> = {
   easy: "基础巩固",
   balanced: "均衡进阶",
   hard: "综合拔高",
@@ -127,7 +124,7 @@ export function parsePageNosInput(raw: string, availablePageNos: number[]): Pars
   return { pageNos: Array.from(out).sort((a, b) => a - b), error: null };
 }
 
-function normalizeDraftAnswer(draft: AiDraftQuestion): ObjectiveQuestionAnswer {
+export function normalizeDraftAnswer(draft: AiDraftQuestion): ObjectiveQuestionAnswer {
   if (draft.kind === "boolean") {
     if (typeof draft.answer === "boolean") return draft.answer;
     if (draft.answer === "true" || draft.answer === "正确") return true;
@@ -149,12 +146,12 @@ function normalizeDraftAnswer(draft: AiDraftQuestion): ObjectiveQuestionAnswer {
   return "";
 }
 
-interface ValidatedDraft {
+export interface ValidatedDraft {
   error: string | null;
   question: ApprovedQuestionInput | null;
 }
 
-function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
+export function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
   const prompt = draft.prompt.trim();
   if (!prompt) {
     return { error: "题干不能为空", question: null };
@@ -290,298 +287,6 @@ function validateAndNormalizeDraft(draft: EditableAiDraft): ValidatedDraft {
       ...(pageNo !== undefined ? { page_no: pageNo } : {}),
     },
   };
-}
-
-export function RecommendInsertedPagesDialog({
-  open,
-  onOpenChange,
-  courseId,
-  materialId,
-  canUseAi = true,
-  onApplied,
-  onTriggerAi,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  courseId: number;
-  materialId: number;
-  canUseAi?: boolean;
-  onApplied: (items: InsertedPageItem[]) => void;
-  onTriggerAi: (rec: InsertedPageRecommendation, defaultRequired: boolean) => void;
-}) {
-  const [questionsPerPage, setQuestionsPerPage] = useState("2");
-  const [defaultRequired, setDefaultRequired] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState<RecommendInsertedPagesResponse | null>(null);
-  const [selectedKpIds, setSelectedKpIds] = useState<Set<number>>(new Set());
-
-  const loadRecommendations = useCallback(
-    async (qpp: number) => {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await materialBlocksApi.recommend(courseId, materialId, {
-          questions_per_page: qpp,
-        });
-        setResult(res);
-        const initial = new Set<number>();
-        for (const rec of res.recommendations ?? []) {
-          if (!rec.already_exists && rec.recommended_questions.length > 0) {
-            initial.add(rec.knowledge_point_id);
-          }
-        }
-        setSelectedKpIds(initial);
-      } catch (e) {
-        setError(errorMessage(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [courseId, materialId],
-  );
-
-  useEffect(() => {
-    if (open) {
-      void loadRecommendations(Number(questionsPerPage) || 2);
-    }
-  }, [open, loadRecommendations, questionsPerPage]);
-
-  const recommendations = useMemo(() => result?.recommendations ?? [], [result]);
-  const selectedRecs = useMemo(
-    () =>
-      recommendations.filter(
-        (rec) =>
-          selectedKpIds.has(rec.knowledge_point_id) &&
-          rec.recommended_questions.length > 0,
-      ),
-    [recommendations, selectedKpIds],
-  );
-
-  function toggleRec(kpId: number, checked: boolean) {
-    setSelectedKpIds((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(kpId);
-      else next.delete(kpId);
-      return next;
-    });
-  }
-
-  async function applySelected() {
-    if (submitting || selectedRecs.length === 0) return;
-    setSubmitting(true);
-    setError("");
-    try {
-      const items: ApplyRecommendationItem[] = selectedRecs.map((rec) => ({
-        after_page_no: rec.after_page_no,
-        title: rec.title || `${rec.knowledge_point_title} · 随堂练习`,
-        knowledge_point_id: rec.knowledge_point_id,
-        review_page_no: rec.review_page_no ?? rec.pages[0] ?? rec.after_page_no,
-        required: defaultRequired,
-        question_ids: rec.recommended_questions.map((q) => q.id),
-      }));
-      const res = await materialBlocksApi.applyRecommendations(courseId, materialId, items);
-      toast.add({
-        title: `已批量创建 ${res.created?.length ?? items.length} 页随堂练习`,
-        type: "success",
-      });
-      onApplied(res.items ?? []);
-      onOpenChange(false);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  function renderAiTriggerButton(rec: InsertedPageRecommendation, label: string) {
-    const button = (
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        disabled={!canUseAi || submitting}
-        title={!canUseAi ? NO_CHAPTER_AI_HINT : undefined}
-        onClick={() => {
-          onOpenChange(false);
-          onTriggerAi(rec, defaultRequired);
-        }}
-      >
-        <Sparkles /> {label}
-      </Button>
-    );
-    if (canUseAi) return button;
-    return (
-      <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex" title={NO_CHAPTER_AI_HINT} />}>
-          {button}
-        </TooltipTrigger>
-        <TooltipContent>{NO_CHAPTER_AI_HINT}</TooltipContent>
-      </Tooltip>
-    );
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent className="flex max-h-[86vh] flex-col sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>按知识点一键推荐随堂练习页</DialogTitle>
-          <DialogDescription>
-            系统按本课件知识点分段自动在各知识点末尾推荐随堂检验题，答错回溯默认定位到该知识点起始页；确认后批量落库。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/25 px-3 py-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <Label htmlFor="rec-qpp" className="text-xs font-medium">每页推荐题数</Label>
-            <SelectField
-              id="rec-qpp"
-              aria-label="每页推荐题数"
-              value={questionsPerPage}
-              disabled={loading || submitting}
-              onValueChange={setQuestionsPerPage}
-              className="h-7 w-24 text-xs"
-            >
-              <option value="1">1 题 / 页</option>
-              <option value="2">2 题 / 页</option>
-              <option value="3">3 题 / 页</option>
-            </SelectField>
-          </div>
-          <label className="flex cursor-pointer items-center gap-1.5">
-            <Checkbox
-              checked={defaultRequired}
-              disabled={loading || submitting}
-              onCheckedChange={(v) => setDefaultRequired(Boolean(v))}
-            />
-            <span>新插页默认设为必答</span>
-          </label>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            className="ml-auto"
-            disabled={loading || submitting}
-            onClick={() => void loadRecommendations(Number(questionsPerPage) || 2)}
-          >
-            刷新方案
-          </Button>
-        </div>
-
-        <ErrorNotice message={error} />
-
-        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
-          {loading ? (
-            <DialogSkeleton rows={3} />
-          ) : !result?.has_knowledge_points || recommendations.length === 0 ? (
-            <Empty
-              title="本课件暂未关联知识点"
-              description="请先在「知识点」页签抽取本课件知识点，或使用「手动插入练习页」自行编排。"
-            />
-          ) : (
-            recommendations.map((rec) => {
-              const hasQuestions = rec.recommended_questions.length > 0;
-              const checked = selectedKpIds.has(rec.knowledge_point_id);
-              const sec = rec.section?.trim() ? cleanGraphLabel(rec.section) : "";
-              return (
-                <div
-                  key={rec.knowledge_point_id}
-                  className={`rounded-lg border p-3 text-sm transition-colors ${
-                    checked && hasQuestions
-                      ? "border-primary/50 bg-primary/[0.03]"
-                      : "border-border bg-background"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start gap-2.5">
-                    <Checkbox
-                      aria-label={`选择知识点「${rec.knowledge_point_title}」的推荐插页`}
-                      className="mt-0.5"
-                      checked={checked}
-                      disabled={!hasQuestions || submitting}
-                      onCheckedChange={(v) => toggleRec(rec.knowledge_point_id, Boolean(v))}
-                    />
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-foreground">{rec.title || rec.knowledge_point_title}</span>
-                        {sec && (
-                          <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                            {sec}
-                          </Badge>
-                        )}
-                        <Badge variant="secondary" className="h-5 px-1.5 text-[10px] tabular-nums">
-                          <FileText className="mr-0.5 size-2.5" /> 第 {pageRanges(rec.pages)} 页
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          推荐插在第 {rec.after_page_no} 页后 · 回溯第 {rec.review_page_no ?? rec.pages[0] ?? rec.after_page_no} 页
-                        </span>
-                        {rec.already_exists && (
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                            已配置
-                          </Badge>
-                        )}
-                      </div>
-
-                      {hasQuestions ? (
-                        <div className="space-y-1.5">
-                          <ul className="space-y-1 pt-0.5">
-                            {rec.recommended_questions.map((q) => (
-                              <li
-                                key={q.id}
-                                className="flex items-start gap-1.5 rounded bg-muted/35 px-2 py-1 text-xs"
-                              >
-                                <Badge variant="outline" className="h-4.5 shrink-0 px-1 text-[10px]">
-                                  {objectiveKindLabel(q.kind)}
-                                </Badge>
-                                <span className="min-w-0 flex-1 truncate text-foreground/90" title={q.prompt || q.title}>
-                                  {q.title || q.prompt}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                          {rec.needs_ai_generation && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 px-2.5 py-1.5 text-xs dark:bg-amber-950/20">
-                              <span className="text-amber-800 dark:text-amber-200">
-                                {canUseAi
-                                  ? `当前题库仅有 ${rec.available_ready_count} 道就绪题，少于设定题数，可用 AI 补齐`
-                                  : `当前题库仅有 ${rec.available_ready_count} 道就绪题（${NO_CHAPTER_AI_HINT}）`}
-                              </span>
-                              {renderAiTriggerButton(rec, "去 AI 补题")}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 px-2.5 py-2 text-xs dark:bg-amber-950/20">
-                          <span className="text-amber-800 dark:text-amber-200">
-                            {canUseAi
-                              ? "题库暂无就绪客观题（可直接用 AI 生题并审核后采用）"
-                              : `题库暂无就绪客观题（${NO_CHAPTER_AI_HINT}）`}
-                          </span>
-                          {renderAiTriggerButton(rec, "AI 生题并采用")}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            disabled={loading || submitting || selectedRecs.length === 0}
-            onClick={() => void applySelected()}
-          >
-            <Check /> {submitting ? "正在落库…" : `批量创建插页（${selectedRecs.length}）`}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export function CandidateQuestionDialog({
@@ -810,7 +515,7 @@ export interface AiInsertedPageContext {
   defaultPageNos?: number[];
 }
 
-interface EditableAiDraft extends AiDraftQuestion {
+export interface EditableAiDraft extends AiDraftQuestion {
   selected: boolean;
 }
 
@@ -1197,8 +902,8 @@ export function AiInsertedPageDialog({
                       validationError
                         ? "border-destructive bg-destructive/[0.03]"
                         : draft.selected
-                          ? "border-primary/45 bg-background"
-                          : "border-border/70 bg-muted/20 opacity-70"
+                            ? "border-primary/45 bg-background"
+                            : "border-border/70 bg-muted/20 opacity-70"
                     }`}
                   >
                     <div className="flex flex-wrap items-center gap-2">

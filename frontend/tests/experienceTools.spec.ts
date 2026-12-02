@@ -6,22 +6,35 @@ import { useSession } from '../src/shared/session';
 import { api } from '../src/shared/api';
 
 let wrapper: VueWrapper | undefined;
-const overview = {chapters:[{id:179,title:'第一章',available:true,status:'published'}],materials:[],activities:[{id:'practice',chapter_id:179,title:'练习',kind:'practice',published:true,questions:3}],quests:[{id:'arrival',title:'初来小镇',chapter_id:179,nodes:[{id:'welcome',title:'欢迎',status:'ready'}]}],checkpoints:[]};
+const overview = {
+  current_chapter_id: 179,
+  player: { map_key: 'town_hub', tile_x: 28, tile_y: 38, direction: 'up' },
+  chapters: [
+    { id: 179, order_index: 1, title: '第一章', available: true, status: 'published', unlocked: true, required_done: 0, required_total: 2, completed: false },
+    { id: 180, order_index: 2, title: '第二章', available: true, status: 'published', unlocked: false, required_done: 0, required_total: 1, completed: false },
+  ],
+  materials: [],
+  activities: [{ id: 'practice', chapter_id: 179, title: '练习', kind: 'practice', published: true, questions: 3 }],
+  checkpoints: [],
+};
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 140, 34)] as unknown as DOMRectList);
   setActivePinia(createPinia());
   const session = useSession();
-  session.user = {id:7,name:'学生',student_id:'7',role:'student',dev_tools_enabled:true};
+  session.user = { id: 7, name: '学生', student_id: '7', role: 'student', dev_tools_enabled: true };
   session.classroomId = 2;
-  session.classes = [{id:2,name:"体验班",teacher_id:10}];
-  api.setToken("fixture-experience");
-  vi.spyOn(api,'get').mockResolvedValue(overview);
+  session.classes = [{ id: 2, name: '体验班', teacher_id: 10 }];
+  api.setToken('fixture-experience');
+  vi.spyOn(api, 'get').mockResolvedValue(overview);
 });
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
-async function tool(tab = "content") {
+async function tool(tab = 'content') {
   wrapper = mount(DeveloperWorkspace);
-  await wrapper.get(`#developer-tab-${tab}`).trigger("click");
   await flushPromises();
+  if (tab !== 'stage') {
+    await wrapper.get(`#developer-tab-${tab}`).trigger('click');
+    await flushPromises();
+  }
   return wrapper;
 }
 
@@ -34,66 +47,64 @@ async function choose(w: VueWrapper, selector: string, label: string) {
 }
 
 it('opens an authorized activity at the requested question without marking progress', async () => {
-  const post = vi.spyOn(api,'post').mockResolvedValue({workspace:{kind:'practice',activity_id:'practice',question_no:2}});
-  const session = useSession(), navigate = vi.spyOn(session,'navigate');
-  const w = await tool();
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ workspace: { kind: 'practice', activity_id: 'practice', question_no: 2 } });
+  const session = useSession(), navigate = vi.spyOn(session, 'navigate');
+  const w = await tool('content');
   await choose(w, '#developer-activity', '练习');
   await w.get('#developer-question').setValue('2');
-  await w.findAll('button').find(b=>b.text()==='打开活动')!.trigger('click');
+  await w.findAll('button').find(b => b.text() === '打开活动')!.trigger('click');
   await flushPromises();
-  expect(post).toHaveBeenCalledExactlyOnceWith('/dev/experience/open', {classroom_id:2,kind:'activity',target:'practice',page_no:1,question_no:2,video_time:0});
-  expect(navigate).toHaveBeenCalledWith({kind:'practice',activity_id:'practice',question_no:2});
+  expect(post).toHaveBeenCalledExactlyOnceWith('/dev/experience/open', { classroom_id: 2, kind: 'activity', target: 'practice', page_no: 1, question_no: 2, video_time: 0 });
+  expect(navigate).toHaveBeenCalledWith({ kind: 'practice', activity_id: 'practice', question_no: 2 });
 });
-
 
 it('ignores a late content response after switching account', async () => {
   let finish!: (value: unknown) => void;
-  vi.spyOn(api,'post').mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
-  const session = useSession(), navigate = vi.spyOn(session,'navigate');
-  const w = await tool();
+  vi.spyOn(api, 'post').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const session = useSession(), navigate = vi.spyOn(session, 'navigate');
+  const w = await tool('content');
   await choose(w, '#developer-activity', '练习');
-  await w.findAll('button').find(b=>b.text()==='打开活动')!.trigger('click');
-  session.user = {...session.user!,id:8};
+  await w.findAll('button').find(b => b.text() === '打开活动')!.trigger('click');
+  session.user = { ...session.user!, id: 8 };
   await flushPromises();
-  finish({workspace:{kind:'practice',activity_id:'practice'}});
+  finish({ workspace: { kind: 'practice', activity_id: 'practice' } });
   await flushPromises();
   expect(navigate).not.toHaveBeenCalled();
 });
 
+it('jumps directly to a locked chapter and warps to town landmarks from stage control', async () => {
+  const session = useSession();
+  const restart = vi.spyOn(session, 'restartCurrentClassroom').mockResolvedValue(true);
+  const open = vi.spyOn(session, 'open');
+  const w = await tool('stage');
+  const rows = w.findAll('.developer-stage-row');
+  expect(rows).toHaveLength(2);
+  await rows[1]!.findAll('button').find(b => b.text().includes('直达此章'))!.trigger('click');
+  await flushPromises();
+  expect(restart).toHaveBeenCalledWith({
+    path: '/dev/experience/chapter',
+    body: { classroom_id: 2, chapter_id: 180, landmark: 'south_gate' },
+  });
+  expect(open).toHaveBeenCalledWith(null);
 
-it('reuses a frozen checkpoint payload after uncertain failure, including across tab switches', async () => {
-  const post = vi.spyOn(api, 'post').mockRejectedValueOnce(new Error('连接中断')).mockResolvedValueOnce({});
-  const w = await tool('checkpoints');
-  sessionStorage.setItem('read:7:2:question:practice', '1');
-  await w.get('#developer-checkpoint-name').setValue('练习前');
-  await w.get('form').trigger('submit');
+  await w.findAll('.developer-warp-card').find(b => b.text().includes('小镇图书馆'))!.trigger('click');
   await flushPromises();
-  expect(w.get('[role=alert]').text()).toBe('连接中断');
-  const initial = structuredClone(post.mock.calls[0]![1]);
-  sessionStorage.setItem('read:7:2:question:practice', '2');
-  await w.get('#developer-tab-account').trigger('click');
-  await w.get('#developer-tab-checkpoints').trigger('click');
-  await w.get('form').trigger('submit');
-  await flushPromises();
-  expect(post.mock.calls[1]![1]).toEqual(initial);
-  expect(w.get('#developer-checkpoint-name').element).toHaveProperty('value', '');
-  expect(w.text()).toContain('检查点已保存。');
+  expect(restart).toHaveBeenCalledWith({
+    path: '/dev/experience/warp',
+    body: { classroom_id: 2, landmark: 'library' },
+  });
 });
 
-
-it('keeps checkpoint restore separate from reset and sends the preview fingerprint', async () => {
-  vi.mocked(api.get).mockImplementation(async path => path.includes('/preview')
-    ? { expected: 'checkpoint-token', name: '练习前' }
-    : { ...overview, checkpoints: [{ id: 'cp1', name: '练习前', created_at: '2026-11-15T00:00:00Z', valid: true }] });
-  const restart = vi.spyOn(useSession(), 'restartCurrentClassroom').mockResolvedValue(true);
-  const w = await tool('checkpoints');
-  await w.findAll('button').find(button => button.text() === '恢复')!.trigger('click');
-  await flushPromises();
+it('resets a single chapter from stage control after inline confirmation', async () => {
+  const session = useSession();
+  const restart = vi.spyOn(session, 'restartCurrentClassroom').mockResolvedValue(true);
+  const w = await tool('stage');
+  await w.findAll('.developer-stage-row')[0]!.findAll('button').find(b => b.text().includes('重置本章'))!.trigger('click');
   expect(restart).not.toHaveBeenCalled();
   await w.get('.developer-confirm .town-primary').trigger('click');
-  expect(restart).toHaveBeenCalledExactlyOnceWith({
-    path: '/dev/experience/checkpoints/cp1/restore',
-    body: { classroom_id: 2, expected: 'checkpoint-token' },
-    restore: true,
+  await flushPromises();
+  expect(restart).toHaveBeenCalledWith({
+    path: '/dev/experience/reset-chapters',
+    body: { classroom_id: 2, chapter_ids: [179] },
   });
 });

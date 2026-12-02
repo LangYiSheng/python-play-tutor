@@ -1,10 +1,40 @@
-import type { Workspace } from "../../shared/types";
+import type { Player, Workspace } from "../../shared/types";
 import type { ExperienceClientState } from "../../shared/devTools";
 
-export type DeveloperTab = "account" | "content" | "checkpoints" | "map-debug";
+export type DeveloperTab = "stage" | "content" | "progress" | "map-debug";
+
+export type LandmarkKey =
+  | "south_gate"
+  | "crystal_pillar"
+  | "east_gate"
+  | "library"
+  | "workshop"
+  | "arena"
+  | "mayor_hall";
+
+export interface ExperienceLandmark {
+  key: LandmarkKey;
+  label: string;
+  description: string;
+}
+
+export interface ExperienceChapter {
+  id: number;
+  order_index?: number;
+  title: string;
+  available: boolean;
+  status: string;
+  unlocked?: boolean;
+  required_done?: number;
+  required_total?: number;
+  completed?: boolean;
+}
 
 export interface ExperienceOverview {
-  chapters: { id: number; title: string; available: boolean; status: string }[];
+  current_chapter_id?: number | null;
+  player?: Player;
+  landmarks?: ExperienceLandmark[];
+  chapters: ExperienceChapter[];
   materials: {
     id: number;
     title: string;

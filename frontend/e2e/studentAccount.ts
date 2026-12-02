@@ -31,8 +31,6 @@ export async function signInStudent(page: Page, { student_id, password }: { stud
 }
 
 export async function visitLibrary(page: Page) {
-  await page.locator(".hud-dock").getByRole("button", { name: "去图书馆", exact: true }).click();
-  const dialogue = page.getByRole("dialog", { name: "角色对白" });
-  await expect(dialogue).toBeVisible({ timeout: 45_000 });
-  await dialogue.getByRole("button", { name: /查看学习资料/ }).click();
+  await page.locator(".hud-dock").getByRole("button", { name: "资料总览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "资料总览", exact: true })).toBeVisible();
 }

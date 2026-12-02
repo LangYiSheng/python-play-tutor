@@ -1,8 +1,9 @@
 import type Phaser from "phaser";
-import type { Npc, Player } from "../../shared/types";
+import type { ChapterTravel, NavigationRequest, Npc, Player } from "../../shared/types";
 import type {
   WorldPortal,
   WorldRuntime,
+  WorldStageContext,
   WorldTarget,
 } from "../config/worldConfig";
 import type { RenderMap } from "../config/worldRender";
@@ -76,6 +77,7 @@ export interface WorldHandle {
   setPaused(value: boolean): void;
   setWelcomeDrift?(value: boolean): void;
   setReducedMotion?(value: boolean): void;
+  setAutoRun?(value: boolean): void;
   setEnvironmentOverrides?(overrides: TownEnvironmentOverrides): void;
   setDebugConfig?(config: TownDebugConfig): void;
   setNpcs(npcs: Npc[]): void;
@@ -84,7 +86,9 @@ export interface WorldHandle {
   setPlayer(player: Player): void;
   direction(key: string, down: boolean): void;
   interact(): void;
-  guide(npcKey: string): void;
+  setStageContext(stage: WorldStageContext): void;
+  guide(request: NavigationRequest): void;
+  travelChapter(options: ChapterTravel): Promise<void>;
   dismissSpeech?(): void;
   mute(value: boolean): void;
   setVolume(value: number): void;
@@ -100,6 +104,9 @@ export interface WorldCallbacks {
   }) => void;
   position: (player: Player) => void;
   mapPosition?: (player: Player) => void;
+  chapterTravel: (options: ChapterTravel, source: Player) => Promise<Player | null>;
+  traveling?: (active: boolean) => void;
+  arrived?: () => void;
   transition: (portalId: string, source: Player) => Promise<Player | null>;
   interact: (target: string, type: "npc" | "object") => void;
   hint: (text: string) => void;
@@ -118,6 +125,7 @@ export interface WorldState {
   paused: boolean;
   destroyed: boolean;
   reducedMotion: boolean;
+  autoRun: boolean;
   drifting: boolean;
   driftStart: number;
   pressed: Set<string>;
@@ -179,6 +187,7 @@ export interface TownHubSurface {
   syncPlayer(tileX: number, tileY: number, direction: string): void;
   findNearestMicroTarget(): TownOutdoorHintTarget | null;
   triggerNearbyMicro(): boolean;
+  refreshStage(residentsChanged: boolean): void;
   getLabelAnchors(): WorldLabelAnchor[];
   getCurrentDistrict(): string;
   getDebugSnapshot(): TownDebugSnapshot;
@@ -243,6 +252,7 @@ export interface WorldSceneSurface extends Phaser.Scene {
   nearbyTarget(preferredTarget?: string): WorldTarget | undefined;
   interact(preferredTarget?: string): Promise<void>;
   blocked(x: number, y: number): boolean;
+  travelChapter(options: ChapterTravel): Promise<void>;
   changeMap(player: Player, fade?: boolean): void;
   syncPlayerPosition(player: Player): void;
   beginMapTransition(): void;

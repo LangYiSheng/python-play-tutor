@@ -3,10 +3,39 @@ import type { TaskKind } from "./chapterTasks";
 export type CopyTimePhase = "dawn" | "day" | "dusk" | "night";
 
 export interface CopyContext {
+  stage?: {
+    hasNext: boolean;
+    nextChapterTitle?: string;
+    chapterCompleted: boolean;
+    remainingRequiredKinds: TaskKind[];
+    remainingSummary?: string;
+  };
   phase?: CopyTimePhase;
   raining?: boolean;
   studentName?: string;
   rng?: () => number;
+}
+
+export function stageGreeting(kind: TaskKind, tasks: { locked: boolean; completed: boolean; lock_reason: string | null; handed_in?: boolean }[], ctx: CopyContext) {
+  if (!tasks.length) return "这章在我这儿没有安排。";
+  if (tasks.every(task => task.locked)) return tasks[0]?.lock_reason || "先把前面的任务做完，再来找我。";
+  if (tasks.every(task => task.completed)) return "这章在我这儿的任务都做完了，想再看看也行。";
+  if (kind === "assessment" && tasks.every(task => task.completed || task.handed_in)) return "卷子已经收到了，等批改结果出来吧。";
+  return pickRoleReadyGreeting(kind, ctx);
+}
+
+export function stageDirections(title: string, ctx: CopyContext) {
+  const stage = ctx.stage;
+  if (!stage) return "";
+  if (stage.chapterCompleted) {
+    return stage.hasNext
+      ? `恭喜，《${title}》的必做任务都完成了。从听涛小屋门前往东走，东门已经开了，${stage.nextChapterTitle ? `过去就是《${stage.nextChapterTitle}》` : "过去就是下一章"}。想去别的已解锁章节，也可以到广场找传送晶柱。`
+      : `恭喜，《${title}》的必做任务都完成了。走到这里，当前开放的最后一章也收官了。`;
+  }
+  const labels = { reading: "必读资料", objective: "客观题练习", programming: "编程题练习", assessment: "章节测验" };
+  const remaining = stage.remainingSummary ?? stage.remainingRequiredKinds.map(kind => labels[kind]).join("、");
+  if (!remaining) return "";
+  return `本章还有${remaining}。${stage.hasNext ? "这些都完成后，东门才会开。" : ""}`;
 }
 
 const EXISTING_ADDRESS_SUFFIXES = [
@@ -412,7 +441,7 @@ const ROLE_BANKS: Record<TaskKind, RoleDialogueBank> = {
     ],
   },
 
-  // 镇长：沉稳温暖、望着星松广场与风铃晶柱的年轻洒脱东道主镇长
+  // 镇长：沉稳温暖、望着星松广场与传送晶柱的年轻洒脱东道主镇长
   assessment: {
     chatLabel: "跟镇长闲聊几句",
     chatMoreLabel: "再听镇长聊点趣事",
@@ -467,7 +496,7 @@ const ROLE_BANKS: Record<TaskKind, RoleDialogueBank> = {
       (ch, n) => `漂亮${n ? `，${n}` : ""}！《${ch}》从头到尾圆满拿下，去广场摸摸团子犒劳自己吧！`,
       (ch) => `恭喜恭喜，《${ch}》正式通关啦！揣好这份底气歇一歇，下一段旅程更精彩。`,
       (ch) => `太出色了，《${ch}》必做环节全部收官！今天先放松，新章节我们再出发。`,
-      (ch) => `《${ch}》全部拿下，真替你骄傲！去听听风铃声吧，学镇等着你的下个里程碑。`,
+      (ch) => `《${ch}》全部拿下，真替你骄傲！去广场走走吧，学镇等着你的下个里程碑。`,
     ],
     farewellUnlockNext: [
       (names, n) => `干得漂亮${n ? `，${n}` : ""}，这一步稳稳过关！接下来可以去找${names}了。`,
@@ -503,7 +532,7 @@ const ROLE_BANKS: Record<TaskKind, RoleDialogueBank> = {
       () =>
         "不少人一听“章节测验”四个字就下意识挺直腰板紧张起来，其实我这间办公室摆热茶不摆戒尺。测验里之所以暂时把助教收起来，只是想给你留一方安安静静的小舞台，试试不扶栏杆自己能走多稳。\n\n进场后不妨先切到整卷模式花十秒钟扫一眼全局，再切回单题模式一道道细写。把它当成给这一章拍张留念照，心里一下就松快了。",
       () =>
-        "我办公桌正对着南边窗户，写镇志累了抬头就能望见星松广场那根风铃晶柱。晴天时它折着碎金似的光，起风或落雨时又会传出清清亮亮的和弦，连趴在石板上的橘猫团子都听得直抖耳朵。\n\n如果你哪天看倦了正午的太阳，不妨去「设置 → 界面」里切个黄昏或者星夜试试。萤火虫配着满镇暖灯散步，可是咱们学镇的一绝。",
+        "我办公桌正对着南边窗户，写镇志累了抬头就能望见星松广场那根传送晶柱。晴天时它折着碎金似的光，到了傍晚和星夜又泛起清清亮亮的蓝辉，连趴在石板上的橘猫团子都爱眯着眼看。\n\n如果你哪天看倦了正午的太阳，不妨去「设置 → 界面」里切个黄昏或者星夜试试。萤火虫配着满镇暖灯散步，可是咱们学镇的一绝。",
       (n) =>
         `悄悄跟${n || "你"}透个底，镇上另外三位搭档平时可没少在背后夸大家：图书管理员连谁看书爱折返核对都记得清清楚楚，教授总把妙问题记进小本子，教练嘴硬心软，谁刷通了难题他比谁都乐。\n\n有他们三位在前面一路护航，我在最后一站替大家把关盖章，心里踏实得很。在镇里遇到任何坎儿，尽管放心去找他们聊聊。`,
       () =>

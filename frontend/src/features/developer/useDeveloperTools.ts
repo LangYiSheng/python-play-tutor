@@ -9,7 +9,7 @@ const toolsKey: InjectionKey<ReturnType<typeof createDeveloperTools>> = Symbol("
 
 export function createDeveloperTools() {
   const session = useSession();
-  const activeTab = ref<DeveloperTab>("account");
+  const activeTab = ref<DeveloperTab>("stage");
   const overview = ref<ExperienceOverview>();
   const loading = ref(false);
   const loadError = ref("");
@@ -55,7 +55,7 @@ export function createDeveloperTools() {
       if (scope.current() && request === loadRequest) overview.value = result;
     } catch (cause) {
       if (scope.current() && request === loadRequest) {
-        loadError.value = cause instanceof Error ? cause.message : "体验工具加载失败。";
+        loadError.value = cause instanceof Error ? cause.message : "开发工具加载失败。";
       }
     } finally {
       if (scope.current() && request === loadRequest) loading.value = false;
@@ -69,11 +69,12 @@ export function createDeveloperTools() {
     loading.value = false;
     loadError.value = "";
     overview.value = undefined;
-    activeTab.value = "account";
+    activeTab.value = "stage";
+    if (allowed.value && classroom.value) void load();
   }, { flush: "sync" });
   watch(activeTab, tab => {
-    if (tab !== "account" && tab !== "map-debug" && !overview.value && !loading.value) void load();
-  });
+    if (tab !== "map-debug" && !overview.value && !loading.value) void load();
+  }, { immediate: true });
   onBeforeUnmount(() => { disposed = true; generation++; });
 
   const tools = { session, activeTab, overview, loading, loadError, allowed, classroom, busy, pending, identity, capture, load };

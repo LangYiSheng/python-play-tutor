@@ -52,10 +52,14 @@ export function ActivityDialog({
   const programming = kind === "practice" && editor.practiceKind === "programming";
   const pickLabel = programming ? "选择编程题" : "按知识点选题";
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!busy) setOpen(v);
+        if (!busy) {
+          editor.setClearPrompt(null);
+          setOpen(v);
+        }
       }}
     >
       <DialogContent className="editor-dialog tabbed-editor activity-editor">
@@ -156,5 +160,43 @@ export function ActivityDialog({
         </form>
       </DialogContent>
     </Dialog>
+    <Dialog
+      open={Boolean(editor.clearPrompt)}
+      onOpenChange={(v) => {
+        if (!v && !busy) editor.setClearPrompt(null);
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>清除已有记录并保存修改？</DialogTitle>
+          <DialogDescription>
+            {editor.clearPrompt && <>
+              {editor.clearPrompt.stale && <strong role="status">影响范围已更新，请重新核对。 </strong>}
+              {editor.clearPrompt.message}。受影响的在教班级：{editor.clearPrompt.classrooms.map(room => room.name).join("、") || "无"}。
+              当前涉及 {editor.clearPrompt.student_count} 名学生、{editor.clearPrompt.attempt_count} 份试卷、{editor.clearPrompt.submission_count} 条提交。清除后无法恢复。
+            </>}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => editor.setClearPrompt(null)}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={busy}
+            onClick={() => void editor.confirmClearAndSave()}
+          >
+            {busy ? "正在清除并保存…" : "清除已有记录并保存"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

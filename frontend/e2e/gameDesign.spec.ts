@@ -347,7 +347,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
 
   await visitLibrary(page);
   await expect(panel(page).locator(".library-card")).not.toHaveCount(0);
-  await shell(page, "小镇图书馆", town, baseline);
+  await shell(page, "资料总览", town, baseline);
   await panel(page).getByRole("navigation", { name: "资料章节" }).getByRole("button", { name: /第一章/ }).click();
   await panel(page).getByLabel("搜索资料").fill("计算");
   const chapterPdf = panel(page).locator(".library-card").filter({hasText:"PDF 课件"}).first();
@@ -386,7 +386,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await expect(panel(page).locator(".library-workspace")).toBeVisible();
   await expect(panel(page).getByLabel("搜索资料")).toHaveValue("计算");
   await chapterPdf.click();
-  await panel(page).getByRole("button", { name: /返回小镇图书馆/ }).click();
+  await panel(page).getByRole("button", { name: /返回资料总览/ }).click();
   await expect(panel(page).locator(".library-workspace")).toBeVisible();
   await chapterPdf.click();
   await closeButton(page).click();

@@ -288,6 +288,72 @@ it("requires explicit confirmation and sends only selected students for removal"
     }),
   );
 });
+
+it("supports single-student and batch stage progress reset for all or selected chapters", async () => {
+  const calls: Record<string, unknown>[] = [];
+  let chapterRequests = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/reset-chapters")) {
+        if (++chapterRequests === 1) return new Response(JSON.stringify({ detail: "章节读取失败" }), { status: 503 });
+        return json([
+          { id: 101, order_index: 1, title: "变量与输入", release_status: "published" },
+          { id: 102, order_index: 2, title: "分支与循环", release_status: "published" },
+        ]);
+      }
+      if (init.method === "POST" && url.endsWith("/students/batch")) {
+        const body = JSON.parse(String(init.body));
+        calls.push(body);
+        return json({ affected: (body.student_ids as string[]).length });
+      }
+      return json([
+        { id: 1, student_id: "0001", name: "学生甲", must_change_password: false },
+        { id: 2, student_id: "0002", name: "学生乙", must_change_password: false },
+      ]);
+    }),
+  );
+  const user = userEvent.setup();
+  render(<Students classroomId={31} />);
+
+  // Single student per-chapter reset
+  await user.click(await screen.findByRole("button", { name: "重置学生甲（0001）的关卡状态" }));
+  const dialog = await screen.findByRole("dialog", { name: "重置学生关卡状态" });
+  await user.click(within(dialog).getByRole("radio", { name: /按章节重置/ }));
+  const confirmBtn = within(dialog).getByRole("button", { name: "确认重置" });
+  expect(confirmBtn).toBeDisabled();
+  expect(await within(dialog).findByText("章节读取失败")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("radio", { name: /全部重置/ }));
+  await user.click(within(dialog).getByRole("radio", { name: /按章节重置/ }));
+  expect(within(dialog).queryByText(/本课程暂无可重置/)).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "重试加载" }));
+  await user.click(await within(dialog).findByRole("checkbox", { name: /第 1 章 变量与输入/ }));
+  expect(confirmBtn).toBeEnabled();
+  await user.click(confirmBtn);
+  await waitFor(() =>
+    expect(calls[0]).toEqual({
+      student_ids: ["0001"],
+      action: "reset-progress",
+      reset_scope: "chapters",
+      chapter_ids: [101],
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  // Multi-select batch full reset
+  await user.click(screen.getByLabelText("选择0001"));
+  await user.click(screen.getByLabelText("选择0002"));
+  await user.click(screen.getByRole("button", { name: "重置关卡状态" }));
+  const batchDialog = await screen.findByRole("dialog", { name: "重置学生关卡状态" });
+  await user.click(within(batchDialog).getByRole("button", { name: "确认重置" }));
+  await waitFor(() =>
+    expect(calls[1]).toEqual({
+      student_ids: ["0001", "0002"],
+      action: "reset-progress",
+      reset_scope: "all",
+    }),
+  );
+});
 it("does not grant a student access to the teacher app", async () => {
   vi.stubGlobal(
     "fetch",

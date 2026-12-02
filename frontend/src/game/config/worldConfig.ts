@@ -1,6 +1,8 @@
 import definition from "../../../../shared/world/world.json";
 import { mapRenderBounds, type WorldBounds } from "../../../../shared/world/mapRender";
 import type { Npc, Player, World } from "../../shared/types";
+import { chapterRequirements, type TaskChapter } from "../../shared/chapterTasks";
+import type { Chapter } from "../../shared/types";
 import { findPath, type Tile } from "../pathfinding";
 
 export interface WorldBuilding {
@@ -48,7 +50,29 @@ export interface WorldInteraction {
   map_key?: string; tile_x?: number; tile_y?: number; points?: InteractionPoint[];
 }
 export const worldConfig = definition as WorldDefinition;
-export type WorldRuntime = Pick<World, "building_access">;
+export interface WorldStageContext {
+  chapterId: number | null;
+  orderIndex: number;
+  title: string;
+  hasPrev: boolean;
+  prevLabel: string;
+  hasNext: boolean;
+  nextLabel: string;
+  exitUnlocked: boolean;
+  exitBlockedMessage: string;
+}
+export function stageContextFor(id: number | null, chapters: Chapter[], tasks?: TaskChapter): WorldStageContext {
+  const index = chapters.findIndex(chapter => chapter.id === id);
+  const current = chapters[index], previous = chapters[index - 1], next = current && chapters[index + 1];
+  const { completed, summary } = chapterRequirements(tasks);
+  return {
+    chapterId: id, orderIndex: current?.order_index ?? 0, title: current?.title ?? "",
+    hasPrev: !!previous, prevLabel: previous?.title ?? "", hasNext: !!next, nextLabel: next?.title ?? "",
+    exitUnlocked: !!next && completed,
+    exitBlockedMessage: summary ? `东门还没开。本章还需完成：${summary}。` : "完成本章全部必做任务后，东门才会开放。",
+  };
+}
+export type WorldRuntime = Pick<World, "building_access"> & { stageContext?: WorldStageContext };
 export interface WorldTarget extends Tile {
   id: string;
   map_key: string;
@@ -140,6 +164,10 @@ export function buildingMessage(building: WorldBuilding) {
   return purpose ? `${building.label}：${purpose}` : building.label;
 }
 export function worldTargetHint(target: WorldTarget, flags: readonly string[], runtime?: WorldRuntime | null) {
+  const stage = runtime?.stageContext;
+  if (target.id === "teleport_shrine") return "打开章节传送";
+  if (target.id === "chapter_entry") return stage?.hasPrev ? "返回上一章" : "";
+  if (target.id === "chapter_exit") return stage?.hasNext ? (stage.exitUnlocked ? "前往下一章" : "查看东门出口") : "";
   if (target.kind === "npc") return "交谈";
   if (target.portal) return portalAvailable(target.portal, flags, runtime) ? (/返回|离开/.test(target.portal.action_label) ? "返回" : "进入") : "";
   if (target.building) return "";

@@ -114,6 +114,14 @@ export interface InsertedPageRecommendation {
   available_ready_count: number;
   recommended_questions: InsertedPageQuestion[];
   needs_ai_generation: boolean;
+  existing_page_id?: number | null;
+  existing_title?: string | null;
+  existing_after_page_no?: number | null;
+  existing_review_page_no?: number | null;
+  ambiguous_existing_pages?: boolean;
+  existing_required?: boolean | null;
+  existing_questions?: InsertedPageQuestion[];
+  candidate_questions?: InsertedPageQuestion[];
 }
 
 export interface RecommendInsertedPagesResponse {
@@ -123,6 +131,7 @@ export interface RecommendInsertedPagesResponse {
 }
 
 export interface ApplyRecommendationItem {
+  inserted_page_id?: number | null;
   after_page_no: number;
   title: string;
   knowledge_point_id: number | null;
@@ -168,6 +177,37 @@ export interface AiDraftQuestion {
 export interface AiDraftResponse {
   drafts: AiDraftQuestion[];
   skipped: number;
+}
+
+export interface BatchAiDraftTarget {
+  knowledge_point_id: number;
+  page_nos?: number[] | null;
+  after_page_no?: number | null;
+  missing_count: number;
+  counts?: Partial<AiDraftCounts> | null;
+}
+
+export interface BatchAiDraftPayload {
+  items: BatchAiDraftTarget[];
+  difficulty?: AiDraftDifficulty;
+}
+
+export interface BatchAiDraftGroup {
+  knowledge_point_id: number;
+  knowledge_point_title: string;
+  drafts: AiDraftQuestion[];
+  skipped: number;
+  error: string;
+}
+
+export interface BatchAiDraftResponse {
+  groups: BatchAiDraftGroup[];
+}
+
+export interface ApproveAndInsertBatchResponse {
+  created_questions: InsertedPageQuestion[];
+  created_pages: InsertedPageItem[];
+  items: InsertedPageItem[];
 }
 
 export interface ApprovedQuestionInput {
@@ -317,7 +357,7 @@ export const materialBlocksApi = {
   recommend: (
     courseId: number,
     materialId: number,
-    body?: { questions_per_page?: number; required?: boolean },
+    body?: { questions_per_page?: number; required?: boolean; randomize?: boolean },
   ) =>
     api.post<RecommendInsertedPagesResponse>(
       `${base(courseId, materialId)}/recommend`,
@@ -337,6 +377,9 @@ export const materialBlocksApi = {
   aiDraft: (courseId: number, materialId: number, body: AiDraftPayload) =>
     api.post<AiDraftResponse>(`${base(courseId, materialId)}/ai-draft`, body),
 
+  aiDraftBatch: (courseId: number, materialId: number, body: BatchAiDraftPayload) =>
+    api.post<BatchAiDraftResponse>(`${base(courseId, materialId)}/ai-draft-batch`, body),
+
   approveAndInsert: (
     courseId: number,
     materialId: number,
@@ -345,6 +388,17 @@ export const materialBlocksApi = {
     api.post<ApproveAndInsertResponse>(
       `${base(courseId, materialId)}/approve-and-insert`,
       body,
+    ),
+
+  approveAndInsertBatch: (
+    courseId: number,
+    materialId: number,
+    items: ApproveAndInsertPayload[],
+    requestId?: string,
+  ) =>
+    api.post<ApproveAndInsertBatchResponse>(
+      `${base(courseId, materialId)}/approve-and-insert-batch`,
+      { items, request_id: requestId },
     ),
 
   deduplicate: (courseId: number, materialId: number) =>

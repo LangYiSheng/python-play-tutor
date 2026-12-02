@@ -321,7 +321,7 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   await librarianDialogue.getByRole("button", { name: /查看学习资料/ }).click();
   const readingLibrary = page.getByRole("dialog", { name: "游戏工作区", exact: true });
   await expect(readingLibrary).toBeVisible({ timeout: 20_000 });
-  await expect(readingLibrary.getByRole("heading", { name: "小镇图书馆", exact: true })).toBeVisible();
+  await expect(readingLibrary.getByRole("heading", { name: "学习资料", exact: true })).toBeVisible();
   await expect(readingLibrary.getByRole("button", { name: /阅读$/ }).first()).toBeVisible();
   await readingLibrary.getByRole("button", { name: "关闭当前工作区", exact: true }).click();
   await librarianDialogue.getByRole("button", { name: /结束交谈/ }).click();

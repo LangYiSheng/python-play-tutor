@@ -19,20 +19,20 @@
           <h3 class="game-card-title"><GameIcon :name="selected.icon" />{{ selected.label }}</h3>
         </header>
         <div :id="`developer-panel-${activeTab}`" role="tabpanel" :aria-labelledby="`developer-tab-${activeTab}`">
-          <AccountPanel v-show="activeTab === 'account'" :key="identity" />
           <MapDebugPanel v-show="activeTab === 'map-debug'" />
-          <template v-if="!classroom">
-            <p v-if="requiresOverview" class="developer-help">请先选择已加入的班级。</p>
-          </template>
-          <template v-else>
-            <div v-if="requiresOverview && loading && !overview" class="town-empty" role="status">正在加载体验工具…</div>
-            <div v-if="requiresOverview && loadError" class="developer-load-error">
-              <ToolFeedback :error="loadError" />
-              <button class="town-secondary" :disabled="busy || loading" @click="load">重新加载</button>
-            </div>
-            <template v-if="overview">
-              <ContentPanel v-show="activeTab === 'content'" :key="`content-${identity}`" />
-              <CheckpointPanel v-show="activeTab === 'checkpoints'" :key="`checkpoints-${identity}`" />
+          <AccountPanel v-show="activeTab === 'progress'" :key="`progress-${identity}`" />
+          <template v-if="activeTab === 'stage' || activeTab === 'content'">
+            <p v-if="!classroom" class="developer-help developer-unavailable">请先选择已加入的班级。</p>
+            <template v-else>
+              <div v-if="loading && !overview" class="town-empty" role="status">正在加载开发工具…</div>
+              <div v-if="loadError" class="developer-load-error">
+                <ToolFeedback :error="loadError" />
+                <button type="button" class="town-secondary" :disabled="busy || loading" @click="load">重新加载</button>
+              </div>
+              <template v-if="overview">
+                <StageControlPanel v-show="activeTab === 'stage'" :key="`stage-${identity}`" />
+                <ContentPanel v-show="activeTab === 'content'" :key="`content-${identity}`" />
+              </template>
             </template>
           </template>
         </div>
@@ -47,22 +47,21 @@ import { computed, nextTick } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import AccountPanel from "./AccountPanel.vue";
 import ContentPanel from "./ContentPanel.vue";
-import CheckpointPanel from "./CheckpointPanel.vue";
 import MapDebugPanel from "./MapDebugPanel.vue";
+import StageControlPanel from "./StageControlPanel.vue";
 import ToolFeedback from "./ToolFeedback.vue";
 import { createDeveloperTools } from "./useDeveloperTools";
 import type { DeveloperTab } from "./types";
 import "./developer.css";
 
 const tabs = [
-  { id: "account", label: "账户概要", icon: "people" },
-  { id: "content", label: "内容定位", icon: "book" },
-  { id: "checkpoints", label: "体验检查点", icon: "save" },
-  { id: "map-debug", label: "地图调试", icon: "grid" },
+  { id: "stage", label: "关卡与传送", icon: "compass" },
+  { id: "content", label: "内容直达", icon: "book" },
+  { id: "progress", label: "进度与重置", icon: "refresh" },
+  { id: "map-debug", label: "地图与调试", icon: "grid" },
 ] as const;
 const { activeTab, allowed, classroom, overview, loading, loadError, busy, identity, load } = createDeveloperTools();
 const selected = computed(() => tabs.find(tab => tab.id === activeTab.value)!);
-const requiresOverview = computed(() => activeTab.value === "content" || activeTab.value === "checkpoints");
 
 async function moveTab(event: KeyboardEvent, id: DeveloperTab) {
   const index = tabs.findIndex(tab => tab.id === id);

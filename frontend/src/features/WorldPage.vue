@@ -35,15 +35,16 @@
     <template v-else-if="!loading && session.classroomId && (session.world || session.resetBusy)"
       ><WorldCanvas
         v-if="session.world"
-        :key="session.classroomId"
+        :key="`${session.user?.id}:${session.classroomId}`"
         ref="canvas"
         :paused="Boolean(session.workspace || line || welcome || busy || session.resetBusy)"
         @load-progress="onCanvasLoadProgress"
         @ready="onWorldReady"
+        @traveling="traveling = $event"
         @position="positionChanged"
         @interact="interact" /><GameHUD
         v-if="!welcome"
-        :blocked="Boolean(session.workspace || line || busy || session.resetBusy)"
+        :blocked="Boolean(session.workspace || line || busy || traveling || session.resetBusy)"
         :class="{ 'is-entering': entered }"
         @guide="guide" /><DialogueLayer
         v-if="line" :line="line" @advance="advanceDialogue" @close="dismissDialogue"
@@ -98,7 +99,7 @@ import DialogueLayer from "./DialogueLayer.vue";
 import OverlayHost from "./OverlayHost.vue";
 import { useSession } from "../shared/session";
 import { api, notify } from "../shared/api";
-import type { Player, StoryDialogue } from "../shared/types";
+import type { NavigationRequest, Player, StoryDialogue } from "../shared/types";
 import { isTextFocus } from "../game/pathfinding";
 import { greeting, farewell, taskKinds, taskRoles, type TaskKind, type TaskChapter } from "../shared/chapterTasks";
 import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
@@ -195,6 +196,9 @@ function currentCopyContext(): CopyContext {
     phase: resolveTimePhase(now, preferences.townTimeOverride),
     raining: resolveWeatherRain(now, preferences.townWeatherOverride),
     studentName: session.user?.name,
+    stage: { hasNext: !!session.nextChapter, nextChapterTitle: session.nextChapter?.title,
+      chapterCompleted: session.currentChapterCompleted, remainingRequiredKinds: session.remainingRequiredKinds,
+      remainingSummary: session.currentChapterRemainingSummary },
   };
 }
 
@@ -205,19 +209,22 @@ watch(() => session.restartCompleted, () => {
 }, { flush: "sync" });
 const line = ref<StoryDialogue>();
 const busy = ref(false);
+const traveling = ref(false);
+const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
 let activeTalk: { kind: TaskKind; offer: boolean; chatted: boolean } | undefined;
-let visitGeneration = 0;
-watch(() => [session.classroomId, session.user?.id], () => {
+let visitGeneration = 0, lineSequence = 0;
+watch([() => session.classroomId, () => session.user?.id, () => session.currentChapterId, () => session.resetBusy], () => {
   visitGeneration++; visit = undefined; activeTalk = undefined; line.value = undefined; busy.value = false;
-});
+}, { flush: 'sync' });
+watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => { traveling.value = false; }, { flush: "sync" });
 function say(kind: TaskKind, text: string, options: { offer?: boolean; allowChat?: boolean; chatted?: boolean } = {}) {
   const npc = session.world?.npcs.find(n => n.key === taskRoles[kind].key);
   const choices: { id: string; label: string }[] = [];
   if (options.offer) choices.push({ id: "open", label: "查看" + taskRoles[kind].label });
   if (options.allowChat) choices.push({ id: "chat", label: roleChatLabel(kind, Boolean(options.chatted)) });
   line.value = {
-    id: String(++visitGeneration),
+    id: String(++lineSequence),
     speaker: npc?.name ?? taskRoles[kind].name,
     portrait: npc?.portrait,
     text,
@@ -238,7 +245,10 @@ function advanceDialogue(choice?: string) {
   line.value = undefined;
   activeTalk = undefined;
   if (choice !== "open" || !visit) { visit = undefined; return; }
-  session.open(visit.kind === "reading" ? { kind: "library" } : { kind: "taskList", category: visit.kind });
+  const chapterId = session.currentChapterId;
+  if (chapterId == null) return;
+  session.open(visit.kind === "reading" ? { kind: "library", scope: "chapter", chapter_id: chapterId }
+    : { kind: "taskList", category: visit.kind, chapter_id: chapterId });
 }
 async function closeWorkspace() {
   if (busy.value) return;
@@ -246,15 +256,16 @@ async function closeWorkspace() {
   busy.value = true;
   try {
     await session.flushParticipation();
+    if (generation !== visitGeneration) return;
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
     session.open(null);
     if (visit) {
       const old = visit; visit = undefined; activeTalk = undefined;
-      say(old.kind, farewell(old.before, session.taskChapters, old.kind, session.world?.npcs, currentCopyContext()));
+      say(old.kind, farewell(old.before, chapterTasks(), old.kind, session.world?.npcs, currentCopyContext()));
     }
-  } catch (failure) { notify(failure instanceof Error ? failure.message : "无法保存学习进度，请重试。"); }
-  finally { busy.value = false; }
+  } catch (failure) { if (generation === visitGeneration) notify(failure instanceof Error ? failure.message : "无法保存学习进度，请重试。"); }
+  finally { if (generation === visitGeneration) busy.value = false; }
 }
 watch(() => session.navigationTarget, async target => {
   if (!target) return;
@@ -308,18 +319,31 @@ async function logout() {
     await router.push("/");
   }
 }
-async function guide(key: string) {
+async function guide(key: NavigationRequest) {
+  if (
+    typeof key !== "string" &&
+    key.chapterId != null &&
+    key.chapterId !== session.currentChapterId &&
+    !session.isChapterUnlocked(key.chapterId)
+  ) {
+    notify(session.chapterLockReason(key.chapterId));
+    return;
+  }
   session.open(null);
   line.value = undefined; visit = undefined;
+  const currentCanvas = canvas.value;
   await nextTick();
-  canvas.value?.guide(key);
+  if (currentCanvas === canvas.value && !session.workspace && !session.resetBusy) currentCanvas?.guide(key);
 }
 function positionChanged(player: Player) {
   if (session.world) session.world.player = player;
 }
 async function interact(target: string, type: "npc" | "object") {
   if (busy.value || session.workspace) return;
-  if (type === "object") return;
+  if (type === "object") {
+    if (target === "teleport_shrine") session.open({ kind: "teleport" });
+    return;
+  }
   const kind = taskKinds.find(kind => taskRoles[kind].key === target);
   if (!kind) return;
   const generation = visitGeneration;
@@ -327,12 +351,12 @@ async function interact(target: string, type: "npc" | "object") {
   try {
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
-    const reply = greeting(session.taskChapters, kind, currentCopyContext());
-    visit = reply.open ? { kind, before: JSON.parse(JSON.stringify(session.taskChapters)) } : undefined;
+    const reply = greeting(chapterTasks(), kind, currentCopyContext());
+    visit = reply.open ? { kind, before: JSON.parse(JSON.stringify(chapterTasks())) } : undefined;
     activeTalk = { kind, offer: reply.open, chatted: false };
     say(kind, reply.text, { offer: reply.open, allowChat: true, chatted: false });
-  } catch (failure) {notify(failure instanceof Error ? failure.message : "无法加载章节任务");}
-  finally {busy.value = false;}
+  } catch (failure) { if (generation === visitGeneration) notify(failure instanceof Error ? failure.message : "无法加载章节任务"); }
+  finally { if (generation === visitGeneration) busy.value = false; }
 }
 function worldShortcut(event: KeyboardEvent) {
   if (
@@ -343,7 +367,7 @@ function worldShortcut(event: KeyboardEvent) {
     event.metaKey ||
     event.altKey ||
     isTextFocus(document.activeElement) ||
-    welcome.value ||
+    welcome.value || traveling.value ||
     session.workspace ||
     line.value ||
     busy.value ||

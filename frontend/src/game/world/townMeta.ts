@@ -150,7 +150,7 @@ export interface TownWildlifeMeta {
 
 export interface TownInteractableMeta {
   id: string;
-  kind: "well" | "sign" | "chime" | "rest" | "campfire" | "villager";
+  kind: "well" | "sign" | "rest" | "campfire" | "villager";
   label: string;
   actionLabel: string;
   x: number;
@@ -184,6 +184,11 @@ export interface TownMeta {
   height: number;
   tileSize: number;
   renderBounds: WorldBounds;
+  stagePoints: {
+    entry: { id: string; tileX: number; tileY: number };
+    exit: { id: string; tileX: number; tileY: number };
+    shrine: { id: string; tileX: number; tileY: number };
+  };
   spawn: { tileX: number; tileY: number; direction: string };
   districts: TownDistrictMeta[];
   buildings: TownBuildingMeta[];

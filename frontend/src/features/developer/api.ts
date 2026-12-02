@@ -3,6 +3,7 @@ import type {
   CheckpointInput,
   ContentDestination,
   ExperienceOverview,
+  LandmarkKey,
   OpenContentInput,
 } from "./types";
 
@@ -16,6 +17,18 @@ export function experienceApi(classroomId: number, teacherPreview: boolean) {
     overview: () => api.get<ExperienceOverview>(`${base}${query}`),
     openContent: (body: OpenContentInput) =>
       api.post<ContentDestination>(`${base}/open`, { ...scope, ...body }),
+    jumpChapterMutation: (chapterId: number, landmark: LandmarkKey = "south_gate") => ({
+      path: `${base}/chapter`,
+      body: { ...scope, chapter_id: chapterId, landmark },
+    }),
+    warpMutation: (landmark: LandmarkKey, chapterId?: number) => ({
+      path: `${base}/warp`,
+      body: { ...scope, landmark, ...(chapterId !== undefined ? { chapter_id: chapterId } : {}) },
+    }),
+    resetChaptersMutation: (chapterIds: number[]) => {
+      if (!chapterIds.length) throw new Error("请至少选择一个要重置的章节");
+      return { path: `${base}/reset-chapters`, body: { ...scope, chapter_ids: [...chapterIds] } };
+    },
     saveCheckpoint: (body: CheckpointInput) =>
       api.post(`${base}/checkpoints`, { ...scope, ...body }),
     previewCheckpoint: (id: string) =>

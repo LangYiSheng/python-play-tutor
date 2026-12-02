@@ -79,11 +79,13 @@ class Required(Request):
 
 
 class Recommend(Request):
-    questions_per_page: int = Field(default=2, ge=1, le=3)
+    questions_per_page: int = Field(default=2, ge=1, le=5)
     required: bool = False
+    randomize: bool = False
 
 
 class RecommendedPage(PageFields):
+    inserted_page_id: PositiveInteger | None = None
     question_ids: list[str]
 
 
@@ -112,6 +114,19 @@ class DraftRequest(Request):
     difficulty: Literal["easy", "balanced", "hard"] = "balanced"
 
 
+class BatchDraftTarget(Request):
+    knowledge_point_id: PositiveInteger
+    page_nos: list[PositiveInteger] | None = Field(default=None, min_length=1)
+    after_page_no: PositiveInteger | None = None
+    missing_count: int = Field(default=1, ge=1, le=5)
+    counts: Counts | None = None
+
+
+class BatchDraftRequest(Request):
+    items: list[BatchDraftTarget] = Field(min_length=1, max_length=100)
+    difficulty: Literal["easy", "balanced", "hard"] = "balanced"
+
+
 class ReviewedQuestion(Request):
     title: str
     kind: Kind
@@ -127,6 +142,11 @@ class Approve(PageFields):
     inserted_page_id: PositiveInteger | None = None
     existing_question_ids: list[str] = Field(default_factory=list)
     approved_questions: list[ReviewedQuestion] = Field(default_factory=list, max_length=5)
+
+
+class BatchApproveRequest(Request):
+    items: list[Approve] = Field(min_length=1, max_length=100)
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class Submit(Request):
@@ -221,6 +241,14 @@ class Recommendation(BaseModel):
     available_ready_count: int
     recommended_questions: list[TeacherQuestion]
     needs_ai_generation: bool
+    existing_page_id: int | None = None
+    existing_required: bool | None = None
+    existing_title: str | None = None
+    existing_after_page_no: int | None = None
+    existing_review_page_no: int | None = None
+    ambiguous_existing_pages: bool = False
+    existing_questions: list[TeacherQuestion] = Field(default_factory=list)
+    candidate_questions: list[TeacherQuestion] = Field(default_factory=list)
 
 
 class Recommendations(BaseModel):
@@ -244,9 +272,27 @@ class Drafts(BaseModel):
     skipped: int
 
 
+class BatchDraftGroup(BaseModel):
+    knowledge_point_id: int
+    knowledge_point_title: str
+    drafts: list[Draft] = Field(default_factory=list)
+    skipped: int = 0
+    error: str = ""
+
+
+class BatchDrafts(BaseModel):
+    groups: list[BatchDraftGroup]
+
+
 class Approval(BaseModel):
     created_questions: list[TeacherQuestion]
     inserted_page: InsertedPageItem
+
+
+class BatchApproval(BaseModel):
+    created_questions: list[TeacherQuestion]
+    created_pages: list[InsertedPageItem]
+    items: list[InsertedPageItem]
 
 
 class AttemptView(BaseModel):

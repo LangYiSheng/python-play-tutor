@@ -37,7 +37,7 @@ it('evaluates before saving, preserves the receipt across network retries and re
   expect(evaluateBrowserSubmission).toHaveBeenCalledOnce();
   expect(post.mock.calls[1]?.[1]).toEqual(post.mock.calls[0]?.[1]);
   expect(card.props('result').status).toBe('accepted');
-  expect(JSON.parse(localStorage.getItem('draft:1:2:python')!).submission_id).toBe('receipt');
+  expect(JSON.parse(localStorage.getItem('draft:1:2:practice:practice:python')!).submission_id).toBe('receipt');
   wrapper.unmount();
 });
 

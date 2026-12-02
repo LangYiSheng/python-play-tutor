@@ -23,6 +23,10 @@ export interface Player {
   tile_y: number;
   direction: string;
 }
+export interface ChapterTasksResponse {
+  chapters: import("./chapterTasks").TaskChapter[];
+  player_position?: Player & { chapter_id: number | null };
+}
 export interface StoryDialogue {
   id: string;
   text: string;
@@ -49,6 +53,8 @@ export interface Chapter {
 }
 export interface CharacterIdentity { key: string; name: string; portrait: string; sprite: Npc["sprite"] }
 export interface World {
+  current_chapter_id?: number | null;
+  unlocked_chapter_ids?: number[];
   default_role: CharacterIdentity | null;
   player: Player;
   npcs: Npc[];
@@ -220,9 +226,17 @@ export interface AssessmentAttempt {
   passed: boolean;
   legacy: boolean;
 }
+export type TeleportMode = "map_teleport" | "statue";
+export type NavigationRequest = string | { target: string; chapterId?: number; travelMode?: TeleportMode };
+export interface ChapterTravel {
+  mode: TeleportMode | "next_chapter" | "prev_chapter";
+  chapterId?: number;
+  followUpTarget?: string;
+}
 export type Workspace =
-  | { kind: "taskList"; category: Exclude<import("./chapterTasks").TaskKind, "reading"> }
+  | { kind: "taskList"; category: Exclude<import("./chapterTasks").TaskKind, "reading">; chapter_id?: number }
   | { kind: "practice"; activity_id: string; page_no?: number; question_no?: number; video_time?: number }
   | { kind: "material"; material_id: number; chapter_id?: number; page_no?: number; video_time?: number }
-  | { kind: "journal" | "library" | "classroom" | "settings" | "map" | "developer" }
+  | { kind: "library"; scope?: "all" | "chapter"; chapter_id?: number }
+  | { kind: "journal" | "teleport" | "classroom" | "settings" | "map" | "developer" }
   | null;

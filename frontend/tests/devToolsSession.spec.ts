@@ -72,6 +72,24 @@ describe("development replay orchestration", () => {
     expect(session.resetBusy).toBe(false);
     expect(session.restartCompleted).toBe(1);
   });
+  it.each(["target", "other"])("clears only selected chapter caches with the %s workspace open", async active => {
+    const session = context();
+    const removed = ["draft:7:4:practice:a:q", "draft:7:4:assessment-a", "draft:7:4:q1",
+      "read:7:4:question:a", "read:7:4:material-18-3:video", "read:7:4:material-18:draft:7"];
+    const kept = ["draft:7:4:practice:aa:q", "draft:7:4:assessment-aa", "draft:7:4:shared",
+      "read:7:4:question:aa", "read:7:4:material-186:pdf", "draft:7:5:q1"];
+    for (const key of [...removed, ...kept]) {
+      (key.startsWith("draft:") ? localStorage : sessionStorage).setItem(key, "saved");
+    }
+    const workspaceKey = "read:7:4:workspace";
+    sessionStorage.setItem(workspaceKey, JSON.stringify({ kind: "practice", activity_id: active === "target" ? "a" : "aa" }));
+    vi.spyOn(api, "post").mockResolvedValue({ ok: true, user_id: 7, classroom_id: 4,
+      cleared_scope: { chapter_ids: [1], activity_ids: ["a"], material_ids: [18], legacy_question_ids: ["q1"] } });
+    expect(await session.restartCurrentClassroom({ path: "/dev/experience/reset-chapters", body: { classroom_id: 4, chapter_ids: [1] } })).toBe(true);
+    for (const key of removed) expect((key.startsWith("draft:") ? localStorage : sessionStorage).getItem(key)).toBeNull();
+    for (const key of kept) expect((key.startsWith("draft:") ? localStorage : sessionStorage).getItem(key)).toBe("saved");
+    expect(sessionStorage.getItem(workspaceKey) === null).toBe(active === "target");
+  });
   it("keeps progress and browser caches when the server rejects reset", async () => {
     const session = context(), previous = session.world;
     vi.spyOn(api, "post").mockRejectedValue(new Error("仍有未完成提交"));

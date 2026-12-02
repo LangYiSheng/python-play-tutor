@@ -13,8 +13,9 @@ from app.chapter_tasks.service import chapter_materials, chapter_state, open_cha
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.db import get_db
 from app.learning_rules import record_video, video_duration
-from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, User, now
+from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
 from app.teacher_scope import commit_content, own_course, require_scope
+from app.world_config import load_world_config
 
 router = APIRouter(tags=["chapter tasks"])
 Db = Annotated[Session, Depends(get_db)]
@@ -26,7 +27,11 @@ AUTHOR_PATH = "/teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks
 @router.get("/chapter-tasks")
 def tasks(classroom_id: int, db: Db, user: Viewer):
     room = authorize_classroom(db, user, classroom_id)
-    return {"chapters": [chapter_state(db, user, room, chapter) for chapter in open_chapters(db, room)]}
+    position = db.get(PlayerPosition, (user.id, room.id))
+    player = ({key: getattr(position, key) for key in ("map_key", "tile_x", "tile_y", "direction", "chapter_id")}
+              if position else {**load_world_config()["default_spawn"], "chapter_id": None})
+    return {"chapters": [chapter_state(db, user, room, chapter) for chapter in open_chapters(db, room)],
+            "player_position": player}
 
 
 def material_item(row, material):

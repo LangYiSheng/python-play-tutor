@@ -34,6 +34,9 @@ def test_canonical_world_and_portal_anchors_have_one_source():
     assert not {"library_shelf", "practice_plaza", "town_square"}.intersection(points)
     assert points["library"] == ("town_hub", 12, 23)
     assert points["cottage_north"] == ("town_hub", 36, 12)
+    assert points["teleport_shrine"] == ("town_hub", 32, 22)
+    assert points["chapter_entry"] == ("town_hub", 28, 42)
+    assert points["chapter_exit"] == ("town_hub", 54, 27)
 
 
 @pytest.mark.parametrize("mutation", ["dimension", "spawn", "anchor", "portal", "duplicate_portal", "required_flags", "building_portal", "unknown_map",
@@ -157,3 +160,163 @@ def test_multi_point_interactions_reject_unbounded_duplicate_or_invalid_geometry
         shelf["map_key"] = "library"
     with pytest.raises(ValueError):
         validate_world_config(config)
+
+
+def test_chapter_travel_gating_teleports_and_persistence(client, db, student, teacher, classroom):
+    from app.models import Chapter, ChapterRelease, MaterialChapter, Activity
+
+    def travel(mode, target_chapter_id=None):
+        body = {"classroom_id": classroom["id"], "mode": mode}
+        if target_chapter_id is not None:
+            body["target_chapter_id"] = target_chapter_id
+        return client.post("/api/world/chapter-travel", json=body, headers=student["headers"])
+
+    # Ensure two open chapters plus one unpublished chapter in this classroom
+    chapters = db.query(Chapter).filter(Chapter.course_instance_id == classroom["course_id"]).order_by(Chapter.order_index).all()
+    assert len(chapters) >= 2
+    ch1, ch2 = chapters[0], chapters[1]
+    rel2 = db.get(ChapterRelease, (classroom["id"], ch2.id))
+    if rel2:
+        rel2.status = "published"
+        rel2.opens_at = None
+    else:
+        db.add(ChapterRelease(classroom_id=classroom["id"], chapter_id=ch2.id, status="published"))
+    ch3 = Chapter(course_instance_id=classroom["course_id"], title="未开放测试章", order_index=999)
+    db.add(ch3)
+    db.commit()
+
+    world = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert world["current_chapter_id"] == ch1.id
+    assert world["unlocked_chapter_ids"] == [ch1.id]
+
+    # Cannot walk through next_chapter exit or teleport into ch2 before completing ch1 required tasks
+    assert travel("next_chapter", ch2.id).status_code == 422
+    assert position(client, student, classroom, "town_hub", 54, 27).status_code == 200
+    blocked = travel("next_chapter", ch2.id)
+    assert blocked.status_code == 422 and "必做任务" in blocked.json()["detail"]
+
+    assert travel("map_teleport", ch3.id).status_code == 403
+    blocked_map = travel("map_teleport", ch2.id)
+    assert blocked_map.status_code == 422 and "必做任务" in blocked_map.json()["detail"]
+    assert position(client, student, classroom, "town_hub", 32, 23).status_code == 200
+    blocked_statue = travel("statue", ch2.id)
+    assert blocked_statue.status_code == 422 and "必做任务" in blocked_statue.json()["detail"]
+
+    # If saved position points to a locked chapter, /api/world falls back to the highest unlocked chapter
+    saved = db.get(PlayerPosition, (student["id"], classroom["id"]))
+    saved.chapter_id = ch2.id
+    db.commit()
+    fallback_world = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert fallback_world["current_chapter_id"] == ch1.id
+    assert fallback_world["unlocked_chapter_ids"] == [ch1.id]
+
+    # Mark all required ch1 items optional so ch1 has zero pending required tasks, unlocking ch2!
+    for link in db.query(MaterialChapter).filter(MaterialChapter.chapter_id == ch1.id).all():
+        link.required = False
+    for act in db.query(Activity).filter(Activity.chapter_id == ch1.id).all():
+        act.content = {**(act.content or {}), "published": False}
+    db.commit()
+
+    unlocked_world = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert unlocked_world["unlocked_chapter_ids"] == [ch1.id, ch2.id]
+
+    # Teleport via crystal pillar requires proximity; map_teleport works from anywhere (even indoors)
+    assert position(client, student, classroom, "town_hub", 12, 23).status_code == 200
+    assert travel("statue", ch2.id).status_code == 422
+    assert transition(client, student, classroom, "library_door").status_code == 200
+    jumped = travel("map_teleport", ch2.id)
+    assert jumped.status_code == 200, jumped.text
+    assert jumped.json()["current_chapter_id"] == ch2.id
+    assert jumped.json()["player"] == {"map_key": "town_hub", "tile_x": 32, "tile_y": 23, "direction": "down"}
+
+    # Crystal pillar teleport back to ch1 succeeds from (32, 23) (distance 1 from crystal anchor (32, 22))
+    back_statue = travel("statue", ch1.id)
+    assert back_statue.status_code == 200 and back_statue.json()["current_chapter_id"] == ch1.id
+
+    assert position(client, student, classroom, "town_hub", 54, 27).status_code == 200
+    next_res = travel("next_chapter", ch2.id)
+    assert next_res.status_code == 200, next_res.text
+    assert next_res.json()["current_chapter_id"] == ch2.id
+    assert next_res.json()["player"] == {"map_key": "town_hub", "tile_x": 28, "tile_y": 38, "direction": "up"}
+
+    # South entry returns to ch1 east inner landing (52, 27) facing left
+    assert position(client, student, classroom, "town_hub", 28, 42).status_code == 200
+    prev_res = travel("prev_chapter", ch1.id)
+    assert prev_res.status_code == 200, prev_res.text
+    assert prev_res.json()["current_chapter_id"] == ch1.id
+    assert prev_res.json()["player"] == {"map_key": "town_hub", "tile_x": 52, "tile_y": 27, "direction": "left"}
+
+    # In ch1, prev_chapter is rejected cleanly
+    assert position(client, student, classroom, "town_hub", 28, 42).status_code == 200
+    assert travel("prev_chapter").status_code == 409
+
+
+def test_paused_chapter_skipped_first_chapter_and_empty_open_chapters(client, db, student, classroom):
+    from app.models import Chapter, ChapterRelease, MaterialChapter, Activity
+
+    chapters = db.query(Chapter).filter(Chapter.course_instance_id == classroom["course_id"]).order_by(Chapter.order_index).all()
+    assert len(chapters) >= 2
+    ch1, ch2 = chapters[0], chapters[1]
+
+    # Case 1: Chapter 1 is paused/unpublished while Chapter 2 is published -> Ch2 is the first open chapter and immediately unlocked
+    rel1 = db.get(ChapterRelease, (classroom["id"], ch1.id))
+    rel1.status = "paused"
+    rel2 = db.get(ChapterRelease, (classroom["id"], ch2.id))
+    if rel2:
+        rel2.status = "published"
+        rel2.opens_at = None
+    else:
+        db.add(ChapterRelease(classroom_id=classroom["id"], chapter_id=ch2.id, status="published"))
+    db.commit()
+
+    world = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert world["current_chapter_id"] == ch2.id
+    assert world["unlocked_chapter_ids"] == [ch2.id]
+    assert [c["id"] for c in world["chapters"]] == [ch2.id]
+    assert position(client, student, classroom, "town_hub", 28, 42).status_code == 200
+    prev_blocked = client.post("/api/world/chapter-travel", json={"classroom_id": classroom["id"], "mode": "prev_chapter"}, headers=student["headers"])
+    assert prev_blocked.status_code == 409 and "首个开放章节" in prev_blocked.json()["detail"]
+
+    # Case 2: Student is currently inside Ch2, then teacher pauses Ch2 while Ch1 is open -> falls back cleanly to Ch1
+    saved = db.get(PlayerPosition, (student["id"], classroom["id"]))
+    saved.chapter_id = ch2.id
+    rel1.status = "published"
+    rel2.status = "paused"
+    db.commit()
+
+    fallback = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert fallback["current_chapter_id"] == ch1.id
+    assert fallback["unlocked_chapter_ids"] == [ch1.id]
+
+    # If Ch1 is done and Ch3 is also open while Ch2 is paused, student falls back to active frontier Ch3
+    for link in db.query(MaterialChapter).filter(MaterialChapter.chapter_id == ch1.id).all():
+        link.required = False
+    for act in db.query(Activity).filter(Activity.chapter_id == ch1.id).all():
+        act.content = {**(act.content or {}), "published": False}
+    ch3 = Chapter(course_instance_id=classroom["course_id"], title="第三章测试", order_index=99)
+    db.add(ch3)
+    db.flush()
+    db.add(ChapterRelease(classroom_id=classroom["id"], chapter_id=ch3.id, status="published"))
+    db.commit()
+
+    frontier = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert frontier["unlocked_chapter_ids"] == [ch1.id, ch3.id]
+    assert frontier["current_chapter_id"] == ch3.id
+
+    # Case 3: Zero open chapters in the classroom -> world still loads cleanly, walking/indoors work, chapter-travel returns 409
+    for rel in db.query(ChapterRelease).filter(ChapterRelease.classroom_id == classroom["id"]).all():
+        rel.status = "paused"
+    db.commit()
+
+    empty_world = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert empty_world["current_chapter_id"] is None
+    assert empty_world["unlocked_chapter_ids"] == []
+    assert empty_world["chapters"] == []
+    assert position(client, student, classroom, "town_hub", 12, 23).status_code == 200
+    assert transition(client, student, classroom, "library_door").status_code == 200
+    empty_travel = client.post(
+        "/api/world/chapter-travel",
+        json={"classroom_id": classroom["id"], "mode": "map_teleport", "target_chapter_id": ch1.id},
+        headers=student["headers"],
+    )
+    assert empty_travel.status_code == 409 and "暂无开放章节" in empty_travel.json()["detail"]

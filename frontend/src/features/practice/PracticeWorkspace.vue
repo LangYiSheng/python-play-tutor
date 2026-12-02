@@ -206,9 +206,8 @@ const visibleQuestions = computed(() => isAssessment.value && viewMode.value ===
 const role = computed(() => activity.value?.role);
 const roleName = computed(() => role.value?.name ?? '练习助教'), rolePortrait = computed(() => role.value?.portrait);
 const containerKey = computed(() => `draft:${contextUserId}:${contextClassroomId}:assessment-${props.activityId}`);
-const questionKey = (id: string) => activityProgress.value?.practice || activity.value?.questions.some(question => question.id === id && question.kind === 'interactive')
-  ? `draft:${contextUserId}:${contextClassroomId}:practice:${props.activityId}:${id}`
-  : `draft:${contextUserId}:${contextClassroomId}:${id}`;
+const draftPrefix = `draft:${contextUserId}:${contextClassroomId}:`;
+const questionKey = (id: string) => `${draftPrefix}practice:${props.activityId}:${id}`;
 const questionPositionKey = () => `read:${contextUserId}:${contextClassroomId}:question:${props.activityId}`;
 watch(questionIndex, value => { if (currentOwner() && !loading.value) sessionStorage.setItem(questionPositionKey(), String(value + 1)); });
 const answeredCount = computed(() => questions.value.filter(question => hasAnswer(question)).length);
@@ -308,7 +307,11 @@ function configureDraftQueue(saved: AssessmentAttempt, ticket: number, activityI
   draftQueue.set(allAnswers());
 }
 function restoreQuestion(question: Question) {
-  const old = isAssessment.value ? undefined : localJson(questionKey(question.id));
+  let old = isAssessment.value ? undefined : localJson(questionKey(question.id));
+  if (!isAssessment.value && !old && !activityProgress.value?.practice && question.kind !== "interactive"
+      && !localJson(`${draftPrefix}skip-legacy:${props.activityId}`)) {
+    old = localJson(draftPrefix + question.id);
+  }
   drafts.value[question.id] = {
     ...restoreDraft(question, old?.answer, old?.code ?? question.starter_code ?? ''),
     submission_id: old?.submission_id, pending: old?.pending,

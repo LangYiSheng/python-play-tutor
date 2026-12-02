@@ -6,11 +6,23 @@ from app.experience.checkpoints import delete_checkpoint as _delete_checkpoint
 from app.experience.checkpoints import preview_restore as _preview_restore
 from app.experience.checkpoints import restore_checkpoint as _restore_checkpoint
 from app.experience.checkpoints import save_checkpoint as _save_checkpoint
-from app.experience.contracts import Actor, ChapterInput, Db, OpenInput, RestoreInput, SaveInput, Scope
+from app.experience.contracts import (
+    Actor,
+    ChapterInput,
+    Db,
+    OpenInput,
+    ResetChaptersInput,
+    RestoreInput,
+    SaveInput,
+    Scope,
+    WarpInput,
+)
 from app.experience.navigation import open_content as _open_content
 from app.experience.navigation import overview as _overview
+from app.experience.navigation import reset_chapters as _reset_chapters
 from app.experience.navigation import return_to_spawn as _return_to_spawn
 from app.experience.navigation import switch_chapter as _switch_chapter
+from app.experience.navigation import warp_landmark as _warp_landmark
 
 router = APIRouter(prefix="/experience", tags=["experience tools"])
 
@@ -18,6 +30,16 @@ router = APIRouter(prefix="/experience", tags=["experience tools"])
 @router.post("/chapter")
 def switch_chapter(body: ChapterInput, request: Request, db: Db, user: Actor):
     return _switch_chapter(body=body, request=request, db=db, user=user)
+
+
+@router.post("/warp")
+def warp_landmark(body: WarpInput, request: Request, db: Db, user: Actor):
+    return _warp_landmark(body=body, request=request, db=db, user=user)
+
+
+@router.post("/reset-chapters")
+def reset_chapters(body: ResetChaptersInput, request: Request, db: Db, user: Actor):
+    return _reset_chapters(body=body, request=request, db=db, user=user)
 
 
 @router.get("")

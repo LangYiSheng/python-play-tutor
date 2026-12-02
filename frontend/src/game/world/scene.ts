@@ -15,6 +15,8 @@ import { phaseLabel, type VillageLighting } from "./atmosphere";
 import { preloadWorld, queueCharacterSprites } from "./assets";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
 import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
+import type { ChapterTravel } from "../../shared/types";
+import { travelChapter } from "./chapterTravel";
 import { WorldInteractions } from "./interactions";
 import { buildWorld } from "./render";
 import { resolveSafeSpawn } from "./safeSpawn";
@@ -156,7 +158,7 @@ export function createTownScene(
           if (
             !startedOnWorldCanvas(p, this.game.canvas) ||
             state.paused ||
-            objects.length
+            this.transitioning || objects.length
           )
             return;
           const world = p.positionToCamera(
@@ -282,6 +284,10 @@ export function createTownScene(
 
     interact(preferredTarget?: string) {
       return this.interactions.interact(preferredTarget);
+    }
+
+    travelChapter(options: ChapterTravel) {
+      return travelChapter(this, state, callbacks, options);
     }
 
     changeMap(player: Player, fade = false) {
@@ -553,7 +559,7 @@ export function createTownScene(
       }
 
       const sig = projected
-        .map((p) => `${p.id}:${p.screenX},${p.screenY},${p.near ? 1 : 0}`)
+        .map((p) => `${p.id}:${p.text}:${p.screenX},${p.screenY},${p.near ? 1 : 0}`)
         .join("|");
       if (force || sig !== this.lastLabelsSig) {
         this.lastLabelsSig = sig;
@@ -636,7 +642,8 @@ export function createTownScene(
       else if (state.pressed.has("arrowdown") || state.pressed.has("s")) dy = 1;
       else if (state.pressed.has("arrowleft") || state.pressed.has("a")) dx = -1;
       else if (state.pressed.has("arrowright") || state.pressed.has("d")) dx = 1;
-      if (dx || dy) {
+      const manualInput = dx !== 0 || dy !== 0;
+      if (manualInput) {
         this.path = [];
         this.pendingTarget = null;
         this.travelTarget = null;
@@ -648,6 +655,7 @@ export function createTownScene(
         }
       }
       if (!dx && !dy) {
+        this.player.anims.timeScale = 1;
         this.player.anims.stop();
         const row = DIRECTION_ROWS[this.direction] ?? 0;
         this.player.setFrame(row * 3 + 1);
@@ -658,6 +666,8 @@ export function createTownScene(
         }
         return;
       }
+      const shiftHeld = state.pressed.has("shift");
+      const sprinting = !manualInput ? true : state.autoRun ? !shiftHeld : shiftHeld;
       this.direction =
         dy < 0 ? "UP" : dy > 0 ? "DOWN" : dx < 0 ? "LEFT" : "RIGHT";
       const row = DIRECTION_ROWS[this.direction]!;
@@ -667,13 +677,14 @@ export function createTownScene(
       this.tileY += dy;
       this.busy = true;
       puffDust(this, this.tileX, this.tileY, state.reducedMotion);
+      this.player.anims.timeScale = sprinting ? 1.25 : 1;
       this.player.play(`chara_0-${row}`, true);
       this.player.setDepth(this.tileY + 3);
       this.tweens.add({
         targets: this.player,
         x: this.tileX * 16 + 8,
         y: this.tileY * 16 + 12,
-        duration: 130,
+        duration: sprinting ? 96 : 130,
         onComplete: () => {
           callbacks.mapPosition?.(this.mapPosition());
           this.busy = false;

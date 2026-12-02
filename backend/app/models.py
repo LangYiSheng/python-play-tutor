@@ -258,6 +258,7 @@ class PlayerPosition(Base):
     tile_x: Mapped[int] = mapped_column(Integer, default=22)
     tile_y: Mapped[int] = mapped_column(Integer, default=36)
     direction: Mapped[str] = mapped_column(String(8), default="down")
+    chapter_id: Mapped[int | None] = mapped_column(ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True)
 
 
 class BuildingUnlock(Base):

@@ -71,6 +71,27 @@
             <span class="game-switch-track" aria-hidden="true"></span>
           </span>
         </div>
+        <div class="developer-switch-row">
+          <label for="developer-debug-autorun" class="developer-switch-copy">
+            <strong>默认自动奔跑</strong>
+            <span>与「设置 → 操作」联动；开启后移动默认奔跑，自动寻路始终保持加速。</span>
+          </label>
+          <span class="game-switch">
+            <input
+              id="developer-debug-autorun"
+              v-model="preferences.autoRun"
+              type="checkbox"
+              role="switch"
+            />
+            <span class="game-switch-track" aria-hidden="true"></span>
+          </span>
+        </div>
+      </div>
+      <div v-if="mapDebug.enabled && mapDebug.telemetry" class="developer-telemetry">
+        <span>坐标 {{ mapDebug.telemetry.tileX }}, {{ mapDebug.telemetry.tileY }}</span>
+        <span>街区 {{ mapDebug.telemetry.district }}</span>
+        <span>缩放 {{ mapDebug.telemetry.zoom }}x</span>
+        <span>天色 {{ mapDebug.telemetry.phaseLabel }}{{ mapDebug.telemetry.raining ? " · 细雨" : "" }}</span>
       </div>
     </section>
 

@@ -11,6 +11,18 @@ import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
 
 const wrappers: VueWrapper[] = [];
+const defaultOverview = {
+  current_chapter_id: 1,
+  player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "up" },
+  chapters: [
+    { id: 1, order_index: 1, title: "变量与输入", available: true, status: "published", unlocked: true, required_done: 1, required_total: 2, completed: false },
+    { id: 2, order_index: 2, title: "分支与循环", available: true, status: "published", unlocked: false, required_done: 0, required_total: 2, completed: false },
+  ],
+  materials: [],
+  activities: [],
+  checkpoints: [],
+};
+
 beforeEach(() => {
   setActivePinia(createPinia());
   resetMapDebug();
@@ -19,16 +31,21 @@ beforeEach(() => {
   session.classes = [{ id: 2, name: "第一班", teacher_id: 10 }, { id: 3, name: "第二班", teacher_id: 10 }];
   session.classroomId = 2;
   api.setToken("fixture-session");
-  vi.spyOn(api, "get").mockResolvedValue({ chapters: [], materials: [], activities: [], quests: [], checkpoints: [] });
+  vi.spyOn(api, "get").mockResolvedValue(structuredClone(defaultOverview));
 });
 afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount();
   document.body.replaceChildren();
   vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear();
 });
-function panel() {
+async function panel(tab?: "stage" | "content" | "progress" | "map-debug") {
   const wrapper = mount(DeveloperWorkspace, { attachTo: document.body });
   wrappers.push(wrapper);
+  await flushPromises();
+  if (tab && tab !== "stage") {
+    await wrapper.get(`#developer-tab-${tab}`).trigger("click");
+    await flushPromises();
+  }
   return wrapper;
 }
 async function confirm(wrapper: VueWrapper) {
@@ -37,36 +54,36 @@ async function confirm(wrapper: VueWrapper) {
 }
 
 describe("developer workspace", () => {
-  it("groups tools into four icon side tabs and keeps the reset in account overview", async () => {
-    const wrapper = panel();
+  it("groups modern tools into four icon side tabs starting with stage control", async () => {
+    const wrapper = await panel();
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(tab => tab.text())).toEqual(["账户概要", "内容定位", "体验检查点", "地图调试"]);
+    expect(tabs.map(tab => tab.text())).toEqual(["关卡与传送", "内容直达", "进度与重置", "地图与调试"]);
     expect(wrapper.get('[role="tablist"]').attributes("aria-orientation")).toBe("vertical");
     expect(tabs.every(tab => tab.find("svg").exists())).toBe(true);
-    expect(wrapper.get(".developer-reset").isVisible()).toBe(true);
+    expect(wrapper.get("#developer-tab-stage").attributes("aria-selected")).toBe("true");
+    expect(wrapper.text()).toContain("变量与输入");
+    expect(wrapper.text()).toContain("分支与循环");
+    expect(wrapper.text()).toContain("小镇快捷瞬移");
     await wrapper.get("#developer-tab-content").trigger("click");
     await flushPromises();
-    expect(wrapper.get(".developer-reset").isVisible()).toBe(false);
     expect(wrapper.get('[role="tabpanel"]').attributes("aria-labelledby")).toBe("developer-tab-content");
     await wrapper.get("#developer-tab-content").trigger("keydown", { key: "End" });
     expect(wrapper.get("#developer-tab-map-debug").attributes("aria-selected")).toBe("true");
     expect(document.activeElement?.id).toBe("developer-tab-map-debug");
   });
 
-  it("controls map debug overlay and atmosphere preview without calling overview API", async () => {
-    const get = vi.mocked(api.get);
-    get.mockClear();
-    const wrapper = panel();
+  it("controls map debug overlay, auto-run and atmosphere preview", async () => {
+    const wrapper = await panel("map-debug");
     const preferences = useUiPreferences();
-    await wrapper.get("#developer-tab-map-debug").trigger("click");
-    await flushPromises();
-    expect(get).not.toHaveBeenCalled();
     expect(wrapper.get("#developer-debug-colliders").attributes("disabled")).toBeDefined();
     await wrapper.get("#developer-debug-enabled").setValue(true);
     expect(mapDebug.enabled).toBe(true);
     expect(wrapper.get("#developer-debug-colliders").attributes("disabled")).toBeUndefined();
     await wrapper.get("#developer-debug-routes").setValue(false);
     expect(mapDebug.routes).toBe(false);
+    expect(preferences.autoRun).toBe(true);
+    await wrapper.get("#developer-debug-autorun").setValue(false);
+    expect(preferences.autoRun).toBe(false);
     wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-time")!.vm.$emit("update:modelValue", "dusk");
     wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-weather")!.vm.$emit("update:modelValue", "rain");
     await flushPromises();
@@ -77,11 +94,12 @@ describe("developer workspace", () => {
     expect(preferences.townWeatherOverride).toBe("auto");
   });
 
-  it("cancels reset confirmation when leaving account overview", async () => {
-    const restart = vi.spyOn(useSession(), "restartCurrentClassroom"), wrapper = panel();
+  it("cancels reset confirmation when leaving progress tab", async () => {
+    const restart = vi.spyOn(useSession(), "restartCurrentClassroom");
+    const wrapper = await panel("progress");
     await wrapper.get(".developer-reset > button").trigger("click");
     await wrapper.get("#developer-tab-content").trigger("click");
-    await wrapper.get("#developer-tab-account").trigger("click");
+    await wrapper.get("#developer-tab-progress").trigger("click");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
     expect(restart).not.toHaveBeenCalled();
   });
@@ -89,7 +107,7 @@ describe("developer workspace", () => {
   it("adds a native menu entry after settings only for the server-enabled student", async () => {
     const session = useSession(), open = vi.spyOn(session, "open");
     const wrapper = mount(GameHUD); wrappers.push(wrapper);
-    expect(wrapper.get('nav[aria-label="小镇菜单"]').findAll("button").map(button => button.text())).toEqual(["任务日志J", "去图书馆", "地图", "我的班级", "设置Esc", "开发工具"]);
+    expect(wrapper.get('nav[aria-label="小镇菜单"]').findAll("button").map(button => button.text())).toEqual(["任务日志J", "资料总览", "地图", "我的班级", "设置Esc", "开发工具"]);
     const entry = wrapper.get(".hud-dock button:last-child");
     expect(entry.find("svg").exists()).toBe(true);
     await entry.trigger("click");
@@ -128,32 +146,44 @@ describe("developer workspace", () => {
     expect(wrapper.get('[role="alert"]').text()).toBe("当前功能不可用。");
   });
 
-  it("shows the account, classroom and consequences before one cancellable confirmation", async () => {
-    const restart = vi.spyOn(useSession(), "restartCurrentClassroom").mockResolvedValue(true), wrapper = panel();
+  it("shows the account, classroom and supports selective chapter or full reset confirmation", async () => {
+    const restart = vi.spyOn(useSession(), "restartCurrentClassroom").mockResolvedValue(true);
+    const wrapper = await panel("progress");
     expect(wrapper.text()).toContain("97972435969354");
     expect(wrapper.text()).toContain("第一班");
-    expect(wrapper.text()).toContain("练习和测验成绩");
-    expect(wrapper.text()).toContain("课程资料、界面偏好");
     expect(wrapper.find("h2").exists()).toBe(false);
     await wrapper.get(".developer-reset > button").trigger("click");
     expect(restart).not.toHaveBeenCalled();
-    expect(wrapper.get(".developer-confirm").text()).toContain("确认重置“小林”的学生进度？");
+    expect(wrapper.get(".developer-confirm").text()).toContain("确认重置“小林”的进度？");
     await wrapper.get(".developer-confirm .town-secondary").trigger("click");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
-    expect(restart).not.toHaveBeenCalled();
+
+    // Switch to per-chapter reset mode
+    await wrapper.get('input[type="radio"][value="chapters"]').setValue(true);
+    expect(wrapper.get(".developer-reset > button").attributes("disabled")).toBeDefined();
+    await wrapper.findAll('.developer-check-item input[type="checkbox"]')[0]!.setValue(true);
+    await wrapper.get(".developer-reset > button").trigger("click");
+    expect(wrapper.findAll(".developer-check-item input, .developer-checklist-actions button")
+      .every(element => element.attributes("disabled") !== undefined)).toBe(true);
+    await wrapper.get(".developer-confirm .town-primary").trigger("click");
+    await flushPromises();
+    expect(restart).toHaveBeenCalledWith({
+      path: "/dev/experience/reset-chapters",
+      body: { classroom_id: 2, chapter_ids: [1] },
+    });
   });
 
   it("waits for the reset and prevents duplicate confirmation requests", async () => {
     let finish!: (value: boolean) => void;
     const restart = vi.spyOn(useSession(), "restartCurrentClassroom").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const wrapper = panel();
+    const wrapper = await panel("progress");
     await confirm(wrapper);
     expect(wrapper.get(".developer-confirm .town-primary").text()).toBe("正在重置…");
     expect(wrapper.get(".developer-confirm .town-primary").attributes("disabled")).toBeDefined();
     await wrapper.get(".developer-confirm .town-primary").trigger("click");
     expect(restart).toHaveBeenCalledTimes(1);
     finish(true); await flushPromises();
-    expect(wrapper.get('[role="status"]').text()).toBe("当前学生在本班的进度已重置。");
+    expect(wrapper.get('[role="status"]').text()).toBe("当前学生在本班的全部进度已重置。");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
   });
 
@@ -161,7 +191,7 @@ describe("developer workspace", () => {
     const restart = vi.spyOn(useSession(), "restartCurrentClassroom");
     if (result instanceof Error) restart.mockRejectedValue(result); else restart.mockResolvedValue(result);
     sessionStorage.setItem("read:7:2:material-186", "42"); localStorage.setItem("draft:7:2:q1", "answer");
-    const wrapper = panel(); await confirm(wrapper); await flushPromises();
+    const wrapper = await panel("progress"); await confirm(wrapper); await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain(result instanceof Error ? result.message : "学生进度重置未完成");
     expect(wrapper.get(".developer-confirm .town-primary").attributes("disabled")).toBeUndefined();
     expect(sessionStorage.getItem("read:7:2:material-186")).toBe("42");
@@ -169,7 +199,8 @@ describe("developer workspace", () => {
   });
 
   it.each(["account", "classroom", "capability"])("cancels an old confirmation after changing %s", async change => {
-    const session = useSession(), restart = vi.spyOn(session, "restartCurrentClassroom"), wrapper = panel();
+    const session = useSession(), restart = vi.spyOn(session, "restartCurrentClassroom");
+    const wrapper = await panel("progress");
     await wrapper.get(".developer-reset > button").trigger("click");
     if (change === "account") session.user = { ...session.user!, id: 8 };
     else if (change === "classroom") session.classroomId = 3;
@@ -184,9 +215,11 @@ describe("developer workspace", () => {
     const session = useSession();
     vi.spyOn(session, "restartCurrentClassroom").mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
     sessionStorage.setItem("read:7:2:material-186", "42"); sessionStorage.setItem("read:7:3:material-186", "1");
-    const wrapper = panel(); await confirm(wrapper);
+    const wrapper = await panel("progress"); await confirm(wrapper);
     session.classroomId = 3; await flushPromises();
     fail(new Error("旧班级请求失败")); await flushPromises();
+    await wrapper.get("#developer-tab-progress").trigger("click");
+    await flushPromises();
     expect(wrapper.text()).toContain("第二班");
     expect(wrapper.text()).not.toContain("旧班级请求失败");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
@@ -195,7 +228,8 @@ describe("developer workspace", () => {
 
   it("disables restarting without a current classroom", async () => {
     useSession().classroomId = null;
-    const restart = vi.spyOn(useSession(), "restartCurrentClassroom"), wrapper = panel();
+    const restart = vi.spyOn(useSession(), "restartCurrentClassroom");
+    const wrapper = await panel("progress");
     expect(wrapper.get(".developer-reset > button").attributes("disabled")).toBeDefined();
     await wrapper.get(".developer-reset > button").trigger("click");
     expect(restart).not.toHaveBeenCalled();

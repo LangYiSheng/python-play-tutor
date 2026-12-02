@@ -89,6 +89,8 @@ async function canvas() {
     setNpcs: vi.fn(),
     setFlags: vi.fn(),
     setRuntime: vi.fn(),
+    setStageContext: vi.fn(),
+    travelChapter: vi.fn(),
     setPlayer: vi.fn(),
     direction: vi.fn(),
     interact: vi.fn(),
@@ -113,6 +115,36 @@ async function canvas() {
 }
 
 describe("pending world interactions", () => {
+  it("saves a gate position first and applies the chapter and landing tile together", async () => {
+    const saved = deferred<void>();
+    vi.spyOn(api, "request").mockReturnValue(saved.promise);
+    const destination = { ...world(), current_chapter_id: 2, player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "up" } };
+    const post = vi.spyOn(api, "post").mockResolvedValue({ player: destination.player, current_chapter_id: 2, world: destination });
+    const { callbacks } = await canvas();
+    const task = callbacks.chapterTravel({ mode: "next_chapter" }, { ...world().player, tile_x: 54, tile_y: 27 });
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    saved.resolve();
+    expect(await task).toEqual(destination.player);
+    expect(post).toHaveBeenCalledExactlyOnceWith("/world/chapter-travel", { classroom_id: 1, mode: "next_chapter", target_chapter_id: undefined });
+    expect(useSession().currentChapterId).toBe(2);
+    expect(useSession().mapPosition).toEqual(destination.player);
+  });
+  it("drops an indoor map teleport response after switching class and back", async () => {
+    const session = useSession();
+    session.world!.player.map_key = "library";
+    const pending = deferred<unknown>();
+    const post = vi.spyOn(api, "post").mockReturnValue(pending.promise);
+    const { callbacks } = await canvas();
+    const task = callbacks.chapterTravel({ mode: "map_teleport", chapterId: 4 }, session.world!.player);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    session.classroomId = 2;
+    session.classroomId = 1;
+    pending.resolve({ player: world().player, current_chapter_id: 4, world: world() });
+    expect(await task).toBeNull();
+    expect(session.world?.player.map_key).toBe("library");
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("drains pending position saves before the world is restarted", async () => {
     const saved = deferred<void>();
     const request = vi.spyOn(api, "request").mockReturnValue(saved.promise);

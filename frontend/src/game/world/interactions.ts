@@ -29,6 +29,8 @@ export class WorldInteractions {
       callbacks.error("暂时找不到这个地点。");
       return;
     }
+    if ((key === "chapter_entry" || key === "chapter_exit") &&
+        !worldTargetHint(targets[0]!, state.flags, state.runtime)) return;
     const local = targets.filter((target) => target.map_key === scene.mapKey);
     if (!local.length) {
       const route = portalRoute(
@@ -248,6 +250,15 @@ export class WorldInteractions {
       scene.path = [];
       scene.pendingTarget = null;
       scene.townHub?.clearPath();
+      if (obj.id === "chapter_exit" || obj.id === "chapter_entry") {
+        const stage = state.runtime?.stageContext;
+        if (obj.id === "chapter_exit" && !stage?.exitUnlocked) {
+          callbacks.notice?.(stage?.exitBlockedMessage ?? "请先完成本章必做任务。");
+          return;
+        }
+        await scene.travelChapter({ mode: obj.id === "chapter_entry" ? "prev_chapter" : "next_chapter" });
+        return;
+      }
       if (obj.portal) {
         if (!portalAvailable(obj.portal, state.flags, state.runtime)) {
           callbacks.error(portalBlockedMessage(obj.portal, state.runtime));

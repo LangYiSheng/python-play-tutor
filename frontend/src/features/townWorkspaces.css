@@ -103,7 +103,7 @@
   background: var(--game-paper);
 }
 
-.game-workspace .town-content h3 {
+.game-workspace .town-content h3:not(.game-card-title) {
   margin: 0 0 12px;
   color: var(--game-forest);
   font-size: var(--game-label-size);
@@ -224,6 +224,16 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.game-workspace .chapter-book.chapter-book--single {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.game-workspace .chapter-book--single .chapter-main-body {
+  padding: 18px clamp(16px, 2.4vw, 26px);
 }
 
 .game-workspace .chapter-index-panel,
@@ -363,7 +373,11 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
   }
-  .game-workspace .chapter-main-body {
+  .game-workspace .chapter-book.chapter-book--single {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .game-workspace .chapter-main-body,
+  .game-workspace .chapter-book--single .chapter-main-body {
     padding: 12px;
   }
 }

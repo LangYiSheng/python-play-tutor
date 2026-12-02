@@ -101,7 +101,12 @@ function spawn() {
 }
 
 watch(overview, value => {
-  if (!value?.chapters.some(item => item.id === chapterId.value)) chapterId.value = value?.chapters[0]?.id;
+  if (!value?.chapters.some(item => item.id === chapterId.value)) {
+    const preferred = value?.current_chapter_id ?? session.currentChapterId;
+    chapterId.value = value?.chapters.some(item => item.id === preferred)
+      ? preferred ?? undefined
+      : value?.chapters[0]?.id;
+  }
 }, { immediate: true });
 watch(chapterId, () => {
   materialId.value = activityId.value = "";

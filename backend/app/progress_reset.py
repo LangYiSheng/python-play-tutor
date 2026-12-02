@@ -1,0 +1,337 @@
+"""Classroom- and chapter-scoped student progress reset helpers."""
+
+from collections.abc import Sequence
+
+from fastapi import HTTPException
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from .integration_models import AssistantCall, SubmissionPayload
+from .material_blocks.models import MaterialExerciseAttempt
+from .models import (
+    Activity,
+    ActivityProgress,
+    AssessmentAttempt,
+    BuildingUnlock,
+    Chapter,
+    Classroom,
+    ActivityQuestion,
+    LearningEvent,
+    LearningRecord,
+    MaterialChapter,
+    MaterialParticipation,
+    NodeState,
+    PlayerPosition,
+    PlayerQuest,
+    PracticeSession,
+    QuestDefinition,
+    StoryDefinition,
+    StorySession,
+    Submission,
+    User,
+    WorldFlag,
+)
+
+PENDING_SUBMISSIONS = {"prepared", "dispatching", "queued", "running", "submission_unknown"}
+
+
+def _delete_rows(db: Session, model, *conditions) -> int:
+    result = db.execute(delete(model).where(*conditions).execution_options(synchronize_session=False))
+    return int(result.rowcount or 0)
+
+
+def _check_active_assistant(db: Session, classroom_id: int, user_ids: Sequence[int]) -> None:
+    assistant_running = db.scalar(
+        select(AssistantCall.id)
+        .where(
+            AssistantCall.user_id.in_(user_ids),
+            AssistantCall.classroom_id == classroom_id,
+            AssistantCall.status.in_(["running", "cancel_requested"]),
+        )
+        .limit(1)
+    )
+    if assistant_running:
+        raise HTTPException(409, "助教仍在回复，请结束回复后再重置")
+
+
+def reset_students_progress(
+    db: Session,
+    classroom: Classroom,
+    user_ids: Sequence[int],
+    *,
+    chapter_ids: Sequence[int] | None = None,
+    cleared_scope: dict | None = None,
+    delete_rows=_delete_rows,
+) -> dict[str, int]:
+    """Reset full classroom or selected-chapter progress for locked student rows.
+
+    Callers must already authorize the classroom, hold appropriate locks, and commit/rollback.
+    """
+    target_uids = sorted({int(uid) for uid in user_ids})
+    if not target_uids:
+        return {}
+    classroom_id = classroom.id
+
+    if chapter_ids is None:
+        statuses = db.execute(
+            select(Submission.id, Submission.status)
+            .where(Submission.user_id.in_(target_uids), Submission.classroom_id == classroom_id)
+            .with_for_update()
+        ).all()
+        if any(status in PENDING_SUBMISSIONS for _, status in statuses):
+            raise HTTPException(409, "还有未完成或状态待确认的判题提交，请处理完成后再重新开始")
+        _check_active_assistant(db, classroom_id, target_uids)
+
+        quest_ids = select(PlayerQuest.id).where(
+            PlayerQuest.user_id.in_(target_uids), PlayerQuest.classroom_id == classroom_id
+        )
+        submission_ids = [submission_id for submission_id, _ in statuses]
+        deleted: dict[str, int] = {}
+        for entry in (
+            (MaterialExerciseAttempt, (MaterialExerciseAttempt.user_id.in_(target_uids), MaterialExerciseAttempt.classroom_id == classroom_id)),
+            (LearningEvent, (LearningEvent.user_id.in_(target_uids), LearningEvent.classroom_id == classroom_id)),
+            (NodeState, (NodeState.player_quest_id.in_(quest_ids),)),
+            (PlayerQuest, (PlayerQuest.user_id.in_(target_uids), PlayerQuest.classroom_id == classroom_id)),
+            (StorySession, (StorySession.user_id.in_(target_uids), StorySession.classroom_id == classroom_id)),
+            (MaterialParticipation, (MaterialParticipation.user_id.in_(target_uids), MaterialParticipation.classroom_id == classroom_id)),
+            (ActivityProgress, (ActivityProgress.user_id.in_(target_uids), ActivityProgress.classroom_id == classroom_id)),
+            (LearningRecord, (LearningRecord.user_id.in_(target_uids), LearningRecord.classroom_id == classroom_id)),
+            (SubmissionPayload, (SubmissionPayload.submission_id.in_(submission_ids),)) if submission_ids else None,
+            (PracticeSession, (PracticeSession.user_id.in_(target_uids), PracticeSession.classroom_id == classroom_id)),
+            (AssessmentAttempt, (AssessmentAttempt.user_id.in_(target_uids), AssessmentAttempt.classroom_id == classroom_id)),
+            (Submission, (Submission.user_id.in_(target_uids), Submission.classroom_id == classroom_id)),
+            (WorldFlag, (WorldFlag.user_id.in_(target_uids), WorldFlag.classroom_id == classroom_id)),
+            (BuildingUnlock, (BuildingUnlock.user_id.in_(target_uids), BuildingUnlock.classroom_id == classroom_id)),
+            (PlayerPosition, (PlayerPosition.user_id.in_(target_uids), PlayerPosition.classroom_id == classroom_id)),
+        ):
+            if entry is None:
+                continue
+            model, conditions = entry
+            deleted[model.__tablename__] = delete_rows(db, model, *conditions)
+        if SubmissionPayload.__tablename__ not in deleted:
+            deleted[SubmissionPayload.__tablename__] = 0
+        return deleted
+
+    target_chapter_ids = sorted({int(cid) for cid in chapter_ids})
+    if not target_chapter_ids:
+        raise HTTPException(422, "请至少选择一个要重置的章节")
+
+    valid_chapters = set(
+        db.scalars(
+            select(Chapter.id).where(
+                Chapter.id.in_(target_chapter_ids),
+                Chapter.course_instance_id == classroom.course_id,
+                Chapter.deleted_at.is_(None),
+            )
+        )
+    )
+    if len(valid_chapters) != len(target_chapter_ids):
+        raise HTTPException(422, "所选章节不存在或不属于当前课程")
+
+    activity_ids = list(
+        db.scalars(
+            select(Activity.id).execution_options(include_deleted=True).where(
+                Activity.course_instance_id == classroom.course_id,
+                Activity.chapter_id.in_(target_chapter_ids),
+            )
+        )
+    )
+    quest_def_ids = list(
+        db.scalars(
+            select(QuestDefinition.id).execution_options(include_deleted=True).where(
+                QuestDefinition.course_instance_id == classroom.course_id,
+                QuestDefinition.chapter_id.in_(target_chapter_ids),
+            )
+        )
+    )
+    story_def_ids = list(
+        db.scalars(
+            select(StoryDefinition.id).execution_options(include_deleted=True).where(
+                StoryDefinition.course_instance_id == classroom.course_id,
+                StoryDefinition.chapter_id.in_(target_chapter_ids),
+            )
+        )
+    )
+    mat_ids_in_target = set(
+        db.scalars(select(MaterialChapter.material_id).where(MaterialChapter.chapter_id.in_(target_chapter_ids)))
+    )
+    shared_mat_ids = (
+        set(
+            db.scalars(
+                select(MaterialChapter.material_id).where(
+                    MaterialChapter.material_id.in_(mat_ids_in_target),
+                    ~MaterialChapter.chapter_id.in_(target_chapter_ids),
+                )
+            )
+        )
+        if mat_ids_in_target
+        else set()
+    )
+    exclusive_mat_ids = sorted(mat_ids_in_target - shared_mat_ids)
+
+    if cleared_scope is not None:
+        # Older fixed practice drafts used the question ID alone. Keep keys used by sibling chapters.
+        fixed_questions = select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id.in_(activity_ids))
+        other_questions = select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id.not_in(activity_ids))
+        cleared_scope.update(
+            chapter_ids=target_chapter_ids,
+            activity_ids=sorted(activity_ids),
+            material_ids=exclusive_mat_ids,
+            legacy_question_ids=sorted(db.scalars(fixed_questions.except_(other_questions))),
+        )
+
+    submission_ids: list[str] = []
+    if activity_ids:
+        statuses = db.execute(
+            select(Submission.id, Submission.status)
+            .where(
+                Submission.user_id.in_(target_uids),
+                Submission.classroom_id == classroom_id,
+                Submission.activity_id.in_(activity_ids),
+            )
+            .with_for_update()
+        ).all()
+        if any(status in PENDING_SUBMISSIONS for _, status in statuses):
+            raise HTTPException(409, "所选章节还有未完成或状态待确认的判题提交，请处理完成后再重置")
+        submission_ids = [submission_id for submission_id, _ in statuses]
+    _check_active_assistant(db, classroom_id, target_uids)
+
+    deleted = {}
+    if exclusive_mat_ids:
+        deleted[MaterialExerciseAttempt.__tablename__] = _delete_rows(
+            db,
+            MaterialExerciseAttempt,
+            MaterialExerciseAttempt.user_id.in_(target_uids),
+            MaterialExerciseAttempt.classroom_id == classroom_id,
+            MaterialExerciseAttempt.material_id.in_(exclusive_mat_ids),
+        )
+    else:
+        deleted[MaterialExerciseAttempt.__tablename__] = 0
+
+    deleted[MaterialParticipation.__tablename__] = _delete_rows(
+        db,
+        MaterialParticipation,
+        MaterialParticipation.user_id.in_(target_uids),
+        MaterialParticipation.classroom_id == classroom_id,
+        MaterialParticipation.chapter_id.in_(target_chapter_ids),
+    )
+
+    if quest_def_ids:
+        player_quest_ids = list(
+            db.scalars(
+                select(PlayerQuest.id).where(
+                    PlayerQuest.user_id.in_(target_uids),
+                    PlayerQuest.classroom_id == classroom_id,
+                    PlayerQuest.quest_id.in_(quest_def_ids),
+                )
+            )
+        )
+    else:
+        player_quest_ids = []
+    if player_quest_ids:
+        deleted[LearningEvent.__tablename__] = _delete_rows(db, LearningEvent, LearningEvent.player_quest_id.in_(player_quest_ids))
+        deleted[NodeState.__tablename__] = _delete_rows(db, NodeState, NodeState.player_quest_id.in_(player_quest_ids))
+        deleted[PlayerQuest.__tablename__] = _delete_rows(db, PlayerQuest, PlayerQuest.id.in_(player_quest_ids))
+    else:
+        deleted[LearningEvent.__tablename__] = 0
+        deleted[NodeState.__tablename__] = 0
+        deleted[PlayerQuest.__tablename__] = 0
+
+    story_filters = []
+    if story_def_ids:
+        story_filters.append(StorySession.story_id.in_(story_def_ids))
+    if activity_ids:
+        story_filters.append(StorySession.pending_activity_id.in_(activity_ids))
+    if story_filters:
+        deleted[StorySession.__tablename__] = _delete_rows(
+            db,
+            StorySession,
+            StorySession.user_id.in_(target_uids),
+            StorySession.classroom_id == classroom_id,
+            or_(*story_filters),
+        )
+    else:
+        deleted[StorySession.__tablename__] = 0
+
+    if activity_ids:
+        deleted[ActivityProgress.__tablename__] = _delete_rows(
+            db,
+            ActivityProgress,
+            ActivityProgress.user_id.in_(target_uids),
+            ActivityProgress.classroom_id == classroom_id,
+            ActivityProgress.activity_id.in_(activity_ids),
+        )
+        deleted[LearningRecord.__tablename__] = _delete_rows(
+            db,
+            LearningRecord,
+            LearningRecord.user_id.in_(target_uids),
+            LearningRecord.classroom_id == classroom_id,
+            LearningRecord.activity_id.in_(activity_ids),
+        )
+        deleted[SubmissionPayload.__tablename__] = (
+            _delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
+            if submission_ids
+            else 0
+        )
+        deleted[PracticeSession.__tablename__] = _delete_rows(
+            db,
+            PracticeSession,
+            PracticeSession.user_id.in_(target_uids),
+            PracticeSession.classroom_id == classroom_id,
+            PracticeSession.activity_id.in_(activity_ids),
+        )
+        deleted[AssessmentAttempt.__tablename__] = _delete_rows(
+            db,
+            AssessmentAttempt,
+            AssessmentAttempt.user_id.in_(target_uids),
+            AssessmentAttempt.classroom_id == classroom_id,
+            AssessmentAttempt.activity_id.in_(activity_ids),
+        )
+        deleted[Submission.__tablename__] = _delete_rows(
+            db,
+            Submission,
+            Submission.user_id.in_(target_uids),
+            Submission.classroom_id == classroom_id,
+            Submission.activity_id.in_(activity_ids),
+        )
+    else:
+        for model in (ActivityProgress, LearningRecord, SubmissionPayload, PracticeSession, AssessmentAttempt, Submission):
+            deleted[model.__tablename__] = 0
+
+    # Clear any developer stage override flags when chapters are reset so progression stays consistent.
+    deleted[WorldFlag.__tablename__] = _delete_rows(
+        db,
+        WorldFlag,
+        WorldFlag.user_id.in_(target_uids),
+        WorldFlag.classroom_id == classroom_id,
+        WorldFlag.key.like("dev_stage_override:%"),
+    )
+
+    db.flush()
+
+    # Reconcile player positions: if a student stood in a reset chapter or a chapter that is now locked,
+    # return them cleanly to the spawn point of their highest unlocked (or current reset) chapter.
+    from .chapter_tasks.service import open_chapters
+    from .teaching.world.fixed import chapter_unlock_status, resolve_player_chapter
+    from .world_config import load_world_config
+
+    chapters = open_chapters(db, classroom)
+    spawn = load_world_config()["default_spawn"]
+    target_chapter_set = set(target_chapter_ids)
+    users_by_id = {u.id: u for u in db.scalars(select(User).where(User.id.in_(target_uids)))}
+    repositioned = 0
+    for uid in target_uids:
+        position = db.get(PlayerPosition, (uid, classroom_id))
+        student = users_by_id.get(uid)
+        if not position or not student:
+            continue
+        unlocked_ids, _ = chapter_unlock_status(db, student, classroom, chapters)
+        unlocked_set = set(unlocked_ids)
+        effective_chapter_id = position.chapter_id if position.chapter_id is not None else (chapters[0].id if chapters else None)
+        if effective_chapter_id in target_chapter_set or effective_chapter_id not in unlocked_set:
+            position.chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
+            for key in ("map_key", "tile_x", "tile_y", "direction"):
+                setattr(position, key, spawn[key])
+            repositioned += 1
+    deleted["player_positions_reset"] = repositioned
+    return deleted

@@ -1,5 +1,7 @@
 import type {Npc} from "./types";
 import {
+  stageDirections,
+  stageGreeting,
   pickRoleAllDoneGreeting,
   pickRoleEmptyGreeting,
   pickRoleFarewellChapterComplete,
@@ -38,6 +40,11 @@ export interface TaskChapter {
   completed: boolean;
   tasks: ChapterTask[];
 }
+export function requiredProgress(chapter?: TaskChapter) {
+  if (!chapter) return null;
+  const required = chapter.tasks.filter(task => task.required);
+  return { done: required.filter(task => task.completed).length, total: required.length };
+}
 export const taskRoles = {
   reading: { key: "librarian", name: "图书管理员", label: "学习资料", goal: "阅读必读资料" },
   objective: { key: "professor", name: "教授", label: "客观题练习", goal: "完成客观题练习" },
@@ -45,6 +52,15 @@ export const taskRoles = {
   assessment: { key: "mayor", name: "镇长", label: "章节测验", goal: "完成章节测验" },
 } as const;
 export const taskKinds = Object.keys(taskRoles) as TaskKind[];
+export function chapterRequirements(chapter?: TaskChapter) {
+  const progress = requiredProgress(chapter);
+  const kinds = taskKinds.filter(kind => chapter?.tasks.some(task => task.kind === kind && task.required && !task.completed));
+  return {
+    completed: !!progress && progress.done === progress.total,
+    kinds,
+    summary: kinds.map(kind => kind === "reading" ? "必读资料" : taskRoles[kind].label).join("、"),
+  };
+}
 type RoleNames = readonly Pick<Npc, "key" | "name">[];
 export function taskRoleName(kind: TaskKind, npcs: RoleNames = []) {
   const role = taskRoles[kind];
@@ -75,6 +91,11 @@ export function readingRequirement(task: ChapterTask) {
 export function greeting(chapters: TaskChapter[], kind: TaskKind, ctx: CopyContext = {}) {
   const groups = chapters.map(chapter => ({ chapter, tasks: chapter.tasks.filter(t => t.kind === kind) })).filter(group => group.tasks.length);
   const tasks = groups.flatMap(group => group.tasks);
+  if (ctx.stage && chapters[0]) {
+    const directions = stageDirections(chapters[0].title, ctx);
+    return { text: ctx.stage.chapterCompleted ? directions : stageGreeting(kind, tasks, ctx) + directions,
+      open: tasks.some(task => !task.locked) };
+  }
   if (!tasks.length) return { text: pickRoleEmptyGreeting(kind, ctx), open: false };
   if (tasks.every(t => t.locked)) {
     const {chapter, tasks: first} = groups[0]!;
@@ -103,6 +124,15 @@ export function farewell(
     const done = chapter.tasks.filter(t => t.kind === kind && t.completed && old.tasks.some(o => o.id === t.id && !o.completed));
     return done.length ? [{chapter, old, done}] : [];
   });
+  if (ctx.stage && after[0]) {
+    const directions = stageDirections(after[0].title, ctx);
+    if (ctx.stage.chapterCompleted) return directions;
+    const unlocked = after[0].tasks.filter(task => !task.locked && !task.completed &&
+      before[0]?.tasks.some(old => old.id === task.id && old.locked));
+    const names = [...new Set(unlocked.map(task => taskRoleName(task.kind, npcs)))];
+    const opening = changed.length ? `《${changed[0]!.done[0]!.title}》完成了。` : pickRoleFarewellPaused(kind, after[0].tasks.some(task => task.kind === kind && !task.completed), ctx);
+    return opening + (names.length ? `接下来可以去找${names.join("或")}。` : "") + directions;
+  }
   const complete = changed.find(({chapter, old}) => chapter.completed && !old.completed);
   if (complete) return pickRoleFarewellChapterComplete(kind, complete.chapter.title, ctx);
   const next = changed.flatMap(({chapter, old}) => chapter.tasks.filter(t => !t.completed && !t.locked && old.tasks.some(o => o.id === t.id && o.locked)).map(t => taskRoleName(t.kind, npcs)));

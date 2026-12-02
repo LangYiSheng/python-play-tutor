@@ -241,6 +241,7 @@ def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
     assert (item["pages"], item["section"], item["after_page_no"], item["review_page_no"]) == ([1, 2], "循环", 2, 1)
     assert item["required"] is False
     assert not item["already_exists"] and not item["needs_ai_generation"] and item["available_ready_count"] == 4
+    assert item["existing_page_id"] is None and item["existing_required"] is None and item["existing_questions"] == []
     assert len({q["kind"] for q in item["recommended_questions"]}) == 2
     assert all(q["id"] != "inline-b" for q in item["recommended_questions"])
     assert ex.client.get(url, headers=ex.staff).json()["items"] == []
@@ -252,7 +253,9 @@ def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
         "review_page_no": 1,
         "title": item["title"],
     }
-    failed = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [data, {**data, "question_ids": ["invalid"]}]})
+    failed = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [
+        data, {**data, "knowledge_point_id": None, "question_ids": ["invalid"]},
+    ]})
     assert failed.status_code == 422 and ex.client.get(url, headers=ex.staff).json()["items"] == []
     saved = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [data]})
     assert saved.status_code == 201 and saved.json()["created"] == saved.json()["items"]
@@ -260,6 +263,64 @@ def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
     unused = {"inline-s", "inline-m", "inline-f"} - set(data["question_ids"])
     assert new["required"] is True
     assert new["already_exists"] and unused.issubset(q["id"] for q in new["recommended_questions"])
+
+
+def test_recommendation_pool_and_random_ties(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
+    ex.db.add(QuestionKnowledgePoint(question_id="inline-other", knowledge_point_id=ex.point))
+    ex.db.commit()
+    ex.create("inline-b")
+
+    def preview(**options: Any) -> dict[str, Any]:
+        response = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff, json=options)
+        assert response.status_code == 200, response.text
+        return response.json()["recommendations"][0]
+
+    pool_ids = ["inline-b", "inline-f", "inline-m", "inline-other", "inline-s"]
+    full = preview(questions_per_page=5)
+    assert [q["id"] for q in full["candidate_questions"]] == pool_ids
+    assert full["available_ready_count"] == 5 and not full["needs_ai_generation"]
+    assert [q["id"] for q in full["recommended_questions"]] == [*pool_ids[1:], "inline-b"]
+    assert ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff, json={"questions_per_page": 6}).status_code == 422
+
+    # Exercise both ends of each tie without depending on the process RNG.
+    for index, first_two in ((0, ["inline-f", "inline-m"]), (-1, ["inline-s", "inline-other"])):
+        monkeypatch.setattr("app.material_blocks.service.random.choice", lambda bucket: bucket[index])
+        rolled = preview(questions_per_page=2, randomize=True)
+        assert [q["id"] for q in rolled["recommended_questions"]] == first_two
+        assert rolled["candidate_questions"] == full["candidate_questions"]
+
+
+def test_existing_recommendation_precedence_and_explicit_update(ex: Example) -> None:
+    legacy = ex.create("inline-other", "inline-m", "inline-b", knowledge_point_id=None, title="旧题卡", sort_order=7)
+    ex.db.get(Question, "inline-m").status = "draft"
+    ex.db.commit()
+    url = ex.teacher_path
+    fallback = ex.client.post(url + "/recommend", headers=ex.staff).json()["recommendations"][0]
+    assert fallback["already_exists"] and fallback["existing_page_id"] == legacy["id"]
+    assert fallback["existing_required"] is False
+    assert [q["id"] for q in fallback["existing_questions"]] == ["inline-other", "inline-b"]
+    assert "inline-other" not in [q["id"] for q in fallback["candidate_questions"]]
+
+    exact = ex.create("inline-s", title="教师自定标题", after_page_no=3, review_page_no=2, required=True)
+    match = ex.client.post(url + "/recommend", headers=ex.staff).json()["recommendations"][0]
+    assert match["existing_page_id"] == exact["id"] and match["existing_required"] is True
+    assert match["existing_questions"] == exact["questions"]
+    assert (match["existing_title"], match["existing_after_page_no"], match["existing_review_page_no"]) == ("教师自定标题", 3, 2)
+    assert not match["ambiguous_existing_pages"]
+
+    edits = {
+        "inserted_page_id": fallback["existing_page_id"], "knowledge_point_id": ex.point,
+        "after_page_no": 2, "title": "重选题目", "question_ids": ["inline-f", "inline-s"], "required": True,
+    }
+    for _ in range(2):
+        saved = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [edits]})
+        assert saved.status_code == 201, saved.text
+        updated, untouched = saved.json()["items"]
+        assert updated["id"] == legacy["id"] and updated["required"] and updated["sort_order"] == 7
+        assert updated["config"]["question_ids"] == edits["question_ids"]
+        assert updated["knowledge_point_id"] == ex.point and untouched == exact
+    invalid = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [{**edits, "inserted_page_id": 999999}]})
+    assert invalid.status_code == 404
 
 
 def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
@@ -834,6 +895,7 @@ def test_per_question_source_page_rag_alignment_and_anti_spoiler_recommendations
     rec_ids = {q["id"] for q in kp1_rec["recommended_questions"]}
     assert "inline-cross-spoiler" not in rec_ids
     assert "inline-future-page" not in rec_ids
+    assert [q["id"] for q in kp1_rec["candidate_questions"]] == ["inline-b", "inline-f", "inline-m", "inline-s"]
 
     # Approve 2 AI questions on an inserted page whose page-level review_page_no=1,
     # where Question 1 comes from Slide 1 and Question 2 comes from Slide 2 (like 算盘 on page 6 vs start page 4).
@@ -1022,3 +1084,179 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
     clear_res = ex.client.post(ex.teacher_path + "/clear", headers=ex.staff)
     assert clear_res.status_code == 200 and clear_res.json() == {"removed": 1, "realigned": 0, "items": []}
     assert ex.db.get(Attempt, dup_attempt["attempt"]["id"]) is not None
+
+
+def test_batch_ai_draft_and_approve_and_insert_batch(ex: Example, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.course_studio import adapter
+    from app.course_studio.engine import exercises
+    from app.models import CourseInstance, Question
+
+    monkeypatch.setattr(adapter, "authoring_unavailable_reason", lambda _db: None)
+    monkeypatch.setattr(adapter, "build_llm_client", lambda _db: object())
+
+    def fake_generate(pages, llm, counts, **kwargs):
+        return {
+            "questions": [
+                {
+                    "type": "single",
+                    "title": f"第 {pages[0]['page_no']} 页单选",
+                    "question": f"关于第 {pages[0]['page_no']} 页的知识点单选题？",
+                    "options": {"a": "正确项", "b": "干扰项一", "c": "干扰项二", "d": "干扰项三"},
+                    "answer": "a",
+                    "difficulty": "中",
+                    "explanation": "回归教材第 1 节。",
+                    "page": pages[0]["page_no"],
+                }
+            ]
+        }
+
+    monkeypatch.setattr(exercises, "generate_exercises_from_pages", fake_generate)
+
+    count_stmt = select(func.count()).select_from(Question)
+    before_q = ex.db.scalar(count_stmt)
+    before_rev = ex.db.get(CourseInstance, ex.course).revision
+
+    drafts_res = ex.client.post(
+        ex.teacher_path + "/ai-draft-batch",
+        headers=ex.staff,
+        json={
+            "items": [
+                {"knowledge_point_id": 9999999, "after_page_no": 1, "missing_count": 1},
+                {"knowledge_point_id": ex.point, "after_page_no": 2, "missing_count": 1},
+            ],
+            "difficulty": "balanced",
+        },
+    )
+    assert drafts_res.status_code == 200, drafts_res.text
+    groups = drafts_res.json()["groups"]
+    assert len(groups) == 2 and "知识点" in groups[0]["error"] and not groups[0]["drafts"]
+    assert groups[1]["error"] == "" and len(groups[1]["drafts"]) == 1
+    # Draft generation must never mutate DB before teacher review
+    assert ex.db.scalar(count_stmt) == before_q
+    assert ex.db.get(CourseInstance, ex.course).revision == before_rev
+
+    draft = groups[1]["drafts"][0]
+    reviewed = {k: v for k, v in draft.items() if k not in {"temp_id", "page_no"}}
+    reviewed["title"] = "批量审校后的题目"
+
+    approve_res = ex.client.post(
+        ex.teacher_path + "/approve-and-insert-batch",
+        headers=ex.staff,
+        json={
+            "items": [
+                {
+                    "after_page_no": 2,
+                    "title": "批量补题 · 随堂练习",
+                    "knowledge_point_id": ex.point,
+                    "review_page_no": 1,
+                    "required": True,
+                    "existing_question_ids": ["inline-f"],
+                    "approved_questions": [reviewed],
+                }
+            ]
+        },
+    )
+    assert approve_res.status_code == 201, approve_res.text
+    payload = approve_res.json()
+    assert len(payload["created_questions"]) == 1
+    assert len(payload["created_pages"]) == 1
+    assert len(payload["items"]) == 1
+    created_qid = payload["created_questions"][0]["id"]
+    assert payload["created_pages"][0]["config"]["question_ids"] == ["inline-f", created_qid]
+    assert ex.db.scalar(count_stmt) == before_q + 1
+    assert ex.db.get(CourseInstance, ex.course).revision == before_rev + 1
+
+
+@pytest.mark.parametrize(("endpoint", "ids_field"), [
+    ("apply-recommendations", "question_ids"), ("approve-and-insert-batch", "existing_question_ids"),
+])
+def test_batch_requires_unique_target_and_rolls_back_collisions(ex: Example, endpoint: str, ids_field: str):
+    first = ex.create("inline-s", title="基础", sort_order=9)
+    second = ex.create("inline-b", title="进阶")
+    recommendation = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff).json()["recommendations"][0]
+    assert recommendation["already_exists"] and recommendation["ambiguous_existing_pages"]
+    assert recommendation["existing_questions"] == []
+    assert all(recommendation[key] is None for key in (
+        "existing_page_id", "existing_required", "existing_title", "existing_after_page_no", "existing_review_page_no",
+    ))
+    url = ex.teacher_path + "/" + endpoint
+    item = {"knowledge_point_id": ex.point, "after_page_no": 2, "title": "新标题", ids_field: ["inline-f"]}
+    ambiguous = ex.client.post(url, headers=ex.staff, json={"items": [item]})
+    assert ambiguous.status_code == 409 and "明确指定" in ambiguous.json()["detail"]
+    precise = {**item, "title": "基础"}
+    conflict = ex.client.post(url, headers=ex.staff, json={"items": [precise, {**item, "inserted_page_id": first["id"]}]})
+    assert conflict.status_code == 409 and "指向同一张" in conflict.json()["detail"]
+    assert ex.client.get(ex.teacher_path, headers=ex.staff).json()["items"] == [second, first]
+    saved = ex.client.post(url, headers=ex.staff, json={"items": [precise, {**item, "inserted_page_id": second["id"]}]})
+    assert saved.status_code == 201, saved.text
+    assert [(p["id"], p["sort_order"], p["title"]) for p in saved.json()["items"]] == [
+        (second["id"], 0, "新标题"), (first["id"], 9, "基础"),
+    ]
+
+
+@pytest.mark.parametrize(("endpoint", "ids_field"), [
+    ("apply-recommendations", "question_ids"), ("approve-and-insert-batch", "existing_question_ids"),
+])
+def test_two_points_sharing_a_slot_keep_separate_pages(ex: Example, endpoint: str, ids_field: str):
+    original = ex.db.get(KnowledgePoint, ex.point)
+    second = KnowledgePoint(course_instance_id=ex.course, chapter_id=179, title=original.title, content=original.content)
+    ex.db.add(second)
+    ex.db.commit()
+    unbound = ex.create("inline-b", knowledge_point_id=None)
+    recs = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff).json()["recommendations"]
+    assert [r["existing_page_id"] for r in recs] == [unbound["id"], None]
+    body = {"items": [
+        {"knowledge_point_id": kid, "after_page_no": 2, "title": unbound["title"], ids_field: [qid]}
+        for kid, qid in [(ex.point, "inline-f"), (second.id, "inline-s")]
+    ]}
+    for _ in range(2):
+        res = ex.client.post(ex.teacher_path + "/" + endpoint, headers=ex.staff, json=body)
+        assert res.status_code == 201, res.text
+        rows = res.json()["items"]
+        assert [(p["knowledge_point_id"], p["config"]["question_ids"]) for p in rows] == [
+            (ex.point, ["inline-f"]), (second.id, ["inline-s"]),
+        ]
+        assert rows[0]["id"] == unbound["id"]
+
+
+def test_candidate_pool_excludes_later_chapters_outside_material(ex: Example):
+    later = KnowledgePoint(course_instance_id=ex.course, chapter_id=180, title="后章独有知识点")
+    ex.db.add(later)
+    ex.db.flush()
+    ex.db.add(QuestionKnowledgePoint(question_id="inline-b", knowledge_point_id=later.id))
+    ex.db.add(QuestionChapter(question_id="inline-m", chapter_id=180))
+    for qid in ["inline-m", "inline-s"]:
+        ex.db.get(Question, qid).source = {"material_id": 186, "page_no": 1}
+    ex.db.commit()
+    rec = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff, json={"questions_per_page": 5}).json()["recommendations"][0]
+    assert {q["id"] for q in rec["candidate_questions"]} == {"inline-s", "inline-f"}
+    assert rec["available_ready_count"] == len(rec["recommended_questions"]) == 2
+
+
+def test_batch_approval_request_id_replays_original_questions(ex: Example):
+    draft = {"kind": "boolean", "title": "循环判断", "prompt": "判断循环条件", "answer": True}
+    body = {"request_id": "replayed-batch", "items": [{
+        "knowledge_point_id": ex.point, "after_page_no": 2, "approved_questions": [draft, draft],
+    }]}
+    url = ex.teacher_path + "/approve-and-insert-batch"
+    count = select(func.count()).select_from(Question).where(Question.course_instance_id == ex.course)
+    before = ex.db.scalar(count)
+    first = ex.client.post(url, headers=ex.staff, json=body)
+    assert first.status_code == 201, first.text
+    assert len({q["id"] for q in first.json()["created_questions"]}) == 2
+    replay = ex.client.post(url, headers=ex.staff, json=body)
+    assert replay.status_code == 201, replay.text
+    assert replay.json() == first.json()
+    assert ex.db.scalar(count) == before + 2
+
+
+def test_chapter_reset_preserves_shared_material_exercise_attempt(ex: Example, student):
+    page = ex.create("inline-s")
+    ex.db.add(MaterialChapter(material_id=ex.material, chapter_id=180))
+    ex.db.commit()
+    ex.submit(page["id"], "inline-s", "一", "shared-material-attempt")
+    reset = ex.client.post(f"/api/teacher/classrooms/{ex.classroom}/students/batch", headers=ex.staff,
+                           json={"student_ids": [student["student_id"]], "action": "reset-progress",
+                                 "reset_scope": "chapters", "chapter_ids": [179]})
+    assert reset.status_code == 200, reset.text
+    assert ex.db.scalar(select(Attempt.id).where(Attempt.inserted_page_id == page["id"])) is not None

@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import type { Npc, Player } from "../../shared/types";
-import type { WorldRuntime } from "../config/worldConfig";
+import { guideChapter } from "../world/chapterTravel";
+import type { WorldRuntime, WorldStageContext } from "../config/worldConfig";
 import { bindWorldKeyboard } from "../world/keyboard";
 import { createTownScene, type TownScene } from "../world/scene";
 import { TownSfx } from "../world/townAudio";
@@ -22,6 +23,7 @@ export function createWorld(
   callbacks: WorldCallbacks,
   runtime?: WorldRuntime,
   reducedMotion = false,
+  stageContext?: WorldStageContext,
 ): WorldHandle {
   if (instance) throw new Error("一个游戏会话只能创建一个世界实例");
   const sfx = new TownSfx();
@@ -31,9 +33,10 @@ export function createWorld(
     destroyed: false,
     paused: false,
     reducedMotion,
+    autoRun: true,
     npcs,
     flags,
-    runtime,
+    runtime: { building_access: runtime?.building_access, stageContext },
     pressed: new Set(),
     timeOverride: "auto",
     weatherOverride: "auto",
@@ -89,6 +92,9 @@ export function createWorld(
       state.reducedMotion = value;
       scene?.townHub?.setReducedMotion(value);
     },
+    setAutoRun(value) {
+      state.autoRun = value;
+    },
     setEnvironmentOverrides(overrides: TownEnvironmentOverrides) {
       if (
         state.timeOverride === overrides.timeOverride &&
@@ -142,13 +148,22 @@ export function createWorld(
       }
     },
     setRuntime(value) {
-      if (JSON.stringify(value) !== JSON.stringify(state.runtime)) {
-        state.runtime = value;
+      if (JSON.stringify(value.building_access) !== JSON.stringify(state.runtime?.building_access)) {
+        state.runtime = { ...state.runtime, building_access: value.building_access };
         if (scene?.player) scene.refreshPortalMarkers();
       }
     },
+    setStageContext(stage) {
+      const previous = state.runtime?.stageContext;
+      state.runtime = { ...state.runtime, stageContext: stage };
+      if (scene?.player && !scene.transitioning) {
+        scene.townHub?.refreshStage(previous?.chapterId !== stage.chapterId || previous?.orderIndex !== stage.orderIndex);
+        scene.refreshHint();
+        scene.emitLabels(true);
+      }
+    },
     setPlayer(value) {
-      if (!scene?.player) return;
+      if (!scene?.player || scene.transitioning) return;
       if (value.map_key !== scene.mapKey) {
         scene.changeMap(value);
         return;
@@ -167,9 +182,11 @@ export function createWorld(
     interact() {
       void scene?.interact();
     },
-    guide(key) {
-      if (scene) scene.travelTarget = null;
-      scene?.approach(key);
+    guide(request) {
+      if (scene?.player) guideChapter(scene, state, request);
+    },
+    async travelChapter(options) {
+      await scene?.travelChapter(options);
     },
     dismissSpeech() {
       scene?.clearSpeech();

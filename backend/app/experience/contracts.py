@@ -22,8 +22,29 @@ class Scope(BaseModel):
     classroom_id: int = Field(gt=0)
 
 
+LandmarkKey = Literal[
+    "south_gate",
+    "crystal_pillar",
+    "east_gate",
+    "library",
+    "workshop",
+    "arena",
+    "mayor_hall",
+]
+
+
 class ChapterInput(Scope):
     chapter_id: int = Field(gt=0)
+    landmark: LandmarkKey = "south_gate"
+
+
+class WarpInput(Scope):
+    landmark: LandmarkKey
+    chapter_id: int | None = Field(default=None, gt=0)
+
+
+class ResetChaptersInput(Scope):
+    chapter_ids: list[int] = Field(min_length=1, max_length=200)
 
 
 class OpenInput(Scope):

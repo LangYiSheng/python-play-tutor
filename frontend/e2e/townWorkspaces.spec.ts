@@ -128,7 +128,7 @@ test("town library uses a centered workspace and preserves chapter selection and
   await enter(page, setup.identity, setup.first);
   await visitLibrary(page);
   const panel = workspace(page);
-  await expect(panel.getByRole("heading", { level: 2, name: "小镇图书馆", exact: true })).toBeVisible();
+  await expect(panel.getByRole("heading", { level: 2, name: "资料总览", exact: true })).toBeVisible();
   await expect(panel.locator("h2")).toHaveCount(1);
   await expect(panel).not.toContainText("留一页，慢慢读");
   await expect(panel.locator(".library-chapter")).toHaveCount(7);

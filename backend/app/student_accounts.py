@@ -19,8 +19,9 @@ from .account_ids import normalize_student_id
 from .auth import hash_password, require_teacher
 from app.classrooms.access import own_classroom
 from .db import get_db
-from .models import AuthSession, Classroom, Membership, TownPreviewStudent, User
+from .models import AuthSession, Chapter, ChapterRelease, Classroom, Membership, TownPreviewStudent, User
 from .password_policy import MIN_PASSWORD_LENGTH
+from .progress_reset import reset_students_progress
 
 router = APIRouter(prefix="/teacher/classrooms/{classroom_id}/students", tags=["student accounts"])
 MAX_ROWS = 500
@@ -288,7 +289,9 @@ def preview_import(classroom_id: int, file: UploadFile, db: Annotated[Session, D
 class BatchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     student_ids: list[str] = Field(min_length=1, max_length=MAX_ROWS)
-    action: Literal["reset-password", "remove"]
+    action: Literal["reset-password", "remove", "reset-progress"]
+    reset_scope: Literal["all", "chapters"] = "all"
+    chapter_ids: list[int] | None = Field(default=None, max_length=200)
 
     @field_validator("student_ids")
     @classmethod
@@ -306,10 +309,23 @@ def reset_account_password(db, account, password):
 
 @router.post("/batch")
 def batch_students(classroom_id: int, body: BatchInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
-    own_classroom(db, user, classroom_id, exclusive=True)
+    classroom = own_classroom(db, user, classroom_id, exclusive=True)
     rows = list(db.scalars(select(User).where(User.student_id.in_(body.student_ids)).order_by(User.id).with_for_update()))
     if len(rows) != len(body.student_ids) or any(u.role != "student" or not db.get(Membership, (u.id, classroom_id)) for u in rows):
         raise HTTPException(403, "只能操作当前班级的学生；本次未做任何修改")
+    if body.action == "reset-progress":
+        chapter_ids: list[int] | None = None
+        if body.reset_scope == "chapters":
+            if not body.chapter_ids:
+                raise HTTPException(422, "请至少选择一个要重置的章节")
+            chapter_ids = body.chapter_ids
+        try:
+            deleted = reset_students_progress(db, classroom, [s.id for s in rows], chapter_ids=chapter_ids)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return {"affected": len(rows), "deleted": deleted}
     for student in rows:
         if body.action == "reset-password":
             reset_account_password(db, student, student.student_id)
@@ -320,6 +336,40 @@ def batch_students(classroom_id: int, body: BatchInput, db: Annotated[Session, D
 
 
 template_router = APIRouter(tags=["student accounts"])
+
+
+class ClassroomChapterOption(TypedDict):
+    id: int
+    order_index: int
+    title: str
+    release_status: str
+
+
+@template_router.get("/teacher/classrooms/{classroom_id}/reset-chapters")
+def classroom_chapters(
+    classroom_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_teacher)],
+) -> list[ClassroomChapterOption]:
+    room = own_classroom(db, user, classroom_id, statuses=("active", "archived"))
+    releases = {
+        r.chapter_id: r.status
+        for r in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id == classroom_id))
+    }
+    chapters = db.scalars(
+        select(Chapter)
+        .where(Chapter.course_instance_id == room.course_id, Chapter.deleted_at.is_(None))
+        .order_by(Chapter.order_index, Chapter.id)
+    )
+    return [
+        {
+            "id": ch.id,
+            "order_index": ch.order_index,
+            "title": ch.title,
+            "release_status": releases.get(ch.id, "unpublished"),
+        }
+        for ch in chapters
+    ]
 TEMPLATE_EXAMPLES: tuple[tuple[str, str], ...] = (
     ("20260001", "张三"),
     ("20260002", "李四"),

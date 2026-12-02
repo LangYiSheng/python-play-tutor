@@ -47,18 +47,18 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
   }
   await visit("图书管理员");
   await dialogue.getByRole("button",{name:/查看学习资料/}).click();
-  await expect(page.getByRole("navigation",{name:"资料章节"}).getByRole("button")).toHaveCount(chapters.length + 1);
-  const siblings = chapters.find(c => c.tasks.filter(t => t.kind === "reading").length > 1);
-  if (siblings) {
-    const materials = siblings.tasks.filter(t => t.kind === "reading");
-    const section = page.locator(".library-chapter").filter({has:page.getByRole("heading",{name:siblings.title})});
+  await expect(page.getByRole("navigation",{name:"资料章节"})).toHaveCount(0);
+  await expect(page.locator(".library-chapter")).toHaveCount(1);
+  const materials = chapter!.tasks.filter(t => t.kind === "reading");
+  if (materials.length > 1) {
+    const section = page.locator(".library-chapter").filter({has:page.getByRole("heading",{name:chapter!.title})});
     await section.getByRole("button").first().click();
-    const nav = page.getByRole("navigation",{name:siblings.title});
+    const nav = page.getByRole("navigation",{name:chapter!.title});
     await expect(nav).toBeVisible();
     const other = nav.getByRole("button").filter({hasText:materials[1]!.title});
     await other.click();
     await expect(nav.getByRole("button",{current:"step"})).toContainText(materials[1]!.title);
-    await page.getByRole("button",{name:/返回小镇图书馆/}).click();
+    await page.getByRole("button",{name:/返回学习资料/}).click();
   }
   const read = chapter!.tasks.find(t => t.kind === "reading" && t.required)!;
   expect(read).toBeDefined();

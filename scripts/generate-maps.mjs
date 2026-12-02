@@ -182,6 +182,7 @@ async function buildTownHub() {
     { tier: 'arterial', name: '图书馆大道', pts: [[23, 24], [17, 24], [12, 24]] },
     { tier: 'arterial', name: '工坊大道', pts: [[33, 23], [38, 23], [43, 23]] },
     { tier: 'loop', name: '听涛湖畔小径', pts: [[43, 23], [44, 26], [47, 27], [49, 27]] },
+    { tier: 'arterial', name: '东门出镇大道', pts: [[49, 27], [52, 27], [55, 27]] },
     { tier: 'loop', name: '湖西连廊道', pts: [[44, 26], [43, 29], [41, 32], [41, 35]] },
     { tier: 'arterial', name: '会馆林荫道', pts: [[32, 27], [32, 31], [32, 34], [36, 35]] },
     { tier: 'loop', name: '南东环道', pts: [[36, 35], [32, 36], [29, 36]] },
@@ -391,6 +392,13 @@ async function buildTownHub() {
 
   gridFill(grid, 27, 36, 29, H - 1, MAT.PLAZA);
   gridFill(grid, 26, 22, 30, 25, MAT.PLAZA);
+  // 听涛小屋门前向东延伸的章节出口石板路（保持 y=26..28 三格宽，与东侧林地无缝衔接）
+  gridFill(grid, 50, 26, W - 1, 28, MAT.ROAD);
+  for (let x = 50; x < W; x += 1) {
+    for (let y = 25; y <= 29; y += 1) {
+      if (inBounds(x, y)) buildingProtectedCells.add(y * W + x);
+    }
+  }
 
   // =========================================================================
   // 3. 木桥与镜湖栈桥
@@ -494,7 +502,13 @@ async function buildTownHub() {
         ground[y * W + x] = gid(lookupBlob(B.plaza, extMask));
       } else if (m === MAT.ROAD) {
         const mask = maskOf(grid, (v) => v === MAT.ROAD || v === MAT.PLAZA, x, y);
-        ground[y * W + x] = gid(lookupBlob(B.road, mask));
+        let extMask = mask;
+        if (x === W - 1 && y >= 26 && y <= 28) {
+          extMask |= (1 << 2);
+          if (y > 26) extMask |= (1 << 1);
+          if (y < 28) extMask |= (1 << 3);
+        }
+        ground[y * W + x] = gid(lookupBlob(B.road, extMask));
       } else if (m === MAT.DIRT) {
         const mask = maskOf(grid, (v) => v === MAT.DIRT, x, y);
         ground[y * W + x] = gid(lookupBlob(B.dirt, mask));
@@ -747,6 +761,7 @@ async function buildTownHub() {
   // =========================================================================
   // 8. 地标道具、场景细节与户外轻量互动（已彻底移除宝箱与调试/演示文案）
   // =========================================================================
+  // 星松广场中央：星松许愿泉井（保留轻互动许愿彩蛋）
   addProp({
     id: 'plaza_well',
     spriteKey: 'well_full',
@@ -771,30 +786,25 @@ async function buildTownHub() {
       label: '小镇告示牌',
       actionLabel: '阅读告示牌',
       radius: 28,
-      message: '青松学镇导览：北行「镇长办公室」参加测验，西往「小镇图书馆」研读讲义，东入「教学工坊」巩固概念，东南「练习会馆」实战编程。',
+      message: '青松学镇导览：广场东侧「传送晶柱」可跨章传送；北行「镇长办公室」参加测验，西往「小镇图书馆」研读讲义，东入「教学工坊」巩固概念，东南「练习会馆」实战编程；完成本章必做任务后可沿听涛小屋门前小路向东前往下一章。',
       messages: [
-        '青松学镇导览：北行「镇长办公室」参加测验，西往「小镇图书馆」研读讲义，东入「教学工坊」巩固概念，东南「练习会馆」实战编程。',
-        '学镇学习路线：先去图书馆完成本章必读资料，再并行挑战教学工坊与练习会馆，最后到镇长办公室迎接章节测验！',
+        '青松学镇导览：广场东侧「传送晶柱」可跨章传送；北行「镇长办公室」参加测验，西往「小镇图书馆」研读讲义，东入「教学工坊」巩固概念，东南「练习会馆」实战编程；完成本章必做任务后可沿听涛小屋门前小路向东前往下一章。',
+        '关卡推进路线：先在图书馆完成本章必读资料，再并行挑战教学工坊与练习会馆，最后到镇长办公室迎接章节测验；全部必做任务达标后，东门出口与下一章即刻解锁！',
+        '跨章快速切换：在星松广场与「传送晶柱」互动，或打开底部「地图」切换章节，就能传送到任意已解锁章节；左下角「资料总览」可随时查阅全部开放章节资料。',
         '学镇生活公告：想看清晨薄雾、落日余晖或星夜萤火？打开「设置 → 界面」即可随时切换小镇时辰与晴雨天气。',
         '快捷键小抄：WASD 或点击道路即可漫步，按 E 与人物和景物互动，按 J 查看任务日志，按 Esc 打开设置。',
-        '助教提示：在阅读课件、客观练习和编程练习界面里，打开右侧助教标签就能结合当前页码或代码获取启发引导。',
         '寻猫启事（已找到）：橘猫团子照例在星松广场晒太阳，花猫墨墨今天在西苑图书馆门前巡逻，欢迎轻轻抚摸。',
       ],
     },
   });
+  // 星松广场东北侧：跨章节传送晶柱（正式交互对象由 world.json interactions.teleport_shrine 统一声明）
   addProp({
-    id: 'plaza_crystal',
+    id: 'teleport_shrine',
     spriteKey: 'crystal_cyan',
     tx: 32, ty: 21,
     px: 32 * TILE + 8, py: 22 * TILE - 1,
-    solid: true, cw: 12, ch: 9, overhang: true, overhangKind: 'tall_prop', allowOnPlaza: true, label: '风铃晶柱',
-    light: { radius: 36, color: 0x8be4f5, alpha: 0.45, flicker: 0.1, alwaysOn: false, kind: 'arcane' },
-    interact: {
-      kind: 'chime',
-      label: '风铃晶柱',
-      actionLabel: '轻触风铃晶柱',
-      radius: 26,
-    },
+    solid: true, cw: 12, ch: 9, overhang: true, overhangKind: 'tall_prop', allowOnPlaza: true, kind: 'shrine', label: '传送晶柱',
+    light: { radius: 48, color: 0x8be4f5, alpha: 0.56, flicker: 0.08, alwaysOn: true, kind: 'arcane' },
   });
   addProp({
     id: 'bench_plaza_west',
@@ -832,7 +842,7 @@ async function buildTownHub() {
       messages: [
         '坐在温暖的木长椅上，远眺广场往来的镇民与翩飞小鸟。',
         '顺着广场东望，教学工坊的灯光与东区菜圃的翠绿尽收眼底。',
-        '风铃晶柱偶尔在风里轻哼一声，让你紧绷的肩膀不自觉松弛下来。',
+        '广场东侧那根传送晶柱泛着温柔的青蓝微光，让你紧绷的肩膀不自觉松弛下来。',
         '有位刚走出练习会馆的同学哼着小调经过，想必是又一次跑通了全部样例。',
         '阳光把木长椅晒得暖洋洋的，在这儿歇口气再挑战下一道题吧。',
       ],
@@ -1189,6 +1199,7 @@ async function buildTownHub() {
     ['lamp_04', 36, 21], ['lamp_05', 42, 25],
     ['lamp_02', 30, 30], ['lamp_04', 43, 32],
     ['lamp_03', 16, 33], ['lamp_03', 20, 13], ['lamp_03', 37, 15],
+    ['lamp_04', 53, 25], ['lamp_05', 53, 29],
   ];
   const LAMP_BULB_OFFSET = {
     lamp_01: { x: 0, y: 18 },
@@ -1285,6 +1296,7 @@ async function buildTownHub() {
     const shift = (y % 4 === 0) ? 0 : 1;
     for (let x = 1 + shift; x < W - 1; x += 2) {
       if (y >= 36 && x >= 24 && x <= 32) continue;
+      if (x >= 49 && y >= 24 && y <= 29) continue;
       const edgeDist = Math.min(x, y, W - 1 - x, H - 1 - y);
       if (edgeDist > 5) continue;
       const ty = (y === 2 && rand() < 0.45) ? 3 : (y === H - 2 && rand() < 0.35) ? H - 3 : y;
@@ -1391,7 +1403,7 @@ async function buildTownHub() {
       lines: [
         '哎，你去星松广场那口许愿井投过币没？每次丢进去回声都不重样，我昨天居然抽到个“上上签”！',
         '橘猫团子天天躺广场西边晒肚皮，一动不动活像个大橘枕头——不过摸它下巴它倒是很买账。',
-        '风一吹起来，广场东边那根风铃晶柱就叮叮咚咚响个不停，团子每次都被吵得翻白眼，笑死我了。',
+        '广场东边那根传送晶柱一到傍晚就泛起清亮的蓝光，连懒洋洋的橘猫团子都会抬头多看两眼。',
         '刚路过图书馆，管理员姐姐好像在给新讲义夹书签呢，你等会儿顺路可以去打个招呼呀。',
         '我平时老记不住快捷键，还好广场告示牌上写着呢，走过瞄一眼就能想起来。',
         '对了，要是刚做完题头有点晕，千万别急着赶下一场，在广场长椅上发两分钟呆可舒服了！',
@@ -1745,6 +1757,7 @@ async function buildTownHub() {
 
     if (tx >= -0.6 && tx <= W - 0.4 && ty >= -0.6 && ty <= H - 0.4) continue;
     if (ty >= H - 1 && tx >= 24.5 && tx <= 31.5) continue;
+    if (tx >= W - 1 && ty >= 24.5 && ty <= 29.5) continue;
 
     const outX = tx < 0 ? -tx : tx > W ? tx - W : 0;
     const outY = ty < 0 ? -ty : ty > H ? ty - H : 0;
@@ -1781,6 +1794,9 @@ async function buildTownHub() {
   const pLeft = B.plaza['31'] ?? B.plaza['255'];
   const pMid = B.plaza['255'];
   const pRight = B.plaza['241'] ?? B.plaza['255'];
+  const rTop = B.road['124'] ?? B.road['255'];
+  const rMid = B.road['255'];
+  const rBottom = B.road['199'] ?? B.road['255'];
   for (let ly = 0; ly < renderBounds.height; ly += 1) {
     for (let lx = 0; lx < renderBounds.width; lx += 1) {
       const tx = lx + renderBounds.x;
@@ -1788,6 +1804,8 @@ async function buildTownHub() {
       if (tx >= 0 && ty >= 0 && tx < W && ty < H) continue;
       if (ty >= H && ty < H + 12 && tx >= 27 && tx <= 29) {
         landscapeData[ly * renderBounds.width + lx] = gid(tx === 27 ? pLeft : tx === 29 ? pRight : pMid);
+      } else if (tx >= W && tx < W + 14 && ty >= 26 && ty <= 28) {
+        landscapeData[ly * renderBounds.width + lx] = gid(ty === 26 ? rTop : ty === 28 ? rBottom : rMid);
       } else {
         landscapeData[ly * renderBounds.width + lx] = gid(S.grass);
       }
@@ -2004,8 +2022,14 @@ async function buildTownHub() {
     { id: 'promenade', name: '南门 · 迎宾大道', x: 28 * TILE, y: 37 * TILE, r: 74 },
   ];
 
+  const stagePoints = {
+    entry: { id: 'chapter_entry', tileX: 28, tileY: 42, spawnX: 28, spawnY: 38, direction: 'up' },
+    exit: { id: 'chapter_exit', tileX: 54, tileY: 27, spawnX: 52, spawnY: 27, direction: 'left' },
+    shrine: { id: 'teleport_shrine', tileX: 32, tileY: 21, interactX: 32, interactY: 22, spawnX: 32, spawnY: 23, direction: 'down' },
+  };
+
   const townMeta = {
-    version: 3,
+    version: 4,
     mapKey: 'town_hub',
     label: '青松学镇',
     width: W,
@@ -2013,6 +2037,7 @@ async function buildTownHub() {
     tileSize: TILE,
     renderBounds,
     spawn: SPAWN,
+    stagePoints,
     districts,
     buildings: buildingRecords,
     bridges,

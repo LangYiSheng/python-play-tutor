@@ -2,7 +2,9 @@ import { nextTick, ref } from "vue";
 import type { Ref } from "vue";
 import { api, notify } from "../api";
 import {
+  clearChapterCaches,
   clearClassroomCaches,
+  type ClearedChapterScope,
   type ExperienceClientState,
 } from "../devTools";
 import type { Classroom, User, World } from "../types";
@@ -73,6 +75,7 @@ export function createExperienceCoordinator({
         ok: boolean;
         user_id: number;
         classroom_id: number;
+        cleared_scope?: ClearedChapterScope;
         client_state?: ExperienceClientState;
       }>(
         path,
@@ -86,10 +89,10 @@ export function createExperienceCoordinator({
       )
         throw new Error("重新开始的结果与当前账号或班级不一致，请刷新后核对。");
       try {
-        if (
-          !experience &&
-          clearClassroomCaches(owner, classroom).failedStorage
-        )
+        const cleanup = result.cleared_scope
+          ? clearChapterCaches(owner, classroom, result.cleared_scope)
+          : !experience ? clearClassroomCaches(owner, classroom) : undefined;
+        if (cleanup?.failedStorage)
           notify(
             "学习记录已重置，本机缓存未能完全清除；请清除本站缓存后重新进入。",
           );

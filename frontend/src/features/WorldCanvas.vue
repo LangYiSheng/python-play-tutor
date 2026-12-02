@@ -32,6 +32,14 @@
       :key="item.id"
       type="button"
       class="world-label"
+      :data-landmark="item.targetKey"
+      :data-locked="
+        item.targetKey === 'chapter_exit'
+          ? !stageContext.exitUnlocked
+            ? 'true'
+            : 'false'
+          : undefined
+      "
       :class="[`world-label--${item.kind}`, { 'is-near': item.near }]"
       :style="labelStyle(item)"
       :disabled="!item.targetKey"
@@ -149,11 +157,11 @@
 import { useUiPreferences } from "../shared/uiPreferences";
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import type { Player, World } from "../shared/types";
+import type { ChapterTravel, NavigationRequest, Player, World } from "../shared/types";
 import { useSession } from "../shared/session";
 import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
-import { getWorldMap } from "../game/config/worldConfig";
+import { getWorldMap, stageContextFor } from "../game/config/worldConfig";
 import { isTextFocus } from "../game/pathfinding";
 import type {
   WorldHandle,
@@ -171,6 +179,7 @@ const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
   emit = defineEmits<{
     interact: [target: string, type: "npc" | "object"];
     position: [player: Player];
+    traveling: [active: boolean];
     ready: [view: { x: number; y: number; zoom: number; map: string }];
     loadProgress: [value: number, stage: string];
   }>();
@@ -239,13 +248,16 @@ const parsedHint = computed(() => {
 });
 const locationLabel = ref("");
 let locationTimer: ReturnType<typeof setTimeout> | undefined;
-watch(() => session.world?.player.map_key, (key, previous) => {
-  if (!key || !previous || key === previous) return;
-  locationLabel.value = getWorldMap(key).label;
+const stageContext = computed(() => stageContextFor(session.currentChapterId, session.orderedChapters, session.currentTaskChapter));
+function showLocation(label: string) {
+  locationLabel.value = label;
   if (locationTimer) clearTimeout(locationTimer);
   locationTimer = setTimeout(() => {
     locationLabel.value = "";
   }, 2200);
+}
+watch(() => session.world?.player.map_key, (key, previous) => {
+  if (key && previous && key !== previous) showLocation(getWorldMap(key).label);
 });
 let game: WorldHandle | undefined,
   lastPosition = "";
@@ -265,6 +277,7 @@ async function flushSaves() {
 }
 const contextClassroomId = session.classroomId,
   contextUserId = session.user?.id,
+  contextToken = api.token(),
   saveController = new AbortController();
 let disposed = false,
   interactionGeneration = 0;
@@ -273,7 +286,7 @@ watch([() => session.classroomId, () => session.user?.id], () => { contextGenera
 function currentContext() {
   return (
     !disposed &&
-    contextGeneration === 0 &&
+    contextGeneration === 0 && api.token() === contextToken &&
     session.classroomId === contextClassroomId &&
     session.user?.id === contextUserId
   );
@@ -296,12 +309,49 @@ function save(player: Player) {
       if (currentContext()) emit("position", player);
     })
     .catch((e) => {
-      lastPosition = "";
+      if (lastPosition === key) lastPosition = "";
       if (currentContext())
         notify(e instanceof Error ? e.message : "位置保存失败");
     });
   return saveTask;
 }
+async function moveChapter(options: ChapterTravel, source: Player): Promise<Player | null> {
+  if (!currentContext() || session.resetBusy) return null;
+  const sourceChapter = session.currentChapterId;
+  const targetId = options.chapterId ?? (options.mode === "prev_chapter" ? session.prevChapter?.id : session.nextChapter?.id);
+  if (options.mode === "map_teleport") await saveTask;
+  else {
+    await save(source);
+    if (lastPosition !== JSON.stringify(source)) return null;
+  }
+  if (!currentContext() || session.resetBusy || sourceChapter !== session.currentChapterId) return null;
+  let destination: World;
+  try {
+    const result = await api.post<{ world: World; player: Player; current_chapter_id: number | null }>("/world/chapter-travel", {
+      classroom_id: contextClassroomId, mode: options.mode, target_chapter_id: options.chapterId,
+    });
+    destination = { ...result.world, player: result.player, current_chapter_id: result.current_chapter_id };
+  } catch (error) {
+    if (!currentContext()) return null;
+    if (error instanceof ApiError && error.status < 500) {
+      if (error.status === 403 || error.status === 409) {
+        void session.refresh().then(() => session.refreshTasks()).catch(() => undefined);
+      }
+      throw error;
+    }
+    // A lost response can follow a committed move. Reconcile once without replaying the POST.
+    destination = await api.get<World>(`/world?classroom_id=${contextClassroomId}`);
+    if (destination.current_chapter_id !== targetId || (targetId === sourceChapter && destination.player.map_key === source.map_key
+      && destination.player.tile_x === source.tile_x && destination.player.tile_y === source.tile_y)) throw error;
+  }
+  if (!currentContext() || session.resetBusy) return null;
+  lastPosition = JSON.stringify(destination.player);
+  session.world = destination;
+  session.setMapPosition(destination.player);
+  emit("position", destination.player);
+  return destination.player;
+}
+
 function snapshotMapPosition() {
   const player = game?.getMapPosition?.();
   if (player && currentContext()) session.setMapPosition(player);
@@ -355,6 +405,15 @@ onMounted(async () => {
     session.world.flags,
     {
       position: save,
+      chapterTravel: (options, source) => {
+        const task = moveChapter(options, source);
+        transitionTask = task.catch(() => null);
+        return task;
+      },
+      traveling: active => { if (currentContext()) emit("traveling", active); },
+      arrived: () => {
+        if (currentContext()) showLocation(`第 ${stageContext.value.orderIndex} 章 · ${stageContext.value.title}`);
+      },
       mapPosition: player => { if (currentContext()) session.setMapPosition(player); },
       transition: (portalId, source) => {
         const task = (async () => {
@@ -419,19 +478,23 @@ onMounted(async () => {
         reportLoadProgress(value, stage);
       },
       cameraReady: (view) => emit("ready", view),
-      error: notify,
+      error: text => { if (currentContext()) notify(text); },
     },
     session.world,
     preferences.reducedMotion,
+    stageContext.value,
   );
   game.setPaused(props.paused);
+  game.setAutoRun?.(preferences.autoRun);
   game.setVolume(preferences.musicVolume);
   game.mute(!session.audioEnabled);
   syncEnvironmentOverrides();
   syncDebugConfig();
   game.setWelcomeDrift?.(Boolean(props.welcomeDrift) && !preferences.reducedMotion);
 });
+watch(stageContext, stage => { if (currentContext()) game?.setStageContext(stage); }, { flush: "sync" });
 watch(() => preferences.reducedMotion, value => game?.setReducedMotion?.(value));
+watch(() => preferences.autoRun, value => game?.setAutoRun?.(value));
 watch(
   [() => preferences.townTimeOverride, () => preferences.townWeatherOverride],
   () => syncEnvironmentOverrides(),
@@ -518,5 +581,10 @@ onBeforeUnmount(() => {
   game = undefined;
 });
 watch(() => Boolean(props.welcomeDrift) && !preferences.reducedMotion, value => game?.setWelcomeDrift?.(value));
-defineExpose({ guide: (key: string) => game?.guide(key), flushSaves });
+function guide(request: NavigationRequest) {
+  if (!currentContext() || props.paused || session.resetBusy) return;
+  root.value?.focus({ preventScroll: true });
+  game?.guide(request);
+}
+defineExpose({ guide, travelChapter: (options: ChapterTravel) => game?.travelChapter(options), flushSaves });
 </script>

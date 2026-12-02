@@ -92,10 +92,20 @@ describe("categorized settings", () => {
       reduceMotion: true,
       musicVolume: 0.62,
       autoAdvancePractice: false,
+      autoRun: true,
       townTimeOverride: "auto",
       townWeatherOverride: "auto",
     });
     expect(useUiPreferences(createPinia()).autoAdvancePractice).toBe(false);
+    expect(useUiPreferences(createPinia()).autoRun).toBe(true);
+    await wrapper.find("#settings-tab-controls").trigger("click");
+    const autoRun = wrapper.get<HTMLInputElement>("#settings-auto-run");
+    expect(autoRun.element.checked).toBe(true);
+    await autoRun.setValue(false);
+    await nextTick();
+    expect(preferences.autoRun).toBe(false);
+    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!).autoRun).toBe(false);
+    await wrapper.find("#settings-tab-interface").trigger("click");
     wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-time")!.vm.$emit("update:modelValue", "night");
     wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-weather")!.vm.$emit("update:modelValue", "rain");
     await nextTick();

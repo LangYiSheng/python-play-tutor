@@ -42,6 +42,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
     reduceMotion?: boolean;
     musicVolume?: number;
     autoAdvancePractice?: boolean;
+    autoRun?: boolean;
     townTimeOverride?: unknown;
     townWeatherOverride?: unknown;
   } = {};
@@ -56,6 +57,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
       : 1,
   );
   const autoAdvancePractice = ref(saved?.autoAdvancePractice !== false);
+  const autoRun = ref(saved?.autoRun !== false);
   const reduceMotion = ref(saved?.reduceMotion === true);
   const subtitleSize = ref(
     subtitleSizes.some((size) => size === saved?.subtitleSize)
@@ -92,6 +94,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
         reducedMotion,
         musicVolume,
         autoAdvancePractice,
+        autoRun,
         townTimeOverride,
         townWeatherOverride,
       ],
@@ -117,6 +120,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
               reduceMotion: reduceMotion.value,
               musicVolume: musicVolume.value,
               autoAdvancePractice: autoAdvancePractice.value,
+              autoRun: autoRun.value,
               townTimeOverride: townTimeOverride.value,
               townWeatherOverride: townWeatherOverride.value,
             }),
@@ -139,6 +143,7 @@ export const useUiPreferences = defineStore("ui-preferences", () => {
     reducedMotion,
     musicVolume,
     autoAdvancePractice,
+    autoRun,
     townTimeOverride,
     townWeatherOverride,
     connect,

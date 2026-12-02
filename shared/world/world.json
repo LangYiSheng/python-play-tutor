@@ -126,7 +126,29 @@
       "buildings": []
     }
   },
-  "interactions": {},
+  "interactions": {
+    "teleport_shrine": {
+      "label": "传送晶柱",
+      "kind": "object",
+      "map_key": "town_hub",
+      "tile_x": 32,
+      "tile_y": 22
+    },
+    "chapter_entry": {
+      "label": "返回上一章",
+      "kind": "object",
+      "map_key": "town_hub",
+      "tile_x": 28,
+      "tile_y": 42
+    },
+    "chapter_exit": {
+      "label": "前往下一章",
+      "kind": "object",
+      "map_key": "town_hub",
+      "tile_x": 54,
+      "tile_y": 27
+    }
+  },
   "portal_marker": { "asset": "/assets/pixel/ui/portal-chevron-up.png", "width": 8, "height": 8 },
   "portals": [
     {

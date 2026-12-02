@@ -1,3 +1,4 @@
+import { chapterResidents } from "../src/game/world/chapterResidents";
 import { describe, it, expect } from "vitest";
 import townMeta from "../public/assets/maps/town_hub_meta.json";
 import { findPath, isTextFocus } from "../src/game/pathfinding";
@@ -6,7 +7,6 @@ import { findRoadWeightedPath } from "../src/game/world/townPathfinding";
 import { birdStandingFrame, type TownMeta } from "../src/game/world/townMeta";
 import {
   pickAnimalLine,
-  pickChimeLine,
   pickInteractableLine,
   pickVillagerLine,
   pickWishLine,
@@ -154,6 +154,15 @@ describe("V2 town metadata invariants and color-locked wildlife", () => {
     }
   });
 
+  it("changes residents by chapter without modifying the original routes or indoor teachers", () => {
+    const original = structuredClone(meta.villagers);
+    const second = chapterResidents(meta.villagers, 2);
+    expect(second.map(v => v.waypoints)).toEqual(original.map(v => v.waypoints));
+    expect(second[0]!.name).not.toBe(original[0]!.name);
+    expect(second[0]!.spriteKey).not.toBe(original[0]!.spriteKey);
+    expect(second[0]!.lines).not.toEqual(original[0]!.lines);
+    expect(meta.villagers).toEqual(original);
+  });
   it("strictly locks every bird to its own color column and keeps cat_tuanzi on sleep frame 0", () => {
     const birds = meta.wildlife.filter((w) => w.species === "bird");
     expect(birds).toHaveLength(6);
@@ -193,9 +202,6 @@ describe("V2 town metadata invariants and color-locked wildlife", () => {
       pickInteractableLine(sign, "day", false, () => 0),
     );
     expect(pickWishLine(() => 0)).not.toBe(pickWishLine(() => 0));
-    expect(pickChimeLine("night", true, () => 0)).not.toBe(
-      pickChimeLine("night", true, () => 0),
-    );
   });
 });
 
@@ -254,7 +260,7 @@ describe("in-world speech bubble projection", () => {
     const rightEdge = projectSpeechBubble(
       {
         id: "speech-3",
-        speaker: "风铃晶柱",
+        speaker: "星松许愿泉井",
         text: "叮咚~",
         kind: "prop",
         wx: 585,

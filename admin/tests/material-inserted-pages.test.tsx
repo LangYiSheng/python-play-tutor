@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
+import { RecommendInsertedPagesDialog } from "../src/features/courseware/recommend-inserted-pages-dialog";
 import { render } from "./render-with-toasts";
 
 const chapter = { id: 17, title: "基础语法", order_index: 1, owner_id: 2 };
@@ -1364,6 +1365,10 @@ it("disarms slide-rail inserted-page button on knowledge group toggle and blur",
 });
 
 it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommendation dialog", async () => {
+  const removedQuestion = {
+    id: "q-removed", title: "已删除的原题", kind: "boolean", prompt: "判断", options: [],
+    status: "ready", knowledge_point_ids: [81],
+  };
   const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -1398,8 +1403,9 @@ it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommenda
             knowledge_point_title: "变量概念",
             review_page_no: 2,
             required: true,
-            config: { question_ids: ["q-existing-1"] },
+            config: { question_ids: ["q-existing-1", removedQuestion.id] },
             questions: [
+              removedQuestion,
               {
                 id: "q-existing-1",
                 title: "已有第一题",
@@ -1431,6 +1437,7 @@ it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommenda
             already_exists: true,
             available_ready_count: 1,
             recommended_questions: [
+              removedQuestion,
               {
                 id: "q-existing-1",
                 title: "已有第一题",
@@ -1520,7 +1527,15 @@ it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommenda
   await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
 
   const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  await user.click(await within(recDialog).findByRole("button", { name: "删除题目：已删除的原题" }));
   await user.click(within(recDialog).getByRole("button", { name: /去 AI 补题/ }));
+
+  const firstAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
+  await user.click(within(firstAiDialog).getByRole("button", { name: "取消" }));
+  const resumed = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(within(resumed).queryByText("已删除的原题")).toBeNull();
+  expect(calls.filter((call) => call.url.endsWith("/recommend"))).toHaveLength(1);
+  await user.click(within(resumed).getByRole("button", { name: /去 AI 补题/ }));
 
   const aiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
   await user.click(within(aiDialog).getByRole("button", { name: "生成随堂题草稿" }));
@@ -1540,4 +1555,934 @@ it("reuses existing inserted_page_id when clicking 去 AI 补题 from recommenda
   await user.click(screen.getByRole("button", { name: /清理插页/ }));
   await user.click(await screen.findByRole("menuitem", { name: /清空全部插页/ }));
   expect(calls.some((c) => c.url.endsWith("/inserted-pages/clear"))).toBe(true);
+});
+
+it("supports batch AI question supplementation with teacher review from recommend dialog", async () => {
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method !== "GET") calls.push({ url: url.pathname, method, body });
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            section: "基础",
+            pages: [1, 2],
+            after_page_no: 2,
+            review_page_no: 1,
+            title: "变量概念 · 随堂练习",
+            required: false,
+            already_exists: false,
+            available_ready_count: 1,
+            recommended_questions: [
+              { id: "q-existing-1", title: "变量绑定", kind: "single_choice", prompt: "题目", options: ["A", "B"], hints: [], status: "ready", difficulty: "基础", explanation: "", knowledge_point_ids: [81] },
+            ],
+            needs_ai_generation: true,
+          },
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            section: "基础",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            title: "命名规则 · 随堂练习",
+            required: false,
+            already_exists: false,
+            available_ready_count: 0,
+            recommended_questions: [],
+            needs_ai_generation: true,
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch") && method === "POST") {
+      return json({
+        groups: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            skipped: 0,
+            error: "",
+            drafts: [
+              {
+                temp_id: "batch-d1",
+                title: "变量重新赋值",
+                kind: "boolean",
+                prompt: "Python 变量可以重新绑定不同类型的值。",
+                options: [],
+                answer: true,
+                explanation: "动态类型语言允许重新绑定。",
+                difficulty: "基础",
+                page_no: 2,
+              },
+            ],
+          },
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            skipped: 0,
+            error: "",
+            drafts: [
+              {
+                temp_id: "batch-d2",
+                title: "合法标识符",
+                kind: "single_choice",
+                prompt: "下列哪项是合法变量名？",
+                options: ["score_1", "1_score"],
+                answer: "score_1",
+                explanation: "变量名不能以数字开头。",
+                difficulty: "基础",
+                page_no: 3,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/approve-and-insert-batch") && method === "POST") {
+      return json({
+        created_questions: [
+          { id: "q-ai-b1", title: "变量重新赋值", kind: "boolean", prompt: "Python 变量可以重新绑定不同类型的值。", options: [], hints: [], status: "ready", difficulty: "基础", explanation: "", knowledge_point_ids: [81] },
+          { id: "q-ai-b2", title: "合法标识符", kind: "single_choice", prompt: "下列哪项是合法变量名？", options: ["score_1", "1_score"], hints: [], status: "ready", difficulty: "基础", explanation: "", knowledge_point_ids: [82] },
+        ],
+        created_pages: [
+          { id: 201, material_id: 9, after_page_no: 2, sort_order: 0, block_type: "exercise", title: "变量概念 · 随堂练习", knowledge_point_id: 81, knowledge_point_title: "变量概念", review_page_no: 1, required: false, config: { question_ids: ["q-existing-1", "q-ai-b1"] }, questions: [], missing_question_ids: [] },
+          { id: 202, material_id: 9, after_page_no: 3, sort_order: 0, block_type: "exercise", title: "命名规则 · 随堂练习", knowledge_point_id: 82, knowledge_point_title: "命名规则", review_page_no: 3, required: false, config: { question_ids: ["q-ai-b2"] }, questions: [], missing_question_ids: [] },
+        ],
+        items: [
+          { id: 201, material_id: 9, after_page_no: 2, sort_order: 0, block_type: "exercise", title: "变量概念 · 随堂练习", knowledge_point_id: 81, knowledge_point_title: "变量概念", review_page_no: 1, required: false, config: { question_ids: ["q-existing-1", "q-ai-b1"] }, questions: [], missing_question_ids: [] },
+          { id: 202, material_id: 9, after_page_no: 3, sort_order: 0, block_type: "exercise", title: "命名规则 · 随堂练习", knowledge_point_id: 82, knowledge_point_title: "命名规则", review_page_no: 3, required: false, config: { question_ids: ["q-ai-b2"] }, questions: [], missing_question_ids: [] },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: /随堂练习/ }));
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+
+  const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(
+    await within(recDialog).findByRole("button", { name: "批量 AI 补全题目（1 个知识点，缺 1 题）" }),
+  ).toBeVisible();
+  await user.click(within(recDialog).getByRole("checkbox", { name: "全选知识点" }));
+  await user.click(
+    within(recDialog).getByRole("button", { name: "批量 AI 补全题目（2 个知识点，缺 3 题）" }),
+  );
+
+  const reviewDialog = await screen.findByRole("dialog", { name: "批量 AI 补全题目与审核" });
+  expect(await within(reviewDialog).findByDisplayValue("变量重新赋值")).toBeVisible();
+  expect(within(reviewDialog).getByDisplayValue("合法标识符")).toBeVisible();
+
+  await user.click(within(reviewDialog).getByRole("button", { name: /审核通过并批量落库（2 页 \/ 2 道新题）/ }));
+  await waitFor(() =>
+    expect(calls.some((c) => c.url.endsWith("/inserted-pages/approve-and-insert-batch"))).toBe(true),
+  );
+  const draftCall = calls.find((c) => c.url.endsWith("/inserted-pages/ai-draft-batch"))!;
+  expect(draftCall.body?.items).toEqual([
+    expect.objectContaining({ knowledge_point_id: 81, missing_count: 1 }),
+    expect.objectContaining({ knowledge_point_id: 82, missing_count: 2 }),
+  ]);
+  const batchApprove = calls.find((c) => c.url.endsWith("/inserted-pages/approve-and-insert-batch"))!;
+  expect((batchApprove.body?.items as unknown[]).length).toBe(2);
+  expect(await screen.findByRole("tab", { name: /^随堂练习\s*2$/ })).toBeVisible();
+});
+
+it("supports select-all, editing already-configured KPs with inserted_page_id upsert, and discarding temporary draft on cancel", async () => {
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const threePointKnowledge = {
+    chapters: [
+      {
+        ...sampleKnowledge.chapters[0],
+        points: [
+          ...sampleKnowledge.chapters[0].points,
+          {
+            id: 83,
+            stable_id: "kp-83",
+            chapter_id: 17,
+            title: "运算符优先级",
+            section: "1.3 表达式",
+            brief: "算术与逻辑运算顺序",
+            question_count: 0,
+            sources: [{ material_id: 9, material_title: deck.title, pages: [3] }],
+          },
+        ],
+      },
+    ],
+  };
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    if (method !== "GET") calls.push({ url: url.pathname, method, body });
+
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(threePointKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages") && method === "GET") {
+      return json({ material_id: 9, total_pages: 3, items: [] });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            section: "1.1 变量",
+            pages: [2],
+            after_page_no: 2,
+            review_page_no: 2,
+            title: "变量概念 · 随堂练习",
+            already_exists: true,
+            existing_page_id: 501,
+            existing_title: "教师自定义的复习页",
+            existing_after_page_no: 3,
+            existing_review_page_no: 1,
+            existing_required: true,
+            existing_questions: [
+              {
+                id: "q-ex-1",
+                title: "已配置原题",
+                kind: "single_choice",
+                prompt: "变量本质是什么？",
+                options: ["对象引用", "常量地址"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            candidate_questions: [
+              {
+                id: "q-ex-1",
+                title: "已配置原题",
+                kind: "single_choice",
+                prompt: "变量本质是什么？",
+                options: ["对象引用", "常量地址"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+              {
+                id: "q-ex-2",
+                title: "候选补充题",
+                kind: "boolean",
+                prompt: "Python 变量可重新绑定新对象。",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            available_ready_count: 2,
+            recommended_questions: [
+              {
+                id: "q-ex-1",
+                title: "已配置原题",
+                kind: "single_choice",
+                prompt: "变量本质是什么？",
+                options: ["对象引用", "常量地址"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            needs_ai_generation: false,
+          },
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            section: "1.2 标识符",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            title: "命名规则 · 随堂练习",
+            already_exists: false,
+            available_ready_count: 2,
+            recommended_questions: [
+              {
+                id: "q-new-1",
+                title: "命名首字符规则",
+                kind: "single_choice",
+                prompt: "合法变量名首字符不能是？",
+                options: ["数字", "下划线"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+              {
+                id: "q-new-2",
+                title: "大小写敏感判断",
+                kind: "boolean",
+                prompt: "Python 变量名区分大小写。",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+            ],
+            candidate_questions: [
+              {
+                id: "q-new-1",
+                title: "命名首字符规则",
+                kind: "single_choice",
+                prompt: "合法变量名首字符不能是？",
+                options: ["数字", "下划线"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+              {
+                id: "q-new-2",
+                title: "大小写敏感判断",
+                kind: "boolean",
+                prompt: "Python 变量名区分大小写。",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+            ],
+            needs_ai_generation: false,
+          },
+          {
+            knowledge_point_id: 83,
+            knowledge_point_title: "运算符优先级",
+            section: "1.3 表达式",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            title: "运算符优先级 · 随堂练习",
+            already_exists: false,
+            available_ready_count: 0,
+            recommended_questions: [],
+            candidate_questions: [],
+            needs_ai_generation: true,
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/apply-recommendations") && method === "POST") {
+      return json({ created: [], items: [] }, 201);
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: "随堂练习" }));
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+
+  const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(recDialog.className).toContain("sm:max-w-5xl");
+  expect(within(recDialog).getByText("本地临时草稿 · 确认后落库")).toBeVisible();
+  expect(await within(recDialog).findByText("已配置原题")).toBeVisible();
+  expect(within(recDialog).getByText("已配置")).toBeVisible();
+
+  // Initial recommend call passes randomize: true
+  const recCall = calls.find((c) => c.url.endsWith("/inserted-pages/recommend"))!;
+  expect(recCall.body).toEqual({ questions_per_page: 2, randomize: true });
+
+  // Existing KP initializes targetCount to existing_questions.length (1), and all 3 checkboxes are enabled
+  expect(within(recDialog).getByLabelText("知识点「变量概念」题数")).toHaveValue(1);
+  const cb81 = within(recDialog).getByRole("checkbox", { name: "选择知识点「变量概念」的推荐插页" });
+  const cb82 = within(recDialog).getByRole("checkbox", { name: "选择知识点「命名规则」的推荐插页" });
+  const cb83 = within(recDialog).getByRole("checkbox", { name: "选择知识点「运算符优先级」的推荐插页" });
+  expect(cb81).toBeEnabled();
+  expect(cb81).toHaveAttribute("aria-checked", "false");
+  expect(cb82).toBeEnabled();
+  expect(cb82).toHaveAttribute("aria-checked", "true");
+  expect(cb83).toBeEnabled();
+  expect(cb83).toHaveAttribute("aria-checked", "false");
+
+  // Select-all selects all 3; 0-question KP 83 blocks direct save with explicit status explanation
+  const selectAllCb = within(recDialog).getByRole("checkbox", { name: "全选知识点" });
+  await user.click(selectAllCb);
+  expect(within(recDialog).getByText("全选（已选 3/3）")).toBeVisible();
+  const blockedSubmitBtn = within(recDialog).getByRole("button", { name: "批量保存插页（3）" });
+  expect(blockedSubmitBtn).toBeDisabled();
+  expect(within(recDialog).getByRole("status")).toHaveTextContent("已选知识点「运算符优先级」尚未配置任何题目");
+
+  // Deselect all clears selection to 0/3
+  await user.click(selectAllCb);
+  expect(within(recDialog).getByText("全选（已选 0/3）")).toBeVisible();
+
+  // Check already-configured KP 81 + KP 82, expand KP 81 to 2 questions, fill from bank, then cancel first
+  await user.click(cb81);
+  await user.click(within(recDialog).getByRole("button", { name: "增加知识点「变量概念」题数" }));
+  expect(within(recDialog).getByLabelText("知识点「变量概念」题数")).toHaveValue(2);
+  await user.click(within(recDialog).getByRole("button", { name: "从题库补入「变量概念」题目" }));
+  expect(within(recDialog).getByText("候选补充题")).toBeVisible();
+
+  await user.click(within(recDialog).getByRole("button", { name: "取消" }));
+  expect(calls.some((c) => c.url.endsWith("/inserted-pages/apply-recommendations"))).toBe(false);
+
+  // Reopen: discarded draft was not saved; now check KP 81 & KP 82, replace KP 81 question, and submit upsert
+  await user.click(screen.getByRole("button", { name: "按知识点一键推荐插页" }));
+  const recDialog2 = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(await within(recDialog2).findByText("已配置原题")).toBeVisible();
+  expect(within(recDialog2).queryByText("候选补充题")).not.toBeInTheDocument();
+
+  await user.click(within(recDialog2).getByRole("checkbox", { name: "选择知识点「变量概念」的推荐插页" }));
+  await user.click(within(recDialog2).getByRole("button", { name: "换一题（替换）：已配置原题" }));
+  expect(within(recDialog2).getByText("候选补充题")).toBeVisible();
+
+  await user.click(within(recDialog2).getByRole("button", { name: "批量保存插页（2）" }));
+  await waitFor(() =>
+    expect(calls.some((c) => c.url.endsWith("/inserted-pages/apply-recommendations"))).toBe(true),
+  );
+  const applyCall = calls.find((c) => c.url.endsWith("/inserted-pages/apply-recommendations"))!;
+  expect(applyCall.body).toEqual({
+    items: [
+      expect.objectContaining({
+        inserted_page_id: 501,
+        title: "教师自定义的复习页",
+        after_page_no: 3,
+        review_page_no: 1,
+        knowledge_point_id: 81,
+        required: true,
+        question_ids: ["q-ex-2"],
+      }),
+      expect.objectContaining({
+        knowledge_point_id: 82,
+        required: false,
+        question_ids: ["q-new-1", "q-new-2"],
+      }),
+    ],
+  });
+});
+
+it("supports global and per-KP question count controls, question deletion/replacement/reroll, strict selected-empty-slot AI batching, and adopt-to-draft before saving", async () => {
+  let recommendCalls = 0;
+  const aiBatchCalls: Array<Record<string, unknown>> = [];
+  let approveBatchBody: Record<string, unknown> | null = null;
+
+  const threePointKnowledge = {
+    chapters: [
+      {
+        ...sampleKnowledge.chapters[0],
+        points: [
+          ...sampleKnowledge.chapters[0].points,
+          {
+            id: 83,
+            stable_id: "kp-83",
+            chapter_id: 17,
+            title: "类型转换",
+            section: "1.3 类型",
+            brief: "显式类型转换函数",
+            question_count: 0,
+            sources: [{ material_id: 9, material_title: deck.title, pages: [3] }],
+          },
+        ],
+      },
+    ],
+  };
+
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) {
+      return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    }
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(threePointKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages") && method === "GET") {
+      return json({ material_id: 9, total_pages: 3, items: [] });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      recommendCalls += 1;
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            section: "1.1 变量",
+            pages: [2],
+            after_page_no: 2,
+            review_page_no: 2,
+            title: "变量概念 · 随堂练习",
+            already_exists: false,
+            available_ready_count: 3,
+            recommended_questions: [
+              {
+                id: "q-81-a",
+                title: "变量概念题A",
+                kind: "single_choice",
+                prompt: "题干A",
+                options: ["A", "B"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+              {
+                id: "q-81-b",
+                title: "变量概念题B",
+                kind: "boolean",
+                prompt: "题干B",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            candidate_questions: [
+              {
+                id: "q-81-a",
+                title: "变量概念题A",
+                kind: "single_choice",
+                prompt: "题干A",
+                options: ["A", "B"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+              {
+                id: "q-81-b",
+                title: "变量概念题B",
+                kind: "boolean",
+                prompt: "题干B",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+              {
+                id: "q-81-c",
+                title: "变量概念题C",
+                kind: "fill",
+                prompt: "题干C",
+                options: [],
+                status: "ready",
+                knowledge_point_ids: [81],
+              },
+            ],
+            needs_ai_generation: false,
+          },
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            section: "1.2 标识符",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            title: "命名规则 · 随堂练习",
+            already_exists: false,
+            available_ready_count: 2,
+            recommended_questions: [
+              {
+                id: "q-82-a",
+                title: "命名题A",
+                kind: "single_choice",
+                prompt: "命名题干A",
+                options: ["x_1", "1_x"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+              {
+                id: "q-82-b",
+                title: "命名题B",
+                kind: "boolean",
+                prompt: "命名题干B",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+            ],
+            candidate_questions: [
+              {
+                id: "q-82-a",
+                title: "命名题A",
+                kind: "single_choice",
+                prompt: "命名题干A",
+                options: ["x_1", "1_x"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+              {
+                id: "q-82-b",
+                title: "命名题B",
+                kind: "boolean",
+                prompt: "命名题干B",
+                options: ["正确", "错误"],
+                status: "ready",
+                knowledge_point_ids: [82],
+              },
+            ],
+            needs_ai_generation: false,
+          },
+          {
+            knowledge_point_id: 83,
+            knowledge_point_title: "类型转换",
+            section: "1.3 类型",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            title: "类型转换 · 随堂练习",
+            already_exists: false,
+            available_ready_count: 0,
+            recommended_questions: [],
+            candidate_questions: [],
+            needs_ai_generation: true,
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch") && method === "POST") {
+      if (body) aiBatchCalls.push(body);
+      return json({
+        groups: [
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            skipped: 0,
+            error: "",
+            drafts: [
+              {
+                temp_id: "ai-82-1",
+                title: "AI关键字规避题",
+                kind: "single_choice",
+                prompt: "下列哪项不能作为变量名？",
+                options: ["class", "klass"],
+                answer: "class",
+                explanation: "class 是 Python 保留关键字。",
+                difficulty: "基础",
+                page_no: 3,
+              },
+              {
+                temp_id: "ai-82-2",
+                title: "AI下划线约定题",
+                kind: "boolean",
+                prompt: "单下划线开头的名称通常表示内部使用约定。",
+                options: ["正确", "错误"],
+                answer: true,
+                explanation: "PEP 8 命名约定。",
+                difficulty: "基础",
+                page_no: 3,
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/approve-and-insert-batch") && method === "POST") {
+      approveBatchBody = body ?? null;
+      return json({
+        created_questions: [
+          { id: "q-created-1", title: "AI关键字规避题（已审）", kind: "single_choice", prompt: "", options: ["class", "klass"], status: "ready", knowledge_point_ids: [82] },
+          { id: "q-created-2", title: "AI下划线约定题", kind: "boolean", prompt: "", options: ["正确", "错误"], status: "ready", knowledge_point_ids: [82] },
+        ],
+        created_pages: [
+          { id: 301, material_id: 9, after_page_no: 2, sort_order: 0, block_type: "exercise", title: "变量概念 · 随堂练习", knowledge_point_id: 81, knowledge_point_title: "变量概念", review_page_no: 2, required: false, config: { question_ids: ["q-81-c"] }, questions: [], missing_question_ids: [] },
+          { id: 302, material_id: 9, after_page_no: 3, sort_order: 0, block_type: "exercise", title: "命名规则 · 随堂练习", knowledge_point_id: 82, knowledge_point_title: "命名规则", review_page_no: 3, required: false, config: { question_ids: ["q-82-a", "q-created-1", "q-created-2"] }, questions: [], missing_question_ids: [] },
+        ],
+        items: [
+          { id: 301, material_id: 9, after_page_no: 2, sort_order: 0, block_type: "exercise", title: "变量概念 · 随堂练习", knowledge_point_id: 81, knowledge_point_title: "变量概念", review_page_no: 2, required: false, config: { question_ids: ["q-81-c"] }, questions: [], missing_question_ids: [] },
+          { id: 302, material_id: 9, after_page_no: 3, sort_order: 0, block_type: "exercise", title: "命名规则 · 随堂练习", knowledge_point_id: 82, knowledge_point_title: "命名规则", review_page_no: 3, required: false, config: { question_ids: ["q-82-a", "q-created-1", "q-created-2"] }, questions: [], missing_question_ids: [] },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: "随堂练习" }));
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+
+  const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(await within(recDialog).findByText("变量概念题A")).toBeVisible();
+  expect(recommendCalls).toBe(1);
+
+  // Initially KP 81 (2/2) and KP 82 (2/2) are selected & full; KP 83 (0/2) is unchecked -> Batch AI MUST be disabled!
+  const disabledBatchAiBtn = within(recDialog).getByRole("button", { name: "批量 AI 补全题目" });
+  expect(disabledBatchAiBtn).toBeDisabled();
+  expect(disabledBatchAiBtn).toHaveAttribute(
+    "title",
+    expect.stringContaining("当前已选知识点暂无空位"),
+  );
+  // KP 82 has no unused candidate left (2/2 used out of 2), so its replace button is disabled
+  expect(within(recDialog).getByRole("button", { name: "换一题（替换）：命名题A" })).toBeDisabled();
+
+  // Global questions-per-page switch to 3 updates all KPs locally without refetching:
+  // KP 81 auto-fills its 3rd candidate ('变量概念题C'), KP 82 (only 2 candidates) shows 1 empty slot!
+  await user.click(within(recDialog).getByRole("combobox", { name: "每页推荐题数" }));
+  await user.click(await screen.findByRole("option", { name: "3 题 / 页" }));
+  expect(recommendCalls).toBe(1);
+  expect(within(recDialog).getByText("变量概念题C")).toBeVisible();
+  expect(within(recDialog).getByLabelText("知识点「变量概念」题数")).toHaveValue(3);
+  expect(within(recDialog).getByLabelText("知识点「命名规则」题数")).toHaveValue(3);
+  expect(
+    within(recDialog).getByRole("button", { name: "批量 AI 补全题目（1 个知识点，缺 1 题）" }),
+  ).toBeEnabled();
+
+  // Switch global questions-per-page down to 1: crops tail to 1 question per KP; KP 81 can now reroll/swap
+  await user.click(within(recDialog).getByRole("combobox", { name: "每页推荐题数" }));
+  await user.click(await screen.findByRole("option", { name: "1 题 / 页" }));
+  expect(within(recDialog).queryByText("变量概念题B")).not.toBeInTheDocument();
+  expect(within(recDialog).queryByText("变量概念题C")).not.toBeInTheDocument();
+
+  // Card-level reroll on KP 81 (1/1, currently q-81-a) picks from unused candidates (q-81-b or q-81-c)
+  await user.click(within(recDialog).getByRole("button", { name: "重摇知识点「变量概念」题目" }));
+  expect(within(recDialog).queryByText("变量概念题A")).not.toBeInTheDocument();
+
+  // On KP 82 (currently 1/1 with '命名题A'): delete '命名题A' -> creates 1 empty slot; fill back or swap, then set KP 82 targetCount to 3
+  await user.click(within(recDialog).getByRole("button", { name: "换一题（替换）：命名题A" }));
+  expect(within(recDialog).getByText("命名题B")).toBeVisible();
+  await user.click(within(recDialog).getByRole("button", { name: "删除题目：命名题B" }));
+  expect(within(recDialog).getByText(/题库还有 2 道候选题可补入/)).toBeVisible();
+  await user.click(within(recDialog).getByRole("button", { name: "从题库补入「命名规则」题目" }));
+
+  // Increase KP 82's independent target count from 1 -> 3 (leaves 2 empty slots on KP 82, while KP 81 is 1/1 full and KP 83 is unchecked!)
+  await user.click(within(recDialog).getByRole("button", { name: "增加知识点「命名规则」题数" }));
+  await user.click(within(recDialog).getByRole("button", { name: "增加知识点「命名规则」题数" }));
+  expect(within(recDialog).getByLabelText("知识点「命名规则」题数")).toHaveValue(3);
+
+  const batchAiBtn = within(recDialog).getByRole("button", {
+    name: "批量 AI 补全题目（1 个知识点，缺 2 题）",
+  });
+  await user.click(batchAiBtn);
+
+  // Verify ai-draft-batch ONLY received checked KP 82 with exact missing_count: 2 (neither full KP 81 nor unchecked KP 83!)
+  await waitFor(() => expect(aiBatchCalls).toHaveLength(1));
+  expect(aiBatchCalls[0]).toEqual({
+    items: [
+      {
+        knowledge_point_id: 82,
+        page_nos: [3],
+        after_page_no: 3,
+        missing_count: 2,
+      },
+    ],
+    difficulty: "balanced",
+  });
+
+  // Review & edit AI draft title, then adopt into temporary draft (without saving to DB yet)
+  const reviewDialog = await screen.findByRole("dialog", { name: "批量 AI 补全题目与审核" });
+  const firstDraftTitleInput = await within(reviewDialog).findByLabelText("「命名规则」草稿 1 标题");
+  await user.clear(firstDraftTitleInput);
+  await user.type(firstDraftTitleInput, "AI关键字规避题（已审）");
+
+  await user.click(within(reviewDialog).getByRole("button", { name: "采用已审题目到草稿（2）" }));
+
+  // Back in main draft workbench: reviewed AI items show 'AI 已审校 · 待入库' badge, DB still untouched!
+  const backToDraftDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(within(backToDraftDialog).getByText("AI关键字规避题（已审）")).toBeVisible();
+  expect(within(backToDraftDialog).getAllByText("AI 已审校 · 待入库")).toHaveLength(2);
+  expect(approveBatchBody).toBeNull();
+  expect(within(backToDraftDialog).getByRole("button", { name: "批量 AI 补全题目" })).toBeDisabled();
+
+  // Final unified save calls approve-and-insert-batch atomically with both KP 81 and KP 82
+  await user.click(within(backToDraftDialog).getByRole("button", { name: "批量创建插页（2）" }));
+  await waitFor(() => expect(approveBatchBody).not.toBeNull());
+  expect(approveBatchBody).toEqual({
+    request_id: expect.any(String),
+    items: [
+      expect.objectContaining({
+        knowledge_point_id: 81,
+        approved_questions: [],
+      }),
+      expect.objectContaining({
+        knowledge_point_id: 82,
+        approved_questions: [
+          expect.objectContaining({
+            title: "AI关键字规避题（已审）",
+            kind: "single_choice",
+            answer: "class",
+          }),
+          expect.objectContaining({
+            title: "AI下划线约定题",
+            kind: "boolean",
+            answer: true,
+          }),
+        ],
+      }),
+    ],
+  });
+});
+
+function recommendDialog(open = true, onOpenChange = vi.fn()) {
+  return <RecommendInsertedPagesDialog open={open} onOpenChange={onOpenChange} courseId={12}
+    materialId={9} onApplied={vi.fn()} onTriggerAi={vi.fn()} />;
+}
+
+function recommendation(id: number) {
+  return {
+    knowledge_point_id: id, knowledge_point_title: `知识点${id}`, title: `练习页${id}`,
+    section: "", pages: [2], after_page_no: 2, review_page_no: 1, already_exists: false,
+    available_ready_count: 1, needs_ai_generation: true,
+    recommended_questions: [{
+      id: `q-${id}`, title: `原题${id}`, kind: "boolean", prompt: "判断", options: [],
+      status: "ready", knowledge_point_ids: [id],
+    }],
+  };
+}
+
+function aiGroup(id: number) {
+  return {
+    knowledge_point_id: id, knowledge_point_title: `知识点${id}`, skipped: 0, error: "",
+    drafts: [{
+      temp_id: `draft-${id}`, title: `补题${id}`, kind: "boolean", prompt: "变量可以重新赋值。",
+      options: ["正确", "错误"], answer: true, explanation: "变量可重新绑定。", difficulty: "易",
+    }],
+  };
+}
+
+it("prefers bank questions unused on other selected cards and keeps reviewed questions last", async () => {
+  const first = recommendation(81);
+  const other = recommendation(82);
+  const spare = { ...first.recommended_questions[0], id: "spare", title: "独有候选" };
+  const pool = [...other.recommended_questions, spare, ...first.recommended_questions];
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.endsWith("/recommend")) return json({
+      has_knowledge_points: true, recommendations: [{ ...first, candidate_questions: pool }, other],
+    });
+    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    throw new Error(path);
+  });
+  const user = userEvent.setup();
+  render(recommendDialog());
+  await user.click(await screen.findByRole("button", { name: "换一题（替换）：原题81" }));
+  const card = within(screen.getByLabelText("选择知识点「知识点81」的推荐插页").closest("div.rounded-xl") as HTMLElement);
+  expect(card.getByText("独有候选")).toBeVisible();
+  await user.click(card.getByRole("button", { name: "从题库补入「知识点81」题目" }));
+  expect(card.getByText("原题81")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "全部重摇" }));
+  expect(card.queryByText("原题82")).toBeNull();
+  await user.click(card.getByRole("button", { name: "删除题目：原题81" }));
+  await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
+  await user.click(await screen.findByRole("button", { name: "采用已审题目到草稿（1）" }));
+  const resumed = within(screen.getByLabelText("选择知识点「知识点81」的推荐插页").closest("div.rounded-xl") as HTMLElement);
+  await user.click(resumed.getByRole("button", { name: "增加知识点「知识点81」题数" }));
+  await user.click(resumed.getByRole("button", { name: "从题库补入「知识点81」题目" }));
+  expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
+  await user.click(resumed.getByRole("button", { name: /重摇/ }));
+  expect(resumed.queryByText("原题82")).toBeNull();
+  expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
+});
+
+it("discards old review groups when the next generation fails after deselecting a knowledge point", async () => {
+  const targets: number[][] = [];
+  const approvals: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.endsWith("/recommend")) {
+      return json({ has_knowledge_points: true, recommendations: [recommendation(81), recommendation(82)] });
+    }
+    const body = JSON.parse(String(init.body));
+    if (path.endsWith("/ai-draft-batch")) {
+      targets.push(body.items.map((item: { knowledge_point_id: number }) => item.knowledge_point_id));
+      if (targets.length === 2) return json({ detail: "本轮生成失败" }, 503);
+      return json({ groups: [aiGroup(81), aiGroup(82)] });
+    }
+    if (path.endsWith("/approve-and-insert-batch")) approvals.push(body);
+    return json({ items: [] });
+  });
+  const user = userEvent.setup();
+  render(recommendDialog());
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  await user.click(screen.getAllByRole("button", { name: "返回推荐方案" })[0]);
+  await user.click(screen.getByLabelText("选择知识点「知识点81」的推荐插页"));
+  await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
+  expect(await screen.findByText("本轮生成失败")).toBeVisible();
+  expect(screen.queryByDisplayValue("补题81")).toBeNull();
+  expect(screen.getByRole("button", { name: /采用已审题目到草稿/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /审核通过并批量落库/ })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "重新批量生成" }));
+  await screen.findByDisplayValue("补题82");
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  expect(targets).toEqual([[81, 82], [82], [82]]);
+  expect(approvals).toEqual([expect.objectContaining({ items: [
+    expect.objectContaining({ knowledge_point_id: 82 }),
+  ] })]);
+});
+
+it.each(["success", "failure"])("ignores a late recommendation %s after cancel and reopen", async (outcome) => {
+  let finish!: (response: Response) => void;
+  const old = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.stubGlobal("fetch", vi.fn()
+    .mockReturnValueOnce(old)
+    .mockResolvedValueOnce(json({ has_knowledge_points: true, recommendations: [recommendation(82)] })));
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const view = render(recommendDialog(true, onChange));
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(onChange).toHaveBeenCalledWith(false);
+  view.rerender(recommendDialog(false, onChange));
+  view.rerender(recommendDialog(true, onChange));
+  await user.click(await screen.findByRole("button", { name: "删除题目：原题82" }));
+  await act(async () => finish(outcome === "success"
+    ? json({ has_knowledge_points: true, recommendations: [recommendation(81)] })
+    : json({ detail: "已过期的错误" }, 500)));
+  expect(screen.getByText("练习页82")).toBeVisible();
+  expect(screen.queryByText("练习页81")).toBeNull();
+  expect(screen.queryByText("原题82")).toBeNull();
+  expect(screen.queryByText("已过期的错误")).toBeNull();
+});
+
+it.each(["direct", "adopted"])("reuses the confirmation UUID only for an unchanged %s AI submission", async (flow) => {
+  const attempts: { request_id: string; items: unknown[] }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.endsWith("/recommend")) {
+      return json({ has_knowledge_points: true, recommendations: [recommendation(81)] });
+    }
+    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/approve-and-insert-batch")) {
+      attempts.push(JSON.parse(String(init.body)));
+      return attempts.length < 3 ? json({ detail: `保存失败${attempts.length}` }, 503) : json({ items: [] });
+    }
+    throw new Error(path);
+  });
+  const user = userEvent.setup();
+  render(recommendDialog());
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  if (flow === "adopted") await user.click(screen.getByRole("button", { name: /采用已审题目到草稿/ }));
+  const save = () => user.click(screen.getByRole("button", { name: flow === "direct" ? /审核通过并批量落库/ : /批量创建插页/ }));
+  await save();
+  await screen.findByText("保存失败1");
+  await save();
+  await screen.findByText("保存失败2");
+  expect(attempts[0].request_id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+  expect(attempts[1]).toEqual(attempts[0]);
+  if (flow === "direct") {
+    fireEvent.change(screen.getByLabelText("「知识点81」草稿 1 标题"), { target: { value: "修订题目" } });
+  } else {
+    await user.click(screen.getByRole("button", { name: "删除题目：原题81" }));
+  }
+  await save();
+  expect(attempts).toHaveLength(3);
+  expect(attempts[2].request_id).not.toBe(attempts[0].request_id);
+  expect(attempts[2].items).not.toEqual(attempts[0].items);
 });

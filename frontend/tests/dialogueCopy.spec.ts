@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { taskKinds, type TaskKind } from "../src/shared/chapterTasks";
+import { greeting, farewell, taskKinds, type TaskChapter, type TaskKind } from "../src/shared/chapterTasks";
 import {
   formatStudentAddress,
   pickRoleAllDoneGreeting,
@@ -25,6 +25,22 @@ function samplePool(count: number, draw: (rng: () => number) => string): string[
   }
   return [...new Set(results)];
 }
+
+it.each(taskKinds)("directs %s visitors to the next chapter only after completion", kind => {
+  const chapter: TaskChapter = { id: 1, title: "变量", order_index: 1, completed: true, tasks: [] };
+  const stage = { hasNext: true, nextChapterTitle: "循环", chapterCompleted: true, remainingRequiredKinds: [] as TaskKind[] };
+  for (const text of [greeting([chapter], kind, {stage}).text, farewell([], [chapter], kind, [], {stage})]) {
+    expect(text).toContain("听涛小屋门前往东走");
+    expect(text).toContain("《循环》");
+  }
+  stage.chapterCompleted = false;
+  stage.remainingRequiredKinds.push("objective");
+  expect(greeting([chapter], kind, {stage}).text).toContain("客观题练习");
+  stage.chapterCompleted = true;
+  stage.hasNext = false;
+  expect(greeting([chapter], kind, {stage}).text).toContain("收官");
+  expect(greeting([chapter], kind, {stage}).text).not.toContain("东门");
+});
 
 describe("formatStudentAddress", () => {
   it("appends 同学 for Chinese and ASCII student names while trimming whitespace", () => {

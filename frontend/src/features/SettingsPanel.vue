@@ -38,10 +38,30 @@
           <div class="setting-row"><label for="settings-music-enabled" class="setting-copy"><strong>播放小镇环境音乐</strong><span class="setting-description">在小镇中播放背景音乐。</span></label><span class="game-switch"><input id="settings-music-enabled" v-model="session.audioEnabled" type="checkbox" role="switch" /><span class="game-switch-track" aria-hidden="true"></span></span></div>
           <div class="setting-row setting-volume-row"><label for="settings-music-volume" class="setting-copy"><strong>音乐音量</strong><span class="setting-description">{{ session.audioEnabled ? '调整环境音乐的播放音量。' : '开启环境音乐后可调整。' }}</span></label><div class="volume-control"><input id="settings-music-volume" v-model.number="preferences.musicVolume" type="range" min="0" max="1" step="0.01" :disabled="!session.audioEnabled" :aria-valuetext="`${volumePercent}%`" /><output for="settings-music-volume">{{ volumePercent }}%</output></div></div>
         </section>
-        <section v-else-if="selected === 'controls'" class="town-section settings-controls" aria-label="操作指南">
-          <dl><div><dt>移动</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>或方向键，也可点击道路。</span></dd></div><div><dt>互动</dt><dd><kbd>E</kbd><span>也可点击附近人物，或使用触屏“互动”。</span></dd></div><div><dt>任务日志</dt><dd><kbd>J</kbd><span>查看和追踪当前任务。</span></dd></div><div><dt>返回</dt><dd><kbd>Esc</kbd><span>返回上一级；在小镇中打开设置。</span></dd></div></dl>
-          <p class="setting-description">打开学习内容或对话时，角色会暂停移动。</p>
-        </section>
+        <template v-else-if="selected === 'controls'">
+          <section class="town-section settings-group settings-controls-options">
+            <div class="setting-row">
+              <label for="settings-auto-run" class="setting-copy">
+                <strong>自动奔跑</strong>
+                <span class="setting-description">默认开启。开启时移动默认奔跑，按住 Shift 临时慢步；关闭时按住 Shift 奔跑。自动赶路默认保持加速。</span>
+              </label>
+              <span class="game-switch">
+                <input id="settings-auto-run" v-model="preferences.autoRun" type="checkbox" role="switch" />
+                <span class="game-switch-track" aria-hidden="true"></span>
+              </span>
+            </div>
+          </section>
+          <section class="town-section settings-controls" aria-label="操作指南">
+            <dl>
+              <div><dt>移动</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>或方向键，也可点击道路自动赶路。</span></dd></div>
+              <div><dt>奔跑 / 慢步</dt><dd><kbd>Shift</kbd><span>按住切换步行与奔跑速度。</span></dd></div>
+              <div><dt>互动</dt><dd><kbd>E</kbd><span>也可点击附近人物，或使用触屏“互动”。</span></dd></div>
+              <div><dt>任务日志</dt><dd><kbd>J</kbd><span>查看和追踪当前任务。</span></dd></div>
+              <div><dt>返回</dt><dd><kbd>Esc</kbd><span>返回上一级；在小镇中打开设置。</span></dd></div>
+            </dl>
+            <p class="setting-description">打开学习内容或对话时，角色会暂停移动。</p>
+          </section>
+        </template>
         <section v-else class="town-section settings-about"><div class="about-product"><GameIcon name="building" /><strong>游戏化Python教学智能体</strong><span>青松学镇</span></div><LicenseContent /></section>
       </main>
     </div>
@@ -123,6 +143,7 @@ async function logout() {
 .settings-logout { display:inline-flex; align-items:center; gap:.6rem; color:#9d5443; background:#fff6ec; border:1px solid #cfae98; border-radius:8px; padding:6px 12px; white-space:nowrap; }
 .settings-logout svg,.setting-row a svg { width:18px; height:18px; }.settings-logout:hover { background:#f8e7da; }.settings-logout:disabled { opacity:.5; cursor:not-allowed; }
 .setting-row a { display:inline-flex; align-items:center; gap:.6rem; white-space:nowrap; }
+.settings-controls-options { margin-bottom:10px; }
 .settings-controls { padding:0 16px 12px; }.settings-controls dl { margin:0; }.settings-controls dl > div { display:grid; grid-template-columns:90px minmax(0,1fr); gap:12px; padding:12px 0; border-bottom:1px solid #ddd0b8; }.settings-controls dt { color:#455440; font-weight:600; }.settings-controls dd { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; margin:0; color:#776950; line-height:1.9; }.settings-controls dd > span { margin-left:.35rem; }.settings-controls kbd { min-width:32px; padding:.1rem .45rem; text-align:center; color:#53604a; background:#fcf8ee; border:1px solid #cbbda3; border-radius:5px; font-family:inherit; }.settings-controls > p { margin-top:12px; }
 .settings-about { padding:16px; }.about-product { display:flex; align-items:center; flex-wrap:wrap; gap:.8rem; padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid #d4c4a8; color:#34533f; }.about-product svg { width:20px; height:20px; }.about-product strong { font-size:1rem; }.about-product span { margin-left:auto; color:#82745c; font-size:.875rem; }
 @media(max-width:900px) { .setting-row { gap:1rem; }.volume-control { min-width:220px; }.volume-control input { width:150px; }.account-card { padding:16px; }.settings-group { padding:0 12px; } }

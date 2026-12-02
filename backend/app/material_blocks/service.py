@@ -2,16 +2,17 @@
 
 from collections import defaultdict
 from functools import cached_property
+import random
 import re
 from typing import AbstractSet, Iterable, TypeVar
 
 from fastapi import HTTPException
-from sqlalchemy import Select, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from app.course_content.presentation import public_question
 from app.course_studio.knowledge_service import _resolved_point_sources
-from app.models import CourseInstance, KnowledgePoint, Material, Question, QuestionKnowledgePoint, QuestionSecret, User
+from app.models import Chapter, CourseInstance, KnowledgePoint, Material, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
 from app.narration.repository import page_map
 
 from . import contracts as c
@@ -148,23 +149,27 @@ class Catalog:
     def questions(self, ids: Iterable[str]) -> dict[str, Question]:
         return {q.id: q for q in self.db.scalars(self.question_query().where(Question.id.in_(set(ids))))}
 
-    def describe(self, questions: Iterable[Question]) -> dict[str, c.TeacherQuestion]:
-        rows = list(questions)
+    def question_point_ids(self, question_ids: Iterable[str]) -> dict[str, list[int]]:
         links: dict[str, list[int]] = defaultdict(list)
         for qid, kid in self.db.execute(
             select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
-            .where(QuestionKnowledgePoint.question_id.in_([q.id for q in rows]))
+            .where(QuestionKnowledgePoint.question_id.in_(question_ids))
             .order_by(QuestionKnowledgePoint.knowledge_point_id)
         ):
-            if kid in self.points:
-                links[qid].append(kid)
+            links[qid].append(kid)
+        return links
+
+    def describe(self, questions: Iterable[Question], links: dict[str, list[int]] | None = None) -> dict[str, c.TeacherQuestion]:
+        rows = list(questions)
+        if links is None:
+            links = self.question_point_ids([q.id for q in rows])
         return {
             q.id: c.TeacherQuestion(
                 **self.public_question(q).model_dump(),
                 status=q.status,
                 difficulty=str(q.source.get("difficulty") or ""),
                 explanation=str(q.source.get("explanation") or ""),
-                knowledge_point_ids=links[q.id],
+                knowledge_point_ids=[kid for kid in links.get(q.id, []) if kid in self.points],
             )
             for q in rows
         }
@@ -210,6 +215,32 @@ class Catalog:
             raise HTTPException(404, "本课件中没有该插页")
         return page
 
+    def page_title(self, data: c.PageFields) -> str:
+        point = self.point(data.knowledge_point_id)
+        return data.title.strip() or (f"{point.title} · 随堂练习" if point else f"第 {data.after_page_no} 页随堂练习")
+
+    def resolve_batch_target(self, item: c.RecommendedPage | c.Approve, saved_ids: set[int]) -> MaterialInsertedPage | None:
+        if item.inserted_page_id is not None:
+            target = self.page(item.inserted_page_id)
+            if target.block_type != "exercise":
+                raise HTTPException(422, "所选插页不是随堂练习")
+        else:
+            p = MaterialInsertedPage
+            pages = select(p).where(p.course_instance_id == self.course_id, p.material_id == self.material.id, p.block_type == "exercise")
+            title = self.page_title(item)
+            bound = list(self.db.scalars(pages.where(p.knowledge_point_id == item.knowledge_point_id))) if item.knowledge_point_id is not None else []
+            if len(bound) == 1:
+                target = bound[0]
+            else:
+                candidates = bound or self.db.scalars(pages.where(p.knowledge_point_id.is_(None), p.after_page_no == item.after_page_no))
+                exact = [page for page in candidates if page.after_page_no == item.after_page_no and page.title.strip() == title]
+                if len(exact) > 1 or (bound and not exact):
+                    raise HTTPException(409, "存在多张随堂练习页，请明确指定要更新的插页")
+                target = exact[0] if exact else None
+        if target is not None and target.id in saved_ids:
+            raise HTTPException(409, "批量保存中存在多个条目指向同一张随堂练习页，请检查后重试")
+        return target
+
     def info(self, page: MaterialInsertedPage) -> c.PageInfo:
         info = c.PageInfo.model_validate(page)
         point = self.points.get(page.knowledge_point_id) if page.knowledge_point_id is not None else None
@@ -254,7 +285,7 @@ class Catalog:
         page.after_page_no = data.after_page_no
         page.sort_order = data.sort_order
         page.block_type = data.block_type
-        page.title = data.title.strip() or (f"{point.title} · 随堂练习" if point else f"第 {data.after_page_no} 页随堂练习")
+        page.title = self.page_title(data)
         page.knowledge_point_id = data.knowledge_point_id
         page.review_page_no = review
         page.required = data.required
@@ -262,7 +293,7 @@ class Catalog:
         self.db.flush()
         return page
 
-    def recommendations(self, size: int, required: bool) -> c.Recommendations:
+    def recommendations(self, size: int, required: bool, *, randomize: bool = False) -> c.Recommendations:
         pages = [p for p in self.pages() if p.block_type == "exercise"]
         configs = self.db.scalars(
             select(MaterialInsertedPage.config)
@@ -275,9 +306,30 @@ class Catalog:
             )
         )
         used = {qid for config in configs for qid in config.get("question_ids", [])}
-        point_ids = [s.knowledge_point_id for s in self.segments]
+        point_ids = {s.knowledge_point_id for s in self.segments}
+        kp_pages: dict[int, list[MaterialInsertedPage]] = defaultdict(list)
+        unassigned: dict[int, list[MaterialInsertedPage]] = defaultdict(list)
+        for page in pages:
+            if page.knowledge_point_id is None:
+                unassigned[page.after_page_no].append(page)
+            else:
+                kp_pages[page.knowledge_point_id].append(page)
+        bound_ids = {qid for p in pages for qid in p.config.get("question_ids", [])}
         linked = select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))
-        eligible = self.describe(self.db.scalars(self.question_query().where(Question.id.in_(linked)).order_by(Question.id)))
+        query = self.question_query().where(Question.id.in_(linked) | Question.id.in_(bound_ids)).order_by(Question.id)
+        rows = list(self.db.scalars(query))
+        links = self.question_point_ids([q.id for q in rows])
+        eligible = self.describe(rows, links)
+        point_order = dict(self.db.execute(
+            select(KnowledgePoint.id, Chapter.order_index).join(Chapter, Chapter.id == KnowledgePoint.chapter_id)
+            .where(KnowledgePoint.course_instance_id == self.course_id, Chapter.course_instance_id == self.course_id)
+        ).all())
+        foreign_source_ids = [q.id for q in rows if q.source.get("material_id") not in (None, self.material.id)]
+        latest_source_chapter = dict(self.db.execute(
+            select(QuestionChapter.question_id, func.max(Chapter.order_index)).join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+            .where(QuestionChapter.question_id.in_(foreign_source_ids), Chapter.course_instance_id == self.course_id)
+            .group_by(QuestionChapter.question_id)
+        ).all())
         by_point: dict[int, list[c.TeacherQuestion]] = defaultdict(list)
         for q in eligible.values():
             for kid in q.knowledge_point_ids:
@@ -285,20 +337,37 @@ class Catalog:
         seg_start_by_kp = {s.knowledge_point_id: s.start_page for s in self.segments}
         result = []
         for s in self.segments:
-            pool = [
+            matches = kp_pages[s.knowledge_point_id]
+            ambiguous = len(matches) > 1
+            existing = matches[0] if len(matches) == 1 else None
+            if not matches and len(unassigned[s.end_page]) == 1:
+                existing = unassigned[s.end_page].pop()
+            current_order = point_order.get(s.knowledge_point_id)
+            full_pool = [
                 q
                 for q in by_point[s.knowledge_point_id]
                 if (q.source_page_no is None or q.source_page_no <= s.end_page)
+                and (current_order is None or (
+                    latest_source_chapter.get(q.id, current_order) <= current_order
+                    and all(point_order.get(kid, current_order) <= current_order for kid in links[q.id])
+                ))
                 and not any(
                     other_kid != s.knowledge_point_id and seg_start_by_kp.get(other_kid, 0) > s.end_page
                     for other_kid in q.knowledge_point_ids
                 )
             ]
-            available = len(pool)
+            available = len(full_pool)
+            pool = list(full_pool)
             selected: list[c.TeacherQuestion] = []
             while pool and len(selected) < size:
                 kinds = {q.kind for q in selected}
                 q = min(pool, key=lambda item: (item.id in used, item.kind in kinds, item.id))
+                if randomize:
+                    bucket = [
+                        item for item in pool
+                        if (item.id in used) == (q.id in used) and (item.kind in kinds) == (q.kind in kinds)
+                    ]
+                    q = random.choice(bucket)
                 selected.append(q)
                 pool.remove(q)
             used.update(q.id for q in selected)
@@ -312,7 +381,17 @@ class Catalog:
                     review_page_no=s.start_page,
                     title=f"{s.title} · 随堂练习",
                     required=required,
-                    already_exists=any(p.knowledge_point_id == s.knowledge_point_id or p.after_page_no == s.end_page for p in pages),
+                    already_exists=existing is not None or ambiguous,
+                    ambiguous_existing_pages=ambiguous,
+                    existing_page_id=existing.id if existing else None,
+                    existing_required=existing.required if existing else None,
+                    existing_title=existing.title if existing else None,
+                    existing_after_page_no=existing.after_page_no if existing else None,
+                    existing_review_page_no=existing.review_page_no if existing else None,
+                    existing_questions=[
+                        eligible[qid] for qid in existing.config.get("question_ids", []) if qid in eligible
+                    ] if existing else [],
+                    candidate_questions=full_pool,
                     available_ready_count=available,
                     recommended_questions=selected,
                     needs_ai_generation=available < size,

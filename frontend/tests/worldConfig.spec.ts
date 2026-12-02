@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
 import tiledTown from "../public/assets/maps/town_hub.json";
-import { buildingMessage, getWorldMap, mapTargets, nearbyWorldTarget, portalRoute, reachableApproach, resolveWorldTarget, worldConfig, worldTargetHint, type WorldDefinition, type WorldTarget } from "../src/game/config/worldConfig";
+import { stageContextFor, buildingMessage, getWorldMap, mapTargets, nearbyWorldTarget, portalRoute, reachableApproach, resolveWorldTarget, worldConfig, worldTargetHint, type WorldDefinition, type WorldTarget } from "../src/game/config/worldConfig";
 const courseAccess = (can_enter: boolean) => ({ building_access: { library: { enabled: true, unlocked: can_enter, can_enter, blocked_message: "课程尚未开放" } } });
 
 describe("configured world places and portals", () => {
+  it("hides unavailable gates from hints and proximity and distinguishes the locked exit", () => {
+    const entry = resolveWorldTarget("chapter_entry", [])!, exit = resolveWorldTarget("chapter_exit", [])!;
+    const chapters = [1,2].map(id => ({id, order_index:id, title:String(id), available:true}));
+    const first = { stageContext: stageContextFor(1, chapters) };
+    const last = { stageContext: stageContextFor(2, chapters) };
+    expect(worldTargetHint(resolveWorldTarget("teleport_shrine", [])!, [])).toBe("打开章节传送");
+    expect(nearbyWorldTarget(entry, [entry], [], undefined, first)).toBeUndefined();
+    expect(nearbyWorldTarget(exit, [exit], [], undefined, last)).toBeUndefined();
+    expect(worldTargetHint(exit, [], first)).toBe("查看东门出口");
+    first.stageContext.exitUnlocked = true;
+    expect(worldTargetHint(exit, [], first)).toBe("前往下一章");
+    expect(worldTargetHint(entry, [], last)).toBe("返回上一章");
+  });
   it("names and reaches every real house, including prop-based cottages", () => {
     const map = getWorldMap("town_hub");
     const art = tiledTown.layers.flatMap(layer => "objects" in layer ? layer.objects : []);

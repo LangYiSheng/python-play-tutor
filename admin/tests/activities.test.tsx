@@ -377,3 +377,83 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   expect(screen.getByText("练习专用")).toBeVisible();
   expect(screen.getByText("已自动排除 1 道本章测验互斥题目")).toBeVisible();
 });
+
+it("prompts for confirmation to clear existing records when modifying an assessment with attempts", async () => {
+  const puts: Record<string, unknown>[] = [];
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      { id: "exam-1", title: "第一章测验", kind: "assessment", chapter_id: 1, question_ids: ["q1"], published: true, required: true },
+    ],
+  };
+  const candidates = [
+    { id: "q1", title: "旧测验题", kind: "single_choice", usage: "assessment" },
+    { id: "q2", title: "新测验题", kind: "single_choice", usage: "assessment" },
+  ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
+
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      puts.push(body);
+      if (puts.length <= 2) {
+        return new Response(
+          JSON.stringify({
+            detail: {
+              code: "confirm_clear_records",
+              message: "该测验已有学生试卷记录，更换题集或顺序需先清除已有测验记录",
+              clear_records_token: puts.length === 1 ? "a".repeat(64) : "b".repeat(64),
+              classrooms: [{ id: 1, name: "教学一班" }],
+              stale: puts.length === 2,
+              student_count: puts.length === 1 ? 2 : 3,
+              attempt_count: 2,
+              submission_count: 0,
+              session_count: 0,
+              progress_count: 0,
+            },
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (puts.length > 3) {
+        return new Response(JSON.stringify({ detail: "该活动在已归档或已删除班级中存在历史记录，为保护历史成绩不可清除；请新建活动" }),
+          { status: 409, headers: { "Content-Type": "application/json" } });
+      }
+      return json({ id: "exam-1" });
+    }
+    if (url.includes("/catalog")) return json(course);
+    if (url.includes("/question-candidates")) return json(candidates);
+    return json([]);
+  }));
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "选题第一章测验" }));
+  await user.click(await screen.findByRole("checkbox", { name: "新测验题" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+
+  const confirmDialog = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+  expect(confirmDialog).toHaveTextContent("当前涉及 2 名学生、2 份试卷");
+  await user.click(within(confirmDialog).getByRole("button", { name: "清除已有记录并保存" }));
+
+  expect(await within(confirmDialog).findByRole("status")).toHaveTextContent("影响范围已更新");
+  expect(confirmDialog).toHaveTextContent("教学一班");
+  expect(confirmDialog).toHaveTextContent("当前涉及 3 名学生、2 份试卷、0 条提交");
+  await user.click(within(confirmDialog).getByRole("button", { name: "清除已有记录并保存" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull());
+  expect(puts).toHaveLength(3);
+  expect(puts[2]).toMatchObject({ clear_existing_records: true, clear_records_token: "b".repeat(64) });
+  expect(puts[0]).not.toHaveProperty("clear_existing_records");
+  expect(puts[1]).toMatchObject({
+    question_ids: ["q1", "q2"],
+    clear_existing_records: true,
+    clear_records_token: "a".repeat(64),
+  });
+
+  await user.click(await screen.findByRole("button", { name: "选题第一章测验" }));
+  await user.click(await screen.findByRole("checkbox", { name: "新测验题" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByText(/为保护历史成绩不可清除/)).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull();
+});

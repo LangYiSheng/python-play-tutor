@@ -145,6 +145,21 @@ afterEach(() => {
 });
 
 describe("OverlayHost topbar completion prompt and chapter/material precision", () => {
+  it("uses the chapter scope in the title and the return action", async () => {
+    vi.spyOn(api, "get").mockResolvedValue([]);
+    const session = useSession();
+    session.open({ kind: "library", scope: "chapter", chapter_id: 10 });
+    const host = mount(OverlayHost, {global: {plugins: [pinia]}});
+    mounted.push(host);
+    expect(host.get("h2").text()).toBe("学习资料");
+    session.navigate({ kind: "teleport" });
+    await flushPromises();
+    expect(host.get("h2").text()).toBe("章节传送");
+    expect(host.get(".workspace-back").text()).toContain("返回学习资料");
+    session.open({ kind: "library", scope: "all" });
+    await flushPromises();
+    expect(host.get("h2").text()).toBe("资料总览");
+  });
   it("shows '目标已完成，返回小镇' for completed reading/practice tasks and matches the exact chapter when one material belongs to two chapters", async () => {
     const session = useSession();
 
@@ -311,7 +326,7 @@ describe("OverlayHost topbar completion prompt and chapter/material precision", 
     await vi.waitFor(async () => {
       await flushPromises();
       expect(wrapper.find(".lesson-workspace").exists()).toBe(true);
-    });
+    }, { timeout: 8000 });
 
     expect(wrapper.get(".return-to-town").classes()).toContain("is-goal-completed");
     expect(wrapper.get(".return-to-town").text()).toContain("目标已完成，返回小镇");

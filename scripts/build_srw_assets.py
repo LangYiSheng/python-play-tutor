@@ -479,6 +479,11 @@ def compute_asset_version() -> str:
         for portrait in sorted(portraits_dir.glob('*.png')):
             digest.update(portrait.name.encode('utf-8'))
             digest.update(portrait.read_bytes())
+    maps_dir = REPO / 'frontend/public/assets/maps'
+    if maps_dir.is_dir():
+        for map_file in sorted(maps_dir.glob('*.json')):
+            digest.update(map_file.name.encode('utf-8'))
+            digest.update(map_file.read_bytes())
     return digest.hexdigest()[:10]
 
 

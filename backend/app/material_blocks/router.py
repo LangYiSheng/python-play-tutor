@@ -99,31 +99,24 @@ def candidates(
 
 @teacher.post("/recommend")
 def recommend(cat: Read, body: c.Recommend = c.Recommend()) -> c.Recommendations:
-    return cat.recommendations(body.questions_per_page, body.required)
+    return cat.recommendations(body.questions_per_page, body.required, randomize=body.randomize)
 
 
 @teacher.post("/apply-recommendations", status_code=201)
 def apply_recommendations(body: c.Apply, cat: Edit, user: Teacher) -> c.Applied:
     with edit(cat):
-        existing_pages = [p for p in cat.pages() if p.block_type == "exercise"]
-        by_kp = {p.knowledge_point_id: p for p in existing_pages if p.knowledge_point_id is not None}
-        by_slot = {(p.after_page_no, p.title.strip()): p for p in existing_pages}
         saved_pages = []
         seen_ids: set[int] = set()
         for item in body.items:
-            data = validate(c.CreatePage, {**item.model_dump(exclude={"question_ids"}), "config": {"question_ids": item.question_ids}})
-            point = cat.point(data.knowledge_point_id)
-            resolved_title = data.title.strip() or (f"{point.title} · 随堂练习" if point else f"第 {data.after_page_no} 页随堂练习")
-            target = (
-                by_kp.get(data.knowledge_point_id) if data.knowledge_point_id is not None else None
-            ) or by_slot.get((data.after_page_no, resolved_title))
+            target = cat.resolve_batch_target(item, seen_ids)
+            data = validate(c.CreatePage, {
+                **item.model_dump(exclude={"question_ids", "inserted_page_id"}),
+                "sort_order": target.sort_order if target else 0,
+                "config": {"question_ids": item.question_ids},
+            })
             page = cat.save(data, user, target)
-            if page.knowledge_point_id is not None:
-                by_kp[page.knowledge_point_id] = page
-            by_slot[(page.after_page_no, page.title.strip())] = page
-            if page.id not in seen_ids:
-                seen_ids.add(page.id)
-                saved_pages.append(page)
+            seen_ids.add(page.id)
+            saved_pages.append(page)
         return c.Applied(created=cat.items(saved_pages), items=cat.listing().items)
 
 
@@ -132,10 +125,21 @@ def draft(cat: Read, body: c.DraftRequest = c.DraftRequest()) -> c.Drafts:
     return authoring.generate(cat, body)
 
 
+@teacher.post("/ai-draft-batch")
+def draft_batch(cat: Read, body: c.BatchDraftRequest) -> c.BatchDrafts:
+    return authoring.generate_batch(cat, body)
+
+
 @teacher.post("/approve-and-insert", status_code=201)
 def approve(body: c.Approve, cat: Edit, user: Teacher) -> c.Approval:
     with edit(cat):
         return authoring.approve(cat, user, body)
+
+
+@teacher.post("/approve-and-insert-batch", status_code=201)
+def approve_batch(body: c.BatchApproveRequest, cat: Edit, user: Teacher) -> c.BatchApproval:
+    with edit(cat):
+        return authoring.approve_batch(cat, user, body)
 
 
 @teacher.put("/{page_id}")

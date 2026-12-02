@@ -79,7 +79,17 @@ def authorize_activity(db: Session, user: User, classroom_id: int, activity_id: 
         if activity.content.get("published") is False or (activity.owner_id and activity.owner_id != classroom.teacher_id):
             raise HTTPException(403, "此活动不在当前班级发布范围")
         if activity.kind in {"practice", "assessment"}:
-            from app.chapter_tasks.service import chapter_state
+            from app.chapter_tasks.service import chapter_state, open_chapters
+            from app.teaching.world.fixed import _dev_override_chapter_id, chapter_unlock_status
+
+            chapters = open_chapters(db, classroom)
+            unlocked_ids, blockers = chapter_unlock_status(db, user, classroom, chapters)
+            if activity.chapter_id not in unlocked_ids:
+                override_id = _dev_override_chapter_id(db, user, classroom_id, {chapter.id for chapter in chapters})
+                if activity.chapter_id != override_id:
+                    blocker = blockers.get(activity.chapter_id)
+                    prerequisite = f"「{blocker.title}」" if blocker else "前置章节"
+                    raise HTTPException(403, f"请先完成{prerequisite}的全部必做任务")
             state = chapter_state(db, user, classroom, db.get(Chapter, activity.chapter_id))
             task = next((t for t in state["tasks"] if t.get("activity_id") == activity.id), None)
             if not task or task["locked"]:

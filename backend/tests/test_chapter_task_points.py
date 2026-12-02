@@ -7,7 +7,21 @@ from sqlalchemy import select
 
 from app.chapter_tasks.router import Heartbeat, update_evidence
 from app.chapter_tasks.rules import reading_task, validate_rule
-from app.models import Chapter, ChapterRelease, Classroom, CourseInstance, Material, MaterialParticipation, Membership, Question, QuestionChapter, QuestionSecret, now
+from app.models import Chapter, ChapterRelease, Classroom, CourseInstance, Material, MaterialParticipation, Membership, PlayerPosition, Question, QuestionChapter, QuestionSecret, now
+from app.world_config import load_world_config
+
+
+def test_chapter_tasks_reports_saved_position_or_default_spawn(client, db, classroom, student):
+    url = f"/api/chapter-tasks?classroom_id={classroom['id']}"
+    result = client.get(url, headers=student["headers"])
+    assert result.status_code == 200, result.text
+    assert result.json()["player_position"] == {**load_world_config()["default_spawn"], "chapter_id": None}
+    saved = {"map_key": "library", "tile_x": 8, "tile_y": 9, "direction": "left", "chapter_id": 179}
+    db.add(PlayerPosition(user_id=student["id"], classroom_id=classroom["id"], **saved))
+    db.commit()
+    current = client.get(url, headers=student["headers"])
+    assert current.json()["player_position"] == saved
+    assert current.json()["chapters"] == result.json()["chapters"]
 
 
 def test_page_and_time_evidence(monkeypatch):

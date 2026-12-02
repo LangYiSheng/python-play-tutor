@@ -7,6 +7,7 @@ import {
   Archive,
   Upload,
   RefreshCw,
+  RotateCcw,
   Search,
   KeyRound,
   UserMinus,
@@ -45,6 +46,15 @@ import { AddStudentDialog } from "@/features/management/add-student-dialog";
 import { ImportStudentsDialog } from "@/features/management/import-students-dialog";
 import type { Student } from "@/lib/types";
 
+type BatchModalAction = "reset-progress" | "reset-password" | "remove";
+
+interface ClassroomChapterOption {
+  id: number;
+  order_index: number;
+  title: string;
+  release_status: string;
+}
+
 export function Students({
   classroomId,
   archived = false,
@@ -63,7 +73,13 @@ export function Students({
     [size, setSize] = useState(DEFAULT_PAGE_SIZE),
     [selected, setSelected] = useState<string[]>([]),
     [targets, setTargets] = useState<string[]>([]),
-    [modal, setModal] = useState<"reset-password" | "remove" | null>(null),
+    [modal, setModal] = useState<BatchModalAction | null>(null),
+    [resetScope, setResetScope] = useState<"all" | "chapters">("all"),
+    [chapters, setChapters] = useState<ClassroomChapterOption[]>([]),
+    [chaptersError, setChaptersError] = useState(""),
+    [chaptersRequest, setChaptersRequest] = useState(0),
+    [chaptersLoading, setChaptersLoading] = useState(false),
+    [selectedChapterIds, setSelectedChapterIds] = useState<number[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
 
@@ -73,12 +89,39 @@ export function Students({
     setSelected([]);
     setTargets([]);
     setError("");
+    setChapters([]);
+    setSelectedChapterIds([]);
+    setResetScope("all");
     if (archived) {
       setAdding(false);
       setImporting(false);
       setModal(null);
     }
   }, [classroomId, archived]);
+
+  useEffect(() => {
+    if (archived || modal !== "reset-progress") return;
+    let active = true;
+    setChaptersLoading(true);
+    setChaptersError("");
+    setChapters([]);
+    api
+      .get<ClassroomChapterOption[]>(`/teacher/classrooms/${classroomId}/reset-chapters`)
+      .then((data) => {
+        if (!active) return;
+        setChapters(Array.isArray(data) ? data : []);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setChaptersError(errorMessage(e));
+      })
+      .finally(() => {
+        if (active) setChaptersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [archived, classroomId, modal, chaptersRequest]);
 
   const rows = (list.data ?? [])
     .filter(
@@ -110,23 +153,58 @@ export function Students({
     else setSort(value);
   }
 
-  function openAction(action: "reset-password" | "remove", ids: string[]) {
+  function openAction(action: BatchModalAction, ids: string[]) {
     if (archived) return;
     setError("");
     setTargets(ids);
+    if (action === "reset-progress") {
+      setResetScope("all");
+      setSelectedChapterIds([]);
+    }
     setModal(action);
+  }
+
+  function toggleChapter(chapterId: number) {
+    setSelectedChapterIds((prev) =>
+      prev.includes(chapterId)
+        ? prev.filter((id) => id !== chapterId)
+        : [...prev, chapterId],
+    );
   }
 
   async function batch() {
     if (archived || !modal || !targets.length) return;
+    if (modal === "reset-progress" && resetScope === "chapters" && !selectedChapterIds.length) {
+      setError("请至少选择一个要重置的章节");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const result = await api.post<{ affected: number }>(`${base}/batch`, {
-        student_ids: targets,
-        action: modal,
-      });
-      toast.add({ title: `已处理 ${result.affected} 名学生。`, type: "success" });
+      const payload =
+        modal === "reset-progress"
+          ? {
+              student_ids: targets,
+              action: modal,
+              reset_scope: resetScope,
+              ...(resetScope === "chapters" ? { chapter_ids: selectedChapterIds } : {}),
+            }
+          : {
+              student_ids: targets,
+              action: modal,
+            };
+      const result = await api.post<{ affected: number }>(`${base}/batch`, payload);
+      if (modal === "reset-progress") {
+        toast.add({
+          title:
+            resetScope === "all"
+              ? `已重置 ${result.affected} 名学生的全部关卡状态。`
+              : `已重置 ${result.affected} 名学生的 ${selectedChapterIds.length} 个章节进度。`,
+          type: "success",
+        });
+      } else {
+        toast.add({ title: `已处理 ${result.affected} 名学生。`, type: "success" });
+      }
       setSelected((ids) => ids.filter((id) => !targets.includes(id)));
       setModal(null);
       list.reload();
@@ -136,6 +214,14 @@ export function Students({
       setBusy(false);
     }
   }
+
+  const targetSummary =
+    targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`;
+  const confirmDisabled =
+    busy ||
+    (modal === "reset-progress" &&
+      resetScope === "chapters" &&
+      selectedChapterIds.length === 0);
 
   return (
     <>
@@ -236,7 +322,15 @@ export function Students({
           <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
             取消选择
           </Button>
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => openAction("reset-progress", selected)}
+            >
+              <RotateCcw />
+              重置关卡状态
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -378,6 +472,17 @@ export function Students({
                       <Button
                         variant="ghost"
                         size="icon-sm"
+                        title="重置关卡状态"
+                        aria-label={`重置${s.name}（${s.student_id}）的关卡状态`}
+                        onClick={() =>
+                          openAction("reset-progress", [s.student_id])
+                        }
+                      >
+                        <RotateCcw />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
                         title="重置密码"
                         aria-label={`重置${s.name}（${s.student_id}）的密码`}
                         onClick={() =>
@@ -419,17 +524,134 @@ export function Students({
           if (!value && !busy) setModal(null);
         }}
       >
-        <DialogContent>
+        <DialogContent className={modal === "reset-progress" ? "sm:max-w-lg" : undefined}>
           <DialogHeader>
             <DialogTitle>
-              {modal === "remove" ? "移出学生" : "重置学生密码"}
+              {modal === "remove"
+                ? "移出学生"
+                : modal === "reset-progress"
+                  ? "重置学生关卡状态"
+                  : "重置学生密码"}
             </DialogTitle>
             <DialogDescription>
               {modal === "remove"
-                ? `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}移出当前班级，账号及学习记录保留。`
-                : `将${targets.length === 1 ? `学号 ${targets[0]} 的学生` : ` ${targets.length} 名学生`}的密码重置为其学号，现有登录会话将失效。`}
+                ? `将${targetSummary}移出当前班级，账号及学习记录保留。`
+                : modal === "reset-progress"
+                  ? `将重置${targetSummary}在当前班级的学习进度与通关记录，清除后不可撤销。`
+                  : `将${targetSummary}的密码重置为其学号，现有登录会话将失效。`}
             </DialogDescription>
           </DialogHeader>
+          {modal === "reset-progress" ? (
+            <div className="space-y-3">
+              <div className="grid gap-2" role="radiogroup" aria-label="重置范围">
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors hover:bg-muted/40">
+                  <input
+                    type="radio"
+                    name="reset-progress-scope"
+                    value="all"
+                    checked={resetScope === "all"}
+                    disabled={busy}
+                    onChange={() => {
+                      setResetScope("all");
+                      setError("");
+                    }}
+                    className="mt-1"
+                  />
+                  <div className="text-sm">
+                    <div className="font-medium">全部重置</div>
+                    <p className="text-xs text-muted-foreground">
+                      清空该学生在本班全部章节的资料阅读、练习、测验记录与当前位置。
+                    </p>
+                  </div>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors hover:bg-muted/40">
+                  <input
+                    type="radio"
+                    name="reset-progress-scope"
+                    value="chapters"
+                    checked={resetScope === "chapters"}
+                    disabled={busy}
+                    onChange={() => {
+                      setResetScope("chapters");
+                      setError("");
+                    }}
+                    className="mt-1"
+                  />
+                  <div className="text-sm">
+                    <div className="font-medium">按章节重置</div>
+                    <p className="text-xs text-muted-foreground">
+                      仅清空勾选章节的学习与测验记录，保留其他章节进度；若前置章节被重置，角色会自动回到对应解锁章节。
+                    </p>
+                  </div>
+                </label>
+              </div>
+              {resetScope === "chapters" ? (
+                <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      选择要重置的章节（已选 {selectedChapterIds.length} / {chapters.length}）
+                    </span>
+                    <div className="flex gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy || chaptersLoading || !chapters.length}
+                        onClick={() => setSelectedChapterIds(chapters.map((c) => c.id))}
+                      >
+                        全选
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy || !selectedChapterIds.length}
+                        onClick={() => setSelectedChapterIds([])}
+                      >
+                        清空
+                      </Button>
+                    </div>
+                  </div>
+                  {chaptersLoading ? (
+                    <p className="py-2 text-xs text-muted-foreground">正在加载章节列表…</p>
+                  ) : chaptersError ? (
+                    <div>
+                      <ErrorNotice message={chaptersError} />
+                      <Button type="button" variant="outline" onClick={() => setChaptersRequest(n => n + 1)}>重试加载</Button>
+                    </div>
+                  ) : !chapters.length ? (
+                    <p className="py-2 text-xs text-muted-foreground">本课程暂无可重置的章节。</p>
+                  ) : (
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                      {chapters.map((ch) => (
+                        <label
+                          key={ch.id}
+                          className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            aria-label={`选择第 ${ch.order_index} 章 ${ch.title}`}
+                            checked={selectedChapterIds.includes(ch.id)}
+                            disabled={busy}
+                            onCheckedChange={() => toggleChapter(ch.id)}
+                          />
+                          <span className="min-w-0 flex-1 truncate">
+                            第 {ch.order_index} 章 · {ch.title}
+                          </span>
+                          {ch.release_status !== "published" ? (
+                            <Badge variant="secondary" className="shrink-0 text-[11px]">
+                              {ch.release_status === "paused" ? "已暂停" : "未开放"}
+                            </Badge>
+                          ) : null}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <ErrorNotice message={error} />
           <DialogFooter>
             <Button
@@ -440,11 +662,19 @@ export function Students({
               取消
             </Button>
             <Button
-              variant={modal === "remove" ? "destructive" : "default"}
+              variant={
+                modal === "remove" || modal === "reset-progress"
+                  ? "destructive"
+                  : "default"
+              }
               onClick={() => void batch()}
-              disabled={busy}
+              disabled={confirmDisabled}
             >
-              确认操作
+              {busy
+                ? "处理中…"
+                : modal === "reset-progress"
+                  ? "确认重置"
+                  : "确认操作"}
             </Button>
           </DialogFooter>
         </DialogContent>

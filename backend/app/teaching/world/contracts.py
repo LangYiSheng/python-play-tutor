@@ -25,3 +25,10 @@ class TransitionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     classroom_id: int
     portal_id: str = Field(min_length=1, max_length=100)
+
+
+class ChapterTravelInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    classroom_id: int
+    mode: Literal["statue", "map_teleport", "next_chapter", "prev_chapter"]
+    target_chapter_id: int | None = None

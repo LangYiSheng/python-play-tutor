@@ -1,3 +1,4 @@
+import { chapterResidentTextures } from "./chapterResidents";
 import { api } from "../../shared/api";
 import { worldConfig } from "../config/worldConfig";
 import { mapTextureUrls, parseRenderMap } from "../config/worldRender";
@@ -19,7 +20,7 @@ import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
 
 export const textureKey = (url: string) => `world-image:${url}`;
 export const SRW_WATER_ANIM_KEY = "srw_water_anim";
-const TOWN_VILLAGER_CHARAS = ["chara_5", "chara_13", "chara_15", "chara_24"] as const;
+const TOWN_VILLAGER_CHARAS = ["chara_5", "chara_13", "chara_15", "chara_8", "chara_19", "chara_11", ...chapterResidentTextures] as const;
 
 export function preloadWorld(
   scene: WorldSceneSurface,

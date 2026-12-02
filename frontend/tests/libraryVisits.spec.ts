@@ -44,7 +44,7 @@ it("opens the library through the librarian and ignores a retired shelf target",
     expect(dialogue.props("line").choices[0].label).toBe("查看学习资料");
     dialogue.vm.$emit("advance", "open");
     await flushPromises();
-    expect(session.workspace?.kind).toBe("library");
+    expect(session.workspace).toEqual({ kind: "library", scope: "chapter", chapter_id: 1 });
     wrapper.getComponent({name: "OverlayHost"}).vm.$emit("close");
     await flushPromises();
     expect(session.workspace).toBeNull();

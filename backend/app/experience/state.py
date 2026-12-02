@@ -52,7 +52,7 @@ def definition_hash(db, classroom_id):
     return digest(result)
 
 
-POSITION_FIELDS = ("map_key", "tile_x", "tile_y", "direction")
+POSITION_FIELDS = ("map_key", "tile_x", "tile_y", "direction", "chapter_id")
 
 
 def own_rows(db, model, user, classroom_id):

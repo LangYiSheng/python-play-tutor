@@ -41,6 +41,51 @@ async function map() {
   return wrapper;
 }
 describe("the map previews places and navigates only on request", () => {
+  it.each(["landing", "building"])("previews another unlocked chapter from indoors, then navigates to its %s", async action => {
+    const session = useSession();
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(20, 20, 160, 34)] as unknown as DOMRectList);
+    session.world!.current_chapter_id = 1;
+    session.world!.unlocked_chapter_ids = [1, 2];
+    session.world!.chapters = [1, 2, 3].map(id => ({id, order_index:id, title:"章节" + id, available:true}));
+    session.world!.player.map_key = "library";
+    const wrapper = await map();
+    expect(wrapper.get(".map-player").exists()).toBe(true);
+    await wrapper.get('[role="combobox"]').trigger("click");
+    await flushPromises();
+    await wrapper.findAll('[role="option"]')[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".map-player").exists()).toBe(false);
+    expect(wrapper.get('[aria-label="选择返回上一章"]').exists()).toBe(true);
+    expect(wrapper.get('[aria-label="选择东门出口 · 未解锁"]').exists()).toBe(true);
+    expect(paintMapPreview).toHaveBeenLastCalledWith(expect.anything(), "town_hub", expect.anything(), expect.anything());
+    if (action === "landing") {
+      expect(wrapper.get(".map-teleport-action").text()).toContain("传送至此章晶柱");
+      await wrapper.get(".map-teleport-action").trigger("click");
+      expect(session.navigationTarget).toEqual({ target: "", chapterId: 2, travelMode: "map_teleport" });
+    } else {
+      await wrapper.get('[aria-label="选择小镇图书馆"]').trigger("click");
+      await wrapper.get('[aria-label="前往所选目标"]').trigger("click");
+      expect(session.navigationTarget).toEqual({ target: "library", chapterId: 2 });
+    }
+    expect(session.workspace).toBeNull();
+  });
+  it("prevents teleporting or routing to a locked chapter before the previous chapter finishes", async () => {
+    const session = useSession();
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(20, 20, 160, 34)] as unknown as DOMRectList);
+    session.world!.current_chapter_id = 1;
+    session.world!.unlocked_chapter_ids = [1];
+    session.world!.chapters = [1, 2].map(id => ({id, order_index:id, title:"章节" + id, available:true}));
+    const wrapper = await map();
+    await wrapper.get('[role="combobox"]').trigger("click");
+    await flushPromises();
+    await wrapper.findAll('[role="option"]')[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".map-teleport-action").attributes("disabled")).toBeDefined();
+    await wrapper.get('[aria-label="选择小镇图书馆"]').trigger("click");
+    expect(wrapper.get('[aria-label="前往所选目标"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("请先完成第 1 章「章节1」的全部必做任务");
+    expect(session.navigationTarget).toBeNull();
+  });
   it("fits the full desktop map into both the available width and height", async () => {
     let stageWidth = 900;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("map-stage") ? stageWidth : 0; });
@@ -162,10 +207,9 @@ describe("the map previews places and navigates only on request", () => {
     const session = useSession(); session.open(null);
     const hud = mount(GameHUD, { attachTo: document.body }); mounted.push(hud);
     const buttons = hud.findAll(".hud-dock button");
-    expect(buttons.slice(1, 4).map(button => button.text())).toEqual(["去图书馆", "地图", "我的班级"]);
+    expect(buttons.slice(1, 4).map(button => button.text())).toEqual(["资料总览", "地图", "我的班级"]);
     await buttons[1]!.trigger("click");
-    expect(hud.emitted("guide")).toEqual([["librarian"]]);
-    expect(session.workspace).toBeNull();
+    expect(session.workspace).toEqual({ kind: "library", scope: "all" });
     buttons[2]!.element.focus();
     await buttons[2]!.trigger("click");
     const invoker = document.activeElement;

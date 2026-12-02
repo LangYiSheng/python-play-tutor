@@ -1,3 +1,4 @@
+import { chapterResidents, chapterResidentTextures } from "./chapterResidents";
 import Phaser from "phaser";
 import { SRW_TILESET_KEY } from "../config/srwAssets.config";
 import {
@@ -21,7 +22,6 @@ import {
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import {
   pickAnimalLine,
-  pickChimeLine,
   pickInteractableLine,
   pickVillagerLine,
   pickWishLine,
@@ -170,6 +170,8 @@ export class TownHubController implements TownHubSurface {
 
   private groundFrames: string[] = [];
   private groundImage: Phaser.GameObjects.Image | null = null;
+  private stageArrows: Phaser.GameObjects.Triangle[] = [];
+  private shrineGlow?: Phaser.GameObjects.Image;
   private groundFrameIdx = 0;
   private groundAnimTimer = 0;
 
@@ -245,6 +247,7 @@ export class TownHubController implements TownHubSurface {
     this.buildSurroundForest();
     this.buildBuildingsAndDoors();
     this.buildProps();
+    this.buildStageArrows();
     this.buildAnimProps();
     this.buildFarmersAndVillagers();
     this.buildWildlife();
@@ -316,7 +319,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   private createAnimations() {
-    const charKeys = ["chara_0", ...this.meta.villagers.map((v) => v.spriteKey)];
+    const charKeys = ["chara_0", ...chapterResidentTextures, ...this.meta.villagers.map((v) => v.spriteKey)];
     for (const ck of new Set(charKeys)) {
       if (!this.scene.textures.exists(ck)) continue;
       for (let row = 0; row < 4; row += 1) {
@@ -502,6 +505,13 @@ export class TownHubController implements TownHubSurface {
           drawAtlasTile(pLeft, offX + 27 * TILE, offY + ty * TILE);
           drawAtlasTile(pMid, offX + 28 * TILE, offY + ty * TILE);
           drawAtlasTile(pRight, offX + 29 * TILE, offY + ty * TILE);
+        }
+
+        const road = this.manifest.tileset.blob.road!;
+        for (let tx = W; tx < W + 14; tx++) {
+          drawAtlasTile(road["124"]!, offX + tx * TILE, offY + 26 * TILE);
+          drawAtlasTile(road["255"]!, offX + tx * TILE, offY + 27 * TILE);
+          drawAtlasTile(road["199"]!, offX + tx * TILE, offY + 28 * TILE);
         }
 
         for (let i = 0; i < groundLayer.length; i += 1) {
@@ -833,6 +843,20 @@ export class TownHubController implements TownHubSurface {
         }
       }
 
+      if (p.id === "teleport_shrine") {
+        const y = p.y - 2;
+        this.shrineGlow = this.scene.add.image(p.x, y, "town_glow_arcane")
+          .setDisplaySize(38, 16).setDepth(p.depthY - .4);
+        this.scene.add.ellipse(p.x, y, 20, 8, 0x356967, .42)
+          .setStrokeStyle(1, 0x8be4f5).setDepth(p.depthY - .3);
+        for (let i = 0; i < 6; i++) {
+          const angle = i * Math.PI / 3;
+          this.scene.add.rectangle(p.x + 8.5 * Math.cos(angle), y + 3.5 * Math.sin(angle), 2, 2, 0xafefdc)
+            .setAngle(45).setDepth(p.depthY - .2);
+        }
+        img.setInteractive({ useHandCursor: true }).on("pointerdown",
+          fromWorldCanvas(this.scene.game.canvas, () => this.scene.approach(p.id)));
+      }
       if (p.interactive) {
         const target = this.meta.interactables.find((it) => it.id === p.id);
         if (target) {
@@ -913,7 +937,12 @@ export class TownHubController implements TownHubSurface {
       }
     }
 
-    for (const v of this.meta.villagers) {
+    this.buildVillagers();
+  }
+
+  private buildVillagers() {
+    const stage = this.state.runtime?.stageContext;
+    for (const v of chapterResidents(this.meta.villagers, stage?.orderIndex || stage?.chapterId || 1)) {
       if (!this.scene.textures.exists(v.spriteKey)) continue;
       const start = v.waypoints[0]!;
       const px = start[0] * TILE + 8;
@@ -939,6 +968,53 @@ export class TownHubController implements TownHubSurface {
         }),
       );
       this.villagers.push(runtimeV);
+    }
+  }
+
+  private stageLandmarks(px: number, py: number): WorldLabelAnchor[] {
+    const { shrine, entry, exit } = this.meta.stagePoints;
+    const stage = this.state.runtime?.stageContext;
+    const landmark = (point: typeof entry, text: string, accent: string, offset: number): WorldLabelAnchor => ({
+      id: point.id, targetKey: point.id, text, accent, kind: "portal",
+      wx: point.tileX * TILE + 8, wy: point.tileY * TILE + offset,
+      near: Math.hypot(px - (point.tileX * TILE + 8), py - (point.tileY * TILE + 12)) <= 44,
+    });
+    const labels = [landmark(shrine, "传送晶柱", "#7bd5c7", -18)];
+    if (stage?.hasPrev) labels.push(landmark(entry, "返回上一章", "#e5ca87", -4));
+    if (stage?.hasNext) labels.push(landmark(exit, stage.exitUnlocked ? "前往下一章" : "东门 · 未解锁",
+      stage.exitUnlocked ? "#e5ca87" : "#bfab96", -4));
+    return labels;
+  }
+
+  private buildStageArrows() {
+    for (const arrow of this.stageArrows) arrow.destroy();
+    this.stageArrows = [];
+    const { entry, exit } = this.meta.stagePoints;
+    const stage = this.state.runtime?.stageContext;
+    for (const point of [entry, exit]) {
+      const south = point === entry;
+      if (south ? !stage?.hasPrev : !stage?.hasNext) continue;
+      const locked = !south && !stage?.exitUnlocked;
+      const arrow = this.scene.add.triangle(point.tileX * TILE + 8, point.tileY * TILE + 9,
+        0, 0, 10, 5, 0, 10, locked ? 0x827265 : 0xf0d28b)
+        .setStrokeStyle(1, locked ? 0xd0bfb1 : 0x4e7f70).setAngle(south ? 90 : 0).setDepth(2);
+      arrow.setInteractive({ useHandCursor: true }).on("pointerdown",
+        fromWorldCanvas(this.scene.game.canvas, () => this.scene.approach(point.id)));
+      this.stageArrows.push(arrow);
+    }
+  }
+
+  refreshStage(residentsChanged: boolean) {
+    this.buildStageArrows();
+    if (residentsChanged) {
+      this.pendingMicro = null;
+      this.scene.clearSpeech();
+      for (const villager of this.villagers) {
+        villager.sprite.destroy();
+        villager.shadow.destroy();
+      }
+      this.villagers = [];
+      this.buildVillagers();
     }
   }
 
@@ -1282,6 +1358,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   private approachMicro(action: MicroAction) {
+    if (this.state.paused || this.scene.transitioning) return;
     this.scene.pendingTarget = null;
     this.scene.travelTarget = null;
     const targetPoint = this.microActionPoint(action);
@@ -1464,16 +1541,6 @@ export class TownHubController implements TownHubSurface {
         kind: "prop",
         ...anchor,
       });
-    } else if (item.kind === "chime") {
-      sfx.playChime();
-      this.spawnHarmonicRing(item.x, item.y - 12, 0x8be4f5);
-      const anchor = this.interactableSpeechAnchor(item, 34);
-      this.scene.showSpeech({
-        speaker: item.label,
-        text: pickChimeLine(phase, raining),
-        kind: "prop",
-        ...anchor,
-      });
     } else if (item.kind === "campfire") {
       sfx.playCampfire();
       this.spawnCampfireSparks(item.x, item.y - 6, 12);
@@ -1621,6 +1688,7 @@ export class TownHubController implements TownHubSurface {
   update(time: number, delta: number) {
     const dt = Math.min(0.05, delta / 1000);
 
+    this.shrineGlow?.setAlpha(this.state.reducedMotion ? .72 : .72 + Math.sin(time / 840) * .15);
     if (!this.state.reducedMotion && this.groundImage) {
       this.groundAnimTimer += delta;
       if (this.groundAnimTimer >= 310) {
@@ -1663,7 +1731,10 @@ export class TownHubController implements TownHubSurface {
     if (this.state.pressed.has("a") || this.state.pressed.has("arrowleft")) vx -= 1;
     if (this.state.pressed.has("d") || this.state.pressed.has("arrowright")) vx += 1;
 
-    const sprinting = this.state.pressed.has("shift");
+    const manualInput = vx !== 0 || vy !== 0;
+    const shiftHeld = this.state.pressed.has("shift");
+    const autoWalking = !manualInput && this.subPath.length > 0;
+    const sprinting = autoWalking ? true : this.state.autoRun ? !shiftHeld : shiftHeld;
     const speed = sprinting ? 114 : 84;
     let moving = false;
 
@@ -1716,6 +1787,7 @@ export class TownHubController implements TownHubSurface {
 
     const row = DIR_ROWS[this.scene.direction] ?? 0;
     if (moving) {
+      this.scene.player.anims.timeScale = sprinting ? 1.25 : 1;
       this.scene.player.play(`chara_0_walk_${row}`, true);
       if (time > this.dustNext) {
         this.dustNext = time + (sprinting ? 140 : 210);
@@ -1732,6 +1804,7 @@ export class TownHubController implements TownHubSurface {
         this.callbacks.mapPosition?.(this.scene.mapPosition());
       }
     } else {
+      this.scene.player.anims.timeScale = 1;
       this.scene.player.anims.stop();
       this.scene.player.setFrame(row * 3 + 1);
     }
@@ -2162,7 +2235,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   private updateFocusRing(time: number) {
-    if (this.state.paused) {
+    if (this.state.paused || this.scene.transitioning) {
       this.focusRing.setVisible(false);
       return;
     }
@@ -2219,7 +2292,7 @@ export class TownHubController implements TownHubSurface {
   getLabelAnchors(): WorldLabelAnchor[] {
     const px = this.scene.player.x;
     const py = this.scene.player.y;
-    return this.meta.buildings.map((b) => ({
+    return [...this.stageLandmarks(px, py), ...this.meta.buildings.map((b): WorldLabelAnchor => ({
       id: `building-${b.id}`,
       text: b.label,
       kind: b.core ? "building-core" : "building-cottage",
@@ -2228,7 +2301,7 @@ export class TownHubController implements TownHubSurface {
       targetKey: b.id,
       accent: b.color,
       near: Math.hypot(px - (b.anchor.x * TILE + 8), py - (b.anchor.y * TILE + 12)) <= 44,
-    }));
+    }))];
   }
 
   private drawDebugOverlay() {
@@ -2465,25 +2538,6 @@ export class TownHubController implements TownHubSurface {
         duration: 620,
         ease: "Quad.easeOut",
         onComplete: () => r.destroy(),
-      });
-    }
-  }
-
-  private spawnHarmonicRing(x: number, y: number, color: number) {
-    if (this.state.reducedMotion) return;
-    for (let i = 0; i < 3; i += 1) {
-      const ring = this.scene.add
-        .circle(x, y, 5, color, 0)
-        .setStrokeStyle(1.5, color, 0.9)
-        .setDepth(5100);
-      this.scene.tweens.add({
-        targets: ring,
-        scale: 5.5,
-        alpha: 0,
-        delay: i * 130,
-        duration: 820,
-        ease: "Cubic.easeOut",
-        onComplete: () => ring.destroy(),
       });
     }
   }
