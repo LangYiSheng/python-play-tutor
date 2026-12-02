@@ -67,6 +67,7 @@
         :page-index="pageIndex"
         :media-blob="mediaBlob"
         :media-error="mediaError"
+        :media-loading="mediaLoading"
         :video="video"
         :exercise-active="Boolean(lessonFlow.activeExercise.value)"
         :exercise-title="lessonFlow.activeExercise.value?.title"
@@ -92,6 +93,7 @@
         :focus-question-id="lessonFlow.focusQuestionId.value"
         :auto-resume-seq="autoResumeSeq"
         @video-element="video.videoElement.value = $event"
+        @retry-media="retryMedia"
         @page="onMaterialPage"
         @page-ready="onPdfPageReady(material.id, $event)"
         @page-count="onPdfPageCount"
@@ -461,12 +463,14 @@ const {
   deferredRestorePage,
   mediaBlob,
   mediaError,
+  mediaLoading,
   currentPage,
   usesPdfReader,
   readingKey,
   fileUrl,
   currentOwner,
   load,
+  retryMedia,
   selectPage,
   reconcilePdfTotalPages,
   showCitation,
@@ -835,7 +839,7 @@ const video = useLessonVideo({
   readingKey,
   initialTime: () => props.initialVideoTime,
   onSeek: () => {
-    if (compact.value) void switchView(false);
+    if (compact.value && showAssistant.value) void switchView(false);
   },
 });
 

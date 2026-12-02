@@ -271,9 +271,6 @@
 }
 
 @media (pointer: coarse) {
-  .world-ui .hud-dock {
-    max-width: calc(100% - 184px);
-  }
   .hud-dock button {
     min-height: 48px;
   }
@@ -522,6 +519,40 @@
   }
 }
 
+@media (max-width: 700px) and (max-height: 540px) {
+  .world-ui .game-hud {
+    margin-bottom: 0;
+  }
+  .resident-badge {
+    max-width: 136px;
+  }
+  .world-ui .hud-dock {
+    max-width: calc(100% - 148px);
+  }
+}
+
+@media (pointer: coarse) and (min-height: 541px) {
+  .world-ui .quest-tracker {
+    max-height: calc(
+      100dvh - max(var(--safe-top), 24px) - max(var(--safe-bottom), 28px) - 258px - 1.25rem
+    );
+  }
+}
+
+@media (pointer: coarse) and (max-width: 700px) and (min-height: 541px) {
+  .world-ui .quest-tracker {
+    max-height: calc(
+      100dvh - max(var(--safe-top), 12px) - max(var(--safe-bottom), 12px) - 250px - 1.25rem
+    );
+  }
+}
+
+@media (pointer: coarse) and (max-width: 700px) and (max-height: 540px) {
+  .world-ui .quest-tracker {
+    max-width: calc(100% - 160px);
+  }
+}
+
 .is-entering .quest-tracker {
   animation: hud-from-left 0.5s ease-out both;
 }
@@ -594,20 +625,4 @@
   .hud-dock button:focus-visible > .game-icon {
     transform: none;
   }
-}
-
-:global([data-reduced-motion="true"]) .is-entering .quest-tracker,
-:global([data-reduced-motion="true"]) .is-entering .hud-dock button,
-:global([data-reduced-motion="true"]) .is-entering .resident-badge {
-  animation: none;
-}
-
-:global([data-reduced-motion="true"]) .hud-dock button,
-:global([data-reduced-motion="true"]) .hud-dock button > .game-icon {
-  transition: none;
-}
-
-:global([data-reduced-motion="true"]) .hud-dock button:hover > .game-icon,
-:global([data-reduced-motion="true"]) .hud-dock button:focus-visible > .game-icon {
-  transform: none;
 }

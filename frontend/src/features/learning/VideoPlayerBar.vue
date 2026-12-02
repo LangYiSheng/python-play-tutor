@@ -241,6 +241,7 @@ const props = withDefaults(
     volume: number;
     muted: boolean;
     error?: string;
+    fatalError?: boolean;
     compact?: boolean;
     fullscreenTarget?: () => HTMLElement | undefined;
   }>(),
@@ -249,6 +250,7 @@ const props = withDefaults(
     title: "课程视频",
     bufferedRatio: 0,
     error: "",
+    fatalError: false,
     compact: false,
     fullscreenTarget: undefined,
   },
@@ -351,7 +353,7 @@ const hoverStampLeft = computed(() => {
   return Math.max(28, Math.min(Math.max(28, maxWidth - 28), x));
 });
 
-const canTogglePlay = computed(() => Boolean(props.ready));
+const canTogglePlay = computed(() => Boolean(props.ready && !props.fatalError));
 
 const effectiveVolume = computed(() =>
   props.muted ? 0 : Math.round(Math.max(0, Math.min(100, props.volume))),
@@ -475,8 +477,8 @@ function toggleMenu(menu: "speed" | "vol") {
 }
 
 function onSelectSpeed(opt: number) {
-  openMenu.value = null;
   emit("setSpeed", opt);
+  closeSpeedAndFocusButton();
 }
 
 function isFocusInsideSpeed(): boolean {

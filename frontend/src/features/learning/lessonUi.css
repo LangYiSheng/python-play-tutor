@@ -111,6 +111,40 @@
   margin: 16px;
 }
 
+.game-workspace .learning-layout .video-load-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 16px;
+}
+
+.game-workspace .learning-layout .video-load-notice > .notice {
+  margin: 0;
+}
+
+.game-workspace .learning-layout .video-retry-btn {
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--learn-border);
+  border-radius: var(--game-control-radius, 8px);
+  background: var(--learn-paper);
+  color: var(--learn-forest);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.game-workspace .learning-layout .video-retry-btn:hover:not(:disabled) {
+  background: #f4ecdc;
+  border-color: var(--learn-forest);
+}
+
+.game-workspace .learning-layout .video-retry-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .game-workspace .learning-layout .lesson-text {
   flex: 1;
   min-height: 0;

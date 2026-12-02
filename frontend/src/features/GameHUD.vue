@@ -107,3 +107,18 @@ const classroomName = computed(
 </script>
 
 <style scoped src="./world/hud.css"></style>
+<style>
+html[data-reduced-motion="true"] .world-ui.is-entering .quest-tracker,
+html[data-reduced-motion="true"] .world-ui.is-entering .hud-dock button,
+html[data-reduced-motion="true"] .world-ui.is-entering .resident-badge {
+  animation: none;
+}
+html[data-reduced-motion="true"] .world-ui .hud-dock button,
+html[data-reduced-motion="true"] .world-ui .hud-dock button > .game-icon {
+  transition: none;
+}
+html[data-reduced-motion="true"] .world-ui .hud-dock button:hover > .game-icon,
+html[data-reduced-motion="true"] .world-ui .hud-dock button:focus-visible > .game-icon {
+  transform: none;
+}
+</style>

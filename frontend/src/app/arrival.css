@@ -1,52 +1,45 @@
-/* Shared arrival layout: frosted deep-pine gold-rimmed entry over the town vista. */
+/* Shared arrival layout: preserves the original right-side arched floor-standing panel
+   while upgrading its surface and controls to the frosted deep-pine & gold visual language. */
 .arrival-page {
   position: relative;
   min-height: 100dvh;
   height: 100dvh;
   display: flex;
+  justify-content: flex-end;
   align-items: stretch;
-  justify-content: space-between;
-  gap: clamp(24px, 5vw, 72px);
-  padding:
-    max(28px, var(--safe-top))
-    max(clamp(24px, 6vw, 88px), var(--safe-right))
-    max(28px, var(--safe-bottom))
-    max(clamp(24px, 6vw, 88px), var(--safe-left));
+  padding: clamp(32px, 10vh, 100px) 7vw 0;
   overflow-x: hidden;
   overflow-y: auto;
 }
 
 .arrival-brand {
+  position: fixed;
+  left: 6vw;
+  bottom: 7vh;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+  max-width: min(520px, max(160px, calc(100vw - 13vw - 462px)));
   color: #fff5dc;
   text-shadow:
     0 2px 8px rgba(6, 18, 13, 0.78),
     0 1px 2px rgba(6, 18, 13, 0.62);
 }
 
-.arrival-page > .arrival-brand {
-  position: relative;
-  z-index: 1;
-  align-self: flex-end;
-  max-width: min(32rem, 46vw);
-  padding-bottom: clamp(6px, 2vh, 22px);
-}
-
 .arrival-brand-title {
   font-family: var(--font-heading);
-  font-size: clamp(1.25rem, 2.1vw, 1.85rem);
+  font-size: clamp(1.25rem, 2.2vw, 1.9rem);
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   line-height: 1.3;
   color: #fff7e2;
 }
 
 .arrival-brand-subtitle {
-  font-size: clamp(0.84rem, 1.1vw, 1rem);
+  font-size: clamp(0.85rem, 1.15vw, 1.05rem);
   font-weight: 500;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: #ebd29a;
   line-height: 1.45;
 }
@@ -54,36 +47,36 @@
 .arrival-panel {
   position: relative;
   z-index: 2;
-  width: min(25.5rem, 100%);
-  margin-block: auto;
-  margin-left: auto;
-  padding: clamp(24px, 2.6vw, 32px) clamp(22px, 2.5vw, 30px) clamp(18px, 2vw, 24px);
-  border: 1px solid rgba(214, 177, 102, 0.42);
-  border-radius: 14px;
+  align-self: flex-start;
+  width: min(430px, 100%);
+  min-height: calc(100dvh - clamp(32px, 10vh, 100px));
+  padding: clamp(28px, 4vw, 52px);
+  border: 1px solid rgba(214, 177, 102, 0.48);
+  border-bottom: 0;
+  border-radius: 44px 44px 0 0;
   background: linear-gradient(
     180deg,
-    rgba(20, 45, 36, 0.85) 0%,
-    rgba(12, 29, 23, 0.91) 100%
+    rgba(20, 46, 37, 0.91) 0%,
+    rgba(12, 30, 24, 0.96) 100%
   );
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow:
-    0 18px 44px rgba(5, 16, 12, 0.42),
-    0 4px 12px rgba(5, 16, 12, 0.26),
-    inset 0 1px 0 rgba(255, 246, 224, 0.12);
+    0 15px 60px rgba(6, 22, 18, 0.44),
+    inset 0 1px 0 rgba(255, 246, 224, 0.14);
   color: #fff6e2;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 18px;
   flex-shrink: 0;
 }
 
 .arrival-heading {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(230, 190, 118, 0.18);
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(230, 190, 118, 0.2);
 }
 
 .arrival-panel .eyebrow {
@@ -91,7 +84,7 @@
   align-items: center;
   gap: 7px;
   margin: 0;
-  font-size: 0.78125rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   line-height: 1.35;
@@ -114,27 +107,27 @@
 .arrival-panel h2 {
   margin: 0;
   font-family: var(--font-heading);
-  font-size: 1.5625rem;
+  font-size: 2rem;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.28;
   letter-spacing: 0.02em;
   color: #fff7e2;
 }
 
 .arrival-panel > :is(h1, h2) {
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(230, 190, 118, 0.18);
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(230, 190, 118, 0.2);
 }
 
 .arrival-panel form {
   display: grid;
-  gap: 14px;
+  gap: 18px;
 }
 
 .arrival-panel label {
   display: grid;
-  gap: 6px;
-  font-size: 0.875rem;
+  gap: 7px;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.01em;
@@ -143,13 +136,13 @@
 
 .arrival-panel input {
   width: 100%;
-  min-height: 44px;
-  padding: 10px 13px;
-  border: 1px solid rgba(205, 182, 134, 0.78);
+  min-height: 46px;
+  padding: 11px 13px;
+  border: 1px solid rgba(205, 182, 134, 0.8);
   border-radius: 8px;
   background: #fbf6ea;
   color: #1f392e;
-  font-size: 0.9375rem;
+  font-size: 0.95rem;
   line-height: 1.45;
   box-shadow: inset 0 1px 2px rgba(20, 42, 33, 0.06);
   transition:
@@ -193,14 +186,14 @@
 
 .arrival-panel .primary {
   width: 100%;
-  min-height: 44px;
-  margin-top: 4px;
-  padding: 10px 16px;
+  min-height: 46px;
+  margin-top: 6px;
+  padding: 11px 16px;
   border: 1px solid #efd59a;
   border-radius: 8px;
   background: linear-gradient(180deg, #e9cb8b 0%, #dab670 100%);
   color: #193126;
-  font-size: 0.9375rem;
+  font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   box-shadow: inset 0 1px 0 rgba(255, 250, 236, 0.46);
@@ -256,7 +249,7 @@
   border-radius: 7px;
   background: transparent;
   color: #ebd096;
-  font-size: 0.84375rem;
+  font-size: 0.875rem;
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -288,13 +281,13 @@
 
 .arrival-panel .muted {
   margin: 0;
-  font-size: 0.84375rem;
-  line-height: 1.6;
+  font-size: 0.85rem;
+  line-height: 1.65;
   color: #ced8c8;
 }
 
 .arrival-panel .arrival-intro {
-  margin: -2px 0 0;
+  margin: 0;
 }
 
 .arrival-panel p.error {
@@ -304,7 +297,7 @@
   border-radius: 8px;
   background: rgba(142, 46, 33, 0.3);
   color: #ffd6ca;
-  font-size: 0.84375rem;
+  font-size: 0.85rem;
   line-height: 1.5;
 }
 
@@ -331,9 +324,9 @@
 }
 
 .arrival-footer {
-  margin-top: 2px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(230, 190, 118, 0.15);
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid rgba(230, 190, 118, 0.16);
   display: flex;
   align-items: center;
 }
@@ -343,12 +336,17 @@
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  font-size: 0.8125rem;
+  font-size: 0.84375rem;
   line-height: 1.5;
-  color: rgba(214, 222, 208, 0.72);
+  color: rgba(214, 222, 208, 0.78);
   text-decoration: none;
   border-radius: 5px;
   transition: color 0.15s ease;
+}
+
+.arrival-panel > a {
+  margin-top: auto;
+  padding-top: 20px;
 }
 
 .arrival-footer a:hover,
@@ -386,13 +384,13 @@
 
 .arrival-panel.departing {
   z-index: 45;
-  animation: card-sink 0.4s cubic-bezier(0.4, 0, 0.85, 0.35) forwards;
+  animation: card-sink 0.45s cubic-bezier(0.55, 0, 0.9, 0.5) forwards;
   pointer-events: none;
 }
 
 @keyframes card-sink {
   to {
-    transform: translateY(28px) scale(0.985);
+    transform: translateY(110vh);
     opacity: 0;
   }
 }
@@ -405,25 +403,23 @@
   background: transparent;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .arrival-page {
     flex-direction: column;
     justify-content: flex-start;
-    gap: 18px;
-    padding:
-      max(20px, var(--safe-top))
-      max(18px, var(--safe-right))
-      max(22px, var(--safe-bottom))
-      max(18px, var(--safe-left));
+    align-items: stretch;
+    gap: 16px;
+    padding: max(20px, var(--safe-top)) 20px 0;
   }
-  .arrival-page > .arrival-brand {
-    align-self: flex-start;
+  .arrival-brand {
+    position: static;
     max-width: 100%;
-    padding-bottom: 0;
+    flex-shrink: 0;
+    padding: 0 4px;
     gap: 3px;
   }
   .arrival-brand-title {
-    font-size: 1.08rem;
+    font-size: 1.05rem;
     letter-spacing: 0.04em;
   }
   .arrival-brand-subtitle {
@@ -431,10 +427,12 @@
     letter-spacing: 0.04em;
   }
   .arrival-panel {
+    align-self: stretch;
     width: 100%;
-    margin: 0 auto;
-    padding: 22px 20px 18px;
-    border-radius: 12px;
+    flex: 1 0 auto;
+    min-height: 0;
+    padding: 28px;
+    border-radius: 30px 30px 0 0;
   }
 }
 

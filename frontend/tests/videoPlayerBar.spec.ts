@@ -100,14 +100,46 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
     videoEl.pause = pauseSpy;
     videoRef.value = videoEl;
 
-    // 2) Clicking the video stage toggles playback; play event removes center badge
-    await wrapper.get(".course-video-stage").trigger("click");
-    expect(playSpy).toHaveBeenCalledTimes(1);
-    paused = false;
-    videoEl.dispatchEvent(new Event("play"));
-    await flushPromises();
-    expect(wrapper.find(".course-video-center-badge").exists()).toBe(false);
-    expect(wrapper.get(".lpb-play-btn").attributes("aria-label")).toBe("暂停视频");
+    // 2) Unified click window: single-click toggles playback; fast double-click toggles fullscreen only; slow double-click (300ms) never triggers both
+    vi.useFakeTimers();
+    try {
+      await wrapper.get(".course-video-stage").trigger("click");
+      expect(playSpy).toHaveBeenCalledTimes(0);
+      vi.advanceTimersByTime(260);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      paused = false;
+      videoEl.dispatchEvent(new Event("play"));
+      await flushPromises();
+      expect(wrapper.find(".course-video-center-badge").exists()).toBe(false);
+      expect(wrapper.get(".lpb-play-btn").attributes("aria-label")).toBe("暂停视频");
+
+      // Fast double-click (120ms apart) cancels pending single-click and toggles fullscreen only
+      await wrapper.get(".course-video-stage").trigger("click");
+      vi.advanceTimersByTime(120);
+      await wrapper.get(".course-video-stage").trigger("click");
+      await wrapper.get(".course-video-stage").trigger("dblclick");
+      vi.advanceTimersByTime(300);
+      expect(pauseSpy).toHaveBeenCalledTimes(0);
+      expect(toggleFullscreen).toHaveBeenCalledTimes(1);
+      // Exit fullscreen back for remaining checks
+      await toggleFullscreen();
+      toggleFullscreen.mockClear();
+
+      // Slow double-click (300ms apart + native dblclick) must never trigger both play/pause AND fullscreen
+      await wrapper.get(".course-video-stage").trigger("click");
+      vi.advanceTimersByTime(300);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      paused = true;
+      await wrapper.get(".course-video-stage").trigger("click");
+      await wrapper.get(".course-video-stage").trigger("dblclick");
+      expect(toggleFullscreen).toHaveBeenCalledTimes(0);
+      vi.advanceTimersByTime(300);
+      expect(toggleFullscreen).toHaveBeenCalledTimes(0);
+      expect(playSpy).toHaveBeenCalledTimes(2);
+      paused = false;
+    } finally {
+      vi.useRealTimers();
+    }
 
     // 3) Keyboard seeking on progress slider invokes video.seekVideo cleanly
     const slider = wrapper.get('.lpb-seg-track-wrap[role="slider"]');
@@ -118,7 +150,7 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
     await slider.trigger("keydown", { key: "Home" });
     expect(seekSpy).toHaveBeenLastCalledWith(0);
 
-    // 4) Speed menu updates playbackRate and closes on selection
+    // 4) Speed menu updates playbackRate, closes, and returns focus to speed trigger button
     await wrapper.get(".lpb-speed-btn").trigger("click");
     expect(wrapper.get(".lesson-player-bar").attributes("data-escape-layer")).toBe("true");
     const opt15 = wrapper
@@ -129,6 +161,7 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
     expect(videoEl.playbackRate).toBe(1.5);
     expect(wrapper.get(".lpb-speed-btn").text().trim()).toBe("1.5x");
     expect(localStorage.getItem("video-speed")).toBe("1.5");
+    expect(document.activeElement).toBe(wrapper.get(".lpb-speed-btn").element);
 
     // 5) Volume mute toggle updates video.muted & icon state
     await wrapper.get(".lpb-vol-btn").trigger("click");
@@ -144,6 +177,16 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
     await wrapper.get(".lpb-full-btn").trigger("click");
     expect(toggleFullscreen).toHaveBeenCalledTimes(1);
     expect(wrapper.get(".lpb-full-btn").attributes("aria-pressed")).toBe("true");
+
+    // 7) Fatal MediaError (decode/src not supported) disables playback and reports truthful message
+    Object.defineProperty(videoEl, "error", {
+      value: { code: 4 },
+      configurable: true,
+    });
+    videoEl.dispatchEvent(new Event("error"));
+    await flushPromises();
+    expect(wrapper.get(".lpb-subtitle.is-error").text()).toContain("不支持此视频格式");
+    expect((wrapper.get(".lpb-play-btn").element as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("handles Escape to close speed popover cleanly and Spacebar play/pause without intercepting typing", async () => {
@@ -197,5 +240,70 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
     await flushPromises();
     expect(escEvt.defaultPrevented).toBe(true);
     expect(wrapper.find(".lpb-speed-popover").exists()).toBe(false);
+  });
+
+  it("offers an in-place retry action when video blob download fails", async () => {
+    const sidebar = createWorkspaceSidebar();
+    const mediaBlob = ref("");
+    const mediaError = ref("网络连接中断，视频加载失败");
+    const mediaLoading = ref(false);
+    const onRetryMedia = vi.fn();
+    const Host = defineComponent({
+      setup() {
+        provideWorkspaceSidebar(sidebar);
+        return () =>
+          h(LessonMaterial, {
+            material: {
+              id: 707,
+              title: "循环与街灯演示",
+              kind: "video",
+              status: "ready",
+              duration_seconds: 120,
+              pages: [],
+            } as never,
+            fileUrl: "/api/materials/707/file?classroom_id=1",
+            usesPdfReader: false,
+            pdfPage: 1,
+            pageIndex: 0,
+            mediaBlob: mediaBlob.value,
+            mediaError: mediaError.value,
+            mediaLoading: mediaLoading.value,
+            video: {
+              videoElement: ref<HTMLVideoElement>(),
+              videoTime: ref(0),
+              videoDuration: ref(120),
+              restoreVideoPosition: vi.fn(),
+              updateTime: vi.fn(),
+              seekVideo: vi.fn(),
+              flushVideoProgress: vi.fn(),
+              resetVideo: vi.fn(),
+            } as unknown as ReturnType<typeof useLessonVideo>,
+            onRetryMedia,
+          });
+      },
+    });
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    expect(wrapper.get(".video-load-notice").text()).toContain("网络连接中断");
+    const retryBtn = wrapper.get(".video-retry-btn");
+    expect((retryBtn.element as HTMLButtonElement).disabled).toBe(false);
+    await retryBtn.trigger("click");
+    expect(onRetryMedia).toHaveBeenCalledTimes(1);
+
+    mediaLoading.value = true;
+    await flushPromises();
+    expect((wrapper.get(".video-retry-btn").element as HTMLButtonElement).disabled).toBe(true);
+
+    mediaLoading.value = false;
+    mediaError.value = "";
+    mediaBlob.value = "blob:http://localhost/recovered-video";
+    await flushPromises();
+    expect(wrapper.find(".video-load-notice").exists()).toBe(false);
+    expect(wrapper.find("video.course-video").exists()).toBe(true);
   });
 });

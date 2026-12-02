@@ -1,5 +1,9 @@
 <template>
-  <form class="password-form" @submit.prevent="submit">
+  <form
+    class="password-form"
+    :class="initialSetup ? 'is-arrival' : 'is-workspace'"
+    @submit.prevent="submit"
+  >
     <h3 v-if="!compact" class="game-card-title"><GameIcon name="settings" />修改密码</h3>
     <p v-if="!initialSetup" class="password-hint">修改后其他设备需要重新登录。</p>
     <label v-if="!initialSetup">当前密码<input v-model="currentPassword" type="password" autocomplete="current-password" maxlength="200" required :disabled="busy" /></label>
@@ -137,82 +141,82 @@ async function submit() {
 }
 
 /* Host 1: Frosted deep-pine arrival card (initial password setup). */
-:global(.arrival-panel) .password-form {
+.password-form.is-arrival {
   padding: 0;
   max-width: none;
-  gap: 14px;
+  gap: 16px;
 }
 
-:global(.arrival-panel) .password-hint {
+.password-form.is-arrival .password-hint {
   color: #ced8c8;
   font-size: 0.84375rem;
 }
 
-:global(.arrival-panel) .password-form input[aria-invalid="true"] {
+.password-form.is-arrival input[aria-invalid="true"] {
   border-color: #e27d6b;
   background: #fff8f5;
 }
 
-:global(.arrival-panel) .password-form small.error {
+.password-form.is-arrival small.error {
   color: #ffbfb2;
 }
 
-:global(.arrival-panel) .password-form p.error {
+.password-form.is-arrival p.error {
   border-color: rgba(235, 134, 114, 0.44);
   background: rgba(142, 46, 33, 0.3);
   color: #ffd6ca;
   font-size: 0.84375rem;
 }
 
-:global(.arrival-panel) .password-success {
+.password-form.is-arrival .password-success {
   border-color: rgba(230, 190, 118, 0.34);
   background: rgba(230, 190, 118, 0.12);
   color: #f8e5b8;
 }
 
 /* Host 2: Warm-paper SettingsPanel workspace. */
-:global(.game-workspace) .password-form {
+.password-form.is-workspace {
   padding: 0;
   max-width: 30rem;
   gap: 12px;
 }
 
-:global(.game-workspace) .password-form h3 {
+.password-form.is-workspace h3 {
   margin-bottom: 2px;
 }
 
-:global(.game-workspace) .password-hint {
+.password-form.is-workspace .password-hint {
   margin-top: -6px;
-  color: var(--game-muted);
-  font-size: var(--game-label-size);
+  color: var(--game-muted, #6b6150);
+  font-size: var(--game-label-size, 0.875rem);
 }
 
-:global(.game-workspace) .password-form label {
-  font-size: var(--game-label-size);
+.password-form.is-workspace label {
+  font-size: var(--game-label-size, 0.875rem);
   font-weight: 600;
-  color: var(--game-ink);
+  color: var(--game-ink, #513b28);
 }
 
-:global(.game-workspace) .password-form :is(input, button) {
-  min-height: var(--game-control-height);
+.password-form.is-workspace :is(input, button) {
+  min-height: var(--game-control-height, 34px);
 }
 
-:global(.game-workspace) .password-form input[aria-invalid="true"] {
+.password-form.is-workspace .password-field input[aria-invalid="true"] {
   border-color: #b43827;
   background-color: #fffaf8;
 }
 
-:global(.game-workspace) .password-form small {
-  font-size: var(--game-caption-size);
+.password-form.is-workspace small {
+  font-size: var(--game-caption-size, 0.8125rem);
 }
 
-:global(.game-workspace) .password-form p.error,
-:global(.game-workspace) .password-success {
-  border-radius: var(--game-control-radius);
-  font-size: var(--game-label-size);
+.password-form.is-workspace p.error,
+.password-form.is-workspace .password-success {
+  border-radius: var(--game-control-radius, 8px);
+  font-size: var(--game-label-size, 0.875rem);
 }
 
-:global(.game-workspace) .password-form button[type="submit"] {
+.password-form.is-workspace button[type="submit"] {
   justify-self: start;
   padding-inline: 16px;
 }

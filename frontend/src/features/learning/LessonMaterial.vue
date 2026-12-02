@@ -107,7 +107,6 @@
           class="course-video-stage"
           :class="{ 'is-paused': !videoPlaying && !videoBuffering }"
           @click="onVideoStageClick"
-          @dblclick="onVideoStageDblClick"
         >
           <video
             :ref="setVideoElement"
@@ -145,9 +144,22 @@
             <GameIcon name="play" />
           </span>
         </div>
-        <p v-if="material.kind === 'video' && !mediaBlob" class="notice">
-          {{ mediaError || "正在加载视频…" }}
-        </p>
+        <div
+          v-if="material.kind === 'video' && !mediaBlob"
+          class="video-load-notice"
+          :role="mediaError ? 'alert' : 'status'"
+        >
+          <p class="notice">{{ mediaError || "正在加载视频…" }}</p>
+          <button
+            v-if="mediaError"
+            type="button"
+            class="video-retry-btn"
+            :disabled="mediaLoading"
+            @click="emit('retryMedia')"
+          >
+            重试加载视频
+          </button>
+        </div>
         <p
           v-if="!material.pages.length && !['video'].includes(material.kind) && !stageOverlayActive"
           class="learning-empty"
@@ -168,6 +180,7 @@
           :volume="videoVolume"
           :muted="videoMuted"
           :error="videoLoadError"
+          :fatal-error="videoFatalError"
           :compact="compact"
           :fullscreen-target="resolveReadingCard"
           @toggle-play="onVideoTogglePlay"
@@ -220,6 +233,7 @@ import {
   computed,
   defineAsyncComponent,
   nextTick,
+  onBeforeUnmount,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -254,6 +268,7 @@ const props = withDefaults(
     pageIndex: number;
     mediaBlob: string;
     mediaError: string;
+    mediaLoading?: boolean;
     video: ReturnType<typeof useLessonVideo>;
     exerciseActive?: boolean;
     exerciseTitle?: string;
@@ -279,6 +294,7 @@ const props = withDefaults(
     fullscreenTarget?: () => HTMLElement | undefined;
   }>(),
   {
+    mediaLoading: false,
     exerciseActive: false,
     summaryActive: false,
     hasTopBanner: false,
@@ -364,6 +380,7 @@ const emit = defineEmits<{
   index: [index: number];
   timeline: [segments: LectureSegment[]];
   videoElement: [element: HTMLVideoElement | undefined];
+  retryMedia: [];
   turnPrev: [];
   turnNext: [];
   selectExercise: [pageId: number];
@@ -422,7 +439,16 @@ const videoSpeed = ref(parseSavedVideoSpeed());
 const videoVolume = ref(parseSavedVideoVolume());
 const videoMuted = ref(readVideoPref(VIDEO_MUTED_KEY) === "true");
 const videoLoadError = ref("");
+const videoFatalError = ref(false);
 let lastNonZeroVideoVolume = videoVolume.value > 0 ? videoVolume.value : 80;
+let stageClickTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearStageClickTimer() {
+  if (stageClickTimer !== undefined) {
+    clearTimeout(stageClickTimer);
+    stageClickTimer = undefined;
+  }
+}
 
 function activeVideoEl(): HTMLVideoElement | undefined {
   return props.video.videoElement.value ?? localVideoEl.value;
@@ -498,12 +524,14 @@ function syncVideoPlayback() {
 function onVideoPlaying() {
   videoBuffering.value = false;
   videoLoadError.value = "";
+  videoFatalError.value = false;
   syncVideoPlayback();
 }
 
 function onVideoCanPlay() {
   videoBuffering.value = false;
   videoLoadError.value = "";
+  videoFatalError.value = false;
   syncVideoMetrics();
 }
 
@@ -526,25 +554,49 @@ function onVideoLoadedMetadata(event: Event) {
   const el = event.target as HTMLVideoElement | null;
   if (el) applyVideoPreferences(el);
   videoLoadError.value = "";
+  videoFatalError.value = false;
   syncVideoMetrics();
 }
 
 function onVideoError() {
+  clearStageClickTimer();
   videoBuffering.value = false;
   videoPlaying.value = false;
-  videoLoadError.value = "视频加载或播放失败，请稍后重试。";
+  const code = activeVideoEl()?.error?.code;
+  if (code === 3 || code === 4) {
+    videoFatalError.value = true;
+    videoLoadError.value = "当前浏览器不支持此视频格式或视频解码失败。";
+  } else {
+    videoFatalError.value = false;
+    videoLoadError.value = "视频加载中断，可点击播放重试。";
+  }
 }
 
 function onVideoTogglePlay() {
   const el = activeVideoEl();
-  if (!el) return;
+  if (!el || videoFatalError.value) return;
   if (el.paused || el.ended) {
     videoLoadError.value = "";
+    if (el.error) {
+      el.load?.();
+    }
     const promise = el.play?.();
     if (promise && typeof promise.catch === "function") {
-      void promise.catch(() => {
+      void promise.catch((err: unknown) => {
+        const name =
+          err && typeof err === "object" && "name" in err
+            ? String((err as { name?: unknown }).name)
+            : "";
+        if (name === "AbortError") return;
         videoPlaying.value = false;
-        videoLoadError.value = "当前浏览器阻止了视频播放，请再点击播放。";
+        if (name === "NotAllowedError") {
+          videoLoadError.value = "当前浏览器阻止了自动播放，请再次点击播放。";
+        } else if (name === "NotSupportedError") {
+          videoFatalError.value = true;
+          videoLoadError.value = "当前浏览器不支持此视频格式或视频解码失败。";
+        } else {
+          videoLoadError.value = "视频播放失败，请稍后重试。";
+        }
       });
     }
   } else {
@@ -552,12 +604,18 @@ function onVideoTogglePlay() {
   }
 }
 
-function onVideoStageClick() {
-  onVideoTogglePlay();
-}
+const STAGE_DOUBLE_CLICK_MS = 260;
 
-function onVideoStageDblClick() {
-  void videoBarRef.value?.toggleFullscreen();
+function onVideoStageClick() {
+  if (stageClickTimer !== undefined) {
+    clearStageClickTimer();
+    void videoBarRef.value?.toggleFullscreen();
+    return;
+  }
+  stageClickTimer = setTimeout(() => {
+    stageClickTimer = undefined;
+    onVideoTogglePlay();
+  }, STAGE_DOUBLE_CLICK_MS);
 }
 
 function onVideoSeek(seconds: number) {
@@ -612,14 +670,20 @@ function onVideoToggleMute() {
 watch(
   () => [props.material.id, props.mediaBlob],
   () => {
+    clearStageClickTimer();
     videoPlaying.value = false;
     videoBuffering.value = false;
     videoCurrentTime.value = 0;
     videoDuration.value = props.material.duration_seconds ?? 0;
     videoBufferedRatio.value = 0;
     videoLoadError.value = "";
+    videoFatalError.value = false;
   },
 );
+
+onBeforeUnmount(() => {
+  clearStageClickTimer();
+});
 
 watch(
   () => props.video?.videoTime?.value,

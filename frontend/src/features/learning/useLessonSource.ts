@@ -28,6 +28,7 @@ export function useLessonSource(context: LessonSourceContext) {
   const deferredRestorePage = ref<number | null>(null);
   const mediaBlob = ref("");
   const mediaError = ref("");
+  const mediaLoading = ref(false);
   let restoredTextIndex = 0;
   let generation = 0;
   let citationGeneration = 0;
@@ -54,6 +55,7 @@ export function useLessonSource(context: LessonSourceContext) {
     if (mediaBlob.value) URL.revokeObjectURL(mediaBlob.value);
     mediaBlob.value = "";
     mediaError.value = "";
+    mediaLoading.value = false;
   }
 
   function selectPage(page: number) {
@@ -136,15 +138,41 @@ export function useLessonSource(context: LessonSourceContext) {
 
   async function loadMedia(request: number) {
     if (material.value?.kind !== "video") return;
-    mediaController = new AbortController();
+    mediaController?.abort();
+    const controller = new AbortController();
+    mediaController = controller;
+    mediaLoading.value = true;
+    mediaError.value = "";
     try {
-      const blob = await api.blob(fileUrl.value, mediaController.signal);
-      if (current(request)) mediaBlob.value = URL.createObjectURL(blob);
+      const blob = await api.blob(fileUrl.value, controller.signal);
+      if (current(request) && mediaController === controller) {
+        mediaBlob.value = URL.createObjectURL(blob);
+      }
     } catch (cause) {
-      if (current(request))
+      if (
+        current(request) &&
+        mediaController === controller &&
+        !controller.signal.aborted
+      ) {
         mediaError.value =
           cause instanceof Error ? cause.message : "视频不可用";
+      }
+    } finally {
+      if (current(request) && mediaController === controller) {
+        mediaLoading.value = false;
+      }
     }
+  }
+
+  async function retryMedia() {
+    if (
+      material.value?.kind !== "video" ||
+      mediaBlob.value ||
+      mediaLoading.value
+    ) {
+      return;
+    }
+    await loadMedia(generation);
   }
 
   async function load() {
@@ -223,6 +251,7 @@ export function useLessonSource(context: LessonSourceContext) {
     deferredRestorePage,
     mediaBlob,
     mediaError,
+    mediaLoading,
     currentPage,
     usesPdfReader,
     readingKey,
@@ -230,6 +259,7 @@ export function useLessonSource(context: LessonSourceContext) {
     currentOwner,
     generation: () => generation,
     load,
+    retryMedia,
     selectPage,
     reconcilePdfTotalPages,
     showCitation,

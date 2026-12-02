@@ -122,4 +122,31 @@ describe("lesson source request ownership", () => {
     expect(await pending).toBe(false);
     expect(source.material.value?.id).toBe(3);
   });
+
+  it("retries failed video blob download cleanly via retryMedia", async () => {
+    vi.spyOn(api, "get").mockResolvedValue(material(7, "video"));
+    const retryDownload = deferred<Blob>();
+    const blobSpy = vi
+      .spyOn(api, "blob")
+      .mockRejectedValueOnce(new Error("网络断开"))
+      .mockReturnValueOnce(retryDownload.promise);
+    const { source } = setup();
+    await source.load();
+    expect(source.mediaBlob.value).toBe("");
+    expect(source.mediaError.value).toBe("网络断开");
+    expect(source.mediaLoading.value).toBe(false);
+
+    const pendingRetry = source.retryMedia();
+    expect(source.mediaLoading.value).toBe(true);
+    expect(source.mediaError.value).toBe("");
+    // Duplicate clicks while loading do not fire parallel blob requests
+    await source.retryMedia();
+    expect(blobSpy).toHaveBeenCalledTimes(2);
+
+    retryDownload.resolve(new Blob(["recovered"]));
+    await pendingRetry;
+    expect(source.mediaLoading.value).toBe(false);
+    expect(source.mediaError.value).toBe("");
+    expect(source.mediaBlob.value).toBe("blob:current");
+  });
 });

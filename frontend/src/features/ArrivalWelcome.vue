@@ -418,11 +418,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
     transition: none;
   }
 }
-:global([data-reduced-motion="true"]) .welcome-footer {
+</style>
+<style>
+html[data-reduced-motion="true"] .arrival-welcome .welcome-footer {
   animation: none;
 }
-:global([data-reduced-motion="true"]) .welcome-progress-fill,
-:global([data-reduced-motion="true"]) .welcome-panel > button {
+html[data-reduced-motion="true"] .arrival-welcome .welcome-progress-fill,
+html[data-reduced-motion="true"] .arrival-welcome .welcome-panel > button {
   transition: none;
 }
 </style>

@@ -58,5 +58,7 @@ button.library-card.is-disabled { background:#f3eee3; border-color:#ddd2bc; }
 .library-card.is-disabled .library-card-action { color:var(--game-muted); font-weight:500; }
 .library-card-action svg { width:16px; height:16px; }
 @media (prefers-reduced-motion: reduce) { button.library-card { transition:none; } }
-:global(html[data-reduced-motion="true"]) button.library-card { transition:none; }
+</style>
+<style>
+html[data-reduced-motion="true"] button.library-card { transition:none; }
 </style>

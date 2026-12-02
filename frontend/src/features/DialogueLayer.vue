@@ -115,3 +115,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped src="./world/dialogueUi.css"></style>
+<style>
+html[data-reduced-motion="true"] .dialogue-layer .dialogue-actions {
+  animation: none;
+}
+</style>

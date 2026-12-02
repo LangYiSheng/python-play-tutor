@@ -474,6 +474,11 @@ def compute_asset_version() -> str:
     digest = hashlib.sha256()
     for name in ('town_tiles.png', 'water_anim.png', 'town_tiles.json'):
         digest.update((OUT_TILESET / name).read_bytes())
+    portraits_dir = PIXEL / 'portraits/galgame'
+    if portraits_dir.is_dir():
+        for portrait in sorted(portraits_dir.glob('*.png')):
+            digest.update(portrait.name.encode('utf-8'))
+            digest.update(portrait.read_bytes())
     return digest.hexdigest()[:10]
 
 
