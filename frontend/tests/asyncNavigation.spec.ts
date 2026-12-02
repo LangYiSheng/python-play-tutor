@@ -140,6 +140,20 @@ describe("pending world interactions", () => {
     expect(createWorld).toHaveBeenCalledTimes(1);
   });
   it("renders world interaction hints with a separated keycap badge and action label", async () => {
+    let coarse = false;
+    let onPointerChange: (() => void) | undefined;
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        get matches() {
+          return coarse;
+        },
+        addEventListener: vi.fn((_event: string, cb: () => void) => {
+          onPointerChange = cb;
+        }),
+        removeEventListener: vi.fn(),
+      })),
+    );
     const { callbacks, wrapper } = await canvas();
     expect(wrapper.find(".world-hint").exists()).toBe(false);
     callbacks.hint("E · 向小禾打招呼");
@@ -147,11 +161,21 @@ describe("pending world interactions", () => {
     expect(wrapper.get(".world-hint").classes()).toContain("has-key");
     expect(wrapper.get(".world-hint-key").text()).toBe("E");
     expect(wrapper.get(".world-hint-label").text()).toBe("向小禾打招呼");
+    expect(wrapper.get(".world-hint").text()).toBe("E · 向小禾打招呼");
+
+    coarse = true;
+    onPointerChange?.();
+    await flushPromises();
+    expect(wrapper.get(".world-hint-key").text()).toBe("互动");
+    expect(wrapper.get(".world-hint-label").text()).toBe("向小禾打招呼");
+    expect(wrapper.get(".world-hint").text()).toBe("互动 · 向小禾打招呼");
 
     callbacks.hint("自定义提示文案");
     await flushPromises();
+    expect(wrapper.get(".world-hint").classes()).not.toContain("has-key");
     expect(wrapper.find(".world-hint-key").exists()).toBe(false);
     expect(wrapper.get(".world-hint-label").text()).toBe("自定义提示文案");
+    expect(wrapper.get(".world-hint").text()).toBe("自定义提示文案");
 
     callbacks.hint("");
     await flushPromises();

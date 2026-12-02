@@ -139,8 +139,9 @@
       role="status"
       aria-live="polite"
     >
-      <kbd v-if="parsedHint.key" class="world-hint-key">{{ parsedHint.key }}</kbd>
-      <span class="world-hint-label">{{ parsedHint.label }}</span>
+      <kbd v-if="parsedHint.key" class="world-hint-key">{{ parsedHint.key }}</kbd
+      ><span v-if="parsedHint.key" class="sr-only"> · </span
+      ><span class="world-hint-label">{{ parsedHint.label }}</span>
     </p>
   </Transition>
 </template>
@@ -224,9 +225,7 @@ function updatePointer() {
 }
 const displayHint = computed(() =>
   touchInput.value
-    ? hint.value
-        .replace(/^E · /, "互动 · ")
-
+    ? hint.value.replace(/^E\s*·\s*/, "互动 · ")
     : hint.value,
 );
 const parsedHint = computed(() => {
