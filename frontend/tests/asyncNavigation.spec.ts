@@ -139,6 +139,24 @@ describe("pending world interactions", () => {
     expect(handle.mute).toHaveBeenLastCalledWith(false);
     expect(createWorld).toHaveBeenCalledTimes(1);
   });
+  it("renders world interaction hints with a separated keycap badge and action label", async () => {
+    const { callbacks, wrapper } = await canvas();
+    expect(wrapper.find(".world-hint").exists()).toBe(false);
+    callbacks.hint("E · 向小禾打招呼");
+    await flushPromises();
+    expect(wrapper.get(".world-hint").classes()).toContain("has-key");
+    expect(wrapper.get(".world-hint-key").text()).toBe("E");
+    expect(wrapper.get(".world-hint-label").text()).toBe("向小禾打招呼");
+
+    callbacks.hint("自定义提示文案");
+    await flushPromises();
+    expect(wrapper.find(".world-hint-key").exists()).toBe(false);
+    expect(wrapper.get(".world-hint-label").text()).toBe("自定义提示文案");
+
+    callbacks.hint("");
+    await flushPromises();
+    expect(wrapper.find(".world-hint").exists()).toBe(false);
+  });
   it("snapshots the current sprite for the map synchronously without saving or changing server coordinates", async () => {
     const request = vi.spyOn(api, "request").mockResolvedValue(undefined);
     const { callbacks, wrapper, getMapPosition } = await canvas();

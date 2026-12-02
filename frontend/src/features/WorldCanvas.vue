@@ -131,7 +131,18 @@
       <GameIcon name="arrowDown"/>
     </button>
   </div>
-  <p v-show="!paused && displayHint" class="world-hint">{{ displayHint }}</p>
+  <Transition name="world-hint">
+    <p
+      v-if="!paused && parsedHint"
+      class="world-hint"
+      :class="{ 'has-key': Boolean(parsedHint.key) }"
+      role="status"
+      aria-live="polite"
+    >
+      <kbd v-if="parsedHint.key" class="world-hint-key">{{ parsedHint.key }}</kbd>
+      <span class="world-hint-label">{{ parsedHint.label }}</span>
+    </p>
+  </Transition>
 </template>
 <script setup lang="ts">
 import { useUiPreferences } from "../shared/uiPreferences";
@@ -218,6 +229,15 @@ const displayHint = computed(() =>
 
     : hint.value,
 );
+const parsedHint = computed(() => {
+  const text = displayHint.value.trim();
+  if (!text) return null;
+  const match = /^(E|互动)\s*·\s*(.+)$/.exec(text);
+  if (match) {
+    return { key: match[1]!, label: match[2]! };
+  }
+  return { key: "", label: text };
+});
 const locationLabel = ref("");
 let locationTimer: ReturnType<typeof setTimeout> | undefined;
 watch(() => session.world?.player.map_key, (key, previous) => {

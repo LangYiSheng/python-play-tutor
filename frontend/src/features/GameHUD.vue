@@ -10,20 +10,42 @@
       </div>
     </header>
     <aside v-if="tracked" class="quest-tracker" aria-label="当前目标">
-      <h2 class="quest-heading"><ChapterNumber :number="tracked.chapter.order_index"/> <span>{{ tracked.chapter.title }}</span></h2>
+      <div class="quest-header">
+        <h2 class="quest-heading">
+          <ChapterNumber :number="tracked.chapter.order_index" />
+          <span class="quest-chapter-title" :title="tracked.chapter.title">{{ tracked.chapter.title }}</span>
+        </h2>
+      </div>
       <p class="quest-next" aria-live="polite">{{ tracked.title }}</p>
       <div class="quest-actions">
+        <button type="button" class="quest-go" @click="$emit('guide', tracked.target)">
+          <GameIcon name="compass" /><span>立即前往</span>
+        </button>
         <div v-if="goals.length > 1" class="quest-pager" role="group" aria-label="追踪目标">
-          <button aria-label="上一个追踪目标" title="上一个目标" @click="cycle(-1)"><GameIcon name="chevron" class="previous"/></button>
+          <button type="button" aria-label="上一个追踪目标" title="上一个目标" @click="cycle(-1)">
+            <GameIcon name="chevron" class="previous" />
+          </button>
           <span>{{ goals.indexOf(tracked) + 1 }} / {{ goals.length }}</span>
-          <button aria-label="切换追踪目标" title="下一个目标" @click="cycle(1)"><GameIcon name="chevron"/></button>
+          <button type="button" aria-label="切换追踪目标" title="下一个目标" @click="cycle(1)">
+            <GameIcon name="chevron" />
+          </button>
         </div>
-        <button class="quest-go" @click="$emit('guide', tracked.target)"><GameIcon name="compass"/>立即前往</button>
       </div>
     </aside>
-    <aside v-else-if="finished || pendingPaper" class="quest-tracker" aria-label="当前目标">
-      <h2 class="quest-heading"><GameIcon :name="finished ? 'check' : 'journal'"/>{{ finished ? '任务已全部完成' : '测验已交卷' }}</h2>
-      <p class="quest-next" aria-live="polite">{{ finished ? '可以逛逛小镇，等老师发布新任务。' : pendingPaper?.grading_status === 'attention' ? '等待老师核查测验结果。' : '正在批改，可以先逛逛小镇。' }}</p>
+    <aside v-else-if="finished || pendingPaper" class="quest-tracker quest-tracker--status" aria-label="当前目标">
+      <h2 class="quest-heading">
+        <GameIcon :name="finished ? 'check' : 'journal'" />
+        <span>{{ finished ? '任务已全部完成' : '测验已交卷' }}</span>
+      </h2>
+      <p class="quest-next" aria-live="polite">
+        {{
+          finished
+            ? '可以逛逛小镇，等老师发布新任务。'
+            : pendingPaper?.grading_status === 'attention'
+              ? '等待老师核查测验结果。'
+              : '正在批改，可以先逛逛小镇。'
+        }}
+      </p>
     </aside>
     <nav class="hud-dock" aria-label="小镇菜单">
       <button data-world-focus @click="session.open({ kind: 'journal' })">

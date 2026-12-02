@@ -238,13 +238,8 @@
             type="button"
             class="lpb-ctrl-btn lpb-play-btn"
             :aria-label="effectiveAudio.playing ? '暂停讲解' : '播放讲解'"
-            :title="effectiveAudio.playing ? '暂停讲解' : '播放讲解'"
-            :disabled="
-              stageOverlayActive ||
-              !effectiveAudio.canPlay ||
-              !effectiveAudio.hasClip ||
-              pageReady === false
-            "
+            :title="effectiveAudio.playing ? '暂停讲解（空格）' : '播放讲解（空格）'"
+            :disabled="!canToggleAudioPlay"
             @click="emit('togglePlay')"
           >
             <GameIcon :name="effectiveAudio.playing ? 'pause' : 'play'" />
@@ -613,6 +608,7 @@ import {
   type LessonFlowSlideItem,
 } from "./useLessonFlow";
 import { useWorkspaceFullscreen } from "./workspaceFullscreen";
+import { isSpaceKey, isSpaceShortcutBlocked } from "./playbackShortcut";
 import "./lessonPlayerBar.css";
 
 interface TrackSlideEntry {
@@ -831,6 +827,15 @@ const stageOverlayActive = computed(
 );
 
 const showAudioControls = computed(() => effectiveAudio.value.hasPlayableAudio);
+
+const canToggleAudioPlay = computed(
+  () =>
+    showAudioControls.value &&
+    !stageOverlayActive.value &&
+    effectiveAudio.value.canPlay &&
+    effectiveAudio.value.hasClip &&
+    props.pageReady !== false,
+);
 
 const showSubtitleRow = computed(() => {
   if (stageOverlayActive.value) return false;
@@ -2337,6 +2342,22 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
+  if (isSpaceKey(event)) {
+    if (
+      !canToggleAudioPlay.value ||
+      editingPageJump.value ||
+      openMenu.value === "kp" ||
+      openMenu.value === "speed" ||
+      isSpaceShortcutBlocked(event, rootRef.value)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) {
+      emit("togglePlay");
+    }
+    return;
+  }
   if (event.key !== "Escape" || event.isComposing) return;
   if (openMenu.value !== null) {
     const restoreVolFocus = openMenu.value === "vol" && isFocusInsideVol();

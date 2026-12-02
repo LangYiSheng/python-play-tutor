@@ -164,6 +164,8 @@ import {
   computed,
   defineAsyncComponent,
   nextTick,
+  onBeforeUnmount,
+  onMounted,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -176,6 +178,7 @@ import LectureStage, {
   type LectureAudioState,
 } from "./LectureStage.vue";
 import LessonPlayerBar from "./LessonPlayerBar.vue";
+import { isSpaceKey, isSpaceShortcutBlocked } from "./playbackShortcut";
 import type {
   FlowKey,
   LessonFlowGroup,
@@ -322,6 +325,28 @@ const currentPage = computed(() => props.material.pages[props.pageIndex]);
 function setVideoElement(element: Element | ComponentPublicInstance | null) {
   emit("videoElement", element instanceof HTMLVideoElement ? element : undefined);
 }
+function onVideoSpaceKeydown(event: KeyboardEvent) {
+  if (!isSpaceKey(event) || props.material.kind !== "video" || !props.mediaBlob) {
+    return;
+  }
+  const videoEl = props.video.videoElement.value;
+  if (!videoEl || isSpaceShortcutBlocked(event, readingCardRef.value)) {
+    return;
+  }
+  event.preventDefault();
+  if (event.repeat) return;
+  if (videoEl.paused) {
+    void videoEl.play?.()?.catch(() => {});
+  } else {
+    videoEl.pause?.();
+  }
+}
+onMounted(() => {
+  window.addEventListener("keydown", onVideoSpaceKeydown);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onVideoSpaceKeydown);
+});
 function openLecturePage(pageNo: number) {
   if (props.hasFlow) {
     emit("page", pageNo);

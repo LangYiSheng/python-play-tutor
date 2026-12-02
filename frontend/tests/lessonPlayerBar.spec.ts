@@ -1946,4 +1946,214 @@ describe("LessonWorkspace unified player bar integration", () => {
     await flushPromises();
     expect(closeWorkspace).toHaveBeenCalledTimes(1);
   });
+
+  it("supports Spacebar play/pause on narrated slides while ignoring typing, buttons, overlays, and hidden panes", async () => {
+    const audioState: LectureAudioState = {
+      ...createEmptyLectureState(),
+      hasNarration: true,
+      hasPlayableAudio: true,
+      canPlay: true,
+      hasClip: true,
+      playing: false,
+      playablePages: [1, 2],
+      durations: { 1: 15, 2: 20 },
+      timeline: [
+        { pageNo: 1, start: 0, seconds: 15 },
+        { pageNo: 2, start: 15, seconds: 20 },
+      ],
+      totalDuration: 35,
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const externalTextarea = document.createElement("textarea");
+    document.body.appendChild(externalTextarea);
+
+    const wrapper = mount(LessonPlayerBar, {
+      attachTo: host,
+      props: {
+        materialId: 101,
+        title: "第一章讲义",
+        currentSlidePage: 1,
+        totalSlides: 2,
+        pageReady: true,
+        audioState,
+      },
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    expect(wrapper.get(".lpb-play-btn").attributes("title")).toBe("播放讲解（空格）");
+
+    // 1) Pressing Space when focus is on body toggles play/pause and prevents scroll
+    const playEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(playEvent);
+    expect(playEvent.defaultPrevented).toBe(true);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(1);
+
+    // 2) Key repeat prevents scroll without double-toggling
+    const repeatEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(repeatEvent);
+    expect(repeatEvent.defaultPrevented).toBe(true);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(1);
+
+    // 3) Pressing Space while focused on the progress track slider still toggles play/pause
+    const trackEl = wrapper.get(".lpb-seg-track-wrap").element as HTMLElement;
+    trackEl.focus();
+    const trackSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    trackEl.dispatchEvent(trackSpace);
+    expect(trackSpace.defaultPrevented).toBe(true);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(2);
+
+    // 4) Pressing Space while focused on a button (including play button) lets native button handling run without double-emitting
+    const playBtnEl = wrapper.get(".lpb-play-btn").element as HTMLButtonElement;
+    playBtnEl.focus();
+    const buttonSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    playBtnEl.dispatchEvent(buttonSpace);
+    expect(buttonSpace.defaultPrevented).toBe(false);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(2);
+
+    // 5) Typing Space in a textarea (e.g., AI assistant input) is never intercepted
+    externalTextarea.focus();
+    const inputSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    externalTextarea.dispatchEvent(inputSpace);
+    expect(inputSpace.defaultPrevented).toBe(false);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(2);
+    externalTextarea.blur();
+
+    // 6) Inline exercise overlay blocks Spacebar playback shortcut
+    await wrapper.setProps({ exerciseActive: true });
+    const exerciseSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(exerciseSpace);
+    expect(exerciseSpace.defaultPrevented).toBe(false);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(2);
+
+    // 7) Hidden reading pane (compact tab switch) blocks Spacebar playback shortcut
+    await wrapper.setProps({ exerciseActive: false });
+    host.setAttribute("hidden", "");
+    const hiddenSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(hiddenSpace);
+    expect(hiddenSpace.defaultPrevented).toBe(false);
+    expect(wrapper.emitted("togglePlay")).toHaveLength(2);
+
+    host.removeAttribute("hidden");
+    await wrapper.setProps({
+      audioState: { ...audioState, playing: true },
+    });
+    expect(wrapper.get(".lpb-play-btn").attributes("title")).toBe("暂停讲解（空格）");
+
+    externalTextarea.remove();
+    host.remove();
+  });
+
+  it("supports Spacebar play/pause for video materials in LessonMaterial when focus is outside interactive controls", async () => {
+    const videoRef = ref<HTMLVideoElement | undefined>(undefined);
+    const playSpy = vi.fn(() => Promise.resolve());
+    const pauseSpy = vi.fn();
+    let paused = true;
+
+    const wrapper = mount(LessonMaterial, {
+      attachTo: document.body,
+      props: {
+        material: {
+          id: 505,
+          title: "演示视频",
+          kind: "video",
+          status: "ready",
+          pages: [],
+        } as never,
+        fileUrl: "",
+        usesPdfReader: false,
+        pdfPage: 1,
+        pageIndex: 0,
+        mediaBlob: "blob:demo-video",
+        mediaError: "",
+        video: {
+          videoElement: videoRef,
+          updateTime: vi.fn(),
+          restoreVideoPosition: vi.fn(),
+        } as unknown as ReturnType<typeof useLessonVideo>,
+      },
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    const videoEl = wrapper.get("video.course-video").element as HTMLVideoElement;
+    Object.defineProperty(videoEl, "paused", { get: () => paused, configurable: true });
+    videoEl.play = playSpy as unknown as HTMLVideoElement["play"];
+    videoEl.pause = pauseSpy;
+    videoRef.value = videoEl;
+
+    const startEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(startEvent);
+    expect(startEvent.defaultPrevented).toBe(true);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    paused = false;
+    const pauseEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(pauseEvent);
+    expect(pauseEvent.defaultPrevented).toBe(true);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+    // When focus is directly on <video>, let native browser controls handle Space without double-toggling
+    videoEl.tabIndex = 0;
+    videoEl.focus();
+    const nativeSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    videoEl.dispatchEvent(nativeSpace);
+    expect(nativeSpace.defaultPrevented).toBe(false);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+  });
 });

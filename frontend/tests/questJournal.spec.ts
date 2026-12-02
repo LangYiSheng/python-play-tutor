@@ -52,7 +52,13 @@ it("shows the real chapter number and replaces navigation once all required work
   hud.unmount(); journal.unmount();
 });
 it("switches the HUD between available targets and guides to its fixed NPC",async()=>{
-  const {global}=setup(), w=mount(GameHUD,{global});
+  const {session,global}=setup();
+  session.taskChapters[0]!.title = "街灯与分支：条件判断、循环与动态抽题";
+  const w=mount(GameHUD,{global});
+  expect(w.get(".quest-chapter-title").attributes("title")).toBe("街灯与分支：条件判断、循环与动态抽题");
+  const actionChildren = Array.from(w.get(".quest-actions").element.children);
+  expect(actionChildren[0]?.classList.contains("quest-go")).toBe(true);
+  expect(actionChildren[1]?.classList.contains("quest-pager")).toBe(true);
   await w.get('[aria-label="切换追踪目标"]').trigger("click");
   expect(w.get(".quest-next").text()).toContain("编程题练习");
   await w.findAll("button").find(b=>b.text()==="立即前往")!.trigger("click");
