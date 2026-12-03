@@ -229,13 +229,20 @@ def test_mistakes_scope_sources_and_pagination(client: TestClient, db: Session, 
         return r.json()
     report = get(size=1)
     assert [r["status"] for r in report["classrooms"]] == ["active", "archived"]
-    assert report["summary"] == {
-        "total_wrong_attempts": 4, "total_attempts": 5, "overall_error_rate": 80.0, "affected_students": 2,
-        "wrong_question_count": 2, "weak_kp_count": 2, "by_source": {
-            "inline": {"attempts": 1, "wrong_attempts": 1, "error_rate": 100.0},
-            "practice": {"attempts": 2, "wrong_attempts": 1, "error_rate": 50.0},
-            "assessment": {"attempts": 2, "wrong_attempts": 2, "error_rate": 100.0},
-        }}
+    assert report["summary"]["total_wrong_attempts"] == 4
+    assert report["summary"]["total_attempts"] == 5
+    assert report["summary"]["overall_error_rate"] == 80.0
+    assert report["summary"]["affected_students"] == 2
+    assert report["summary"]["wrong_question_count"] == 2
+    assert report["summary"]["weak_kp_count"] == 2
+    assert report["summary"]["by_source"] == {
+        "inline": {"attempts": 1, "wrong_attempts": 1, "error_rate": 100.0},
+        "practice": {"attempts": 2, "wrong_attempts": 1, "error_rate": 50.0},
+        "assessment": {"attempts": 2, "wrong_attempts": 2, "error_rate": 100.0},
+    }
+    assert report["summary"]["students"] == 2
+    assert report["summary"]["question_count"] == 2
+    assert report["summary"]["point_count"] == 2
     first = report["questions"]["items"][0]
     assert report["questions"]["total"] == 2 and get(size=1, page=2)["questions"]["items"][0]["question_id"] == "detail-q2"
     assert first["question_id"] == "detail-q1" and first["appended_count"] == 1 and first["wrong_learners"] == 2
@@ -347,7 +354,9 @@ def test_question_links_do_not_multiply_attempts_or_turn_supplements_into_errors
     data = client.get(c.url + "/analytics/mistakes", headers=teacher["headers"]).json()
     assert data["summary"]["total_wrong_attempts"] == data["summary"]["wrong_question_count"] == 1
     assert data["summary"]["total_attempts"] == 2 and data["summary"]["weak_kp_count"] == 2
-    assert {kp["knowledge_point_id"] for kp in data["knowledge_points"]} == {c.point, second_point.id}
+    assert data["summary"]["point_count"] == 3
+    assert {kp["knowledge_point_id"] for kp in data["knowledge_points"] if kp["wrong_attempts"] > 0} == {c.point, second_point.id}
+    assert {kp["knowledge_point_id"] for kp in data["knowledge_points"]} == {c.point, second_point.id, c.other_point}
     assert data["questions"]["total"] == 2
     supplement = data["questions"]["items"][1]
     assert supplement["appended_count"] == supplement["accepted_learners"] == 1 and supplement["wrong_attempts"] == 0
@@ -397,8 +406,11 @@ def test_assistant_questions_and_historical_text(client: TestClient, db: Session
         return r.json()
     report = get()
     assert fallback_inputs == [[user_prompt]]
-    assert report["summary"] == {"total_questions": 6, "total_sessions": 3, "asking_students": 2, "learning_questions": 5,
-                                 "practice_questions": 1, "inline_exercise_questions": 1}
+    assert report["summary"] == {
+        "total_questions": 6, "total_sessions": 3, "asking_students": 2, "enrolled_asking_students": 2,
+        "learning_questions": 5, "practice_questions": 1, "inline_exercise_questions": 1, "roster_students": 2,
+        "recent_7d_questions": 6, "page_hotspot_count": 2, "question_hotspot_count": 2,
+    }
     assert [(s["user_id"], s["question_count"], s["session_count"]) for s in report["students"]] == [(c.student, 5, 2), (c.second, 1, 1)]
     assert report["page_hotspots"][0] == {"material_id": c.material, "material_title": "讲义", "page_no": 4, "chapter_title": "章1",
                                           "question_count": 2, "student_count": 1, "session_count": 1}
@@ -412,7 +424,7 @@ def test_assistant_questions_and_historical_text(client: TestClient, db: Session
     assert get(material_id=c.material, student_id=c.student, page_no=4, question_id="detail-q1")["messages"]["items"] == [messages[3]]
     assert get(search="原文")["messages"]["total"] == 2
     assert get(size=1, page=2)["messages"]["items"] == [messages[1]]
-    assert get(student_id=c.preview)["summary"]["total_questions"] == 0
+    assert get(student_id=c.preview)["messages"]["total"] == 0
 
 
 def test_assistant_hotspots_preserve_source_and_location(client: TestClient, db: Session, course: Course, teacher: Account) -> None:
@@ -455,8 +467,11 @@ def test_empty_calls_and_boolean_locations(client: TestClient, db: Session, cour
         db.add(AssistantCall(id=key, session_id=sid, user_id=uid, classroom_id=c.active, trace=trace))
     db.commit()
     data = client.get(c.url + "/analytics/assistant", headers=teacher["headers"]).json()
-    assert data["summary"] == {"total_questions": 1, "total_sessions": 1, "asking_students": 1, "learning_questions": 1,
-                               "practice_questions": 0, "inline_exercise_questions": 1}
+    assert data["summary"] == {
+        "total_questions": 1, "total_sessions": 1, "asking_students": 1, "enrolled_asking_students": 1,
+        "learning_questions": 1, "practice_questions": 0, "inline_exercise_questions": 1, "roster_students": 2,
+        "recent_7d_questions": 1, "page_hotspot_count": 0, "question_hotspot_count": 1,
+    }
     turn, = data["messages"]["items"]
     assert (turn["id"], turn["content"], turn["material_id"], turn["page_no"]) == ("paired-call", "历史提问", None, None)
     assert data["page_hotspots"] == []
@@ -471,9 +486,13 @@ def test_insights_and_details_share_room_and_student_scope(client: TestClient, d
                                      messages=[{"role": "user", "content": "问"}, {"role": "assistant", "content": "答"}]),
                     submission(room, uid, "practice", "q1", "wrong_answer", f"scope-{uid}-{room}")])
     db.commit()
-    insights = client.get(c.url + "/insights", headers=teacher["headers"]).json()
+    insights_active = client.get(c.url + "/insights", headers=teacher["headers"]).json()
+    insights = client.get(c.url + "/insights", params={"scope": "all"}, headers=teacher["headers"]).json()
     assistant = client.get(c.url + "/analytics/assistant", headers=teacher["headers"]).json()
     mistakes = client.get(c.url + "/analytics/mistakes", headers=teacher["headers"]).json()
+    assert insights_active["assistant"]["learning"] == {"sessions": 1, "messages": 2}
+    assert insights_active["assistant_students"] == 1
+    assert insights_active["usage"]["practice"] == 1
     assert insights["assistant"]["learning"] == {"sessions": 2, "messages": 4}
     assert insights["classrooms"][0]["assistant_messages"] == 2
     hotspot, = insights["assistant_hotspots"]

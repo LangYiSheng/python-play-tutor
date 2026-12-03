@@ -15,6 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   setToken(null);
   clearCourseInsightsCache();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("learning analytics pages", () => {
@@ -97,6 +98,7 @@ describe("learning analytics pages", () => {
             {
               id: 11,
               name: "计科一班",
+              status: "active",
               student_count: 50,
               active_students: 35,
               open_chapters: 1,
@@ -107,6 +109,21 @@ describe("learning analytics pages", () => {
               assessment_expected: 25,
               average_score: 86,
               assistant_messages: 14,
+            },
+            {
+              id: 12,
+              name: "计科二班",
+              status: "active",
+              student_count: 50,
+              active_students: 25,
+              open_chapters: 1,
+              total_chapters: 2,
+              required_completed: 30,
+              required_total: 75,
+              assessment_submitted: 7,
+              assessment_expected: 25,
+              average_score: 79,
+              assistant_messages: 7,
             },
           ],
           difficult_questions: [
@@ -151,7 +168,7 @@ describe("learning analytics pages", () => {
     expect(screen.getByText("各测验平均分对比")).toBeVisible();
     expect(screen.getByText("第一单元测验")).toBeVisible();
     expect(screen.getByText("84.5 分")).toBeVisible();
-    expect(screen.getByText("及格率 90%")).toBeVisible();
+    expect(screen.getByText("及格 90%")).toBeVisible();
     expect(screen.getByText("章节推进总览")).toBeVisible();
     expect(screen.getAllByText("第一章 初识计算").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("第二章 尚未开放章节")).toBeNull();
@@ -159,16 +176,16 @@ describe("learning analytics pages", () => {
     expect(screen.getByText("计算机简史课件")).toBeVisible();
     expect(screen.getByText("计科一班")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: /成绩册/ }));
+    await user.click(screen.getAllByRole("button", { name: /成绩册/ })[0]!);
     expect(onNavigate).toHaveBeenCalledWith("grades", 11);
 
-    await user.click(screen.getByRole("button", { name: /^错题$/ }));
+    await user.click(screen.getAllByRole("button", { name: /^错题$/ })[0]!);
     expect(onNavigate).toHaveBeenCalledWith("mistakes", 11);
 
     await user.click(screen.getByRole("button", { name: /查看全部错题与薄弱点/ }));
     expect(onNavigate).toHaveBeenCalledWith("mistakes", undefined);
 
-    await user.click(screen.getByRole("button", { name: "查看 AI 助教详细统计" }));
+    await user.click(screen.getByRole("button", { name: "查看全部 AI 助教统计" }));
     expect(onNavigate).toHaveBeenCalledWith("assistant-stats", undefined);
 
     await user.click(screen.getByRole("button", { name: /前往任务点明细图表/ }));
@@ -506,523 +523,6 @@ describe("learning analytics pages", () => {
     expect(downloads[2]).toMatch(/^任务点汇总-软工二班-已归档-\d{8}\.csv$/);
   });
 
-  it("renders unified MistakesPage with filters, KP cross-filtering, PPT jump, and detail sheet", async () => {
-    const requestedUrls: string[] = [];
-    const onOpenCourseware = vi.fn();
-    const onOpenBank = vi.fn();
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        requestedUrls.push(url);
-        const parsed = new URL(url, location.origin);
-        const kpFilter = parsed.searchParams.get("knowledge_point_id");
-        const roomFilter = parsed.searchParams.get("classroom_id");
-        return Response.json({
-          course_id: 9,
-          classroom_id: roomFilter ? Number(roomFilter) : null,
-          source: parsed.searchParams.get("source") ?? "all",
-          classrooms: [
-            { id: 10, name: "2026春一班", status: "active" },
-            { id: 20, name: "2025秋历史班", status: "archived" },
-          ],
-          chapters: [{ id: 1, title: "第一章 基础语法", order_index: 1 }],
-          summary: {
-            total_wrong_attempts: 15,
-            total_attempts: 30,
-            overall_error_rate: 50,
-            affected_students: 8,
-            wrong_question_count: 2,
-            weak_kp_count: 1,
-            by_source: {
-              inline: { attempts: 12, wrong_attempts: 6, error_rate: 50 },
-              practice: { attempts: 10, wrong_attempts: 5, error_rate: 50 },
-              assessment: { attempts: 8, wrong_attempts: 4, error_rate: 50 },
-            },
-          },
-          knowledge_points: [
-            {
-              knowledge_point_id: 81,
-              knowledge_point_title: "print 输出格式",
-              chapter_id: 1,
-              chapter_title: "第一章 基础语法",
-              material_id: 5,
-              material_title: "第一章讲义",
-              pages: [2, 3],
-              review_page_no: 2,
-              total_attempts: 20,
-              wrong_attempts: 11,
-              error_rate: 55,
-              learners: 10,
-              wrong_learners: 7,
-              question_count: 2,
-              by_source: { inline: 6, practice: 3, assessment: 2 },
-            },
-          ],
-          questions: {
-            total: kpFilter ? 1 : 12,
-            page: Number(parsed.searchParams.get("page") ?? 1),
-            size: 10,
-            items: [
-              {
-                question_id: "q-print-1",
-                title: "print 分隔符 sep 用法",
-                kind: "single_choice",
-                prompt: "执行 print(1, 2, sep='-') 的输出是？",
-                options: ["1-2", "1 2", "1,2"],
-                difficulty: "中",
-                explanation: "sep 参数指定多项输出之间的分隔符。",
-                chapter_id: 1,
-                chapter_title: "第一章 基础语法",
-                knowledge_points: [{ id: 81, title: "print 输出格式" }],
-                material_id: 5,
-                material_title: "第一章讲义",
-                page_no: 2,
-                total_attempts: 20,
-                wrong_attempts: 11,
-                error_rate: 55,
-                learners: 10,
-                accepted_learners: 6,
-                wrong_learners: 7,
-                appended_count: 3,
-                sources: ["inline", "practice"],
-                by_source: {
-                  inline: { attempts: 12, wrong: 6 },
-                  practice: { attempts: 8, wrong: 5 },
-                  assessment: { attempts: 0, wrong: 0 },
-                },
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(
-      <MistakesPage
-        courseId={9}
-        onOpenCoursewarePage={onOpenCourseware}
-        onOpenQuestionBank={onOpenBank}
-      />,
-    );
-
-    expect(await screen.findByRole("heading", { name: "错题与薄弱点" })).toBeVisible();
-    expect(screen.getByText("15 次")).toBeVisible();
-    expect(screen.getByRole("button", { name: "print 输出格式" })).toBeVisible();
-    expect(screen.getByText("print 分隔符 sep 用法")).toBeVisible();
-
-    // Clicking PPT page pill jumps straight to courseware slide
-    await user.click(screen.getByRole("button", { name: /第 2 页/ }));
-    expect(onOpenCourseware).toHaveBeenCalledWith(5, 2);
-
-    // Clicking knowledge point cross-filters table and shows clearable chip
-    await user.click(screen.getByRole("button", { name: "print 输出格式" }));
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("knowledge_point_id=81"))).toBe(true),
-    );
-    expect(screen.getByText("知识点：print 输出格式")).toBeVisible();
-
-    // Switch to archived classroom displays archived badge
-    await user.click(screen.getByRole("combobox", { name: "统计班级" }));
-    await user.click(await screen.findByRole("option", { name: "2025秋历史班（已归档）" }));
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("classroom_id=20"))).toBe(true),
-    );
-    expect(screen.getByText("已归档")).toBeVisible();
-
-    // Switch source tab to '随堂练习'
-    await user.click(screen.getByRole("tab", { name: "随堂练习" }));
-    await waitFor(() => expect(requestedUrls.some((u) => u.includes("source=inline"))).toBe(true));
-
-    // Open question detail Sheet and check full prompt, options, explanation, and jumps
-    await user.click(screen.getByRole("button", { name: /查看详情/ }));
-    const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByText("执行 print(1, 2, sep='-') 的输出是？")).toBeVisible();
-    expect(within(sheet).getByText("1-2")).toBeVisible();
-    expect(within(sheet).getByText("sep 参数指定多项输出之间的分隔符。")).toBeVisible();
-
-    await user.click(within(sheet).getByRole("button", { name: /在题库中查看/ }));
-    expect(onOpenBank).toHaveBeenCalledWith({
-      questionId: "q-print-1",
-      chapterId: 1,
-      pointId: 81,
-    });
-  });
-
-  it("renders AssistantStatsPage with page/question hotspots, student ranking, drill-down filters, and full messages", async () => {
-    const requestedUrls: string[] = [];
-    const onOpenCourseware = vi.fn();
-    const longQuestion =
-      "老师，我在做这道关于 print 函数 sep 和 end 参数的随堂练习题时，不太明白为什么默认的换行符会自动加在末尾，如果同时设置了 sep 和 end 两个参数会怎么影响最终输出结果呢？另外当连续调用两次 print 且第一次把 end 设为空字符串时，第二次的输出是不是会紧接着同一行继续打印？请结合本页课件里的例子给我详细讲一下。";
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        requestedUrls.push(url);
-        const parsed = new URL(url, location.origin);
-        return Response.json({
-          course_id: 9,
-          classroom_id: parsed.searchParams.get("classroom_id")
-            ? Number(parsed.searchParams.get("classroom_id"))
-            : null,
-          scene: parsed.searchParams.get("scene") ?? "all",
-          classrooms: [
-            { id: 10, name: "2026春一班", status: "active" },
-            { id: 20, name: "2025秋历史班", status: "archived" },
-          ],
-          summary: {
-            total_questions: 14,
-            total_sessions: 6,
-            asking_students: 4,
-            learning_questions: 9,
-            practice_questions: 5,
-            inline_exercise_questions: 3,
-          },
-          page_hotspots: [
-            {
-              material_id: 5,
-              material_title: "第一章讲义",
-              page_no: 2,
-              chapter_title: "第一章",
-              question_count: 6,
-              student_count: 3,
-              session_count: 4,
-            },
-          ],
-          question_hotspots: [
-            {
-              question_id: "q-inline-1",
-              question_title: "print 参数辨析",
-              question_kind: "single_choice",
-              source: "inline",
-              activity_title: null,
-              material_id: 5,
-              page_no: 2,
-              chapter_title: "第一章",
-              question_count: 3,
-              student_count: 2,
-              session_count: 2,
-            },
-          ],
-          students: [
-            {
-              user_id: 101,
-              student_id: "20260001",
-              name: "林同学",
-              classroom_id: 10,
-              classroom_name: "2026春一班",
-              question_count: 5,
-              session_count: 2,
-              learning_count: 3,
-              practice_count: 2,
-              last_asked_at: "2026-12-01T04:00:00Z",
-            },
-          ],
-          messages: {
-            total: 14,
-            page: Number(parsed.searchParams.get("page") ?? 1),
-            size: 10,
-            items: [
-              {
-                id: "m-1",
-                session_id: "s-1",
-                created_at: "2026-12-01T04:00:00Z",
-                user_id: 101,
-                student_id: "20260001",
-                student_name: "林同学",
-                classroom_id: 10,
-                classroom_name: "2026春一班",
-                scene: "learning",
-                material_id: 5,
-                material_title: "第一章讲义",
-                page_no: 2,
-                activity_id: null,
-                activity_title: null,
-                question_id: "q-inline-1",
-                question_title: "print 参数辨析",
-                is_inline_exercise: true,
-                content: longQuestion,
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<AssistantStatsPage courseId={9} onOpenCoursewarePage={onOpenCourseware} />);
-
-    expect(await screen.findByRole("heading", { name: "AI 助教统计" })).toBeVisible();
-    expect(screen.getByText("14 条")).toBeVisible();
-    expect(screen.getByText("课件页码提问热点")).toBeVisible();
-    expect(screen.getByText("题目提问热点")).toBeVisible();
-    expect(screen.getByText("学生提问排行")).toBeVisible();
-    expect(screen.getByText("提问内容明细")).toBeVisible();
-
-    // Jump straight to PPT page from page hotspot
-    await user.click(screen.getByRole("button", { name: "查看该 PPT 页" }));
-    expect(onOpenCourseware).toHaveBeenCalledWith(5, 2);
-
-    // Click page hotspot filters by material_id & page_no
-    const pageList = screen.getByRole("list", { name: "课件页码提问热点" });
-    await user.click(within(pageList).getByRole("button", { name: /第一章讲义/ }));
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("material_id=5") && u.includes("page_no=2"))).toBe(true),
-    );
-    expect(screen.getByText("课件页：第一章讲义 · 第 2 页")).toBeVisible();
-
-    // Click student in ranking filters by student_id
-    await user.click(screen.getByRole("button", { name: /林同学\s*20260001/ }));
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("student_id=101"))).toBe(true),
-    );
-    expect(screen.getByText("学生：林同学（20260001）")).toBeVisible();
-
-    // Expand long message content
-    await user.click(screen.getByRole("button", { name: /展开全文/ }));
-    expect(screen.getByText(longQuestion)).toBeVisible();
-
-    // Clear all filters removes drilldown chips
-    await user.click(screen.getByRole("button", { name: /清除全部筛选/ }));
-    expect(screen.queryByText("当前下钻筛选：")).not.toBeInTheDocument();
-  });
-
-  it("clears previous classroom student data on classroom-switch error in AssistantStatsPage and supports recovery & maxLength=200", async () => {
-    let failRoom20 = true;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        const parsed = new URL(url, location.origin);
-        const roomId = parsed.searchParams.get("classroom_id");
-        if (roomId === "20" && failRoom20) {
-          return Response.json({ detail: "二班统计服务超时" }, { status: 500 });
-        }
-        const isRoom10 = roomId === "10";
-        return Response.json({
-          course_id: 9,
-          classroom_id: roomId ? Number(roomId) : null,
-          scene: "all",
-          classrooms: [
-            { id: 10, name: "甲班", status: "active" },
-            { id: 20, name: "乙班", status: "active" },
-          ],
-          summary: {
-            total_questions: isRoom10 ? 5 : 8,
-            total_sessions: 2,
-            asking_students: 1,
-            learning_questions: isRoom10 ? 5 : 8,
-            practice_questions: 0,
-            inline_exercise_questions: 0,
-          },
-          page_hotspots: [],
-          question_hotspots: [],
-          students: [
-            {
-              user_id: isRoom10 ? 101 : 202,
-              student_id: isRoom10 ? "20260001" : "20260002",
-              name: isRoom10 ? "甲班张同学" : "全课李同学",
-              classroom_id: isRoom10 ? 10 : 20,
-              classroom_name: isRoom10 ? "甲班" : "乙班",
-              question_count: isRoom10 ? 5 : 8,
-              session_count: 2,
-              learning_count: isRoom10 ? 5 : 8,
-              practice_count: 0,
-              last_asked_at: "2026-12-01T04:00:00Z",
-            },
-          ],
-          messages: {
-            total: 1,
-            page: 1,
-            size: 10,
-            items: [
-              {
-                id: isRoom10 ? "m-a" : "m-all",
-                session_id: "s-1",
-                created_at: "2026-12-01T04:00:00Z",
-                user_id: isRoom10 ? 101 : 202,
-                student_id: isRoom10 ? "20260001" : "20260002",
-                student_name: isRoom10 ? "甲班张同学" : "全课李同学",
-                classroom_id: isRoom10 ? 10 : 20,
-                classroom_name: isRoom10 ? "甲班" : "乙班",
-                scene: "learning",
-                material_id: null,
-                material_title: null,
-                page_no: null,
-                activity_id: null,
-                activity_title: null,
-                question_id: null,
-                question_title: null,
-                is_inline_exercise: false,
-                content: isRoom10 ? "甲班学生私密提问原文" : "全课公共提问原文",
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<AssistantStatsPage courseId={9} initialClassroomId={10} />);
-
-    expect(await screen.findByText("甲班学生私密提问原文")).toBeVisible();
-    expect(screen.getAllByText("甲班张同学").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("textbox", { name: "搜索提问内容、学生或题目" })).toHaveAttribute(
-      "maxLength",
-      "200",
-    );
-
-    // Switch to classroom 20 which fails -> MUST NOT leak classroom 10 student name, ID, metrics, or message
-    await user.click(screen.getByRole("combobox", { name: "统计班级" }));
-    await user.click(await screen.findByRole("option", { name: "乙班" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("二班统计服务超时");
-    expect(screen.queryByText("甲班张同学")).not.toBeInTheDocument();
-    expect(screen.queryByText("20260001")).not.toBeInTheDocument();
-    expect(screen.queryByText("甲班学生私密提问原文")).not.toBeInTheDocument();
-    expect(screen.queryByText("5 条")).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "统计班级" })).toHaveTextContent("乙班");
-    expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
-
-    // Recover by switching back to all classrooms
-    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-    expect(await screen.findByText("全课公共提问原文")).toBeVisible();
-
-    // Retry on classroom 20 once backend recovers
-    failRoom20 = false;
-    await user.click(screen.getByRole("combobox", { name: "统计班级" }));
-    await user.click(await screen.findByRole("option", { name: "乙班" }));
-    expect(await screen.findByText("8 条")).toBeVisible();
-  });
-
-  it("clears previous classroom data on switch error in MistakesPage and supports initial-load error recovery", async () => {
-    let failInitial = true;
-    let failRoom20 = true;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        const parsed = new URL(url, location.origin);
-        const roomId = parsed.searchParams.get("classroom_id");
-        if (roomId === "999" && failInitial) {
-          return Response.json({ detail: "班级不存在或无权限" }, { status: 404 });
-        }
-        if (roomId === "20" && failRoom20) {
-          return Response.json({ detail: "乙班错题查询超时" }, { status: 500 });
-        }
-        const isRoom10 = roomId === "10";
-        return Response.json({
-          course_id: 9,
-          classroom_id: roomId ? Number(roomId) : null,
-          source: "all",
-          classrooms: [
-            { id: 10, name: "甲班", status: "active" },
-            { id: 20, name: "乙班", status: "active" },
-          ],
-          chapters: [{ id: 1, title: "第一章", order_index: 1 }],
-          summary: {
-            total_wrong_attempts: isRoom10 ? 15 : 4,
-            total_attempts: 20,
-            overall_error_rate: isRoom10 ? 75 : 20,
-            affected_students: isRoom10 ? 7 : 2,
-            wrong_question_count: 1,
-            weak_kp_count: 1,
-            by_source: {
-              inline: { attempts: 20, wrong_attempts: isRoom10 ? 15 : 4, error_rate: isRoom10 ? 75 : 20 },
-              practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-              assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-            },
-          },
-          knowledge_points: [
-            {
-              knowledge_point_id: isRoom10 ? 81 : 82,
-              knowledge_point_title: isRoom10 ? "甲班薄弱点" : "全课薄弱点",
-              chapter_id: 1,
-              chapter_title: "第一章",
-              material_id: null,
-              material_title: null,
-              pages: [],
-              review_page_no: null,
-              total_attempts: 20,
-              wrong_attempts: isRoom10 ? 15 : 4,
-              error_rate: isRoom10 ? 75 : 20,
-              learners: 10,
-              wrong_learners: isRoom10 ? 7 : 2,
-              question_count: 1,
-              by_source: { inline: isRoom10 ? 15 : 4, practice: 0, assessment: 0 },
-            },
-          ],
-          questions: {
-            total: 1,
-            page: 1,
-            size: 10,
-            items: [
-              {
-                question_id: isRoom10 ? "q-a" : "q-all",
-                title: isRoom10 ? "甲班专属错题" : "全课错题",
-                kind: "single_choice",
-                prompt: "题干",
-                options: ["A", "B"],
-                difficulty: "中",
-                explanation: "",
-                chapter_id: 1,
-                chapter_title: "第一章",
-                knowledge_points: [],
-                material_id: null,
-                material_title: null,
-                page_no: null,
-                total_attempts: 20,
-                wrong_attempts: isRoom10 ? 15 : 4,
-                error_rate: isRoom10 ? 75 : 20,
-                learners: 10,
-                accepted_learners: 3,
-                wrong_learners: isRoom10 ? 7 : 2,
-                appended_count: 0,
-                sources: ["inline"],
-                by_source: {
-                  inline: { attempts: 20, wrong: isRoom10 ? 15 : 4 },
-                  practice: { attempts: 0, wrong: 0 },
-                  assessment: { attempts: 0, wrong: 0 },
-                },
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<MistakesPage courseId={9} initialClassroomId={999} />);
-
-    // Initial load error with invalid classroom shows PageHeader refresh, retry, and switch-to-all button
-    expect(await screen.findByRole("alert")).toHaveTextContent("班级不存在或无权限");
-    expect(screen.getByRole("button", { name: "刷新" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-    expect(await screen.findByText("全课错题")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "搜索错题或知识点" })).toHaveAttribute("maxLength", "200");
-
-    // Load classroom 10
-    await user.click(screen.getByRole("combobox", { name: "统计班级" }));
-    await user.click(await screen.findByRole("option", { name: "甲班" }));
-    expect(await screen.findByText("甲班专属错题")).toBeVisible();
-    expect(screen.getByText("15 次")).toBeVisible();
-
-    // Switch to classroom 20 which fails -> must NOT leave classroom 10 data behind
-    await user.click(screen.getByRole("combobox", { name: "统计班级" }));
-    await user.click(await screen.findByRole("option", { name: "乙班" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("乙班错题查询超时");
-    expect(screen.queryByText("甲班专属错题")).not.toBeInTheDocument();
-    expect(screen.queryByText("甲班薄弱点")).not.toBeInTheDocument();
-    expect(screen.queryByText("15 次")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "切回全部班级" })).toBeVisible();
-
-    // Retry succeeds after backend recovers
-    failInitial = false;
-    failRoom20 = false;
-    await user.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByText("全课错题")).toBeVisible();
-  });
-
   it("provides in-page retry when InsightsPage initial load fails", async () => {
     let shouldFail = true;
     vi.stubGlobal(
@@ -1194,6 +694,7 @@ describe("learning analytics pages", () => {
           return Response.json({
             course_id: 9,
             classroom_id: null,
+            scope: "active",
             source: "all",
             classrooms: [{ id: 10, name: "一班", status: "active" }],
             chapters: [],
@@ -1244,6 +745,7 @@ describe("learning analytics pages", () => {
         return Response.json({
           course_id: 9,
           classroom_id: null,
+          scope: "active",
           scene: "all",
           classrooms: [{ id: 10, name: "一班", status: "active" }],
           summary: {
@@ -1263,6 +765,7 @@ describe("learning analytics pages", () => {
     );
 
     const user = userEvent.setup();
+    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
     const { unmount } = render(<MistakesPage courseId={9} />);
     expect(await screen.findByText("第1页错题")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "下一页" }));
@@ -1280,6 +783,7 @@ describe("learning analytics pages", () => {
 
     // Same check for AssistantStatsPage
     mistakesShrink = false;
+    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
     render(<AssistantStatsPage courseId={9} />);
     expect(await screen.findByText("第1页提问内容")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "下一页" }));
@@ -1290,122 +794,7 @@ describe("learning analytics pages", () => {
     mistakesShrink = true;
     await user.click(screen.getByRole("button", { name: "刷新" }));
     expect(await screen.findByText("第2页提问内容")).toBeVisible();
-    expect(screen.queryByText("暂无提问明细")).not.toBeInTheDocument();
-  });
-
-  it("handles same question across inline & practice hotspots without key conflict and updates student ranking page size", async () => {
-    const requestedUrls: string[] = [];
-    const students = Array.from({ length: 15 }, (_, idx) => ({
-      user_id: 200 + idx,
-      student_id: `2026${String(idx + 1).padStart(4, "0")}`,
-      name: `学生${idx + 1}号`,
-      classroom_id: 10,
-      classroom_name: "一班",
-      question_count: 20 - idx,
-      session_count: 2,
-      learning_count: 10,
-      practice_count: 10 - idx,
-      last_asked_at: "2026-12-01T04:00:00Z",
-    }));
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        requestedUrls.push(url);
-        const parsed = new URL(url, location.origin);
-        return Response.json({
-          course_id: 9,
-          classroom_id: null,
-          scene: parsed.searchParams.get("scene") ?? "all",
-          classrooms: [{ id: 10, name: "一班", status: "active" }],
-          summary: {
-            total_questions: 10,
-            total_sessions: 4,
-            asking_students: 15,
-            learning_questions: 6,
-            practice_questions: 4,
-            inline_exercise_questions: 6,
-          },
-          page_hotspots: [],
-          question_hotspots: [
-            {
-              question_id: "q-shared",
-              question_title: "循环条件判断",
-              question_kind: "single_choice",
-              source: "inline",
-              activity_title: null,
-              material_id: 5,
-              page_no: 2,
-              chapter_title: "第二章",
-              question_count: 6,
-              student_count: 4,
-              session_count: 3,
-            },
-            {
-              question_id: "q-shared",
-              question_title: "循环条件判断",
-              question_kind: "single_choice",
-              source: "practice",
-              activity_title: "循环练习",
-              material_id: null,
-              page_no: null,
-              chapter_title: "第二章",
-              question_count: 4,
-              student_count: 3,
-              session_count: 2,
-            },
-          ],
-          students,
-          messages: { total: 0, page: 1, size: 10, items: [] },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<AssistantStatsPage courseId={9} />);
-
-    const questionList = await screen.findByRole("list", { name: "题目提问热点" });
-    const inlineBtn = within(questionList).getByRole("button", { name: /循环条件判断.*随堂练习/ });
-    const practiceBtn = within(questionList).getByRole("button", { name: /循环条件判断.*普通练习/ });
-    expect(inlineBtn).toBeVisible();
-    expect(practiceBtn).toBeVisible();
-
-    // Clicking inline hotspot syncs scene=learning and only marks inline row pressed
-    await user.click(inlineBtn);
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("question_id=q-shared") && u.includes("scene=learning"))).toBe(true),
-    );
-    expect(screen.getByText("题目：循环条件判断（随堂练习）")).toBeVisible();
-    expect(
-      within(screen.getByRole("list", { name: "题目提问热点" })).getByRole("button", {
-        name: /循环条件判断.*随堂练习/,
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(
-      within(screen.getByRole("list", { name: "题目提问热点" })).getByRole("button", {
-        name: /循环条件判断.*普通练习/,
-      }),
-    ).toHaveAttribute("aria-pressed", "false");
-
-    // Clicking practice hotspot switches to scene=practice and only marks practice row pressed
-    await user.click(
-      within(screen.getByRole("list", { name: "题目提问热点" })).getByRole("button", {
-        name: /循环条件判断.*普通练习/,
-      }),
-    );
-    await waitFor(() =>
-      expect(requestedUrls.some((u) => u.includes("question_id=q-shared") && u.includes("scene=practice"))).toBe(true),
-    );
-    expect(screen.getByText("题目：循环条件判断（普通练习）")).toBeVisible();
-
-    // Student ranking page size selector actually expands visible rows from 10 to all 15
-    expect(screen.getByText("学生10号")).toBeVisible();
-    expect(screen.queryByText("学生11号")).not.toBeInTheDocument();
-    const pageSizeSelect = screen.getByRole("combobox", { name: "每页条数" });
-    await user.click(pageSizeSelect);
-    await user.click(await screen.findByRole("option", { name: "25" }));
-    expect(await screen.findByText("学生11号")).toBeVisible();
-    expect(screen.getByText("学生15号")).toBeVisible();
+    expect(screen.queryByText("暂无提问原文")).not.toBeInTheDocument();
   });
 
   it("renders compact constrained headers with full-title tooltips for ultra-long exam and task titles in GradesPage and TaskDetailsPage", async () => {
@@ -1564,6 +953,7 @@ describe("learning analytics pages", () => {
           return Response.json({
             course_id: 9,
             classroom_id: roomId ? Number(roomId) : null,
+            scope: "active",
             source: "all",
             classrooms: [
               { id: 10, name: "甲班", status: "active" },
@@ -1624,6 +1014,7 @@ describe("learning analytics pages", () => {
         return Response.json({
           course_id: 9,
           classroom_id: roomId ? Number(roomId) : null,
+          scope: "active",
           scene: "all",
           classrooms: [
             { id: 10, name: "甲班", status: "active" },
@@ -1685,19 +1076,20 @@ describe("learning analytics pages", () => {
     );
 
     const user = userEvent.setup();
-    const onMistakeRoomChange = vi.fn();
+    const onMistakeScopeChange = vi.fn();
+    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
     const { rerender, unmount } = render(
       <MistakesPage
         courseId={9}
-        classroomId={10}
-        onClassroomChange={onMistakeRoomChange}
+        scope={{ kind: "room", id: 10 }}
+        onScopeChange={onMistakeScopeChange}
       />,
     );
 
     expect(await screen.findByText("第1页错题-10")).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
 
-    // Go to page 2 and open detail sheet, then switch controlled classroomId -> closes sheet & resets to page 1
+    // Go to page 2 and open detail sheet, then switch controlled scope -> closes sheet & resets to page 1
     await user.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("第2页错题-10")).toBeVisible();
     await user.click(screen.getByRole("button", { name: /查看详情/ }));
@@ -1706,8 +1098,8 @@ describe("learning analytics pages", () => {
     rerender(
       <MistakesPage
         courseId={9}
-        classroomId={20}
-        onClassroomChange={onMistakeRoomChange}
+        scope={{ kind: "room", id: 20 }}
+        onScopeChange={onMistakeScopeChange}
       />,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
@@ -1720,38 +1112,39 @@ describe("learning analytics pages", () => {
       requestedUrls.some((u) => u.includes("classroom_id=20") && u.includes("page=2")),
     ).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-    expect(onMistakeRoomChange).toHaveBeenCalledWith(null);
+    await user.click(screen.getByRole("button", { name: "切回全部在教班级" }));
+    expect(onMistakeScopeChange).toHaveBeenCalledWith({ kind: "active" });
     unmount();
 
-    // AssistantStatsPage controlled mode: hides inline selector, clears student drilldown on class switch
-    const onAssistantRoomChange = vi.fn();
+    // AssistantStatsPage controlled mode: hides inline selector, clears student drilldown on scope switch
+    const onAssistantScopeChange = vi.fn();
+    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
     const view = render(
       <AssistantStatsPage
         courseId={9}
-        classroomId={10}
-        onClassroomChange={onAssistantRoomChange}
+        scope={{ kind: "room", id: 10 }}
+        onScopeChange={onAssistantScopeChange}
       />,
     );
     expect(await screen.findByText("甲班专属提问")).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /甲班张同学\s*20260001/ }));
-    expect(await screen.findByText("学生：甲班张同学（20260001）")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "甲班张同学" }));
+    expect(await screen.findByText(/学生：甲班张同学/)).toBeVisible();
 
     view.rerender(
       <AssistantStatsPage
         courseId={9}
-        classroomId={20}
-        onClassroomChange={onAssistantRoomChange}
+        scope={{ kind: "room", id: 20 }}
+        onScopeChange={onAssistantScopeChange}
       />,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
     expect(screen.queryByText(/甲班张同学/)).not.toBeInTheDocument();
     expect(screen.queryByText("甲班专属提问")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-    expect(onAssistantRoomChange).toHaveBeenCalledWith(null);
+    await user.click(screen.getByRole("button", { name: "切回全部在教班级" }));
+    expect(onAssistantScopeChange).toHaveBeenCalledWith({ kind: "active" });
   });
 
   it("constructs only current-page 10 × 20 = 200 grade cells for a 2,000-student × 20-exam classroom while preserving full-class export", async () => {
@@ -2009,6 +1402,7 @@ describe("learning analytics pages", () => {
           return Response.json({
             course_id: 9,
             classroom_id: null,
+            scope: "active",
             source: "all",
             classrooms: [{ id: 10, name: "一班", status: "active" }],
             chapters: [],
@@ -2067,6 +1461,7 @@ describe("learning analytics pages", () => {
         return Response.json({
           course_id: 9,
           classroom_id: null,
+          scope: "active",
           scene: "all",
           classrooms: [{ id: 10, name: "一班", status: "active" }],
           summary: {
@@ -2103,7 +1498,10 @@ describe("learning analytics pages", () => {
                 question_id: null,
                 question_title: null,
                 is_inline_exercise: false,
-                content: "提问原文",
+                content: (() => {
+                  const q = new URL(url, location.origin).searchParams.get("search");
+                  return q ? `命中-${q}` : "原始无筛选提问";
+                })(),
               },
             ],
           },
@@ -2111,6 +1509,7 @@ describe("learning analytics pages", () => {
       }),
     );
 
+    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
     const { unmount } = render(<MistakesPage courseId={9} />);
     await act(async () => {
       await Promise.resolve();
@@ -2145,6 +1544,7 @@ describe("learning analytics pages", () => {
     unmount();
 
     // AssistantStatsPage: IME guard + rapid input debounce
+    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
     render(<AssistantStatsPage courseId={9} />);
     await act(async () => {
       await Promise.resolve();
@@ -2152,7 +1552,7 @@ describe("learning analytics pages", () => {
     });
     expect(assistantUrls).toHaveLength(1);
 
-    const assistantInput = screen.getByRole("textbox", { name: "搜索提问内容、学生或题目" });
+    const assistantInput = screen.getByRole("textbox", { name: "搜索提问原文、学生、课件或题目" });
     fireEvent.compositionStart(assistantInput);
     fireEvent.change(assistantInput, { target: { value: "xunhuan" } });
     await act(async () => {
@@ -2185,14 +1585,15 @@ describe("learning analytics pages", () => {
     expect(assistantUrls).toHaveLength(3);
     expect(assistantUrls[2]).toContain("search=" + encodeURIComponent("列表"));
     expect(assistantUrls.slice(1).some((u) => !u.includes("search="))).toBe(false);
+    expect(screen.getByText("命中-列表")).toBeVisible();
 
-    // Ordinary clear outside IME still commits "" immediately without waiting 250ms
+    // Ordinary clear outside IME commits "" immediately without waiting 250ms (served from cached initial view)
     await act(async () => {
       fireEvent.change(assistantInput, { target: { value: "" } });
       await Promise.resolve();
     });
-    expect(assistantUrls).toHaveLength(4);
-    expect(assistantUrls[3]).not.toContain("search=");
+    expect(screen.getByText("原始无筛选提问")).toBeVisible();
+    expect(assistantUrls).toHaveLength(3);
   });
 
   it("does not abort consumer B or overwrite cache with stale response when consumer A calls reload() during shared insights load", async () => {

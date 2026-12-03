@@ -1,6 +1,6 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { Suspense } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../src/App";
 import { RouteErrorBoundary, lazyRoute, resetLazyRoutes } from "../src/components/route-error-boundary";
@@ -150,7 +150,7 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   history.replaceState({}, "", "/teacher/content-graph?course=3");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
-    if (url.endsWith("/insights")) {
+    if (url.includes("/insights")) {
       return json({
         name: "一班课程",
         teacher: "管理员",
@@ -232,7 +232,7 @@ it("已有班级的课程进入班级管理，洞察汇总两班，成绩页按�
     if (url.endsWith("/auth/me")) return json({id: 1, name: "王老师", role: "teacher"});
     if (url.endsWith("/teacher/courses")) return json([{id: 80, name: "计算思维与人工智能", teacher_name: "王老师", teacher_id: 1}]);
     if (isClassroomsUrl(url)) return json(rooms);
-    if (url.endsWith("/insights")) return json({name: "计算思维与人工智能", teacher: "王老师",
+    if (url.includes("/insights")) return json({name: "计算思维与人工智能", teacher: "王老师",
       totals: {classrooms: 2, students: 200, materials: 1, points: 3, questions: 4}, usage: {},
       assistant: {learning: {sessions: 0, messages: 0}, practice: {sessions: 0, messages: 0}}});
     if (url.includes("/activity-report")) {
@@ -716,7 +716,7 @@ it("shows a bottom-right warning toast instead of a global top error banner when
 
 it("navigates across mistakes, assistant stats, and deep-links directly to courseware material & page", async () => {
   setToken("teacher-session");
-  history.replaceState({}, "", "/teacher/mistakes?course=80");
+  history.replaceState({}, "", "/teacher/mistakes?course=80&tab=questions");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
     if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
@@ -725,6 +725,7 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
       return json({
         course_id: 80,
         classroom_id: null,
+        scope: "active",
         source: "all",
         classrooms: [{ id: 14, name: "计科一班", status: "active" }],
         chapters: [{ id: 1, title: "第一章", order_index: 1 }],
@@ -735,6 +736,13 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
           affected_students: 3,
           wrong_question_count: 1,
           weak_kp_count: 1,
+          students: 5,
+          question_count: 1,
+          first_wrong_students: 3,
+          unresolved_students: 2,
+          point_count: 1,
+          unresolved_kp_count: 1,
+          unlinked_question_count: 0,
           by_source: {
             inline: { attempts: 10, wrong_attempts: 4, error_rate: 40 },
             practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
@@ -747,6 +755,7 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
             knowledge_point_title: "print 输出",
             chapter_id: 1,
             chapter_title: "第一章",
+            chapter_order: 1,
             material_id: 5,
             material_title: "第一章讲义",
             pages: [2],
@@ -756,6 +765,7 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
             error_rate: 40,
             learners: 5,
             wrong_learners: 3,
+            unresolved_learners: 2,
             question_count: 1,
             by_source: { inline: 4, practice: 0, assessment: 0 },
           },
@@ -785,6 +795,7 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
               learners: 5,
               accepted_learners: 3,
               wrong_learners: 3,
+              unresolved_learners: 2,
               appended_count: 0,
               sources: ["inline"],
               by_source: {
@@ -798,11 +809,15 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
       });
     }
     if (url.includes("/analytics/assistant")) {
+      const view = new URL(url, location.origin).searchParams.get("view") ?? "overview";
       return json({
         course_id: 80,
         classroom_id: null,
+        scope: "active",
         scene: "all",
+        view,
         classrooms: [{ id: 14, name: "计科一班", status: "active" }],
+        chapter_options: [{ id: 1, title: "第一章", order_index: 1 }],
         summary: {
           total_questions: 2,
           total_sessions: 1,
@@ -810,21 +825,46 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
           learning_questions: 2,
           practice_questions: 0,
           inline_exercise_questions: 1,
+          roster_students: 10,
+          recent_7d_questions: 2,
+          page_hotspot_count: 1,
+          question_hotspot_count: 0,
         },
-        page_hotspots: [
+        trend: { granularity: "day", items: [] },
+        chapters: [],
+        page_hotspots: [],
+        question_hotspots: [],
+        materials: [
           {
             material_id: 5,
             material_title: "第一章讲义",
-            page_no: 2,
+            chapter_id: 1,
             chapter_title: "第一章",
             question_count: 2,
             student_count: 1,
-            session_count: 1,
+            page_count: 1,
+            total_pages: 5,
           },
         ],
-        question_hotspots: [],
-        students: [],
-        messages: { total: 0, page: 1, size: 10, items: [] },
+        page_histogram: null,
+        page_items: {
+          total: 1,
+          page: 1,
+          size: 10,
+          items: [
+            {
+              material_id: 5,
+              material_title: "第一章讲义",
+              page_no: 2,
+              chapter_id: 1,
+              chapter_title: "第一章",
+              question_count: 2,
+              student_count: 1,
+              session_count: 1,
+              last_asked_at: "2026-12-03T02:00:00Z",
+            },
+          ],
+        },
       });
     }
     return json([]);
@@ -853,13 +893,14 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
   expect(await screen.findByRole("heading", { name: "AI 助教统计" })).toBeVisible();
   expect(location.pathname).toBe("/teacher/assistant-stats");
 
-  await user.click(await screen.findByRole("button", { name: "查看该 PPT 页" }));
+  await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+  await user.click(await screen.findByRole("button", { name: /打开 PPT 页/ }));
   expect(location.pathname + location.search).toBe("/teacher/courseware?course=80&material=5&page=2");
 });
 
-it("manages mistakes and assistant-stats classroom selection from topbar picker with URL sync, archived badge, and error recovery", async () => {
+it("manages unified analytics scope across insights, mistakes, and assistant-stats with URL sync, archived badge, error recovery, and logout cleanup (F-G02..F-G05)", async () => {
   setToken("teacher-session");
-  history.replaceState({}, "", "/teacher/mistakes?course=80");
+  history.replaceState({}, "", "/teacher/mistakes?course=80&tab=questions");
   const rooms = [
     { id: 14, name: "计科一班", course_id: 80, status: "active" },
     { id: 15, name: "计科二班", course_id: 80, status: "active" },
@@ -870,15 +911,34 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     requestedUrls.push(url);
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/auth/logout")) return json({ ok: true });
     if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
     if (isClassroomsUrl(url)) return json(rooms);
 
     const parsed = new URL(url, location.origin);
     const roomParam = parsed.searchParams.get("classroom_id");
+    const scopeParam = parsed.searchParams.get("scope") ?? "active";
     if (roomParam === "15") {
       return new Response(JSON.stringify({ detail: "计科二班统计服务异常" }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.includes("/insights")) {
+      return json({
+        name: "Python程序设计",
+        teacher: "王老师",
+        scope: {
+          classroom_id: roomParam ? Number(roomParam) : null,
+          scope: scopeParam,
+          room_count: roomParam ? 1 : scopeParam === "all" ? 3 : 2,
+          archived_only: roomParam === "21",
+        },
+        totals: { classrooms: roomParam ? 1 : scopeParam === "all" ? 3 : 2, students: 30, chapters: 1, materials: 1, points: 1, questions: 1 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        classrooms: [],
       });
     }
 
@@ -888,6 +948,7 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
       return json({
         course_id: 80,
         classroom_id: roomParam ? Number(roomParam) : null,
+        scope: roomParam === "21" ? "all" : scopeParam,
         source: "all",
         classrooms: rooms.map(({ id, name, status }) => ({ id, name, status })),
         chapters: [{ id: 1, title: "第一章", order_index: 1 }],
@@ -898,6 +959,13 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
           affected_students: 2,
           wrong_question_count: 1,
           weak_kp_count: 0,
+          students: 4,
+          question_count: 1,
+          first_wrong_students: 2,
+          unresolved_students: 2,
+          point_count: 0,
+          unresolved_kp_count: 0,
+          unlinked_question_count: 1,
           by_source: {
             inline: { attempts: 10, wrong_attempts: 4, error_rate: 40 },
             practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
@@ -911,7 +979,7 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
           size: 10,
           items: [
             {
-              question_id: `q-${roomParam ?? "all"}`,
+              question_id: `q-${roomParam ?? scopeParam}`,
               title: label,
               kind: "single_choice",
               prompt: "题干",
@@ -930,6 +998,7 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
               learners: 4,
               accepted_learners: 2,
               wrong_learners: 2,
+              unresolved_learners: 2,
               appended_count: 0,
               sources: ["inline"],
               by_source: {
@@ -944,50 +1013,31 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
     }
 
     if (url.includes("/analytics/assistant")) {
-      const content = roomParam === "14" ? "计科一班学生提问" : "全课学生提问";
+      const view = parsed.searchParams.get("view") ?? "overview";
       return json({
         course_id: 80,
         classroom_id: roomParam ? Number(roomParam) : null,
+        scope: roomParam === "21" ? "all" : scopeParam,
         scene: "all",
+        view,
         classrooms: rooms.map(({ id, name, status }) => ({ id, name, status })),
+        chapter_options: [{ id: 1, title: "第一章", order_index: 1 }],
         summary: {
-          total_questions: 2,
-          total_sessions: 1,
-          asking_students: 1,
-          learning_questions: 2,
+          total_questions: roomParam === "14" ? 7 : 12,
+          total_sessions: 2,
+          asking_students: 2,
+          learning_questions: roomParam === "14" ? 7 : 12,
           practice_questions: 0,
           inline_exercise_questions: 0,
+          roster_students: 20,
+          recent_7d_questions: 5,
+          page_hotspot_count: 0,
+          question_hotspot_count: 0,
         },
+        trend: { granularity: "day", items: [] },
+        chapters: [],
         page_hotspots: [],
         question_hotspots: [],
-        students: [],
-        messages: {
-          total: 1,
-          page: 1,
-          size: 10,
-          items: [
-            {
-              id: `msg-${roomParam ?? "all"}`,
-              session_id: "s-1",
-              created_at: "2026-12-01T04:00:00Z",
-              user_id: 101,
-              student_id: "20260001",
-              student_name: "林同学",
-              classroom_id: roomParam ? Number(roomParam) : 14,
-              classroom_name: roomParam === "14" ? "计科一班" : "全部班级",
-              scene: "learning",
-              material_id: null,
-              material_title: null,
-              page_no: null,
-              activity_id: null,
-              activity_title: null,
-              question_id: null,
-              question_title: null,
-              is_inline_exercise: false,
-              content,
-            },
-          ],
-        },
       });
     }
     return json([]);
@@ -997,100 +1047,206 @@ it("manages mistakes and assistant-stats classroom selection from topbar picker 
   render(<App />);
 
   expect(await screen.findByText("全课汇总错题")).toBeVisible();
-  // Topbar has unified class picker with "全部班级", inline filter bar does NOT duplicate it
   const topPicker = screen.getByRole("button", { name: "统计班级" });
-  expect(topPicker).toHaveTextContent("全部班级");
-  expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
+  expect(topPicker).toHaveTextContent("全部在教班级");
 
-  // Switch to active class via topbar picker
+  // Switch to active class 14 via topbar picker
   await user.click(topPicker);
-  expect(await screen.findByRole("menuitemradio", { name: "全部班级" })).toBeVisible();
-  await user.click(screen.getByRole("menuitemradio", { name: "计科一班" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "计科一班" }));
   expect(await screen.findByText("计科一班错题")).toBeVisible();
-  expect(location.search).toBe("?course=80&classroom_id=14");
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("计科一班");
+  expect(location.search).toContain("classroom_id=14");
 
-  // Switch to archived class via topbar archived submenu
+  // F-G02: navigating to AI 助教统计 keeps classroom_id=14!
+  await user.click(screen.getByRole("link", { name: "AI 助教统计" }));
+  expect(await screen.findByText("7 条")).toBeVisible();
+  expect(location.pathname + location.search).toBe("/teacher/assistant-stats?course=80&classroom_id=14");
+  expect(requestedUrls.some((u) => u.includes("/analytics/assistant") && u.includes("classroom_id=14"))).toBe(true);
+
+  // Switch to "全部班级（含已归档）" and navigate to 学情统计 -> requests scope=all!
+  await user.click(screen.getByRole("button", { name: "统计班级" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: /全部班级（含已归档 1）/ }));
+  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  await waitFor(() =>
+    expect(requestedUrls.some((u) => u.includes("/insights") && u.includes("scope=all"))).toBe(true),
+  );
+  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级（含归档）");
+
+  // Switch to archived class 21 via submenu -> archived badge & notice
   await user.click(screen.getByRole("button", { name: "统计班级" }));
   const archivedTrigger = await screen.findByRole("menuitem", { name: /已归档/ });
   archivedTrigger.focus();
   await user.keyboard("{ArrowRight}");
   await user.click(await screen.findByRole("menuitemradio", { name: "2025秋历史班" }));
-  expect(await screen.findByText("历史班错题")).toBeVisible();
-  expect(location.search).toBe("?course=80&classroom_id=21");
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("2025秋历史班");
+  expect(await screen.findByRole("status")).toHaveTextContent("已归档班级");
   expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("已归档");
-  expect(screen.getByRole("status")).toHaveTextContent("已归档班级");
 
-  // Switch to failing class -> must clear old data, and "切回全部班级" syncs topbar + URL
+  // Switch to failing class 15 -> clears data & allows reset to active
   await user.click(screen.getByRole("button", { name: "统计班级" }));
   await user.click(await screen.findByRole("menuitemradio", { name: "计科二班" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("计科二班统计服务异常");
-  expect(screen.queryByText("历史班错题")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-  expect(await screen.findByText("全课汇总错题")).toBeVisible();
-  expect(location.search).toBe("?course=80");
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级");
+  await user.click(screen.getByRole("button", { name: "切回全部在教班级" }));
+  expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("全部在教班级");
 
-  // Navigate to AssistantStatsPage -> topbar picker manages classroom & browser back/error recovery
-  await user.click(screen.getByRole("link", { name: "AI 助教统计" }));
-  expect(await screen.findByText("全课学生提问")).toBeVisible();
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级");
-  expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
-
-  await user.click(screen.getByRole("button", { name: "统计班级" }));
-  await user.click(await screen.findByRole("menuitemradio", { name: "计科一班" }));
-  expect(await screen.findByText("计科一班学生提问")).toBeVisible();
-  expect(location.pathname + location.search).toBe("/teacher/assistant-stats?course=80&classroom_id=14");
-
-  await act(async () => {
-    history.back();
-  });
-  expect(await screen.findByText("全课学生提问")).toBeVisible();
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级");
-
-  await user.click(screen.getByRole("button", { name: "统计班级" }));
-  await user.click(await screen.findByRole("menuitemradio", { name: "计科二班" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("计科二班统计服务异常");
-  expect(screen.queryByText("全课学生提问")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "切回全部班级" }));
-  expect(await screen.findByText("全课学生提问")).toBeVisible();
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级");
-  expect(location.pathname + location.search).toBe("/teacher/assistant-stats?course=80");
-  expect(requestedUrls.some((u) => u.includes("/analytics/assistant") && u.includes("classroom_id=14"))).toBe(true);
+  // F-G04: logout clears analytics-scope:* from sessionStorage
+  expect(sessionStorage.getItem("analytics-scope:1:80")).not.toBeNull();
+  await user.click(screen.getByRole("button", { name: /王老师/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "退出账号" }));
+  await waitFor(() => expect(sessionStorage.getItem("analytics-scope:1:80")).toBeNull());
 });
 
-it("renders interactive topbar all-class picker on mistakes even when a course has only one active class", async () => {
+it("degrades analytics topbar picker to plain text when course has only 1 active class, cleans invalid classroom_id (F-G03), and defaults archived-only course to scope=all (F-G05)", async () => {
   setToken("teacher-session");
-  history.replaceState({}, "", "/teacher/mistakes?course=82");
+  history.replaceState({}, "", "/teacher/insights?course=82&classroom_id=999");
+  const urls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) return json([{ id: 82, name: "单班课程", teacher_id: 1 }]);
-    if (isClassroomsUrl(url)) return json([{ id: 201, name: "唯一在教班", course_id: 82, status: "active" }]);
-    if (url.includes("/analytics/mistakes")) {
+    if (url.endsWith("/teacher/courses")) return json([
+      { id: 82, name: "单班课程", teacher_id: 1 },
+      { id: 83, name: "仅归档课程", teacher_id: 1 },
+    ]);
+    if (isClassroomsUrl(url)) return json([
+      { id: 201, name: "唯一在教班", course_id: 82, status: "active" },
+      { id: 301, name: "历史归档班", course_id: 83, status: "archived" },
+    ]);
+    if (url.includes("/insights")) {
+      const p = new URL(url, location.origin).searchParams;
       return json({
-        course_id: 82,
-        classroom_id: new URL(url, location.origin).searchParams.get("classroom_id")
-          ? Number(new URL(url, location.origin).searchParams.get("classroom_id"))
-          : null,
-        source: "all",
-        classrooms: [{ id: 201, name: "唯一在教班", status: "active" }],
-        chapters: [],
-        summary: {
-          total_wrong_attempts: 0,
-          total_attempts: 0,
-          overall_error_rate: 0,
-          affected_students: 0,
-          wrong_question_count: 0,
-          weak_kp_count: 0,
-          by_source: {
-            inline: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-            practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-            assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-          },
-        },
-        knowledge_points: [],
-        questions: { total: 0, page: 1, size: 10, items: [] },
+        name: url.includes("/83/") ? "仅归档课程" : "单班课程",
+        teacher: "王老师",
+        scope: { classroom_id: null, scope: p.get("scope") ?? "active", room_count: 1, archived_only: false },
+        totals: { classrooms: 1, students: 10 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        classrooms: [],
+      });
+    }
+    return json([]);
+  }));
+
+  const { unmount } = render(<App />);
+  // F-G03: invalid classroom_id=999 removed and notice shown WITHOUT sending bogus /insights?classroom_id=999
+  const scopeNotice = await screen.findByText(/链接中的班级不可用，已显示全部在教班级/);
+  expect(scopeNotice.closest('[role="status"]')).toBeVisible();
+  expect(location.search).toBe("?course=82");
+  expect(urls.some((u) => u.includes("/insights") && u.includes("classroom_id=999"))).toBe(false);
+  expect(screen.getByLabelText("统计班级")).toHaveTextContent("唯一在教班");
+  expect(screen.queryByRole("button", { name: "统计班级" })).not.toBeInTheDocument();
+  unmount();
+
+  // P2-8: malformed classroom_id=abc also shows notice and cleans param
+  history.replaceState({}, "", "/teacher/insights?course=82&classroom_id=abc");
+  const badView = render(<App />);
+  const malformedNotice = await screen.findByText(/链接中的班级不可用，已显示全部在教班级/);
+  expect(malformedNotice.closest('[role="status"]')).toBeVisible();
+  expect(location.search).toBe("?course=82");
+  badView.unmount();
+
+  // P2-8: malformed classroom_id=abc on archived-only course waits for classes and reports archived fallback
+  let releaseArchivedClasses!: () => void;
+  const archivedClassesReady = new Promise<void>((resolve) => {
+    releaseArchivedClasses = resolve;
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) {
+      return json([{ id: 83, name: "纯归档课", teacher_id: 1 }]);
+    }
+    if (isClassroomsUrl(url)) {
+      await archivedClassesReady;
+      return json([{ id: 302, name: "历史归档班", course_id: 83, status: "archived" }]);
+    }
+    if (url.includes("/83/insights")) {
+      const p = new URL(url, location.origin).searchParams;
+      return json({
+        name: "纯归档课",
+        teacher: "王老师",
+        scope: { classroom_id: null, scope: p.get("scope") ?? "active", room_count: 1, archived_only: false },
+        totals: { classrooms: 1, students: 10 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        classrooms: [],
+      });
+    }
+    return json([]);
+  }));
+  history.replaceState({}, "", "/teacher/insights?course=83&classroom_id=abc");
+  const archBadView = render(<App />);
+  releaseArchivedClasses();
+  const archNotice = await screen.findByText(/链接中的班级不可用，已显示全部班级（含归档）/);
+  expect(archNotice.closest('[role="status"]')).toBeVisible();
+  expect(location.search).toBe("?course=83&scope=all");
+  expect(urls.some((u) => u.includes("/83/insights") && u.includes("scope=all"))).toBe(true);
+  archBadView.unmount();
+
+  // F-G05: archived-only course defaults to scope=all
+  history.replaceState({}, "", "/teacher/insights?course=83");
+  const archDefaultView = render(<App />);
+  await waitFor(() =>
+    expect(urls.some((u) => u.includes("/83/insights") && u.includes("scope=all"))).toBe(true),
+  );
+  expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级（含归档）");
+  archDefaultView.unmount();
+
+  // P2-8: malformed classroom_id=abc&scope=all on a mixed course keeps scope=all and notice matches archived fallback
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) {
+      return json([{ id: 85, name: "混合课", teacher_id: 1 }]);
+    }
+    if (isClassroomsUrl(url)) {
+      return json([
+        { id: 501, name: "在教班", course_id: 85, status: "active" },
+        { id: 502, name: "历史班", course_id: 85, status: "archived" },
+      ]);
+    }
+    if (url.includes("/85/insights")) {
+      const p = new URL(url, location.origin).searchParams;
+      return json({
+        name: "混合课",
+        teacher: "王老师",
+        scope: { classroom_id: null, scope: p.get("scope") ?? "active", room_count: 2, archived_only: false },
+        totals: { classrooms: 2, students: 20 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        classrooms: [],
+      });
+    }
+    return json([]);
+  }));
+  history.replaceState({}, "", "/teacher/insights?course=85&classroom_id=abc&scope=all");
+  render(<App />);
+  const mixedNotice = await screen.findByText(/链接中的班级不可用，已显示全部班级（含归档）/);
+  expect(mixedNotice.closest('[role="status"]')).toBeVisible();
+  expect(location.search).toBe("?course=85&scope=all");
+  expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级（含归档）");
+});
+
+it("P1-3: restores previous active scope on browser back after switching to a single classroom", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/insights?course=84");
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 84, name: "回退测试课", teacher_id: 1 }]);
+    if (isClassroomsUrl(url)) return json([
+      { id: 401, name: "一班", course_id: 84, status: "active" },
+      { id: 402, name: "二班", course_id: 84, status: "active" },
+    ]);
+    if (url.includes("/insights")) {
+      const p = new URL(url, location.origin).searchParams;
+      const rid = p.get("classroom_id") ? Number(p.get("classroom_id")) : null;
+      return json({
+        name: "回退测试课",
+        teacher: "王老师",
+        scope: { classroom_id: rid, scope: p.get("scope") ?? "active", room_count: rid ? 1 : 2, archived_only: false },
+        totals: { classrooms: rid ? 1 : 2, students: rid ? 15 : 30 },
+        usage: {},
+        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        classrooms: [],
       });
     }
     return json([]);
@@ -1098,16 +1254,24 @@ it("renders interactive topbar all-class picker on mistakes even when a course h
 
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByRole("heading", { name: "错题与薄弱点" })).toBeVisible();
-  const topPicker = screen.getByRole("button", { name: "统计班级" });
-  expect(topPicker).toHaveTextContent("全部班级");
-  expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
+  const picker = await screen.findByRole("button", { name: "统计班级" });
+  expect(picker).toHaveTextContent("全部在教班级");
 
-  await user.click(topPicker);
-  expect(await screen.findByRole("menuitemradio", { name: "全部班级" })).toBeVisible();
-  await user.click(screen.getByRole("menuitemradio", { name: "唯一在教班" }));
-  expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("唯一在教班");
-  expect(location.search).toBe("?course=82&classroom_id=201");
+  // Save initial entry (after App stamps history.state) and switch to 二班
+  const initialState = history.state;
+  const initialHref = location.href;
+  await user.click(picker);
+  await user.click(await screen.findByRole("menuitemradio", { name: "二班" }));
+  expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("二班");
+  expect(location.search).toContain("classroom_id=402");
+
+  // Simulate Browser Back to initial `?course=84` (no explicit scope param in URL!)
+  history.replaceState(initialState, "", initialHref);
+  fireEvent(window, new PopStateEvent("popstate", { state: initialState }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "统计班级" })).toHaveTextContent("全部在教班级"),
+  );
+  expect(sessionStorage.getItem("analytics-scope:1:84")).toBe("active");
 });
 
 it("keeps sidebar navigation usable when a route throws in RouteErrorBoundary, retries rejected lazy chunks, and defers MyVoicesDialog mount until opened", async () => {

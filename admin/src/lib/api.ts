@@ -47,13 +47,16 @@ export async function request<T>(
   if (init.body && !(init.body instanceof FormData))
     headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...init, headers });
+  if (init.signal?.aborted) throw toAbortError(init.signal);
   if (!response.ok) {
     const data = await response.json().catch(() => null);
+    if (init.signal?.aborted) throw toAbortError(init.signal);
     throw responseError(response.status, data, captured);
   }
-  return response.status === 204
-    ? (undefined as T)
-    : (response.json() as Promise<T>);
+  if (response.status === 204) return undefined as T;
+  const payload = (await response.json()) as T;
+  if (init.signal?.aborted) throw toAbortError(init.signal);
+  return payload;
 }
 export const api = {
   get: <T>(p: string, signal?: AbortSignal) => request<T>(p, { signal }),

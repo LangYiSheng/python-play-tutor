@@ -68,6 +68,20 @@ import {
 import { PasswordDialog } from "@/components/password-dialog";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, setToken, token } from "@/lib/api";
+import {
+  analyticsScopeKey,
+  analyticsScopesEqual,
+  clearAnalyticsScopeStorage,
+  hasExplicitAnalyticsScope,
+  isAnalyticsPage,
+  parseClassroomIdParam,
+  readAnalyticsScope,
+  readHistoryAnalyticsScope,
+  readStoredAnalyticsScope,
+  writeAnalyticsScope,
+  writeStoredAnalyticsScope,
+  type AnalyticsScope,
+} from "@/lib/analytics-scope";
 import { clearAssemblyDraftStorage } from "@/features/assessments/assembly-draft-storage";
 import { clearCourseInsightsCache } from "@/features/analytics/use-course-insights";
 import { DraftProvider, useCanLeave } from "@/lib/drafts";
@@ -260,10 +274,23 @@ function pageFallback(target: Page) {
   if (target === "guide") return <GuideSkeleton />;
   return <TableSkeleton />;
 }
-function readRouteClassroomId(search: string): number | null {
-  const raw = Number(new URLSearchParams(search).get("classroom_id"));
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
-}
+const ANALYTICS_DRILLDOWN_PARAMS = [
+  "kp",
+  "question",
+  "p_material",
+  "p_page",
+  "q_page",
+  "s_page",
+  "m_student",
+  "m_material",
+  "m_page_no",
+  "m_question",
+  "m_q_source",
+  "m_from",
+  "m_to",
+  "m_page",
+  "from",
+] as const;
 function SidebarGroup({
   id,
   label,
@@ -378,6 +405,10 @@ function Workbench() {
   const [recentCourse, setRecentCourse] = useState<Pick<CourseInstance, "id" | "name"> | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);
   const [routeSearch, setRouteSearch] = useState(() => location.search);
+  const [routeHistoryScope, setRouteHistoryScope] = useState<AnalyticsScope | null>(() =>
+    readHistoryAnalyticsScope(history.state),
+  );
+  const [analyticsScopeNotice, setAnalyticsScopeNotice] = useState("");
   async function exportCourse(course: CourseInstance) {
     if (exporting !== null) return;
     const session = token();
@@ -440,8 +471,26 @@ function Workbench() {
   const guideClassroomId = isArchivedClassroom ? (inCourseActive[0]?.id ?? null) : classroomId;
   const classPage = ["students", "teaching", "judge", "details", "grades"].includes(page);
   const usesClassPicker = classPage || page === "activities";
-  const analyticsAllClassPage = page === "mistakes" || page === "assistant-stats";
-  const analyticsClassroomId = analyticsAllClassPage ? readRouteClassroomId(routeSearch) : null;
+  const analyticsAllClassPage = isAnalyticsPage(page);
+  const hasOnlyArchivedClasses =
+    classes !== null && inCourseActive.length === 0 && inCourseArchived.length > 0;
+  const defaultAnalyticsScope: AnalyticsScope = hasOnlyArchivedClasses
+    ? { kind: "all" }
+    : { kind: "active" };
+  const rememberedAnalyticsScope = readStoredAnalyticsScope(user?.id, courseId);
+  const rawAnalyticsScope: AnalyticsScope = analyticsAllClassPage
+    ? hasExplicitAnalyticsScope(routeSearch)
+      ? readAnalyticsScope(routeSearch, defaultAnalyticsScope)
+      : (routeHistoryScope ?? rememberedAnalyticsScope ?? defaultAnalyticsScope)
+    : (rememberedAnalyticsScope ?? defaultAnalyticsScope);
+  const analyticsScope: AnalyticsScope =
+    classes !== null &&
+    rawAnalyticsScope.kind === "room" &&
+    !inCourseAll.some((row) => row.id === rawAnalyticsScope.id)
+      ? defaultAnalyticsScope
+      : hasOnlyArchivedClasses && rawAnalyticsScope.kind === "active"
+        ? { kind: "all" }
+        : rawAnalyticsScope;
   useEffect(() => {
     if (!classroomId || !storageKey || !usesClassPicker) return;
     sessionStorage.setItem(storageKey, String(classroomId));
@@ -451,20 +500,32 @@ function Workbench() {
       history.replaceState(history.state, "", url);
     }
   }, [classroomId, usesClassPicker, storageKey, requestedClass, page]);
-  function pageUrl(next: Page, cid = courseId, room: number | null = classroomId, extra?: Record<string, string>) {
+  function pageUrl(
+    next: Page,
+    cid = courseId,
+    room: number | null = classroomId,
+    extra?: Record<string, string>,
+    scopeOverride?: AnalyticsScope,
+  ) {
     if (!courseNav.some(item => item.key === next)) return `/teacher/${next}`;
     const params = new URLSearchParams();
     params.set("course", String(cid));
     const roomScoped = ["students", "teaching", "judge", "details", "grades", "activities"].includes(next);
     if (room && roomScoped) params.set("class", String(room));
+    if (isAnalyticsPage(next)) {
+      const targetScope = scopeOverride ?? (cid === courseId ? analyticsScope : { kind: "active" });
+      writeAnalyticsScope(params, targetScope);
+    }
     if (extra) {
       for (const [k, v] of Object.entries(extra)) params.set(k, v);
     }
     return `/teacher/${next}?${params}`;
   }
   function pushUrl(url: string, state: unknown = {}) {
-    history.pushState(state, "", url);
+    const nextState = state && typeof state === "object" ? state : {};
+    history.pushState(nextState, "", url);
     setRouteSearch(new URL(url, location.origin).search);
+    setRouteHistoryScope(readHistoryAnalyticsScope(nextState));
   }
   function openNewClassDialog() {
     setError("");
@@ -521,6 +582,8 @@ function Workbench() {
       clearAssemblyDraftStorage();
       clearCourseInsightsCache();
       clearClassroomStorage();
+      clearAnalyticsScopeStorage();
+      setAnalyticsScopeNotice("");
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
@@ -530,6 +593,7 @@ function Workbench() {
       setNewClass(false);
       setClassName("");
       setRouteSearch("");
+      setRouteHistoryScope(null);
       setPage(returnToCourses());
       setError("登录已失效，请重新登录。");
     };
@@ -559,6 +623,7 @@ function Workbench() {
         setCourseId(Number(new URLSearchParams(location.search).get("course")));
         setRequestedClass(Number(new URLSearchParams(location.search).get("class")) || null);
         setRouteSearch(location.search);
+        setRouteHistoryScope(readHistoryAnalyticsScope(history.state));
         setPage(user?.role !== "admin" && globalNav.some(item => item.key === next) ? returnToCourses() : next);
       }
       else history.pushState({}, "", pageUrl(page));
@@ -570,7 +635,10 @@ function Workbench() {
     if (next !== page && !canLeave()) return;
     if (window.matchMedia?.("(max-width: 700px)").matches) setSidebar(false);
     if (next === page) return;
-    pushUrl(pageUrl(next));
+    pushUrl(
+      pageUrl(next),
+      isAnalyticsPage(next) ? { analyticsScope: analyticsScopeKey(analyticsScope) } : {},
+    );
     setPage(next);
     if (next === "courses") courses.reload();
   }
@@ -583,22 +651,99 @@ function Workbench() {
     history.pushState({}, "", url);
     setError("");
   }
-  function changeAnalyticsClass(id: number | null) {
-    if (id === analyticsClassroomId || !canLeave()) return;
-    const extra = id !== null ? { classroom_id: String(id) } : undefined;
-    pushUrl(pageUrl(page, courseId, null, extra));
+  function changeAnalyticsScope(next: AnalyticsScope) {
+    if (analyticsScopesEqual(next, analyticsScope) || !canLeave()) return;
+    const prevState =
+      history.state && typeof history.state === "object"
+        ? (history.state as Record<string, unknown>)
+        : {};
+    history.replaceState(
+      { ...prevState, analyticsScope: analyticsScopeKey(analyticsScope) },
+      "",
+      location.href,
+    );
+    setAnalyticsScopeNotice("");
+    writeStoredAnalyticsScope(user?.id, courseId, next);
+    const url = new URL(location.href);
+    url.pathname = `/teacher/${page}`;
+    url.searchParams.set("course", String(courseId));
+    for (const key of ANALYTICS_DRILLDOWN_PARAMS) {
+      url.searchParams.delete(key);
+    }
+    writeAnalyticsScope(url.searchParams, next);
+    pushUrl(`${url.pathname}?${url.searchParams}`, {
+      analyticsScope: analyticsScopeKey(next),
+    });
     setError("");
   }
   useEffect(() => {
-    if (!analyticsAllClassPage) return;
-    const params = new URLSearchParams(routeSearch);
-    if (params.has("classroom_id") && readRouteClassroomId(routeSearch) === null) {
-      const url = new URL(location.href);
-      url.searchParams.delete("classroom_id");
-      history.replaceState(history.state, "", url);
-      setRouteSearch(url.search);
+    if (!analyticsAllClassPage) {
+      if (analyticsScopeNotice) setAnalyticsScopeNotice("");
+      return;
     }
-  }, [analyticsAllClassPage, routeSearch]);
+    const url = new URL(location.href);
+    const params = url.searchParams;
+    let changed = false;
+
+    const rawRoom = params.get("classroom_id");
+    const parsedRoom = parseClassroomIdParam(rawRoom);
+    let finalScope = analyticsScope;
+    if (params.has("classroom_id") && parsedRoom === null) {
+      if (classes === null && !classError) return;
+      params.delete("classroom_id");
+      const keepAll = hasOnlyArchivedClasses || params.get("scope") === "all";
+      finalScope = keepAll ? { kind: "all" } : { kind: "active" };
+      if (keepAll) params.set("scope", "all");
+      else params.delete("scope");
+      setAnalyticsScopeNotice(
+        keepAll
+          ? "链接中的班级不可用，已显示全部班级（含归档）。"
+          : "链接中的班级不可用，已显示全部在教班级。",
+      );
+      changed = true;
+    } else if (
+      parsedRoom !== null &&
+      classes !== null &&
+      !inCourseAll.some((row) => row.id === parsedRoom)
+    ) {
+      params.delete("classroom_id");
+      const keepAll = hasOnlyArchivedClasses || params.get("scope") === "all";
+      finalScope = keepAll ? { kind: "all" } : { kind: "active" };
+      if (keepAll) params.set("scope", "all");
+      else params.delete("scope");
+      setAnalyticsScopeNotice(
+        keepAll
+          ? "链接中的班级不可用，已显示全部班级（含归档）。"
+          : "链接中的班级不可用，已显示全部在教班级。",
+      );
+      changed = true;
+    } else if (parsedRoom !== null && params.has("scope")) {
+      if (classes === null && !classError) return;
+      params.delete("scope");
+      changed = true;
+    }
+
+    const expectedScopeKey = analyticsScopeKey(finalScope);
+    const prevState =
+      history.state && typeof history.state === "object"
+        ? (history.state as Record<string, unknown>)
+        : {};
+    const stampedKey =
+      typeof prevState.analyticsScope === "string" ? prevState.analyticsScope : null;
+    const shouldStamp = classes !== null && stampedKey !== expectedScopeKey;
+
+    if (changed || shouldStamp) {
+      const nextUrl = `${url.pathname}${params.toString() ? `?${params}` : ""}`;
+      const nextState = classes !== null ? { ...prevState, analyticsScope: expectedScopeKey } : prevState;
+      history.replaceState(nextState, "", nextUrl);
+      if (changed) setRouteSearch(url.search);
+      if (shouldStamp) setRouteHistoryScope(finalScope);
+    }
+  }, [analyticsAllClassPage, routeSearch, classes, classError, inCourseAll, hasOnlyArchivedClasses, analyticsScope, analyticsScopeNotice]);
+  useEffect(() => {
+    if (!analyticsAllClassPage || !user?.id || !courseId) return;
+    writeStoredAnalyticsScope(user.id, courseId, analyticsScope);
+  }, [analyticsAllClassPage, user?.id, courseId, analyticsScope]);
   async function createClass() {
     if (!canLeave()) return;
     const capturedToken = token();
@@ -634,6 +779,8 @@ function Workbench() {
       clearAssemblyDraftStorage();
       clearCourseInsightsCache();
       clearClassroomStorage(user?.id);
+      clearAnalyticsScopeStorage(user?.id);
+      setAnalyticsScopeNotice("");
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
@@ -644,6 +791,7 @@ function Workbench() {
       setClassName("");
       setError("");
       setRouteSearch("");
+      setRouteHistoryScope(null);
       setPage(returnToCourses());
     } catch (e) {
       if (token()) toast.add({ title: errorMessage(e), type: "error" });
@@ -715,15 +863,47 @@ function Workbench() {
   function openAnalyticsTarget(target: AnalyticsTarget, roomId?: number | null) {
     if (!course || !canLeave()) return;
     if (target === "details" || target === "grades") {
-      const targetRoom = roomId ?? classroomId;
-      if (roomId !== undefined && roomId !== null) setRequestedClass(roomId);
+      const fallbackRoom =
+        analyticsScope.kind === "room" ? analyticsScope.id : classroomId;
+      const targetRoom = roomId ?? fallbackRoom;
+      if (targetRoom !== undefined && targetRoom !== null) setRequestedClass(targetRoom);
       pushUrl(pageUrl(target, course.id, targetRoom));
       setPage(target);
       return;
     }
-    const extra = roomId ? { classroom_id: String(roomId) } : undefined;
-    pushUrl(pageUrl(target, course.id, null, extra));
+    const targetScope: AnalyticsScope = roomId
+      ? { kind: "room", id: roomId }
+      : analyticsScope;
+    const prevState =
+      history.state && typeof history.state === "object"
+        ? (history.state as Record<string, unknown>)
+        : {};
+    if (analyticsAllClassPage) {
+      history.replaceState(
+        { ...prevState, analyticsScope: analyticsScopeKey(analyticsScope) },
+        "",
+        location.href,
+      );
+    }
+    writeStoredAnalyticsScope(user?.id, course.id, targetScope);
+    pushUrl(pageUrl(target, course.id, null, undefined, targetScope), {
+      analyticsScope: analyticsScopeKey(targetScope),
+    });
     setPage(target);
+  }
+  function openMistakeQuestion(questionId: string) {
+    if (!course || !canLeave()) return;
+    pushUrl(
+      pageUrl(
+        "mistakes",
+        course.id,
+        null,
+        { tab: "questions", search: questionId },
+        analyticsScope,
+      ),
+      { analyticsScope: analyticsScopeKey(analyticsScope) },
+    );
+    setPage("mistakes");
   }
   function openCoursewarePage(materialId: number, pageNo?: number | null) {
     if (!course || !canLeave()) return;
@@ -805,10 +985,15 @@ function Workbench() {
         setPage(target);
       }}
     />;
+    if (analyticsAllClassPage && classes === null && !classError) return pageFallback(page);
     if (page === "insights") {
       return (
         <InsightsPage
           courseId={course.id}
+          courseName={course.name}
+          scope={analyticsScope}
+          scopeNotice={analyticsScopeNotice}
+          onScopeChange={changeAnalyticsScope}
           onOpenClassAnalytics={(roomId, target) => openAnalyticsTarget(target, roomId)}
           onNavigateAnalytics={(target, roomId) => openAnalyticsTarget(target, roomId)}
         />
@@ -819,8 +1004,9 @@ function Workbench() {
         <MistakesPage
           key={course.id}
           courseId={course.id}
-          classroomId={analyticsClassroomId}
-          onClassroomChange={changeAnalyticsClass}
+          scope={analyticsScope}
+          scopeNotice={analyticsScopeNotice}
+          onScopeChange={changeAnalyticsScope}
           onOpenCoursewarePage={openCoursewarePage}
           onOpenQuestionBank={openQuestionBank}
         />
@@ -831,9 +1017,11 @@ function Workbench() {
         <AssistantStatsPage
           key={course.id}
           courseId={course.id}
-          classroomId={analyticsClassroomId}
-          onClassroomChange={changeAnalyticsClass}
+          scope={analyticsScope}
+          scopeNotice={analyticsScopeNotice}
+          onScopeChange={changeAnalyticsScope}
           onOpenCoursewarePage={openCoursewarePage}
+          onOpenMistakeQuestion={openMistakeQuestion}
         />
       );
     }
@@ -944,7 +1132,7 @@ function Workbench() {
             </DropdownMenuContent>
           </DropdownMenu>);
   const myCourses = courses.data?.filter(row => row.teacher_id === user.id) ?? [];
-  const routeBoundaryKey = `${user.id}:${courseId ?? "global"}:${usesClassPicker ? (classroomId ?? "none") : analyticsAllClassPage ? (analyticsClassroomId ?? "all") : "course"}:${page}`;
+  const routeBoundaryKey = `${user.id}:${courseId ?? "global"}:${usesClassPicker ? (classroomId ?? "none") : analyticsAllClassPage ? analyticsScopeKey(analyticsScope) : "course"}:${page}`;
   return (
     <>
     {hub ? <main className="course-hub hub-enter">
@@ -1020,15 +1208,19 @@ function Workbench() {
           </div>}
           {analyticsAllClassPage && course && !classError && inCourseAll.length > 0 && <div className="class-picker">
             <span className="class-picker-label">统计班级</span>
-            <ClassPicker
-              allowAll
-              ariaLabel="统计班级"
-              activeClasses={inCourseActive}
-              archivedClasses={inCourseArchived}
-              value={analyticsClassroomId}
-              disabled={busy}
-              onChange={changeAnalyticsClass}
-            />
+            {inCourseActive.length === 1 && inCourseArchived.length === 0 ? (
+              <span aria-label="统计班级">{inCourseActive[0].name}</span>
+            ) : (
+              <ClassPicker
+                allowAll
+                ariaLabel="统计班级"
+                activeClasses={inCourseActive}
+                archivedClasses={inCourseArchived}
+                value={analyticsScope}
+                disabled={busy}
+                onChange={changeAnalyticsScope}
+              />
+            )}
           </div>}
           {classPage && classroom && !isArchivedClassroom && <Button
             className="shrink-0"

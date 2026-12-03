@@ -1,10 +1,15 @@
-﻿"""Response contracts for course analytics. Rates are percentages."""
-from typing import Generic, Literal, TypeVar, TypedDict
+"""Response contracts for course analytics. Rates are percentages."""
+from typing import Generic, Literal, TypedDict, TypeVar
 
+MIN_SAMPLE = 5
+
+RoomScopeName = Literal["active", "all"]
 Source = Literal["inline", "practice", "assessment"]
 SourceFilter = Literal["all", "inline", "practice", "assessment"]
 Scene = Literal["learning", "practice"]
 SceneFilter = Literal["all", "learning", "practice"]
+MistakeInclude = Literal["all", "points", "questions"]
+MistakeSort = Literal["unresolved", "first_pass", "correction", "wrong_submissions"]
 T = TypeVar("T")
 
 
@@ -19,6 +24,13 @@ class RoomItem(TypedDict):
     id: int
     name: str
     status: str
+
+
+class ScopeEcho(TypedDict):
+    classroom_id: int | None
+    scope: RoomScopeName
+    room_count: int
+    archived_only: bool
 
 
 class ChapterItem(TypedDict):
@@ -38,6 +50,19 @@ class SourceRate(TypedDict):
     error_rate: float
 
 
+class PairRates(TypedDict):
+    pairs: int
+    first_pass_pairs: int
+    mastered_pairs: int
+    first_wrong_pairs: int
+    correctable_first_wrong_pairs: int
+    corrected_pairs: int
+    unresolved_pairs: int
+    first_pass_rate: float | None
+    final_mastery_rate: float | None
+    correction_rate: float | None
+
+
 class MistakeSummary(TypedDict):
     total_wrong_attempts: int
     total_attempts: int
@@ -46,6 +71,15 @@ class MistakeSummary(TypedDict):
     wrong_question_count: int
     weak_kp_count: int
     by_source: dict[Source, SourceRate]
+    students: int
+    question_count: int
+    first_wrong_students: int
+    unresolved_students: int
+    point_count: int
+    unresolved_kp_count: int
+    unlinked_question_count: int
+    rates: PairRates
+    by_source_rates: dict[Source, PairRates]
 
 
 class AttemptCounts(TypedDict):
@@ -61,23 +95,43 @@ class PointRef(TypedDict):
     title: str
 
 
+class PointQuestionRef(TypedDict):
+    question_id: str
+    title: str
+    kind: str
+    learners: int
+    unresolved_learners: int
+    first_pass_rate: float | None
+
+
 class WeakPoint(AttemptCounts):
     knowledge_point_id: int
     knowledge_point_title: str
     chapter_id: int
     chapter_title: str
+    chapter_order: int
+    retired: bool
+    low_sample: bool
     material_id: int | None
     material_title: str | None
     pages: list[int]
     review_page_no: int | None
     question_count: int
+    wrong_question_count: int
+    first_wrong_learners: int
+    unresolved_learners: int
+    mastered_learners: int
     by_source: dict[Source, int]
+    rates: PairRates
+    by_source_rates: dict[Source, PairRates]
+    top_questions: list[PointQuestionRef]
 
 
 class WrongQuestion(AttemptCounts):
     question_id: str
     title: str
     kind: str
+    retired: bool
     prompt: str
     options: list[object]
     difficulty: str
@@ -92,93 +146,21 @@ class WrongQuestion(AttemptCounts):
     appended_count: int
     sources: list[Source]
     by_source: dict[Source, SourceCounts]
+    low_sample: bool
+    first_wrong_learners: int
+    unresolved_learners: int
+    corrected_learners: int
+    rates: PairRates
+    by_source_rates: dict[Source, PairRates]
 
 
 class MistakesReport(TypedDict):
     course_id: int
     classroom_id: int | None
+    scope: RoomScopeName
     source: SourceFilter
     classrooms: list[RoomItem]
     chapters: list[ChapterItem]
     summary: MistakeSummary
     knowledge_points: list[WeakPoint]
     questions: Page[WrongQuestion]
-
-
-class Message(TypedDict):
-    id: str
-    session_id: str
-    created_at: str
-    user_id: int
-    student_id: str | None
-    student_name: str
-    classroom_id: int
-    classroom_name: str
-    scene: Scene
-    material_id: int | None
-    material_title: str | None
-    page_no: int | None
-    activity_id: str | None
-    activity_title: str | None
-    question_id: str | None
-    question_title: str | None
-    is_inline_exercise: bool
-    content: str
-
-
-class HotspotCounts(TypedDict):
-    question_count: int
-    student_count: int
-    session_count: int
-
-
-class PageHotspot(HotspotCounts):
-    material_id: int
-    material_title: str | None
-    page_no: int
-    chapter_title: str | None
-
-
-class QuestionHotspot(HotspotCounts):
-    question_id: str
-    question_title: str | None
-    question_kind: str | None
-    source: Literal["inline", "practice"]
-    activity_title: str | None
-    material_id: int | None
-    page_no: int | None
-    chapter_title: str | None
-
-
-class AskingStudent(TypedDict):
-    user_id: int
-    student_id: str | None
-    name: str
-    classroom_id: int
-    classroom_name: str
-    question_count: int
-    session_count: int
-    learning_count: int
-    practice_count: int
-    last_asked_at: str
-
-
-class AssistantSummary(TypedDict):
-    total_questions: int
-    total_sessions: int
-    asking_students: int
-    learning_questions: int
-    practice_questions: int
-    inline_exercise_questions: int
-
-
-class AssistantReport(TypedDict):
-    course_id: int
-    classroom_id: int | None
-    scene: SceneFilter
-    classrooms: list[RoomItem]
-    summary: AssistantSummary
-    page_hotspots: list[PageHotspot]
-    question_hotspots: list[QuestionHotspot]
-    students: list[AskingStudent]
-    messages: Page[Message]

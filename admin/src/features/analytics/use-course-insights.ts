@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, responseError, token } from "@/lib/api";
+import {
+  analyticsScopeKey,
+  analyticsScopeQuery,
+  matchesScopeEcho,
+  type AnalyticsScope,
+} from "@/lib/analytics-scope";
 import type { InsightsOverview } from "./types";
 
 const INSIGHTS_SOFT_TTL_MS = 30_000;
+const DEFAULT_SCOPE: AnalyticsScope = { kind: "active" };
 
 interface InsightsSubscriber {
   onSuccess: (data: InsightsOverview) => void;
@@ -20,8 +27,12 @@ interface CourseInsightsEntry {
 const insightsCache = new Map<string, CourseInsightsEntry>();
 const keySubscribers = new Map<string, Set<InsightsSubscriber>>();
 
-function makeCacheKey(capturedToken: string, courseId: number): string {
-  return `${capturedToken}::${courseId}`;
+function makeCacheKey(
+  capturedToken: string,
+  courseId: number,
+  scope: AnalyticsScope,
+): string {
+  return `${capturedToken}::${courseId}::${analyticsScopeKey(scope)}`;
 }
 
 export function clearCourseInsightsCache(courseId?: number): void {
@@ -35,7 +46,7 @@ export function clearCourseInsightsCache(courseId?: number): void {
   }
   const toAbort: CourseInsightsEntry[] = [];
   for (const [key, entry] of insightsCache.entries()) {
-    if (key.endsWith(`::${courseId}`)) {
+    if (key.includes(`::${courseId}::`)) {
       insightsCache.delete(key);
       toAbort.push(entry);
     }
@@ -49,10 +60,13 @@ if (typeof window !== "undefined") {
   window.addEventListener("session-expired", () => clearCourseInsightsCache());
 }
 
-function readFreshInsights(courseId?: number): InsightsOverview | null {
+function readFreshInsights(
+  courseId: number | undefined,
+  scope: AnalyticsScope,
+): InsightsOverview | null {
   if (!courseId || courseId <= 0) return null;
   const capturedToken = token() ?? "";
-  const key = makeCacheKey(capturedToken, courseId);
+  const key = makeCacheKey(capturedToken, courseId, scope);
   const entry = insightsCache.get(key);
   if (!entry || entry.fetchRef !== globalThis.fetch) return null;
   if (entry.data && Date.now() < entry.expiresAt) {
@@ -61,10 +75,14 @@ function readFreshInsights(courseId?: number): InsightsOverview | null {
   return null;
 }
 
-function requestCourseInsights(courseId: number, force = false): void {
+function requestCourseInsights(
+  courseId: number,
+  scope: AnalyticsScope,
+  force = false,
+): void {
   const capturedToken = token() ?? "";
   const currentFetch = globalThis.fetch;
-  const key = makeCacheKey(capturedToken, courseId);
+  const key = makeCacheKey(capturedToken, courseId, scope);
   const existing = insightsCache.get(key);
 
   if (existing && existing.fetchRef !== currentFetch) {
@@ -99,10 +117,13 @@ function requestCourseInsights(courseId: number, force = false): void {
     headers.set("Authorization", `Bearer ${capturedToken}`);
   }
 
-  void fetch(`/api/teacher/courses/${courseId}/insights`, {
-    headers,
-    signal: controller.signal,
-  })
+  void fetch(
+    `/api/teacher/courses/${courseId}/insights?${analyticsScopeQuery(scope)}`,
+    {
+      headers,
+      signal: controller.signal,
+    },
+  )
     .then(async (response) => {
       if (insightsCache.get(key) !== entry) {
         return;
@@ -120,6 +141,17 @@ function requestCourseInsights(courseId: number, force = false): void {
       }
       if ((token() ?? "") !== capturedToken || globalThis.fetch !== currentFetch) {
         insightsCache.delete(key);
+        return;
+      }
+      if (!matchesScopeEcho(scope, value.scope, { allowMissing: scope.kind === "active" })) {
+        insightsCache.delete(key);
+        const err = new Error("统计范围与返回数据不一致，请重试。");
+        const subs = keySubscribers.get(key);
+        if (subs) {
+          for (const sub of [...subs]) {
+            sub.onError(err);
+          }
+        }
         return;
       }
       entry.data = value;
@@ -150,16 +182,22 @@ function requestCourseInsights(courseId: number, force = false): void {
     });
 }
 
-export function useCourseInsights(courseId?: number) {
+export function useCourseInsights(
+  courseId?: number,
+  scope: AnalyticsScope = DEFAULT_SCOPE,
+) {
+  const scopeToken = analyticsScopeKey(scope);
   const currentToken = token() ?? "";
-  const scopeKey = courseId && courseId > 0 ? makeCacheKey(currentToken, courseId) : null;
+  const scopeKey =
+    courseId && courseId > 0 ? makeCacheKey(currentToken, courseId, scope) : null;
+
   const [state, setState] = useState<{
     scopeKey: string | null;
     data: InsightsOverview | null;
     error: string;
     loading: boolean;
   }>(() => {
-    const cached = readFreshInsights(courseId);
+    const cached = readFreshInsights(courseId, scope);
     return {
       scopeKey,
       data: cached,
@@ -170,7 +208,7 @@ export function useCourseInsights(courseId?: number) {
 
   const reload = useCallback(() => {
     if (!courseId || courseId <= 0) return;
-    const currentScopeKey = makeCacheKey(token() ?? "", courseId);
+    const currentScopeKey = makeCacheKey(token() ?? "", courseId, scope);
     setState((prev) => {
       const keepSnapshot = prev.scopeKey === currentScopeKey && prev.data !== null;
       return {
@@ -180,8 +218,8 @@ export function useCourseInsights(courseId?: number) {
         loading: true,
       };
     });
-    requestCourseInsights(courseId, true);
-  }, [courseId]);
+    requestCourseInsights(courseId, scope, true);
+  }, [courseId, scopeToken]);
 
   useEffect(() => {
     if (!courseId || courseId <= 0 || !scopeKey) {
@@ -215,7 +253,7 @@ export function useCourseInsights(courseId?: number) {
     }
     subs.add(sub);
 
-    const cached = readFreshInsights(courseId);
+    const cached = readFreshInsights(courseId, scope);
     if (cached !== null) {
       setState({ scopeKey, data: cached, error: "", loading: false });
     } else {
@@ -228,7 +266,7 @@ export function useCourseInsights(courseId?: number) {
           loading: !keepSnapshot,
         };
       });
-      requestCourseInsights(courseId, false);
+      requestCourseInsights(courseId, scope, false);
     }
 
     return () => {
@@ -237,12 +275,22 @@ export function useCourseInsights(courseId?: number) {
         currentSubs.delete(sub);
         if (currentSubs.size === 0) {
           keySubscribers.delete(scopeKey);
+          queueMicrotask(() => {
+            if ((keySubscribers.get(scopeKey)?.size ?? 0) === 0) {
+              const entry = insightsCache.get(scopeKey);
+              if (entry?.inFlight) {
+                insightsCache.delete(scopeKey);
+                entry.controller?.abort();
+              }
+            }
+          });
         }
       }
     };
-  }, [courseId, scopeKey]);
+  }, [courseId, scopeKey, scopeToken]);
 
-  const freshCached = state.scopeKey === scopeKey ? null : readFreshInsights(courseId);
+  const freshCached =
+    state.scopeKey === scopeKey ? null : readFreshInsights(courseId, scope);
   if (state.scopeKey !== scopeKey) {
     return {
       data: freshCached,

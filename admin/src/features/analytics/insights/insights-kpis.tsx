@@ -1,0 +1,323 @@
+import {
+  ArrowUpRight,
+  Bot,
+  CheckCircle2,
+  ClipboardCheck,
+  Info,
+  Users,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Progress, SegmentedProgress } from "@/components/ui/progress";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { pct, type InsightsOverview } from "../types";
+import type { AnalyticsTarget } from "../insights-page";
+
+export function InsightsKpis({
+  data,
+  isSingleRoom,
+  canNavigate,
+  defaultRoomId,
+  onGo,
+}: {
+  data: InsightsOverview;
+  isSingleRoom: boolean;
+  canNavigate: boolean;
+  defaultRoomId: number | null;
+  onGo: (target: AnalyticsTarget, roomId?: number | null) => void;
+}) {
+  const totals = data.totals ?? {};
+  const usage = data.usage ?? {};
+  const assistant = data.assistant ?? {
+    learning: { sessions: 0, messages: 0 },
+    practice: { sessions: 0, messages: 0 },
+  };
+  const totalStudents = totals.students ?? 0;
+  const activeStudents = data.active_students ?? 0;
+  const coveragePct = pct(activeStudents, totalStudents);
+
+  const reqCompleted = data.completion?.required_completed ?? 0;
+  const reqTotal = data.completion?.required_total ?? 0;
+  const reqPct = pct(reqCompleted, reqTotal);
+  const byStage = data.completion?.by_stage ?? {};
+  const chapters = data.chapters ?? [];
+  const openChapterCount = chapters.filter((ch) => ch.open_classrooms > 0).length;
+
+  const exam = data.assessment_summary;
+  const examSubmitted = exam?.submitted ?? 0;
+  const examExpected = exam?.expected ?? 0;
+  const examSubmitPct = pct(examSubmitted, examExpected);
+  const examPassPct = exam && exam.graded > 0 ? pct(exam.pass_count, exam.graded) : null;
+
+  const learningSessions = assistant.learning?.sessions ?? 0;
+  const practiceSessions = assistant.practice?.sessions ?? 0;
+  const totalSessions = learningSessions + practiceSessions;
+  const learningMessages = assistant.learning?.messages ?? 0;
+  const practiceMessages = assistant.practice?.messages ?? 0;
+  const totalMessages = learningMessages + practiceMessages;
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Card size="sm" className="flex flex-col">
+        <CardHeader>
+          <CardDescription className="flex items-center gap-1.5">
+            <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+            活跃学生覆盖率
+          </CardDescription>
+          <CardAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="参与人次统计口径"
+                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  />
+                }
+              >
+                <Info className="size-3.5" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>
+                统计范围内正式学生中已产生阅读、练习、随堂练习或测验记录的人数占比；下方人次按同一学生在本班参与同一活动计一次。
+              </TooltipContent>
+            </Tooltip>
+          </CardAction>
+          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+            <span>{totalStudents > 0 ? `${coveragePct}%` : "—"}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              {activeStudents} / {totalStudents} 人已学习
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex-1 space-y-2.5">
+          <Progress value={coveragePct} aria-label="活跃学生覆盖率" />
+          <div className="grid grid-cols-3 gap-2 pt-0.5 text-xs">
+            <div className="rounded-md bg-muted/50 px-2 py-1">
+              <span className="text-muted-foreground">学习 </span>
+              <span className="font-mono font-medium tabular-nums">{usage.learning ?? 0}</span>
+            </div>
+            <div className="rounded-md bg-muted/50 px-2 py-1">
+              <span className="text-muted-foreground">练习 </span>
+              <span className="font-mono font-medium tabular-nums">{usage.practice ?? 0}</span>
+            </div>
+            <div className="rounded-md bg-muted/50 px-2 py-1">
+              <span className="text-muted-foreground">测验 </span>
+              <span className="font-mono font-medium tabular-nums">{usage.assessment ?? 0}</span>
+            </div>
+          </div>
+        </CardContent>
+        {canNavigate && (
+          <CardFooter className="justify-end pt-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-mr-1.5 text-muted-foreground hover:text-foreground"
+              aria-label="查看活跃学生任务点明细"
+              onClick={() => onGo("details", defaultRoomId)}
+            >
+              查看详情
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </CardFooter>
+        )}
+      </Card>
+
+      <Card size="sm" className="flex flex-col">
+        <CardHeader>
+          <CardDescription className="flex items-center gap-1.5">
+            <CheckCircle2 className="size-4 text-muted-foreground" aria-hidden="true" />
+            开放必做总完成率
+          </CardDescription>
+          <CardAction>
+            <Badge variant="outline" className="font-normal">
+              {isSingleRoom
+                ? `已开放 ${openChapterCount}/${chapters.length} 章`
+                : data.completion?.open_classroom_count
+                  ? `${data.completion.open_classroom_count} 班已开课`
+                  : "待开放章节"}
+            </Badge>
+          </CardAction>
+          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+            <span>{reqTotal > 0 ? `${reqPct}%` : "—"}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              {reqTotal > 0 ? `${reqCompleted} / ${reqTotal} 人次` : "暂无开放必做项"}
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex-1 space-y-2.5">
+          <Progress
+            value={reqPct}
+            indicatorClassName="bg-(--chart-4)"
+            aria-label="开放必做总完成率"
+          />
+          <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              必读{" "}
+              <strong className="font-mono font-medium text-foreground">
+                {byStage.reading?.total ? `${pct(byStage.reading.completed, byStage.reading.total)}%` : "—"}
+              </strong>
+            </span>
+            <span>
+              客观{" "}
+              <strong className="font-mono font-medium text-foreground">
+                {byStage.objective?.total ? `${pct(byStage.objective.completed, byStage.objective.total)}%` : "—"}
+              </strong>
+            </span>
+            <span>
+              编程{" "}
+              <strong className="font-mono font-medium text-foreground">
+                {byStage.programming?.total ? `${pct(byStage.programming.completed, byStage.programming.total)}%` : "—"}
+              </strong>
+            </span>
+            <span>
+              测验{" "}
+              <strong className="font-mono font-medium text-foreground">
+                {byStage.assessment?.total ? `${pct(byStage.assessment.completed, byStage.assessment.total)}%` : "—"}
+              </strong>
+            </span>
+          </div>
+        </CardContent>
+        {canNavigate && (
+          <CardFooter className="justify-end pt-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-mr-1.5 text-muted-foreground hover:text-foreground"
+              aria-label="查看开放必做任务点明细"
+              onClick={() => onGo("details", defaultRoomId)}
+            >
+              查看详情
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </CardFooter>
+        )}
+      </Card>
+
+      <Card size="sm" className="flex flex-col">
+        <CardHeader>
+          <CardDescription className="flex items-center gap-1.5">
+            <ClipboardCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+            课程测验表现
+          </CardDescription>
+          <CardAction>
+            {exam && exam.attention > 0 ? (
+              <Badge variant="destructive">评测异常 {exam.attention}</Badge>
+            ) : exam && exam.grading > 0 ? (
+              <Badge variant="secondary">待判定 {exam.grading}</Badge>
+            ) : examPassPct !== null ? (
+              <Badge variant="outline">及格率 {examPassPct}%</Badge>
+            ) : null}
+          </CardAction>
+          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+            <span>{exam?.average_score != null ? `${exam.average_score} 分` : "—"}</span>
+            <span className="text-xs font-normal text-muted-foreground">已出分均分</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex-1 space-y-2.5">
+          <Progress
+            value={examSubmitPct}
+            indicatorClassName="bg-(--chart-1)"
+            aria-label="测验交卷率"
+          />
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>交卷进度</span>
+            <span className="font-mono text-foreground tabular-nums">
+              {examExpected > 0
+                ? `${examSubmitted} / ${examExpected} 份（${examSubmitPct}%）`
+                : "尚无已开放测验"}
+            </span>
+          </div>
+        </CardContent>
+        {canNavigate && (
+          <CardFooter className="justify-end pt-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-mr-1.5 text-muted-foreground hover:text-foreground"
+              aria-label="查看学生成绩详情"
+              onClick={() => onGo("grades", defaultRoomId)}
+            >
+              查看详情
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </CardFooter>
+        )}
+      </Card>
+
+      <Card size="sm" className="flex flex-col">
+        <CardHeader>
+          <CardDescription className="flex items-center gap-1.5">
+            <Bot className="size-4 text-muted-foreground" aria-hidden="true" />
+            AI 助教答疑活跃度
+          </CardDescription>
+          <CardAction>
+            <Badge variant="outline" className="font-normal">
+              {data.assistant_students ?? 0} 人提问
+            </Badge>
+          </CardAction>
+          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+            <span>{totalMessages}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              条对话消息 · {totalSessions} 次会话
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex-1 space-y-2.5">
+          <SegmentedProgress
+            total={Math.max(1, totalMessages)}
+            aria-label="助教消息场景占比"
+            segments={[
+              {
+                key: "learning",
+                label: "学习答疑",
+                value: learningMessages,
+                colorClassName: "bg-(--chart-1)",
+              },
+              {
+                key: "practice",
+                label: "练习辅导",
+                value: practiceMessages,
+                colorClassName: "bg-(--chart-3)",
+              },
+            ]}
+          />
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              学习答疑 <strong className="font-mono font-medium text-foreground">{learningMessages}</strong>（{learningSessions} 会话）
+            </span>
+            <span>
+              练习辅导 <strong className="font-mono font-medium text-foreground">{practiceMessages}</strong>（{practiceSessions} 会话）
+            </span>
+          </div>
+        </CardContent>
+        {canNavigate && (
+          <CardFooter className="justify-end pt-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-mr-1.5 text-muted-foreground hover:text-foreground"
+              aria-label="查看 AI 助教活跃度详情"
+              onClick={() => onGo("assistant-stats")}
+            >
+              查看详情
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+          </CardFooter>
+        )}
+      </Card>
+    </div>
+  );
+}

@@ -14,16 +14,17 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { AnalyticsScope } from "@/lib/analytics-scope";
 import type { Classroom } from "@/lib/types";
 
-const ALL_VALUE = "all";
+const SCOPE_ACTIVE_VALUE = "scope:active";
+const SCOPE_ALL_VALUE = "scope:all";
 
 type BaseClassPickerProps = {
   activeClasses: Classroom[];
   archivedClasses: Classroom[];
   disabled?: boolean;
   ariaLabel?: string;
-  allLabel?: string;
 };
 
 type SingleClassPickerProps = BaseClassPickerProps & {
@@ -32,44 +33,76 @@ type SingleClassPickerProps = BaseClassPickerProps & {
   onChange: (id: number) => void;
 };
 
-type AllClassPickerProps = BaseClassPickerProps & {
+type ScopeClassPickerProps = BaseClassPickerProps & {
   allowAll: true;
-  value: number | null;
-  onChange: (id: number | null) => void;
+  value: AnalyticsScope;
+  onChange: (next: AnalyticsScope) => void;
 };
 
-export type ClassPickerProps = SingleClassPickerProps | AllClassPickerProps;
+export type ClassPickerProps = SingleClassPickerProps | ScopeClassPickerProps;
 
 export function ClassPicker(props: ClassPickerProps) {
   const {
     activeClasses,
     archivedClasses,
-    value,
     disabled,
-    allowAll = false,
     ariaLabel = "当前班级",
-    allLabel = "全部班级",
   } = props;
 
-  const isAll = Boolean(allowAll) && value === null;
-  const current =
-    value !== null
-      ? (activeClasses.find((c) => c.id === value) ??
-        archivedClasses.find((c) => c.id === value))
+  const hasArchived = archivedClasses.length > 0;
+  const hasActive = activeClasses.length > 0;
+
+  let selectedRoomId: number | null = null;
+  let selectedValue: string;
+  let triggerLabel: string;
+
+  if (props.allowAll) {
+    if (props.value.kind === "active") {
+      selectedValue = SCOPE_ACTIVE_VALUE;
+      triggerLabel = "全部在教班级";
+    } else if (props.value.kind === "all") {
+      selectedValue = SCOPE_ALL_VALUE;
+      triggerLabel = "全部班级（含归档）";
+    } else {
+      const roomId = props.value.id;
+      selectedRoomId = roomId;
+      selectedValue = String(roomId);
+      const current =
+        activeClasses.find((c) => c.id === roomId) ??
+        archivedClasses.find((c) => c.id === roomId);
+      triggerLabel = current?.name ?? `班级 #${roomId}`;
+    }
+  } else {
+    selectedRoomId = props.value;
+    selectedValue = String(props.value);
+    const current =
+      activeClasses.find((c) => c.id === props.value) ??
+      archivedClasses.find((c) => c.id === props.value);
+    triggerLabel = current?.name ?? `班级 #${props.value}`;
+  }
+
+  const currentRoom =
+    selectedRoomId !== null
+      ? (activeClasses.find((c) => c.id === selectedRoomId) ??
+        archivedClasses.find((c) => c.id === selectedRoomId))
       : undefined;
   const isArchived =
-    value !== null &&
-    (current?.status === "archived" ||
-      archivedClasses.some((c) => c.id === value));
-  const hasArchived = archivedClasses.length > 0;
-  const selectedValue = value === null ? ALL_VALUE : String(value);
-  const triggerLabel = isAll
-    ? allLabel
-    : (current?.name ?? (value !== null ? `班级 #${value}` : "请选择班级"));
+    selectedRoomId !== null &&
+    (currentRoom?.status === "archived" ||
+      archivedClasses.some((c) => c.id === selectedRoomId));
 
   function handleSelect(next: string) {
-    if (next === ALL_VALUE) {
-      if (props.allowAll) props.onChange(null);
+    if (props.allowAll) {
+      if (next === SCOPE_ACTIVE_VALUE) {
+        if (hasActive) props.onChange({ kind: "active" });
+        return;
+      }
+      if (next === SCOPE_ALL_VALUE) {
+        props.onChange({ kind: "all" });
+        return;
+      }
+      const id = Number(next);
+      if (Number.isFinite(id)) props.onChange({ kind: "room", id });
       return;
     }
     const id = Number(next);
@@ -108,22 +141,51 @@ export function ClassPicker(props: ClassPickerProps) {
           aria-hidden="true"
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-48 max-w-72">
-        {allowAll && (
+      <DropdownMenuContent align="end" className="w-auto min-w-52 max-w-72">
+        {props.allowAll && (
           <>
-            <DropdownMenuRadioGroup
-              value={selectedValue}
-              onValueChange={handleSelect}
-            >
-              <DropdownMenuRadioItem value={ALL_VALUE} closeOnClick>
-                <span className="min-w-0 break-words">{allLabel}</span>
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>统计范围</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={selectedValue}
+                onValueChange={handleSelect}
+              >
+                <DropdownMenuRadioItem
+                  value={SCOPE_ACTIVE_VALUE}
+                  disabled={!hasActive}
+                  closeOnClick
+                >
+                  <div className="min-w-0">
+                    <span className="break-words">
+                      全部在教班级
+                      <span className="tabular-nums text-muted-foreground">
+                        （{activeClasses.length}）
+                      </span>
+                    </span>
+                    {!hasActive && (
+                      <p className="text-[11px] text-muted-foreground">
+                        当前没有在教班级
+                      </p>
+                    )}
+                  </div>
+                </DropdownMenuRadioItem>
+                {hasArchived && (
+                  <DropdownMenuRadioItem value={SCOPE_ALL_VALUE} closeOnClick>
+                    <span className="min-w-0 break-words">
+                      全部班级
+                      <span className="tabular-nums text-muted-foreground">
+                        （含已归档 {archivedClasses.length}）
+                      </span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                )}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
             <DropdownMenuSeparator />
           </>
         )}
-        {activeClasses.length > 0 ? (
-          hasArchived ? (
+        {hasActive ? (
+          hasArchived || props.allowAll ? (
             <DropdownMenuGroup>
               <DropdownMenuLabel>教学中</DropdownMenuLabel>
               <DropdownMenuRadioGroup

@@ -90,17 +90,21 @@ export function Pager({
   page,
   size,
   total,
+  maxPage,
   onPage,
   onSize,
 }: {
   page: number;
   size: number;
   total: number;
+  maxPage?: number;
   onPage: (page: number) => void;
   onSize: (size: number) => void;
 }) {
-  const pages = Math.max(1, Math.ceil(total / size));
+  const rawPages = Math.max(1, Math.ceil(total / size));
+  const pages = maxPage ? Math.min(rawPages, maxPage) : rawPages;
   if (pages === 1 && page === 1) return null;
+  const goPage = (next: number) => onPage(Math.max(1, Math.min(next, pages)));
   return (
     <div className="pager">
       <span>第 {(page - 1) * size + 1}–{Math.min(page * size, total)} 条，共 {total} 条</span>
@@ -122,7 +126,7 @@ export function Pager({
           variant="ghost"
           size="icon-sm"
           aria-label="上一页" disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
+          onClick={() => goPage(page - 1)}
         >
           <ChevronLeft />
         </Button>
@@ -133,7 +137,7 @@ export function Pager({
           variant="ghost"
           size="icon-sm"
           aria-label="下一页" disabled={page >= pages}
-          onClick={() => onPage(page + 1)}
+          onClick={() => goPage(page + 1)}
         >
           <ChevronRight />
         </Button>

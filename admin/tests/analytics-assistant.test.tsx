@@ -1,0 +1,610 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
+import type { AssistantStatsReport } from "@/features/analytics/assistant/types";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  history.replaceState({}, "", "/teacher/assistant-stats?course=9");
+});
+
+function makeBase(url: string): AssistantStatsReport {
+  const p = new URL(url, location.origin).searchParams;
+  const view = (p.get("view") ?? "overview") as AssistantStatsReport["view"];
+  const room = p.get("classroom_id") ? Number(p.get("classroom_id")) : null;
+  const scope = (p.get("scope") ?? "active") as "active" | "all";
+  const base: AssistantStatsReport = {
+    course_id: 9,
+    classroom_id: room,
+    scope,
+    scene: "all",
+    view,
+    classrooms: [
+      { id: 1, name: "软件一班", status: "active" },
+      { id: 2, name: "软件二班", status: "active" },
+    ],
+    chapter_options: [{ id: 1, title: "第一章 变量", order_index: 1 }],
+    summary: {
+      total_questions: 24,
+      total_sessions: 8,
+      asking_students: 6,
+      enrolled_asking_students: 6,
+      learning_questions: 16,
+      practice_questions: 8,
+      inline_exercise_questions: 4,
+      roster_students: 20,
+      recent_7d_questions: 10,
+      page_hotspot_count: 12,
+      question_hotspot_count: 5,
+    },
+  };
+
+  if (view === "overview") {
+    return {
+      ...base,
+      trend: {
+        granularity: "day",
+        items: [
+          { start: "2026-12-02", learning: 2, inline: 1, practice: 1, students: 2 },
+          { start: "2026-12-03", learning: 3, inline: 0, practice: 2, students: 3 },
+        ],
+      },
+      chapters: [
+        { chapter_id: 1, chapter_title: "第一章 变量", chapter_order: 1, question_count: 24, student_count: 6 },
+      ],
+      page_hotspots: [
+        {
+          material_id: 5,
+          material_title: "第一章讲义",
+          page_no: 4,
+          chapter_title: "第一章 变量",
+          question_count: 6,
+          student_count: 3,
+          session_count: 3,
+        },
+      ],
+      question_hotspots: [],
+    };
+  }
+  if (view === "pages") {
+    const mid = p.get("material_id") ? Number(p.get("material_id")) : null;
+    return {
+      ...base,
+      materials: [
+        {
+          material_id: 5,
+          material_title: "超长讲义",
+          chapter_id: 1,
+          chapter_title: "第一章 变量",
+          question_count: 12,
+          student_count: 4,
+          page_count: 2,
+          total_pages: 150,
+        },
+      ],
+      page_histogram: mid
+        ? [
+            { page_no: 4, question_count: 6, student_count: 3 },
+            { page_no: 80, question_count: 3, student_count: 2 },
+          ]
+        : null,
+      page_items: {
+        total: 1,
+        page: 1,
+        size: 10,
+        items: [
+          {
+            material_id: 5,
+            material_title: "超长讲义",
+            page_no: 4,
+            chapter_id: 1,
+            chapter_title: "第一章 变量",
+            question_count: 6,
+            student_count: 3,
+            session_count: 3,
+            last_asked_at: "2026-12-03T02:00:00Z",
+          },
+        ],
+      },
+    };
+  }
+  if (view === "questions") {
+    return {
+      ...base,
+      question_items: {
+        total: 2,
+        page: 1,
+        size: 10,
+        items: [
+          {
+            question_id: "q-shared",
+            question_title: "循环边界题",
+            question_kind: "single_choice",
+            source: "inline",
+            activity_id: null,
+            activity_title: null,
+            material_id: 5,
+            page_no: 4,
+            chapter_id: 1,
+            chapter_title: "第一章 变量",
+            question_count: 5,
+            student_count: 3,
+            session_count: 3,
+            last_asked_at: "2026-12-03T02:00:00Z",
+          },
+          {
+            question_id: "q-shared",
+            question_title: "循环边界题",
+            question_kind: "single_choice",
+            source: "practice",
+            activity_id: "act-1",
+            activity_title: "第一章练习",
+            material_id: null,
+            page_no: null,
+            chapter_id: 1,
+            chapter_title: "第一章 变量",
+            question_count: 3,
+            student_count: 2,
+            session_count: 2,
+            last_asked_at: "2026-12-03T01:00:00Z",
+          },
+        ],
+      },
+    };
+  }
+  if (view === "students") {
+    return {
+      ...base,
+      buckets: [
+        { key: "1", label: "1 次", count: 2 },
+        { key: "2-5", label: "2–5 次", count: 3 },
+        { key: "6-10", label: "6–10 次", count: 1 },
+        { key: "11-20", label: "11–20 次", count: 0 },
+        { key: "20+", label: "20 次以上", count: 0 },
+      ],
+      student_items: {
+        total: 1,
+        page: 1,
+        size: 10,
+        items: [
+          {
+            user_id: 101,
+            student_id: "2026001",
+            name: "张三",
+            classroom_id: 1,
+            classroom_name: "软件一班",
+            question_count: 6,
+            session_count: 2,
+            learning_count: 4,
+            practice_count: 2,
+            inline_count: 1,
+            last_asked_at: "2026-12-03T02:00:00Z",
+          },
+        ],
+      },
+    };
+  }
+  return {
+    ...base,
+    messages: {
+      total: 1,
+      page: 1,
+      size: 10,
+      items: [
+        {
+          id: "m-1",
+          session_id: "s-1",
+          created_at: "2026-12-03T02:00:00Z",
+          user_id: 101,
+          student_id: "2026001",
+          student_name: "张三",
+          classroom_id: 1,
+          classroom_name: "软件一班",
+          scene: "learning",
+          material_id: 5,
+          material_title: "超长讲义",
+          page_no: 4,
+          activity_id: null,
+          activity_title: null,
+          question_id: "q-shared",
+          question_title: "循环边界题",
+          is_inline_exercise: true,
+          content: "请问第 4 页的切片为什么不含右端点？",
+        },
+      ],
+    },
+  };
+}
+
+describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
+  it("F-A01, F-A02, F-A03, F-A06, F-A08: fetches per-view, caches visited tabs, removes disclaimers, drills from 150-page strip and returns stably", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return Response.json(makeBase(url));
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+
+    // F-A02: KPI shows avg, recent 7d, coverage — no mechanical disclaimers
+    expect(await screen.findByText(/人均 4.0 条 · 近 7 天 10 条/)).toBeVisible();
+    expect(screen.getByText(/占在籍 20 人的 30%/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("不计翻页与走路");
+    expect(document.body.textContent).not.toContain("已排除教师体验账号");
+    expect(urls[0]).toContain("view=overview");
+
+    // Switch to Pages tab -> selects material -> F-A08 renders 150 bars
+    await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+    expect((await screen.findAllByText("超长讲义"))[0]).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /超长讲义/ }));
+    await waitFor(() => expect(document.querySelectorAll("[data-page-bar]").length).toBe(150));
+
+    // F-A03: drill into messages from page row & return to pages tab without refetching cached view (F-A01 & F-A06)
+    const pageCallsBeforeDrill = urls.filter((u) => u.includes("view=pages")).length;
+    await user.click(screen.getByRole("button", { name: "查看原文" }));
+    expect(await screen.findByText("请问第 4 页的切片为什么不含右端点？")).toBeVisible();
+    expect(screen.getByText(/课件页：超长讲义 · 第 4 页/)).toBeVisible();
+    expect(urls.some((u) => u.includes("view=messages") && u.includes("material_id=5") && u.includes("page_no=4"))).toBe(true);
+
+    // Click student name in messages -> appends student drilldown (F-A05)
+    await user.click(screen.getByRole("button", { name: "张三" }));
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("student_id=101") && u.includes("material_id=5"))).toBe(true),
+    );
+
+    // Return to pages tab -> hits in-scope cache, zero extra pages request
+    await user.click(screen.getByRole("button", { name: /返回课件页码/ }));
+    expect(await screen.findByText(/页码热度条带/)).toBeVisible();
+    expect(urls.filter((u) => u.includes("view=pages")).length).toBe(pageCallsBeforeDrill);
+  });
+
+  it("F-A04 & F-A07 & F-A09: distinguishes inline/practice questions, clears drilldowns on scope switch, and drills date trend", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return Response.json(makeBase(url));
+      }),
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+
+    // F-A09: click trend bar -> drills into messages with date_from & date_to
+    const dayBar = await screen.findByRole("button", { name: /2026-12-03：共 5 条提问/ });
+    await user.click(dayBar);
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("view=messages") && u.includes("date_from=2026-12-03"))).toBe(true),
+    );
+    expect(screen.getByText(/日期：2026-12-03/)).toBeVisible();
+
+    // F-A07: scope switch clears drilldown chips while keeping current tab
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 2 }} />);
+    await waitFor(() => expect(screen.queryByText(/日期：2026-12-03/)).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: /提问原文/ })).toHaveAttribute("aria-selected", "true");
+
+    // F-A04: questions tab shows both inline & practice rows for same question_id
+    await user.click(screen.getByRole("tab", { name: /练习题目/ }));
+    const buttons = await screen.findAllByRole("button", { name: "查看原文" });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[0]);
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("question_id=q-shared") && u.includes("question_source=inline"))).toBe(true),
+    );
+  });
+
+  it("P1-2, P1-3, P2-3, P2-4 & F-A09: enrolled coverage excludes withdrawn students, Back restores student A label, cross-page strip pinpoints page_no, clamps p_page=10001 and trend toggles", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        const p = new URL(url, location.origin).searchParams;
+        const view = p.get("view") ?? "overview";
+        const base = makeBase(url);
+        base.summary = {
+          ...base.summary,
+          asking_students: 2,
+          enrolled_asking_students: 0,
+          roster_students: 1,
+        };
+        if (view === "pages") {
+          const pno = p.get("page_no");
+          if (base.page_histogram) {
+            base.page_histogram = [
+              ...base.page_histogram,
+              { page_no: 15, question_count: 2, student_count: 1 },
+            ];
+          }
+          const pageItems = pno === "15"
+            ? [
+                {
+                  material_id: 5,
+                  material_title: "超长讲义",
+                  page_no: 15,
+                  chapter_id: 1,
+                  chapter_title: "第一章",
+                  question_count: 2,
+                  student_count: 1,
+                  session_count: 1,
+                  last_asked_at: "2026-12-03T08:00:00Z",
+                },
+              ]
+            : base.page_items!.items;
+          base.page_items = {
+            total: pno === "15" ? 1 : 25,
+            page: Number(p.get("page") ?? 1),
+            size: 10,
+            items: Number(p.get("page") ?? 1) > 3 ? [] : pageItems,
+          };
+        }
+        if (view === "students") {
+          base.student_items = {
+            total: 2,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                user_id: 101,
+                student_id: "20260001",
+                name: "甲同学",
+                classroom_id: 1,
+                classroom_name: "软件一班",
+                question_count: 6,
+                session_count: 2,
+                learning_count: 4,
+                practice_count: 2,
+                inline_count: 1,
+                last_asked_at: "2026-12-03T08:00:00Z",
+              },
+              {
+                user_id: 102,
+                student_id: "20260002",
+                name: "乙同学",
+                classroom_id: 1,
+                classroom_name: "软件一班",
+                question_count: 4,
+                session_count: 1,
+                learning_count: 2,
+                practice_count: 2,
+                inline_count: 0,
+                last_asked_at: "2026-12-02T08:00:00Z",
+              },
+            ],
+          };
+        }
+        if (view === "messages") {
+          const sid = Number(p.get("student_id") ?? 0);
+          base.messages = {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                id: `m-${sid || 1}`,
+                session_id: "s-1",
+                created_at: "2026-12-03T08:00:00Z",
+                user_id: sid || 101,
+                student_id: sid === 102 ? "20260002" : "20260001",
+                student_name: sid === 102 ? "乙同学" : "甲同学",
+                classroom_id: 1,
+                classroom_name: "软件一班",
+                scene: "learning",
+                material_id: 5,
+                material_title: "超长讲义",
+                page_no: 4,
+                activity_id: null,
+                activity_title: null,
+                question_id: null,
+                question_title: null,
+                is_inline_exercise: false,
+                content: sid === 102 ? "乙同学的提问" : "甲同学的提问",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const user = userEvent.setup();
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=overview");
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+
+    // P1-2: 2 withdrawn asking students, 1 unasked enrolled -> 0% coverage (never 200%)
+    expect(await screen.findByText(/占在籍 1 人的 0%（含 2 名已退班）/)).toBeVisible();
+
+    // F-A09: toggle trend 7天 and 全部
+    await user.click(screen.getByRole("combobox", { name: "趋势时间范围" }));
+    await user.click(await screen.findByRole("option", { name: "近 7 天" }));
+    await waitFor(() => expect(urls.some((u) => u.includes("trend=7"))).toBe(true));
+    await user.click(screen.getByRole("combobox", { name: "趋势时间范围" }));
+    await user.click(await screen.findByRole("option", { name: "全部" }));
+    await waitFor(() => expect(urls.some((u) => u.includes("trend=all"))).toBe(true));
+
+    // P1-2 & P1-3: Students tab shows 未提问 1 人; drill 甲同学 then 乙同学, then popstate back to 甲同学 -> shows 甲同学 label!
+    await user.click(screen.getByRole("tab", { name: /学生/ }));
+    expect(await screen.findByText("未提问 1 人")).toBeVisible();
+    const drillBtns = await screen.findAllByRole("button", { name: "查看原文" });
+    await user.click(drillBtns[0]);
+    expect(await screen.findByText(/学生：甲同学（20260001）/)).toBeVisible();
+    const urlA = location.href;
+
+    await user.click(screen.getByRole("tab", { name: /学生/ }));
+    const drillBtns2 = await screen.findAllByRole("button", { name: "查看原文" });
+    await user.click(drillBtns2[1]);
+    expect(await screen.findByText(/学生：乙同学（20260002）/)).toBeVisible();
+
+    // Simulate browser back to Student A URL
+    history.replaceState(history.state, "", urlA);
+    fireEvent(window, new PopStateEvent("popstate", { state: history.state }));
+    expect(await screen.findByText(/学生：甲同学（20260001）/)).toBeVisible();
+    expect(screen.queryByText(/学生：乙同学/)).not.toBeInTheDocument();
+
+    // P2-3: Pages tab -> select material -> click page 15 bar (not in current table page 1) -> requests page_no=15 and shows chip
+    await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+    expect((await screen.findAllByText("超长讲义"))[0]).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /超长讲义/ }));
+    const bar15 = await screen.findByRole("button", { name: /第 15 页/ });
+    await user.click(bar15);
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("view=pages") && u.includes("page_no=15"))).toBe(true),
+    );
+    expect(await screen.findByText("已定位：第 15 页")).toBeVisible();
+  });
+
+  it("P2-4: clamps out-of-range URL p_page=10001 to 10000 and auto-resets to page 1 when total=0", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        const base = makeBase(url);
+        base.page_items = { total: 0, page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1), size: 10, items: [] };
+        return Response.json(base);
+      }),
+    );
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=pages&p_page=10001");
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+    await waitFor(() => expect(urls.some((u) => u.includes("page=10000"))).toBe(true));
+    expect(urls.some((u) => u.includes("page=10001"))).toBe(false);
+    expect(location.search).not.toContain("p_page=10001");
+    await waitFor(() => expect(urls.some((u) => u.includes("page=1&size=10"))).toBe(true));
+  });
+
+  it("P2-4 deep-link canonicalization: rewrites p_page=10001 in URL to p_page=10000 when page 10000 has rows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        base.page_items = {
+          total: 200000,
+          page: 10000,
+          size: 10,
+          items: base.page_items!.items,
+        };
+        return Response.json(base);
+      }),
+    );
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=pages&p_page=10001");
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+    await waitFor(() => expect(location.search).toBe("?course=9&tab=pages&p_page=10000"));
+    expect(await screen.findByRole("button", { name: "下一页" })).toBeDisabled();
+  });
+
+  it("P1-3, P1-4, P1-2 edge, P2-3 search-clear & P2-4 Pager cap: blocks stale student after same-scope popstate, rejects missing room scope echo, clears pSearch on strip click, and caps Pager at 10000", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        const p = new URL(url, location.origin).searchParams;
+        const rid = p.get("classroom_id") ? Number(p.get("classroom_id")) : null;
+        const base = makeBase(url);
+        if (rid === 13) {
+          // P1-4: missing scope field on room echo must fail validation
+          const { scope: _omitted, ...broken } = base;
+          void _omitted;
+          return Response.json({ ...broken, classroom_id: 13 });
+        }
+        if (rid === 14) {
+          // P1-2 edge: missing enrolled_asking_students never renders 200%
+          base.summary = {
+            ...base.summary,
+            asking_students: 2,
+            enrolled_asking_students: undefined,
+            roster_students: 1,
+          };
+          return Response.json(base);
+        }
+        if (rid === 15) {
+          // P1-2 edge: roster=0 with withdrawn asking students still surfaces withdrawn count
+          base.summary = {
+            ...base.summary,
+            asking_students: 2,
+            enrolled_asking_students: 0,
+            roster_students: 0,
+          };
+          return Response.json(base);
+        }
+        if (p.get("view") === "pages") {
+          if (base.page_histogram) {
+            base.page_histogram = [
+              ...base.page_histogram,
+              { page_no: 15, question_count: 2, student_count: 1 },
+            ];
+          }
+          base.page_items = {
+            total: 200000,
+            page: Number(p.get("page") ?? 1),
+            size: 10,
+            items: base.page_items!.items,
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const user = userEvent.setup();
+    // P1-3: start on room 11, student 1 -> same-scope popstate to student 2 -> manually switch to room 12
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&classroom_id=11&tab=messages&m_student=1");
+    const { rerender } = render(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 11 }} />);
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("classroom_id=11") && u.includes("student_id=1"))).toBe(true),
+    );
+
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&classroom_id=11&tab=messages&m_student=2");
+    fireEvent(window, new PopStateEvent("popstate", { state: {} }));
+    await waitFor(() =>
+      expect(urls.some((u) => u.includes("classroom_id=11") && u.includes("student_id=2"))).toBe(true),
+    );
+
+    // Manual switch to classroom 12 (strip m_student from URL as App.tsx does) -> MUST NOT request classroom_id=12&student_id=2
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&classroom_id=12&tab=messages");
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 12 }} />);
+    await waitFor(() => expect(urls.some((u) => u.includes("classroom_id=12"))).toBe(true));
+    expect(
+      urls.some((u) => u.includes("classroom_id=12") && u.includes("student_id=2")),
+    ).toBe(false);
+
+    // P2-3 & P2-4: go to Pages tab with stale pSearch="第1页" and pPage=10000 -> Next disabled; click bar 15 clears pSearch!
+    history.replaceState(
+      {},
+      "",
+      "/teacher/assistant-stats?course=9&classroom_id=12&tab=pages&p_material=5&p_search=%E7%AC%AC1%E9%A1%B5&p_page=10000",
+    );
+    fireEvent(window, new PopStateEvent("popstate", { state: {} }));
+    const nextBtn = await screen.findByRole("button", { name: "下一页" });
+    expect(nextBtn).toBeDisabled();
+    const bar15 = await screen.findByRole("button", { name: /第 15 页/ });
+    await user.click(bar15);
+    await waitFor(() =>
+      expect(
+        urls.some(
+          (u) =>
+            u.includes("view=pages") &&
+            u.includes("page_no=15") &&
+            !u.includes("search="),
+        ),
+      ).toBe(true),
+    );
+
+    // P1-4: room 13 missing scope echo -> rejected with alert
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 13 }} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("统计范围与返回数据不一致");
+
+    // P1-2 edge: room 14 missing enrolled_asking_students -> shows unavailable, never 200%
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 14 }} />);
+    expect(await screen.findByText("在籍覆盖率暂不可用")).toBeVisible();
+    expect(document.body.textContent).not.toContain("200%");
+
+    // P1-2 edge: room 15 roster=0 with 2 withdrawn asking students -> shows withdrawn count
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 15 }} />);
+    expect(await screen.findByText("当前范围暂无在籍学生（含 2 名已退班）")).toBeVisible();
+  });
+});

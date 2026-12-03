@@ -12,15 +12,28 @@ from app.auth import as_utc, require_teacher
 from app.chapter_tasks.rules import reading_task
 from app.chapter_tasks.service import evaluate_activity_task
 from app.classrooms.access import own_classroom
-from app.course_content.analytics_contracts import AssistantReport, MistakesReport, SceneFilter, SourceFilter
+from app.course_content.analytics_contracts import (
+    MistakeInclude,
+    MistakesReport,
+    MistakeSort,
+    RoomScopeName,
+    SceneFilter,
+    SourceFilter,
+)
 from app.course_content.analytics_details import mistake_details
-from app.course_content.analytics_scope import formal_students
-from app.course_content.assistant_analytics import assistant_details
+from app.course_content.analytics_scope import formal_students, resolve_rooms, scope_echo
+from app.course_content.assistant_contracts import (
+    AssistantReport,
+    AssistantSort,
+    AssistantView,
+    QuestionSourceFilter,
+    TrendRange,
+)
+from app.course_content.assistant_views import assistant_details
 from app.course_content.insights_analytics import build_course_insights_extras
 from app.course_content.learning import bound_activity_questions_batch
 from app.course_content.report_contracts import ClassroomReport, ReportActivity, TaskResult
 from app.course_content.report_export import ExportFormat, ExportKind, ExportView, export_report
-from app.course_scope import course_class_ids
 from app.db import get_db
 from app.integration_models import AssistantSession
 from app.models import (
@@ -29,7 +42,6 @@ from app.models import (
     AssessmentAttempt,
     Chapter,
     ChapterRelease,
-    Classroom,
     KnowledgePoint,
     LearningRecord,
     Material,
@@ -49,26 +61,92 @@ router = APIRouter(tags=["learning reports"])
 Db = Annotated[Session, Depends(get_db)]
 Teacher = Annotated[User, Depends(require_teacher)]
 ReportId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
+KnowledgePointFilter = Annotated[int | None, Query(ge=0, le=2_147_483_647)]
+ReportScope = Annotated[RoomScopeName | None, Query()]
 ReportPage = Annotated[int, Query(ge=1, le=10000)]
 ReportSize = Annotated[int, Query(ge=1, le=100)]
 ReportSearch = Annotated[str, Query(max_length=200)]
+ReportDate = Annotated[str | None, Query(max_length=20)]
 
 
 @router.get("/teacher/courses/{course_id}/analytics/mistakes")
-def mistakes(course_id: int, db: Db, user: Teacher, classroom_id: ReportId = None,
-             source: SourceFilter = Query("all"), chapter_id: ReportId = None, knowledge_point_id: ReportId = None,
-             search: ReportSearch = "", page: ReportPage = 1, size: ReportSize = 10) -> MistakesReport:
+def mistakes(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    classroom_id: ReportId = None,
+    scope: ReportScope = None,
+    source: SourceFilter = Query("all"),
+    chapter_id: ReportId = None,
+    knowledge_point_id: KnowledgePointFilter = None,
+    search: ReportSearch = "",
+    include: MistakeInclude = Query("all"),
+    sort: MistakeSort = Query("unresolved"),
+    page: ReportPage = 1,
+    size: ReportSize = 10,
+) -> MistakesReport:
     own_course(db, user, course_id)
-    return mistake_details(db, course_id, classroom_id, source, chapter_id, knowledge_point_id, search, page, size)
+    return mistake_details(
+        db,
+        course_id,
+        classroom_id,
+        source,
+        chapter_id,
+        knowledge_point_id,
+        search,
+        page,
+        size,
+        room_scope=scope or "all",
+        include=include,
+        sort=sort,
+    )
 
 
 @router.get("/teacher/courses/{course_id}/analytics/assistant")
-def assistant_statistics(course_id: int, db: Db, user: Teacher, classroom_id: ReportId = None,
-                         scene: SceneFilter = Query("all"), student_id: ReportId = None, material_id: ReportId = None,
-                         page_no: ReportId = None, question_id: Annotated[str | None, Query(max_length=100)] = None,
-                         search: ReportSearch = "", page: ReportPage = 1, size: ReportSize = 10) -> AssistantReport:
+def assistant_statistics(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    classroom_id: ReportId = None,
+    scope: ReportScope = None,
+    scene: SceneFilter = Query("all"),
+    chapter_id: ReportId = None,
+    view: AssistantView = Query("full"),
+    trend: TrendRange = Query("30"),
+    sort: AssistantSort = Query("questions"),
+    question_source: QuestionSourceFilter | None = Query(None),
+    student_id: ReportId = None,
+    material_id: ReportId = None,
+    page_no: ReportId = None,
+    question_id: Annotated[str | None, Query(max_length=100)] = None,
+    date_from: ReportDate = None,
+    date_to: ReportDate = None,
+    search: ReportSearch = "",
+    page: ReportPage = 1,
+    size: ReportSize = 10,
+) -> AssistantReport:
     own_course(db, user, course_id)
-    return assistant_details(db, course_id, classroom_id, scene, student_id, material_id, page_no, question_id, search, page, size)
+    return assistant_details(
+        db,
+        course_id,
+        classroom_id,
+        scene,
+        student_id,
+        material_id,
+        page_no,
+        question_id,
+        search,
+        page,
+        size,
+        room_scope=scope or "all",
+        chapter_id=chapter_id,
+        view=view,
+        trend=trend,
+        sort=sort,
+        question_source=question_source,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
 
 def participation(classes):
@@ -90,56 +168,70 @@ def _initial_practice_total(activity: Activity, fixed_count: int) -> int:
 
 
 @router.get("/teacher/courses/{course_id}/insights")
-def insights(course_id: int, db: Db, user: Teacher) -> dict[str, Any]:
+def insights(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    classroom_id: ReportId = None,
+    scope: ReportScope = None,
+) -> dict[str, Any]:
     course = own_course(db, user, course_id)
-    classes = course_class_ids(course_id).where(Classroom.status.in_(("active", "archived")))
-    active = classes.where(Classroom.status == "active")
+    rooms = resolve_rooms(db, course_id, classroom_id, scope or "active")
+    ids = rooms.ids
+    room_subq = rooms.id_subquery()
     totals: dict[str, int] = {
-        "classrooms": db.scalar(select(func.count()).select_from(active.subquery())) or 0,
-        "students": db.scalar(
-            select(func.count(func.distinct(Membership.user_id))).where(
-                Membership.classroom_id.in_(active), Membership.user_id.in_(formal_students())
+        "classrooms": len(ids),
+        "students": (
+            db.scalar(
+                select(func.count(func.distinct(Membership.user_id))).where(
+                    Membership.classroom_id.in_(room_subq), Membership.user_id.in_(formal_students())
+                )
             )
-        ) or 0,
+            or 0
+            if ids
+            else 0
+        ),
     }
     for key, model in (("chapters", Chapter), ("materials", Material), ("points", KnowledgePoint), ("questions", Question)):
         totals[key] = db.scalar(
             select(func.count(model.id)).where(model.course_instance_id == course_id, model.deleted_at.is_(None))
         ) or 0
-    evidence = participation(classes)
     usage: Counter[str] = Counter()
-    for kind, count in db.execute(
-        select(Activity.kind, func.count())
-        .select_from(evidence)
-        .join(Activity, Activity.id == evidence.c.activity_id)
-        .where(Activity.course_instance_id == course_id)
-        .group_by(Activity.kind)
-        .execution_options(include_deleted=True)
-    ):
-        usage[kind if kind in {"practice", "assessment"} else "learning"] += count
-    usage["learning"] += db.scalar(
-        select(func.count()).select_from(MaterialParticipation).where(
-            MaterialParticipation.classroom_id.in_(classes), MaterialParticipation.user_id.in_(formal_students())
-        )
-    ) or 0
     assistant = {key: {"sessions": 0, "messages": 0} for key in ("learning", "practice")}
-    query = (
-        select(Activity.kind, AssistantSession.messages)
-        .select_from(AssistantSession)
-        .outerjoin(Activity, Activity.id == AssistantSession.activity_id)
-        .where(AssistantSession.classroom_id.in_(classes), AssistantSession.user_id.in_(formal_students()))
-        .execution_options(include_deleted=True)
-    )
-    for kind, messages in db.execute(query):
-        if any(m.get("role") == "user" for m in messages):
-            bucket = assistant["practice" if kind == "practice" else "learning"]
-            bucket["sessions"] += 1
-            bucket["messages"] += sum(m.get("role") in {"user", "assistant"} for m in messages)
-    extras = build_course_insights_extras(db, course)
+    if ids:
+        evidence = participation(room_subq)
+        for kind, count in db.execute(
+            select(Activity.kind, func.count())
+            .select_from(evidence)
+            .join(Activity, Activity.id == evidence.c.activity_id)
+            .where(Activity.course_instance_id == course_id)
+            .group_by(Activity.kind)
+            .execution_options(include_deleted=True)
+        ):
+            usage[kind if kind in {"practice", "assessment"} else "learning"] += count
+        usage["learning"] += db.scalar(
+            select(func.count()).select_from(MaterialParticipation).where(
+                MaterialParticipation.classroom_id.in_(room_subq), MaterialParticipation.user_id.in_(formal_students())
+            )
+        ) or 0
+        query = (
+            select(Activity.kind, AssistantSession.messages)
+            .select_from(AssistantSession)
+            .outerjoin(Activity, Activity.id == AssistantSession.activity_id)
+            .where(AssistantSession.classroom_id.in_(room_subq), AssistantSession.user_id.in_(formal_students()))
+            .execution_options(include_deleted=True)
+        )
+        for kind, messages in db.execute(query):
+            if any(m.get("role") == "user" for m in messages):
+                bucket = assistant["practice" if kind == "practice" else "learning"]
+                bucket["sessions"] += 1
+                bucket["messages"] += sum(m.get("role") in {"user", "assistant"} for m in messages)
+    extras = build_course_insights_extras(db, course, rooms)
     teacher = db.get(User, course.teacher_id)
     return {
         "name": course.name,
         "teacher": teacher.name if teacher else "",
+        "scope": scope_echo(rooms),
         "totals": totals,
         "usage": usage,
         "assistant": assistant,

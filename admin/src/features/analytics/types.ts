@@ -1,4 +1,8 @@
 import { questionKindLabels, type QuestionKind } from "../../../../shared/questions";
+import type { MistakeSource } from "./mistakes/types";
+
+export * from "./mistakes/types";
+export * from "./assistant/types";
 
 export interface StageCount {
   completed: number;
@@ -21,6 +25,7 @@ export interface ChapterFunnel {
 export interface ClassroomInsight {
   id: number;
   name: string;
+  status?: string;
   student_count: number;
   active_students: number;
   open_chapters: number;
@@ -43,6 +48,9 @@ export interface DifficultQuestion {
   failed_attempts: number;
   accepted_learners: number;
   appended_count: number;
+  first_wrong_learners?: number;
+  unresolved_learners?: number;
+  first_pass_rate?: number | null;
 }
 
 export interface AssistantHotspot {
@@ -78,9 +86,17 @@ export interface ClassroomChapterProgress {
   stages: Record<"reading" | "objective" | "programming" | "assessment", ChapterStageCount>;
 }
 
+export interface InsightsScopeEcho {
+  classroom_id: number | null;
+  scope: "active" | "all";
+  room_count: number;
+  archived_only: boolean;
+}
+
 export interface InsightsOverview {
   name: string;
   teacher: string;
+  scope?: InsightsScopeEcho;
   totals: Record<string, number>;
   usage: Record<string, number>;
   assistant: {
@@ -112,9 +128,6 @@ export interface InsightsOverview {
   assistant_hotspots?: AssistantHotspot[];
 }
 
-export type MistakeSource = "inline" | "practice" | "assessment";
-export type MistakeSourceFilter = "all" | MistakeSource;
-
 export interface AnalyticsClassroomOption {
   id: number;
   name: string;
@@ -127,163 +140,11 @@ export interface AnalyticsChapterOption {
   order_index: number;
 }
 
-export interface MistakeSourceRate {
-  attempts: number;
-  wrong_attempts: number;
-  error_rate: number;
-}
-
-export interface MistakeSummary {
-  total_wrong_attempts: number;
-  total_attempts: number;
-  overall_error_rate: number;
-  affected_students: number;
-  wrong_question_count: number;
-  weak_kp_count: number;
-  by_source: Record<MistakeSource, MistakeSourceRate>;
-}
-
-export interface MistakeKnowledgePoint {
-  knowledge_point_id: number;
-  knowledge_point_title: string;
-  chapter_id: number;
-  chapter_title: string;
-  material_id: number | null;
-  material_title: string | null;
-  pages: number[];
-  review_page_no: number | null;
-  total_attempts: number;
-  wrong_attempts: number;
-  error_rate: number;
-  learners: number;
-  wrong_learners: number;
-  question_count: number;
-  by_source: Record<MistakeSource, number>;
-}
-
-export interface MistakeQuestionItem {
-  question_id: string;
-  title: string;
-  kind: string;
-  prompt: string;
-  options: unknown[];
-  difficulty: string;
-  explanation: string;
-  chapter_id: number | null;
-  chapter_title: string | null;
-  knowledge_points: Array<{ id: number; title: string }>;
-  material_id: number | null;
-  material_title: string | null;
-  page_no: number | null;
-  total_attempts: number;
-  wrong_attempts: number;
-  error_rate: number;
-  learners: number;
-  accepted_learners: number;
-  wrong_learners: number;
-  appended_count: number;
-  sources: MistakeSource[];
-  by_source: Record<MistakeSource, { attempts: number; wrong: number }>;
-}
-
 export interface PaginatedAnalytics<T> {
   total: number;
   page: number;
   size: number;
   items: T[];
-}
-
-export interface MistakesReport {
-  course_id: number;
-  classroom_id: number | null;
-  source: MistakeSourceFilter;
-  classrooms: AnalyticsClassroomOption[];
-  chapters: AnalyticsChapterOption[];
-  summary: MistakeSummary;
-  knowledge_points: MistakeKnowledgePoint[];
-  questions: PaginatedAnalytics<MistakeQuestionItem>;
-}
-
-export type AssistantScene = "learning" | "practice";
-export type AssistantSceneFilter = "all" | AssistantScene;
-
-export interface AssistantStatsSummary {
-  total_questions: number;
-  total_sessions: number;
-  asking_students: number;
-  learning_questions: number;
-  practice_questions: number;
-  inline_exercise_questions: number;
-}
-
-export interface AssistantPageHotspot {
-  material_id: number;
-  material_title: string | null;
-  page_no: number;
-  chapter_title: string | null;
-  question_count: number;
-  student_count: number;
-  session_count: number;
-}
-
-export interface AssistantQuestionHotspot {
-  question_id: string;
-  question_title: string | null;
-  question_kind: string | null;
-  source: "inline" | "practice";
-  activity_title: string | null;
-  material_id: number | null;
-  page_no: number | null;
-  chapter_title: string | null;
-  question_count: number;
-  student_count: number;
-  session_count: number;
-}
-
-export interface AssistantStudentStat {
-  user_id: number;
-  student_id: string | null;
-  name: string;
-  classroom_id: number;
-  classroom_name: string;
-  question_count: number;
-  session_count: number;
-  learning_count: number;
-  practice_count: number;
-  last_asked_at: string;
-}
-
-export interface AssistantMessageItem {
-  id: string;
-  session_id: string;
-  created_at: string;
-  user_id: number;
-  student_id: string | null;
-  student_name: string;
-  classroom_id: number;
-  classroom_name: string;
-  scene: AssistantScene;
-  material_id: number | null;
-  material_title: string | null;
-  page_no: number | null;
-  activity_id: string | null;
-  activity_title: string | null;
-  question_id: string | null;
-  question_title: string | null;
-  is_inline_exercise: boolean;
-  content: string;
-}
-
-export interface AssistantStatsReport {
-  course_id: number;
-  classroom_id: number | null;
-  scene: AssistantSceneFilter;
-  classrooms: AnalyticsClassroomOption[];
-  summary: AssistantStatsSummary;
-  page_hotspots: AssistantPageHotspot[];
-  question_hotspots: AssistantQuestionHotspot[];
-  students: AssistantStudentStat[];
-  messages: PaginatedAnalytics<AssistantMessageItem>;
 }
 
 export const mistakeSourceLabels: Record<MistakeSource, string> = {
