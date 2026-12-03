@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from .chapter_maps import assign_new_map, map_summary, reconcile_course_first_chapter_map, validate_chapter_map_submission
+from .models import ChapterRelease, Classroom, Membership, PlayerPosition, TownPreviewStudent, now
 from .auth import require_teacher
 from .db import get_db
 from .teacher_scope import own_course, teacher_instance_id, require_scope, new_stable_id, commit_content
@@ -58,12 +60,61 @@ def chapter_payload(chapter):
         "title": chapter.title,
         "order_index": chapter.order_index,
         "owner_id": chapter.owner_id,
+        **map_summary(chapter),
         "course_id": chapter.course_instance_id,
     }
 
 
 def point_payload(point):
     return {"id": point.id, "chapter_id": point.chapter_id, "title": point.title, "content": point.content, "owner_id": point.owner_id}
+
+
+class ChapterMapInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    map_config: dict
+    map_compiled: dict
+    expected_revision: int = Field(ge=1, strict=True)
+
+
+def _map_detail(db, course, chapter):
+    open_rooms = db.scalar(select(func.count()).select_from(ChapterRelease)
+        .join(Classroom, Classroom.id == ChapterRelease.classroom_id).where(
+            Classroom.course_id == course.id, Classroom.status == "active", ChapterRelease.chapter_id == chapter.id,
+            ChapterRelease.status == "published", ChapterRelease.opens_at.is_(None) | (ChapterRelease.opens_at <= now())))
+    students = db.scalar(select(func.count(func.distinct(PlayerPosition.user_id))).select_from(PlayerPosition)
+        .join(Classroom, Classroom.id == PlayerPosition.classroom_id)
+        .join(Membership, (Membership.user_id == PlayerPosition.user_id) & (Membership.classroom_id == Classroom.id))
+        .join(User, User.id == Membership.user_id).where(
+            Classroom.course_id == course.id, Classroom.status == "active", PlayerPosition.chapter_id == chapter.id,
+            User.role == "student", ~select(TownPreviewStudent.student_user_id).where(
+                TownPreviewStudent.student_user_id == User.id).exists()))
+    return {"chapter_id": chapter.id, "course_id": course.id, "title": chapter.title, "order_index": chapter.order_index,
+            **map_summary(chapter), "map_compiled": chapter.map_compiled, "course_revision": course.revision,
+            "open_classroom_count": open_rooms, "active_student_count": students}
+
+
+@router.get("/chapters/{chapter_id}/map")
+def get_map(course_id: int, chapter_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
+    course = own_course(db, user, course_id)
+    return _map_detail(db, course, authoring_chapter(db, user, chapter_id, course.id))
+
+
+@router.put("/chapters/{chapter_id}/map")
+def save_map(course_id: int, chapter_id: int, body: ChapterMapInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
+    course = own_course(db, user, course_id, exclusive=True)
+    chapter = authoring_chapter(db, user, chapter_id, course.id)
+    if body.expected_revision != (chapter.map_revision or 1):
+        raise HTTPException(409, "本章地图已更新，请刷新后重试")
+    if chapter.map_mode == "fixed_hub":
+        raise HTTPException(409, "课程首章固定使用经典青松主镇，不支持重新生成地图")
+    try:
+        validate_chapter_map_submission(body.map_config, body.map_compiled)
+    except Exception as exc:
+        raise HTTPException(422, str(exc)) from exc
+    chapter.map_config, chapter.map_compiled = body.map_config, body.map_compiled
+    chapter.map_revision = (chapter.map_revision or 1) + 1
+    commit_content(db, course.id)
+    return _map_detail(db, course, chapter)
 
 
 class ChapterInput(BaseModel):
@@ -114,7 +165,10 @@ def create_chapter(body: ChapterInput, db: Annotated[Session, Depends(get_db)], 
     order = body.order_index if body.order_index is not None else (db.scalar(select(func.max(Chapter.order_index)).where(Chapter.course_instance_id == instance_id)) or 0) + 1
     chapter = Chapter(title=body.title, order_index=order, owner_id=course.teacher_id, course_id=43,
                       course_instance_id=instance_id, stable_id=new_stable_id())
+    assign_new_map(db, chapter)
     db.add(chapter)
+    db.flush()
+    reconcile_course_first_chapter_map(db, instance_id)
     commit_metadata(db, instance_id)
     return chapter_payload(chapter)
 
@@ -125,6 +179,8 @@ def update_chapter(chapter_id: int, body: ChapterUpdate, db: Annotated[Session, 
     chapter = editable(db.get(Chapter, chapter_id), user, instance_id)
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(chapter, key, value)
+    db.flush()
+    reconcile_course_first_chapter_map(db, instance_id)
     commit_metadata(db, instance_id)
     return chapter_payload(chapter)
 

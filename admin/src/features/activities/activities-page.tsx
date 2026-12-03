@@ -1,12 +1,13 @@
 import { useId, useMemo, useState } from "react";
-import { BookOpen, CirclePause, ClipboardList, Clock3, Code2, FileCheck2, ListChecks, Lock, LockOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { BookOpen, CirclePause, ClipboardList, Clock3, Code2, FileCheck2, ListChecks, Lock, LockOpen, Map as MapIcon, Pencil, Plus, Trash2 } from "lucide-react";
 import { Empty, ErrorNotice, PageHeader } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { DeleteSelection, useTableDelete } from "@/components/table-delete";
 import { Button } from "@/components/ui/button";
+import { ChapterMapDialog, chapterMapSummaryLabel } from "@/features/courseware/chapter-map-dialog";
 import { scoped } from "@/lib/api";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
-import type { Activity, Chapter, Course, QuestionCandidate } from "@/lib/types";
+import type { Activity, Chapter, Classroom, Course, QuestionCandidate } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { ChapterMaterials } from "./chapter-materials";
 import { ActivityDialog } from "./editor-dialog";
@@ -27,15 +28,17 @@ const releaseIcons = {
   paused: { icon: CirclePause, label: "已暂停" },
 };
 
-export function LearningTasks({ courseId, classroomId, onOpenRelease }: {
+export function LearningTasks({ courseId, classroomId, classrooms, onOpenRelease }: {
   courseId: number;
   classroomId?: number | null;
+  classrooms?: Classroom[];
   onOpenRelease?: (chapterId: number) => void;
 }) {
   const id = useId();
   const course = useResource<Course>(scoped("/teacher/catalog", courseId));
   const releases = useResource<ChapterRelease[]>(classroomId ? `/teacher/classrooms/${classroomId}/releases` : null);
   const [selected, setSelected] = useState(() => Number(new URLSearchParams(location.search).get("chapter")));
+  const [mapChapter, setMapChapter] = useState<Chapter | null>(null);
   const chapters = course.data?.chapters ?? [];
   const chapter = chapters.find(item => item.id === selected) ?? chapters[0];
   const chapterNumber = chapter ? chapter.order_index ?? chapters.indexOf(chapter) + 1 : null;
@@ -92,14 +95,35 @@ export function LearningTasks({ courseId, classroomId, onOpenRelease }: {
         })}</div>
       </nav>
       <div key={chapter.id} className="page-enter min-w-0 space-y-4">
-        <h2 className="activity-chapter-heading text-xl font-semibold" aria-label={`第 ${chapterNumber} 章 ${chapter.title}`}>
-          <span className="activity-chapter-number" aria-hidden="true">{chapterNumber}</span>
-          {chapter.title}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="activity-chapter-heading text-xl font-semibold" aria-label={`第 ${chapterNumber} 章 ${chapter.title}`}>
+            <span className="activity-chapter-number" aria-hidden="true">{chapterNumber}</span>
+            {chapter.title}
+          </h2>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setMapChapter(chapter)}
+          >
+            <MapIcon /> 章节地图 · {chapterMapSummaryLabel(chapter)}
+          </Button>
+        </div>
         <ChapterMaterials courseId={courseId} chapter={chapter}/>
         <ChapterActivities courseId={courseId} chapter={chapter} course={course.data} reload={course.reload}/>
       </div>
     </div> : !course.error && <Empty title="暂无章节" description="请先在「章节与课件」中创建章节。" />}
+    <ChapterMapDialog
+      open={Boolean(mapChapter)}
+      courseId={courseId}
+      chapter={mapChapter}
+      classrooms={classrooms}
+      defaultClassroomId={classroomId}
+      onOpenChange={(next) => {
+        if (!next) setMapChapter(null);
+      }}
+      onSaved={() => course.reload()}
+    />
   </div>;
 }
 

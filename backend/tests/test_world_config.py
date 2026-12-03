@@ -99,7 +99,7 @@ def test_transition_requires_correct_source_then_uses_exact_configured_spawn(cli
     assert position(client, student, classroom, "town_hub", 12, 23).status_code == 200
     response = transition(client, student, classroom, "library_door")
     assert response.status_code == 200, response.text
-    expected = {"map_key": "library", "tile_x": 9, "tile_y": 11, "direction": "up"}
+    expected = {"map_key": "library", "tile_x": 9, "tile_y": 11, "direction": "up", "map_revision": 1}
     assert response.json()["player"] == response.json()["world"]["player"] == expected
     assert transition(client, student, classroom, "library_door").status_code == 422
     assert position(client, student, classroom, "library", 18, 4).status_code == 422
@@ -227,7 +227,7 @@ def test_chapter_travel_gating_teleports_and_persistence(client, db, student, te
     jumped = travel("map_teleport", ch2.id)
     assert jumped.status_code == 200, jumped.text
     assert jumped.json()["current_chapter_id"] == ch2.id
-    assert jumped.json()["player"] == {"map_key": "town_hub", "tile_x": 32, "tile_y": 23, "direction": "down"}
+    assert jumped.json()["player"] == {"map_key": "town_hub", "tile_x": 32, "tile_y": 23, "direction": "down", "map_revision": 1}
 
     # Crystal pillar teleport back to ch1 succeeds from (32, 23) (distance 1 from crystal anchor (32, 22))
     back_statue = travel("statue", ch1.id)
@@ -237,14 +237,14 @@ def test_chapter_travel_gating_teleports_and_persistence(client, db, student, te
     next_res = travel("next_chapter", ch2.id)
     assert next_res.status_code == 200, next_res.text
     assert next_res.json()["current_chapter_id"] == ch2.id
-    assert next_res.json()["player"] == {"map_key": "town_hub", "tile_x": 28, "tile_y": 38, "direction": "up"}
+    assert next_res.json()["player"] == {"map_key": "town_hub", "tile_x": 28, "tile_y": 38, "direction": "up", "map_revision": 1}
 
     # South entry returns to ch1 east inner landing (52, 27) facing left
     assert position(client, student, classroom, "town_hub", 28, 42).status_code == 200
     prev_res = travel("prev_chapter", ch1.id)
     assert prev_res.status_code == 200, prev_res.text
     assert prev_res.json()["current_chapter_id"] == ch1.id
-    assert prev_res.json()["player"] == {"map_key": "town_hub", "tile_x": 52, "tile_y": 27, "direction": "left"}
+    assert prev_res.json()["player"] == {"map_key": "town_hub", "tile_x": 52, "tile_y": 27, "direction": "left", "map_revision": 1}
 
     # In ch1, prev_chapter is rejected cleanly
     assert position(client, student, classroom, "town_hub", 28, 42).status_code == 200
@@ -299,6 +299,9 @@ def test_paused_chapter_skipped_first_chapter_and_empty_open_chapters(client, db
     db.add(ChapterRelease(classroom_id=classroom["id"], chapter_id=ch3.id, status="published"))
     db.commit()
 
+    # Simulate a second save in the paused chapter. The first fallback already persisted ch1.
+    saved.chapter_id = ch2.id
+    db.commit()
     frontier = client.get(f"/api/world?classroom_id={classroom['id']}", headers=student["headers"]).json()
     assert frontier["unlocked_chapter_ids"] == [ch1.id, ch3.id]
     assert frontier["current_chapter_id"] == ch3.id

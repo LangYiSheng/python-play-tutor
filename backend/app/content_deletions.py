@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .auth import as_utc, require_teacher
+from .chapter_maps import reconcile_course_first_chapter_map
 from .db import Base, get_db
 from .deletion_models import ContentDeletionPreview
 from .material_blocks.models import MaterialInsertedPage
@@ -454,6 +455,9 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
     for release in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id.in_(course_class_ids(course_id)))):
         if release.chapter_id in chapter_ids:
             release.status = "paused"
+    if chapter_ids:
+        db.flush()
+        reconcile_course_first_chapter_map(db, instance_id)
     preview.result = {"ok": True, "removed": len(plan["remove"]), "detached": len(plan["detach"]), "history_preserved": True}
     commit_content(db, instance_id)
     return preview.result

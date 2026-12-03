@@ -1,5 +1,5 @@
 import type Phaser from "phaser";
-import type { ChapterTravel, NavigationRequest, Npc, Player } from "../../shared/types";
+import type { ChapterTravel, NavigationRequest, Npc, Player, World } from "../../shared/types";
 import type {
   WorldPortal,
   WorldRuntime,
@@ -84,6 +84,7 @@ export interface WorldHandle {
   setFlags(flags: string[]): void;
   setRuntime(runtime: WorldRuntime): void;
   setPlayer(player: Player): void;
+  relocateWorld?(world: World): Promise<void>;
   direction(key: string, down: boolean): void;
   interact(): void;
   setStageContext(stage: WorldStageContext): void;
@@ -187,6 +188,7 @@ export interface TownHubSurface {
   syncPlayer(tileX: number, tileY: number, direction: string): void;
   findNearestMicroTarget(): TownOutdoorHintTarget | null;
   triggerNearbyMicro(): boolean;
+  describeCottage?(buildingId: string): string | null;
   refreshStage(residentsChanged: boolean): void;
   getLabelAnchors(): WorldLabelAnchor[];
   getCurrentDistrict(): string;
@@ -228,6 +230,10 @@ export interface WorldSceneSurface extends Phaser.Scene {
   atlasManifest: SrwAtlasManifest | null;
   townMeta: TownMeta | null;
   townHub: TownHubSurface | null;
+  activeTownMapSig: string;
+  bakedTownSig: string;
+  bakedTownSerial: number;
+  bakedTownTextureKeys: string[];
   lastHint: string;
   atmosphere: VillageLighting;
   lightingClock: number;
@@ -253,6 +259,7 @@ export interface WorldSceneSurface extends Phaser.Scene {
   interact(preferredTarget?: string): Promise<void>;
   blocked(x: number, y: number): boolean;
   travelChapter(options: ChapterTravel): Promise<void>;
+  prepareMapAssets?(player?: Player): Promise<void>;
   changeMap(player: Player, fade?: boolean): void;
   syncPlayerPosition(player: Player): void;
   beginMapTransition(): void;

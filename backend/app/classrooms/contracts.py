@@ -15,6 +15,11 @@ class ClassroomInput(BaseModel):
         return value.strip()
 
 
+class TownSessionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chapter_id: int | None = None
+
+
 class TransferInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     teacher_id: int = Field(gt=0)

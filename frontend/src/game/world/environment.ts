@@ -3,6 +3,16 @@ import type { WorldSceneSurface, WorldState } from "./types";
 
 const RAIN_STREAKS = 48;
 
+export function resolveEffectiveTimeOverride(
+  state: WorldState,
+  indoor: boolean,
+  themeDefaultTime?: "day" | "night",
+) {
+  if (state.timeOverride !== "auto") return state.timeOverride;
+  if (!indoor && themeDefaultTime === "night") return "night" as const;
+  return "auto" as const;
+}
+
 export function applyCurrentAtmosphere(
   scene: WorldSceneSurface,
   state: WorldState,
@@ -13,7 +23,11 @@ export function applyCurrentAtmosphere(
   scene.atmosphere = lightingAt(now, {
     indoor: scene.indoor,
     rain: raining,
-    timeOverride: state.timeOverride,
+    timeOverride: resolveEffectiveTimeOverride(
+      state,
+      scene.indoor,
+      scene.townHub?.meta.defaultTime,
+    ),
   });
   if (scene.townHub) {
     scene.townHub.applyAtmosphere(scene.atmosphere, raining);

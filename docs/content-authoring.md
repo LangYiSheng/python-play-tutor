@@ -127,7 +127,7 @@
 
 ### 包目录与格式
 
-目录包的 manifest.yaml 和 curriculum/course.yaml 均使用 schema_version 4。每章独立保存在 curriculum/chapters 下，资料、知识点、题目及私有答案存于 content，练习与测验存于 content/activities。资料的 task_points 为各关联章节记录 chapter_id、required、rule 和 order_index。每个章节关联恰有一项设置。角色、地图、答疑配置和班级开放安排由平台或班级维护。
+目录包的 manifest.yaml 和 curriculum/course.yaml 均使用 schema_version 4。每章独立保存在 curriculum/chapters 下（可包含章节室外地图字段 `map_mode`、`map_config`、`map_compiled`：首章须为 `fixed_hub`，后续章节须为通过同源骨架与连通性校验的 `procedural`；省略地图字段的旧格式 4 包在差异预览与导入时按课程内稳定规则自动补全默认地图），资料、知识点、题目及私有答案存于 content，练习与测验存于 content/activities。资料的 task_points 为各关联章节记录 chapter_id、required、rule 和 order_index。每个章节关联恰有一项设置。经典主镇与室内地图、角色、答疑配置和班级开放安排由平台或班级维护。
 
 ### 课程包中的讲稿与配音
 

@@ -1,5 +1,10 @@
 import type { QuestionKind, AnswerValue } from "../../../shared/questions";
 import type { InteractiveSource } from "../../../shared/interactivePractice";
+import type {
+  ChapterMapConfig,
+  ChapterMapMode,
+  ChapterMapWorldPayload,
+} from "../../../shared/world/chapterMap";
 export interface User {
   id: number;
   student_id: string;
@@ -22,6 +27,24 @@ export interface Player {
   tile_x: number;
   tile_y: number;
   direction: string;
+  map_revision?: number;
+  relocated?: boolean;
+}
+export interface WorldPositionResponse extends Player {
+  relocated?: boolean;
+  relocated_reason?: string | null;
+  world?: World;
+}
+export interface WorldTransitionResponse {
+  player: Player;
+  world: World;
+  relocated?: boolean;
+}
+export interface WorldChapterTravelResponse {
+  player: Player;
+  world: World;
+  current_chapter_id: number | null;
+  relocated?: boolean;
 }
 export interface ChapterTasksResponse {
   chapters: import("./chapterTasks").TaskChapter[];
@@ -50,9 +73,14 @@ export interface Chapter {
   title: string;
   order_index: number;
   available: boolean;
+  preview_only?: boolean;
+  map_mode?: ChapterMapMode;
+  map_config?: ChapterMapConfig | null;
+  map_revision?: number;
 }
 export interface CharacterIdentity { key: string; name: string; portrait: string; sprite: Npc["sprite"] }
 export interface World {
+  relocated?: boolean;
   current_chapter_id?: number | null;
   unlocked_chapter_ids?: number[];
   default_role: CharacterIdentity | null;
@@ -62,6 +90,7 @@ export interface World {
   flags: string[];
   building_access?: Record<string, BuildingAccess>;
   building_unlock?: string[];
+  chapter_map?: ChapterMapWorldPayload | null;
 }
 export interface BuildingAccess {
   enabled: boolean;

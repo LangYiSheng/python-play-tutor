@@ -6,6 +6,7 @@ import {
   portalBlockedMessage,
   portalRoute,
   reachableTargetApproach,
+  resolveWorldPortals,
   resolveWorldTargets,
   worldConfig,
   worldTargetHint,
@@ -41,7 +42,7 @@ export class WorldInteractions {
         state.runtime,
       );
       if (!route?.length) {
-        const blockedPortal = worldConfig.portals.find(
+        const blockedPortal = resolveWorldPortals(state.runtime).find(
           (portal) =>
             portal.from.map_key === scene.mapKey &&
             portal.to.map_key === targets[0]!.map_key &&
@@ -180,11 +181,16 @@ export class WorldInteractions {
         scene.pendingTarget = null;
         scene.path = [];
         scene.townHub?.clearPath();
+        const customDesc = scene.townHub?.describeCottage?.(
+          explicitClosed.building.id,
+        );
         const message = buildingMessage(explicitClosed.building);
         const prefix = `${explicitClosed.building.label}：`;
-        const body = message.startsWith(prefix)
-          ? `${message.slice(prefix.length)}，暂未开放。`
-          : "室内暂未开放。";
+        const body =
+          customDesc ??
+          (message.startsWith(prefix)
+            ? `${message.slice(prefix.length)}，暂未开放。`
+            : "室内暂未开放。");
         const buildingMeta = scene.townHub?.meta.buildings.find(
           (b) => b.id === explicitClosed.building!.id,
         );
@@ -273,8 +279,13 @@ export class WorldInteractions {
             obj.portal.id,
             scene.position(),
           );
-          if (player && !state.destroyed) scene.changeMap(player, true);
-          else {
+          if (player && !state.destroyed) {
+            if (player.relocated) {
+              scene.travelTarget = null;
+            }
+            await scene.prepareMapAssets?.(player);
+            if (!state.destroyed) scene.changeMap(player, true);
+          } else {
             scene.travelTarget = null;
             scene.abortMapTransition();
           }

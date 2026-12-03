@@ -1,5 +1,10 @@
 import definition from "../../../../shared/world/world.json";
 import { mapRenderBounds, type WorldBounds } from "../../../../shared/world/mapRender";
+import {
+  THEME_MAP,
+  type ChapterCompiledMap,
+  type ChapterMapWorldPayload,
+} from "../../../../shared/world/chapterMap";
 import type { Npc, Player, World } from "../../shared/types";
 import { chapterRequirements, type TaskChapter } from "../../shared/chapterTasks";
 import type { Chapter } from "../../shared/types";
@@ -61,18 +66,45 @@ export interface WorldStageContext {
   exitUnlocked: boolean;
   exitBlockedMessage: string;
 }
-export function stageContextFor(id: number | null, chapters: Chapter[], tasks?: TaskChapter): WorldStageContext {
+export function gateEdgeName(
+  edge?: "north" | "south" | "east" | "west",
+  fallback = "东门",
+): string {
+  if (edge === "north") return "北门";
+  if (edge === "south") return "南门";
+  if (edge === "east") return "东门";
+  if (edge === "west") return "西门";
+  return fallback;
+}
+export function stageContextFor(
+  id: number | null,
+  chapters: Chapter[],
+  tasks?: TaskChapter,
+  compiledMap?: ChapterCompiledMap | null,
+): WorldStageContext {
   const index = chapters.findIndex(chapter => chapter.id === id);
   const current = chapters[index], previous = chapters[index - 1], next = current && chapters[index + 1];
   const { completed, summary } = chapterRequirements(tasks);
+  const gate = gateEdgeName(compiledMap?.stage_points.exit.edge, "东门");
   return {
     chapterId: id, orderIndex: current?.order_index ?? 0, title: current?.title ?? "",
     hasPrev: !!previous, prevLabel: previous?.title ?? "", hasNext: !!next, nextLabel: next?.title ?? "",
     exitUnlocked: !!next && completed,
-    exitBlockedMessage: summary ? `东门还没开。本章还需完成：${summary}。` : "完成本章全部必做任务后，东门才会开放。",
+    exitBlockedMessage: summary ? `${gate}还没开。本章还需完成：${summary}。` : `完成本章全部必做任务后，${gate}才会开放。`,
   };
 }
-export type WorldRuntime = Pick<World, "building_access"> & { stageContext?: WorldStageContext };
+export type WorldRuntime = Pick<World, "building_access"> & {
+  stageContext?: WorldStageContext;
+  chapterMap?: ChapterMapWorldPayload | null;
+  compiledMap?: ChapterCompiledMap | null;
+};
+export function activeCompiledTownMap(runtime?: WorldRuntime | null): ChapterCompiledMap | null {
+  if (runtime?.compiledMap) return runtime.compiledMap;
+  if (runtime?.chapterMap?.map_mode === "procedural" && runtime.chapterMap.map_compiled) {
+    return runtime.chapterMap.map_compiled;
+  }
+  return null;
+}
 export interface WorldTarget extends Tile {
   id: string;
   map_key: string;
@@ -83,10 +115,68 @@ export interface WorldTarget extends Tile {
   building?: WorldBuilding;
   points?: Tile[];
 }
-export function getWorldMap(key: string): WorldMapConfig {
+export function getWorldMap(key: string, runtime?: WorldRuntime | null): WorldMapConfig {
   const map = worldConfig.maps[key];
   if (!map) throw new Error("地图配置不存在，请重新进入小镇。");
-  return map;
+  if (key !== "town_hub") return map;
+  const compiled = activeCompiledTownMap(runtime);
+  if (!compiled) return map;
+  const themeId = runtime?.chapterMap?.map_config?.theme;
+  const themeName = themeId && THEME_MAP[themeId] ? THEME_MAP[themeId].name : "";
+  return {
+    ...map,
+    label: themeName ? `青松学镇 · ${themeName}` : map.label,
+    width: compiled.width,
+    height: compiled.height,
+    walk_bounds: compiled.walk_bounds,
+    render_bounds: compiled.render_bounds,
+    camera_mode: "bounded",
+    buildings: compiled.buildings.map((b) => ({
+      id: b.id,
+      object_name: b.object_name,
+      label: b.label,
+      purpose: b.purpose,
+      status: b.core ? "open" : "closed",
+      anchor: { x: b.anchor.x, y: b.anchor.y },
+      ...(b.portal_id ? { portal_id: b.portal_id } : {}),
+    })),
+  };
+}
+export function resolveWorldPortals(runtime?: WorldRuntime | null): WorldPortal[] {
+  const compiled = activeCompiledTownMap(runtime);
+  if (!compiled) return worldConfig.portals;
+  return worldConfig.portals.map((portal) => {
+    if (portal.from.map_key === "town_hub" && portal.building_id) {
+      const building = compiled.buildings.find(
+        (b) => b.id === portal.building_id || b.portal_id === portal.id,
+      );
+      if (building) {
+        return {
+          ...portal,
+          from: {
+            ...portal.from,
+            tile_x: building.anchor.x,
+            tile_y: building.anchor.y,
+          },
+        };
+      }
+    }
+    if (portal.to.map_key === "town_hub" && portal.id.endsWith("_exit")) {
+      const buildingId = portal.id.replace(/_exit$/, "");
+      const building = compiled.buildings.find((b) => b.id === buildingId);
+      if (building) {
+        return {
+          ...portal,
+          to: {
+            ...portal.to,
+            tile_x: building.anchor.x,
+            tile_y: building.anchor.y,
+          },
+        };
+      }
+    }
+    return portal;
+  });
 }
 export function mapWalkBounds(map: WorldMapConfig): WorldBounds {
   return map.walk_bounds ?? { x: 0, y: 0, width: map.width, height: map.height };
@@ -108,14 +198,37 @@ export function portalBlockedMessage(portal: WorldPortal, runtime?: WorldRuntime
 export function interactionPoints(interaction: WorldInteraction): InteractionPoint[] {
   return interaction.points ?? [{ map_key: interaction.map_key!, tile_x: interaction.tile_x!, tile_y: interaction.tile_y! }];
 }
-export function mapTargets(mapKey: string, _runtime?: WorldRuntime | null): WorldTarget[] {
+export function mapTargets(mapKey: string, runtime?: WorldRuntime | null): WorldTarget[] {
   const targets = new Map<string, WorldTarget>();
-  for (const portal of worldConfig.portals.filter(item => item.from.map_key === mapKey)) {
+  const portals = resolveWorldPortals(runtime);
+  const compiled = mapKey === "town_hub" ? activeCompiledTownMap(runtime) : null;
+  for (const portal of portals.filter(item => item.from.map_key === mapKey)) {
     targets.set(portal.id, { id: portal.id, map_key: mapKey, x: portal.from.tile_x, y: portal.from.tile_y, label: portal.label, kind: "portal", radius: portal.from.radius, portal });
   }
-  const buildings = getWorldMap(mapKey).buildings;
+  const buildings = getWorldMap(mapKey, runtime).buildings;
   for (const [id, item] of Object.entries(worldConfig.interactions)) {
-    const points = interactionPoints(item).filter(point => point.map_key === mapKey);
+    let points = interactionPoints(item).filter(point => point.map_key === mapKey);
+    if (compiled && mapKey === "town_hub") {
+      if (id === "teleport_shrine") {
+        points = [{
+          map_key: "town_hub",
+          tile_x: compiled.stage_points.teleport_shrine.interact_x,
+          tile_y: compiled.stage_points.teleport_shrine.interact_y,
+        }];
+      } else if (id === "chapter_entry") {
+        points = [{
+          map_key: "town_hub",
+          tile_x: compiled.stage_points.entry.tile_x,
+          tile_y: compiled.stage_points.entry.tile_y,
+        }];
+      } else if (id === "chapter_exit") {
+        points = [{
+          map_key: "town_hub",
+          tile_x: compiled.stage_points.exit.tile_x,
+          tile_y: compiled.stage_points.exit.tile_y,
+        }];
+      }
+    }
     if (!points.length || targets.has(id)) continue;
     const building = buildings.find(candidate => candidate.id === (item.building_id ?? id));
     if (building?.portal_id && targets.has(building.portal_id)) continue;
@@ -131,9 +244,11 @@ export function mapTargets(mapKey: string, _runtime?: WorldRuntime | null): Worl
 export function resolveWorldTargets(id: string, npcs: readonly Npc[], runtime?: WorldRuntime | null): WorldTarget[] {
   const npc = npcs.find(item => item.key === id);
   if (npc) return [{ id, map_key: npc.map_key, x: npc.tile_x, y: npc.tile_y, label: npc.name, kind: "npc", radius: 2 }];
+  const portals = resolveWorldPortals(runtime);
   const targets: WorldTarget[] = [];
-  for (const [mapKey, map] of Object.entries(worldConfig.maps)) {
-    const portalBuilding = worldConfig.portals.find(item => item.id === id)?.building_id;
+  for (const mapKey of Object.keys(worldConfig.maps)) {
+    const map = getWorldMap(mapKey, runtime);
+    const portalBuilding = portals.find(item => item.id === id)?.building_id;
     const building = map.buildings.find(item => item.id === id || item.object_name === id || item.id === portalBuilding);
     const options = mapTargets(mapKey, runtime);
     const target = options.find(item => item.id === (building?.portal_id ?? building?.id ?? id));
@@ -146,10 +261,11 @@ export function resolveWorldTarget(id: string, npcs: readonly Npc[], runtime?: W
 }
 export function portalRoute(from: string, to: string, flags: readonly string[], config = worldConfig, runtime?: WorldRuntime | null): WorldPortal[] | null {
   if (from === to) return [];
+  const portals = config === worldConfig ? resolveWorldPortals(runtime) : config.portals;
   const queue: { map: string; route: WorldPortal[] }[] = [{ map: from, route: [] }];
   const visited = new Set([from]);
   for (const current of queue) {
-    for (const portal of config.portals) {
+    for (const portal of portals) {
       if (portal.from.map_key !== current.map || !portalAvailable(portal, flags, runtime) || visited.has(portal.to.map_key)) continue;
       const route = [...current.route, portal];
       if (portal.to.map_key === to) return route;
@@ -167,7 +283,10 @@ export function worldTargetHint(target: WorldTarget, flags: readonly string[], r
   const stage = runtime?.stageContext;
   if (target.id === "teleport_shrine") return "打开章节传送";
   if (target.id === "chapter_entry") return stage?.hasPrev ? "返回上一章" : "";
-  if (target.id === "chapter_exit") return stage?.hasNext ? (stage.exitUnlocked ? "前往下一章" : "查看东门出口") : "";
+  if (target.id === "chapter_exit") {
+    const gate = gateEdgeName(activeCompiledTownMap(runtime)?.stage_points.exit.edge, "东门");
+    return stage?.hasNext ? (stage.exitUnlocked ? "前往下一章" : `查看${gate}出口`) : "";
+  }
   if (target.kind === "npc") return "交谈";
   if (target.portal) return portalAvailable(target.portal, flags, runtime) ? (/返回|离开/.test(target.portal.action_label) ? "返回" : "进入") : "";
   if (target.building) return "";

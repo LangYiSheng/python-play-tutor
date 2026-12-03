@@ -165,7 +165,7 @@ def test_reset_is_atomic_scoped_and_repeatable(dev_client, db, student, teacher,
 
     # Fixed NPCs remain available after clearing a save.
     world = dev_client.get(f"/api/world?classroom_id={cid}", headers=student["headers"]).json()
-    assert world["player"] == load_world_config()["default_spawn"] and world["flags"] == []
+    assert world["player"] == {**load_world_config()["default_spawn"], "map_revision": 1} and world["flags"] == []
     assert {npc["key"] for npc in world["npcs"]} == {"librarian", "professor", "coach", "mayor"}
     assert counts(db) == {model.__tablename__: 2 for model in RESET_MODELS}
     assert dev_client.get("/api/auth/me", headers=student["headers"]).status_code == 200

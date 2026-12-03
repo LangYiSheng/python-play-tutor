@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
-from app.course_packages.snapshot import FIELDS, content_rows, stable_id
+from app.chapter_maps import reconcile_course_first_chapter_map
+from app.course_packages.snapshot import FIELDS, chapters_with_maps, content_rows, stable_id
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import MODEL_NAMES, content_mapping, lock_content_tables, remap_references
 from app.course_packages.contracts import PACKAGE_MODELS
@@ -65,6 +66,7 @@ def _delete_content(db, instance, incoming):
 def import_bundle(db, instance, bundle, root):
     """Caller holds exclusive course gate; caller owns the single commit/rollback."""
     manifest, data = bundle["manifest"], bundle["data"]
+    data = {**data, "chapter": chapters_with_maps(data["chapter"], instance.id)}
     replace = instance.package_id != manifest["package_id"]
     incoming = {kind: {row["id"] for row in rows} if not replace else set() for kind, rows in data.items()}
     chapters = list(db.scalars(select(Chapter).where(Chapter.course_instance_id == instance.id)))
@@ -132,6 +134,9 @@ def import_bundle(db, instance, bundle, root):
                 converted["content"]["practice_rules"] = PracticeRules.model_validate(converted["content"]["practice_rules"]).model_dump()
             if model in {KnowledgePoint, CourseExample} and "id" in converted["content"]:
                 converted["content"]["id"] = row.id
+            if model is Chapter and any(getattr(row, key) != converted.get(key)
+                                        for key in ("map_config", "map_compiled", "map_mode")):
+                row.map_revision = (row.map_revision or 1) + 1
             for field, value in converted.items():
                 setattr(row, field, value)
             if model is Material:
@@ -139,6 +144,7 @@ def import_bundle(db, instance, bundle, root):
                 if source["preview_asset_id"]:
                     row.content = {**row.content, "preview_key": assets[source["preview_asset_id"]]["storage_key"]}
     db.flush()
+    reconcile_course_first_chapter_map(db, instance.id)
     from app.course_packages.exams import import_exams
     from app.course_packages.narrations import import_narrations
 

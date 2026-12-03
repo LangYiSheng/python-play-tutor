@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from sqlalchemy import select
 
+from app.chapter_maps import MAP_FIELDS, default_chapter_map
 from app.practice_rules import without_legacy_retry_interval
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import CONTENT_MODELS, MODEL_NAMES, remap_references
@@ -24,7 +25,7 @@ from app.models import (
 )
 
 FIELDS = {
-    Chapter: ("title", "order_index"),
+    Chapter: ("title", "order_index", *MAP_FIELDS),
     KnowledgePoint: ("chapter_id", "title", "content"),
     Material: ("title", "kind", "content", "status", "error"),
     Question: ("title", "kind", "prompt", "options", "samples", "hints", "starter_code", "source", "source_type", "status", "interactive"),
@@ -50,6 +51,23 @@ def _grouped_ids(db, instance, parent, source, target, *, order=None):
     return groups
 
 
+def chapters_with_maps(rows, course_id):
+    """Expand legacy format-4 chapter records consistently for preview and import."""
+    first = min(rows, key=lambda r: (r["order_index"], r["id"]), default=None)
+    has_fixed = any(row.get("map_mode") == "fixed_hub" for row in rows)
+    result = []
+    for row in rows:
+        if "map_mode" in row:
+            result.append({"map_config": None, "map_compiled": None, **row})
+            continue
+        if row is first and not has_fixed:
+            values = ("fixed_hub", None, None)
+        else:
+            values = default_chapter_map(course_id, row["order_index"], row["id"], has_fixed_hub=True)
+        result.append({**row, **dict(zip(MAP_FIELDS, values, strict=True))})
+    return result
+
+
 def package_snapshot(db, instance):
     rows = content_rows(db, instance)
     material_chapters = _grouped_ids(db, instance, Material, MaterialChapter.material_id, MaterialChapter.chapter_id)
@@ -67,6 +85,9 @@ def package_snapshot(db, instance):
     for model, items in rows.items():
         for row in items:
             values = {field: deepcopy(getattr(row, field)) for field in FIELDS[model]}
+            if model is Chapter and row.map_mode == "procedural" and not row.map_compiled:
+                for field in MAP_FIELDS:
+                    values.pop(field)
             if model is Material:
                 asset_id = stored_assets.get(row.storage_key, {}).get("id", "material-" + hashlib.sha256(stable_id(row).encode()).hexdigest()[:32])
                 preview_key = values["content"].pop("preview_key", None)
@@ -92,6 +113,7 @@ def package_snapshot(db, instance):
             if model in {KnowledgePoint, CourseExample} and "id" in converted["content"]:
                 converted["content"]["id"] = stable_id(row)
             data[MODEL_NAMES[model]].append({"id": stable_id(row), **converted})
+    data["chapter"] = chapters_with_maps(data["chapter"], instance.id)
     chapter_ids = {chapter.id: stable_id(chapter) for chapter in rows[Chapter]}
     materials = {row["id"]: row for row in data["material"]}
     for row in materials.values():

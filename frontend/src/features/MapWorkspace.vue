@@ -14,11 +14,7 @@
           <div class="map-preview-meta">
             <span class="map-preview-region" :class="{ 'is-cross-chapter': otherChapter }">
               <GameIcon v-if="otherChapter" :name="selectedChapterUnlocked ? 'star' : 'lock'" />
-              <span>{{
-                otherChapter
-                  ? `${selectedChapterUnlocked ? "跨章预览" : "未解锁预览"} · ${currentMap.label}`
-                  : currentMap.label
-              }}</span>
+              <span>{{ previewRegionLabel }}</span>
             </span>
           </div>
         </div>
@@ -155,7 +151,7 @@
               type="button"
               class="primary"
               aria-label="前往所选目标"
-              :disabled="Boolean(navigationBlock)"
+              :disabled="Boolean(navigationBlock) || loading"
               @click="go"
             >
               <GameIcon name="compass" />{{ otherChapter ? "传送并前往" : "前往" }}
@@ -178,6 +174,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  THEME_MAP,
+  loadChapterAtlasManifest,
+  renderChapterMapPreview,
+  type ChapterCompiledMap,
+} from "../../../shared/world/chapterMap";
 import GameSelect from "../shared/GameSelect.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
@@ -187,6 +189,7 @@ import {
   worldConfig,
 } from "../game/config/worldConfig";
 import { paintMapPreview } from "../game/config/worldRender";
+import { getOrBuildChapterMapBundle } from "../game/world/chapterMapRuntime";
 import {
   buildChapterMapOptions,
   buildMapChoices,
@@ -204,6 +207,9 @@ const selectedChapterId = ref(session.currentChapterId ?? undefined);
 const otherChapter = computed(
   () => selectedChapterId.value != null && selectedChapterId.value !== session.currentChapterId,
 );
+const selectedChapter = computed(() =>
+  session.orderedChapters.find((chapter) => chapter.id === selectedChapterId.value),
+);
 const selectedChapterUnlocked = computed(
   () => selectedChapterId.value == null || session.isChapterUnlocked(selectedChapterId.value),
 );
@@ -214,6 +220,54 @@ const previewMap = computed(() =>
   otherChapter.value
     ? "town_hub"
     : (session.world?.player.map_key ?? worldConfig.default_spawn.map_key),
+);
+const previewProceduralSpec = computed(() => {
+  if (previewMap.value !== "town_hub") return null;
+  if (!otherChapter.value) {
+    const cm = session.world?.chapter_map;
+    if (cm?.map_mode === "procedural" && cm.map_config) {
+      return {
+        chapterId: cm.chapter_id,
+        mapRevision: cm.map_revision,
+        orderIndex: selectedChapter.value?.order_index ?? 2,
+        chapterTitle: selectedChapter.value?.title ?? "",
+        config: cm.map_config,
+        serverCompiled: cm.map_compiled ?? null,
+      };
+    }
+    return null;
+  }
+  const ch = selectedChapter.value;
+  if (ch?.map_mode === "procedural" && ch.map_config) {
+    return {
+      chapterId: ch.id,
+      mapRevision: ch.map_revision ?? 0,
+      orderIndex: ch.order_index,
+      chapterTitle: ch.title,
+      config: ch.map_config,
+      serverCompiled: null,
+    };
+  }
+  return null;
+});
+const previewCompiledMap = ref<ChapterCompiledMap | null>(null);
+const effectiveCompiledMap = computed(() =>
+  previewProceduralSpec.value
+    ? (previewProceduralSpec.value.serverCompiled ?? previewCompiledMap.value)
+    : null,
+);
+const previewSpecKey = computed(() => {
+  const spec = previewProceduralSpec.value;
+  if (!spec) return "fixed";
+  return `${spec.chapterId ?? "none"}:${spec.mapRevision}:${spec.config.theme}:${spec.config.scale_mode}:${spec.config.seed}`;
+});
+watch(
+  previewSpecKey,
+  () => {
+    previewCompiledMap.value = null;
+    selectedKey.value = "";
+  },
+  { flush: "sync" },
 );
 const chapterOptions = computed(() =>
   buildChapterMapOptions(
@@ -228,6 +282,7 @@ const previewStage = computed(() =>
     selectedChapterId.value ?? null,
     session.orderedChapters,
     session.taskChapters.find((chapter) => chapter.id === selectedChapterId.value),
+    effectiveCompiledMap.value,
   ),
 );
 watch(
@@ -249,7 +304,24 @@ const filters = [
   { id: "buildings", label: "筛选建筑", text: "建筑", icon: "building" },
   { id: "people", label: "筛选人物", text: "人物", icon: "people" },
 ] as const;
-const currentMap = computed(() => getWorldMap(previewMap.value));
+const currentMap = computed(() =>
+  getWorldMap(previewMap.value, {
+    building_access: session.world?.building_access,
+    stageContext: previewStage.value,
+    compiledMap: effectiveCompiledMap.value,
+  }),
+);
+const previewRegionLabel = computed(() => {
+  const themeName = previewProceduralSpec.value
+    ? THEME_MAP[previewProceduralSpec.value.config.theme]?.name
+    : undefined;
+  const baseLabel = themeName
+    ? `${currentMap.value.label} · ${themeName}`
+    : currentMap.value.label;
+  return otherChapter.value
+    ? `${selectedChapterUnlocked.value ? "跨章预览" : "未解锁预览"} · ${baseLabel}`
+    : baseLabel;
+});
 const bounds = computed(() => ({
   x: 0,
   y: 0,
@@ -269,8 +341,18 @@ const fittedWidth = computed(() =>
     bounds.value,
   ),
 );
+const proceduralPending = computed(() =>
+  Boolean(previewProceduralSpec.value && !effectiveCompiledMap.value),
+);
 const targets = computed<MapChoice[]>(() =>
-  buildMapChoices(previewMap.value, session.world, previewStage.value),
+  proceduralPending.value
+    ? []
+    : buildMapChoices(
+        previewMap.value,
+        session.world,
+        previewStage.value,
+        effectiveCompiledMap.value,
+      ),
 );
 const visibleTargets = computed(() =>
   filterMapChoices(targets.value, filter.value),
@@ -291,7 +373,7 @@ function markerPosition(x: number, y: number) {
   return computeMarkerPercentPosition(x, y, bounds.value);
 }
 function go() {
-  if (!selected.value || navigationBlock.value) return;
+  if (loading.value || !selected.value || navigationBlock.value) return;
   session.guideTo(
     otherChapter.value
       ? { target: selected.value.id, chapterId: selectedChapterId.value }
@@ -323,13 +405,50 @@ async function loadPreview() {
   controller = new AbortController();
   const current = ++generation,
     mapKey = previewMap.value,
+    spec = previewProceduralSpec.value,
     signal = controller.signal;
   loading.value = true;
   error.value = "";
-  await nextTick();
-  if (!canvas.value || signal.aborted) return;
   try {
-    await paintMapPreview(canvas.value, mapKey, signal, bounds.value);
+    if (mapKey === "town_hub" && spec) {
+      const manifest = await loadChapterAtlasManifest(signal);
+      if (current !== generation || signal.aborted) return;
+      const bundle = getOrBuildChapterMapBundle(
+        {
+          chapterId: spec.chapterId,
+          mapRevision: spec.mapRevision,
+          chapterIndex: spec.orderIndex >= 2 ? spec.orderIndex : 2,
+          chapterTitle: spec.chapterTitle,
+          config: spec.config,
+        },
+        manifest,
+      );
+      previewCompiledMap.value = spec.serverCompiled ?? bundle.compiled;
+      await nextTick();
+      if (!canvas.value || current !== generation || signal.aborted) return;
+      const drawBounds = {
+        x: 0,
+        y: 0,
+        width: bundle.townMeta.width,
+        height: bundle.townMeta.height,
+      };
+      const timeOfDay =
+        THEME_MAP[spec.config.theme]?.defaultTime === "night" ? "night" : "day";
+      await renderChapterMapPreview(canvas.value, {
+        tiledMap: bundle.tiledMap,
+        townMeta: bundle.townMeta,
+        manifest,
+        bounds: drawBounds,
+        timeOfDay,
+        signal,
+      });
+      void nextTick(revealPlayer);
+    } else {
+      previewCompiledMap.value = null;
+      await nextTick();
+      if (!canvas.value || current !== generation || signal.aborted) return;
+      await paintMapPreview(canvas.value, mapKey, signal, bounds.value);
+    }
   } catch (failure) {
     if (current === generation && !signal.aborted)
       error.value = failure instanceof Error ? failure.message : "地图暂时无法展开，请重试。";
@@ -337,7 +456,7 @@ async function loadPreview() {
     if (current === generation) loading.value = false;
   }
 }
-watch(previewMap, () => {
+watch([previewMap, previewSpecKey], () => {
   void loadPreview();
 });
 watch([filter, selectedChapterId], () => {

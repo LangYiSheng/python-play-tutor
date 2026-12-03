@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import type { GeneratedTiledMap } from "../../../../shared/world/chapterMap";
 import type { Npc, Player } from "../../shared/types";
 import { findPath, isTextFocus } from "../pathfinding";
 import { startedOnWorldCanvas } from "../pointerBoundary";
@@ -6,13 +7,18 @@ import {
   getWorldMap,
   mapCameraBounds,
   portalAvailable,
+  resolveWorldPortals,
   withinWalkBounds,
-  worldConfig,
   type WorldTarget,
 } from "../config/worldConfig";
 import type { RenderMap } from "../config/worldRender";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
-import { preloadWorld, queueCharacterSprites } from "./assets";
+import {
+  ensureTownMetaTextures,
+  preloadWorld,
+  queueCharacterSprites,
+} from "./assets";
+import { resolveActiveTownMap } from "./chapterMapRuntime";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
 import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
 import type { ChapterTravel } from "../../shared/types";
@@ -81,8 +87,8 @@ export function createTownScene(
     busy = false;
     path: { x: number; y: number }[] = [];
     collision: number[] = [];
-    width = getWorldMap(initial.map_key).width;
-    height = getWorldMap(initial.map_key).height;
+    width = getWorldMap(initial.map_key, state.runtime).width;
+    height = getWorldMap(initial.map_key, state.runtime).height;
     indoor = false;
     activeNpcs: {
       npc: Npc;
@@ -105,6 +111,10 @@ export function createTownScene(
     atlasManifest: SrwAtlasManifest | null = null;
     townMeta: TownMeta | null = null;
     townHub: TownHubSurface | null = null;
+    activeTownMapSig = "";
+    bakedTownSig = "";
+    bakedTownSerial = 0;
+    bakedTownTextureKeys: string[] = [];
     lastHint = "";
     atmosphere: VillageLighting = { ...EMPTY_LIGHTING };
     lightingClock = Number.NEGATIVE_INFINITY;
@@ -240,7 +250,9 @@ export function createTownScene(
           ),
         ),
       );
-      const bounds = mapCameraBounds(getWorldMap(this.mapKey));
+      const bounds = this.townHub
+        ? this.townHub.meta.renderBounds
+        : mapCameraBounds(getWorldMap(this.mapKey, state.runtime));
       const camera = this.cameras.main;
       if (bounds) {
         camera.setBounds(
@@ -269,7 +281,7 @@ export function createTownScene(
         return meta.navGrid[y * meta.width + x] === 9;
       }
       return (
-        !withinWalkBounds(getWorldMap(this.mapKey), x, y) ||
+        !withinWalkBounds(getWorldMap(this.mapKey, state.runtime), x, y) ||
         Boolean(this.collision[y * this.width + x]) ||
         this.activeNpcs.some((n) => n.homeX === x && n.homeY === y)
       );
@@ -309,6 +321,31 @@ export function createTownScene(
 
     travelChapter(options: ChapterTravel) {
       return travelChapter(this, state, callbacks, options);
+    }
+
+    async prepareMapAssets(player?: Player) {
+      const targetMap = player?.map_key ?? this.mapKey;
+      if (targetMap !== "town_hub" || !this.townMeta || !this.atlasManifest) {
+        return;
+      }
+      const fixedTiledMap = this.cache.json.get("world-map-town_hub") as
+        | GeneratedTiledMap
+        | undefined;
+      if (!fixedTiledMap) return;
+      const resolved = resolveActiveTownMap({
+        chapterMap: state.runtime?.chapterMap,
+        chapterOrderIndex: state.runtime?.stageContext?.orderIndex,
+        chapterTitle: state.runtime?.stageContext?.title,
+        manifest: this.atlasManifest,
+        fixedTownMeta: this.townMeta,
+        fixedTiledMap,
+      });
+      await ensureTownMetaTextures(
+        this,
+        state,
+        resolved.townMeta,
+        this.atlasManifest,
+      );
     }
 
     changeMap(player: Player, fade = false) {
@@ -355,7 +392,7 @@ export function createTownScene(
         );
         if (safe.adjusted) this.save();
       } else {
-        const roomEntry = worldConfig.portals.find(
+        const roomEntry = resolveWorldPortals(state.runtime).find(
           (p) => p.to.map_key === this.mapKey,
         )?.to;
         const safe = roomEntry
@@ -723,7 +760,7 @@ export function createTownScene(
           px: Math.round(this.player.x),
           py: Math.round(this.player.y),
           zoom: this.cameras.main.zoom.toFixed(2),
-          district: getWorldMap(this.mapKey).label,
+          district: getWorldMap(this.mapKey, state.runtime).label,
           phaseLabel: phaseLabel(this.atmosphere.phase),
           raining: false,
         });

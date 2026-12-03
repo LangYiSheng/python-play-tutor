@@ -1,7 +1,9 @@
+import type { ChapterCompiledMap } from "../../../shared/world/chapterMap";
 import { requiredProgress, type TaskChapter } from "../shared/chapterTasks";
 import type { Chapter, World } from "../shared/types";
 import {
   buildingMessage,
+  gateEdgeName,
   getWorldMap,
   mapTargets,
   portalAvailable,
@@ -10,6 +12,7 @@ import {
   worldConfig,
   worldTargetHint,
   type WorldBounds,
+  type WorldRuntime,
   type WorldStageContext,
   type WorldTarget,
 } from "../game/config/worldConfig";
@@ -81,9 +84,24 @@ export function buildMapChoices(
   previewMapKey: string,
   world: World | null | undefined,
   previewStage: WorldStageContext,
+  compiledMap?: ChapterCompiledMap | null,
 ): MapChoice[] {
-  const currentMap = getWorldMap(previewMapKey);
-  const runtime = { ...world, stageContext: previewStage };
+  const runtime: WorldRuntime = {
+    building_access: world?.building_access,
+    stageContext: previewStage,
+    compiledMap: compiledMap ?? null,
+    chapterMap:
+      compiledMap !== undefined ? undefined : (world?.chapter_map ?? null),
+  };
+  const currentMap = getWorldMap(previewMapKey, runtime);
+  const exitEdge = gateEdgeName(
+    compiledMap?.stage_points.exit.edge ??
+      (compiledMap === undefined &&
+      world?.chapter_map?.map_mode === "procedural"
+        ? world.chapter_map.map_compiled?.stage_points.exit.edge
+        : undefined),
+    "东门",
+  );
   const places: MapChoice[] = mapTargets(previewMapKey, runtime)
     .filter(
       (target) =>
@@ -100,8 +118,8 @@ export function buildMapChoices(
         label:
           target.id === "chapter_exit"
             ? previewStage.exitUnlocked
-              ? "东门出口 · 已解锁"
-              : "东门出口 · 未解锁"
+              ? `${exitEdge}出口 · 已解锁`
+              : `${exitEdge}出口 · 未解锁`
             : (building?.label ?? target.label),
         mapKey: previewMapKey,
         x: target.x,

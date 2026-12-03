@@ -60,10 +60,14 @@ export async function travelChapter(scene: WorldSceneSurface, state: WorldState,
     if (state.destroyed) return;
     const player = await callbacks.chapterTravel(options, source);
     if (state.destroyed || !player) return;
+    await scene.prepareMapAssets?.(player);
+    if (state.destroyed) return;
     scene.changeMap(player);
-    if (!state.reducedMotion) starRing(scene, true);
-    callbacks.arrived?.();
-    arrived = true;
+    if (!player.relocated) {
+      if (!state.reducedMotion) starRing(scene, true);
+      callbacks.arrived?.();
+      arrived = true;
+    }
   } catch (error) {
     if (!state.destroyed) callbacks.error(error instanceof Error ? error.message : "章节传送失败，请重试。");
   } finally {

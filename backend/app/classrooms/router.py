@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import bearer, current_user, require_teacher
 from app.classrooms import lifecycle
-from app.classrooms.contracts import ClassroomInput, JoinInput, TransferInput
+from app.classrooms.contracts import ClassroomInput, JoinInput, TownSessionInput, TransferInput
 from app.classrooms.service import ClassroomListItem
 from app.classrooms.service import create_classroom as _create_classroom
 from app.classrooms.service import join_classroom as _join_classroom
@@ -79,9 +79,11 @@ def open_town_session(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(require_teacher)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
+    body: TownSessionInput | None = None,
 ):
     # Serialize initial creation against another launch of this classroom.
-    return _open_town_session(classroom_id=classroom_id, db=db, user=user, credentials=credentials)
+    return _open_town_session(classroom_id=classroom_id, db=db, user=user, credentials=credentials,
+                              chapter_id=body.chapter_id if body else None)
 
 
 @router.post("/classrooms/join")

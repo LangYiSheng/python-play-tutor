@@ -3,6 +3,7 @@
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select
 
+from app.chapter_maps import geometry
 from app.chapter_tasks.service import chapter_state, open_chapters
 from app.content_relations import activity_questions
 from app.course_content.access import authorize_activity, authorize_classroom, authorize_material, chapter_available
@@ -20,11 +21,10 @@ from app.models import (
     MaterialChapter,
     PlayerPosition,
     PracticeSession,
-    WorldFlag,
 )
 from app.progress_reset import reset_students_progress
-from app.teaching.world.fixed import _dev_override_chapter_id, chapter_unlock_status, resolve_player_chapter
-from app.world_config import load_world_config, validate_point
+from app.teaching.world.fixed import chapter_unlock_status, resolve_chapter_world, set_stage_override
+from app.world_config import load_world_config
 
 LANDMARK_LABELS: tuple[tuple[LandmarkKey, str, str], ...] = (
     ("south_gate", "南门出生点", "城镇广场南侧入镇口"),
@@ -37,14 +37,15 @@ LANDMARK_LABELS: tuple[tuple[LandmarkKey, str, str], ...] = (
 )
 
 
-def _landmark_point(landmark: LandmarkKey) -> dict:
+def _landmark_point(landmark: LandmarkKey, chapter) -> dict:
     config = load_world_config()
+    outdoor = geometry(chapter)
     if landmark == "south_gate":
-        return dict(config["default_spawn"])
+        return {"map_key": "town_hub", **outdoor["spawn"]}
     if landmark == "crystal_pillar":
-        return {"map_key": "town_hub", "tile_x": 32, "tile_y": 23, "direction": "up"}
+        return {"map_key": "town_hub", **outdoor["shrine_landing"], "direction": "up"}
     if landmark == "east_gate":
-        return {"map_key": "town_hub", "tile_x": 52, "tile_y": 27, "direction": "right"}
+        return {"map_key": "town_hub", **outdoor["exit_return_landing"], "direction": "right"}
     portal_id = {
         "library": "library_door",
         "workshop": "workshop_door",
@@ -78,33 +79,18 @@ def _require_open_chapter(db, classroom_id: int, chapter_id: int) -> Chapter:
     return chapter
 
 
-def _set_dev_stage_override(db, user_id: int, classroom_id: int, chapter_id: int | None) -> None:
-    db.execute(
-        delete(WorldFlag)
-        .where(
-            WorldFlag.user_id == user_id,
-            WorldFlag.classroom_id == classroom_id,
-            WorldFlag.key.like("dev_stage_override:%"),
-        )
-        .execution_options(synchronize_session=False)
-    )
-    if chapter_id is not None:
-        db.add(WorldFlag(user_id=user_id, classroom_id=classroom_id, key=f"dev_stage_override:{chapter_id}"))
-
-
 def switch_chapter(body: ChapterInput, request: Request, db: Db, user: Actor):
     guard(db, user, body.classroom_id, request, mutate=True)
     chapter = _require_open_chapter(db, body.classroom_id, body.chapter_id)
     room = authorize_classroom(db, user, body.classroom_id)
-    target = _landmark_point(body.landmark)
-    validate_point(target["map_key"], target["tile_x"], target["tile_y"])
+    target = _landmark_point(body.landmark, chapter)
 
     chapters = open_chapters(db, room)
     unlocked_ids, _ = chapter_unlock_status(db, user, room, chapters)
-    _set_dev_stage_override(db, user.id, body.classroom_id, chapter.id if chapter.id not in unlocked_ids else None)
+    set_stage_override(db, user.id, body.classroom_id, chapter.id if chapter.id not in unlocked_ids else None)
 
     db.execute(delete(PlayerPosition).where(PlayerPosition.user_id == user.id, PlayerPosition.classroom_id == body.classroom_id))
-    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapter.id, **target))
+    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapter.id, map_revision=chapter.map_revision, **target))
     db.commit()
     return {"ok": True, "user_id": user.id, "classroom_id": body.classroom_id, "chapter_id": chapter.id, "player": target}
 
@@ -112,24 +98,20 @@ def switch_chapter(body: ChapterInput, request: Request, db: Db, user: Actor):
 def warp_landmark(body: WarpInput, request: Request, db: Db, user: Actor):
     guard(db, user, body.classroom_id, request, mutate=True)
     room = authorize_classroom(db, user, body.classroom_id)
-    target = _landmark_point(body.landmark)
-    validate_point(target["map_key"], target["tile_x"], target["tile_y"])
 
-    chapters = open_chapters(db, room)
-    open_ids = {c.id for c in chapters}
-    unlocked_ids, _ = chapter_unlock_status(db, user, room, chapters)
     position = db.get(PlayerPosition, (user.id, body.classroom_id))
-    if body.chapter_id is not None:
+    state = resolve_chapter_world(db, user, room, position)
+    chapter = state.chapter
+    if body.chapter_id is not None and body.chapter_id != state.override:
         chapter = _require_open_chapter(db, body.classroom_id, body.chapter_id)
-        chapter_id = chapter.id
-        _set_dev_stage_override(db, user.id, body.classroom_id, chapter.id if chapter.id not in unlocked_ids else None)
-    else:
-        override_id = _dev_override_chapter_id(db, user, body.classroom_id, open_ids)
-        allowed_ids = [*unlocked_ids, override_id] if override_id is not None and override_id not in unlocked_ids else unlocked_ids
-        chapter_id = resolve_player_chapter(chapters, position, allowed_ids)
-
+        set_stage_override(db, user.id, room.id, chapter.id if chapter.id not in state.unlocked else None)
+    elif body.chapter_id is not None:
+        chapter = next(c for c in state.chapters if c.id == body.chapter_id)
+    chapter_id = chapter.id if chapter else None
     db.execute(delete(PlayerPosition).where(PlayerPosition.user_id == user.id, PlayerPosition.classroom_id == body.classroom_id))
-    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapter_id, **target))
+    target = _landmark_point(body.landmark, chapter)
+    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapter_id,
+                          map_revision=chapter.map_revision if chapter else 1, **target))
     db.commit()
     return {"ok": True, "user_id": user.id, "classroom_id": body.classroom_id, "chapter_id": chapter_id, "player": target}
 
@@ -150,14 +132,12 @@ def reset_chapters(body: ResetChaptersInput, request: Request, db: Db, user: Act
 def overview(classroom_id: int, request: Request, db: Db, user: Actor):
     guard(db, user, classroom_id, request)
     room = authorize_classroom(db, user, classroom_id)
-    open_list = open_chapters(db, room)
-    open_ids = {c.id for c in open_list}
-    unlocked_ids, _ = chapter_unlock_status(db, user, room, open_list)
-    unlocked_set = set(unlocked_ids)
     position = db.get(PlayerPosition, (user.id, classroom_id))
-    override_id = _dev_override_chapter_id(db, user, classroom_id, open_ids)
-    allowed_ids = [*unlocked_ids, override_id] if override_id is not None and override_id not in unlocked_ids else unlocked_ids
-    current_chapter_id = resolve_player_chapter(open_list, position, allowed_ids)
+    state = resolve_chapter_world(db, user, room, position)
+    open_list = state.released
+    unlocked_set = set(state.unlocked)
+    active_chapter = state.chapter
+    current_chapter_id = active_chapter.id if active_chapter else None
 
     state_by_id = {ch.id: chapter_state(db, user, room, ch) for ch in open_list}
     chapters = []
@@ -209,11 +189,10 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
             .order_by(ExperienceCheckpoint.created_at.desc())
         )
     ]
-    config = load_world_config()
     player = (
         {k: getattr(position, k) for k in ("map_key", "tile_x", "tile_y", "direction")}
         if position
-        else dict(config["default_spawn"])
+        else {"map_key": "town_hub", **geometry(active_chapter)["spawn"]}
     )
     landmarks = [{"key": key, "label": label, "description": desc} for key, label, desc in LANDMARK_LABELS]
     return {
@@ -255,12 +234,12 @@ def open_content(body: OpenInput, request: Request, db: Db, user: Actor):
 
 def return_to_spawn(body: Scope, request: Request, db: Db, user: Actor):
     guard(db, user, body.classroom_id, request, mutate=True)
-    spawn = load_world_config()["default_spawn"]
-    validate_point(spawn["map_key"], spawn["tile_x"], spawn["tile_y"])
     room = db.get(Classroom, body.classroom_id)
     chapters = open_chapters(db, room) if room else []
-    _set_dev_stage_override(db, user.id, body.classroom_id, None)
+    set_stage_override(db, user.id, body.classroom_id, None)
     db.execute(delete(PlayerPosition).where(PlayerPosition.user_id == user.id, PlayerPosition.classroom_id == body.classroom_id))
-    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapters[0].id if chapters else None, **spawn))
+    chapter = chapters[0] if chapters else None
+    db.add(PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, chapter_id=chapter.id if chapter else None,
+                          map_revision=chapter.map_revision if chapter else 1, **_landmark_point("south_gate", chapter)))
     db.commit()
     return {"ok": True, "user_id": user.id, "classroom_id": body.classroom_id}

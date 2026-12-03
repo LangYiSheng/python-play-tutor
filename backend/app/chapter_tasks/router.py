@@ -8,8 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user, require_teacher
+from app.chapter_maps import geometry
 from app.chapter_tasks.rules import reading_task, validate_rule
-from app.chapter_tasks.service import chapter_materials, chapters_state_batch, open_chapters
+from app.chapter_tasks.service import chapter_materials, chapters_state_batch
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.course_scope import lock_course
 from app.db import get_db
@@ -17,7 +18,7 @@ from app.learning_rules import record_video, video_duration
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
 from app.practice_sessions import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
-from app.world_config import load_world_config
+from app.teaching.world.fixed import resolve_chapter_world
 
 router = APIRouter(tags=["chapter tasks"])
 Db = Annotated[Session, Depends(get_db)]
@@ -30,9 +31,18 @@ AUTHOR_PATH = "/teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks
 def tasks(classroom_id: int, db: Db, user: Viewer):
     room = authorize_classroom(db, user, classroom_id)
     position = db.get(PlayerPosition, (user.id, room.id))
-    player = ({key: getattr(position, key) for key in ("map_key", "tile_x", "tile_y", "direction", "chapter_id")}
-              if position else {**load_world_config()["default_spawn"], "chapter_id": None})
-    return {"chapters": chapters_state_batch(db, user, room, open_chapters(db, room)),
+    state = resolve_chapter_world(db, user, room, position)
+    chapters = state.chapters
+    released_ids = {c.id for c in state.released}
+    initial = state.chapter
+    player = ({key: getattr(position, key) for key in ("map_key", "tile_x", "tile_y", "direction", "chapter_id", "map_revision")}
+              if position else {"map_key": "town_hub", **geometry(initial)["spawn"], "chapter_id": None,
+                                "map_revision": initial.map_revision if initial else 1})
+    items = [
+        {**item, **({"preview_only": True} if item["id"] not in released_ids else {})}
+        for item in chapters_state_batch(db, user, room, chapters)
+    ]
+    return {"chapters": items,
             "player_position": player}
 
 

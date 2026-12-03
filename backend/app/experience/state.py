@@ -65,7 +65,7 @@ def definition_hash(db, classroom_id):
     return _compute_definition_hash(db, classroom_id)
 
 
-POSITION_FIELDS = ("map_key", "tile_x", "tile_y", "direction", "chapter_id")
+POSITION_FIELDS = ("map_key", "tile_x", "tile_y", "direction", "chapter_id", "map_revision")
 
 
 def own_rows(db, model, user, classroom_id):
@@ -73,8 +73,13 @@ def own_rows(db, model, user, classroom_id):
 
 
 def snapshot(db, user, classroom_id):
-    return {"player_positions": [{key: getattr(row, key) for key in POSITION_FIELDS}
-                                 for row in own_rows(db, PlayerPosition, user, classroom_id)]}
+    from app.teaching.world.fixed import dev_override_chapter_id
+
+    return {
+        "player_positions": [{key: getattr(row, key) for key in POSITION_FIELDS}
+                             for row in own_rows(db, PlayerPosition, user, classroom_id)],
+        "stage_override": dev_override_chapter_id(db, user, classroom_id, None),
+    }
 
 
 def state_token(db, user, classroom_id, definition_hash: str | None = None):

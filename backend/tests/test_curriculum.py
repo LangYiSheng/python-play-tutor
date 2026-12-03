@@ -89,6 +89,10 @@ def test_private_chapter_cannot_be_seen_bound_or_published_by_another_teacher(cl
         client.put(f"/api/teacher/classrooms/{classroom['id']}/releases/{cid}", json={"status": "published"}, headers=teacher["headers"]).status_code
         == 200
     )
+    # This test isolates publication/ownership from sequential chapter prerequisites.
+    for previous in (179, 180):
+        assert client.put(f"/api/teacher/classrooms/{classroom['id']}/releases/{previous}",
+                          json={"status": "paused"}, headers=teacher["headers"]).status_code == 200
     allowed = client.get(f"/api/activities/{activity_id}?classroom_id={classroom['id']}", headers=student["headers"])
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["knowledge_point_ids"] == [point["id"]]

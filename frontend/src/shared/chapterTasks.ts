@@ -38,6 +38,7 @@ export interface TaskChapter {
   title: string;
   order_index: number;
   completed: boolean;
+  preview_only?: boolean;
   tasks: ChapterTask[];
 }
 export function requiredProgress(chapter?: TaskChapter) {

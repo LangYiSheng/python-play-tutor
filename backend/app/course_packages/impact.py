@@ -7,7 +7,7 @@ from app.course_scope import course_class_ids
 from sqlalchemy import select
 
 from app.course_packages.snapshot import stable_id
-from app.course_packages.snapshot import package_snapshot
+from app.course_packages.snapshot import chapters_with_maps, package_snapshot
 from app.course_instances import MODEL_NAMES, content_mapping
 from app.course_packages.contracts import PACKAGE_MODELS
 from app.integration_models import AssistantSession
@@ -53,6 +53,8 @@ def preview_impact(db, instance, bundle):
         }
 
     for kind, incoming in bundle["data"].items():
+        if kind == "chapter":
+            incoming = chapters_with_maps(incoming, instance.id if instance else None)
         compare(kind, {row["id"]: row for row in previous[kind]}, {row["id"]: row for row in incoming})
     diff["narrations"] = preview_narrations(db, instance, bundle)
     if current_exam_rows(db, instance) or bundle.get("exams_present") or bundle.get("exams"):

@@ -41,9 +41,9 @@ flowchart TD
 
 显式导入的格式 4 课程包更新当前课程定义。PostgreSQL 保存章节、课件元信息、教学配置和学生记录，私有存储保存上传文件。
 
-固定地图的权威配置为 `shared/world/world.json`：地图尺寸/出生点、建筑名称/用途/门前锚点、对象目录与portal源/目标；课程交互和通行策略通过本班鉴权接口下发。前端在构建时导入，后端加载同一文件；建筑交互点从建筑anchor派生，避免两处维护坐标。小镇和图书馆均由Tiled图层与素材对象渲染，建筑通过object_name关联。房屋贴图和仅含中文名称的名牌均可点击导航，门口显示小型透明素材箭头。
+固定地图与室内场馆的权威配置为 `shared/world/world.json`，动态章节室外地图的确定性生成器、预编译位图与 2D 鸟瞰绘制位于 `shared/world/chapterMap/`，默认种子池位于 `shared/world/chapter_map_presets.json`。课程内按排序最早的未删除首章固定采用 `map_mode="fixed_hub"`（复用经典 56×44 `town_hub`），后续章节采用 `map_mode="procedural"`（保存 `map_config:{theme,scale_mode,seed}`、预编译 `map_compiled` 与单调递增 `map_revision`；迁移 `fc261203aa01` 为存量课程按章回填地图，并将切换为过程地图章节的存量位置记为 `map_revision=0` 以触发首次重定位）。创建、重排、软删除章节及导入格式 4 课程包均在同一事务内维持“非空课程首章固定主镇、后续章节过程地图”的不变量。室外 `map_key` 统一保持 `"town_hub"`，服务端按当前章 `map_compiled`（行优先 LSB-first `blocked_b64` 位图、四座核心场馆门前锚点及出入口/传送晶柱坐标）校验可达性与门禁。学生位于室内时教师重生成地图不打断阅读与答题，出门时落在新地图对应场馆门前（`outdoor_map_updated_on_exit`）；室外加载或携带旧 `map_revision`/`chapter_id` 请求移动、进门、切章时，服务端拒绝旧坐标覆写并重定位至新地图广场晶柱旁（`relocated=true`）。
 
-map工作区复用静态地图资源绘制预览，不创建额外Phaser.Game；固定当前玩家地图，筛选只改变标记，前往操作交给同一世界导航。paintMapPreview可接收逻辑裁剪范围，地图工作区仅画逻辑地图，登录背景默认仍画全render_bounds。walk_bounds限制客户端寻路和服务端位置校验，render_bounds控制外景与有界镜头范围；centered相机不在小地图边缘夹紧，bounded相机在外景边缘夹紧。逻辑地图尺寸与旧存档坐标保持一致。
+`MapWorkspace` 与教师后台 `ChapterMapDialog` 共用纯 2D `<canvas>` 鸟瞰渲染，不创建额外 `Phaser.Game`，后台也不加载学生端样式；地图工作区切换章节预览时同步清空上一章编译标记并在绘制完成前禁用目标前往。`walk_bounds` 限制客户端寻路和服务端位置校验，`render_bounds` 控制外景与有界镜头范围；`centered` 相机不在小地图边缘夹紧，`bounded` 相机在外景边缘夹紧。
 
 玩家地图标记读取session.mapPosition：独立内存快照可保存Sprite当前浮点位置，打开地图通过WorldHandle.getMapPosition同步抓取，运动完成与暂停时刷新；不等待位置PUT成功，也不改变原1.5秒持久保存节流。world.player仍是整数服务器快照，浮点显示坐标不作为事件证据或保存payload。账号、班级、世界切换清空旧live位置并隔离旧回调，跨图仍由服务器destination决定。玩家标记始终显示，窄屏仅滚动map-stage使其可见，不移动页面焦点或重置用户筛选。
 

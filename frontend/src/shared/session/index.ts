@@ -104,16 +104,35 @@ export const useSession = defineStore("session", () => {
   const taskChapters = ref<TaskChapter[]>([]);
   const tasksLoaded = ref(false);
   const orderedChapters = computed(() => {
+    const activeId = world.value?.current_chapter_id ?? null;
+    const worldChapterMeta = new Map(
+      (world.value?.chapters ?? []).map((ch) => [ch.id, ch]),
+    );
     if (tasksLoaded.value) {
       return [...taskChapters.value]
-        .map(({ id, title, order_index }) => ({ id, title, order_index, available: true }))
+        .filter((ch) => !ch.preview_only || ch.id === activeId)
+        .map(({ id, title, order_index, preview_only }) => {
+          const meta = worldChapterMeta.get(id);
+          return {
+            id,
+            title,
+            order_index,
+            available: true,
+            ...(preview_only || meta?.preview_only ? { preview_only: true } : {}),
+            ...(meta?.map_mode !== undefined ? { map_mode: meta.map_mode } : {}),
+            ...(meta?.map_config !== undefined ? { map_config: meta.map_config } : {}),
+            ...(meta?.map_revision !== undefined ? { map_revision: meta.map_revision } : {}),
+          };
+        })
         .sort((a, b) => a.order_index - b.order_index || a.id - b.id);
     }
     const chapters = new Map<number, Chapter>();
-    for (const { id, title, order_index } of taskChapters.value)
-      chapters.set(id, { id, title, order_index, available: true });
+    for (const { id, title, order_index, preview_only } of taskChapters.value) {
+      if (preview_only && id !== activeId) continue;
+      chapters.set(id, { id, title, order_index, available: true, ...(preview_only ? { preview_only: true } : {}) });
+    }
     for (const chapter of world.value?.chapters ?? []) {
-      if (chapter.available) chapters.set(chapter.id, chapter);
+      if (chapter.available && (!chapter.preview_only || chapter.id === activeId)) chapters.set(chapter.id, chapter);
       else chapters.delete(chapter.id);
     }
     return [...chapters.values()].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
@@ -130,12 +149,15 @@ export const useSession = defineStore("session", () => {
     if (taskChapters.value.length > 0) {
       let blocker: Chapter | undefined;
       for (const [idx, chapter] of list.entries()) {
+        const taskChapter = taskChapters.value.find((item) => item.id === chapter.id);
+        if (chapter.preview_only || taskChapter?.preview_only) {
+          continue;
+        }
         if (blocker) {
           blockers.set(chapter.id, blocker);
           continue;
         }
         unlocked.add(chapter.id);
-        const taskChapter = taskChapters.value.find((item) => item.id === chapter.id);
         const cleared = taskChapter
           ? chapterRequirements(taskChapter).completed
           : serverCurrentIdx > idx || Boolean(serverUnlocked && serverUnlocked.has(chapter.id));
@@ -156,6 +178,15 @@ export const useSession = defineStore("session", () => {
     } else if (list[0]) {
       unlocked.add(list[0].id);
       for (const chapter of list.slice(1)) blockers.set(chapter.id, list[0]);
+    }
+    const activeId = world.value?.current_chapter_id;
+    if (
+      activeId != null &&
+      (user.value?.town_preview || user.value?.dev_tools_enabled) &&
+      list.some((ch) => ch.id === activeId)
+    ) {
+      unlocked.add(activeId);
+      blockers.delete(activeId);
     }
     return { unlocked, blockers };
   });
@@ -310,6 +341,11 @@ export const useSession = defineStore("session", () => {
     classroomSwitchGeneration++;
     taskGeneration++;
   }
+  function notifyWorldRelocation(loaded: World | null | undefined) {
+    if (loaded?.chapter_map?.relocated_reason === "map_regenerated") {
+      notify("本章学镇地图已更新，已为你定位至中心广场。");
+    }
+  }
   async function load(options?: { handoffToNavigation?: boolean }) {
     if (experience.resetBusy.value) return;
     const preverified = consumeNavigationAuth();
@@ -342,6 +378,7 @@ export const useSession = defineStore("session", () => {
     classes.value = loadedClasses;
     classroomId.value = selectedId;
     world.value = loadedWorld;
+    notifyWorldRelocation(loadedWorld);
     if (options?.handoffToNavigation) {
       acceptNavigationAuth(loadedUser, token, authEpoch);
     }
@@ -360,6 +397,7 @@ export const useSession = defineStore("session", () => {
       !experience.resetBusy.value
     ) {
       world.value = result;
+      notifyWorldRelocation(result);
       return true;
     }
     return false;
@@ -388,6 +426,7 @@ export const useSession = defineStore("session", () => {
     if (!current()) return false;
     classroomId.value = id;
     world.value = result;
+    notifyWorldRelocation(result);
     drafts.value = {};
     trackedQuest.value = "";
     navigation.clearHistory();

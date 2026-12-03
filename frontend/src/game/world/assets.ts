@@ -15,12 +15,100 @@ import {
   withWorldAssetVersion,
 } from "../config/srwAssets.config";
 import type Phaser from "phaser";
+import { getOrBuildChapterMapBundle } from "./chapterMapRuntime";
 import { TOWN_HUB_META_URL, type SrwAtlasManifest, type TownMeta } from "./townMeta";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
 
 export const textureKey = (url: string) => `world-image:${url}`;
 export const SRW_WATER_ANIM_KEY = "srw_water_anim";
 const TOWN_VILLAGER_CHARAS = ["chara_5", "chara_13", "chara_15", "chara_8", "chara_19", "chara_11", ...chapterResidentTextures] as const;
+
+export function queueTownMetaTextures(
+  scene: WorldSceneSurface,
+  meta: TownMeta | null,
+  manifest: SrwAtlasManifest | null,
+): boolean {
+  if (!manifest || !meta) return false;
+  let queued = false;
+  const queueUrl = (url: string | undefined) => {
+    if (!url) return;
+    const key = textureKey(url);
+    if (scene.textures.exists(key) || scene.queuedTextures.has(url)) return;
+    scene.queuedTextures.add(url);
+    scene.load.image(key, withWorldAssetVersion(url));
+    queued = true;
+  };
+  for (const b of meta.buildings) {
+    queueUrl(manifest.houses[b.houseKey]?.url);
+    if (b.crestKey) queueUrl(manifest.props[b.crestKey]?.url);
+  }
+  for (const p of meta.props) {
+    if (p.spriteKey !== "town_tiles") queueUrl(manifest.props[p.spriteKey]?.url);
+  }
+  for (const st of meta.surroundTrees) {
+    queueUrl(manifest.props[st.spriteKey]?.url);
+  }
+  for (const v of meta.villagers ?? []) {
+    if (scene.textures.exists(v.spriteKey)) continue;
+    const cm = manifest.characters?.[v.spriteKey];
+    if (!cm || scene.queuedTextures.has(cm.url)) continue;
+    scene.queuedTextures.add(cm.url);
+    scene.load.spritesheet(v.spriteKey, withWorldAssetVersion(cm.url), {
+      frameWidth: cm.frameWidth,
+      frameHeight: cm.frameHeight,
+    });
+    queued = true;
+  }
+  return queued;
+}
+
+export function hasMissingTownMetaTextures(
+  scene: WorldSceneSurface,
+  meta: TownMeta | null,
+  manifest: SrwAtlasManifest | null,
+): boolean {
+  if (!manifest || !meta) return false;
+  const missingUrl = (url: string | undefined) =>
+    Boolean(url && !scene.textures.exists(textureKey(url)));
+  for (const b of meta.buildings) {
+    if (missingUrl(manifest.houses[b.houseKey]?.url)) return true;
+    if (b.crestKey && missingUrl(manifest.props[b.crestKey]?.url)) return true;
+  }
+  for (const p of meta.props) {
+    if (p.spriteKey !== "town_tiles" && missingUrl(manifest.props[p.spriteKey]?.url)) {
+      return true;
+    }
+  }
+  for (const st of meta.surroundTrees) {
+    if (missingUrl(manifest.props[st.spriteKey]?.url)) return true;
+  }
+  for (const v of meta.villagers ?? []) {
+    if (!scene.textures.exists(v.spriteKey) && manifest.characters?.[v.spriteKey]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function ensureTownMetaTextures(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  meta: TownMeta | null,
+  manifest: SrwAtlasManifest | null,
+): Promise<void> {
+  if (state.destroyed || !meta || !manifest) return Promise.resolve();
+  const queued = queueTownMetaTextures(scene, meta, manifest);
+  if (!queued && (!scene.load.isLoading() || !hasMissingTownMetaTextures(scene, meta, manifest))) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const finish = () => resolve();
+    scene.load.once("complete", finish);
+    if (!scene.load.isLoading()) {
+      scene.load.start();
+    }
+  });
+}
 
 export function preloadWorld(
   scene: WorldSceneSurface,
@@ -99,37 +187,38 @@ export function preloadWorld(
     }
   }
 
-  const queueTownMetaTextures = () => {
+  const queueInitialTownTextures = () => {
     const manifest = scene.atlasManifest;
-    const meta = scene.townMeta;
-    if (!manifest || !meta) return;
-    const queueUrl = (url: string | undefined) => {
-      if (!url || scene.queuedTextures.has(url)) return;
-      scene.queuedTextures.add(url);
-      scene.load.image(textureKey(url), withWorldAssetVersion(url));
-    };
-    for (const b of meta.buildings) {
-      queueUrl(manifest.houses[b.houseKey]?.url);
-      if (b.crestKey) queueUrl(manifest.props[b.crestKey]?.url);
+    if (!manifest) return;
+    const chapterMap = state.runtime?.chapterMap;
+    if (chapterMap?.map_mode === "procedural" && chapterMap.map_config) {
+      const orderIndex = state.runtime?.stageContext?.orderIndex ?? 2;
+      const bundle = getOrBuildChapterMapBundle(
+        {
+          chapterId: chapterMap.chapter_id,
+          mapRevision: chapterMap.map_revision,
+          chapterIndex: orderIndex >= 2 ? orderIndex : 2,
+          config: chapterMap.map_config,
+        },
+        manifest,
+      );
+      queueTownMetaTextures(scene, bundle.townMeta as unknown as TownMeta, manifest);
     }
-    for (const p of meta.props) {
-      if (p.spriteKey !== "town_tiles") queueUrl(manifest.props[p.spriteKey]?.url);
-    }
-    for (const st of meta.surroundTrees) {
-      queueUrl(manifest.props[st.spriteKey]?.url);
+    if (scene.townMeta) {
+      queueTownMetaTextures(scene, scene.townMeta, manifest);
     }
   };
 
   scene.load.json("srw-atlas-manifest", withWorldAssetVersion(SRW_ATLAS_MANIFEST_URL));
   scene.load.once("filecomplete-json-srw-atlas-manifest", () => {
     scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
-    queueTownMetaTextures();
+    queueInitialTownTextures();
   });
 
   scene.load.json("town-hub-meta", withWorldAssetVersion(TOWN_HUB_META_URL));
   scene.load.once("filecomplete-json-town-hub-meta", () => {
     scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
-    queueTownMetaTextures();
+    queueInitialTownTextures();
   });
 
   queueCharacterSprites(scene, state);

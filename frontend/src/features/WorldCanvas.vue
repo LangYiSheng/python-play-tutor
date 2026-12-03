@@ -157,11 +157,20 @@
 import { useUiPreferences } from "../shared/uiPreferences";
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import type { ChapterTravel, NavigationRequest, Player, World } from "../shared/types";
+import type {
+  ChapterTravel,
+  NavigationRequest,
+  Player,
+  World,
+  WorldChapterTravelResponse,
+  WorldPositionResponse,
+  WorldTransitionResponse,
+} from "../shared/types";
 import { useSession } from "../shared/session";
 import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
 import { getWorldMap, stageContextFor } from "../game/config/worldConfig";
+import { chapterMapSignature } from "../game/world/chapterMapRuntime";
 import { isTextFocus } from "../game/pathfinding";
 import type {
   WorldHandle,
@@ -248,7 +257,32 @@ const parsedHint = computed(() => {
 });
 const locationLabel = ref("");
 let locationTimer: ReturnType<typeof setTimeout> | undefined;
-const stageContext = computed(() => stageContextFor(session.currentChapterId, session.orderedChapters, session.currentTaskChapter));
+const activeCompiledMap = computed(() =>
+  session.world?.chapter_map?.map_mode === "procedural"
+    ? (session.world.chapter_map.map_compiled ?? null)
+    : null,
+);
+const stageContext = computed(() =>
+  stageContextFor(
+    session.currentChapterId,
+    session.orderedChapters,
+    session.currentTaskChapter,
+    activeCompiledMap.value,
+  ),
+);
+function currentMapRevision(): number | undefined {
+  return (
+    session.world?.chapter_map?.map_revision ?? session.world?.player.map_revision
+  );
+}
+function currentChapterSyncMeta(): { chapter_id?: number; map_revision?: number } {
+  const mapRevision = currentMapRevision();
+  const chapterId = session.world?.current_chapter_id;
+  return {
+    ...(chapterId != null ? { chapter_id: chapterId } : {}),
+    ...(mapRevision !== undefined ? { map_revision: mapRevision } : {}),
+  };
+}
 function showLocation(label: string) {
   locationLabel.value = label;
   if (locationTimer) clearTimeout(locationTimer);
@@ -257,7 +291,14 @@ function showLocation(label: string) {
   }, 2200);
 }
 watch(() => session.world?.player.map_key, (key, previous) => {
-  if (key && previous && key !== previous) showLocation(getWorldMap(key).label);
+  if (key && previous && key !== previous) {
+    showLocation(
+      getWorldMap(key, {
+        chapterMap: session.world?.chapter_map ?? null,
+        compiledMap: activeCompiledMap.value,
+      }).label,
+    );
+  }
 });
 function normalizePlayer(player: Player): Player {
   return {
@@ -268,9 +309,11 @@ function normalizePlayer(player: Player): Player {
   };
 }
 let game: WorldHandle | undefined,
+  skipNextWorldSync: World | null = null,
   worldEpoch = 0,
   lastConfirmedKey = session.world ? JSON.stringify(normalizePlayer(session.world.player)) : "",
   lastConfirmedEpoch = session.world ? 0 : -1,
+  lastRelocatedFromEpoch = -1,
   inFlightKey = "",
   lastSaveError = "";
 interface PendingSaveEntry {
@@ -294,13 +337,15 @@ async function drainSaves() {
     if (saving === drainSaveLoop && !pumpingSaves && !latestPendingPlayer) break;
   }
 }
-async function confirmLatestPosition(): Promise<boolean> {
-  if (!currentContext()) return false;
+type ConfirmStatus = "confirmed" | "relocated" | "aborted";
+async function confirmLatestPosition(): Promise<ConfirmStatus> {
+  if (!currentContext()) return "aborted";
   const expectedEpoch = worldEpoch;
   const expectedMap = session.world?.player.map_key;
   await drainSaves();
-  if (!currentContext()) return false;
-  if (worldEpoch !== expectedEpoch) return false;
+  if (!currentContext()) return "aborted";
+  if (lastRelocatedFromEpoch === expectedEpoch) return "relocated";
+  if (worldEpoch !== expectedEpoch) return "aborted";
   if (
     unconfirmedLatest &&
     unconfirmedLatest.epoch === expectedEpoch &&
@@ -310,20 +355,20 @@ async function confirmLatestPosition(): Promise<boolean> {
     latestPendingPlayer = unconfirmedLatest;
     startSavePump();
     await drainSaves();
-    return (
-      currentContext() &&
-      worldEpoch === expectedEpoch &&
+    if (!currentContext()) return "aborted";
+    if (lastRelocatedFromEpoch === expectedEpoch) return "relocated";
+    return worldEpoch === expectedEpoch &&
       unconfirmedLatest === null &&
       lastConfirmedEpoch === expectedEpoch &&
       lastConfirmedKey === targetKey
-    );
+      ? "confirmed"
+      : "aborted";
   }
-  return (
-    currentContext() &&
-    worldEpoch === expectedEpoch &&
+  return worldEpoch === expectedEpoch &&
     unconfirmedLatest === null &&
     (!expectedMap || (lastConfirmedEpoch === expectedEpoch && lastConfirmedKey !== ""))
-  );
+    ? "confirmed"
+    : "aborted";
 }
 async function flushSaves() {
   game?.setPaused(true);
@@ -335,8 +380,8 @@ async function flushSaves() {
   }
   if (!currentContext()) return;
   if (unconfirmedLatest && unconfirmedLatest.epoch === worldEpoch) {
-    const ok = await confirmLatestPosition();
-    if (!ok && currentContext()) {
+    const status = await confirmLatestPosition();
+    if (status === "aborted" && currentContext()) {
       throw new Error(lastSaveError || "位置保存失败，请重试。");
     }
   }
@@ -393,15 +438,65 @@ function startSavePump() {
         }
         inFlightKey = next.key;
         try {
-          await api.request("/world/position", {
-            method: "PUT",
-            signal: saveController.signal,
-            body: JSON.stringify({
-              classroom_id: contextClassroomId,
-              ...next.player,
-            }),
-          });
+          const result = await api.request<WorldPositionResponse | undefined>(
+            "/world/position",
+            {
+              method: "PUT",
+              signal: saveController.signal,
+              body: JSON.stringify({
+                classroom_id: contextClassroomId,
+                ...next.player,
+                ...currentChapterSyncMeta(),
+              }),
+            },
+          );
           if (currentContext() && next.epoch === worldEpoch) {
+            if (result?.relocated && result.world) {
+              const authoritative: World = {
+                ...result.world,
+                player: {
+                  ...result.world.player,
+                  map_key: result.map_key ?? result.world.player.map_key,
+                  tile_x: result.tile_x ?? result.world.player.tile_x,
+                  tile_y: result.tile_y ?? result.world.player.tile_y,
+                  direction: result.direction ?? result.world.player.direction,
+                  map_revision:
+                    result.map_revision ?? result.world.player.map_revision,
+                },
+              };
+              lastRelocatedFromEpoch = next.epoch;
+              skipNextWorldSync = authoritative;
+              worldEpoch++;
+              latestPendingPlayer = null;
+              unconfirmedLatest = null;
+              lastSaveError = "";
+              lastConfirmedKey = JSON.stringify(
+                normalizePlayer(authoritative.player),
+              );
+              lastConfirmedEpoch = worldEpoch;
+              session.world = authoritative;
+              session.setMapPosition(authoritative.player);
+              emit("position", authoritative.player);
+              game?.setStageContext(stageContext.value);
+              const reason =
+                result.relocated_reason ??
+                authoritative.chapter_map?.relocated_reason;
+              notify(
+                reason === "chapter_changed"
+                  ? "章节状态已同步更新，已为你定位至当前章节位置。"
+                  : "老师更新了本章学镇地图，已将你护送至中心广场。",
+              );
+              if (game?.relocateWorld) {
+                await game.relocateWorld(authoritative);
+              } else {
+                game?.setRuntime({
+                  building_access: authoritative.building_access,
+                  chapterMap: authoritative.chapter_map ?? null,
+                });
+                game?.setPlayer(authoritative.player);
+              }
+              continue;
+            }
             lastConfirmedKey = next.key;
             lastConfirmedEpoch = worldEpoch;
             lastSaveError = "";
@@ -460,11 +555,11 @@ function save(player: Player) {
   startSavePump();
   return drainSaveLoop;
 }
-async function confirmSourcePosition(source: Player): Promise<boolean> {
-  if (!currentContext()) return false;
+async function confirmSourcePosition(source: Player): Promise<ConfirmStatus> {
+  if (!currentContext()) return "aborted";
   const targetEpoch = worldEpoch;
   if (session.world && source.map_key !== session.world.player.map_key) {
-    return false;
+    return "aborted";
   }
   const snapshot = normalizePlayer(source);
   const key = JSON.stringify(snapshot);
@@ -475,39 +570,64 @@ async function confirmSourcePosition(source: Player): Promise<boolean> {
     lastConfirmedEpoch === targetEpoch &&
     lastConfirmedKey === key
   ) {
-    return true;
+    return "confirmed";
   }
   const entry: PendingSaveEntry = { key, player: snapshot, epoch: targetEpoch };
   unconfirmedLatest = entry;
   latestPendingPlayer = entry;
   startSavePump();
   await drainSaves();
-  return (
-    currentContext() &&
-    worldEpoch === targetEpoch &&
+  if (!currentContext()) return "aborted";
+  if (lastRelocatedFromEpoch === targetEpoch) return "relocated";
+  return worldEpoch === targetEpoch &&
     unconfirmedLatest === null &&
     lastConfirmedEpoch === targetEpoch &&
     lastConfirmedKey === key
-  );
+    ? "confirmed"
+    : "aborted";
 }
 async function moveChapter(options: ChapterTravel, source: Player): Promise<Player | null> {
   if (!currentContext() || session.resetBusy) return null;
   const sourceChapter = session.currentChapterId;
   const targetId = options.chapterId ?? (options.mode === "prev_chapter" ? session.prevChapter?.id : session.nextChapter?.id);
   if (options.mode === "map_teleport") {
-    if (!(await confirmLatestPosition())) {
+    const status = await confirmLatestPosition();
+    if (status === "relocated") {
+      return session.world ? { ...session.world.player, relocated: true } : null;
+    }
+    if (status !== "confirmed") {
       throw new Error(lastSaveError || "当前位置尚未同步，请重试。");
     }
   } else {
-    if (!(await confirmSourcePosition(source))) return null;
+    const status = await confirmSourcePosition(source);
+    if (status === "relocated") {
+      return session.world ? { ...session.world.player, relocated: true } : null;
+    }
+    if (status !== "confirmed") return null;
   }
   if (!currentContext() || session.resetBusy || sourceChapter !== session.currentChapterId) return null;
   let destination: World;
+  let relocated = false;
   try {
-    const result = await api.post<{ world: World; player: Player; current_chapter_id: number | null }>("/world/chapter-travel", {
-      classroom_id: contextClassroomId, mode: options.mode, target_chapter_id: options.chapterId,
+    const result = await api.post<WorldChapterTravelResponse>("/world/chapter-travel", {
+      classroom_id: contextClassroomId,
+      mode: options.mode,
+      target_chapter_id: options.chapterId,
+      ...currentChapterSyncMeta(),
     });
-    destination = { ...result.world, player: result.player, current_chapter_id: result.current_chapter_id };
+    destination = {
+      ...result.world,
+      player: result.player,
+      current_chapter_id:
+        result.current_chapter_id !== undefined
+          ? result.current_chapter_id
+          : result.world.current_chapter_id,
+    };
+    relocated = Boolean(
+      result.relocated ||
+        destination.chapter_map?.relocated_reason === "map_regenerated" ||
+        destination.chapter_map?.relocated_reason === "chapter_changed",
+    );
   } catch (error) {
     if (!currentContext()) return null;
     if (error instanceof ApiError && error.status < 500) {
@@ -520,6 +640,11 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
     destination = await api.get<World>(`/world?classroom_id=${contextClassroomId}`);
     if (destination.current_chapter_id !== targetId || (targetId === sourceChapter && destination.player.map_key === source.map_key
       && destination.player.tile_x === source.tile_x && destination.player.tile_y === source.tile_y)) throw error;
+    relocated = Boolean(
+      destination.relocated ||
+        destination.chapter_map?.relocated_reason === "map_regenerated" ||
+        destination.chapter_map?.relocated_reason === "chapter_changed",
+    );
   }
   if (!currentContext() || session.resetBusy) return null;
   worldEpoch++;
@@ -528,9 +653,23 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
   lastSaveError = "";
   lastConfirmedKey = JSON.stringify(normalizePlayer(destination.player));
   lastConfirmedEpoch = worldEpoch;
+  skipNextWorldSync = destination;
   session.world = destination;
   session.setMapPosition(destination.player);
+  game?.setRuntime({
+    building_access: destination.building_access,
+    chapterMap: destination.chapter_map ?? null,
+  });
+  game?.setStageContext(stageContext.value);
   emit("position", destination.player);
+  if (relocated) {
+    notify(
+      destination.chapter_map?.relocated_reason === "chapter_changed"
+        ? "章节状态已同步更新，已为你定位至当前章节位置。"
+        : "老师更新了本章学镇地图，已将你护送至中心广场。",
+    );
+    return { ...destination.player, relocated: true };
+  }
   return destination.player;
 }
 
@@ -600,9 +739,17 @@ onMounted(async () => {
       transition: (portalId, source) => {
         const task = (async () => {
         if (!currentContext()) return null;
-        if (!(await confirmSourcePosition(source))) return null;
+        const confirmStatus = await confirmSourcePosition(source);
+        if (confirmStatus === "relocated") {
+          return session.world ? { ...session.world.player, relocated: true } : null;
+        }
+        if (confirmStatus !== "confirmed") return null;
         try {
-          const result = await api.post<{ player: Player; world: World }>("/world/transition", { classroom_id: contextClassroomId, portal_id: portalId });
+          const result = await api.post<WorldTransitionResponse>("/world/transition", {
+            classroom_id: contextClassroomId,
+            portal_id: portalId,
+            ...currentChapterSyncMeta(),
+          });
           if (!currentContext()) return null;
           worldEpoch++;
           latestPendingPlayer = null;
@@ -610,9 +757,32 @@ onMounted(async () => {
           lastSaveError = "";
           lastConfirmedKey = JSON.stringify(normalizePlayer(result.player));
           lastConfirmedEpoch = worldEpoch;
+          skipNextWorldSync = result.world;
           session.world = result.world;
           session.setMapPosition(result.player);
+          game?.setRuntime({
+            building_access: result.world.building_access,
+            chapterMap: result.world.chapter_map ?? null,
+          });
+          game?.setStageContext(stageContext.value);
           emit("position", result.player);
+          const reason = result.world.chapter_map?.relocated_reason;
+          const wasRelocated = Boolean(
+            result.relocated ||
+              reason === "map_regenerated" ||
+              reason === "chapter_changed",
+          );
+          if (wasRelocated) {
+            notify(
+              reason === "chapter_changed"
+                ? "章节状态已同步更新，已为你定位至当前章节位置。"
+                : "老师更新了本章学镇地图，已将你护送至中心广场。",
+            );
+            return { ...result.player, relocated: true };
+          }
+          if (reason === "outdoor_map_updated_on_exit") {
+            notify("本章学镇风貌已更新。");
+          }
           return result.player;
         } catch (error) {
           if (!currentContext()) return null;
@@ -627,9 +797,26 @@ onMounted(async () => {
                 lastSaveError = "";
                 lastConfirmedKey = JSON.stringify(normalizePlayer(authoritative.player));
                 lastConfirmedEpoch = worldEpoch;
+                skipNextWorldSync = authoritative;
                 session.world = authoritative;
                 session.setMapPosition(authoritative.player);
+                game?.setRuntime({
+                  building_access: authoritative.building_access,
+                  chapterMap: authoritative.chapter_map ?? null,
+                });
+                game?.setStageContext(stageContext.value);
                 emit("position", authoritative.player);
+                const reason = authoritative.chapter_map?.relocated_reason;
+                if (reason === "map_regenerated" || reason === "chapter_changed") {
+                  notify(
+                    reason === "chapter_changed"
+                      ? "章节状态已同步更新，已为你定位至当前章节位置。"
+                      : "老师更新了本章学镇地图，已将你护送至中心广场。",
+                  );
+                  return { ...authoritative.player, relocated: true };
+                } else if (reason === "outdoor_map_updated_on_exit") {
+                  notify("本章学镇风貌已更新。");
+                }
                 return authoritative.player;
               }
             } catch { /* Never replay an uncertain transition; a reload can restore the saved map. */ }
@@ -644,7 +831,7 @@ onMounted(async () => {
       interact: async (id, type) => {
         const generation = interactionGeneration;
         if (!currentContext() || props.paused || session.workspace) return;
-        if (!(await confirmLatestPosition())) return;
+        if ((await confirmLatestPosition()) !== "confirmed") return;
         if (
           !currentContext() ||
           props.paused ||
@@ -671,7 +858,10 @@ onMounted(async () => {
       cameraReady: (view) => emit("ready", view),
       error: text => { if (currentContext()) notify(text); },
     },
-    session.world,
+    {
+      building_access: session.world.building_access,
+      chapterMap: session.world.chapter_map ?? null,
+    },
     preferences.reducedMotion,
     stageContext.value,
   );
@@ -719,10 +909,18 @@ watch(
 watch(() => preferences.musicVolume, volume => game?.setVolume(volume));
 watch(() => session.world, (world, prev) => {
   if (!world || !currentContext()) return;
+  if (world === skipNextWorldSync) {
+    skipNextWorldSync = null;
+    return;
+  }
+  const mapChanged =
+    chapterMapSignature(world.chapter_map) !==
+    chapterMapSignature(prev?.chapter_map);
   if (
     prev &&
     (world.player.map_key !== prev.player.map_key ||
-      world.current_chapter_id !== prev.current_chapter_id)
+      world.current_chapter_id !== prev.current_chapter_id ||
+      mapChanged)
   ) {
     worldEpoch++;
     latestPendingPlayer = null;
@@ -731,7 +929,10 @@ watch(() => session.world, (world, prev) => {
     lastConfirmedKey = JSON.stringify(normalizePlayer(world.player));
     lastConfirmedEpoch = worldEpoch;
   }
-  game?.setRuntime({ building_access: world.building_access });
+  game?.setRuntime({
+    building_access: world.building_access,
+    chapterMap: world.chapter_map ?? null,
+  });
   game?.setPlayer(world.player);
 });
 watch(

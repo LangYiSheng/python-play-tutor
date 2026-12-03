@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { BookOpen, Eye, Headphones, HelpCircle, Link2, ListTodo, PanelLeftOpen, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import { BookOpen, Eye, Headphones, HelpCircle, Link2, ListTodo, Map as MapIcon, PanelLeftOpen, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
@@ -21,9 +21,10 @@ import { useMaterialEditor } from "@/features/materials/use-editor";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { courseStudioApi, useCourseStudioJobs, type KnowledgeOverview, type CourseStudioJob } from "@/lib/course-studio-api";
 import { materialKindLabel } from "@/lib/material-kind";
-import type { Chapter, Course, Material } from "@/lib/types";
+import type { Chapter, Classroom, Course, Material } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
+import { ChapterMapDialog, chapterMapSummaryLabel } from "./chapter-map-dialog";
 import { ChapterTree } from "./chapter-tree";
 import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
 import { DropImportOverlay, filterUploadableCourseFiles, uploadMaterialsBatch } from "./drop-import-overlay";
@@ -91,15 +92,21 @@ function parseCoursewareRouteParams(search: string): {
 export function CoursewarePage({
   courseId,
   routeSearch,
+  classrooms,
+  defaultClassroomId,
 }: {
   courseId: number;
   routeSearch?: string;
+  classrooms?: Classroom[];
+  defaultClassroomId?: number | null;
 }) {
   return (
     <CoursewareInner
       key={courseId}
       courseId={courseId}
       routeSearch={routeSearch}
+      classrooms={classrooms}
+      defaultClassroomId={defaultClassroomId}
     />
   );
 }
@@ -107,9 +114,13 @@ export function CoursewarePage({
 function CoursewareInner({
   courseId,
   routeSearch,
+  classrooms,
+  defaultClassroomId,
 }: {
   courseId: number;
   routeSearch?: string;
+  classrooms?: Classroom[];
+  defaultClassroomId?: number | null;
 }) {
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
@@ -151,6 +162,7 @@ function CoursewareInner({
   const [selectedChapterId, setSelectedChapterId] = useState<number | null>(null);
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | null>(null);
   const [attachChapter, setAttachChapter] = useState<Chapter | null>(null);
+  const [mapChapter, setMapChapter] = useState<Chapter | null>(null);
   const [chapterDialog, setChapterDialog] = useState<{ open: boolean; editing: Chapter | null }>({
     open: false,
     editing: null,
@@ -703,6 +715,7 @@ function CoursewareInner({
               onSelectMaterial={(mat, cid) => openMaterial(mat, cid)}
               onAddChapter={() => setChapterDialog({ open: true, editing: null })}
               onEditChapter={(ch) => setChapterDialog({ open: true, editing: ch })}
+              onOpenChapterMap={setMapChapter}
               onDeleteChapter={(ch) => chapterDelete.ask([ch])}
               onUploadMaterial={openUpload}
               onEditMaterial={editor.edit}
@@ -773,6 +786,9 @@ function CoursewareInner({
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setChapterDialog({ open: true, editing: activeChapter })}>
                     <Pencil /> 编辑章节
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setMapChapter(activeChapter)}>
+                    <MapIcon /> 章节地图 · {chapterMapSummaryLabel(activeChapter)}
                   </Button>
                   <ButtonLink size="sm" variant="outline" href={`/teacher/activities?course=${courseId}&chapter=${activeChapter.id}`}>管理本章学习任务</ButtonLink>
                   <Button size="sm" variant="outline" onClick={() => setAttachChapter(activeChapter)}><Link2 />关联已有资料</Button>
@@ -899,6 +915,17 @@ function CoursewareInner({
         open={tourOpen}
         onOpenChange={setTourOpen}
         onNavigateStep={handleChapterTourNavigate}
+      />
+      <ChapterMapDialog
+        open={Boolean(mapChapter)}
+        courseId={courseId}
+        chapter={mapChapter}
+        classrooms={classrooms}
+        defaultClassroomId={defaultClassroomId}
+        onOpenChange={(next) => {
+          if (!next) setMapChapter(null);
+        }}
+        onSaved={() => course.reload()}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import type { GeneratedTiledMap } from "../../../../shared/world/chapterMap";
 import { fromWorldCanvas } from "../pointerBoundary";
 import {
   getWorldMap,
@@ -6,21 +7,82 @@ import {
   mapRenderBounds,
   mapTargets,
   portalAvailable,
+  resolveWorldPortals,
   worldConfig,
 } from "../config/worldConfig";
 import { drawTileLayers, mapTextureUrls } from "../config/worldRender";
 import { lightingAt, resolveWeatherRain } from "./atmosphere";
-import { textureKey } from "./assets";
+import {
+  hasMissingTownMetaTextures,
+  queueTownMetaTextures,
+  textureKey,
+} from "./assets";
+import { resolveActiveTownMap } from "./chapterMapRuntime";
 import { createEffectObjects, createLampGlow } from "./effects";
+import { resolveEffectiveTimeOverride } from "./environment";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { TownHubController } from "./townHub";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
+
+const buildSequenceByScene = new WeakMap<WorldSceneSurface, number>();
 
 export function buildWorld(
   scene: WorldSceneSurface,
   state: WorldState,
   callbacks: WorldCallbacks,
 ) {
+  const buildSeq = (buildSequenceByScene.get(scene) ?? 0) + 1;
+  buildSequenceByScene.set(scene, buildSeq);
+
+  const isOutdoorTown =
+    scene.mapKey === "town_hub" &&
+    Boolean(scene.townMeta) &&
+    Boolean(scene.atlasManifest);
+  let resolvedTown: ReturnType<typeof resolveActiveTownMap> | null = null;
+  if (isOutdoorTown && scene.townMeta && scene.atlasManifest) {
+    const fixedTiledMap = scene.cache.json.get("world-map-town_hub") as
+      | GeneratedTiledMap
+      | undefined;
+    if (fixedTiledMap) {
+      resolvedTown = resolveActiveTownMap({
+        chapterMap: state.runtime?.chapterMap,
+        chapterOrderIndex: state.runtime?.stageContext?.orderIndex,
+        chapterTitle: state.runtime?.stageContext?.title,
+        manifest: scene.atlasManifest,
+        fixedTownMeta: scene.townMeta,
+        fixedTiledMap,
+      });
+      const queued = queueTownMetaTextures(
+        scene,
+        resolvedTown.townMeta,
+        scene.atlasManifest,
+      );
+      if (
+        queued ||
+        (scene.load.isLoading() &&
+          hasMissingTownMetaTextures(
+            scene,
+            resolvedTown.townMeta,
+            scene.atlasManifest,
+          ))
+      ) {
+        scene.load.once("complete", () => {
+          if (
+            !state.destroyed &&
+            buildSequenceByScene.get(scene) === buildSeq &&
+            scene.mapKey === "town_hub"
+          ) {
+            scene.build();
+          }
+        });
+        if (!scene.load.isLoading()) {
+          scene.load.start();
+        }
+        return;
+      }
+    }
+  }
+
   scene.tweens.killAll();
   scene.townHub?.destroy();
   scene.townHub = null;
@@ -43,31 +105,29 @@ export function buildWorld(
   scene.lightStep = 0;
   callbacks.hint("");
 
-  const config = getWorldMap(scene.mapKey);
-  const indoor = mapCameraBounds(config) === null;
-  scene.indoor = indoor;
-  scene.width = config.width;
-  scene.height = config.height;
-  scene.objects = mapTargets(scene.mapKey, state.runtime).flatMap(
-    (target) =>
-      target.points?.map((point) => ({ ...target, ...point })) ?? [target],
-  );
-  const data = scene.renderMaps.get(scene.mapKey);
-  if (!data) throw new Error("地图素材尚未准备好。");
-  scene.collision = data.collision;
+  if (resolvedTown && scene.atlasManifest) {
+    state.runtime = {
+      ...state.runtime,
+      compiledMap: resolvedTown.compiled,
+    };
+    const meta = resolvedTown.townMeta;
+    const now = new Date();
+    const raining = resolveWeatherRain(now, state.weatherOverride);
+    scene.indoor = false;
+    scene.width = meta.width;
+    scene.height = meta.height;
+    scene.collision = meta.navGrid.map((code) => (code === 9 ? 1 : 0));
+    scene.objects = mapTargets("town_hub", state.runtime).flatMap(
+      (target) =>
+        target.points?.map((point) => ({ ...target, ...point })) ?? [target],
+    );
+    scene.raining = raining;
+    scene.atmosphere = lightingAt(now, {
+      indoor: false,
+      rain: raining,
+      timeOverride: resolveEffectiveTimeOverride(state, false, meta.defaultTime),
+    });
 
-  const now = new Date();
-  const raining = !indoor && resolveWeatherRain(now, state.weatherOverride);
-  scene.raining = raining;
-  scene.atmosphere = lightingAt(now, {
-    indoor,
-    rain: raining,
-    timeOverride: state.timeOverride,
-  });
-
-  // Outdoor town_hub uses the V2-Neon storybook TownHubController
-  if (scene.mapKey === "town_hub" && scene.townMeta && scene.atlasManifest) {
-    const meta = scene.townMeta;
     const safe = resolveSafeSpawn(
       scene.position(),
       meta.width,
@@ -87,8 +147,11 @@ export function buildWorld(
       callbacks,
       meta,
       scene.atlasManifest,
+      resolvedTown.tiledMap,
+      resolvedTown.signature,
     );
     scene.townHub = controller;
+    scene.activeTownMapSig = resolvedTown.signature;
     controller.build();
 
     scene.cameras.main.removeBounds();
@@ -102,6 +165,29 @@ export function buildWorld(
     scene.emitLabels(true);
     return;
   }
+
+  scene.activeTownMapSig = "";
+  const config = getWorldMap(scene.mapKey, state.runtime);
+  const indoor = mapCameraBounds(config) === null;
+  scene.indoor = indoor;
+  scene.width = config.width;
+  scene.height = config.height;
+  scene.objects = mapTargets(scene.mapKey, state.runtime).flatMap(
+    (target) =>
+      target.points?.map((point) => ({ ...target, ...point })) ?? [target],
+  );
+  const data = scene.renderMaps.get(scene.mapKey);
+  if (!data) throw new Error("地图素材尚未准备好。");
+  scene.collision = data.collision;
+
+  const now = new Date();
+  const raining = !indoor && resolveWeatherRain(now, state.weatherOverride);
+  scene.raining = raining;
+  scene.atmosphere = lightingAt(now, {
+    indoor,
+    rain: raining,
+    timeOverride: resolveEffectiveTimeOverride(state, indoor),
+  });
 
   // Indoor maps (library / mayor_hall / workshop / arena): preserve classic grid room rendering
   // with crisp DOM labels (no pixelated Phaser.Text).
@@ -238,7 +324,9 @@ export function buildWorld(
   });
 
   // Safe spawn check for indoor rooms too (e.g. if a saved point is somehow blocked)
-  const roomEntry = worldConfig.portals.find((p) => p.to.map_key === scene.mapKey)?.to;
+  const roomEntry = resolveWorldPortals(state.runtime).find(
+    (p) => p.to.map_key === scene.mapKey,
+  )?.to;
   if (roomEntry) {
     const safeRoom = resolveSafeSpawn(
       scene.position(),

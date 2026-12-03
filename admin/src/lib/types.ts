@@ -1,5 +1,10 @@
 import type { QuestionKind } from "../../../shared/questions";
 import type { InteractiveSource } from "../../../shared/interactivePractice";
+import type {
+  ChapterCompiledMap,
+  ChapterMapConfig,
+  ChapterMapMode,
+} from "../../../shared/world/chapterMap";
 export interface User {
   id: number;
   student_id: string;
@@ -46,6 +51,22 @@ export interface Chapter {
   title: string;
   order_index: number;
   owner_id: number | null;
+  map_mode?: ChapterMapMode;
+  map_config?: ChapterMapConfig | null;
+  map_revision?: number;
+}
+export interface ChapterMapDetail {
+  chapter_id: number;
+  course_id: number;
+  title: string;
+  order_index: number;
+  map_mode: ChapterMapMode;
+  map_revision: number;
+  course_revision: number;
+  map_config: ChapterMapConfig | null;
+  map_compiled: ChapterCompiledMap | null;
+  open_classroom_count: number;
+  active_student_count: number;
 }
 export interface Point {
   id: number;

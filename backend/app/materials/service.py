@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.chapter_maps import assign_new_map, reconcile_course_first_chapter_map
 from app.content_relations import set_material_chapters
 from app.materials.access import teacher_material, teacher_material_chapters, teacher_material_payload, validate_material_links
 from app.materials.contracts import MaterialUpdate
@@ -130,8 +131,10 @@ def ensure_chapter_for_material(
         course_instance_id=instance_id,
         stable_id=new_stable_id(),
     )
+    assign_new_map(db, chapter)
     db.add(chapter)
     db.flush()
+    reconcile_course_first_chapter_map(db, instance_id)
     return chapter, True
 
 

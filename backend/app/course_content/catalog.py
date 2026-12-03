@@ -1,5 +1,6 @@
 """Read teacher chapter and knowledge-point catalogues."""
 
+from app.chapter_maps import map_summary
 from app.course_content.resources import resource_payload
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -56,7 +57,7 @@ def point_page(db, user, course_id, page, size, search, chapter_id):
 def teacher_courses(db: Session, user: User, course_id: int | None = None, view="full"):
     instance_id = teacher_instance_id(db, user, course_id)
     chapters = [
-        {"id": c.id, "title": c.title, "order_index": c.order_index, "owner_id": c.owner_id}
+        {"id": c.id, "title": c.title, "order_index": c.order_index, "owner_id": c.owner_id, **map_summary(c)}
         for c in db.scalars(
             select(Chapter)
             .where(Chapter.course_instance_id == instance_id)

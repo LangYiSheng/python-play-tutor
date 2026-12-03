@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from app.chapter_maps import MAP_FIELDS, validate_chapter_map_submission
 from app.course_packages.snapshot import FIELDS
 from app.course_instances import MODEL_NAMES, remap_references
 from app.course_packages.contracts import EXTRAS, PACKAGE_MODELS
@@ -102,7 +103,12 @@ def validate_bundle(bundle, root):
             indexed[kind] = {}
             for row in items:
                 keys = {"id", *fields, *EXTRAS.get(model, set())}
-                _object(row, keys, keys)
+                _object(row, keys, keys - set(MAP_FIELDS) if model is Chapter else keys)
+                if model is Chapter and set(row).intersection(MAP_FIELDS):
+                    if row.get("map_mode") == "procedural":
+                        validate_chapter_map_submission(row.get("map_config"), row.get("map_compiled"))
+                    elif row.get("map_mode") != "fixed_hub" or any(row.get(k) is not None for k in ("map_config", "map_compiled")):
+                        raise PackageError("章节地图模式或配置无效")
                 if not _short(row["id"]) or row["id"] in indexed[kind]:
                     raise PackageError("课程稳定ID无效或重复")
                 if "title" in row and not _short(row["title"], 200):
@@ -120,6 +126,12 @@ def validate_bundle(bundle, root):
         orders = [row["order_index"] for row in data["chapter"]]
         if any(type(order) is not int or not 0 <= order <= 100000 for order in orders) or len(set(orders)) != len(orders):
             raise PackageError("章节顺序无效或重复")
+        if data["chapter"] and any(set(row).intersection(MAP_FIELDS) for row in data["chapter"]):
+            ordered_chapters = sorted(data["chapter"], key=lambda r: (r["order_index"], r["id"]))
+            if ordered_chapters[0].get("map_mode") != "fixed_hub" or any(
+                r.get("map_mode") != "procedural" for r in ordered_chapters[1:]
+            ):
+                raise PackageError("首章必须使用固定主镇地图，其余章节必须使用过程生成地图")
         secret_map = {}
         for row in bundle["secrets"]:
             _object(row, {"id", "answer", "hidden_cases"}, {"id", "answer", "hidden_cases"})

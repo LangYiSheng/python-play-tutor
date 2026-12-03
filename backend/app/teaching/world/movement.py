@@ -1,164 +1,155 @@
-"""Validate and persist player movement, portal transitions, and chapter-stage travel."""
+"""Persist coordinates against the active chapter and its server-verified entrances."""
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.chapter_tasks.service import open_chapters
-from app.course_content.access import authorize_classroom
-from app.models import PlayerPosition, User, WorldFlag
+from app.chapter_maps import geometry, land, outdoor_reachable
+from app.models import PlayerPosition, User
 from app.teaching.world.contracts import ChapterTravelInput, PositionInput, TransitionInput
-from app.teaching.world.fixed import _dev_override_chapter_id, chapter_unlock_status, resolve_player_chapter, world_payload
-from app.world_config import load_world_config, validate_point
-
-CHAPTER_SHRINE_LANDING = {"map_key": "town_hub", "tile_x": 32, "tile_y": 23, "direction": "down"}
-CHAPTER_EXIT_RETURN_LANDING = {"map_key": "town_hub", "tile_x": 52, "tile_y": 27, "direction": "left"}
-STAGE_INTERACT_RADIUS = 3
+from app.teaching.world.fixed import load_chapter_world, set_stage_override, world_payload
+from app.world_config import load_world_config
 
 
-def _within_anchor(current, anchor, radius=STAGE_INTERACT_RADIUS):
-    return (
-        current["map_key"] == anchor["map_key"]
-        and abs(current["tile_x"] - anchor["tile_x"]) + abs(current["tile_y"] - anchor["tile_y"]) <= radius
-    )
+def _near(player, map_key, x, y, radius):
+    return player["map_key"] == map_key and abs(player["tile_x"] - x) + abs(player["tile_y"] - y) <= radius
+
+
+def _near_stage(player, stage):
+    return any(_near(player, "town_hub", stage[x], stage[y], 3)
+               for x, y in (("tile_x", "tile_y"), ("spawn_x", "spawn_y"), ("interact_x", "interact_y"))
+               if stage.get(x) is not None and stage.get(y) is not None)
+
+
+def _relocated(db, user, classroom_id, state, reason):
+    state.relocate()
+    payload = world_payload(db, user, classroom_id, state=state, relocated_reason=reason)
+    return {"player": payload["player"], "world": payload, "relocated": True}
 
 
 def update_position(body: PositionInput, db: Session, user: User):
-    room = authorize_classroom(db, user, body.classroom_id)
-    db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    position = db.get(PlayerPosition, (user.id, body.classroom_id))
-    current_map = position.map_key if position else load_world_config()["default_spawn"]["map_key"]
-    if body.map_key != current_map:
+    state = load_chapter_world(db, user, body.classroom_id)
+    active = state.fast_chapter
+    active_id = active.id if active else None
+    active_rev = active.map_revision if active else 1
+    current_map = state.position.map_key if state.position else "town_hub"
+    if body.chapter_id is not None and body.chapter_id != active_id:
+        if current_map == "town_hub":
+            result = _relocated(db, user, body.classroom_id, state, "chapter_changed")
+            return {**result["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": result["world"]}
+        payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason="chapter_changed")
+        return {**payload["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": payload}
+    if current_map != body.map_key:
+        if current_map == "town_hub":
+            reason = state.outdoor_change(body.map_revision, body.chapter_id, active_chapter=active)
+            if reason:
+                result = _relocated(db, user, body.classroom_id, state, reason)
+                return {**result["player"], "relocated": True, "relocated_reason": reason, "world": result["world"]}
         raise HTTPException(409, "跨地图移动必须通过对应入口")
-    if not position:
-        chapters = open_chapters(db, room)
-        position = PlayerPosition(
-            user_id=user.id,
-            classroom_id=body.classroom_id,
-            chapter_id=resolve_player_chapter(chapters, None),
-        )
+    if body.map_key == "town_hub":
+        reason = state.outdoor_change(body.map_revision, body.chapter_id, active_chapter=active)
+        if reason:
+            result = _relocated(db, user, body.classroom_id, state, reason)
+            return {**result["player"], "relocated": True, "relocated_reason": reason, "world": result["world"]}
+        if not outdoor_reachable(active, body.tile_x, body.tile_y):
+            raise HTTPException(422, "位置不在当前章节地图的可达区域内")
+    if state.position is None:
+        position = PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, map_key=body.map_key,
+                                  chapter_id=active_id, map_revision=active_rev)
         db.add(position)
-    for key in ("map_key", "tile_x", "tile_y", "direction"):
-        setattr(position, key, getattr(body, key))
+    else:
+        position = state.position
+    if body.map_key == "town_hub":
+        position.chapter_id = active_id
+        position.map_revision = active_rev
+    position.tile_x, position.tile_y, position.direction = body.tile_x, body.tile_y, body.direction
     db.commit()
-    return {"map_key": position.map_key, "tile_x": position.tile_x, "tile_y": position.tile_y, "direction": position.direction}
+    return {"map_key": position.map_key, "tile_x": position.tile_x, "tile_y": position.tile_y,
+            "direction": position.direction, "map_revision": active_rev, "relocated": False}
 
 
 def transition(body: TransitionInput, db: Session, user: User):
-    room = authorize_classroom(db, user, body.classroom_id)
-    db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    config = load_world_config()
-    portal = next((item for item in config["portals"] if item["id"] == body.portal_id), None)
+    state = load_chapter_world(db, user, body.classroom_id)
+    portal = next((p for p in load_world_config()["portals"] if p["id"] == body.portal_id), None)
     if not portal:
         raise HTTPException(404, "地图入口不存在")
-    position = db.get(PlayerPosition, (user.id, body.classroom_id))
-    current = {"map_key": position.map_key, "tile_x": position.tile_x, "tile_y": position.tile_y} if position else config["default_spawn"]
-    source = portal["from"]
-    if (
-        current["map_key"] != source["map_key"]
-        or abs(current["tile_x"] - source["tile_x"]) + abs(current["tile_y"] - source["tile_y"]) > source["radius"]
-    ):
+    current, source, destination = state.player(), portal["from"], portal["to"]
+    entering = source["map_key"] == "town_hub"
+    if current["map_key"] == "town_hub":
+        reason = state.outdoor_change(body.map_revision, body.chapter_id)
+        if reason:
+            return _relocated(db, user, body.classroom_id, state, reason)
+    elif body.chapter_id is not None and (state.chapter.id if state.chapter else None) != body.chapter_id:
+        payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason="chapter_changed")
+        return {"player": payload["player"], "world": payload, "relocated": True}
+    if current["map_key"] != source["map_key"]:
         raise HTTPException(422, "请先到达对应地图入口附近")
-    if not position:
-        chapters = open_chapters(db, room)
-        position = PlayerPosition(
-            user_id=user.id,
-            classroom_id=body.classroom_id,
-            chapter_id=resolve_player_chapter(chapters, None),
-        )
-        db.add(position)
-    for key, value in portal["to"].items():
-        setattr(position, key, value)
-    db.commit()
-    payload = world_payload(db, user, body.classroom_id)
-    return {"player": payload["player"], "world": payload}
+    building_id = portal["building_id"] if entering else source["map_key"]
+    anchor = next(b["anchor"] for b in geometry(state.chapter)["buildings"] if b["id"] == building_id)
+    x, y = (anchor["x"], anchor["y"]) if entering else (source["tile_x"], source["tile_y"])
+    if not _near(current, source["map_key"], x, y, source["radius"]):
+        raise HTTPException(422, "请先到达对应地图入口附近")
+    position = state.ensure_position()
+    reason = None
+    if entering:
+        position.chapter_id = state.chapter.id if state.chapter else None
+        position.map_revision = state.revision
+        for key, value in destination.items():
+            setattr(position, key, value)
+    else:
+        if position.map_revision != state.revision:
+            reason = "outdoor_map_updated_on_exit"
+        land(position, state.chapter, {"tile_x": anchor["x"], "tile_y": anchor["y"], "direction": "down"})
+    payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason=reason)
+    return {"player": payload["player"], "world": payload, "relocated": False}
 
 
 def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
-    room = authorize_classroom(db, user, body.classroom_id)
-    db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    config = load_world_config()
-    chapters = open_chapters(db, room)
-    if not chapters:
+    state = load_chapter_world(db, user, body.classroom_id)
+    if not state.chapter:
         raise HTTPException(409, "当前班级暂无开放章节")
-
-    position = db.get(PlayerPosition, (user.id, body.classroom_id))
-    open_ids = {ch.id for ch in chapters}
-    unlocked_ids, blockers = chapter_unlock_status(db, user, room, chapters)
-    unlocked_set = set(unlocked_ids)
-    override_id = _dev_override_chapter_id(db, user, body.classroom_id, open_ids)
-    allowed_ids = [*unlocked_ids, override_id] if override_id is not None and override_id not in unlocked_set else unlocked_ids
-    current_chapter_id = resolve_player_chapter(chapters, position, allowed_ids)
-    current_idx = next(i for i, ch in enumerate(chapters) if ch.id == current_chapter_id)
-    current = (
-        {"map_key": position.map_key, "tile_x": position.tile_x, "tile_y": position.tile_y}
-        if position
-        else config["default_spawn"]
-    )
-    interactions = config["interactions"]
-
-    if body.mode == "next_chapter":
-        anchor = interactions.get("chapter_exit")
-        if not anchor or not _within_anchor(current, anchor):
-            raise HTTPException(422, "请先到达东侧章节出口附近")
-        if current_idx + 1 >= len(chapters):
-            raise HTTPException(409, "当前已是最后一个开放章节")
-        target = chapters[current_idx + 1]
+    mode = body.mode
+    if state.player()["map_key"] == "town_hub":
+        reason = state.outdoor_change(body.map_revision, body.chapter_id)
+        if reason:
+            return {**_relocated(db, user, body.classroom_id, state, reason), "current_chapter_id": state.chapter.id}
+    elif body.chapter_id is not None and body.chapter_id != state.chapter.id:
+        payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason="chapter_changed")
+        return {"player": payload["player"], "world": payload, "relocated": True, "current_chapter_id": state.chapter.id}
+    if mode != "map_teleport":
+        if state.player()["map_key"] != "town_hub":
+            raise HTTPException(422, "请先到达对应章节交互点附近")
+        stage, message = {
+            "next_chapter": ("exit", "请先到达章节出口附近"),
+            "prev_chapter": ("entry", "请先到达章节入口附近"),
+            "statue": ("teleport_shrine", "请先到达广场传送晶柱附近"),
+        }[mode]
+        if not _near_stage(state.player(), geometry(state.chapter)["stage_points"][stage]):
+            raise HTTPException(422, message)
+    if mode in ("next_chapter", "prev_chapter"):
+        index = state.chapters.index(state.chapter) + (1 if mode == "next_chapter" else -1)
+        if not 0 <= index < len(state.chapters):
+            raise HTTPException(409, "当前已是最后一个开放章节" if mode == "next_chapter" else "当前已是首个开放章节，没有上一章")
+        target = state.chapters[index]
         if body.target_chapter_id is not None and body.target_chapter_id != target.id:
             raise HTTPException(409, "章节顺序已更新，请刷新后重试")
-        if target.id not in unlocked_set:
-            raise HTTPException(422, "请先完成本章全部必做任务，再经东侧出口前往下一章")
-        landing = dict(config["default_spawn"])
-    elif body.mode == "prev_chapter":
-        anchor = interactions.get("chapter_entry")
-        if not anchor or not _within_anchor(current, anchor):
-            raise HTTPException(422, "请先到达南侧章节入口附近")
-        if current_idx <= 0:
-            raise HTTPException(409, "当前已是首个开放章节，没有上一章")
-        target = chapters[current_idx - 1]
-        if body.target_chapter_id is not None and body.target_chapter_id != target.id:
-            raise HTTPException(409, "章节顺序已更新，请刷新后重试")
-        if target.id not in unlocked_set:
-            raise HTTPException(422, "请先完成前置章节必做任务，或使用开发工具切换章节")
-        landing = dict(CHAPTER_EXIT_RETURN_LANDING)
     else:
-        if body.mode == "statue":
-            anchor = interactions.get("teleport_shrine")
-            if not anchor or not _within_anchor(current, anchor):
-                raise HTTPException(422, "请先到达广场传送晶柱附近")
         if body.target_chapter_id is None:
             raise HTTPException(422, "请选择要传送的目标章节")
-        target = next((ch for ch in chapters if ch.id == body.target_chapter_id), None)
-        if not target:
+        target = next((ch for ch in state.chapters if ch.id == body.target_chapter_id), None)
+        if target is None:
             raise HTTPException(403, "目标章节尚未开放或不存在")
-        if target.id not in unlocked_set:
-            blocker = blockers[target.id]
-            raise HTTPException(
-                422,
-                f"请先完成第 {blocker.order_index} 章「{blocker.title}」的全部必做任务，再进入此章",
-            )
-        landing = dict(CHAPTER_SHRINE_LANDING)
-
-    validate_point(landing["map_key"], landing["tile_x"], landing["tile_y"], config)
-    if not position:
-        position = PlayerPosition(user_id=user.id, classroom_id=body.classroom_id)
-        db.add(position)
-    position.chapter_id = target.id
-    for key, value in landing.items():
-        setattr(position, key, value)
-    db.execute(
-        delete(WorldFlag)
-        .where(
-            WorldFlag.user_id == user.id,
-            WorldFlag.classroom_id == body.classroom_id,
-            WorldFlag.key.like("dev_stage_override:%"),
-        )
-        .execution_options(synchronize_session=False)
-    )
-    db.commit()
-    payload = world_payload(db, user, body.classroom_id)
-    return {
-        "player": payload["player"],
-        "current_chapter_id": payload["current_chapter_id"],
-        "world": payload,
-    }
+    if target.id not in state.unlocked and target.id != state.override:
+        if mode == "prev_chapter":
+            raise HTTPException(422, "请先完成前置章节必做任务，或使用开发工具切换章节")
+        blocker = state.blockers[target.id]
+        raise HTTPException(422, f"请先完成第 {blocker.order_index} 章「{blocker.title}」的全部必做任务，再进入此章")
+    landing = {"next_chapter": "spawn", "prev_chapter": "exit_return_landing"}.get(mode, "shrine_landing")
+    position = state.ensure_position()
+    land(position, target, geometry(target)[landing])
+    if state.override is not None and target.id != state.override:
+        set_stage_override(db, user.id, body.classroom_id, None)
+        if state.override not in state.unlocked and state.override not in state.blockers:
+            state.chapters = [ch for ch in state.chapters if ch.id != state.override]
+    state.chapter = target
+    payload = world_payload(db, user, body.classroom_id, state=state)
+    return {"player": payload["player"], "current_chapter_id": target.id, "world": payload}

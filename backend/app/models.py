@@ -108,6 +108,10 @@ class Chapter(RetirableContent, CourseContent, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     order_index: Mapped[int] = mapped_column(Integer)
+    map_mode: Mapped[str] = mapped_column(String(24), default="procedural", server_default="procedural")
+    map_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    map_compiled: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    map_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     prerequisite_chapter_id: Mapped[int | None] = mapped_column(ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True)
     course_id: Mapped[int] = mapped_column(Integer, default=43)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
@@ -254,6 +258,7 @@ class WorldFlag(Base):
 
 class PlayerPosition(Base):
     __tablename__ = "player_positions"
+    map_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), primary_key=True)
     map_key: Mapped[str] = mapped_column(String(40), default="town_hub")

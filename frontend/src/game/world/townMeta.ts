@@ -40,6 +40,17 @@ export interface TownBuildingMeta {
   label: string;
   district: string;
   purpose: string;
+  mentor?: string;
+  quote?: string;
+  chapterTopic?: string;
+  yardSummary?: string;
+  yardNote?: string;
+  yardFeatures?: {
+    hasMailbox?: boolean;
+    hasLamp?: boolean;
+    fenceCount?: number;
+    furniture?: string[];
+  };
   cx: number;
   by: number;
   anchor: { x: number; y: number };
@@ -60,8 +71,11 @@ export interface TownBridgeMeta {
   y0: number;
   x1: number;
   y1: number;
-  style: string;
+  style?: string;
+  orientation?: "h" | "v";
+  material?: "wood" | "stone";
   openEast?: boolean;
+  openWest?: boolean;
   label: string;
 }
 
@@ -150,7 +164,10 @@ export interface TownWildlifeMeta {
 
 export interface TownInteractableMeta {
   id: string;
-  kind: "well" | "sign" | "rest" | "campfire" | "villager";
+  kind: "well" | "sign" | "rest" | "campfire" | "villager" | "building" | "chapter_portal" | "prop";
+  buildingId?: string;
+  portalRole?: string;
+  ownerId?: string;
   label: string;
   actionLabel: string;
   x: number;
@@ -176,18 +193,40 @@ export interface TownSurroundTreeMeta {
   y: number;
 }
 
+export interface TownStagePointMeta {
+  id: string;
+  edge?: "north" | "south" | "east" | "west";
+  tileX: number;
+  tileY: number;
+  interactX?: number;
+  interactY?: number;
+  spawnX?: number;
+  spawnY?: number;
+  direction?: string;
+}
+
 export interface TownMeta {
   version: number;
   mapKey: string;
   label: string;
+  chapterIndex?: number;
+  fixed?: boolean;
+  theme?: string;
+  themeName?: string;
+  scaleMode?: string;
+  resolvedScaleBucket?: string;
+  seed?: string;
+  defaultTime?: "day" | "night";
+  petalMode?: string;
+  fenceKind?: number;
   width: number;
   height: number;
   tileSize: number;
   renderBounds: WorldBounds;
   stagePoints: {
-    entry: { id: string; tileX: number; tileY: number };
-    exit: { id: string; tileX: number; tileY: number };
-    shrine: { id: string; tileX: number; tileY: number };
+    entry: TownStagePointMeta;
+    exit: TownStagePointMeta;
+    shrine: TownStagePointMeta;
   };
   spawn: { tileX: number; tileY: number; direction: string };
   districts: TownDistrictMeta[];

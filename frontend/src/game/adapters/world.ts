@@ -1,5 +1,6 @@
 import Phaser from "phaser";
-import type { Npc, Player } from "../../shared/types";
+import type { Npc, Player, World } from "../../shared/types";
+import { chapterMapSignature } from "../world/chapterMapRuntime";
 import { guideChapter } from "../world/chapterTravel";
 import type { WorldRuntime, WorldStageContext } from "../config/worldConfig";
 import { bindWorldKeyboard } from "../world/keyboard";
@@ -36,7 +37,16 @@ export function createWorld(
     autoRun: true,
     npcs,
     flags,
-    runtime: { building_access: runtime?.building_access, stageContext },
+    runtime: {
+      building_access: runtime?.building_access,
+      chapterMap: runtime?.chapterMap ?? null,
+      compiledMap:
+        runtime?.compiledMap ??
+        (runtime?.chapterMap?.map_mode === "procedural"
+          ? runtime.chapterMap.map_compiled ?? null
+          : null),
+      stageContext,
+    },
     pressed: new Set(),
     timeOverride: "auto",
     weatherOverride: "auto",
@@ -78,6 +88,12 @@ export function createWorld(
       sfx.destroy();
       unbindKeyboard();
       scene?.townHub?.destroy();
+      if (scene?.bakedTownTextureKeys?.length && scene.textures) {
+        for (const key of scene.bakedTownTextureKeys) {
+          if (scene.textures.exists(key)) scene.textures.remove(key);
+        }
+        scene.bakedTownTextureKeys = [];
+      }
       callbacks.labels?.([]);
       callbacks.speech?.(null);
       callbacks.debugState?.(null);
@@ -148,10 +164,42 @@ export function createWorld(
       }
     },
     setRuntime(value) {
-      if (JSON.stringify(value.building_access) !== JSON.stringify(state.runtime?.building_access)) {
-        state.runtime = { ...state.runtime, building_access: value.building_access };
-        if (scene?.player) scene.refreshPortalMarkers();
+      const accessChanged =
+        value.building_access !== undefined &&
+        JSON.stringify(value.building_access) !==
+          JSON.stringify(state.runtime?.building_access);
+      const nextChapterMap =
+        value.chapterMap !== undefined
+          ? value.chapterMap
+          : state.runtime?.chapterMap;
+      const nextCompiled =
+        value.compiledMap !== undefined
+          ? value.compiledMap
+          : value.chapterMap !== undefined
+            ? value.chapterMap?.map_mode === "procedural"
+              ? value.chapterMap.map_compiled ?? null
+              : null
+            : state.runtime?.compiledMap;
+      const chapterMapChanged =
+        chapterMapSignature(nextChapterMap) !==
+        chapterMapSignature(state.runtime?.chapterMap);
+      if (
+        !accessChanged &&
+        !chapterMapChanged &&
+        nextCompiled === state.runtime?.compiledMap
+      ) {
+        return;
       }
+      state.runtime = {
+        ...state.runtime,
+        building_access:
+          value.building_access !== undefined
+            ? value.building_access
+            : state.runtime?.building_access,
+        chapterMap: nextChapterMap,
+        compiledMap: nextCompiled,
+      };
+      if (accessChanged && scene?.player) scene.refreshPortalMarkers();
     },
     setStageContext(stage) {
       const previous = state.runtime?.stageContext;
@@ -164,8 +212,18 @@ export function createWorld(
     },
     setPlayer(value) {
       if (!scene?.player || scene.transitioning) return;
-      if (value.map_key !== scene.mapKey) {
-        scene.changeMap(value);
+      const nextSig = chapterMapSignature(state.runtime?.chapterMap);
+      const needsOutdoorRebuild =
+        value.map_key === "town_hub" &&
+        scene.mapKey === "town_hub" &&
+        scene.activeTownMapSig !== "" &&
+        nextSig !== scene.activeTownMapSig;
+      if (value.map_key !== scene.mapKey || needsOutdoorRebuild) {
+        void (scene.prepareMapAssets?.(value) ?? Promise.resolve()).then(() => {
+          if (!state.destroyed && scene && !scene.transitioning) {
+            scene.changeMap(value);
+          }
+        });
         return;
       }
       const dist =
@@ -173,6 +231,47 @@ export function createWorld(
         Math.abs(value.tile_y - scene.tileY);
       if (dist > 2) {
         scene.syncPlayerPosition(value);
+      }
+    },
+    async relocateWorld(world: World) {
+      state.flags = world.flags;
+      state.npcs = world.npcs;
+      state.runtime = {
+        ...state.runtime,
+        building_access: world.building_access,
+        chapterMap: world.chapter_map ?? null,
+        compiledMap:
+          world.chapter_map?.map_mode === "procedural"
+            ? world.chapter_map.map_compiled ?? null
+            : null,
+      };
+      if (!scene?.player || state.destroyed) return;
+      const alreadyTransitioning = scene.transitioning;
+      scene.transitioning = true;
+      state.pressed.clear();
+      scene.path = [];
+      scene.pendingTarget = null;
+      scene.travelTarget = null;
+      scene.townHub?.clearPath();
+      scene.clearSpeech();
+      try {
+        if (!alreadyTransitioning && !state.reducedMotion) {
+          scene.beginMapTransition();
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+        }
+        if (state.destroyed) return;
+        await scene.prepareMapAssets?.(world.player);
+        if (state.destroyed) return;
+        scene.changeMap(world.player, !alreadyTransitioning);
+      } finally {
+        if (!alreadyTransitioning) {
+          scene.transitioning = false;
+          state.pressed.clear();
+          if (!state.destroyed && scene?.player) {
+            scene.refreshHint();
+            scene.emitLabels(true);
+          }
+        }
       }
     },
     direction(key, down) {

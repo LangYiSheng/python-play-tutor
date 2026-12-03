@@ -9,11 +9,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password, issue, preview_classroom, token_hash
+from app.chapter_maps import geometry, land
 from app.classrooms.access import ClassroomPayload, classroom_payload, own_classroom
 from app.classrooms.contracts import ClassroomInput, JoinInput
 from app.course_scope import lock_course
-from app.models import Classroom, CourseInstance, Membership, TownPreviewStudent, User
-from app.teacher_scope import own_course
+from app.models import Chapter, Classroom, CourseInstance, Membership, PlayerPosition, TownPreviewStudent, User
+from app.teaching.world.fixed import set_stage_override
+from app.teacher_scope import own_course, require_scope
 
 
 class ClassroomListItem(ClassroomPayload):
@@ -53,8 +55,9 @@ def create_classroom(course_id: int, body: ClassroomInput, db: Session, user: Us
     return classroom_payload(item, user, db.get(User, course.teacher_id).name)
 
 
-def open_town_session(classroom_id: int, db: Session, user: User, credentials: HTTPAuthorizationCredentials):
-    own_classroom(db, user, classroom_id, exclusive=True)
+def open_town_session(classroom_id: int, db: Session, user: User, credentials: HTTPAuthorizationCredentials, chapter_id: int | None = None):
+    room = own_classroom(db, user, classroom_id, exclusive=True)
+    chapter = require_scope(db.get(Chapter, chapter_id), room.course_id) if chapter_id is not None else None
     preview = db.scalar(
         select(TownPreviewStudent).where(
             TownPreviewStudent.teacher_id == user.id,
@@ -75,6 +78,14 @@ def open_town_session(classroom_id: int, db: Session, user: User, credentials: H
         db.add(student)
         db.flush()
         db.add(TownPreviewStudent(student_user_id=student.id, teacher_id=user.id, classroom_id=classroom_id))
+    if chapter is not None:
+        _lock_student_row(db, student.id)
+        set_stage_override(db, student.id, room.id, chapter.id)
+        position = db.get(PlayerPosition, (student.id, room.id))
+        if position is None:
+            position = PlayerPosition(user_id=student.id, classroom_id=room.id)
+            db.add(position)
+        land(position, chapter, geometry(chapter)["shrine_landing"])
     return issue(db, student, preview_teacher_token_hash=token_hash(credentials.credentials))
 
 

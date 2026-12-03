@@ -8,6 +8,9 @@ import tailwindcss from "@tailwindcss/vite";
 const pythonRuntimeRoot = path.resolve(
   fileURLToPath(new URL("../frontend/public/python-runtime", import.meta.url)),
 );
+const frontendAssetsRoot = path.resolve(
+  fileURLToPath(new URL("../frontend/public/assets", import.meta.url)),
+);
 const pythonRuntimeMime: Record<string, string> = {
   ".js": "application/javascript; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
@@ -15,6 +18,11 @@ const pythonRuntimeMime: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".zip": "application/zip",
   ".txt": "text/plain; charset=utf-8",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
 };
 
 export default defineConfig({
@@ -29,7 +37,16 @@ export default defineConfig({
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const rawUrl = req.url?.split("?")[0] ?? "";
-          if (!rawUrl.startsWith("/python-runtime/")) {
+          let baseRoot: string | null = null;
+          let prefix = "";
+          if (rawUrl.startsWith("/python-runtime/")) {
+            baseRoot = pythonRuntimeRoot;
+            prefix = "/python-runtime/";
+          } else if (rawUrl.startsWith("/assets/pixel/") || rawUrl.startsWith("/assets/maps/")) {
+            baseRoot = frontendAssetsRoot;
+            prefix = "/assets/";
+          }
+          if (!baseRoot) {
             next();
             return;
           }
@@ -37,14 +54,14 @@ export default defineConfig({
           res.setHeader("X-Content-Type-Options", "nosniff");
           let rel: string;
           try {
-            rel = decodeURIComponent(rawUrl.slice("/python-runtime/".length));
+            rel = decodeURIComponent(rawUrl.slice(prefix.length));
           } catch {
             res.statusCode = 400;
             res.end("Bad Request");
             return;
           }
-          const filePath = path.resolve(pythonRuntimeRoot, rel);
-          if (!filePath.startsWith(pythonRuntimeRoot + path.sep) || !existsSync(filePath)) {
+          const filePath = path.resolve(baseRoot, rel);
+          if (!filePath.startsWith(baseRoot + path.sep) || !existsSync(filePath)) {
             res.statusCode = 404;
             res.end("Not Found");
             return;

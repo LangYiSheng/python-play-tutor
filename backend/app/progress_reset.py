@@ -313,10 +313,9 @@ def reset_students_progress(
     # return them cleanly to the spawn point of their highest unlocked (or current reset) chapter.
     from .chapter_tasks.service import open_chapters
     from .teaching.world.fixed import chapter_unlock_status, resolve_player_chapter
-    from .world_config import load_world_config
+    from .chapter_maps import geometry, land
 
     chapters = open_chapters(db, classroom)
-    spawn = load_world_config()["default_spawn"]
     target_chapter_set = set(target_chapter_ids)
     users_by_id = {u.id: u for u in db.scalars(select(User).where(User.id.in_(target_uids)))}
     repositioned = 0
@@ -329,9 +328,9 @@ def reset_students_progress(
         unlocked_set = set(unlocked_ids)
         effective_chapter_id = position.chapter_id if position.chapter_id is not None else (chapters[0].id if chapters else None)
         if effective_chapter_id in target_chapter_set or effective_chapter_id not in unlocked_set:
-            position.chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
-            for key in ("map_key", "tile_x", "tile_y", "direction"):
-                setattr(position, key, spawn[key])
+            chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
+            active = next((ch for ch in chapters if ch.id == chapter_id), None)
+            land(position, active, geometry(active)["spawn"])
             repositioned += 1
     deleted["player_positions_reset"] = repositioned
     return deleted

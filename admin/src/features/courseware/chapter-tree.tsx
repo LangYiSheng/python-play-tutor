@@ -6,6 +6,7 @@ import {
   Film,
   FolderOpen,
   Headphones,
+  Map as MapIcon,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -66,6 +67,7 @@ export function ChapterTree({
   onSelectMaterial,
   onAddChapter,
   onEditChapter,
+  onOpenChapterMap,
   onDeleteChapter,
   onUploadMaterial,
   onEditMaterial,
@@ -86,6 +88,7 @@ export function ChapterTree({
   onSelectMaterial: (material: Material, chapterId: number | null) => void;
   onAddChapter: () => void;
   onEditChapter: (chapter: Chapter) => void;
+  onOpenChapterMap?: (chapter: Chapter) => void;
   onDeleteChapter: (chapter: Chapter) => void;
   onUploadMaterial: (chapterId?: number) => void;
   onEditMaterial?: (material: Material) => void;
@@ -319,6 +322,11 @@ export function ChapterTree({
                         <DropdownMenuItem onClick={() => onEditChapter(ch)}>
                           <Pencil /> 编辑章节
                         </DropdownMenuItem>
+                        {onOpenChapterMap && (
+                          <DropdownMenuItem onClick={() => onOpenChapterMap(ch)}>
+                            <MapIcon /> 章节地图设置
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem variant="destructive" onClick={() => onDeleteChapter(ch)}>
                           <Trash2 /> 删除章节
@@ -334,6 +342,11 @@ export function ChapterTree({
                   <ContextMenuItem onClick={() => onEditChapter(ch)}>
                     <Pencil /> 编辑章节
                   </ContextMenuItem>
+                  {onOpenChapterMap && (
+                    <ContextMenuItem onClick={() => onOpenChapterMap(ch)}>
+                      <MapIcon /> 章节地图设置
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuSeparator />
                   <ContextMenuItem variant="destructive" onClick={() => onDeleteChapter(ch)}>
                     <Trash2 /> 删除章节

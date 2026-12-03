@@ -1028,6 +1028,7 @@ function Workbench() {
     if (page === "activities") return <LearningTasks
       courseId={course.id}
       classroomId={classroomId}
+      classrooms={inCourseActive}
       onOpenRelease={(chapterId) => {
         if (!canLeave()) return;
         pushUrl(pageUrl("teaching", course.id, classroomId, { chapter: String(chapterId) }));
@@ -1056,6 +1057,8 @@ function Workbench() {
         <Courseware
           courseId={course.id}
           routeSearch={routeSearch}
+          classrooms={inCourseActive}
+          defaultClassroomId={guideClassroomId}
         />
       );
     }

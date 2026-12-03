@@ -15,12 +15,12 @@ def test_chapter_tasks_reports_saved_position_or_default_spawn(client, db, class
     url = f"/api/chapter-tasks?classroom_id={classroom['id']}"
     result = client.get(url, headers=student["headers"])
     assert result.status_code == 200, result.text
-    assert result.json()["player_position"] == {**load_world_config()["default_spawn"], "chapter_id": None}
+    assert result.json()["player_position"] == {**load_world_config()["default_spawn"], "chapter_id": None, "map_revision": 1}
     saved = {"map_key": "library", "tile_x": 8, "tile_y": 9, "direction": "left", "chapter_id": 179}
     db.add(PlayerPosition(user_id=student["id"], classroom_id=classroom["id"], **saved))
     db.commit()
     current = client.get(url, headers=student["headers"])
-    assert current.json()["player_position"] == saved
+    assert current.json()["player_position"] == {**saved, "map_revision": None}
     assert current.json()["chapters"] == result.json()["chapters"]
 
 
