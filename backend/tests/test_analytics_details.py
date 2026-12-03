@@ -502,3 +502,327 @@ def test_analytics_permissions_and_bounds(report: str, db: Session, client: Test
         assert client.get(path, params={"classroom_id": rid}, headers=teacher["headers"]).status_code == 404
     for params in ({"classroom_id": 2147483648}, {"page": 0}, {"size": 101}, {"search": "x" * 201}):
         assert client.get(path, params=params, headers=teacher["headers"]).status_code == 422
+
+
+def test_insights_narrow_projection_mistakes_page_enrichment_and_question_bank_batch(
+    client: TestClient, db: Session, course: Course, teacher: Account
+) -> None:
+    from contextlib import contextmanager
+    from sqlalchemy import event
+    from app.models import QuestionSecret
+
+    @contextmanager
+    def capture_selects():
+        sqls: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                sqls.append(statement.strip())
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield sqls
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    c = course
+    for idx in range(3, 25):
+        qid = f"detail-q{idx}"
+        db.add(
+            Question(
+                course_instance_id=c.id,
+                owner_id=teacher["id"],
+                id=qid,
+                stable_id=qid,
+                title=f"批量题{idx}",
+                kind="single_choice",
+                prompt=f"长题干内容-{idx}",
+                status="ready",
+                options=["A", "B"],
+                source={"difficulty": "易", "explanation": f"解析{idx}"},
+            )
+        )
+        db.flush()
+        db.add_all(
+            [
+                QuestionChapter(question_id=qid, chapter_id=c.chapter),
+                QuestionKnowledgePoint(question_id=qid, knowledge_point_id=c.point),
+                QuestionSecret(question_id=qid, answer="A", hidden_cases=[{"input": "SEC", "output": "OUT"}]),
+                submission(c.active, c.student, "practice", f"q{idx}", "wrong_answer", f"bulk-wrong-{idx}"),
+            ]
+        )
+    db.commit()
+
+    # 1) Insights never selects submissions.code / submissions.answer / assessment_attempts.answers
+    db.expire_all()
+    with capture_selects() as insight_sqls:
+        ins = client.get(c.url + "/insights", headers=teacher["headers"])
+    assert ins.status_code == 200
+    sub_selects = [s.lower() for s in insight_sqls if "from submissions" in s.lower()]
+    assert sub_selects and all("submissions.code" not in s and "submissions.answer" not in s for s in sub_selects)
+    att_selects = [s.lower() for s in insight_sqls if "from assessment_attempts" in s.lower()]
+    assert att_selects and all("assessment_attempts.answers" not in s for s in att_selects)
+
+    # 2) Mistakes report (search="", size=2) omits prompt/options on full scan and enriches only the 2 paged items
+    db.expire_all()
+    with capture_selects() as mistake_sqls:
+        mis = client.get(c.url + "/analytics/mistakes", params={"page": 1, "size": 2}, headers=teacher["headers"])
+    assert mis.status_code == 200
+    mis_body = mis.json()
+    assert mis_body["questions"]["total"] == 22
+    assert len(mis_body["questions"]["items"]) == 2
+    assert all(item["prompt"].startswith("长题干内容-") and item["options"] == ["A", "B"] for item in mis_body["questions"]["items"])
+    q_selects = [s.lower() for s in mistake_sqls if "from questions" in s.lower()]
+    assert len(q_selects) == 2
+    assert "questions.options" not in q_selects[0] and "questions.prompt" not in q_selects[0]
+    assert "questions.options" in q_selects[1] and "questions.prompt" in q_selects[1]
+
+    # 3) Full-array list_questions batches QuestionSecret, chapters, KPs and activities in bounded O(1) SQLs
+    db.expire_all()
+    with capture_selects() as bank_sqls:
+        bank = client.get(c.url + "/questions", headers=teacher["headers"])
+    assert bank.status_code == 200
+    items = bank.json()
+    assert len(items) == 24
+    assert len(bank_sqls) <= 8, f"Expected <=8 SQLs for 24 questions on list_questions, got {len(bank_sqls)}"
+    by_id = {item["id"]: item for item in items}
+    assert by_id["detail-q3"]["answer"] == "A"
+    assert by_id["detail-q3"]["chapter_ids"] == [c.chapter]
+    assert by_id["detail-q3"]["knowledge_point_ids"] == [c.point]
+
+
+def test_insights_rejects_mismatched_submission_ids_and_non_formal_modes(
+    client: TestClient, db: Session, teacher: dict, course: Course
+) -> None:
+    c = course
+    other_student = c.second
+    other_room = Classroom(course_id=c.id, name="另一班级", join_code="ins-other-room")
+    db.add(other_room)
+    db.flush()
+    db.add(Membership(user_id=c.student, classroom_id=other_room.id))
+
+    q_second = Question(
+        course_instance_id=c.id,
+        owner_id=teacher["id"],
+        id="detail-q-exam2",
+        stable_id="q-exam2",
+        title="测验题2",
+        kind="single_choice",
+        prompt="第二题",
+        status="ready",
+        options=["A", "B"],
+    )
+    db.add(q_second)
+    db.flush()
+    db.add(QuestionChapter(question_id=q_second.id, chapter_id=c.chapter))
+
+    exam_act = db.get(Activity, "detail-paper")
+    db.add(ActivityQuestion(activity_id=exam_act.id, question_id=q_second.id, order_index=1))
+    db.flush()
+
+    # Insert invalid/cross-boundary submissions that MUST NEVER satisfy c.student's exam_act attempt
+    db.add_all(
+        [
+            # 1) Trial run mode='run' on the exact question/activity/student/classroom
+            Submission(
+                id="bad-sub-run",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="bad-sub-run",
+                mode="run",
+                status="accepted",
+            ),
+            # 2) Synthetic non-assessment mode='practice'
+            Submission(
+                id="bad-sub-prac-mode",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="bad-sub-prac-mode",
+                mode="practice",
+                status="accepted",
+            ),
+            # 3) Browser practice source
+            Submission(
+                id="bad-sub-browser",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="bad-sub-browser",
+                mode="submit",
+                status="accepted",
+                feedback={"source": "browser_practice"},
+            ),
+            # 4) Formal submission from a practice activity
+            Submission(
+                id="bad-sub-prac-act",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id="detail-practice",
+                question_id="detail-q1",
+                idempotency_key="bad-sub-prac-act",
+                mode="submit",
+                status="accepted",
+            ),
+            # 5) Formal assessment submission from another classroom
+            Submission(
+                id="bad-sub-other-room",
+                classroom_id=other_room.id,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="bad-sub-other-room",
+                mode="submit",
+                status="accepted",
+            ),
+            # 6) Formal assessment submission from another student in the same classroom
+            Submission(
+                id="bad-sub-other-user",
+                classroom_id=c.active,
+                user_id=other_student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="bad-sub-other-user",
+                mode="submit",
+                status="accepted",
+            ),
+            # 7) Non-standard mode='assessment' must be excluded identically across insights & grades report
+            Submission(
+                id="bad-sub-assessment-mode",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id=q_second.id,
+                idempotency_key="bad-sub-assessment-mode",
+                mode="assessment",
+                status="accepted",
+            ),
+            # 8) Valid formal assessment submission ONLY on detail-q1 (NOT on q_second!)
+            Submission(
+                id="good-sub-q1-only",
+                classroom_id=c.active,
+                user_id=c.student,
+                activity_id=exam_act.id,
+                question_id="detail-q1",
+                idempotency_key="good-sub-q1-only",
+                mode="submit",
+                status="accepted",
+            ),
+        ]
+    )
+    attempt = AssessmentAttempt(
+        user_id=c.student,
+        classroom_id=c.active,
+        activity_id=exam_act.id,
+        state="submitted",
+        question_ids=["detail-q1", q_second.id],
+        submission_ids={},
+    )
+    db.add(attempt)
+    db.commit()
+
+    for bad_sid in (
+        "bad-sub-run",
+        "bad-sub-prac-mode",
+        "bad-sub-assessment-mode",
+        "bad-sub-browser",
+        "bad-sub-prac-act",
+        "bad-sub-other-room",
+        "bad-sub-other-user",
+        "good-sub-q1-only",  # mismatched question_id when bound to q_second.id!
+    ):
+        attempt.submission_ids = {"detail-q1": "good-sub-q1-only", q_second.id: bad_sid}
+        db.commit()
+        ins = client.get(c.url + "/insights", headers=teacher["headers"]).json()
+        assert ins["assessment_summary"]["graded"] == 0, f"Tampered {bad_sid} leaked a graded score!"
+        assert ins["assessment_summary"]["average_score"] is None
+        if bad_sid == "bad-sub-assessment-mode":
+            grd = client.get(
+                f"/api/teacher/classrooms/{c.active}/activity-report?grades=true",
+                headers=teacher["headers"],
+            ).json()
+            paper_col = next(col for col in grd["activities"] if col["id"] == exam_act.id)
+            assert paper_col["results"][str(c.student)]["assessment_status"] == "grading"
+            assert paper_col["results"][str(c.student)]["score"] is None
+
+
+def test_mistakes_search_matches_prompt_only_via_sql_without_bulk_prompt_load(
+    client: TestClient, db: Session, teacher: dict, course: Course
+) -> None:
+    from contextlib import contextmanager
+    from sqlalchemy import event
+
+    @contextmanager
+    def capture_selects():
+        sqls: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                sqls.append(statement.strip())
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield sqls
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    c = course
+    target_q = Question(
+        course_instance_id=c.id,
+        owner_id=teacher["id"],
+        id="detail-q-prompt-only",
+        stable_id="q-prompt-only",
+        title="普通标题无关键词",
+        kind="single_choice",
+        prompt="请分析 UNIQUE_PROMPT_TOKEN_7788 的时间复杂度",
+        status="ready",
+        options=["O(1)", "O(n)"],
+    )
+    other_q = Question(
+        course_instance_id=c.id,
+        owner_id=teacher["id"],
+        id="detail-q-noise",
+        stable_id="q-noise",
+        title="干扰题",
+        kind="single_choice",
+        prompt="完全无关的正文内容",
+        status="ready",
+        options=["X", "Y"],
+    )
+    db.add_all([target_q, other_q])
+    db.flush()
+    for q_row, key in ((target_q, "prompt-only-w"), (other_q, "noise-w")):
+        db.add_all(
+            [
+                QuestionChapter(question_id=q_row.id, chapter_id=c.chapter),
+                QuestionKnowledgePoint(question_id=q_row.id, knowledge_point_id=c.point),
+                submission(c.active, c.student, "practice", q_row.id.removeprefix("detail-"), "wrong_answer", key),
+            ]
+        )
+    db.commit()
+
+    db.expire_all()
+    with capture_selects() as sqls:
+        res = client.get(
+            c.url + "/analytics/mistakes",
+            params={"search": "unique_prompt_token_7788", "page": 1, "size": 5},
+            headers=teacher["headers"],
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["questions"]["total"] == 1
+    item = body["questions"]["items"][0]
+    assert item["question_id"] == target_q.id
+    assert "UNIQUE_PROMPT_TOKEN_7788" in item["prompt"]
+    assert item["options"] == ["O(1)", "O(n)"]
+
+    q_selects = [" ".join(s.lower().split()) for s in sqls if "from questions" in s.lower()]
+    # 1st SELECT: metadata without prompt/options; 2nd SELECT: id-only LIKE filter; 3rd SELECT: page detail
+    assert len(q_selects) == 3
+    assert "questions.prompt" not in q_selects[0] and "questions.options" not in q_selects[0]
+    assert q_selects[1].startswith("select questions.id from questions")
+    assert "questions.prompt" in q_selects[2] and "questions.options" in q_selects[2]

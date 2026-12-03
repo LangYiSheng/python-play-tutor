@@ -259,20 +259,86 @@ function showLocation(label: string) {
 watch(() => session.world?.player.map_key, (key, previous) => {
   if (key && previous && key !== previous) showLocation(getWorldMap(key).label);
 });
+function normalizePlayer(player: Player): Player {
+  return {
+    map_key: player.map_key,
+    tile_x: player.tile_x,
+    tile_y: player.tile_y,
+    direction: player.direction,
+  };
+}
 let game: WorldHandle | undefined,
-  lastPosition = "";
+  worldEpoch = 0,
+  lastConfirmedKey = session.world ? JSON.stringify(normalizePlayer(session.world.player)) : "",
+  lastConfirmedEpoch = session.world ? 0 : -1,
+  inFlightKey = "",
+  lastSaveError = "";
+interface PendingSaveEntry {
+  key: string;
+  player: Player;
+  epoch: number;
+}
+let latestPendingPlayer: PendingSaveEntry | null = null;
+let unconfirmedLatest: PendingSaveEntry | null = null;
+let pumpingSaves = false;
+let drainSaveLoop: Promise<void> = Promise.resolve();
 function direction(key: string, down: boolean) {
   if (props.paused) return;
   game?.direction(key, down);
 }
-let saveTask: Promise<void> = Promise.resolve();
 let transitionTask: Promise<Player | null> = Promise.resolve(null);
+async function drainSaves() {
+  while (pumpingSaves || latestPendingPlayer) {
+    const saving = drainSaveLoop;
+    await saving;
+    if (saving === drainSaveLoop && !pumpingSaves && !latestPendingPlayer) break;
+  }
+}
+async function confirmLatestPosition(): Promise<boolean> {
+  if (!currentContext()) return false;
+  const expectedEpoch = worldEpoch;
+  const expectedMap = session.world?.player.map_key;
+  await drainSaves();
+  if (!currentContext()) return false;
+  if (worldEpoch !== expectedEpoch) return false;
+  if (
+    unconfirmedLatest &&
+    unconfirmedLatest.epoch === expectedEpoch &&
+    (!expectedMap || unconfirmedLatest.player.map_key === expectedMap)
+  ) {
+    const targetKey = unconfirmedLatest.key;
+    latestPendingPlayer = unconfirmedLatest;
+    startSavePump();
+    await drainSaves();
+    return (
+      currentContext() &&
+      worldEpoch === expectedEpoch &&
+      unconfirmedLatest === null &&
+      lastConfirmedEpoch === expectedEpoch &&
+      lastConfirmedKey === targetKey
+    );
+  }
+  return (
+    currentContext() &&
+    worldEpoch === expectedEpoch &&
+    unconfirmedLatest === null &&
+    (!expectedMap || (lastConfirmedEpoch === expectedEpoch && lastConfirmedKey !== ""))
+  );
+}
 async function flushSaves() {
   game?.setPaused(true);
   for (;;) {
-    const saving = saveTask, transition = transitionTask;
+    const saving = drainSaves(),
+      transition = transitionTask;
     await Promise.all([saving, transition]);
-    if (saving === saveTask && transition === transitionTask) return;
+    if (!pumpingSaves && !latestPendingPlayer && transition === transitionTask) break;
+  }
+  if (!currentContext()) return;
+  if (unconfirmedLatest && unconfirmedLatest.epoch === worldEpoch) {
+    const ok = await confirmLatestPosition();
+    if (!ok && currentContext()) {
+      throw new Error(lastSaveError || "位置保存失败，请重试。");
+    }
   }
 }
 const contextClassroomId = session.classroomId,
@@ -282,7 +348,14 @@ const contextClassroomId = session.classroomId,
 let disposed = false,
   interactionGeneration = 0;
 let contextGeneration = 0;
-watch([() => session.classroomId, () => session.user?.id], () => { contextGeneration++; }, { flush: "sync" });
+watch([() => session.classroomId, () => session.user?.id], () => {
+  contextGeneration++;
+  worldEpoch++;
+  latestPendingPlayer = null;
+  unconfirmedLatest = null;
+  lastConfirmedKey = "";
+  lastConfirmedEpoch = -1;
+}, { flush: "sync" });
 function currentContext() {
   return (
     !disposed &&
@@ -291,38 +364,142 @@ function currentContext() {
     session.user?.id === contextUserId
   );
 }
+function startSavePump() {
+  if (pumpingSaves) return;
+  pumpingSaves = true;
+  drainSaveLoop = (async () => {
+    try {
+      while (latestPendingPlayer && currentContext()) {
+        const next = latestPendingPlayer;
+        latestPendingPlayer = null;
+        if (
+          next.epoch !== worldEpoch ||
+          (session.world && next.player.map_key !== session.world.player.map_key)
+        ) {
+          if (
+            unconfirmedLatest?.epoch === next.epoch &&
+            unconfirmedLatest.key === next.key
+          ) {
+            unconfirmedLatest = null;
+          }
+          continue;
+        }
+        if (
+          unconfirmedLatest === null &&
+          lastConfirmedEpoch === worldEpoch &&
+          next.key === lastConfirmedKey
+        ) {
+          continue;
+        }
+        inFlightKey = next.key;
+        try {
+          await api.request("/world/position", {
+            method: "PUT",
+            signal: saveController.signal,
+            body: JSON.stringify({
+              classroom_id: contextClassroomId,
+              ...next.player,
+            }),
+          });
+          if (currentContext() && next.epoch === worldEpoch) {
+            lastConfirmedKey = next.key;
+            lastConfirmedEpoch = worldEpoch;
+            lastSaveError = "";
+            if (
+              unconfirmedLatest?.epoch === worldEpoch &&
+              unconfirmedLatest.key === next.key
+            ) {
+              unconfirmedLatest = null;
+            }
+            emit("position", next.player);
+          }
+        } catch (e) {
+          lastConfirmedKey = "";
+          lastConfirmedEpoch = -1;
+          if (currentContext() && !saveController.signal.aborted) {
+            lastSaveError = e instanceof Error ? e.message : "位置保存失败";
+            notify(lastSaveError);
+          }
+        } finally {
+          inFlightKey = "";
+        }
+      }
+    } finally {
+      pumpingSaves = false;
+    }
+  })();
+}
 function save(player: Player) {
-  const key = JSON.stringify(player);
-  if (key === lastPosition) return saveTask;
-  lastPosition = key;
-  saveTask = saveTask
-    .then(async () => {
-      if (!currentContext()) return;
-      await api.request("/world/position", {
-        method: "PUT",
-        signal: saveController.signal,
-        body: JSON.stringify({
-          classroom_id: contextClassroomId,
-          ...player,
-        }),
-      });
-      if (currentContext()) emit("position", player);
-    })
-    .catch((e) => {
-      if (lastPosition === key) lastPosition = "";
-      if (currentContext())
-        notify(e instanceof Error ? e.message : "位置保存失败");
-    });
-  return saveTask;
+  if (!currentContext()) return drainSaveLoop;
+  if (session.world && player.map_key !== session.world.player.map_key) {
+    return drainSaveLoop;
+  }
+  const snapshot = normalizePlayer(player);
+  const key = JSON.stringify(snapshot);
+  if (
+    !pumpingSaves &&
+    !latestPendingPlayer &&
+    unconfirmedLatest === null &&
+    lastConfirmedEpoch === worldEpoch &&
+    key === lastConfirmedKey
+  ) {
+    return drainSaveLoop;
+  }
+  if (
+    pumpingSaves &&
+    !latestPendingPlayer &&
+    inFlightKey === key &&
+    unconfirmedLatest?.epoch === worldEpoch &&
+    unconfirmedLatest.key === key
+  ) {
+    return drainSaveLoop;
+  }
+  const entry: PendingSaveEntry = { key, player: snapshot, epoch: worldEpoch };
+  unconfirmedLatest = entry;
+  latestPendingPlayer = entry;
+  startSavePump();
+  return drainSaveLoop;
+}
+async function confirmSourcePosition(source: Player): Promise<boolean> {
+  if (!currentContext()) return false;
+  const targetEpoch = worldEpoch;
+  if (session.world && source.map_key !== session.world.player.map_key) {
+    return false;
+  }
+  const snapshot = normalizePlayer(source);
+  const key = JSON.stringify(snapshot);
+  if (
+    !pumpingSaves &&
+    !latestPendingPlayer &&
+    unconfirmedLatest === null &&
+    lastConfirmedEpoch === targetEpoch &&
+    lastConfirmedKey === key
+  ) {
+    return true;
+  }
+  const entry: PendingSaveEntry = { key, player: snapshot, epoch: targetEpoch };
+  unconfirmedLatest = entry;
+  latestPendingPlayer = entry;
+  startSavePump();
+  await drainSaves();
+  return (
+    currentContext() &&
+    worldEpoch === targetEpoch &&
+    unconfirmedLatest === null &&
+    lastConfirmedEpoch === targetEpoch &&
+    lastConfirmedKey === key
+  );
 }
 async function moveChapter(options: ChapterTravel, source: Player): Promise<Player | null> {
   if (!currentContext() || session.resetBusy) return null;
   const sourceChapter = session.currentChapterId;
   const targetId = options.chapterId ?? (options.mode === "prev_chapter" ? session.prevChapter?.id : session.nextChapter?.id);
-  if (options.mode === "map_teleport") await saveTask;
-  else {
-    await save(source);
-    if (lastPosition !== JSON.stringify(source)) return null;
+  if (options.mode === "map_teleport") {
+    if (!(await confirmLatestPosition())) {
+      throw new Error(lastSaveError || "当前位置尚未同步，请重试。");
+    }
+  } else {
+    if (!(await confirmSourcePosition(source))) return null;
   }
   if (!currentContext() || session.resetBusy || sourceChapter !== session.currentChapterId) return null;
   let destination: World;
@@ -335,7 +512,7 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
     if (!currentContext()) return null;
     if (error instanceof ApiError && error.status < 500) {
       if (error.status === 403 || error.status === 409) {
-        void session.refresh().then(() => session.refreshTasks()).catch(() => undefined);
+        void session.refresh().then(() => session.refreshTasks({ force: true })).catch(() => undefined);
       }
       throw error;
     }
@@ -345,7 +522,12 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
       && destination.player.tile_x === source.tile_x && destination.player.tile_y === source.tile_y)) throw error;
   }
   if (!currentContext() || session.resetBusy) return null;
-  lastPosition = JSON.stringify(destination.player);
+  worldEpoch++;
+  latestPendingPlayer = null;
+  unconfirmedLatest = null;
+  lastSaveError = "";
+  lastConfirmedKey = JSON.stringify(normalizePlayer(destination.player));
+  lastConfirmedEpoch = worldEpoch;
   session.world = destination;
   session.setMapPosition(destination.player);
   emit("position", destination.player);
@@ -418,12 +600,16 @@ onMounted(async () => {
       transition: (portalId, source) => {
         const task = (async () => {
         if (!currentContext()) return null;
-        await save(source);
-        if (!currentContext() || lastPosition !== JSON.stringify(source)) return null;
+        if (!(await confirmSourcePosition(source))) return null;
         try {
           const result = await api.post<{ player: Player; world: World }>("/world/transition", { classroom_id: contextClassroomId, portal_id: portalId });
           if (!currentContext()) return null;
-          lastPosition = JSON.stringify(result.player);
+          worldEpoch++;
+          latestPendingPlayer = null;
+          unconfirmedLatest = null;
+          lastSaveError = "";
+          lastConfirmedKey = JSON.stringify(normalizePlayer(result.player));
+          lastConfirmedEpoch = worldEpoch;
           session.world = result.world;
           session.setMapPosition(result.player);
           emit("position", result.player);
@@ -435,7 +621,12 @@ onMounted(async () => {
               const authoritative = await api.get<World>(`/world?classroom_id=${contextClassroomId}`);
               if (!currentContext()) return null;
               if (authoritative.player.map_key !== source.map_key) {
-                lastPosition = JSON.stringify(authoritative.player);
+                worldEpoch++;
+                latestPendingPlayer = null;
+                unconfirmedLatest = null;
+                lastSaveError = "";
+                lastConfirmedKey = JSON.stringify(normalizePlayer(authoritative.player));
+                lastConfirmedEpoch = worldEpoch;
                 session.world = authoritative;
                 session.setMapPosition(authoritative.player);
                 emit("position", authoritative.player);
@@ -453,7 +644,7 @@ onMounted(async () => {
       interact: async (id, type) => {
         const generation = interactionGeneration;
         if (!currentContext() || props.paused || session.workspace) return;
-        await saveTask;
+        if (!(await confirmLatestPosition())) return;
         if (
           !currentContext() ||
           props.paused ||
@@ -526,8 +717,20 @@ watch(
   (v) => game?.mute(!v),
 );
 watch(() => preferences.musicVolume, volume => game?.setVolume(volume));
-watch(() => session.world, world => {
+watch(() => session.world, (world, prev) => {
   if (!world || !currentContext()) return;
+  if (
+    prev &&
+    (world.player.map_key !== prev.player.map_key ||
+      world.current_chapter_id !== prev.current_chapter_id)
+  ) {
+    worldEpoch++;
+    latestPendingPlayer = null;
+    unconfirmedLatest = null;
+    lastSaveError = "";
+    lastConfirmedKey = JSON.stringify(normalizePlayer(world.player));
+    lastConfirmedEpoch = worldEpoch;
+  }
   game?.setRuntime({ building_access: world.building_access });
   game?.setPlayer(world.player);
 });
@@ -576,6 +779,8 @@ onBeforeUnmount(() => {
   setMapDebugTelemetry(null);
   if (!canUseDevTools(session.user)) resetMapDebug();
   disposed = true;
+  latestPendingPlayer = null;
+  unconfirmedLatest = null;
   saveController.abort();
   game?.destroy();
   game = undefined;

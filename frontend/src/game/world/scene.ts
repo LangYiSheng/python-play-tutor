@@ -123,6 +123,22 @@ export function createTownScene(
     pathTrail?: Phaser.GameObjects.Graphics;
     clickRipple?: Phaser.GameObjects.Ellipse;
     private lastLabelsSig = "";
+    private labelAnchorEpoch = 0;
+    private lastLabelEpoch = -1;
+    private lastLabelCamX = Number.NaN;
+    private lastLabelCamY = Number.NaN;
+    private lastLabelCamZoom = Number.NaN;
+    private lastLabelCamW = -1;
+    private lastLabelCamH = -1;
+    private lastLabelPlayerX = Number.NaN;
+    private lastLabelPlayerY = Number.NaN;
+    private lastLabelStageChapterId = -2;
+    private lastLabelStageBits = -1;
+    private lastLabelNpcCount = -1;
+    private lastLabelNpcCoords: number[] = [];
+    private lastLabelObjCount = -1;
+    private cachedPortalAnchors: WorldLabelAnchor[] | null = null;
+    private cachedPortalObjRef: WorldTarget[] | null = null;
     private lastSpeechSig = "";
     private speechSeq = 0;
     private activeSpeech: {
@@ -199,6 +215,11 @@ export function createTownScene(
     }
 
     build() {
+      this.labelAnchorEpoch += 1;
+      this.lastLabelEpoch = -1;
+      this.lastLabelNpcCoords.length = 0;
+      this.cachedPortalAnchors = null;
+      this.cachedPortalObjRef = null;
       this.lastLabelsSig = "";
       this.clearSpeech();
       buildWorld(this, state, callbacks);
@@ -350,9 +371,11 @@ export function createTownScene(
         this.tileY = safe.player.tile_y;
         this.direction = safe.player.direction.toUpperCase();
         const row = DIRECTION_ROWS[this.direction] ?? 0;
-        this.player
-          .setPosition(this.tileX * 16 + 8, this.tileY * 16 + 12)
-          .setDepth(this.tileY + 3);
+        this.player.setPosition(this.tileX * 16 + 8, this.tileY * 16 + 12);
+        const nextDepth = this.tileY + 3;
+        if (this.player.depth !== nextDepth) {
+          this.player.setDepth(nextDepth);
+        }
         this.player.anims.stop();
         this.player.setFrame(row * 3 + 1);
         this.cameras.main.centerOn(this.player.x, this.player.y - 10);
@@ -375,6 +398,7 @@ export function createTownScene(
     }
 
     refreshPortalMarkers() {
+      this.labelAnchorEpoch += 1;
       for (const marker of this.portalMarkers) {
         marker.image.setAlpha(
           portalAvailable(marker.portal, state.flags, state.runtime)
@@ -496,6 +520,7 @@ export function createTownScene(
     emitLabels(force = false) {
       if (!callbacks.labels) return;
       if (state.paused || this.transitioning || !this.player) {
+        this.lastLabelEpoch = -1;
         if (force || this.lastLabelsSig !== "") {
           this.lastLabelsSig = "";
           callbacks.labels([]);
@@ -506,33 +531,110 @@ export function createTownScene(
       const cam = this.cameras.main;
       if (!cam || cam.width <= 0 || cam.height <= 0) return;
 
-      const anchors: WorldLabelAnchor[] = this.townHub
-        ? this.townHub.getLabelAnchors()
-        : [
-            ...this.activeNpcs.map((item) => ({
-              id: `npc-${item.npc.key}`,
-              text: item.npc.name,
-              kind: "npc" as const,
-              wx: item.sprite.x,
-              wy: item.sprite.y - 22,
-              targetKey: item.npc.key,
-              near:
-                Math.hypot(
-                  this.player.x - item.sprite.x,
-                  this.player.y - item.sprite.y,
-                ) <= 44,
-            })),
-            ...this.objects
-              .filter((o) => o.portal)
-              .map((o) => ({
-                id: `portal-${o.id}`,
-                text: o.portal!.label,
-                kind: "portal" as const,
-                wx: o.x * 16 + 8,
-                wy: o.y * 16 - 4,
-                targetKey: o.id,
-              })),
-          ];
+      const stage = state.runtime?.stageContext;
+      const stageChapterId = stage?.chapterId ?? -1;
+      const stageBits =
+        (stage?.hasPrev ? 1 : 0) |
+        (stage?.hasNext ? 2 : 0) |
+        (stage?.exitUnlocked ? 4 : 0);
+
+      let indoorNpcsUnchanged = true;
+      if (!this.townHub) {
+        if (this.lastLabelNpcCoords.length !== this.activeNpcs.length * 2) {
+          indoorNpcsUnchanged = false;
+        } else {
+          for (let i = 0; i < this.activeNpcs.length; i++) {
+            const sprite = this.activeNpcs[i]!.sprite;
+            if (
+              this.lastLabelNpcCoords[i * 2] !== sprite.x ||
+              this.lastLabelNpcCoords[i * 2 + 1] !== sprite.y
+            ) {
+              indoorNpcsUnchanged = false;
+              break;
+            }
+          }
+        }
+      }
+
+      if (
+        !force &&
+        indoorNpcsUnchanged &&
+        this.lastLabelEpoch === this.labelAnchorEpoch &&
+        this.lastLabelCamX === cam.worldView.x &&
+        this.lastLabelCamY === cam.worldView.y &&
+        this.lastLabelCamZoom === cam.zoom &&
+        this.lastLabelCamW === cam.width &&
+        this.lastLabelCamH === cam.height &&
+        this.lastLabelPlayerX === this.player.x &&
+        this.lastLabelPlayerY === this.player.y &&
+        this.lastLabelStageChapterId === stageChapterId &&
+        this.lastLabelStageBits === stageBits &&
+        this.lastLabelNpcCount === this.activeNpcs.length &&
+        this.lastLabelObjCount === this.objects.length
+      ) {
+        return;
+      }
+
+      this.lastLabelEpoch = this.labelAnchorEpoch;
+      this.lastLabelCamX = cam.worldView.x;
+      this.lastLabelCamY = cam.worldView.y;
+      this.lastLabelCamZoom = cam.zoom;
+      this.lastLabelCamW = cam.width;
+      this.lastLabelCamH = cam.height;
+      this.lastLabelPlayerX = this.player.x;
+      this.lastLabelPlayerY = this.player.y;
+      this.lastLabelStageChapterId = stageChapterId;
+      this.lastLabelStageBits = stageBits;
+      this.lastLabelNpcCount = this.activeNpcs.length;
+      this.lastLabelObjCount = this.objects.length;
+      if (!this.townHub) {
+        this.lastLabelNpcCoords.length = this.activeNpcs.length * 2;
+        for (let i = 0; i < this.activeNpcs.length; i++) {
+          const sprite = this.activeNpcs[i]!.sprite;
+          this.lastLabelNpcCoords[i * 2] = sprite.x;
+          this.lastLabelNpcCoords[i * 2 + 1] = sprite.y;
+        }
+      } else if (this.lastLabelNpcCoords.length > 0) {
+        this.lastLabelNpcCoords.length = 0;
+      }
+
+      let anchors: WorldLabelAnchor[];
+      if (this.townHub) {
+        anchors = this.townHub.getLabelAnchors();
+      } else {
+        if (
+          this.cachedPortalObjRef !== this.objects ||
+          !this.cachedPortalAnchors
+        ) {
+          this.cachedPortalObjRef = this.objects;
+          this.cachedPortalAnchors = this.objects
+            .filter((o) => o.portal)
+            .map((o) => ({
+              id: `portal-${o.id}`,
+              text: o.portal!.label,
+              kind: "portal" as const,
+              wx: o.x * 16 + 8,
+              wy: o.y * 16 - 4,
+              targetKey: o.id,
+            }));
+        }
+        anchors = [
+          ...this.activeNpcs.map((item) => ({
+            id: `npc-${item.npc.key}`,
+            text: item.npc.name,
+            kind: "npc" as const,
+            wx: item.sprite.x,
+            wy: item.sprite.y - 22,
+            targetKey: item.npc.key,
+            near:
+              Math.hypot(
+                this.player.x - item.sprite.x,
+                this.player.y - item.sprite.y,
+              ) <= 44,
+          })),
+          ...this.cachedPortalAnchors,
+        ];
+      }
 
       const projected: WorldLabelItem[] = [];
       for (const anchor of anchors) {
@@ -679,7 +781,10 @@ export function createTownScene(
       puffDust(this, this.tileX, this.tileY, state.reducedMotion);
       this.player.anims.timeScale = sprinting ? 1.25 : 1;
       this.player.play(`chara_0-${row}`, true);
-      this.player.setDepth(this.tileY + 3);
+      const nextDepth = this.tileY + 3;
+      if (this.player.depth !== nextDepth) {
+        this.player.setDepth(nextDepth);
+      }
       this.tweens.add({
         targets: this.player,
         x: this.tileX * 16 + 8,

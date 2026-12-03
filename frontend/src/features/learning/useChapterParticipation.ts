@@ -31,23 +31,36 @@ interface WireParticipationSample {
   discard_previous?: boolean;
 }
 
+interface QueuedParticipationPacket {
+  packet: WireParticipationSample & { sequence: number; session_id: string };
+  expectedPageNo?: number;
+}
+
 interface ParticipationSessionState {
   chapterId: number;
   materialId: number;
   sessionId: string;
   sequence: number;
   started: boolean;
+  stopped: boolean;
   last?: ParticipationSample;
-  retry?: WireParticipationSample & { sequence: number; session_id: string };
+  queue: QueuedParticipationPacket[];
+  pumping: boolean;
+  drainPromise: Promise<void>;
   dwellPageId?: number;
   dwellPageNo?: number;
   dwellConfirmed: boolean;
   localVisiblePageId?: number;
   localVisibleSince?: number;
+  periodicPending: boolean;
+  failures: number;
 }
 
 const DWELL_CONFIRM_MS = 1200;
 const MIN_LOCAL_DWELL_MS = 1000;
+const PERIODIC_MIN_MS = 4800;
+const PERIODIC_JITTER_MS = 400;
+const MAX_BACKOFF_MS = 12000;
 
 function toWireSample(
   value: ParticipationSample,
@@ -101,14 +114,18 @@ export function useChapterParticipation(
   let active = true;
   let mounted = false;
   let activeSession: ParticipationSessionState | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let lastSessionDrain: Promise<void> = Promise.resolve();
+  let periodicTimer: ReturnType<typeof setTimeout> | undefined;
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let releaseReset: (() => void) | undefined;
   let unregister: (() => void) | undefined;
-  let pending = Promise.resolve();
 
   const current = () =>
     session.classroomId === classroom && session.user?.id === owner;
+
+  function isDocumentHidden() {
+    return document.visibilityState === "hidden" || document.hidden;
+  }
 
   function clearConfirmTimer() {
     if (confirmTimer !== undefined) {
@@ -117,110 +134,201 @@ export function useChapterParticipation(
     }
   }
 
-  function syncIntervalTimer() {
-    if (mounted && active && activeSession) {
-      if (timer === undefined) {
-        timer = setInterval(observe, 5000);
-      }
-    } else if (timer !== undefined) {
-      clearInterval(timer);
-      timer = undefined;
+  function clearPeriodicTimer() {
+    if (periodicTimer !== undefined) {
+      clearTimeout(periodicTimer);
+      periodicTimer = undefined;
     }
   }
 
-  async function sendForSession(
-    target: ParticipationSessionState,
-    value: WireParticipationSample,
-    expectedPageNo?: number,
-  ) {
-    if (!current()) return;
-    const url = `/chapters/${target.chapterId}/materials/${target.materialId}/participation?classroom_id=${classroom}`;
-    let latestResponse: ChapterTask | undefined;
-    const submit = async (
-      packet: WireParticipationSample & { sequence: number; session_id: string },
-    ) => {
-      target.retry = packet;
-      const task = await api.post<ChapterTask>(url, packet);
-      target.retry = undefined;
-      latestResponse = task;
-      if (!current()) return;
-      const normalizedTask: ChapterTask =
-        task.material_id === undefined
-          ? { ...task, material_id: target.materialId }
-          : task;
-      const rows = session.taskChapters.find(
-        (c) => c.id === target.chapterId,
-      )?.tasks;
-      const idx = rows?.findIndex((t) => t.id === normalizedTask.id) ?? -1;
-      if (rows && idx >= 0) {
-        rows[idx] = { ...rows[idx]!, ...normalizedTask };
-      }
-      if (active && activeSession === target) {
-        latestTask.value = normalizedTask;
-        error.value = "";
-      }
-    };
-    if (target.retry) await submit(target.retry);
-    await submit({
-      ...value,
-      sequence: ++target.sequence,
-      session_id: target.sessionId,
-    });
-
-    if (
+  function shouldSchedulePeriodic(target = activeSession) {
+    return (
+      mounted &&
       active &&
       current() &&
-      activeSession === target &&
-      value.visible &&
-      value.page_id !== undefined &&
-      target.started &&
-      target.last?.visible &&
-      target.last.page_id === value.page_id &&
-      target.dwellPageId === value.page_id
+      target != null &&
+      target === activeSession &&
+      !target.stopped &&
+      ((!isDocumentHidden() && sample.value?.visible === true) ||
+        target.queue.length > 0)
+    );
+  }
+
+  function schedulePeriodicTimer(expectedTarget = activeSession) {
+    clearPeriodicTimer();
+    if (
+      !expectedTarget ||
+      expectedTarget.pumping ||
+      !shouldSchedulePeriodic(expectedTarget)
     ) {
-      const resolvedPageNo = expectedPageNo ?? target.dwellPageNo;
-      if (hasServerVisitedList(latestResponse)) {
-        if (
-          isPageConfirmedInTask(latestResponse, value.page_id, resolvedPageNo)
-        ) {
-          target.dwellConfirmed = true;
-          clearConfirmTimer();
-        } else {
-          target.dwellConfirmed = false;
-        }
-      } else if (
-        target.localVisibleSince !== undefined &&
-        Date.now() - target.localVisibleSince >= MIN_LOCAL_DWELL_MS
+      return;
+    }
+    const base = PERIODIC_MIN_MS + Math.random() * PERIODIC_JITTER_MS;
+    const delay =
+      expectedTarget.failures > 0
+        ? Math.min(
+            MAX_BACKOFF_MS,
+            base * Math.pow(1.5, Math.min(expectedTarget.failures, 3)),
+          )
+        : base;
+    periodicTimer = setTimeout(() => {
+      periodicTimer = undefined;
+      triggerPeriodic(expectedTarget);
+    }, delay);
+  }
+
+  function evaluateDwellAfterSettle(
+    target: ParticipationSessionState,
+    settledItem: QueuedParticipationPacket,
+    latestResponse: ChapterTask | undefined,
+  ) {
+    const value = settledItem.packet;
+    if (
+      !active ||
+      !current() ||
+      activeSession !== target ||
+      target.stopped ||
+      !value.visible ||
+      value.page_id === undefined ||
+      !target.started ||
+      !target.last?.visible ||
+      target.last.page_id !== value.page_id ||
+      target.dwellPageId !== value.page_id
+    ) {
+      return;
+    }
+    const resolvedPageNo = settledItem.expectedPageNo ?? target.dwellPageNo;
+    if (hasServerVisitedList(latestResponse)) {
+      if (
+        isPageConfirmedInTask(latestResponse, value.page_id, resolvedPageNo)
       ) {
         target.dwellConfirmed = true;
         clearConfirmTimer();
+      } else {
+        target.dwellConfirmed = false;
       }
+    } else if (
+      target.localVisibleSince !== undefined &&
+      Date.now() - target.localVisibleSince >= MIN_LOCAL_DWELL_MS
+    ) {
+      target.dwellConfirmed = true;
+      clearConfirmTimer();
+    }
 
-      if (!target.dwellConfirmed && confirmTimer === undefined) {
-        const expectedPageId = value.page_id;
-        confirmTimer = setTimeout(() => {
-          confirmTimer = undefined;
-          if (
-            active &&
-            current() &&
-            activeSession === target &&
-            target.started &&
-            target.last?.visible &&
-            target.last.page_id === expectedPageId &&
-            !target.dwellConfirmed
-          ) {
-            observe();
-          }
-        }, DWELL_CONFIRM_MS);
-      }
+    if (!target.dwellConfirmed && confirmTimer === undefined) {
+      const expectedPageId = value.page_id;
+      confirmTimer = setTimeout(() => {
+        confirmTimer = undefined;
+        if (
+          active &&
+          current() &&
+          activeSession === target &&
+          !target.stopped &&
+          target.started &&
+          target.last?.visible &&
+          target.last.page_id === expectedPageId &&
+          !target.dwellConfirmed
+        ) {
+          triggerPeriodic(target);
+        }
+      }, DWELL_CONFIRM_MS);
     }
   }
 
-  function recordForSession(target: ParticipationSessionState, stop = false) {
-    if (!current()) return pending;
+  function pumpSessionQueue(target: ParticipationSessionState): Promise<void> {
+    if (target.pumping) return target.drainPromise;
+    if (!current() || target.queue.length === 0) {
+      return Promise.resolve();
+    }
+    if (activeSession === target) clearPeriodicTimer();
+    target.pumping = true;
+    const url = `/chapters/${target.chapterId}/materials/${target.materialId}/participation?classroom_id=${classroom}`;
+
+    const run = (async () => {
+      try {
+        await Promise.resolve();
+        while (target.queue.length > 0 && current()) {
+          const head = target.queue[0]!;
+          const task = await api.post<ChapterTask>(url, head.packet);
+          if (target.queue[0] === head) {
+            target.queue.shift();
+          }
+          target.failures = 0;
+          session.invalidateTasks?.();
+          if (!current()) return;
+          const normalizedTask: ChapterTask =
+            task.material_id === undefined
+              ? { ...task, material_id: target.materialId }
+              : task;
+          const rows = session.taskChapters.find(
+            (c) => c.id === target.chapterId,
+          )?.tasks;
+          const idx = rows?.findIndex((t) => t.id === normalizedTask.id) ?? -1;
+          if (rows && idx >= 0) {
+            rows[idx] = { ...rows[idx]!, ...normalizedTask };
+          }
+          if (active && activeSession === target) {
+            latestTask.value = normalizedTask;
+            error.value = "";
+          }
+          if (target.queue.length === 0) {
+            evaluateDwellAfterSettle(target, head, normalizedTask);
+          }
+        }
+      } catch (e) {
+        target.failures++;
+        if (active && current() && activeSession === target) {
+          error.value = e instanceof Error ? e.message : "学习进度保存失败";
+        }
+        throw e;
+      } finally {
+        target.pumping = false;
+        if (mounted && active && current() && activeSession === target && !target.stopped) {
+          if (target.failures === 0 && target.queue.length > 0) {
+            void pumpSessionQueue(target).catch(() => undefined);
+          } else if (target.failures === 0 && target.periodicPending) {
+            target.periodicPending = false;
+            triggerPeriodic(target);
+          } else {
+            schedulePeriodicTimer(target);
+          }
+        }
+      }
+    })();
+
+    target.drainPromise = run;
+    lastSessionDrain = run.catch(() => undefined);
+    return run;
+  }
+
+  function enqueueSnapshot(
+    target: ParticipationSessionState,
+    stop = false,
+    isPeriodic = false,
+  ): Promise<void> {
+    if (!current()) return target.drainPromise;
+
+    if (isPeriodic) {
+      if (target.pumping) {
+        if (!target.stopped) target.periodicPending = true;
+        return target.drainPromise;
+      }
+      if (target.queue.length > 0) {
+        if (!target.stopped && !isDocumentHidden() && sample.value?.visible === true) {
+          target.periodicPending = true;
+        }
+        return pumpSessionQueue(target);
+      }
+    }
+
+    if (stop && target.stopped) {
+      return target.queue.length > 0 ? pumpSessionQueue(target) : target.drainPromise;
+    }
+
+    target.periodicPending = false;
     const now = Date.now();
-    const next = activeSession === target ? sample.value : null;
-    const visible = !stop && !document.hidden && next?.visible === true;
+    const next = !stop && activeSession === target ? sample.value : null;
+    const visible = !stop && !isDocumentHidden() && next?.visible === true;
 
     let discardPrevious = false;
     const prevPageId = target.localVisiblePageId;
@@ -271,7 +379,16 @@ export function useChapterParticipation(
       target.dwellConfirmed = false;
     }
 
-    if (!visible && !target.started && !target.retry) return pending;
+    if (stop) {
+      target.stopped = true;
+    }
+
+    if (!visible && !target.started) {
+      if (activeSession === target && target.queue.length === 0) {
+        clearPeriodicTimer();
+      }
+      return target.queue.length > 0 ? pumpSessionQueue(target) : target.drainPromise;
+    }
 
     const cleanValue: ParticipationSample = visible
       ? { ...next!, visible: true }
@@ -289,25 +406,48 @@ export function useChapterParticipation(
     target.last = cleanValue;
     target.started = visible;
     const wireValue = toWireSample(cleanValue, discardPrevious);
-    const expectedPageNo = cleanValue.page_no;
-    pending = pending
-      .catch(() => undefined)
-      .then(() => sendForSession(target, wireValue, expectedPageNo));
-    void pending.catch((e) => {
-      if (active && current() && activeSession === target) {
-        error.value = e instanceof Error ? e.message : "学习进度保存失败";
-      }
+    target.queue.push({
+      packet: {
+        ...wireValue,
+        sequence: ++target.sequence,
+        session_id: target.sessionId,
+      },
+      expectedPageNo: cleanValue.page_no,
     });
-    return pending;
+    return pumpSessionQueue(target);
+  }
+
+  function triggerPeriodic(expectedTarget = activeSession) {
+    if (
+      !mounted ||
+      !active ||
+      !current() ||
+      !activeSession ||
+      activeSession !== expectedTarget ||
+      activeSession.stopped
+    ) {
+      return;
+    }
+    void enqueueSnapshot(activeSession, false, true).catch(() => undefined);
   }
 
   function record(stop = false) {
-    if (!activeSession) return pending;
-    return recordForSession(activeSession, stop);
+    if (!activeSession) return lastSessionDrain;
+    return enqueueSnapshot(activeSession, stop, false);
   }
 
-  function observe() {
-    void record().catch(() => undefined);
+  function observeBoundary() {
+    if (!activeSession || activeSession.stopped) return;
+    void enqueueSnapshot(activeSession, false, false).catch(() => undefined);
+  }
+
+  function retry() {
+    if (!activeSession) return;
+    if (activeSession.queue.length > 0) {
+      void pumpSessionQueue(activeSession).catch(() => undefined);
+      return;
+    }
+    triggerPeriodic(activeSession);
   }
 
   function syncTargetSession() {
@@ -322,16 +462,18 @@ export function useChapterParticipation(
       valid &&
       activeSession &&
       activeSession.chapterId === cId &&
-      activeSession.materialId === mId
+      activeSession.materialId === mId &&
+      !activeSession.stopped
     ) {
       return;
     }
     const previous = activeSession;
     activeSession = undefined;
     clearConfirmTimer();
+    clearPeriodicTimer();
     latestTask.value = null;
     if (previous && mounted && current()) {
-      void recordForSession(previous, true).catch(() => undefined);
+      void enqueueSnapshot(previous, true, false).catch(() => undefined);
     }
     if (valid) {
       activeSession = {
@@ -340,12 +482,18 @@ export function useChapterParticipation(
         sessionId: randomUUID(),
         sequence: 0,
         started: false,
+        stopped: false,
+        queue: [],
+        pumping: false,
+        drainPromise: Promise.resolve(),
         dwellConfirmed: false,
+        periodicPending: false,
+        failures: 0,
       };
     }
-    syncIntervalTimer();
     if (mounted && active && activeSession) {
-      observe();
+      observeBoundary();
+      schedulePeriodicTimer(activeSession);
     }
   }
 
@@ -365,32 +513,43 @@ export function useChapterParticipation(
       () => sample.value?.playing,
       () => sample.value?.playback_rate,
     ],
-    observe,
+    observeBoundary,
     { flush: "post" },
   );
 
   onMounted(() => {
     mounted = true;
     releaseReset = session.registerRestartPreparation(() => record(true));
-    unregister = session.registerParticipation(() => record(true));
-    document.addEventListener("visibilitychange", observe);
-    syncIntervalTimer();
+    unregister = session.registerParticipation((stop = true) => record(stop));
+    document.addEventListener("visibilitychange", observeBoundary);
     if (activeSession) {
-      observe();
+      observeBoundary();
+      schedulePeriodicTimer(activeSession);
     }
   });
 
   onBeforeUnmount(() => {
+    const closing = activeSession;
     active = false;
     mounted = false;
+    activeSession = undefined;
     clearConfirmTimer();
-    syncIntervalTimer();
+    clearPeriodicTimer();
     unregister?.();
-    document.removeEventListener("visibilitychange", observe);
-    void record(true)
+    document.removeEventListener("visibilitychange", observeBoundary);
+    const closingDrain = closing
+      ? enqueueSnapshot(closing, true, false)
+      : lastSessionDrain;
+    void closingDrain
       .catch(() => undefined)
       .finally(() => releaseReset?.());
   });
 
-  return { error, retry: observe, latestTask, flush: () => record(true) };
+  return {
+    error,
+    retry,
+    latestTask,
+    flush: () => record(false),
+    stop: () => record(true),
+  };
 }

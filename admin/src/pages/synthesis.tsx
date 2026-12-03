@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowUpRight, CheckCircle2, Clock, Eye,
   Headphones, History, NotebookPen, RefreshCw, Settings, XCircle,
@@ -16,6 +16,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { NarrationReview } from '@/features/materials/narration/review';
 import { NarrationPlayer } from '@/features/materials/narration/player';
 import { api, errorMessage } from '@/lib/api';
+import { useDebouncedQuery } from '@/lib/use-debounced-query';
+import { useVisibilityPoll } from '@/lib/use-visibility-poll';
 import { StudioTaskDetail, type StudioTaskRow } from "@/features/synthesis/studio-task-detail";
 import { displayMessage, KIND_LABELS, STATUS_LABELS, StudioJobActions, studioJobRetried } from "@/features/content-workspace/studio-job-list";
 import { formatTimestamp } from '@/lib/time';
@@ -79,6 +81,15 @@ export function Synthesis({ courseId, onOpenCourse, onOpenSettings }: SynthesisP
   return <SynthesisPage key={courseId ?? 'global'} courseId={courseId} onOpenCourse={onOpenCourse} onOpenSettings={onOpenSettings} />;
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProps) {
   const [query, setQuery] = useState(''), [status, setStatus] = useState('all');
   const [view, setView] = useState('running');
@@ -89,32 +100,56 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
   const [selectedStudio, setSelectedStudio] = useState<StudioTaskRow>();
   const commands = useTaskCommands(courseId, () => setRefresh(n => n + 1));
   const firstLoad = useRef(true);
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
+  const queryDebounce = useDebouncedQuery(query, { scopeKey: courseId ?? 'global' });
+  const committedQuery = queryDebounce.committed;
+  const [prevCommittedQuery, setPrevCommittedQuery] = useState(committedQuery);
+  let effectivePage = page;
+  if (prevCommittedQuery !== committedQuery) {
+    setPrevCommittedQuery(committedQuery);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
+  }
+
+  useVisibilityPoll(
+    async (signal) => {
       setRefreshing(true);
       try {
-        const params = new URLSearchParams({ query, status, view, page: String(page), size: String(size) });
-        const base = courseId === undefined ? "/admin/synthesis" : `/teacher/courses/${courseId}/synthesis`;
-        const result = await api.get<Overview>(`${base}?${params}`, controller.signal);
-        if (!controller.signal.aborted) {
+        const params = new URLSearchParams({
+          query: committedQuery,
+          status,
+          view,
+          page: String(effectivePage),
+          size: String(size),
+        });
+        const base = courseId === undefined ? '/admin/synthesis' : `/teacher/courses/${courseId}/synthesis`;
+        const result = await api.get<Overview>(`${base}?${params}`, signal);
+        if (!signal.aborted) {
+          const maxPage = Math.max(1, Math.ceil((result.total || 0) / size));
+          if (effectivePage > maxPage) {
+            setError('');
+            setPage(maxPage);
+            return;
+          }
           setData(result);
           setError('');
           setUpdatedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
           firstLoad.current = false;
         }
-      } catch (e) { if (!controller.signal.aborted) setError(errorMessage(e)); }
-      finally {
-        if (!controller.signal.aborted) {
+      } catch (e) {
+        if (!signal.aborted && !isAbortError(e)) setError(errorMessage(e));
+        throw e;
+      } finally {
+        if (!signal.aborted) {
           setRefreshing(false);
-          timer = setTimeout(() => void load(), 5000);
         }
       }
-    }
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [courseId, query, status, view, page, size, refresh]);
+    },
+    {
+      enabled: true,
+      intervalMs: 5000,
+      scopeKey: `${courseId ?? 'global'}|${committedQuery}|${status}|${view}|${effectivePage}|${size}|${refresh}`,
+    },
+  );
 
   function focusFilter(nextView: 'running' | 'history', nextStatus: string) {
     setView(nextView);
@@ -189,7 +224,20 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
       </TabsList>
     </Tabs>
     <div className="mb-4 flex flex-wrap items-center gap-3">
-      <Input className="max-w-sm" aria-label="搜索任务或资料名称" placeholder="搜索任务或资料名称" value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} />
+      <Input
+        className="max-w-sm"
+        aria-label="搜索任务或资料名称"
+        placeholder="搜索任务或资料名称"
+        value={query}
+        {...queryDebounce.compositionProps}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            queryDebounce.flush();
+          }
+        }}
+        onChange={e => setQuery(e.target.value)}
+      />
       {view === 'history' && <SelectField aria-label="任务状态" value={status} onValueChange={v => { setStatus(v); setPage(1); }}>
         <option value="all">全部状态</option>{Object.entries(statuses).filter(([key]) => key !== 'running' && key !== 'cancelling').map(([key, label]) => <option value={key} key={key}>{label}</option>)}
       </SelectField>}
@@ -268,8 +316,8 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
           </TableRow>;
         })}</TableBody>
       </ManagementTable>}
-      {!data.items.length && <div className="surface"><ListEmpty title={view === "running" ? "没有进行中的任务" : "暂无执行记录"} filtered={Boolean(query.trim()) || status !== "all"} reset={() => { setQuery(""); setStatus("all"); setPage(1); }} /></div>}
-      <Pager total={data.total} page={page} size={size} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} />
+      {!data.items.length && <div className="surface"><ListEmpty title={view === "running" ? "没有进行中的任务" : "暂无执行记录"} filtered={Boolean(query.trim()) || Boolean(committedQuery.trim()) || status !== "all"} reset={() => { setQuery(""); queryDebounce.flush(""); setStatus("all"); setPage(1); }} /></div>}
+      <Pager total={data.total} page={effectivePage} size={size} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} />
     </div>}
     <p className="hint mt-3">每 5 秒自动更新执行状态。</p>
     {courseId !== undefined && review && <NarrationReview courseId={courseId} materialId={review.material_id} title={review.title} onClose={() => { setReview(undefined); setRefresh(n => n + 1); }} />}
@@ -294,23 +342,26 @@ function RunDetailDialog({task, courseId, onRequest, onReview, onListen, onOpenC
   close: () => void;
 }) {
   const [detail, setDetail] = useState(task), [error, setError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
+  useVisibilityPoll(
+    async (signal) => {
       try {
         const base = courseId === undefined ? '/admin/synthesis' : `/teacher/courses/${courseId}/synthesis`;
-        const row = await api.get<Task>(`${base}/runs/${task.id}`, controller.signal);
-        if (controller.signal.aborted) return;
-        setDetail(row); setError('');
-        if (row.status === 'running' || row.status === 'cancelling') timer = setTimeout(load, 4000);
+        const row = await api.get<Task>(`${base}/runs/${task.id}`, signal);
+        if (signal.aborted) return false;
+        setDetail(row);
+        setError('');
+        return row.status === 'running' || row.status === 'cancelling';
       } catch (cause) {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
+        if (!signal.aborted && !isAbortError(cause)) setError(errorMessage(cause));
+        throw cause;
       }
-    }
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [courseId, task.id]);
+    },
+    {
+      enabled: true,
+      intervalMs: 4000,
+      scopeKey: `${courseId ?? 'global'}:${task.id}`,
+    },
+  );
   const duration = formatDuration(detail.started_at, detail.finished_at);
   const actions = <>
     {onReview && <Button variant="outline" size="sm" disabled={detail.material_available === false} onClick={() => onReview(detail)}><NotebookPen />打开课件审校</Button>}

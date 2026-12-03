@@ -146,17 +146,184 @@ export function mapPreviewLayout(mapKey: string, width: number, height: number, 
     offsetY: (height - bounds.height * 16 * scale) / 2 - bounds.y * 16 * scale };
 }
 
-function loadPreviewImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    const cleanup = () => { image.onload = null; image.onerror = null; signal?.removeEventListener("abort", abort); };
-    const abort = () => { cleanup(); reject(new DOMException("地图预览已取消", "AbortError")); };
-    if (signal?.aborted) { abort(); return; }
-    signal?.addEventListener("abort", abort, { once: true });
-    image.onload = () => { cleanup(); resolve(image); };
-    image.onerror = () => { cleanup(); reject(new Error("地图预览素材加载失败。")); };
-    image.src = url;
+const MAX_PARSED_MAP_CACHE = 8;
+const MAX_TEXTURE_CACHE = 160;
+const MAX_PREVIEW_BITMAP_CACHE = 8;
+
+const parsedMapCache = new Map<string, RenderMap>();
+const inFlightMaps = new Map<string, Promise<RenderMap>>();
+const decodedTextureCache = new Map<string, HTMLImageElement>();
+const inFlightTextures = new Map<string, Promise<HTMLImageElement>>();
+const previewBitmapCache = new Map<string, HTMLCanvasElement>();
+
+function getLru<K, V>(cache: Map<K, V>, key: K): V | undefined {
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+  }
+  return hit;
+}
+
+function setLru<K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  limit: number,
+  onEvict?: (evicted: V) => void,
+) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limit) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = cache.get(oldestKey);
+    cache.delete(oldestKey);
+    if (evicted !== undefined) onEvict?.(evicted);
+  }
+}
+
+let previewCacheEpoch = 0;
+
+export function clearMapPreviewCache() {
+  previewCacheEpoch += 1;
+  parsedMapCache.clear();
+  inFlightMaps.clear();
+  decodedTextureCache.clear();
+  inFlightTextures.clear();
+  for (const bitmap of previewBitmapCache.values()) {
+    bitmap.width = 0;
+    bitmap.height = 0;
+  }
+  previewBitmapCache.clear();
+}
+
+function mapPreviewAbortError() {
+  return new DOMException("地图预览已取消", "AbortError");
+}
+
+function racePreviewAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(mapPreviewAbortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(mapPreviewAbortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
   });
+}
+
+function loadRawPreviewImage(
+  url: string,
+  callerEpoch = previewCacheEpoch,
+): Promise<HTMLImageElement> {
+  if (callerEpoch === previewCacheEpoch) {
+    const cached = getLru(decodedTextureCache, url);
+    if (cached) return Promise.resolve(cached);
+    const existing = inFlightTextures.get(url);
+    if (existing) return existing;
+  }
+  const requestEpoch = callerEpoch;
+  let settleResolve!: (img: HTMLImageElement) => void;
+  let settleReject!: (err: Error) => void;
+  const pending = new Promise<HTMLImageElement>((resolve, reject) => {
+    settleResolve = resolve;
+    settleReject = reject;
+  });
+  if (requestEpoch === previewCacheEpoch) {
+    inFlightTextures.set(url, pending);
+  }
+  const image = new Image();
+  image.onload = () => {
+    image.onload = null;
+    image.onerror = null;
+    if (inFlightTextures.get(url) === pending) {
+      inFlightTextures.delete(url);
+    }
+    if (requestEpoch === previewCacheEpoch) {
+      setLru(decodedTextureCache, url, image, MAX_TEXTURE_CACHE);
+    }
+    settleResolve(image);
+  };
+  image.onerror = () => {
+    image.onload = null;
+    image.onerror = null;
+    if (inFlightTextures.get(url) === pending) {
+      inFlightTextures.delete(url);
+    }
+    settleReject(new Error("地图预览素材加载失败。"));
+  };
+  image.src = url;
+  return pending;
+}
+
+function loadPreviewImage(
+  url: string,
+  signal?: AbortSignal,
+  callerEpoch = previewCacheEpoch,
+): Promise<HTMLImageElement> {
+  return racePreviewAbort(loadRawPreviewImage(url, callerEpoch), signal);
+}
+
+function loadParsedPreviewMap(
+  mapAsset: string,
+  assetHref: (path: string) => string,
+  signal?: AbortSignal,
+): Promise<RenderMap> {
+  const href = assetHref(mapAsset);
+  const cached = getLru(parsedMapCache, href);
+  if (cached) {
+    return signal?.aborted ? Promise.reject(mapPreviewAbortError()) : Promise.resolve(cached);
+  }
+  let pending = inFlightMaps.get(href);
+  if (!pending) {
+    const requestEpoch = previewCacheEpoch;
+    const task = (async () => {
+      const response = await fetch(href);
+      if (!response.ok) throw new Error("地图预览加载失败。");
+      const parsed = parseRenderMap(await response.json(), mapAsset);
+      if (requestEpoch === previewCacheEpoch) {
+        setLru(parsedMapCache, href, parsed, MAX_PARSED_MAP_CACHE);
+      }
+      return parsed;
+    })().finally(() => {
+      if (inFlightMaps.get(href) === task) inFlightMaps.delete(href);
+    });
+    pending = task;
+    inFlightMaps.set(href, task);
+  }
+  return racePreviewAbort(pending, signal);
+}
+
+function renderMapToContext(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  layout: ReturnType<typeof mapPreviewLayout>,
+  map: RenderMap,
+  images: ReadonlyMap<string, HTMLImageElement>,
+) {
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = "#14231f";
+  context.fillRect(0, 0, width, height);
+  context.save();
+  context.translate(layout.offsetX, layout.offsetY);
+  context.scale(layout.scale, layout.scale);
+  context.imageSmoothingEnabled = false;
+  drawTileLayers(context, map, images);
+  for (const prop of [...map.props].sort((a, b) => a.depth - b.depth)) {
+    const image = images.get(prop.textureUrl);
+    if (image) drawRenderProp(context, prop, image);
+  }
+  context.restore();
 }
 
 export async function paintMapPreview(
@@ -168,25 +335,65 @@ export async function paintMapPreview(
 ): Promise<void> {
   const config = getMapPreviewConfig(mapKey);
   if (!config.asset) throw new Error("此地图尚未配置真实素材。");
-  const response = await fetch(assetHref(config.asset), { signal });
-  if (!response.ok) throw new Error("地图预览加载失败。");
-  const map = parseRenderMap(await response.json(), config.asset);
-  const images = new Map(await Promise.all(mapTextureUrls(map).map(async url => [url, await loadPreviewImage(assetHref(url), signal)] as const)));
+  if (signal?.aborted) throw mapPreviewAbortError();
+  const requestEpoch = previewCacheEpoch;
+  const layout = mapPreviewLayout(mapKey, canvas.width, canvas.height, previewBounds);
+  const bounds = layout.bounds;
+  const previewKey = `${assetHref(config.asset)}|${assetHref("/assets/pixel/_probe.png")}|${canvas.width}x${canvas.height}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
+
+  const cachedBitmap =
+    canvas.width > 0 && canvas.height > 0 ? getLru(previewBitmapCache, previewKey) : undefined;
+  if (cachedBitmap) {
+    if (signal?.aborted) return;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("无法显示地图预览。");
+    if (typeof context.drawImage === "function") {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = false;
+      context.drawImage(cachedBitmap, 0, 0);
+      return;
+    }
+  }
+
+  const map = await loadParsedPreviewMap(config.asset, assetHref, signal);
+  const images = new Map(
+    await Promise.all(
+      mapTextureUrls(map).map(
+        async (url) => [url, await loadPreviewImage(assetHref(url), signal, requestEpoch)] as const,
+      ),
+    ),
+  );
   if (signal?.aborted) return;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法显示地图预览。");
-  const layout = mapPreviewLayout(mapKey, canvas.width, canvas.height, previewBounds);
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = "#14231f";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.save();
-  context.translate(layout.offsetX, layout.offsetY);
-  context.scale(layout.scale, layout.scale);
-  context.imageSmoothingEnabled = false;
-  drawTileLayers(context, map, images);
-  for (const prop of [...map.props].sort((a, b) => a.depth - b.depth)) {
-    const image = images.get(prop.textureUrl);
-    if (image) drawRenderProp(context, prop, image);
+
+  if (
+    typeof document !== "undefined" &&
+    canvas.width > 0 &&
+    canvas.height > 0 &&
+    typeof context.drawImage === "function"
+  ) {
+    const offscreen = document.createElement("canvas");
+    offscreen.width = canvas.width;
+    offscreen.height = canvas.height;
+    const offCtx = offscreen.getContext("2d");
+    if (offCtx && offCtx !== context && typeof offCtx.drawImage === "function" && typeof offCtx.save === "function") {
+      renderMapToContext(offCtx, canvas.width, canvas.height, layout, map, images);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = false;
+      context.drawImage(offscreen, 0, 0);
+      if (requestEpoch === previewCacheEpoch) {
+        setLru(previewBitmapCache, previewKey, offscreen, MAX_PREVIEW_BITMAP_CACHE, (evicted) => {
+          evicted.width = 0;
+          evicted.height = 0;
+        });
+      } else {
+        offscreen.width = 0;
+        offscreen.height = 0;
+      }
+      return;
+    }
   }
-  context.restore();
+
+  renderMapToContext(context, canvas.width, canvas.height, layout, map, images);
 }

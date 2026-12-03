@@ -8,6 +8,7 @@ import {
   FilterX,
   Layers,
   RefreshCw,
+  Search,
   Users,
   X,
 } from "lucide-react";
@@ -17,12 +18,12 @@ import {
   ListEmpty,
   PageHeader,
   Pager,
-  TableSearch,
 } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Card,
   CardAction,
@@ -54,6 +55,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useDebouncedQuery } from "@/lib/use-debounced-query";
 import { useResource } from "@/lib/use-resource";
 import {
   formatRate,
@@ -158,6 +160,11 @@ export function MistakesPage({
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
+  const searchDebounce = useDebouncedQuery(search, {
+    scopeKey: `${courseId}:${classroomId ?? "all"}`,
+  });
+  const committedSearch = searchDebounce.committed;
+  const [prevCommittedSearch, setPrevCommittedSearch] = useState(committedSearch);
   const [detailQuestion, setDetailQuestion] = useState<MistakeQuestionItem | null>(null);
   const [prevScope, setPrevScope] = useState({ courseId, classroomId });
   const [filterMeta, setFilterMeta] = useState<{
@@ -172,10 +179,17 @@ export function MistakesPage({
     chapters: [],
   });
 
+  let effectivePage = page;
   if (prevScope.courseId !== courseId || prevScope.classroomId !== classroomId) {
     setPrevScope({ courseId, classroomId });
-    setPage(1);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
     setDetailQuestion(null);
+  }
+  if (prevCommittedSearch !== committedSearch) {
+    setPrevCommittedSearch(committedSearch);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
   }
 
   useEffect(() => {
@@ -191,12 +205,12 @@ export function MistakesPage({
     if (source !== "all") params.set("source", source);
     if (chapterId !== null) params.set("chapter_id", String(chapterId));
     if (knowledgePointId !== null) params.set("knowledge_point_id", String(knowledgePointId));
-    const trimmed = search.trim();
+    const trimmed = committedSearch.trim();
     if (trimmed) params.set("search", trimmed);
-    params.set("page", String(page));
+    params.set("page", String(effectivePage));
     params.set("size", String(size));
     return `/teacher/courses/${courseId}/analytics/mistakes?${params}`;
-  }, [courseId, classroomId, source, chapterId, knowledgePointId, search, page, size]);
+  }, [courseId, classroomId, source, chapterId, knowledgePointId, committedSearch, effectivePage, size]);
 
   const report = useResource<MistakesReport>(requestPath);
 
@@ -250,7 +264,8 @@ export function MistakesPage({
     source !== "all" ||
     chapterId !== null ||
     knowledgePointId !== null ||
-    Boolean(search.trim());
+    Boolean(search.trim()) ||
+    Boolean(committedSearch.trim());
 
   const activeKpChipLabel =
     selectedKpTitle ||
@@ -273,6 +288,7 @@ export function MistakesPage({
     setKnowledgePointId(null);
     setSelectedKpTitle("");
     setSearch("");
+    searchDebounce.flush("");
     setPage(1);
   }
 
@@ -405,16 +421,23 @@ export function MistakesPage({
             ))}
           </SelectField>
 
-          <TableSearch
-            label="搜索错题或知识点"
-            placeholder="搜索题目、题干或知识点"
-            value={search}
-            maxLength={200}
-            onValueChange={(value) => {
-              setSearch(value);
-              setPage(1);
-            }}
-          />
+          <div className="search">
+            <Search size={16} aria-hidden="true" />
+            <Input
+              aria-label="搜索错题或知识点"
+              placeholder="搜索题目、题干或知识点"
+              value={search}
+              maxLength={200}
+              {...searchDebounce.compositionProps}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  searchDebounce.flush();
+                }
+              }}
+              onChange={(e) => setSearch(e.target.value.slice(0, 200))}
+            />
+          </div>
 
           {knowledgePointId !== null && (
             <Badge variant="secondary" className="gap-1.5 pr-1">

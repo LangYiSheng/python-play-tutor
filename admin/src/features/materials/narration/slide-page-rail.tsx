@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, FileCheck2, Layers, List } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
@@ -129,7 +129,104 @@ export interface SlideInsertedPageEntry {
   required: boolean;
 }
 
-export function SlidePageRail({
+const EMPTY_POINTS: readonly KnowledgePointItem[] = [];
+const EMPTY_INSERTED: readonly SlideInsertedPageEntry[] = [];
+
+const SlidePageRailItem = memo(function SlidePageRailItem({
+  item,
+  active,
+  indented,
+  fullHeight,
+  points,
+  attached,
+  armedInsertedId,
+  onSelectPage,
+  onInsertedClick,
+  onInsertedDoubleClick,
+  onInsertedBlur,
+}: {
+  item: NarrationPage;
+  active: boolean;
+  indented: boolean;
+  fullHeight: boolean;
+  points: readonly KnowledgePointItem[];
+  attached: readonly SlideInsertedPageEntry[];
+  armedInsertedId: number | null;
+  onSelectPage: (pageNo: number) => void;
+  onInsertedClick: (insertedPageId: number) => void;
+  onInsertedDoubleClick: (insertedPageId: number) => void;
+  onInsertedBlur: (insertedPageId: number) => void;
+}) {
+  const dot = pageStatusDot(item.narration?.status);
+  const kpSuffix = points.length ? ` · 知识点：${points.map((p) => p.title).join("、")}` : "";
+  return (
+    <Fragment>
+      <button
+        type="button"
+        aria-current={active}
+        title={`第 ${item.page_no} 页 · ${dot.label}${kpSuffix}`}
+        className={`flex min-w-0 shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
+          indented ? "pl-3" : ""
+        } ${
+          active ? "border-primary bg-primary/5 font-medium text-foreground" : "border-transparent hover:bg-muted"
+        }`}
+        onClick={() => onSelectPage(item.page_no)}
+      >
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0 tabular-nums">第 {item.page_no} 页</span>
+          {indented && points.length > 1 && (
+            <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">+{points.length - 1}</span>
+          )}
+        </span>
+        {fullHeight ? (
+          <span className={`size-2 shrink-0 rounded-full ${dot.color}`} aria-label={dot.label} />
+        ) : (
+          <StatusBadge status={item.narration?.status} />
+        )}
+      </button>
+      {attached.map((entry) => {
+        const isArmed = armedInsertedId === entry.id;
+        return (
+          <button
+            key={`inserted-${entry.id}`}
+            type="button"
+            aria-pressed={isArmed}
+            title={`第 ${item.page_no} 页后的随堂练习（${entry.questionCount} 题${entry.required ? " · 必答" : ""}），再点一次或双击前往编辑`}
+            className={`flex min-w-0 shrink-0 flex-col items-stretch gap-0.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
+              indented ? "pl-3" : ""
+            } ${
+              isArmed
+                ? "border-primary bg-primary/10 font-medium text-foreground"
+                : "border-primary/20 bg-primary/[0.03] text-foreground/85 hover:border-primary/40 hover:bg-primary/[0.07]"
+            }`}
+            onClick={() => onInsertedClick(entry.id)}
+            onDoubleClick={() => onInsertedDoubleClick(entry.id)}
+            onBlur={() => onInsertedBlur(entry.id)}
+          >
+            <span className="flex min-w-0 items-center justify-between gap-1.5">
+              <span className="flex min-w-0 items-center gap-1">
+                <FileCheck2 size={12} className="shrink-0 text-primary" aria-hidden="true" />
+                <span className="min-w-0 truncate">{entry.title}</span>
+              </span>
+              {entry.questionCount > 0 && (
+                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                  {entry.questionCount}题
+                </span>
+              )}
+            </span>
+            {isArmed && (
+              <span className="text-[10px] font-normal text-primary">
+                再点一次前往编辑随堂练习
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </Fragment>
+  );
+});
+
+export const SlidePageRail = memo(function SlidePageRail({
   pages,
   pageNo,
   onSelectPage,
@@ -156,6 +253,12 @@ export function SlidePageRail({
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [armedInsertedId, setArmedInsertedId] = useState<number | null>(null);
+  const armedInsertedIdRef = useRef<number | null>(null);
+  armedInsertedIdRef.current = armedInsertedId;
+  const onSelectPageRef = useRef(onSelectPage);
+  onSelectPageRef.current = onSelectPage;
+  const onOpenInsertedPageRef = useRef(onOpenInsertedPage);
+  onOpenInsertedPageRef.current = onOpenInsertedPage;
   const skipNextDblClickRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const grouped = hasKnowledgeGroups && railMode === "knowledge";
@@ -168,6 +271,8 @@ export function SlidePageRail({
     setArmedInsertedId(null);
   }, [pageNo, grouped]);
 
+  const activeGroupCollapsed = Boolean(activeGroupKey && collapsed[activeGroupKey]);
+
   useEffect(() => {
     if (!activeGroupKey) return;
     setCollapsed((prev) => {
@@ -176,14 +281,15 @@ export function SlidePageRail({
       delete next[activeGroupKey];
       return next;
     });
-  }, [activeGroupKey]);
+  }, [activeGroupKey, pageNo]);
 
   useEffect(() => {
+    if (activeGroupCollapsed) return;
     const el = listRef.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]');
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ block: "nearest" });
     }
-  }, [pageNo, grouped]);
+  }, [pageNo, grouped, activeGroupCollapsed]);
 
   const hasOtherGroups = grouped && groups.some((g) => g.key !== activeGroupKey);
   const othersCollapsed = hasOtherGroups && groups.every((g) => g.key === activeGroupKey || Boolean(collapsed[g.key]));
@@ -201,7 +307,7 @@ export function SlidePageRail({
     }
   }
 
-  function openInsertedPageOnce(insertedPageId: number, fromClick: boolean) {
+  const openInsertedPageOnce = useCallback((insertedPageId: number, fromClick: boolean) => {
     if (fromClick) {
       skipNextDblClickRef.current = insertedPageId;
       window.setTimeout(() => {
@@ -213,98 +319,62 @@ export function SlidePageRail({
       skipNextDblClickRef.current = null;
     }
     setArmedInsertedId(null);
-    onOpenInsertedPage?.(insertedPageId);
-  }
+    onOpenInsertedPageRef.current?.(insertedPageId);
+  }, []);
 
-  function handleInsertedClick(insertedPageId: number) {
-    if (armedInsertedId === insertedPageId) {
-      openInsertedPageOnce(insertedPageId, true);
-    } else {
-      setArmedInsertedId(insertedPageId);
-    }
-  }
+  const handleSelectPageItem = useCallback((targetPageNo: number) => {
+    setArmedInsertedId(null);
+    onSelectPageRef.current(targetPageNo);
+  }, []);
 
-  function handleInsertedDoubleClick(insertedPageId: number) {
-    if (skipNextDblClickRef.current === insertedPageId) {
-      skipNextDblClickRef.current = null;
-      return;
-    }
-    openInsertedPageOnce(insertedPageId, false);
-  }
+  const handleInsertedClick = useCallback(
+    (insertedPageId: number) => {
+      if (armedInsertedIdRef.current === insertedPageId) {
+        openInsertedPageOnce(insertedPageId, true);
+      } else {
+        setArmedInsertedId(insertedPageId);
+      }
+    },
+    [openInsertedPageOnce],
+  );
+
+  const handleInsertedDoubleClick = useCallback(
+    (insertedPageId: number) => {
+      if (skipNextDblClickRef.current === insertedPageId) {
+        skipNextDblClickRef.current = null;
+        return;
+      }
+      openInsertedPageOnce(insertedPageId, false);
+    },
+    [openInsertedPageOnce],
+  );
+
+  const handleInsertedBlur = useCallback((insertedPageId: number) => {
+    setArmedInsertedId((prev) => (prev === insertedPageId ? null : prev));
+  }, []);
 
   function renderPageButton(item: NarrationPage, indented: boolean) {
-    const dot = pageStatusDot(item.narration?.status);
-    const pts = pointsByPage.get(item.page_no) ?? [];
-    const kpSuffix = pts.length ? ` · 知识点：${pts.map((p) => p.title).join("、")}` : "";
-    const active = item.page_no === pageNo;
-    const attached = insertedPagesByAfterPage?.get(item.page_no) ?? [];
+    const pts = pointsByPage.get(item.page_no) ?? EMPTY_POINTS;
+    const attached = insertedPagesByAfterPage?.get(item.page_no) ?? EMPTY_INSERTED;
+    const itemArmedId =
+      armedInsertedId !== null && attached.some((entry) => entry.id === armedInsertedId)
+        ? armedInsertedId
+        : null;
     return (
-      <Fragment key={item.page_no}>
-        <button
-          type="button"
-          aria-current={active}
-          title={`第 ${item.page_no} 页 · ${dot.label}${kpSuffix}`}
-          className={`flex min-w-0 shrink-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
-            indented ? "pl-3" : ""
-          } ${
-            active ? "border-primary bg-primary/5 font-medium text-foreground" : "border-transparent hover:bg-muted"
-          }`}
-          onClick={() => {
-            setArmedInsertedId(null);
-            onSelectPage(item.page_no);
-          }}
-        >
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="shrink-0 tabular-nums">第 {item.page_no} 页</span>
-            {indented && pts.length > 1 && (
-              <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">+{pts.length - 1}</span>
-            )}
-          </span>
-          {fullHeight ? (
-            <span className={`size-2 shrink-0 rounded-full ${dot.color}`} aria-label={dot.label} />
-          ) : (
-            <StatusBadge status={item.narration?.status} />
-          )}
-        </button>
-        {attached.map((entry) => {
-          const isArmed = armedInsertedId === entry.id;
-          return (
-            <button
-              key={`inserted-${entry.id}`}
-              type="button"
-              aria-pressed={isArmed}
-              title={`第 ${item.page_no} 页后的随堂练习（${entry.questionCount} 题${entry.required ? " · 必答" : ""}），再点一次或双击前往编辑`}
-              className={`flex min-w-0 shrink-0 flex-col items-stretch gap-0.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
-                indented ? "pl-3" : ""
-              } ${
-                isArmed
-                  ? "border-primary bg-primary/10 font-medium text-foreground"
-                  : "border-primary/20 bg-primary/[0.03] text-foreground/85 hover:border-primary/40 hover:bg-primary/[0.07]"
-              }`}
-              onClick={() => handleInsertedClick(entry.id)}
-              onDoubleClick={() => handleInsertedDoubleClick(entry.id)}
-              onBlur={() => setArmedInsertedId((prev) => (prev === entry.id ? null : prev))}
-            >
-              <span className="flex min-w-0 items-center justify-between gap-1.5">
-                <span className="flex min-w-0 items-center gap-1">
-                  <FileCheck2 size={12} className="shrink-0 text-primary" aria-hidden="true" />
-                  <span className="min-w-0 truncate">{entry.title}</span>
-                </span>
-                {entry.questionCount > 0 && (
-                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-                    {entry.questionCount}题
-                  </span>
-                )}
-              </span>
-              {isArmed && (
-                <span className="text-[10px] font-normal text-primary">
-                  再点一次前往编辑随堂练习
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </Fragment>
+      <SlidePageRailItem
+        key={item.page_no}
+        item={item}
+        active={item.page_no === pageNo}
+        indented={indented}
+        fullHeight={fullHeight}
+        points={pts}
+        attached={attached}
+        armedInsertedId={itemArmedId}
+        onSelectPage={handleSelectPageItem}
+        onInsertedClick={handleInsertedClick}
+        onInsertedDoubleClick={handleInsertedDoubleClick}
+        onInsertedBlur={handleInsertedBlur}
+      />
     );
   }
 
@@ -451,4 +521,4 @@ export function SlidePageRail({
       </div>
     </div>
   );
-}
+});

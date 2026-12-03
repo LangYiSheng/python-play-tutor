@@ -121,7 +121,7 @@ it("renders PPT knowledge graph in tree/radial/list views and triggers AI extrac
   render(<KnowledgeGraph courseId={12} />);
 
   // Tree view renders SVG with PPT section + knowledge point nodes and keeps chapter/section names free of numbering prefixes
-  expect(await screen.findByRole("img", { name: "PPT 知识点图谱画布" })).toBeVisible();
+  expect(await screen.findByRole("group", { name: "PPT 知识点图谱画布" })).toBeVisible();
   expect(screen.queryByText(/第 1 章 ·/)).not.toBeInTheDocument();
   expect(screen.queryByText(/1\.1/)).not.toBeInTheDocument();
   expect(screen.getByText("变量")).toBeVisible();

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import hashlib
 import json
+import logging
 import re
+import shutil
 import tempfile
 from pathlib import Path
+from typing import Any, BinaryIO
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
@@ -24,6 +29,7 @@ from app.materials.uploads import KINDS, MAX_UPLOAD, UploadValidationError, vali
 from app.models import Chapter, Material, MaterialChapter, User
 from app.teacher_scope import commit_content, new_stable_id, own_course, require_scope, teacher_instance_id
 
+log = logging.getLogger(__name__)
 AUTO_CHAPTER_KINDS = {"presentation", "pdf"}
 _CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _CN_CHAPTER_RE = re.compile(r"第\s*([零〇一二两三四五六七八九十百\d]+)\s*章")
@@ -129,6 +135,277 @@ def ensure_chapter_for_material(
     return chapter, True
 
 
+def _safe_delete_storage_key(key: str) -> None:
+    try:
+        get_storage().delete(key)
+    except Exception:  # noqa: BLE001 -- best-effort orphan cleanup after DB rollback
+        pass
+
+
+def cleanup_staged_keys(keys: list[str]) -> None:
+    if not keys:
+        return
+    storage = get_storage()
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 -- best-effort orphan cleanup after DB rollback
+            pass
+
+
+async def await_upload_thread(func, /, *args, **kwargs):
+    """Run blocking work in a worker thread and wait for completion before propagating cancellation."""
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    fut = loop.run_in_executor(None, functools.partial(ctx.run, func, *args, **kwargs))
+    cancelled = False
+    while True:
+        try:
+            res = await asyncio.shield(fut)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return res
+
+
+def create_upload_tempdir(prefix: str, owned_tempdirs: list[Path] | None = None) -> Path:
+    path = Path(tempfile.mkdtemp(prefix=prefix, dir=storage_root()))
+    if owned_tempdirs is not None:
+        owned_tempdirs.append(path)
+    return path
+
+
+def remove_upload_tempdir(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def cleanup_upload_tempdirs(owned_tempdirs: list[Path]) -> None:
+    while owned_tempdirs:
+        path = owned_tempdirs.pop()
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _open_spool_file(path: Path) -> BinaryIO:
+    return path.open("wb")
+
+
+def _write_spool_chunk(stream: BinaryIO, digest: Any, data: bytes) -> None:
+    digest.update(data)
+    stream.write(data)
+
+
+def _close_spool_file(stream: BinaryIO | None) -> None:
+    if stream is not None:
+        try:
+            stream.flush()
+        finally:
+            stream.close()
+
+
+async def spool_upload_file(upload: UploadFile, dest: Path, max_limit: int) -> tuple[int, str, bool]:
+    """Stream an UploadFile to disk without performing synchronous disk I/O on the event loop."""
+    size = 0
+    digest = hashlib.sha256()
+    oversize = False
+    buf = bytearray()
+    stream: BinaryIO | None = await await_upload_thread(_open_spool_file, dest)
+    try:
+        while chunk := await upload.read(65536):
+            size += len(chunk)
+            if size > max_limit:
+                oversize = True
+                break
+            buf.extend(chunk)
+            if len(buf) >= 262144:
+                payload = bytes(buf)
+                buf.clear()
+                await await_upload_thread(_write_spool_chunk, stream, digest, payload)
+        if not oversize and buf:
+            payload = bytes(buf)
+            buf.clear()
+            await await_upload_thread(_write_spool_chunk, stream, digest, payload)
+    finally:
+        await await_upload_thread(_close_spool_file, stream)
+    return size, digest.hexdigest(), oversize
+
+
+def _preflight_single_upload(
+    db: Session,
+    user: User,
+    course_id: int,
+    material_id: int | None,
+    suffix: str,
+    selected_chapters: list[int] | None,
+) -> None:
+    from app.curriculum import authoring_chapter
+    from app.models import CourseInstance
+
+    try:
+        fresh_user = db.get(User, user.id, populate_existing=True) or user
+        course = db.get(CourseInstance, course_id, populate_existing=True)
+        if course is None:
+            raise HTTPException(404, "课程不存在")
+        if fresh_user.role != "admin" and course.teacher_id != fresh_user.id:
+            raise HTTPException(403, "只能管理自己的课程")
+        instance_id = course.id
+        if selected_chapters is not None:
+            for chapter_id in selected_chapters:
+                authoring_chapter(db, fresh_user, chapter_id, instance_id)
+        if material_id is not None:
+            material = db.get(Material, material_id, populate_existing=True)
+            if not material or (material.owner_id != fresh_user.id and fresh_user.role != "admin"):
+                raise HTTPException(403, "只能更新自己上传的资料")
+            require_scope(material, instance_id)
+            if material.kind != KINDS[suffix]:
+                raise HTTPException(422, "替换文件必须保留材料类型")
+            if selected_chapters is not None:
+                validate_material_links(db, material.id, selected_chapters)
+    finally:
+        if db.in_transaction():
+            db.commit()
+
+
+def _validate_and_stage_single(path: Path, suffix: str, owned_keys: list[str] | None = None) -> str:
+    validate_upload(path, suffix)
+    key = f"materials/{uuid4().hex}{suffix}"
+    if owned_keys is not None:
+        owned_keys.append(key)
+    try:
+        get_storage().put(key, path)
+    except BaseException:
+        _safe_delete_storage_key(key)
+        if owned_keys is not None and key in owned_keys:
+            owned_keys.remove(key)
+        raise
+    return key
+
+
+def _commit_single_upload(
+    db: Session,
+    *,
+    user: User,
+    course_id: int,
+    title: str,
+    name: str,
+    suffix: str,
+    size: int,
+    sha256_hex: str,
+    key: str,
+    material_id: int | None,
+    selected_chapters: list[int] | None,
+    auto_create_chapter: bool | None,
+    commit_state: dict[str, bool],
+    owned_keys: list[str] | None = None,
+) -> dict[str, object]:
+    from app.curriculum import authoring_chapter
+
+    commit_state["entered"] = True
+    commit_attempted = False
+    committed = False
+    try:
+        fresh_user = db.get(User, user.id, populate_existing=True) or user
+        course = own_course(db, fresh_user, course_id, exclusive=True)
+        instance_id = course.id
+        target_chapters = list(selected_chapters) if selected_chapters is not None else None
+        if target_chapters is not None:
+            for chapter_id in target_chapters:
+                authoring_chapter(db, fresh_user, chapter_id, instance_id)
+        material = (
+            db.scalar(
+                select(Material)
+                .where(Material.id == material_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if material_id is not None
+            else None
+        )
+        if material_id is not None and (not material or (material.owner_id != fresh_user.id and fresh_user.role != "admin")):
+            raise HTTPException(403, "只能更新自己上传的资料")
+        if material:
+            require_scope(material, instance_id)
+            if material.kind != KINDS[suffix]:
+                raise HTTPException(422, "替换文件必须保留材料类型")
+            if target_chapters is not None:
+                validate_material_links(db, material.id, target_chapters)
+
+        created_chapter: dict[str, object] | None = None
+        is_new_material = material is None
+        if not material:
+            material = Material(
+                title=title.strip(),
+                kind=KINDS[suffix],
+                owner_id=course.teacher_id,
+                course_instance_id=instance_id,
+                stable_id=new_stable_id(),
+            )
+            db.add(material)
+            db.flush()
+        should_auto_chapter = (
+            is_new_material
+            and not target_chapters
+            and (auto_create_chapter is True or (auto_create_chapter is None and material.kind in AUTO_CHAPTER_KINDS))
+        )
+        if should_auto_chapter:
+            chapter, was_created = ensure_chapter_for_material(
+                db,
+                title=title.strip(),
+                owner_id=course.teacher_id,
+                instance_id=instance_id,
+            )
+            target_chapters = [chapter.id]
+            if was_created:
+                created_chapter = {"id": chapter.id, "title": chapter.title, "order_index": chapter.order_index}
+        if target_chapters is not None:
+            set_material_chapters(db, material.id, target_chapters, required_by_default=material.kind == "pdf")
+        material.title = title.strip()
+        material.status = "queued"
+        material.error = None
+        material.storage_key = key
+        material.content = {"filename": name, "size": size, "sha256": sha256_hex, "pages": []}
+        db.flush()
+        commit_attempted = True
+        commit_content(db, instance_id)
+        committed = True
+        if owned_keys is not None:
+            owned_keys.clear()
+    except BaseException as exc:
+        if owned_keys is not None:
+            owned_keys.clear()
+        if not committed:
+            if not commit_attempted or isinstance(exc, IntegrityError):
+                rollback_ok = False
+                if db.in_transaction():
+                    try:
+                        db.rollback()
+                        rollback_ok = True
+                    except Exception:  # noqa: BLE001
+                        log.warning("Rollback failed after upload error for key %s; preserving file", key, exc_info=True)
+                else:
+                    rollback_ok = True
+                if rollback_ok:
+                    _safe_delete_storage_key(key)
+                if isinstance(exc, IntegrityError):
+                    raise HTTPException(409, "资料同时更新，请刷新后重试") from exc
+            else:
+                if db.in_transaction():
+                    try:
+                        db.rollback()
+                    except Exception:  # noqa: BLE001
+                        pass
+                log.warning("Upload commit outcome uncertain for key %s; preserving staged file", key)
+        raise
+
+    result: dict[str, object] = {"id": material.id, "status": material.status, "title": material.title}
+    if target_chapters is not None:
+        result["chapter_ids"] = target_chapters
+    if created_chapter is not None:
+        result["created_chapter"] = created_chapter
+    return result
+
+
 async def upload_material(
     user: User,
     db: Session,
@@ -139,92 +416,77 @@ async def upload_material(
     chapter_ids: str | None = None,
     auto_create_chapter: bool | None = None,
 ):
-    course = own_course(db, user, course_id, exclusive=True)
-    instance_id = course.id
+    await await_upload_thread(db.commit)
     name = file.filename or ""
     if not name or "/" in name or "\\" in name or ":" in name or len(name) > 200 or not title.strip() or len(title) > 200:
         raise HTTPException(422, "文件名或标题无效")
     suffix = Path(name).suffix.lower()
     if suffix not in KINDS:
         raise HTTPException(415, "不支持此文件类型")
-    from app.curriculum import authoring_chapter
 
-    selected_chapters = None
+    selected_chapters: list[int] | None = None
     if chapter_ids is not None:
         from app.curriculum import validate_id_list
 
         try:
             selected_chapters = validate_id_list(json.loads(chapter_ids))
-        except (ValueError, TypeError):
-            raise HTTPException(422, "chapter_ids 必须是有效的章节ID JSON数组")
-        for chapter_id in selected_chapters:
-            authoring_chapter(db, user, chapter_id, instance_id)
-    material = db.scalar(select(Material).where(Material.id == material_id).with_for_update()) if material_id else None
-    if material_id and (not material or (material.owner_id != user.id and user.role != "admin")):
-        raise HTTPException(403, "只能更新自己上传的资料")
-    if material:
-        require_scope(material, instance_id)
-    if material and material.kind != KINDS[suffix]:
-        raise HTTPException(422, "替换文件必须保留材料类型")
-    if material and selected_chapters is not None:
-        validate_material_links(db, material.id, selected_chapters)
-    with tempfile.TemporaryDirectory(prefix="upload-", dir=storage_root()) as tmp:
-        path = Path(tmp) / ("source" + suffix)
-        size, digest = 0, hashlib.sha256()
-        with path.open("wb") as output:
-            while chunk := await file.read(65536):
-                size += len(chunk)
-                if size > MAX_UPLOAD:
-                    raise HTTPException(413, "文件超过上传大小限制")
-                digest.update(chunk)
-                output.write(chunk)
-        if size == 0:
-            raise HTTPException(422, "文件为空")
-        try:
-            await asyncio.to_thread(validate_upload, path, suffix)
-        except UploadValidationError as exc:
-            raise HTTPException(415, str(exc)) from exc
-        key = f"materials/{uuid4().hex}{suffix}"
-        await asyncio.to_thread(get_storage().put, key, path)
-    created_chapter: dict | None = None
-    is_new_material = material is None
-    if not material:
-        material = Material(title=title.strip(), kind=KINDS[suffix], owner_id=course.teacher_id, course_instance_id=instance_id, stable_id=new_stable_id())
-        db.add(material)
-        db.flush()
-    should_auto_chapter = (
-        is_new_material
-        and not selected_chapters
-        and (auto_create_chapter is True or (auto_create_chapter is None and material.kind in AUTO_CHAPTER_KINDS))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, "chapter_ids 必须是有效的章节ID JSON数组") from exc
+
+    await await_upload_thread(
+        _preflight_single_upload,
+        db,
+        user,
+        course_id,
+        material_id,
+        suffix,
+        selected_chapters,
     )
-    if should_auto_chapter:
-        chapter, was_created = ensure_chapter_for_material(
-            db,
-            title=title.strip(),
-            owner_id=course.teacher_id,
-            instance_id=instance_id,
-        )
-        selected_chapters = [chapter.id]
-        if was_created:
-            created_chapter = {"id": chapter.id, "title": chapter.title, "order_index": chapter.order_index}
-    if selected_chapters is not None:
-        set_material_chapters(db, material.id, selected_chapters, required_by_default=material.kind == "pdf")
-    material.title = title.strip()
-    material.status = "queued"
-    material.error = None
-    material.storage_key = key
-    material.content = {"filename": name, "size": size, "sha256": digest.hexdigest(), "pages": []}
+
+    owned_tempdirs: list[Path] = []
+    owned_keys: list[str] = []
+    commit_state = {"entered": False}
     try:
-        commit_content(db, instance_id)
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "资料同时更新，请刷新后重试")
-    result = {"id": material.id, "status": material.status, "title": material.title}
-    if selected_chapters is not None:
-        result["chapter_ids"] = selected_chapters
-    if created_chapter is not None:
-        result["created_chapter"] = created_chapter
-    return result
+        tmp_dir = await await_upload_thread(create_upload_tempdir, "upload-", owned_tempdirs)
+        try:
+            path = tmp_dir / ("source" + suffix)
+            size, sha256_hex, oversize = await spool_upload_file(file, path, MAX_UPLOAD)
+            if oversize:
+                raise HTTPException(413, "文件超过上传大小限制")
+            if size == 0:
+                raise HTTPException(422, "文件为空")
+            try:
+                key = await await_upload_thread(_validate_and_stage_single, path, suffix, owned_keys)
+            except UploadValidationError as exc:
+                raise HTTPException(415, str(exc)) from exc
+        finally:
+            if owned_tempdirs:
+                await await_upload_thread(cleanup_upload_tempdirs, owned_tempdirs)
+
+        return await await_upload_thread(
+            _commit_single_upload,
+            db,
+            user=user,
+            course_id=course_id,
+            title=title,
+            name=name,
+            suffix=suffix,
+            size=size,
+            sha256_hex=sha256_hex,
+            key=key,
+            material_id=material_id,
+            selected_chapters=selected_chapters,
+            auto_create_chapter=auto_create_chapter,
+            commit_state=commit_state,
+            owned_keys=owned_keys,
+        )
+    finally:
+        if owned_tempdirs:
+            await await_upload_thread(cleanup_upload_tempdirs, owned_tempdirs)
+        if owned_keys and not commit_state["entered"]:
+            leftover = list(owned_keys)
+            owned_keys.clear()
+            await await_upload_thread(cleanup_staged_keys, leftover)
 
 
 def visible_materials(instance_id, user):

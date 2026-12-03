@@ -1,16 +1,18 @@
 import { render } from "./render-with-toasts";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
 import { Accounts } from "@/features/management/accounts";
+import { GlobalCourses } from "@/features/management/global-courses";
 import { GlobalOverview } from "@/features/management/overview";
+import { ApiError, fileBlob, setToken } from "@/lib/api";
 import { RecordViewer } from "@/pages/teaching";
 import { Students } from "@/pages/students";
 
 const row = { id: 7, name: "一班", teacher_id: 12, teacher_name: "任老师", status: "active", student_count: 2, has_learning_records: true };
 const props = { courseId: 3, onCreate: vi.fn(), onOpen: vi.fn(), onChanged: vi.fn() };
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); setToken(null); });
 
 it("keeps classes with learning records available for archiving while limiting formal deletion to administrators", async () => {
   const fetch = vi.fn(async (_path: string, init: RequestInit) => Response.json(init.method === "DELETE" ? { ok: true } : [row]));
@@ -215,4 +217,201 @@ it("allows regular teachers to restore an archived classroom with learning recor
   expect(
     fetch.mock.calls.filter(([url, init]) => url === "/api/teacher/classrooms/9/restore" && init.method === "POST"),
   ).toHaveLength(2);
+});
+
+it("preserves numeric Chinese sorting, cross-page selection, and 500-student cap on large roster", async () => {
+  const roster = Array.from({ length: 501 }, (_, idx) => {
+    const num = 501 - idx;
+    return {
+      id: num,
+      student_id: String(num).padStart(8, "0"),
+      name: `学生${num}`,
+      must_change_password: false,
+      disabled: false,
+    };
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(roster)));
+  const user = userEvent.setup();
+  render(<Students classroomId={7} />);
+
+  // Leading zeros + numeric sort puts 00000001 first despite reverse server order
+  expect(await screen.findByText("00000001")).toBeVisible();
+  expect(screen.getByText("第 1–10 条，共 501 条")).toBeVisible();
+
+  // Select page 1 (10 students) -> 501 total exceeds 500 so "选择全部筛选结果" is hidden
+  await user.click(screen.getByRole("checkbox", { name: "选择本页学生" }));
+  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /选择全部筛选结果/ })).toBeNull();
+
+  // Navigate to page 2 -> cross-page selection preserved
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("00000011")).toBeVisible();
+  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
+  await user.click(screen.getByRole("checkbox", { name: "选择00000011" }));
+  expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+});
+
+it("debounces admin Accounts search and atomically resets page to 1", async () => {
+  vi.useFakeTimers();
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/classrooms/management")) return Response.json([]);
+      return Response.json({
+        items: Array.from({ length: 10 }, (_, idx) => ({
+          id: idx + 1,
+          name: `张同学${idx + 1}`,
+          student_id: `202600${String(idx + 1).padStart(2, "0")}`,
+          role: "student",
+          classrooms: [],
+          must_change_password: false,
+          disabled: false,
+        })),
+        total: 25,
+      });
+    }),
+  );
+
+  render(<Accounts role="student" />);
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const accountCalls = () => urls.filter((u) => u.includes("/admin/accounts?"));
+  expect(accountCalls()).toHaveLength(1);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await Promise.resolve();
+  });
+  expect(accountCalls()).toHaveLength(2);
+  expect(accountCalls()[1]).toContain("page=2");
+
+  const searchInput = screen.getByRole("textbox", { name: "搜索姓名或学号" });
+  for (let i = 1; i <= 10; i += 1) {
+    fireEvent.change(searchInput, { target: { value: `20260${i}` } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30);
+    });
+  }
+  // Still no intermediate query fired before 250ms settles
+  expect(accountCalls()).toHaveLength(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  expect(accountCalls()).toHaveLength(3);
+  expect(accountCalls()[2]).toContain("q=2026010");
+  expect(accountCalls()[2]).toContain("page=1");
+});
+
+it("indexes classrooms by courseId and slices rows before rendering in GlobalCourses, and supports AbortSignal in fileBlob", async () => {
+  const coursesData = Array.from({ length: 25 }, (_, i) => ({
+    id: i + 1,
+    name: `课程 ${i + 1}`,
+    teacher_id: 1,
+    teacher_name: "王老师",
+    package_id: `pkg-${i + 1}`,
+    package_version: "4",
+    revision: 1,
+  }));
+  const classesData = [
+    { id: 101, name: "计科一班", course_id: 1, teacher_id: 1, status: "active" as const },
+    { id: 102, name: "计科二班", course_id: 1, teacher_id: 1, status: "active" as const },
+  ];
+
+  const user = userEvent.setup();
+  render(
+    <GlobalCourses
+      courses={{ data: coursesData, error: "", loading: false, reload: vi.fn() }}
+      classes={classesData}
+      exporting={null}
+      exportCourse={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("2 个班 · 计科一班、计科二班")).toBeVisible();
+  expect(screen.getByText("第 1–10 条，共 25 条")).toBeVisible();
+  expect(screen.queryByText("课程 11")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("课程 11")).toBeVisible();
+
+  // Verify fileBlob forwards AbortSignal
+  setToken("teacher-token");
+  const controller = new AbortController();
+  let capturedSignal: AbortSignal | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Response("ok", { status: 200 });
+    }),
+  );
+  const blob = await fileBlob("/materials/1/file", controller.signal);
+  expect(blob.size).toBe(2);
+  expect(capturedSignal).toBe(controller.signal);
+  controller.abort();
+  expect(capturedSignal?.aborted).toBe(true);
+
+  // Verify 503 error body read aborted mid-stream rethrows AbortError instead of ApiError
+  const abortDuring503 = new AbortController();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const sig = init?.signal;
+      return {
+        ok: false,
+        status: 503,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            const onAbort = () =>
+              reject(new DOMException("The operation was aborted.", "AbortError"));
+            if (sig?.aborted) onAbort();
+            else sig?.addEventListener("abort", onAbort, { once: true });
+          }),
+      } as unknown as Response;
+    }),
+  );
+  const pending503 = fileBlob("/materials/2/file", abortDuring503.signal);
+  abortDuring503.abort();
+  await expect(pending503).rejects.toMatchObject({ name: "AbortError" });
+  await expect(pending503).rejects.not.toBeInstanceOf(ApiError);
+
+  // Verify malformed 503 body where abort fires before json() settles rejects with AbortError (not SyntaxError)
+  const abortOnMalformed503 = new AbortController();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => {
+        abortOnMalformed503.abort();
+        throw new SyntaxError("Unexpected token <");
+      },
+    }) as unknown as Response),
+  );
+  const malformedAborted = fileBlob("/materials/2b/file", abortOnMalformed503.signal);
+  await expect(malformedAborted).rejects.toMatchObject({ name: "AbortError" });
+  await expect(malformedAborted).rejects.not.toBeInstanceOf(SyntaxError);
+  await expect(malformedAborted).rejects.not.toBeInstanceOf(ApiError);
+
+  // Verify non-abort invalid JSON on 503 still falls back to ApiError(503)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => {
+        throw new SyntaxError("Unexpected token <");
+      },
+    }) as unknown as Response),
+  );
+  await expect(fileBlob("/materials/3/file")).rejects.toMatchObject({
+    status: 503,
+    message: "文件读取失败或无权访问",
+  });
 });

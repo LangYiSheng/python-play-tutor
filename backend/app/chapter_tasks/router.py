@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user, require_teacher
 from app.chapter_tasks.rules import reading_task, validate_rule
-from app.chapter_tasks.service import chapter_materials, chapter_state, open_chapters
+from app.chapter_tasks.service import chapter_materials, chapters_state_batch, open_chapters
 from app.course_content.access import authorize_chapter, authorize_classroom
+from app.course_scope import lock_course
 from app.db import get_db
 from app.learning_rules import record_video, video_duration
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
+from app.practice_sessions import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
 from app.world_config import load_world_config
 
@@ -30,7 +32,7 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
     position = db.get(PlayerPosition, (user.id, room.id))
     player = ({key: getattr(position, key) for key in ("map_key", "tile_x", "tile_y", "direction", "chapter_id")}
               if position else {**load_world_config()["default_spawn"], "chapter_id": None})
-    return {"chapters": [chapter_state(db, user, room, chapter) for chapter in open_chapters(db, room)],
+    return {"chapters": chapters_state_batch(db, user, room, open_chapters(db, room)),
             "player_position": player}
 
 
@@ -159,37 +161,71 @@ def update_evidence(state: dict[str, Any], body: Heartbeat, material: Material) 
 def participate(chapter_id: int, material_id: int, classroom_id: int, body: Heartbeat, db: Db, user: Viewer):
     if user.role != "student":
         raise HTTPException(403, "教师预览不可写入阅读进度")
-    room = authorize_chapter(db, user, classroom_id, chapter_id)
-    db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    chapter = db.get(Chapter, chapter_id)
-    pair = db.execute(chapter_materials(chapter, room.teacher_id).where(Material.id == material_id)).first()
-    if not pair:
-        raise HTTPException(404, "资料不属于此章")
-    link, material = pair
-    if material.status != "ready":
-        raise HTTPException(409, "资料尚不可读")
-    row = db.get(MaterialParticipation, (user.id, classroom_id, chapter_id, material_id))
-    if row is None:
-        row = MaterialParticipation(user_id=user.id, classroom_id=classroom_id, chapter_id=chapter_id,
-                                    material_id=material_id, evidence={})
-        db.add(row)
+    if db.get_bind().dialect.name == "postgresql":
+        lock_course(db, classroom_id)
+    lock_learner(db, user.id)
     try:
-        updated = update_evidence(row.evidence, body, material)
-        if updated is row.evidence:
-            return reading_task(link, material, updated)
+        room = authorize_chapter(db, user, classroom_id, chapter_id)
+        pair = db.execute(
+            select(MaterialChapter, Material)
+            .join(Material, Material.id == MaterialChapter.material_id)
+            .where(
+                MaterialChapter.chapter_id == chapter_id,
+                Material.id == material_id,
+                Material.course_instance_id == room.course_id,
+                Material.owner_id.is_(None) | (Material.owner_id == room.teacher_id),
+                Material.deleted_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        ).first()
+        if not pair:
+            raise HTTPException(404, "资料不属于此章")
+        link, material = pair
+        if material.status != "ready":
+            raise HTTPException(409, "资料尚不可读")
+        all_rows = list(
+            db.scalars(
+                select(MaterialParticipation)
+                .where(
+                    MaterialParticipation.user_id == user.id,
+                    MaterialParticipation.classroom_id == classroom_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        )
+        row = next(
+            (item for item in all_rows if item.chapter_id == chapter_id and item.material_id == material_id),
+            None,
+        )
+        current_evidence = row.evidence if row is not None else {}
+        try:
+            updated = update_evidence(current_evidence, body, material)
+            if row is not None and updated is row.evidence:
+                db.commit()
+                return reading_task(link, material, updated)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    except HTTPException:
+        db.rollback()
+        raise
+    if row is None:
+        row = MaterialParticipation(
+            user_id=user.id,
+            classroom_id=classroom_id,
+            chapter_id=chapter_id,
+            material_id=material_id,
+            evidence=updated,
+        )
+        db.add(row)
+    else:
         row.evidence = updated
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
     if body.visible:
         # A learner can accrue foreground time in only one chapter/material at a time.
-        others = db.scalars(select(MaterialParticipation).where(
-            MaterialParticipation.user_id == user.id, MaterialParticipation.classroom_id == classroom_id,
-            (MaterialParticipation.chapter_id != chapter_id) | (MaterialParticipation.material_id != material_id),
-            MaterialParticipation.evidence["visible"].as_boolean().is_(True)))
-        for other in others:
-            inactive = {**other.evidence, "visible": False, "page_since": None}
-            if "video" in inactive:
-                inactive["video"] = {**inactive["video"], "playing": False}
-            other.evidence = inactive
+        for other in all_rows:
+            if (other.chapter_id != chapter_id or other.material_id != material_id) and (other.evidence or {}).get("visible") is True:
+                inactive = {**other.evidence, "visible": False, "page_since": None}
+                if "video" in inactive:
+                    inactive["video"] = {**inactive["video"], "playing": False}
+                other.evidence = inactive
     db.commit()
     return reading_task(link, material, row.evidence)

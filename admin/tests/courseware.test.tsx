@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContentActionDialog } from "../src/features/content-workspace/action-dialog";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
@@ -733,4 +733,523 @@ it("shows clear warning banner when deep-link ?page=99 exceeds actual slide coun
 
   await user.click(screen.getByRole("button", { name: "关闭页码提示" }));
   expect(screen.queryByText(/原定位第 99 页已超出当前课件页数/)).not.toBeInTheDocument();
+});
+
+it("cancels stale preview metadata and fileBlob downloads when switching from slow material A to fast material B", async () => {
+  const pdfA = {
+    id: 21,
+    title: "慢速讲义A",
+    kind: "pdf",
+    status: "ready",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  const pdfB = {
+    id: 22,
+    title: "快速讲义B",
+    kind: "pdf",
+    status: "ready",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+
+  const fileASignals: AbortSignal[] = [];
+  const metaASignals: AbortSignal[] = [];
+  let resolveMetaA!: (res: Response) => void;
+  let metaACall = 0;
+
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() {
+      return "blob:material-b";
+    }
+    static revokeObjectURL() {}
+  });
+
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return Promise.resolve(json({ chapters: [chapter] }));
+    if (url.pathname.endsWith("/materials")) return Promise.resolve(json([pdfA, pdfB]));
+    if (url.pathname.endsWith("/course-studio/knowledge")) return Promise.resolve(json({ chapters: [] }));
+    if (url.pathname.endsWith("/course-graph/tasks")) return Promise.resolve(json([]));
+    if (url.pathname.endsWith("/course-studio/jobs")) return Promise.resolve(json({ jobs: [] }));
+
+    if (url.pathname.endsWith("/materials/21")) {
+      metaACall += 1;
+      if (metaACall === 1) {
+        // First time: slow metadata A -> verify switching to fast B aborts A's metadata request and never overwrites B
+        if (init?.signal) metaASignals.push(init.signal);
+        return new Promise<Response>((resolve) => {
+          resolveMetaA = resolve;
+        });
+      }
+      // Second time: immediate metadata A, slow fileBlob (/materials/21/file) -> verify closing/switching aborts fileBlob
+      return Promise.resolve(
+        json({
+          id: 21,
+          title: "慢速讲义A",
+          kind: "pdf",
+          status: "ready",
+          filename: "slow-a.pdf",
+          media_type: "application/pdf",
+          media_url: "/api/teacher/courses/12/materials/21/file",
+        }),
+      );
+    }
+
+    if (url.pathname.endsWith("/materials/22")) {
+      return Promise.resolve(
+        json({
+          id: 22,
+          title: "快速讲义B",
+          kind: "pdf",
+          status: "ready",
+          filename: "fast-b.pdf",
+          media_type: "application/pdf",
+          media_url: "/api/teacher/courses/12/materials/22/file",
+        }),
+      );
+    }
+
+    if (url.pathname.endsWith("/materials/21/file")) {
+      if (init?.signal) fileASignals.push(init.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      });
+    }
+
+    if (url.pathname.endsWith("/materials/22/file")) {
+      return Promise.resolve(
+        new Response("%PDF-1.4 fast B", {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        }),
+      );
+    }
+
+    return Promise.resolve(json({}));
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
+  const itemA = await within(tree).findByRole("button", { name: /慢速讲义A/ });
+  const itemB = await within(tree).findByRole("button", { name: /快速讲义B/ });
+
+  // 1) Slow metadata A followed by fast metadata B -> A is aborted, B renders, and late A never overwrites B
+  fireEvent.contextMenu(itemA);
+  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
+  expect(metaASignals).toHaveLength(1);
+  expect(metaASignals[0].aborted).toBe(false);
+
+  fireEvent.contextMenu(itemB);
+  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
+  expect(metaASignals[0].aborted).toBe(true);
+  expect(await screen.findByTitle("快速讲义B")).toBeInTheDocument();
+
+  await act(async () => {
+    resolveMetaA(
+      json({
+        id: 21,
+        title: "慢速讲义A",
+        kind: "pdf",
+        status: "ready",
+        filename: "slow-a.pdf",
+        media_type: "application/pdf",
+        media_url: "/api/teacher/courses/12/materials/21/file",
+      }),
+    );
+    await Promise.resolve();
+  });
+  expect(screen.getByTitle("快速讲义B")).toBeInTheDocument();
+  expect(screen.queryByTitle("慢速讲义A")).not.toBeInTheDocument();
+
+  // 2) Close viewer B, open preview A (slow fileBlob), then close dialog -> A's fileBlob AbortSignal is aborted cleanly
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "快速讲义B" })).not.toBeInTheDocument());
+
+  fireEvent.contextMenu(itemA);
+  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
+  await waitFor(() => expect(fileASignals).toHaveLength(1));
+  expect(fileASignals[0].aborted).toBe(false);
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(fileASignals[0].aborted).toBe(true));
+});
+
+it("awaits slow (>2.5s) material conversion polls without overlap and backs off on consecutive 503 errors", async () => {
+  vi.useFakeTimers();
+  try {
+    const convertingDeck = {
+      id: 30,
+      title: "转换中课件",
+      kind: "presentation",
+      status: "processing",
+      chapter_ids: [17],
+      owner_id: 2,
+    };
+
+    let materialsCall = 0;
+    let activeMaterialsGets = 0;
+    let maxConcurrentGets = 0;
+    let nowMs = 0;
+    const pollTimestamps: number[] = [];
+
+    vi.stubGlobal("fetch", (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) return Promise.resolve(json({ chapters: [chapter] }));
+      if (url.pathname.endsWith("/course-studio/knowledge")) return Promise.resolve(json({ chapters: [] }));
+      if (url.pathname.endsWith("/course-graph/tasks")) return Promise.resolve(json([]));
+      if (url.pathname.endsWith("/course-studio/jobs")) return Promise.resolve(json({ jobs: [] }));
+      if (url.pathname.endsWith("/materials")) {
+        materialsCall += 1;
+        if (materialsCall === 1) {
+          // Initial useResource load
+          return Promise.resolve(json([convertingDeck]));
+        }
+        pollTimestamps.push(nowMs);
+        activeMaterialsGets += 1;
+        maxConcurrentGets = Math.max(maxConcurrentGets, activeMaterialsGets);
+
+        if (materialsCall === 2) {
+          // Poll #1 takes 4000ms (> 2500ms interval!) -> must NOT overlap with Poll #2!
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              activeMaterialsGets -= 1;
+              resolve(json([convertingDeck]));
+            }, 4000);
+          });
+        }
+        if (materialsCall === 3 || materialsCall === 4) {
+          // Polls #2 & #3 fail with 503 -> must trigger 2500ms -> 5000ms exponential backoff!
+          activeMaterialsGets -= 1;
+          return Promise.resolve(
+            new Response(JSON.stringify({ detail: "gateway busy" }), {
+              status: 503,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        activeMaterialsGets -= 1;
+        return Promise.resolve(json([{ ...convertingDeck, status: "ready" }]));
+      }
+      return Promise.resolve(json({}));
+    });
+
+    const advance = async (ms: number) => {
+      nowMs += ms;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    render(<CoursewarePage courseId={12} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(materialsCall).toBe(1);
+
+    // t=2500ms: Poll #1 starts (takes 4000ms)
+    await advance(2500);
+    expect(pollTimestamps).toEqual([2500]);
+    expect(activeMaterialsGets).toBe(1);
+
+    // t=5500ms (3000ms after Poll #1 started): Poll #1 still running, NO overlap!
+    await advance(3000);
+    expect(pollTimestamps).toEqual([2500]);
+    expect(maxConcurrentGets).toBe(1);
+
+    // t=6500ms: Poll #1 finishes -> schedules next poll +2500ms (t=9000ms)
+    await advance(1000);
+    expect(activeMaterialsGets).toBe(0);
+
+    // t=9000ms: Poll #2 fails 503 -> attempt=1 -> schedules +5000ms (t=14000ms)
+    await advance(2500);
+    expect(pollTimestamps).toEqual([2500, 9000]);
+
+    // t=11500ms (+2500ms): backed off to 5000ms, so NOT fired yet!
+    await advance(2500);
+    expect(pollTimestamps).toEqual([2500, 9000]);
+
+    // t=14000ms (+5000ms): Poll #3 fails 503 -> attempt=2 -> schedules +10000ms (t=24000ms)
+    await advance(2500);
+    expect(pollTimestamps).toEqual([2500, 9000, 14000]);
+
+    // t=19000ms (+5000ms): backed off to 10000ms, so NOT fired yet!
+    await advance(5000);
+    expect(pollTimestamps).toEqual([2500, 9000, 14000]);
+
+    // t=24000ms (+10000ms): Poll #4 succeeds and transitions deck to ready -> polling stops!
+    await advance(5000);
+    expect(pollTimestamps).toEqual([2500, 9000, 14000, 24000]);
+    expect(maxConcurrentGets).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("aborts pending preview A and never pops up A viewer after opening material B workspace", async () => {
+  const pdfA = {
+    id: 21,
+    title: "待预览讲义A",
+    kind: "pdf",
+    status: "ready",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  const previewSignals: AbortSignal[] = [];
+  let resolvePreviewA!: (res: Response) => void;
+
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return Promise.resolve(json({ chapters: [chapter] }));
+    if (url.pathname.endsWith("/materials")) return Promise.resolve(json([pdfA, deck]));
+    if (url.pathname.endsWith("/materials/21")) {
+      if (init?.signal) previewSignals.push(init.signal);
+      return new Promise<Response>((resolve) => {
+        resolvePreviewA = resolve;
+      });
+    }
+    if (url.pathname.endsWith("/narrations")) {
+      return Promise.resolve(
+        json({
+          pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
+          coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+        }),
+      );
+    }
+    if (url.pathname.endsWith("/narrations/quota")) return Promise.resolve(json({ available: true, used_today: 0, daily_limit: 50 }));
+    if (url.pathname.endsWith("/narrations/audio")) return Promise.resolve(json({ available: true, voice: "Meilin", model: "tts-1", pages: [] }));
+    if (url.pathname.endsWith("/narrations/job")) return Promise.resolve(json({ running: false, queued: false, status: "done", done: 0, total: 0, message: "", failed: [] }));
+    if (url.pathname.endsWith("/course-studio/knowledge")) return Promise.resolve(json({ chapters: [] }));
+    if (url.pathname.endsWith("/course-graph/tasks")) return Promise.resolve(json([]));
+    if (url.pathname.endsWith("/course-studio/jobs")) return Promise.resolve(json({ jobs: [] }));
+    return Promise.resolve(json({}));
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
+  const itemA = await within(tree).findByRole("button", { name: /待预览讲义A/ });
+  const itemB = await within(tree).findByRole("button", { name: /变量与表达式课件/ });
+
+  // Trigger preview A (slow metadata GET), then directly click B to open B's workspace
+  fireEvent.contextMenu(itemA);
+  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
+  expect(previewSignals).toHaveLength(1);
+  expect(previewSignals[0].aborted).toBe(false);
+
+  await user.click(itemB);
+  expect(previewSignals[0].aborted).toBe(true);
+  expect(await screen.findByText("第 1 / 1 页")).toBeVisible();
+
+  // Late preview A response resolves -> must NEVER pop up MaterialViewer dialog over B's workspace!
+  await act(async () => {
+    resolvePreviewA(
+      json({
+        id: 21,
+        title: "待预览讲义A",
+        kind: "pdf",
+        status: "ready",
+        filename: "a.pdf",
+        media_type: "application/pdf",
+        media_url: "/api/teacher/courses/12/materials/21/file",
+      }),
+    );
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("dialog", { name: "待预览讲义A" })).not.toBeInTheDocument();
+});
+
+it("scrolls active slide button into view after expanding a collapsed knowledge group on jump", async () => {
+  const scrollTargets: string[] = [];
+  const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function () {
+    scrollTargets.push(this.textContent ?? "");
+  };
+  try {
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+      if (url.pathname.endsWith("/materials")) return json([deck]);
+      if (url.pathname.endsWith("/narrations")) {
+        return json({
+          pages: [1, 2, 3].map((n) => ({
+            page_no: n,
+            title: `第${n}页`,
+            has_text: true,
+            source_chars: 10,
+            source_text: `内容 ${n}`,
+            raw_text: `内容 ${n}`,
+            digest: null,
+            narration: null,
+          })),
+          coverage: { pages: 3, covered: 0, missing: 3, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+        });
+      }
+      if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+      if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+      if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+      if (url.pathname.endsWith("/course-studio/knowledge")) {
+        return json({
+          chapters: [
+            {
+              id: 17,
+              stable_id: "ch-17",
+              title: "基础语法",
+              order_index: 1,
+              materials: [{ id: 9, stable_id: "m-9", title: deck.title, kind: "presentation", pages: 3 }],
+              points: [
+                {
+                  id: 81,
+                  stable_id: "kp-81",
+                  chapter_id: 17,
+                  title: "变量概念",
+                  section: "1.1 变量",
+                  brief: "变量绑定",
+                  question_count: 1,
+                  sources: [{ material_id: 9, material_title: deck.title, pages: [2, 3] }],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(<CoursewarePage courseId={12} />);
+    await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+
+    const rail = await screen.findByLabelText("幻灯片页码概览");
+    const kpToggle = await within(rail).findByRole("button", { name: /变量概念/ });
+
+    // Collapse group 变量概念 (hides pages 2 & 3)
+    await user.click(kpToggle);
+    expect(within(rail).queryByRole("button", { name: /第 3 页/ })).not.toBeInTheDocument();
+    scrollTargets.length = 0;
+
+    // Jump directly to page 3 via jump input -> expands collapsed group AND calls scrollIntoView on mounted page 3 button!
+    const jumpInput = screen.getByLabelText("跳到页码");
+    await user.clear(jumpInput);
+    await user.type(jumpInput, "3{Enter}");
+
+    const page3Btn = await within(rail).findByRole("button", { name: /第 3 页/ });
+    expect(page3Btn).toHaveAttribute("aria-current", "true");
+    expect(scrollTargets.some((text) => text.includes("第 3 页"))).toBe(true);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+  }
+});
+
+it("cancels pending original file preview immediately on new deep-link arrival even while materials list is loading", async () => {
+  const pdfA = {
+    id: 21,
+    title: "待预览讲义A",
+    kind: "pdf",
+    status: "ready",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  const failedDeck = {
+    id: 25,
+    title: "解析失败讲义",
+    kind: "pdf",
+    status: "failed",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  const previewSignals: AbortSignal[] = [];
+  let materialsCalls = 0;
+  let resolveMaterialsReload!: (res: Response) => void;
+  let resolvePreviewA!: (res: Response) => void;
+
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/catalog")) return Promise.resolve(json({ chapters: [chapter] }));
+    if (url.pathname.endsWith("/materials") && method === "GET") {
+      materialsCalls += 1;
+      if (materialsCalls === 1) {
+        return Promise.resolve(json([pdfA, failedDeck, deck]));
+      }
+      return new Promise<Response>((resolve) => {
+        resolveMaterialsReload = resolve;
+      });
+    }
+    if (url.pathname.endsWith("/materials/25/retry") && method === "POST") {
+      return Promise.resolve(json({ ok: true }));
+    }
+    if (url.pathname.endsWith("/materials/21") && method === "GET") {
+      if (init?.signal) previewSignals.push(init.signal);
+      return new Promise<Response>((resolve) => {
+        resolvePreviewA = resolve;
+      });
+    }
+    if (url.pathname.endsWith("/narrations")) {
+      return Promise.resolve(
+        json({
+          pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
+          coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+        }),
+      );
+    }
+    if (url.pathname.endsWith("/narrations/quota")) return Promise.resolve(json({ available: true, used_today: 0, daily_limit: 50 }));
+    if (url.pathname.endsWith("/narrations/audio")) return Promise.resolve(json({ available: true, voice: "Meilin", model: "tts-1", pages: [] }));
+    if (url.pathname.endsWith("/narrations/job")) return Promise.resolve(json({ running: false, queued: false, status: "done", done: 0, total: 0, message: "", failed: [] }));
+    if (url.pathname.endsWith("/course-studio/knowledge")) return Promise.resolve(json({ chapters: [] }));
+    if (url.pathname.endsWith("/course-graph/tasks")) return Promise.resolve(json([]));
+    if (url.pathname.endsWith("/course-studio/jobs")) return Promise.resolve(json({ jobs: [] }));
+    return Promise.resolve(json({}));
+  });
+
+  const user = userEvent.setup();
+  const view = render(<CoursewarePage courseId={12} routeSearch="" />);
+  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
+  const itemFailed = await within(tree).findByRole("button", { name: /解析失败讲义/ });
+  const itemA = await within(tree).findByRole("button", { name: /待预览讲义A/ });
+
+  // 1) Trigger retry -> puts `matResource.loading` into `true` (held open via `resolveMaterialsReload`)
+  fireEvent.contextMenu(itemFailed);
+  await user.click(await screen.findByRole("menuitem", { name: "重新解析" }));
+  await waitFor(() => expect(materialsCalls).toBe(2));
+
+  // 2) Start slow preview A while `matResource.loading === true`
+  fireEvent.contextMenu(itemA);
+  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
+  expect(previewSignals).toHaveLength(1);
+  expect(previewSignals[0].aborted).toBe(false);
+
+  // 3) Deep-link `?material=9&page=1` arrives while `matResource.loading` is STILL `true` -> immediately aborts preview A!
+  view.rerender(<CoursewarePage courseId={12} routeSearch="?material=9&page=1" />);
+  await waitFor(() => expect(previewSignals[0].aborted).toBe(true));
+
+  // Late preview A response must never pop open MaterialViewer
+  await act(async () => {
+    resolvePreviewA(
+      json({
+        id: 21,
+        title: "待预览讲义A",
+        kind: "pdf",
+        status: "ready",
+        filename: "a.pdf",
+        media_type: "application/pdf",
+        media_url: "/api/teacher/courses/12/materials/21/file",
+      }),
+    );
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("dialog", { name: "待预览讲义A" })).not.toBeInTheDocument();
+
+  // Once materials reload completes, the deep-linked deck opens cleanly
+  await act(async () => {
+    resolveMaterialsReload(json([pdfA, deck]));
+    await Promise.resolve();
+  });
+  expect(await screen.findByText("第 1 / 1 页")).toBeVisible();
 });

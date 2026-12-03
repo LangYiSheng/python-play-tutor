@@ -69,15 +69,43 @@ export const api = {
 };
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "操作失败，请重试";
-export async function fileBlob(path: string) {
+function toAbortError(signal?: AbortSignal): Error {
+  if (
+    signal?.reason instanceof Error &&
+    signal.reason.name === "AbortError"
+  ) {
+    return signal.reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+export async function fileBlob(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
   const headers = new Headers();
   const captured = token();
   if (captured) headers.set("Authorization", `Bearer ${captured}`);
-  const r = await fetch(`/api${path}`, { headers });
+  const r = await fetch(`/api${path}`, { headers, signal });
   if (captured !== token())
     throw new Error("账号状态已改变，请重新发起文件请求");
   if (!r.ok) {
-    const data = await r.json().catch(() => null);
+    const data = await r.json().catch((err: unknown) => {
+      if (signal?.aborted) {
+        throw toAbortError(signal);
+      }
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        "name" in err &&
+        (err as { name?: unknown }).name === "AbortError"
+      ) {
+        throw err;
+      }
+      return null;
+    });
+    if (signal?.aborted) {
+      throw toAbortError(signal);
+    }
     throw responseError(
       r.status,
       data,
@@ -85,7 +113,15 @@ export async function fileBlob(path: string) {
       "文件读取失败或无权访问",
     );
   }
-  const blob = await r.blob();
+  const blob = await r.blob().catch((err: unknown) => {
+    if (signal?.aborted) {
+      throw toAbortError(signal);
+    }
+    throw err;
+  });
+  if (signal?.aborted) {
+    throw toAbortError(signal);
+  }
   if (captured !== token())
     throw new Error("账号状态已改变，请重新发起文件请求");
   return blob;

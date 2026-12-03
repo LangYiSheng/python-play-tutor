@@ -30,6 +30,20 @@ function setup(compact = false) {
   );
   return { pinia, session };
 }
+function mockMaterialGet(material: Record<string, unknown> & { id: number }) {
+  return vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+    if (path.startsWith(`/materials/${material.id}/inserted-pages`)) {
+      return { material_id: material.id, knowledge_segments: [], items: [] } as never;
+    }
+    if (path.startsWith(`/materials/${material.id}/narrations`)) {
+      return { pages: [] } as never;
+    }
+    if (path.startsWith("/assistant/status")) {
+      return { available: true, reason: "" } as never;
+    }
+    return material as never;
+  });
+}
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -68,7 +82,7 @@ resources: []});
   it("preserves a library text position on PDF replacement without writing activity progress", async () => {
     const { pinia } = setup();
     sessionStorage.setItem("read:1:2:material-186", "1");
-    vi.spyOn(api, "get").mockResolvedValue({ id: 186, title: "课件", kind: "pdf", status: "ready", pages: [
+    mockMaterialGet({ id: 186, title: "课件", kind: "pdf", status: "ready", pages: [
       { id: 10715, page_no: 34, title: "计算", text: "计算" }, { id: 10723, page_no: 42, title: "抽象", text: "抽象" },
     ] });
     const post = vi.spyOn(api, "post");
@@ -86,7 +100,7 @@ resources: []});
   it("restores a library reader's previous local position after moving to the current material key", async () => {
     const { pinia } = setup();
     sessionStorage.setItem("read:1:2:material-186-2", "1");
-    vi.spyOn(api, "get").mockResolvedValue({
+    mockMaterialGet({
       id: 186, title: "资料库课件", kind: "text", status: "ready", pages: [
         { id: 1, page_no: 1, title: "第一页", text: "开始阅读" },
         { id: 2, page_no: 2, title: "第二页", text: "上次读到这里" },
@@ -102,7 +116,7 @@ resources: []});
 
   it("renders a presentation without a PDF preview and records the displayed text pages", async () => {
     const { pinia } = setup();
-    vi.spyOn(api, "get").mockResolvedValue({
+    mockMaterialGet({
       id: 186, title: "演示文稿", kind: "presentation", status: "ready", media_url: null,
       pages: [
         { id: 101, page_no: 1, title: "变量", text: "为名称赋值" },
@@ -128,7 +142,7 @@ resources: []});
 
   it("makes inactive compact regions hidden and inert while preserving reading position across the assistant view", async () => {
     const { pinia } = setup(true);
-    vi.spyOn(api, "get").mockResolvedValue({
+    mockMaterialGet({
         id: 186,
         title: "课件",
         kind: "text",

@@ -162,7 +162,8 @@
           </div>
         </template>
         <template #exercise>
-          <InlineExerciseCard
+          <component
+            :is="InlineExerciseCard"
             v-if="lessonFlow.activeExercise.value"
             :material-id="material.id"
             :classroom-id="session.classroomId"
@@ -256,6 +257,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   onMounted,
   onBeforeUnmount,
   nextTick,
@@ -266,7 +268,7 @@ import type { AnswerValue } from "../../../../shared/questions";
 import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
-import { notify } from "../../shared/api";
+import { isAbortError, notify } from "../../shared/api";
 import GameIcon from "../../shared/GameIcon.vue";
 import { learningContext } from "../../shared/learningContext";
 import LearningSupportPanel from "../support/LearningSupportPanel.vue";
@@ -280,7 +282,7 @@ import {
   useChapterParticipation,
   type ParticipationSample,
 } from "./useChapterParticipation";
-import InlineExerciseCard, { type InlineDraftRecord } from "./InlineExerciseCard.vue";
+import type { InlineDraftRecord } from "./InlineExerciseCard.vue";
 import LessonSummaryCard from "./LessonSummaryCard.vue";
 import {
   fetchInsertedPages,
@@ -290,13 +292,46 @@ import {
 } from "./insertedPagesApi";
 import LessonMaterial from "./LessonMaterial.vue";
 import {
-  computeInsertedPageProgress,
-  findSegmentForPage,
-  resolveExerciseState,
-  useLessonFlow,
-} from "./useLessonFlow";
+  buildDocumentOutline,
+  buildMaterialKnowledgeGoals,
+  buildVideoOutline,
+  collectConfirmedVisitedPages,
+  findReadingChapterTask,
+  matchParticipationTask,
+  mergeReadingChapterTask,
+  resolveMaterialChapterId,
+} from "./lessonOutline";
+import { useLessonFlow } from "./useLessonFlow";
 import { useLessonSource } from "./useLessonSource";
 import { provideWorkspaceFullscreen } from "./workspaceFullscreen";
+
+let inlineExerciseCardPromise:
+  | Promise<typeof import("./InlineExerciseCard.vue")>
+  | null = null;
+let resolvedInlineExerciseCard:
+  | (typeof import("./InlineExerciseCard.vue"))["default"]
+  | null = null;
+function loadInlineExerciseCard() {
+  if (resolvedInlineExerciseCard) {
+    return Promise.resolve({ default: resolvedInlineExerciseCard });
+  }
+  if (!inlineExerciseCardPromise) {
+    inlineExerciseCardPromise = import("./InlineExerciseCard.vue")
+      .then((mod) => {
+        resolvedInlineExerciseCard = mod.default;
+        return mod;
+      })
+      .catch((err) => {
+        inlineExerciseCardPromise = null;
+        throw err;
+      });
+  }
+  return inlineExerciseCardPromise;
+}
+const AsyncInlineExerciseCard = defineAsyncComponent(loadInlineExerciseCard);
+const InlineExerciseCard = computed(
+  () => resolvedInlineExerciseCard ?? AsyncInlineExerciseCard,
+);
 
 const props = defineProps<{
   initialPage?: number;
@@ -436,6 +471,7 @@ watch(sidebarCollapsed, (value) => {
 });
 let compactMedia: MediaQueryList | undefined;
 let insertedGeneration = 0;
+let insertedController: AbortController | undefined;
 
 const knowledgeSegments = ref<StudentKnowledgeSegment[]>([]);
 const insertedPages = ref<StudentInsertedPage[]>([]);
@@ -485,6 +521,8 @@ const {
   shouldDeferRestore: (loaded) =>
     loaded.kind !== "video" && loaded.status === "ready",
   beforeLoad: () => {
+    insertedController?.abort();
+    insertedController = undefined;
     video.resetVideo();
     renderedPage.value = null;
     knowledgeSegments.value = [];
@@ -531,23 +569,14 @@ const activeMaterialId = computed(
   () => material.value?.id ?? props.materialId,
 );
 
-const resolvedChapterId = computed(() => {
-  const mId = activeMaterialId.value;
-  if (mId === props.materialId && props.chapterId !== undefined) {
-    return props.chapterId;
-  }
-  if (
-    props.chapterId !== undefined &&
-    session.taskChapters
-      .find((c) => c.id === props.chapterId)
-      ?.tasks.some((t) => t.kind === "reading" && t.material_id === mId)
-  ) {
-    return props.chapterId;
-  }
-  return session.taskChapters.find((c) =>
-    c.tasks.some((t) => t.kind === "reading" && t.material_id === mId),
-  )?.id;
-});
+const resolvedChapterId = computed(() =>
+  resolveMaterialChapterId(
+    activeMaterialId.value,
+    props.materialId,
+    props.chapterId,
+    session.taskChapters,
+  ),
+);
 
 watch(
   [activeMaterialId, resolvedChapterId],
@@ -558,56 +587,40 @@ watch(
 );
 
 const chapterTask = computed(() =>
-  resolvedChapterId.value !== undefined
-    ? session.taskChapters
-        .find((c) => c.id === resolvedChapterId.value)
-        ?.tasks.find(
-          (t) => t.kind === "reading" && t.material_id === activeMaterialId.value,
-        )
-    : undefined,
+  findReadingChapterTask(
+    resolvedChapterId.value,
+    activeMaterialId.value,
+    session.taskChapters,
+  ),
 );
 
 const latestParticipationTaskRef = ref<
   import("../../shared/chapterTasks").ChapterTask | null
 >(null);
 
-const matchingParticipationTask = computed(() => {
-  const task = latestParticipationTaskRef.value;
-  if (!task) return null;
-  if (
-    task.material_id !== undefined &&
-    task.material_id !== activeMaterialId.value
-  ) {
-    return null;
-  }
-  return task;
-});
+const matchingParticipationTask = computed(() =>
+  matchParticipationTask(latestParticipationTaskRef.value, activeMaterialId.value),
+);
 
-const effectiveChapterTask = computed(() => {
-  if (resolvedChapterId.value === undefined) return null;
-  if (chapterTask.value && matchingParticipationTask.value) {
-    return chapterTask.value.id === matchingParticipationTask.value.id
-      ? { ...chapterTask.value, ...matchingParticipationTask.value }
-      : chapterTask.value;
-  }
-  return chapterTask.value ?? matchingParticipationTask.value ?? null;
-});
+const effectiveChapterTask = computed(() =>
+  mergeReadingChapterTask(
+    resolvedChapterId.value,
+    chapterTask.value,
+    matchingParticipationTask.value,
+  ),
+);
 
 const hasServerReadEvidence = computed(() =>
   Boolean(effectiveChapterTask.value),
 );
 
-const confirmedVisitedPageSet = computed<ReadonlySet<number>>(() => {
-  const pages = new Set<number>();
-  if (resolvedChapterId.value === undefined) return pages;
-  for (const p of chapterTask.value?.visited_pages ?? []) {
-    if (Number.isInteger(p) && p > 0) pages.add(p);
-  }
-  for (const p of matchingParticipationTask.value?.visited_pages ?? []) {
-    if (Number.isInteger(p) && p > 0) pages.add(p);
-  }
-  return pages;
-});
+const confirmedVisitedPageSet = computed<ReadonlySet<number>>(() =>
+  collectConfirmedVisitedPages(
+    resolvedChapterId.value,
+    chapterTask.value,
+    matchingParticipationTask.value,
+  ),
+);
 
 const outlineVisitedPages = computed<ReadonlySet<number> | undefined>(() =>
   hasServerReadEvidence.value ? confirmedVisitedPageSet.value : undefined,
@@ -706,6 +719,8 @@ watch(
       insertedPagesLoading.value = true;
       void loadInsertedPages(loaded.id);
     } else {
+      insertedController?.abort();
+      insertedController = undefined;
       deferredRestorePage.value = null;
       insertedPagesLoading.value = false;
       insertedPagesError.value = "";
@@ -716,6 +731,9 @@ watch(
 );
 
 async function loadInsertedPages(targetMaterialId: number) {
+  insertedController?.abort();
+  const controller = new AbortController();
+  insertedController = controller;
   const ticket = ++insertedGeneration;
   insertedPagesLoading.value = true;
   insertedPagesError.value = "";
@@ -723,13 +741,21 @@ async function loadInsertedPages(targetMaterialId: number) {
     const payload = await fetchInsertedPages(
       targetMaterialId,
       contextClassroomId,
+      controller.signal,
     );
     if (
       ticket !== insertedGeneration ||
+      controller.signal.aborted ||
       !currentOwner() ||
       material.value?.id !== targetMaterialId
     ) {
       return;
+    }
+    if (payload.material_id !== targetMaterialId) {
+      throw new Error("随堂练习数据格式异常，请重试");
+    }
+    if (payload.items.length > 0) {
+      void loadInlineExerciseCard().catch(() => undefined);
     }
     knowledgeSegments.value = payload.knowledge_segments;
     insertedPages.value = payload.items;
@@ -762,6 +788,8 @@ async function loadInsertedPages(targetMaterialId: number) {
   } catch (cause) {
     if (
       ticket !== insertedGeneration ||
+      controller.signal.aborted ||
+      isAbortError(cause) ||
       !currentOwner() ||
       material.value?.id !== targetMaterialId
     ) {
@@ -776,6 +804,10 @@ async function loadInsertedPages(targetMaterialId: number) {
     if (lessonFlow.activeSlidePageNo.value > firstPageNo) {
       deferredRestorePage.value = lessonFlow.activeSlidePageNo.value;
       selectPage(firstPageNo);
+    }
+  } finally {
+    if (insertedController === controller) {
+      insertedController = undefined;
     }
   }
 }
@@ -812,18 +844,16 @@ watch(
 );
 
 const documentOutline = computed(() =>
-  (material.value?.pages ?? []).map((p) => ({
-    pageNo: p.page_no,
-    title: p.title,
-    visited: hasServerReadEvidence.value
-      ? confirmedVisitedPageSet.value.has(p.page_no)
-      : undefined,
-    timeSeconds: lectureSegments.value.find((s) => s.pageNo === p.page_no)?.start,
-  })),
+  buildDocumentOutline(
+    material.value?.pages,
+    hasServerReadEvidence.value,
+    confirmedVisitedPageSet.value,
+    lectureSegments.value,
+  ),
 );
 
 const videoOutline = computed(() =>
-  material.value?.kind === "video" ? [{ timeSeconds: 0, title: "视频开始" }] : [],
+  buildVideoOutline(material.value?.kind),
 );
 
 const learningGoals = computed(() => [
@@ -922,131 +952,17 @@ watch(
   { immediate: true },
 );
 
-const materialKnowledgeGoals = computed<KnowledgePointGoalItem[]>(() => {
-  const segments = knowledgeSegments.value;
-  if (!segments.length || material.value?.kind === "video") return [];
-
-  const allSlideNos = lessonFlow.slideDescriptors.value.map((s) => s.pageNo);
-  const byKp = new Map<
-    number,
-    { title: string; section: string; pages: Set<number> }
-  >();
-
-  for (const seg of segments) {
-    let entry = byKp.get(seg.knowledge_point_id);
-    if (!entry) {
-      entry = {
-        title: seg.title,
-        section: seg.section,
-        pages: new Set<number>(),
-      };
-      byKp.set(seg.knowledge_point_id, entry);
-    }
-    if (Array.isArray(seg.pages) && seg.pages.length > 0) {
-      for (const p of seg.pages) {
-        if (Number.isInteger(p) && p > 0) entry.pages.add(p);
-      }
-    } else {
-      for (const p of allSlideNos) {
-        if (p >= seg.start_page && p <= seg.end_page) {
-          entry.pages.add(p);
-        }
-      }
-      if (entry.pages.size === 0 && seg.start_page > 0 && seg.end_page >= seg.start_page) {
-        for (let p = seg.start_page; p <= seg.end_page; p++) {
-          entry.pages.add(p);
-        }
-      }
-    }
-  }
-
-  const visitedSet = confirmedVisitedPageSet.value;
-  const exercises = lessonFlow.sortedExercises.value;
-  const outlineGroups = lessonFlow.structuredOutline.value;
-  const items: KnowledgePointGoalItem[] = [];
-
-  for (const [kpId, data] of byKp.entries()) {
-    const pages = [...data.pages].sort((a, b) => a - b);
-    const totalPages = pages.length;
-    const visitedCount = pages.filter((p) => visitedSet.has(p)).length;
-    const targetPageNo = pages.find((p) => !visitedSet.has(p)) ?? pages[0];
-
-    let readState: KnowledgePointGoalItem["readState"];
-    let readLabel: string;
-    if (!hasServerReadEvidence.value) {
-      readState = "pending";
-      readLabel = "待同步";
-    } else if (totalPages > 0 && visitedCount >= totalPages) {
-      readState = "done";
-      readLabel = "已看完";
-    } else if (visitedCount > 0) {
-      readState = "partial";
-      readLabel = `已看 ${visitedCount}/${totalPages} 页`;
-    } else {
-      readState = "unread";
-      readLabel = "未看";
-    }
-
-    const kpExercises = exercises.filter((ex) => {
-      const resolvedKpId =
-        ex.knowledge_point_id ??
-        findSegmentForPage(segments, ex.after_page_no)?.knowledge_point_id ??
-        null;
-      return resolvedKpId === kpId;
-    });
-
-    let exerciseBadge: string | null = null;
-    let exerciseState: KnowledgePointGoalItem["exerciseState"] = null;
-    if (kpExercises.length > 0) {
-      const mergedQuestions = kpExercises.flatMap((ex) => ex.questions);
-      const totalFallback = kpExercises.reduce(
-        (sum, ex) => sum + ex.progress.total_questions,
-        0,
-      );
-      const mergedProgress = computeInsertedPageProgress(
-        mergedQuestions,
-        totalFallback,
-      );
-      exerciseState = resolveExerciseState(mergedProgress);
-      if (exerciseState === "correct") {
-        exerciseBadge = "练习已答对";
-      } else if (exerciseState === "wrong") {
-        exerciseBadge = "练习待重做";
-      } else if (exerciseState === "in_progress") {
-        exerciseBadge = `练习 ${mergedProgress.answered_questions}/${mergedProgress.total_questions}`;
-      } else {
-        exerciseBadge = "含练习";
-      }
-    }
-
-    const unreadOutlineGroup = outlineGroups.find(
-      (g) =>
-        g.knowledgePointId === kpId &&
-        g.items.some((row) => row.kind === "slide" && row.visited !== true),
-    );
-    const firstSlideOutlineGroup = outlineGroups.find(
-      (g) =>
-        g.knowledgePointId === kpId &&
-        g.items.some((row) => row.kind === "slide"),
-    );
-
-    items.push({
-      knowledgePointId: kpId,
-      title: data.title,
-      section: data.section,
-      totalPages,
-      visitedCount,
-      readState,
-      readLabel,
-      exerciseBadge,
-      exerciseState,
-      targetGroupKey: unreadOutlineGroup?.key ?? firstSlideOutlineGroup?.key,
-      targetPageNo,
-    });
-  }
-
-  return items;
-});
+const materialKnowledgeGoals = computed<KnowledgePointGoalItem[]>(() =>
+  buildMaterialKnowledgeGoals({
+    materialKind: material.value?.kind,
+    segments: knowledgeSegments.value,
+    slideDescriptors: lessonFlow.slideDescriptors.value,
+    visitedPages: confirmedVisitedPageSet.value,
+    hasServerReadEvidence: hasServerReadEvidence.value,
+    exercises: lessonFlow.sortedExercises.value,
+    outlineGroups: lessonFlow.structuredOutline.value,
+  }),
+);
 
 const hasChapterGoalsPanel = computed(
   () =>
@@ -1249,9 +1165,9 @@ function selectSummaryPage() {
 }
 async function cite(id: number, page: number) {
   try {
-    await session.flushParticipation();
-    if (!currentOwner()) return;
     if (material.value?.id === id) {
+      await session.flushParticipation({ stop: false });
+      if (!currentOwner()) return;
       pendingSavedInsertedPageRaw = null;
       if (!insertedPagesReady.value && supportsInsertedPages.value) {
         const firstPageNo = material.value?.pages[0]?.page_no ?? 1;
@@ -1271,6 +1187,8 @@ async function cite(id: number, page: number) {
         c.tasks.some((t) => t.material_id === id),
     );
     if (target) {
+      await session.flushParticipation({ stop: false });
+      if (!currentOwner()) return;
       session.replace({
         kind: "material",
         material_id: id,
@@ -1279,6 +1197,8 @@ async function cite(id: number, page: number) {
       });
       return;
     }
+    await session.flushParticipation({ stop: false });
+    if (!currentOwner()) return;
     if (await showCitation(id, page)) {
       pendingSavedInsertedPageRaw = null;
       if (insertedPagesReady.value) {
@@ -1342,6 +1262,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unmounting = true;
   insertedGeneration++;
+  insertedController?.abort();
+  insertedController = undefined;
   inlineDraftCache.clear();
   compactMedia?.removeEventListener("change", updateCompact);
   document.removeEventListener("fullscreenchange", onWorkspaceFullscreenChange);

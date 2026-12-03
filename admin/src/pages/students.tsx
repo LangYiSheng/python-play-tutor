@@ -2,7 +2,7 @@ import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { ListEmpty } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { SelectField } from "@/components/select-field";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
   Upload,
@@ -47,6 +47,8 @@ import { ImportStudentsDialog } from "@/features/management/import-students-dial
 import type { Student } from "@/lib/types";
 
 type BatchModalAction = "reset-progress" | "reset-password" | "remove";
+
+const studentCollator = new Intl.Collator("zh-CN", { numeric: true });
 
 interface ClassroomChapterOption {
   id: number;
@@ -123,27 +125,36 @@ export function Students({
     };
   }, [archived, classroomId, modal, chaptersRequest]);
 
-  const rows = (list.data ?? [])
-    .filter(
-      (s) =>
-        (s.name.toLowerCase().includes(query.trim().toLowerCase()) ||
-          s.student_id.includes(query.trim())) &&
-        (status === "all" ||
-          (status === "disabled"
-            ? s.disabled
-            : !s.disabled && (status === "pending") === s.must_change_password)),
-    )
-    .sort((a, b) =>
-      (sort === "name" ? a.name : a.student_id).localeCompare(
-        sort === "name" ? b.name : b.student_id,
-        "zh-CN",
-        { numeric: true },
-      ),
-    );
+  const rows = useMemo(() => {
+    const source = list.data ?? [];
+    const needle = query.trim();
+    const lowerNeedle = needle.toLowerCase();
+    return source
+      .filter(
+        (s) =>
+          (!needle ||
+            s.name.toLowerCase().includes(lowerNeedle) ||
+            s.student_id.includes(needle)) &&
+          (status === "all" ||
+            (status === "disabled"
+              ? s.disabled
+              : !s.disabled && (status === "pending") === s.must_change_password)),
+      )
+      .sort((a, b) =>
+        studentCollator.compare(
+          sort === "name" ? a.name : a.student_id,
+          sort === "name" ? b.name : b.student_id,
+        ),
+      );
+  }, [list.data, query, status, sort]);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
   const safePage = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
-  const visible = rows.slice((safePage - 1) * size, safePage * size);
+  const visible = useMemo(
+    () => rows.slice((safePage - 1) * size, safePage * size),
+    [rows, safePage, size],
+  );
   const allPage =
-    visible.length > 0 && visible.every((s) => selected.includes(s.student_id));
+    visible.length > 0 && visible.every((s) => selectedSet.has(s.student_id));
 
   function filter(field: string, value: string) {
     setPage(1);
@@ -205,7 +216,8 @@ export function Students({
       } else {
         toast.add({ title: `已处理 ${result.affected} 名学生。`, type: "success" });
       }
-      setSelected((ids) => ids.filter((id) => !targets.includes(id)));
+      const targetSet = new Set(targets);
+      setSelected((ids) => ids.filter((id) => !targetSet.has(id)));
       setModal(null);
       list.reload();
     } catch (e) {
@@ -393,23 +405,21 @@ export function Students({
                       checked={allPage}
                       indeterminate={
                         !allPage &&
-                        visible.some((s) => selected.includes(s.student_id))
+                        visible.some((s) => selectedSet.has(s.student_id))
                       }
-                      onCheckedChange={() =>
+                      onCheckedChange={() => {
+                        const visibleSet = new Set(visible.map((s) => s.student_id));
                         setSelected(
                           allPage
-                            ? selected.filter(
-                                (id) =>
-                                  !visible.some((s) => s.student_id === id),
-                              )
+                            ? selected.filter((id) => !visibleSet.has(id))
                             : [
                                 ...new Set([
                                   ...selected,
-                                  ...visible.map((s) => s.student_id),
+                                  ...visibleSet,
                                 ]),
                               ].slice(0, 500),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </TableHead>
                 ) : null}
@@ -426,7 +436,7 @@ export function Students({
                 <TableRow
                   key={s.id}
                   data-state={
-                    !archived && selected.includes(s.student_id)
+                    !archived && selectedSet.has(s.student_id)
                       ? "selected"
                       : undefined
                   }
@@ -435,9 +445,9 @@ export function Students({
                     <TableCell>
                       <Checkbox
                         aria-label={`选择${s.student_id}`}
-                        checked={selected.includes(s.student_id)}
+                        checked={selectedSet.has(s.student_id)}
                         disabled={
-                          !selected.includes(s.student_id) &&
+                          !selectedSet.has(s.student_id) &&
                           selected.length >= 500
                         }
                         onCheckedChange={() =>

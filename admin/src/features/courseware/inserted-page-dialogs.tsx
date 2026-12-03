@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
@@ -22,6 +22,7 @@ import { pageRanges } from "@/features/content-workspace/graph-layout";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import { errorMessage } from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
+import { useDebouncedQuery } from "@/lib/use-debounced-query";
 import {
   materialBlocksApi,
   objectiveKindLabel,
@@ -313,21 +314,34 @@ export function CandidateQuestionDialog({
   const [kpFilter, setKpFilter] = useState(defaultKnowledgePointId ? String(defaultKnowledgePointId) : "all");
   const [kindFilter, setKindFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [openSeq, setOpenSeq] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [items, setItems] = useState<InsertedPageQuestion[]>([]);
   const [selectedMap, setSelectedMap] = useState<Map<string, InsertedPageQuestion>>(() => new Map());
+  const isComposingRef = useRef(false);
+
+  const {
+    committed: committedSearch,
+    flush: flushSearch,
+    compositionProps,
+  } = useDebouncedQuery(search, {
+    scopeKey: `${courseId}:${materialId}:${kpFilter}:${kindFilter}:${openSeq}`,
+  });
 
   const existingSet = useMemo(() => new Set(existingQuestionIds), [existingQuestionIds]);
   const remainingSlots = Math.max(0, maxTotal - existingQuestionIds.length);
 
   useEffect(() => {
+    isComposingRef.current = false;
     if (!open) return;
+    setOpenSeq((n) => n + 1);
     setKpFilter(defaultKnowledgePointId ? String(defaultKnowledgePointId) : "all");
     setKindFilter("all");
     setSearch("");
+    flushSearch("");
     setSelectedMap(new Map());
-  }, [open, defaultKnowledgePointId]);
+  }, [open, defaultKnowledgePointId, flushSearch]);
 
   useEffect(() => {
     if (!open) return;
@@ -341,7 +355,7 @@ export function CandidateQuestionDialog({
         {
           knowledge_point_id: kpFilter !== "all" ? Number(kpFilter) : undefined,
           kind: kindFilter !== "all" ? kindFilter : undefined,
-          search: search.trim() || undefined,
+          search: committedSearch.trim() || undefined,
           limit: 80,
         },
         controller.signal,
@@ -351,13 +365,22 @@ export function CandidateQuestionDialog({
         setItems(Array.isArray(res?.items) ? res.items : []);
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(errorMessage(e));
+        if (
+          controller.signal.aborted ||
+          (typeof e === "object" &&
+            e !== null &&
+            "name" in e &&
+            (e as { name?: unknown }).name === "AbortError")
+        ) {
+          return;
+        }
+        setError(errorMessage(e));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, courseId, materialId, kpFilter, kindFilter, search]);
+  }, [open, courseId, materialId, kpFilter, kindFilter, committedSearch]);
 
   function togglePick(question: InsertedPageQuestion, checked: boolean) {
     setSelectedMap((prev) => {
@@ -396,6 +419,27 @@ export function CandidateQuestionDialog({
               className="h-8 pl-8 text-xs"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+                compositionProps.onCompositionStart();
+              }}
+              onCompositionEnd={(e) => {
+                isComposingRef.current = false;
+                compositionProps.onCompositionEnd(e);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  if (
+                    e.nativeEvent.isComposing ||
+                    isComposingRef.current ||
+                    e.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  flushSearch(e.currentTarget.value);
+                }
+              }}
             />
           </div>
           {materialPoints.length > 0 && (
@@ -509,6 +553,8 @@ export interface AiInsertedPageContext {
   afterPageNo: number;
   title: string;
   knowledgePointId: number | null;
+  knowledgePointTitle?: string;
+  lockKnowledgePoint?: boolean;
   reviewPageNo: number | null;
   required: boolean;
   existingQuestionIds: string[];
@@ -544,6 +590,9 @@ export function AiInsertedPageDialog({
   onApproved: (res: ApproveAndInsertResponse) => void;
 }) {
   const maxAllowedNew = Math.max(1, 5 - (context?.existingQuestionIds.length ?? 0));
+  const isKpLocked = Boolean(
+    context?.lockKnowledgePoint && context.knowledgePointId != null,
+  );
   const [kpId, setKpId] = useState<string>("none");
   const [pageNosText, setPageNosText] = useState("");
   const [difficulty, setDifficulty] = useState<AiDraftDifficulty>("balanced");
@@ -563,7 +612,7 @@ export function AiInsertedPageDialog({
   useEffect(() => {
     if (!open || !context) return;
     const cap = Math.max(1, 5 - context.existingQuestionIds.length);
-    setKpId(context.knowledgePointId ? String(context.knowledgePointId) : "none");
+    setKpId(context.knowledgePointId != null ? String(context.knowledgePointId) : "none");
     const rawInitPages = context.defaultPageNos?.length
       ? context.defaultPageNos
       : [context.afterPageNo];
@@ -613,6 +662,7 @@ export function AiInsertedPageDialog({
   }, [draftOrigin, materialPoints]);
 
   function handleKpChange(value: string) {
+    if (isKpLocked) return;
     setKpId(value);
     if (value !== "none") {
       const pt = materialPoints.find((p) => String(p.id) === value);
@@ -638,7 +688,12 @@ export function AiInsertedPageDialog({
     }
     setGenerating(true);
     setError("");
-    const requestedKpId = kpId !== "none" ? Number(kpId) : null;
+    const requestedKpId =
+      isKpLocked && context.knowledgePointId != null
+        ? context.knowledgePointId
+        : kpId !== "none"
+          ? Number(kpId)
+          : null;
     const requestedPageNos = [...parsedPages.pageNos];
     try {
       const res = await materialBlocksApi.aiDraft(courseId, materialId, {
@@ -714,7 +769,12 @@ export function AiInsertedPageDialog({
     setApproving(true);
     setError("");
     try {
-      const targetKpId = draftOrigin ? draftOrigin.knowledgePointId : null;
+      const targetKpId =
+        isKpLocked && context.knowledgePointId != null
+          ? context.knowledgePointId
+          : draftOrigin
+            ? draftOrigin.knowledgePointId
+            : null;
       const res = await materialBlocksApi.approveAndInsert(courseId, materialId, {
         inserted_page_id: context.insertedPageId,
         after_page_no: context.afterPageNo,
@@ -756,7 +816,7 @@ export function AiInsertedPageDialog({
                 id="ai-inline-kp"
                 aria-label="聚焦知识点"
                 value={kpId}
-                disabled={generating || approving}
+                disabled={generating || approving || isKpLocked}
                 onValueChange={handleKpChange}
                 className="h-8 text-xs"
               >
@@ -766,6 +826,14 @@ export function AiInsertedPageDialog({
                     {cleanGraphLabel(pt.title)}
                   </option>
                 ))}
+                {context?.knowledgePointId != null &&
+                  !materialPoints.some((pt) => pt.id === context.knowledgePointId) && (
+                    <option value={context.knowledgePointId}>
+                      {context.knowledgePointTitle
+                        ? cleanGraphLabel(context.knowledgePointTitle)
+                        : `知识点 #${context.knowledgePointId}`}
+                    </option>
+                  )}
               </SelectField>
             </div>
             <div className="space-y-1">

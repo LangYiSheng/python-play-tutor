@@ -3,7 +3,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { narrationApi } from "@/features/materials/narration/api";
-import { errorMessage, fileBlob } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import {
   AlertTriangle,
@@ -19,6 +18,7 @@ import {
 import { StatusBadge } from "./status-badge";
 import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
+
 export function NarrationPageEditor({
   review,
   media,
@@ -36,51 +36,72 @@ export function NarrationPageEditor({
     audioState,
     draft,
     setDraft,
+    getPageDraftVersion,
+    clearPageDraft,
+    isCurrentEpoch,
     busy,
-    setBusy,
     setError,
     page,
     dirty,
+    anyDirty,
     run,
     busyNow,
     audioPage,
     setPageNo,
     next,
   } = review;
-  const { clip, setClip, audioGeneration } = media;
+  const { clip, audioLoading, loadPageAudio, invalidateAudio } = media;
   const audioElRef = useRef<HTMLAudioElement | null>(null);
-  useDraft(dirty);
+  useDraft(anyDirty);
   useEffect(() => {
-    if (clip && audioElRef.current) {
+    if (
+      clip &&
+      audioElRef.current &&
+      typeof audioElRef.current.scrollIntoView === "function"
+    ) {
       audioElRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [clip]);
   if (!page || !data) return null;
 
+  const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
   const nextDraftPage =
-    data.pages.find((item) => item.page_no > page.page_no && item.narration?.status === "draft")?.page_no ??
-    data.pages.find((item) => item.page_no !== page.page_no && item.narration?.status === "draft")?.page_no ??
+    data.pages.find(
+      (item) => item.page_no > page.page_no && item.narration?.status === "draft",
+    )?.page_no ??
+    data.pages.find(
+      (item) => item.page_no !== page.page_no && item.narration?.status === "draft",
+    )?.page_no ??
     next;
 
   async function acceptAndNext() {
-    if (!page || busyNow || !draft.trim()) return;
+    if (!page || pageBusy || !draft.trim()) return;
     if (isAccepted && !dirty) {
       if (nextDraftPage) setPageNo(nextDraftPage);
       return;
     }
+    const targetPageNo = page.page_no;
+    const targetDraft = draft;
+    const targetDirty = dirty;
+    const submittedVersion = getPageDraftVersion(targetPageNo);
     await run(
       "accept",
-      async () => {
-        if (dirty) {
-          await narrationApi.save(courseId, materialId, page.page_no, draft);
-          ++audioGeneration.current;
-          setClip("");
+      async (epoch) => {
+        if (targetDirty) {
+          await narrationApi.save(courseId, materialId, targetPageNo, targetDraft);
+          if (!isCurrentEpoch(epoch)) return;
+          invalidateAudio();
         }
-        await narrationApi.accept(courseId, materialId, page.page_no);
+        await narrationApi.accept(courseId, materialId, targetPageNo);
+        if (!isCurrentEpoch(epoch)) return;
         if (nextDraftPage) setPageNo(nextDraftPage);
       },
-      nextDraftPage ? `第 ${page.page_no} 页已接受，已切至第 ${nextDraftPage} 页` : "本页讲解已接受",
+      nextDraftPage
+        ? `第 ${targetPageNo} 页已接受，已切至第 ${nextDraftPage} 页`
+        : "本页讲解已接受",
+      (epoch) => clearPageDraft(targetPageNo, submittedVersion, epoch),
+      targetPageNo,
     );
   }
   return (
@@ -115,58 +136,72 @@ export function NarrationPageEditor({
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
-          disabled={!quota?.available || busyNow}
-          onClick={() =>
+          disabled={!quota?.available || pageBusy}
+          onClick={() => {
+            const targetPageNo = page.page_no;
+            const submittedVersion = getPageDraftVersion(targetPageNo);
             void run(
               "generate",
               () =>
                 narrationApi.generatePage(
                   courseId,
                   materialId,
-                  page.page_no,
+                  targetPageNo,
                   undefined,
                   review.scriptOptions(),
                 ),
               "本页讲稿草稿已生成",
-            )
-          }
+              (epoch) => clearPageDraft(targetPageNo, submittedVersion, epoch),
+              targetPageNo,
+            );
+          }}
         >
           <Sparkles /> {busy === "generate" ? "生成中…" : "生成本页讲稿"}
         </Button>
         <Button
           size="sm"
           variant="outline"
-          disabled={busyNow || !dirty}
-          onClick={() =>
+          disabled={pageBusy || !dirty}
+          onClick={() => {
+            const targetPageNo = page.page_no;
+            const targetDraft = draft;
+            const submittedVersion = getPageDraftVersion(targetPageNo);
             void run(
               "save",
-              async () => {
-                await narrationApi.save(courseId, materialId, page.page_no, draft);
-                ++audioGeneration.current;
-                setClip("");
+              async (epoch) => {
+                await narrationApi.save(
+                  courseId,
+                  materialId,
+                  targetPageNo,
+                  targetDraft,
+                );
+                if (isCurrentEpoch(epoch)) {
+                  invalidateAudio();
+                }
               },
               "已保存修改",
-            )
-          }
+              (epoch) => clearPageDraft(targetPageNo, submittedVersion, epoch),
+              targetPageNo,
+            );
+          }}
         >
           <Save /> 保存修改
         </Button>
         <Button
           size="sm"
-          disabled={
-            busyNow ||
-            dirty ||
-            !draft.trim() ||
-            isAccepted
-          }
+          disabled={pageBusy || dirty || !draft.trim() || isAccepted}
           title={dirty ? "先保存修改再接受" : undefined}
-          onClick={() =>
+          onClick={() => {
+            const targetPageNo = page.page_no;
+            const submittedVersion = getPageDraftVersion(targetPageNo);
             void run(
               "accept",
-              () => narrationApi.accept(courseId, materialId, page.page_no),
+              () => narrationApi.accept(courseId, materialId, targetPageNo),
               "本页讲解已接受",
-            )
-          }
+              (epoch) => clearPageDraft(targetPageNo, submittedVersion, epoch),
+              targetPageNo,
+            );
+          }}
         >
           <Check /> 接受
         </Button>
@@ -174,38 +209,55 @@ export function NarrationPageEditor({
           <Button
             size="sm"
             variant="secondary"
-            disabled={busyNow || (!isAccepted && !draft.trim())}
-            title={isAccepted && !dirty ? "跳到下一待审页" : "自动保存修改、接受本页并跳到下一待审页"}
+            disabled={pageBusy || (!isAccepted && !draft.trim())}
+            title={
+              isAccepted && !dirty
+                ? "跳到下一待审页"
+                : "自动保存修改、接受本页并跳到下一待审页"
+            }
             onClick={() => void acceptAndNext()}
           >
-            {isAccepted && !dirty ? "下一待审页" : "接受并下一页"} <ChevronRight />
+            {isAccepted && !dirty ? "下一待审页" : "接受并下一页"}{" "}
+            <ChevronRight />
           </Button>
         )}
         <Button
           size="sm"
           variant="outline"
-          disabled={busyNow || dirty || !page.narration}
-          onClick={() =>
+          disabled={pageBusy || dirty || !page.narration}
+          onClick={() => {
+            const targetPageNo = page.page_no;
             void run(
               "reject",
-              () => narrationApi.reject(courseId, materialId, page.page_no),
+              () => narrationApi.reject(courseId, materialId, targetPageNo),
               "本页讲解已拒绝",
-            )
-          }
+              undefined,
+              targetPageNo,
+            );
+          }}
         >
           <X /> 拒绝
         </Button>
         <Button
           size="sm"
           variant="ghost"
-          disabled={busyNow || !page.narration}
-          onClick={() =>
+          disabled={pageBusy || !page.narration}
+          onClick={() => {
+            const targetPageNo = page.page_no;
+            const submittedVersion = getPageDraftVersion(targetPageNo);
             void run(
               "remove",
-              () => narrationApi.remove(courseId, materialId, page.page_no),
+              async (epoch) => {
+                await narrationApi.remove(courseId, materialId, targetPageNo);
+                if (isCurrentEpoch(epoch)) {
+                  invalidateAudio();
+                }
+              },
               "本页讲解已删除",
-            )
-          }
+              (epoch) => clearPageDraft(targetPageNo, submittedVersion, epoch),
+              targetPageNo,
+            );
+          }}
         >
           <Trash2 /> 删除
         </Button>
@@ -241,33 +293,28 @@ export function NarrationPageEditor({
           <Button
             size="sm"
             variant="outline"
-            disabled={
-              busyNow ||
-              audioState?.available === false ||
-              !isAccepted
-            }
-            title={
-              !isAccepted
-                ? "先接受本页讲解再生成音频"
-                : undefined
-            }
-            onClick={() =>
+            disabled={pageBusy || audioState?.available === false || !isAccepted}
+            title={!isAccepted ? "先接受本页讲解再生成音频" : undefined}
+            onClick={() => {
+              const targetPageNo = page.page_no;
+              const hadReadyAudio = Boolean(audioPage?.ready);
               void run(
                 "audio",
-                async () => {
+                async (epoch) => {
                   await narrationApi.synthesizeAudio(
                     courseId,
                     materialId,
-                    page.page_no,
-                    Boolean(audioPage?.ready),
+                    targetPageNo,
+                    hadReadyAudio,
                   );
-                  // 旧录音已经作废，播放器必须清掉，否则听到的是上一版。
-                  ++audioGeneration.current;
-                  setClip("");
+                  if (isCurrentEpoch(epoch)) {
+                    // 旧录音已经作废，播放器必须清掉，否则听到的是上一版。
+                    invalidateAudio();
+                  }
                 },
                 "本页音频已生成",
-              )
-            }
+              );
+            }}
           >
             <Volume2 />{" "}
             {busy === "audio"
@@ -281,32 +328,13 @@ export function NarrationPageEditor({
           <Button
             size="sm"
             variant="ghost"
-            disabled={busyNow || !audioPage?.ready}
-            onClick={() =>
-              void (async () => {
-                const ticket = ++audioGeneration.current;
-                setBusy("listen");
-                setError("");
-                try {
-                  const blob = await fileBlob(
-                    narrationApi.audioFile(
-                      courseId,
-                      materialId,
-                      page.page_no,
-                    ),
-                  );
-                  if (ticket === audioGeneration.current)
-                    setClip(URL.createObjectURL(blob));
-                } catch (e) {
-                  if (ticket === audioGeneration.current)
-                    setError(errorMessage(e));
-                } finally {
-                  if (ticket === audioGeneration.current) setBusy("");
-                }
-              })()
-            }
+            disabled={pageBusy || !audioPage?.ready}
+            onClick={() => {
+              setError("");
+              void loadPageAudio(page.page_no, (msg) => setError(msg));
+            }}
           >
-            <Play /> {busy === "listen" ? "加载中…" : "试听"}
+            <Play /> {audioLoading ? "加载中…" : "试听"}
           </Button>
         </div>
         {clip && (

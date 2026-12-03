@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Ellipsis, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ErrorNotice, ListEmpty, PageHeader, TableSearch } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, request } from "@/lib/api";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import type { Classroom, CourseInstance } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { CourseDeleteDialog } from "@/pages/course-delete-dialog";
@@ -40,6 +41,8 @@ export function GlobalCourses({
 }) {
   const [query, setQuery] = useState("");
   const [teacherFilter, setTeacherFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<CourseInstance | null>(null);
   const [mode, setMode] = useState<"rename" | "transfer" | null>(null);
@@ -66,17 +69,39 @@ export function GlobalCourses({
       ? candidates.some((teacher) => String(teacher.id) === value)
       : Boolean(value.trim());
 
-  const teacherOptions = new Map<number, string>();
-  for (const item of courses.data ?? []) {
-    if (item.teacher_name) teacherOptions.set(item.teacher_id, item.teacher_name);
-  }
+  const teacherOptions = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of courses.data ?? []) {
+      if (item.teacher_name) map.set(item.teacher_id, item.teacher_name);
+    }
+    return map;
+  }, [courses.data]);
+
+  const classroomsByCourseId = useMemo(() => {
+    const map = new Map<number, Classroom[]>();
+    for (const room of classes) {
+      const list = map.get(room.course_id);
+      if (list) list.push(room);
+      else map.set(room.course_id, [room]);
+    }
+    return map;
+  }, [classes]);
 
   const needle = query.trim().toLowerCase();
-  const rows = (courses.data ?? []).filter((c) => {
-    if (teacherFilter !== "all" && String(c.teacher_id) !== teacherFilter) return false;
-    if (!needle) return true;
-    return `${c.name} ${c.teacher_name ?? ""}`.toLowerCase().includes(needle);
-  });
+  const rows = useMemo(
+    () =>
+      (courses.data ?? []).filter((c) => {
+        if (teacherFilter !== "all" && String(c.teacher_id) !== teacherFilter) return false;
+        if (!needle) return true;
+        return `${c.name} ${c.teacher_name ?? ""}`.toLowerCase().includes(needle);
+      }),
+    [courses.data, teacherFilter, needle],
+  );
+  const safePage = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
+  const visibleRows = useMemo(
+    () => rows.slice((safePage - 1) * size, safePage * size),
+    [rows, safePage, size],
+  );
 
   function openEdit(action: "rename" | "transfer", course: CourseInstance) {
     setSelected(course);
@@ -136,12 +161,18 @@ export function GlobalCourses({
           label="搜索课程或教师"
           placeholder="搜索课程名称或负责教师"
           value={query}
-          onValueChange={setQuery}
+          onValueChange={(v) => {
+            setQuery(v);
+            setPage(1);
+          }}
         />
         <SelectField
           aria-label="筛选负责教师"
           value={teacherFilter}
-          onValueChange={setTeacherFilter}
+          onValueChange={(v) => {
+            setTeacherFilter(v);
+            setPage(1);
+          }}
         >
           <option value="all">全部负责教师</option>
           {Array.from(teacherOptions, ([id, name]) => (
@@ -160,8 +191,16 @@ export function GlobalCourses({
         <div className="overflow-hidden rounded-lg border bg-background">
           <ManagementTable
             toolsId="global-courses-columns"
-            paginate
-            key={`${query}:${teacherFilter}`}
+            externalPagination={{
+              page: safePage,
+              size,
+              total: rows.length,
+              onPage: setPage,
+              onSize: (s) => {
+                setSize(s);
+                setPage(1);
+              },
+            }}
           >
             <TableHeader>
               <TableRow>
@@ -172,10 +211,8 @@ export function GlobalCourses({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((c) => {
-                const courseRooms = classes
-                  .filter((room) => room.course_id === c.id)
-                  .map((room) => room.name);
+              {visibleRows.map((c) => {
+                const courseRooms = (classroomsByCourseId.get(c.id) ?? []).map((room) => room.name);
                 const roomSummary = courseRooms.join("、");
                 return (
                   <TableRow key={c.id}>
@@ -251,6 +288,7 @@ export function GlobalCourses({
               reset={() => {
                 setQuery("");
                 setTeacherFilter("all");
+                setPage(1);
               }}
               action={
                 <Button onClick={() => setCreating(true)}>创建第一门课程</Button>

@@ -1,6 +1,7 @@
 """Python-only remote sandbox; grading and durable queue stay in our backend."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import os
 import time
 
@@ -8,12 +9,32 @@ import httpx
 
 from .judge import JudgeNotDispatched, JudgeResult, JudgeSubmissionUnknown, JudgeUnavailable
 
+JUDGE_HTTP_LIMITS = httpx.Limits(max_connections=8, max_keepalive_connections=4)
+
+
+def create_judge_http_client(*, transport=None) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=15,
+        limits=JUDGE_HTTP_LIMITS,
+        transport=transport,
+        trust_env=False,
+    )
+
 
 class GoJudgeAdapter:
-    def __init__(self, base_url: str | None = None, transport=None):
+    def __init__(self, base_url: str | None = None, transport=None, *, client: httpx.AsyncClient | None = None):
         self.base_url = (base_url if base_url is not None else os.getenv("REBORN_GO_JUDGE_URL", "")).rstrip("/")
         self.transport = transport
+        self.client = client
         self.diagnostics: list[dict] = []
+
+    @asynccontextmanager
+    async def _borrow_client(self):
+        if self.client is not None and self.transport is None:
+            yield self.client
+            return
+        async with create_judge_http_client(transport=self.transport) as owned_client:
+            yield owned_client
 
     async def execute(self, code: str, cases: list[dict], public_count: int = 0) -> JudgeResult:
         self.diagnostics = []
@@ -24,8 +45,8 @@ class GoJudgeAdapter:
         states, samples = [], []
         start = time.monotonic()
         headers = {"Authorization": "Bearer " + os.getenv("REBORN_GO_JUDGE_AUTH_TOKEN", "")}
-        async with httpx.AsyncClient(base_url=self.base_url, headers=headers, timeout=15, transport=self.transport,
-                                    trust_env=False) as client:
+        run_url = f"{self.base_url}/run"
+        async with self._borrow_client() as client:
             for index, case in enumerate(cases):
                 payload = {"cmd": [{
                     "args": ["/usr/local/bin/python3", "-I", "-B", "/w/main.py"],
@@ -37,7 +58,7 @@ class GoJudgeAdapter:
                     "copyIn": {"main.py": {"content": code}},
                 }]}
                 try:
-                    response = await client.post("/run", json=payload)
+                    response = await client.post(run_url, json=payload, headers=headers)
                     response.raise_for_status()
                     items = response.json()
                     if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):

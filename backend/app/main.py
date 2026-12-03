@@ -33,7 +33,7 @@ from app.chapter_tasks import router as chapter_tasks
 from app.teaching.world import router as world
 
 from . import assistant_settings, content_deletions, judge_management, course_studio, narration, service_settings
-from .config import CORS_ORIGINS, dev_tools_enabled
+from .config import CORS_ORIGINS, dev_tools_enabled, process_role
 from .db import SessionLocal
 from .narration import jobs as narration_jobs
 from .narration import management as synthesis_management
@@ -45,23 +45,31 @@ from .narration import voice_router as narration_voices
 async def lifespan(app):
     from .bootstrap import initialize_admin
 
-    initialize_admin()
-    assistant.recover_interrupted_calls()
-    # 重启不可能还留着活着的讲解任务（单 API 进程），直接标中断，省掉 5 分钟空等。
-    narration_repository.interrupt_running()
-    course_studio.interrupt_running()
-    tasks = [
-        asyncio.create_task(practice.judge_worker()),
-        asyncio.create_task(materials_jobs.material_worker()),
-        asyncio.create_task(cleanup_worker()),
-        # 整册生成/校准/音频在后台线程里跑，老师关掉页面也不中止。
-        asyncio.create_task(narration_jobs.worker()),
-        asyncio.create_task(course_studio.worker()),
-    ]
-    yield
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    role = process_role()
+    if role in {"all", "api"}:
+        initialize_admin()
+    tasks: list[asyncio.Task] = []
+    if role in {"all", "worker"}:
+        assistant.recover_interrupted_calls(stale_only=(role == "worker"))
+        # 重启不可能还留着活着的讲解任务（单 worker 进程），直接标中断，省掉 5 分钟空等。
+        narration_repository.interrupt_running()
+        course_studio.interrupt_running()
+        tasks = [
+            asyncio.create_task(practice.judge_worker()),
+            asyncio.create_task(materials_jobs.material_worker()),
+            asyncio.create_task(cleanup_worker()),
+            # 整册生成/校准/音频在后台线程里跑，老师关掉页面也不中止。
+            asyncio.create_task(narration_jobs.worker()),
+            asyncio.create_task(course_studio.worker()),
+        ]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await assistant.drain_pending_settlements()
 
 
 def health():

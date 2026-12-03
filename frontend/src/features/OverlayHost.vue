@@ -89,7 +89,6 @@ import TeleportWorkspace from "./TeleportWorkspace.vue";
 import LibraryWorkspace from "./LibraryWorkspace.vue";
 import ClassroomPanel from "./ClassroomPanel.vue";
 import SettingsPanel from "./SettingsPanel.vue";
-import DeveloperWorkspace from "./developer/DeveloperWorkspace.vue";
 import { canUseDevTools } from "../shared/devTools";
 import { createWorkspaceSidebar, provideWorkspaceSidebar } from "../shared/workspaceSidebar";
 function lazyWorkspace(loader: () => Promise<{ default: Component }>) {
@@ -98,6 +97,7 @@ function lazyWorkspace(loader: () => Promise<{ default: Component }>) {
 const LessonWorkspace = lazyWorkspace(() => import("./learning/LessonWorkspace.vue"));
 const PracticeWorkspace = lazyWorkspace(() => import("./practice/PracticeWorkspace.vue"));
 const MapWorkspace = lazyWorkspace(() => import("./MapWorkspace.vue"));
+const DeveloperWorkspace = lazyWorkspace(() => import("./developer/DeveloperWorkspace.vue"));
 const session = useSession(),
   emit = defineEmits<{ close: []; complete: [] }>(),
   panel = ref<HTMLElement>();

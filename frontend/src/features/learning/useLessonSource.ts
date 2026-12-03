@@ -1,5 +1,5 @@
-import { computed, onBeforeUnmount, ref } from "vue";
-import { api } from "../../shared/api";
+import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
+import { api, isAbortError } from "../../shared/api";
 import {
   migrateReadingPosition,
   pdfResumePage,
@@ -12,14 +12,14 @@ interface LessonSourceContext {
   currentOwner: () => boolean;
   materialId: () => number;
   initialPage: () => number | undefined;
-  beforeLoad: () => void;
+  beforeLoad?: () => void;
   ready?: () => void;
   shouldDeferRestore?: (loaded: Material) => boolean;
 }
 
 /** Owns the current reading source, resume position and private media lifetime. */
 export function useLessonSource(context: LessonSourceContext) {
-  const material = ref<Material>();
+  const material = shallowRef<Material>();
   const loading = ref(true);
   const error = ref("");
   const pageIndex = ref(0);
@@ -33,6 +33,8 @@ export function useLessonSource(context: LessonSourceContext) {
   let generation = 0;
   let citationGeneration = 0;
   let disposed = false;
+  let sourceController: AbortController | undefined;
+  let citationController: AbortController | undefined;
   let mediaController: AbortController | undefined;
   const currentOwner = () => !disposed && context.currentOwner();
   const current = (request: number) => currentOwner() && request === generation;
@@ -176,22 +178,30 @@ export function useLessonSource(context: LessonSourceContext) {
   }
 
   async function load() {
+    sourceController?.abort();
+    citationController?.abort();
+    citationController = undefined;
+    const controller = new AbortController();
+    sourceController = controller;
     const request = ++generation;
     citationGeneration++;
     deferredRestorePage.value = null;
     restoredTextIndex = 0;
-    context.beforeLoad();
+    context.beforeLoad?.();
     loading.value = true;
     error.value = "";
     releaseMedia();
     try {
-      const loaded = await api.get<Material>(`/materials/${context.materialId()}?classroom_id=${context.classroomId}`);
-      if (!current(request)) return;
+      const loaded = await api.get<Material>(
+        `/materials/${context.materialId()}?classroom_id=${context.classroomId}`,
+        controller.signal,
+      );
+      if (!current(request) || controller.signal.aborted) return;
       material.value = loaded;
       restorePosition(true);
       await loadMedia(request);
     } catch (cause) {
-      if (current(request))
+      if (current(request) && !controller.signal.aborted && !isAbortError(cause))
         error.value = cause instanceof Error ? cause.message : "课程读取失败";
     } finally {
       if (current(request)) {
@@ -204,15 +214,28 @@ export function useLessonSource(context: LessonSourceContext) {
   async function showCitation(id: number, page: number) {
     const request = generation;
     const citation = ++citationGeneration;
+    citationController?.abort();
+    citationController = undefined;
     let switchedMaterial = false;
     if (id !== material.value?.id) {
-      const loaded = await api.get<Material>(
-        `/materials/${id}?classroom_id=${context.classroomId}`,
-      );
-      if (!current(request) || citation !== citationGeneration) return false;
+      const controller = new AbortController();
+      citationController = controller;
+      let loaded: Material;
+      try {
+        loaded = await api.get<Material>(
+          `/materials/${id}?classroom_id=${context.classroomId}`,
+          controller.signal,
+        );
+      } catch (cause) {
+        if (controller.signal.aborted || isAbortError(cause) || !current(request) || citation !== citationGeneration) {
+          return false;
+        }
+        throw cause;
+      }
+      if (!current(request) || citation !== citationGeneration || controller.signal.aborted) return false;
       deferredRestorePage.value = null;
       restoredTextIndex = 0;
-      context.beforeLoad();
+      context.beforeLoad?.();
       releaseMedia();
       material.value = loaded;
       switchedMaterial = true;
@@ -239,6 +262,10 @@ export function useLessonSource(context: LessonSourceContext) {
   onBeforeUnmount(() => {
     disposed = true;
     generation++;
+    sourceController?.abort();
+    sourceController = undefined;
+    citationController?.abort();
+    citationController = undefined;
     releaseMedia();
   });
   return {

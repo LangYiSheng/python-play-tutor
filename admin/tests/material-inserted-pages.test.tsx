@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CoursewarePage } from "../src/features/courseware/courseware-page";
+import { CandidateQuestionDialog } from "../src/features/courseware/inserted-page-dialogs";
 import { RecommendInsertedPagesDialog } from "../src/features/courseware/recommend-inserted-pages-dialog";
 import { render } from "./render-with-toasts";
 
@@ -1939,7 +1940,13 @@ it("supports select-all, editing already-configured KPs with inserted_page_id up
   await user.click(within(recDialog).getByRole("button", { name: "从题库补入「变量概念」题目" }));
   expect(within(recDialog).getByText("候选补充题")).toBeVisible();
 
+  const cancelConfirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   await user.click(within(recDialog).getByRole("button", { name: "取消" }));
+  expect(cancelConfirmSpy).toHaveBeenCalledTimes(1);
+  expect(within(recDialog).getByText("候选补充题")).toBeVisible();
+  await user.click(within(recDialog).getByRole("button", { name: "取消" }));
+  expect(cancelConfirmSpy).toHaveBeenCalledTimes(2);
+  cancelConfirmSpy.mockRestore();
   expect(calls.some((c) => c.url.endsWith("/inserted-pages/apply-recommendations"))).toBe(false);
 
   // Reopen: discarded draft was not saved; now check KP 81 & KP 82, replace KP 81 question, and submit upsert
@@ -2485,4 +2492,433 @@ it.each(["direct", "adopted"])("reuses the confirmation UUID only for an unchang
   expect(attempts).toHaveLength(3);
   expect(attempts[2].request_id).not.toBe(attempts[0].request_id);
   expect(attempts[2].items).not.toEqual(attempts[0].items);
+});
+
+it("prompts window.confirm before closing or discarding hand-edited AI drafts in RecommendInsertedPagesDialog, but not on initial load or after submit", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.endsWith("/recommend")) {
+      return json({ has_knowledge_points: true, recommendations: [recommendation(81)] });
+    }
+    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/approve-and-insert-batch")) return json({ items: [] });
+    throw new Error(path);
+  });
+
+  const confirmSpy = vi.spyOn(window, "confirm");
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+
+  // 1) Initial load is NOT dirty -> Cancel closes without prompting confirm
+  const view = render(recommendDialog(true, onChange));
+  await screen.findByText("练习页81");
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(onChange).toHaveBeenCalledWith(false);
+
+  // 2) Reopen, generate AI batch draft, and hand-edit title -> dirty=true
+  onChange.mockClear();
+  view.rerender(recommendDialog(false, onChange));
+  view.rerender(recommendDialog(true, onChange));
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  const draftTitleInput = await screen.findByLabelText("「知识点81」草稿 1 标题");
+  fireEvent.change(draftTitleInput, { target: { value: "手改后的AI补题" } });
+
+  // Declining confirm on 返回推荐方案 keeps batch review open and preserves hand-edited text
+  confirmSpy.mockReturnValueOnce(false);
+  await user.click(screen.getAllByRole("button", { name: "返回推荐方案" })[0]);
+  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("「知识点81」草稿 1 标题")).toHaveValue("手改后的AI补题");
+
+  // Adopting into main draft and declining confirm on 取消 keeps dialog open
+  await user.click(screen.getByRole("button", { name: /采用已审题目到草稿/ }));
+  expect(await screen.findByText("手改后的AI补题")).toBeVisible();
+  confirmSpy.mockReturnValueOnce(false);
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByText("手改后的AI补题")).toBeVisible();
+
+  // Submitting clears dirty and closes without prompting confirm
+  await user.click(screen.getByRole("button", { name: /批量创建插页/ }));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(false));
+  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  confirmSpy.mockRestore();
+});
+
+it("debounces CandidateQuestionDialog search input so rapid keystrokes only fetch the final query", async () => {
+  const queries: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/candidate-questions")) {
+      queries.push(url.searchParams.get("search"));
+      return json({
+        items: [
+          {
+            id: "cand-1",
+            title: "变量绑定概念题",
+            kind: "single_choice",
+            prompt: "x = 1 表示什么？",
+            options: ["绑定引用", "拷贝内存"],
+            status: "ready",
+            knowledge_point_ids: [81],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  render(
+    <CandidateQuestionDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      materialPoints={[]}
+      existingQuestionIds={[]}
+      onConfirm={() => {}}
+    />,
+  );
+
+  await waitFor(() => expect(queries).toEqual([null]));
+  const searchInput = screen.getByLabelText("搜索候选客观题");
+
+  // Rapidly type 4 intermediate values within <250ms
+  for (const val of ["变", "变量", "变量绑", "变量绑定"]) {
+    fireEvent.change(searchInput, { target: { value: val } });
+  }
+  expect(queries).toEqual([null]);
+
+  // After debounce window (250ms), only the final query "变量绑定" is sent!
+  await waitFor(() => expect(queries).toEqual([null, "变量绑定"]));
+
+  // Clearing to "" immediately refreshes without waiting 250ms
+  fireEvent.change(searchInput, { target: { value: "" } });
+  await waitFor(() => expect(queries).toEqual([null, "变量绑定", null]));
+
+  // IME Enter candidate selection during composition must NOT preventDefault or prematurely flush
+  fireEvent.compositionStart(searchInput);
+  fireEvent.change(searchInput, { target: { value: "列表推导" } });
+  const imeEnter = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+  });
+  searchInput.dispatchEvent(imeEnter);
+  expect(imeEnter.defaultPrevented).toBe(false);
+  expect(queries).toEqual([null, "变量绑定", null]);
+
+  fireEvent.compositionEnd(searchInput, { target: { value: "列表推导式" } });
+  await waitFor(() => expect(queries).toEqual([null, "变量绑定", null, "列表推导式"]));
+});
+
+it("reuses the exact same request_id when changing next-generation batchDifficulty without altering submitted payloadItems", async () => {
+  const attempts: { request_id: string; items: unknown[] }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.endsWith("/recommend")) {
+      return json({ has_knowledge_points: true, recommendations: [recommendation(81)] });
+    }
+    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/approve-and-insert-batch")) {
+      attempts.push(JSON.parse(String(init.body)));
+      return attempts.length === 1 ? json({ detail: "网络抖动重试" }, 503) : json({ items: [] });
+    }
+    throw new Error(path);
+  });
+
+  const user = userEvent.setup();
+  render(recommendDialog());
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await screen.findByText("网络抖动重试");
+
+  // Change batchDifficulty ("下次生成难度") without regenerating or editing the submitted items
+  await user.click(screen.getByLabelText("批量补题难度"));
+  await user.click(await screen.findByRole("option", { name: "综合拔高" }));
+
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await waitFor(() => expect(attempts).toHaveLength(2));
+  expect(attempts[1].items).toEqual(attempts[0].items);
+  expect(attempts[1].request_id).toBe(attempts[0].request_id);
+});
+
+it("keeps RecommendInsertedPagesDialog open and preserves Card A adopted AI drafts when Card B completes single-card AI insertion", async () => {
+  let storedItems: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages") && method === "GET") {
+      return json({ material_id: 9, total_pages: 3, items: storedItems });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          recommendation(81),
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            title: "命名规则 · 随堂练习",
+            section: "1.2 标识符",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            already_exists: false,
+            available_ready_count: 0,
+            needs_ai_generation: true,
+            recommended_questions: [],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/ai-draft-batch") && method === "POST") {
+      return json({ groups: [aiGroup(81)] });
+    }
+    if (url.pathname.endsWith("/inserted-pages/ai-draft") && method === "POST") {
+      return json({
+        drafts: [
+          {
+            temp_id: "single-82",
+            title: "单卡B新题",
+            kind: "boolean",
+            prompt: "标识符不能以数字开头。",
+            options: ["正确", "错误"],
+            answer: true,
+            explanation: "语法规定。",
+            difficulty: "易",
+            page_no: 3,
+          },
+        ],
+        skipped: 0,
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/approve-and-insert") && method === "POST") {
+      const createdPage = {
+        id: 302,
+        material_id: 9,
+        after_page_no: 3,
+        sort_order: 0,
+        block_type: "exercise",
+        title: "命名规则 · 随堂练习",
+        knowledge_point_id: 82,
+        knowledge_point_title: "命名规则",
+        review_page_no: 3,
+        required: false,
+        config: { question_ids: ["q-82-new"] },
+        questions: [
+          {
+            id: "q-82-new",
+            title: "单卡B新题",
+            kind: "boolean",
+            prompt: "标识符不能以数字开头。",
+            options: ["正确", "错误"],
+            status: "ready",
+            knowledge_point_ids: [82],
+          },
+        ],
+        missing_question_ids: [],
+      };
+      storedItems = [createdPage];
+      return json({ created_questions: createdPage.questions, inserted_page: createdPage }, 201);
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: /随堂练习/ }));
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+
+  // 1) Batch-generate and adopt an AI-reviewed question onto Card A (KP 81)
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  await user.click(screen.getByRole("button", { name: /采用已审题目到草稿/ }));
+  expect(await screen.findByText("补题81")).toBeVisible();
+
+  // 2) Trigger single-card AI on Card B (KP 82) while Card A holds unsaved adopted AI question
+  await user.click(screen.getByRole("button", { name: "AI 生题并采用" }));
+  const aiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
+  await user.click(within(aiDialog).getByRole("button", { name: "生成随堂题草稿" }));
+  await user.click(await within(aiDialog).findByRole("button", { name: /审核通过并插入/ }));
+
+  // 3) RecommendInsertedPagesDialog MUST remain open, preserving Card A's 补题81 and updating Card B in-place!
+  const resumedRecDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
+  expect(within(resumedRecDialog).getByText("补题81")).toBeVisible();
+  expect(within(resumedRecDialog).getByText("单卡B新题")).toBeVisible();
+  expect(within(resumedRecDialog).getByText("已配置")).toBeVisible();
+});
+
+it("preserves unconfirmed batch request_id across dialog close and reopen until server confirms success", async () => {
+  const attempts: { request_id: string; items: unknown[] }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.endsWith("/recommend")) {
+      return json({ has_knowledge_points: true, recommendations: [recommendation(81)] });
+    }
+    if (path.endsWith("/ai-draft-batch")) return json({ groups: [aiGroup(81)] });
+    if (path.endsWith("/approve-and-insert-batch")) {
+      attempts.push(JSON.parse(String(init.body)));
+      // Attempt 1 fails unconfirmed (503); Attempts 2 and 3 succeed (200)
+      return attempts.length === 1 ? json({ detail: "网关超时未确认" }, 503) : json({ items: [] });
+    }
+    throw new Error(path);
+  });
+
+  const user = userEvent.setup();
+  const view = render(
+    <RecommendInsertedPagesDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+
+  // Attempt 1: fails with 503 (unconfirmed)
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await screen.findByText("网关超时未确认");
+  expect(attempts).toHaveLength(1);
+
+  // Close and reopen the dialog, rebuild the identical payload, and retry -> MUST reuse attempts[0].request_id!
+  view.rerender(
+    <RecommendInsertedPagesDialog
+      open={false}
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+  view.rerender(
+    <RecommendInsertedPagesDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await waitFor(() => expect(attempts).toHaveLength(2));
+  expect(attempts[1].items).toEqual(attempts[0].items);
+  expect(attempts[1].request_id).toBe(attempts[0].request_id);
+
+  // After Attempt 2 succeeded (200 OK), reopening again and submitting gets a fresh request_id
+  view.rerender(
+    <RecommendInsertedPagesDialog
+      open={false}
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+  view.rerender(
+    <RecommendInsertedPagesDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
+  await screen.findByDisplayValue("补题81");
+  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await waitFor(() => expect(attempts).toHaveLength(3));
+  expect(attempts[2].request_id).not.toBe(attempts[0].request_id);
+});
+
+it("locks knowledge point selector when opening single-card AI dialog from a recommendation card while keeping standalone AI selector editable", async () => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages") && method === "GET") {
+      return json({ material_id: 9, total_pages: 3, items: [] });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 82,
+            knowledge_point_title: "命名规则",
+            title: "命名规则 · 随堂练习",
+            section: "1.2 标识符",
+            pages: [3],
+            after_page_no: 3,
+            review_page_no: 3,
+            already_exists: false,
+            available_ready_count: 0,
+            needs_ai_generation: true,
+            recommended_questions: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+  await user.click(await screen.findByRole("button", { name: "打开工作区" }));
+  await user.click(await screen.findByRole("tab", { name: /随堂练习/ }));
+
+  // 1) Open from recommendation card -> 聚焦知识点 MUST be locked (disabled) on KP 82
+  await user.click(await screen.findByRole("button", { name: "按知识点一键推荐插页" }));
+  await user.click(await screen.findByRole("button", { name: "AI 生题并采用" }));
+  const recAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
+  const lockedKpSelect = within(recAiDialog).getByRole("combobox", { name: "聚焦知识点" });
+  expect(lockedKpSelect).toBeDisabled();
+
+  // Close single-card AI dialog & recommendation dialog
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "AI 随堂生题与教师审核" })).not.toBeInTheDocument(),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "按知识点一键推荐随堂练习页" })).not.toBeInTheDocument(),
+  );
+
+  // 2) Open standalone AI dialog from manual exercise creation -> 聚焦知识点 remains editable
+  await user.click(screen.getByRole("button", { name: "手动插入练习页" }));
+  await user.click(await screen.findByRole("button", { name: "AI 生题并审核" }));
+  const standaloneAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
+  const editableKpSelect = within(standaloneAiDialog).getByRole("combobox", { name: "聚焦知识点" });
+  expect(editableKpSelect).not.toBeDisabled();
 });

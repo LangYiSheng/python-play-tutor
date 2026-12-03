@@ -151,3 +151,67 @@ def test_concurrent_open_and_retried_submission_share_one_draw(db, student, clas
             assert len(session.get(PracticeSession, (uid, cid, activity_id)).items) == 2
     finally:
         engine.dispose()
+
+
+def test_goal_candidate_pool_pushdown_and_existing_session_readonly_open(client, db, student, classroom):
+    from sqlalchemy import event
+    from app.content_relations import set_activity_questions
+    from app.practice_rules import goal_candidate_pool
+
+    p1 = KnowledgePoint(title="目标知识点A", chapter_id=179, content={})
+    p2 = KnowledgePoint(title="无关知识点B", chapter_id=179, content={})
+    db.add_all([p1, p2])
+    db.flush()
+    rules = {
+        "goals": [
+            {"knowledge_point_id": p1.id, "by_kind": {"fill": 1}, "total": 1},
+            {"knowledge_point_id": p2.id, "by_kind": {"fill": 1}, "total": 1},
+        ]
+    }
+    activity = Activity(
+        id="kc-pushdown-practice",
+        kind="practice",
+        chapter_id=179,
+        title="单目标补题练习",
+        content={"practice_rules": rules, "knowledge_point_ids": [p1.id, p2.id], "published": True},
+    )
+    exam = Activity(id="kc-pushdown-exam", kind="assessment", chapter_id=179, title="同章测验", content={"published": True})
+    db.add_all([activity, exam])
+    db.flush()
+
+    for idx in range(3):
+        qid = f"push-p1-{idx}"
+        make_question(db, id=qid, title=qid, prompt="填空", kind="fill", chapter_ids=[179])
+        set_question_knowledge_points(db, qid, [p1.id])
+        db.add(QuestionSecret(question_id=qid, answer="ok", hidden_cases=[]))
+    for idx in range(2):
+        qid = f"push-p2-{idx}"
+        make_question(db, id=qid, title=qid, prompt="填空", kind="fill", chapter_ids=[179])
+        set_question_knowledge_points(db, qid, [p2.id])
+        db.add(QuestionSecret(question_id=qid, answer="ok", hidden_cases=[]))
+    set_activity_questions(db, exam, ["push-p1-2"])
+    db.commit()
+
+    pool_p1 = goal_candidate_pool(db, activity, p1.id, exclude_question_ids={"push-p1-0"})
+    assert pool_p1 == {"push-p1-1": "fill"}
+
+    cid = classroom["id"]
+    first_open = client.get(f"/api/activities/{activity.id}", params={"classroom_id": cid}, headers=student["headers"])
+    assert first_open.status_code == 200 and len(first_open.json()["questions"]) == 2
+
+    # Subsequent GET when PracticeSession already exists must be lock-free read-only (no UPDATE/INSERT)
+    db.expire_all()
+    statements: list[str] = []
+
+    def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement.strip())
+
+    event.listen(db.bind, "before_cursor_execute", listener)
+    try:
+        second_open = client.get(f"/api/activities/{activity.id}", params={"classroom_id": cid}, headers=student["headers"])
+    finally:
+        event.remove(db.bind, "before_cursor_execute", listener)
+    assert second_open.status_code == 200
+    assert second_open.json()["questions"] == first_open.json()["questions"]
+    assert all(not s.upper().startswith(("INSERT", "UPDATE", "DELETE")) for s in statements)
+    assert all("for update" not in s.lower() for s in statements)

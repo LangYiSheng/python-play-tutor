@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 import re
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -16,63 +17,116 @@ from app.models import User
 from app.teacher_scope import teacher_instance_id
 
 
+def _range_416_headers(size: int) -> dict[str, str]:
+    return {
+        "Content-Range": f"bytes */{size}",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
 def byte_range(value: str | None, size: int) -> tuple[int, int, bool]:
     if not value:
         return 0, max(0, size - 1), False
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+    match = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", value)
     if not match or not any(match.groups()) or size <= 0:
-        raise HTTPException(416, "Range 无效", headers={"Content-Range": f"bytes */{size}"})
+        raise HTTPException(416, "Range 无效", headers=_range_416_headers(size))
     left, right = match.groups()
-    if not left:
-        length = int(right)
-        if length <= 0:
-            raise HTTPException(416, "Range 无效", headers={"Content-Range": f"bytes */{size}"})
-        start, end = max(0, size - length), size - 1
-    else:
-        start, end = int(left), min(int(right), size - 1) if right else size - 1
+    try:
+        if not left:
+            length = int(right)
+            if length <= 0:
+                raise HTTPException(416, "Range 无效", headers=_range_416_headers(size))
+            start, end = max(0, size - length), size - 1
+        else:
+            start, end = int(left), min(int(right), size - 1) if right else size - 1
+    except ValueError as exc:
+        raise HTTPException(416, "Range 无效", headers=_range_416_headers(size)) from exc
     if start > end or start >= size:
-        raise HTTPException(416, "Range 越界", headers={"Content-Range": f"bytes */{size}"})
+        raise HTTPException(416, "Range 越界", headers=_range_416_headers(size))
     return start, end, True
 
 
-def material_file(material_id: int, classroom_id: int, request: Request, user: User, db: Session):
-    from app.course_content.access import authorize_material
-
-    item = authorize_material(db, user, classroom_id, material_id)
-    if item.status == "ready" and item.kind == "presentation" and not item.content.get("preview_key"):
-        raise HTTPException(404, "此演示文稿仅提供已提取的页正文")
-    return stream_material(item, request)
-
-
-def teacher_material_file(material_id: int, request: Request, user: User, db: Session, course_id: int | None = None):
-    instance_id = teacher_instance_id(db, user, course_id)
-    return stream_material(teacher_material(db, user, material_id, instance_id=instance_id), request)
-
-
-def stream_material(item, request):
+def _material_descriptor(item: Any, *, student_view: bool = False) -> tuple[str, str, str]:
     if not item or not item.storage_key:
         raise HTTPException(404, "原媒体文件缺失")
     if item.status != "ready":
         raise HTTPException(409, "资料尚未就绪")
-    key = item.content.get("preview_key", item.storage_key)
+    content = item.content or {}
+    if student_view and item.kind == "presentation" and not content.get("preview_key"):
+        raise HTTPException(404, "此演示文稿仅提供已提取的页正文")
+    key = str(content.get("preview_key") or item.storage_key)
+    filename = "material" + Path(key).suffix
+    mime = mimetypes.guess_type(key)[0] or "application/octet-stream"
+    return key, filename, mime
+
+
+def stream_storage_key(
+    key: str,
+    request: Request,
+    *,
+    filename: str,
+    media_type: str | None = None,
+    missing_detail: str = "媒体文件缺失",
+) -> StreamingResponse:
     adapter = get_storage()
+    range_header = request.headers.get("range")
     try:
-        size = adapter.size(key)
-    except (FileNotFoundError, OSError):
-        raise HTTPException(404, "媒体文件缺失")
-    start, end, partial = byte_range(request.headers.get("range"), size)
+        if hasattr(adapter, "open_range"):
+            size, start, end, partial, chunk_iter = adapter.open_range(
+                key, lambda total: byte_range(range_header, total)
+            )
+        else:
+            size = adapter.size(key)
+            start, end, partial = byte_range(range_header, size)
+            chunk_iter = iter(()) if size == 0 else adapter.chunks(key, start, end)
+    except (FileNotFoundError, OSError) as exc:
+        raise HTTPException(404, missing_detail) from exc
+    safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
     headers = {
         "Accept-Ranges": "bytes",
-        "Content-Length": str(end - start + 1),
+        "Content-Length": str(0 if size == 0 else end - start + 1),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": 'inline; filename="material' + Path(key).suffix + '"',
+        "Content-Disposition": f'inline; filename="{safe_name}"',
     }
     if partial:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    resolved_type = media_type or mimetypes.guess_type(key)[0] or "application/octet-stream"
     return StreamingResponse(
-        adapter.chunks(key, start, end),
+        chunk_iter,
         status_code=206 if partial else 200,
-        media_type=mimetypes.guess_type(key)[0] or "application/octet-stream",
+        media_type=resolved_type,
         headers=headers,
     )
+
+
+def material_file(material_id: int, classroom_id: int, request: Request, user: User, db: Session) -> StreamingResponse:
+    from app.course_content.access import authorize_material
+
+    try:
+        item = authorize_material(db, user, classroom_id, material_id)
+        key, filename, mime = _material_descriptor(item, student_view=True)
+    finally:
+        if db.in_transaction():
+            db.commit()
+    return stream_storage_key(key, request, filename=filename, media_type=mime)
+
+
+def teacher_material_file(
+    material_id: int, request: Request, user: User, db: Session, course_id: int | None = None
+) -> StreamingResponse:
+    try:
+        instance_id = teacher_instance_id(db, user, course_id)
+        item = teacher_material(db, user, material_id, instance_id=instance_id)
+        key, filename, mime = _material_descriptor(item, student_view=False)
+    finally:
+        if db.in_transaction():
+            db.commit()
+    return stream_storage_key(key, request, filename=filename, media_type=mime)
+
+
+def stream_material(item: Any, request: Request) -> StreamingResponse:
+    key, filename, mime = _material_descriptor(item, student_view=False)
+    return stream_storage_key(key, request, filename=filename, media_type=mime)

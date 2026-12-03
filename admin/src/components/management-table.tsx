@@ -43,7 +43,29 @@ function columnLabelOf(header: HeaderElement): string {
   return "选择";
 }
 
-export function ManagementTable({ children, paginate = false, toolsId, columnTools = true, pageSize, ...props }: React.ComponentProps<typeof Table> & { paginate?: boolean; toolsId?: string; columnTools?: boolean; pageSize?: { value: number; total: number; change: (size: number) => void } }) {
+export interface ExternalPagination {
+  page: number;
+  size: number;
+  total: number;
+  onPage: (p: number) => void;
+  onSize: (s: number) => void;
+}
+
+export function ManagementTable({
+  children,
+  paginate = false,
+  externalPagination,
+  toolsId,
+  columnTools = true,
+  pageSize,
+  ...props
+}: React.ComponentProps<typeof Table> & {
+  paginate?: boolean;
+  externalPagination?: ExternalPagination;
+  toolsId?: string;
+  columnTools?: boolean;
+  pageSize?: { value: number; total: number; change: (size: number) => void };
+}) {
   const [host,setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => { setHost(toolsId ? document.getElementById(toolsId) : null); }, [toolsId]);
   const sections = elements(children);
@@ -122,7 +144,22 @@ export function ManagementTable({ children, paginate = false, toolsId, columnToo
       });
     }));
   }
-  const pageControl = paginate ? { value: size, total: rows.length, change: (value: number) => { setSize(value); setPage(1); } } : pageSize;
+  const pageControl = externalPagination
+    ? {
+        value: externalPagination.size,
+        total: externalPagination.total,
+        change: (value: number) => externalPagination.onSize(value),
+      }
+    : paginate
+      ? {
+          value: size,
+          total: rows.length,
+          change: (value: number) => {
+            setSize(value);
+            setPage(1);
+          },
+        }
+      : pageSize;
   const menu = <Popover><PopoverTrigger render={<Button type="button" variant="ghost" />}><Columns3/>列设置</PopoverTrigger>
       <PopoverContent align="end" className="max-h-[75vh] overflow-y-auto w-60 p-4"><PopoverTitle>显示列</PopoverTitle>
         {columns.map((col,i) => <label key={col.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 shrink-0" checked={!hidden.includes(col.id)}
@@ -135,13 +172,28 @@ export function ManagementTable({ children, paginate = false, toolsId, columnToo
           <label key={side.label} className="flex justify-between items-center">{side.label}<SelectField aria-label={side.label} value={side.value} onValueChange={v => side.set(Number(v))}>
             {[0,1,2].map(n => <option key={n} value={n}>{n} 列</option>)}</SelectField></label>)}
       </PopoverContent></Popover>;
+  const displayedRows = externalPagination
+    ? rows
+    : paginate
+      ? rows.slice((current - 1) * size, current * size)
+      : rows;
   return <div className="management-list">
     {columnTools && (host ? createPortal(menu,host) : <div className="management-tools">{menu}</div>)}
     <div className="management-frame"><Table {...props} ref={table}><TableHeader>{head && elements(head.props.children).map(renderRow)}</TableHeader>
-      <TableBody>{(paginate ? rows.slice((current-1)*size,current*size) : rows).map(renderRow)}</TableBody></Table>
+      <TableBody>{displayedRows.map(renderRow)}</TableBody></Table>
       {overflow && <div ref={rail} className="management-rail" role="region" aria-label="横向滚动未冻结列" tabIndex={0} style={{marginLeft:leading,marginRight:trailing}}>
         <div style={{width:total-leading-trailing,height:1}}/></div>}
     </div>
-    {paginate && <Pager page={current} size={size} total={rows.length} onPage={setPage} onSize={v => {setSize(v);setPage(1);}}/>}
+    {externalPagination ? (
+      <Pager
+        page={externalPagination.page}
+        size={externalPagination.size}
+        total={externalPagination.total}
+        onPage={externalPagination.onPage}
+        onSize={externalPagination.onSize}
+      />
+    ) : (
+      paginate && <Pager page={current} size={size} total={rows.length} onPage={setPage} onSize={v => {setSize(v);setPage(1);}}/>
+    )}
   </div>;
 }

@@ -1,21 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowLeft,
-  ArrowLeftRight,
   ArrowRight,
-  ArrowUp,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ClipboardList,
   Code2,
   ExternalLink,
   FileCheck2,
   RefreshCw,
   Sparkles,
-  Trash2,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
@@ -27,8 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { QuestionDetail } from "@/features/activities/question-choice";
-import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
+import { codingTypeLabels, kinds } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
 import {
   courseStudioApi,
@@ -46,13 +39,21 @@ import {
 import { newId } from "@/lib/id";
 import type { PracticeGoal } from "@/lib/types";
 import type { QuestionKind } from "../../../../shared/questions";
+import {
+  ActivityAssemblyGapTable,
+  ActivityAssemblyPreviewList,
+  SHORT_KIND_LABELS,
+} from "./activity-assembly-preview-list";
 import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
 import {
   clearAssemblyDraftStorage,
+  flushAssemblyDraft,
   loadInitialAssemblyDraft,
   removeAssemblyDraft,
+  scheduleAssemblyDraftWrite,
   writeAssemblyDraft,
+  type AssemblyDraftSnapshot,
 } from "./assembly-draft-storage";
 
 export { clearAssemblyDraftStorage };
@@ -107,15 +108,6 @@ const OBJECTIVE_GOAL_KINDS: readonly QuestionKind[] = [
   "fill",
   "interactive",
 ];
-
-const SHORT_KIND_LABELS: Record<QuestionKind, string> = {
-  single_choice: "单选",
-  multiple_choice: "多选",
-  boolean: "判断",
-  fill: "填空",
-  interactive: "交互",
-  python: "编程",
-};
 
 const MAX_KP_SELECTION = 65;
 
@@ -189,143 +181,27 @@ function mapCodingDifficulty(difficulty: ActivityDifficultyFilter): CodingExerci
   return difficulty === "all" ? "balanced" : difficulty;
 }
 
-function formatGoalRequirement(requiredTotal: number, byKind: Record<string, number>): string {
-  const parts = Object.entries(byKind)
-    .filter(([, count]) => count > 0)
-    .map(([kind, count]) => `${SHORT_KIND_LABELS[kind as QuestionKind] ?? kind}≥${count}`);
-  if (parts.length === 0) return `至少答对 ${requiredTotal} 题`;
-  return `至少答对 ${requiredTotal} 题（${parts.join("、")}）`;
-}
-
-function PreviewQuestionItem({
-  courseId,
-  question,
-  index,
-  total,
-  onMove,
-  onSwap,
-  onRemove,
-}: {
-  courseId: number;
-  question: ActivityPreviewQuestion;
-  index: number;
-  total: number;
-  onMove: (delta: -1 | 1) => void;
-  onSwap: () => void;
-  onRemove: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const kindLabel = kinds[question.kind as QuestionKind] ?? question.kind;
-  const codingLabel =
-    question.kind === "python"
-      ? codingTypeLabels[question.coding_type as CodingType] ?? "未分类编程题"
-      : "";
-
-  return (
-    <li className="rounded-md border p-3 space-y-2 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="text-xs font-semibold tabular-nums text-muted-foreground">
-            第 {index + 1} 题
-          </span>
-          <Badge variant="secondary">{kindLabel}</Badge>
-          {codingLabel && <Badge variant="outline">{codingLabel}</Badge>}
-          <Badge variant="outline">
-            {question.difficulty ? `难度：${question.difficulty}` : "难度未标注"}
-          </Badge>
-          {question.usage === "assessment" && (
-            <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800">
-              测验专用
-            </Badge>
-          )}
-          {question.usage === "practice" && (
-            <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800">
-              练习专用
-            </Badge>
-          )}
-          {question.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
-            <Badge key={`${question.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
-              {kp}
-            </Badge>
-          ))}
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "收起" : "展开"}${question.title}的详情`}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? <ChevronUp /> : <ChevronDown />} 详情
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`上移第 ${index + 1} 题`}
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-          >
-            <ArrowUp />
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`下移第 ${index + 1} 题`}
-            disabled={index === total - 1}
-            onClick={() => onMove(1)}
-          >
-            <ArrowDown />
-          </Button>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            aria-label={`替换 ${question.title}`}
-            onClick={onSwap}
-          >
-            <ArrowLeftRight /> 换题
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`移出 ${question.title}`}
-            onClick={onRemove}
-          >
-            <Trash2 />
-          </Button>
-        </div>
-      </div>
-      <p className="font-medium leading-relaxed break-words">{question.title}</p>
-      {!expanded && question.prompt_preview && question.prompt_preview !== question.title && (
-        <p className="line-clamp-2 whitespace-pre-line text-xs text-muted-foreground">
-          {question.prompt_preview}
-        </p>
-      )}
-      {expanded && <QuestionDetail courseId={courseId} questionId={question.id} />}
-    </li>
-  );
-}
-
-export function ActivityAssemblyTab({
-  courseId,
-  revision,
-  initialChapterId,
-  initialCategory,
-  onJobSubmitted,
-  onOpenDraftBank,
-}: {
+interface ActivityAssemblyTabProps {
   courseId: number;
   revision: number;
   initialChapterId?: number;
   initialCategory?: ActivityAssemblyCategory;
   onJobSubmitted: () => void;
   onOpenDraftBank: () => void;
-}) {
+}
+
+export function ActivityAssemblyTab(props: ActivityAssemblyTabProps) {
+  return <ActivityAssemblyInner key={props.courseId} {...props} />;
+}
+
+function ActivityAssemblyInner({
+  courseId,
+  revision,
+  initialChapterId,
+  initialCategory,
+  onJobSubmitted,
+  onOpenDraftBank,
+}: ActivityAssemblyTabProps) {
   const [initialDraft] = useState(() =>
     loadInitialAssemblyDraft(courseId, initialChapterId, initialCategory),
   );
@@ -386,6 +262,7 @@ export function ActivityAssemblyTab({
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef(0);
   const chapterIdRef = useRef(chapterId);
+  const prevStepRef = useRef(step);
   const pendingRestoreRefreshRef = useRef(
     Boolean(initialDraft && initialDraft.step === 2 && initialDraft.chapterId > 0),
   );
@@ -396,6 +273,26 @@ export function ActivityAssemblyTab({
   useEffect(() => () => {
     previewAbortRef.current?.abort();
   }, []);
+
+  useEffect(() => {
+    const flush = () => {
+      flushAssemblyDraft(courseId);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flush();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [courseId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -438,7 +335,7 @@ export function ActivityAssemblyTab({
         }
       });
     return () => controller.abort();
-  }, [courseId, initialChapterId]);
+  }, [courseId, initialChapterId, initialDraft]);
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === chapterId) ?? null,
@@ -877,8 +774,10 @@ export function ActivityAssemblyTab({
   ]);
 
   useEffect(() => {
+    const stepChanged = prevStepRef.current !== step;
+    prevStepRef.current = step;
     if (!persistEnabled || !chapterId || createdBanner) return;
-    writeAssemblyDraft(courseId, {
+    const snapshot: AssemblyDraftSnapshot = {
       v: 1,
       chapterId,
       category,
@@ -897,7 +796,12 @@ export function ActivityAssemblyTab({
       preview,
       draftQuestions,
       manuallyEdited,
-    });
+    };
+    if (stepChanged) {
+      writeAssemblyDraft(courseId, snapshot);
+    } else {
+      scheduleAssemblyDraftWrite(courseId, snapshot);
+    }
   }, [
     persistEnabled,
     courseId,
@@ -975,7 +879,7 @@ export function ActivityAssemblyTab({
     }
   }
 
-  function moveQuestion(index: number, delta: -1 | 1) {
+  const moveQuestion = useCallback((index: number, delta: -1 | 1) => {
     setCreatedBanner(null);
     setManuallyEdited(true);
     setPersistEnabled(true);
@@ -986,7 +890,7 @@ export function ActivityAssemblyTab({
       [copy[index], copy[nextIndex]] = [copy[nextIndex], copy[index]];
       return copy;
     });
-  }
+  }, []);
 
   function replaceQuestion(oldId: string, candidate: ActivityPreviewQuestion) {
     setCreatedBanner(null);
@@ -996,15 +900,18 @@ export function ActivityAssemblyTab({
     toast.add({ title: "已替换为新题目", type: "success" });
   }
 
-  function removeQuestion(id: string) {
+  const removeQuestion = useCallback((id: string) => {
     setCreatedBanner(null);
     setManuallyEdited(true);
     setPersistEnabled(true);
     setDraftQuestions((prev) => prev.filter((q) => q.id !== id));
-  }
+  }, []);
 
-  function sortQuestions(by: "kind" | "point" | "title") {
-    const kpOrder = new Map((currentInventory?.points ?? []).map((pt, i) => [pt.id, i]));
+  const currentPointsRef = useRef(currentInventory?.points ?? []);
+  currentPointsRef.current = currentInventory?.points ?? [];
+
+  const sortQuestions = useCallback((by: "kind" | "point" | "title") => {
+    const kpOrder = new Map(currentPointsRef.current.map((pt, i) => [pt.id, i]));
     const kindKeys = Object.keys(kinds);
     const codingKeys = Object.keys(codingTypeLabels);
 
@@ -1031,7 +938,16 @@ export function ActivityAssemblyTab({
       }
       return copy;
     });
-  }
+  }, []);
+
+  const draftQuestionsRef = useRef(draftQuestions);
+  draftQuestionsRef.current = draftQuestions;
+
+  const handleRerollPreview = useCallback(() => {
+    void runPreviewRef.current({
+      excludeIds: draftQuestionsRef.current.map((q) => q.id).slice(0, 500),
+    });
+  }, []);
 
   const runtimeGoals = useMemo<PracticeGoal[]>(
     () =>
@@ -1872,90 +1788,7 @@ export function ActivityAssemblyTab({
 
                 {preview.global_error && <ErrorNotice message={preview.global_error} />}
 
-                {/* Gap Table */}
-                {preview.mode === "fixed" ? (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>题型</TableHead>
-                        <TableHead>需求题数</TableHead>
-                        <TableHead>已审可用</TableHead>
-                        <TableHead>待审草稿</TableHead>
-                        <TableHead>缺口</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {preview.slot_rows.map((row) => (
-                        <TableRow key={row.slot}>
-                          <TableCell className="font-medium">{row.label}</TableCell>
-                          <TableCell className="tabular-nums">{row.requested}</TableCell>
-                          <TableCell className="tabular-nums">{row.available_ready}</TableCell>
-                          <TableCell className="tabular-nums text-muted-foreground">
-                            {row.available_draft}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
-                              {row.shortage}
-                            </Badge>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>知识点</TableHead>
-                        <TableHead>目标要求</TableHead>
-                        <TableHead>补充配额</TableHead>
-                        <TableHead>已审可用</TableHead>
-                        <TableHead>待审草稿</TableHead>
-                        <TableHead>缺口</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {preview.goal_rows.map((row) => {
-                        const rowReserve = row.reserve ?? 0;
-                        const rowPoolTarget = row.target_pool_total ?? (row.required_total + rowReserve);
-                        return (
-                          <TableRow key={row.knowledge_point_id}>
-                            <TableCell className="font-medium">{row.title}</TableCell>
-                            <TableCell className="text-xs">
-                              {formatGoalRequirement(row.required_total, row.by_kind)}
-                            </TableCell>
-                            <TableCell className="text-xs tabular-nums">
-                              {rowReserve > 0 ? (
-                                <>
-                                  +{rowReserve}
-                                  <span className="ml-1 text-muted-foreground">
-                                    （池需 {rowPoolTarget}）
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="text-muted-foreground">0</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="tabular-nums">{row.available_ready}</TableCell>
-                            <TableCell className="tabular-nums text-muted-foreground">
-                              {row.available_draft}
-                            </TableCell>
-                            <TableCell className="space-x-1">
-                              <Badge variant={row.shortage > 0 ? "destructive" : "secondary"}>
-                                {row.shortage}
-                              </Badge>
-                              {Object.entries(row.by_kind_shortages).map(([k, cnt]) => (
-                                <span key={k} className="text-xs text-destructive">
-                                  {SHORT_KIND_LABELS[k as QuestionKind] ?? k}缺 {cnt}
-                                </span>
-                              ))}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                )}
+                <ActivityAssemblyGapTable preview={preview} />
 
                 {/* Actionable Shortage Panel */}
                 {!preview.ok && (
@@ -2050,81 +1883,19 @@ export function ActivityAssemblyTab({
                   </div>
                 )}
 
-                {/* Fixed Mode Question Preview & Fine-tuning */}
                 {preview.mode === "fixed" ? (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-sm">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">已抽 {draftQuestions.length} 题</span>
-                        {liveCoverage.total > 0 && (
-                          <span className="text-xs text-muted-foreground">
-                            · 知识点覆盖 {liveCoverage.covered} / {liveCoverage.total}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={Boolean(busy)}
-                          onClick={() =>
-                            void runPreview({
-                              excludeIds: draftQuestions.map((q) => q.id).slice(0, 500),
-                            })
-                          }
-                        >
-                          <RefreshCw /> 重新随机抽取
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={draftQuestions.length < 2}
-                          onClick={() => sortQuestions("kind")}
-                        >
-                          按题型排序
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={draftQuestions.length < 2}
-                          onClick={() => sortQuestions("point")}
-                        >
-                          按知识点排序
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={draftQuestions.length < 2}
-                          onClick={() => sortQuestions("title")}
-                        >
-                          按题名排序
-                        </Button>
-                      </div>
-                    </div>
-
-                    {draftQuestions.length === 0 ? (
-                      <Empty title="当前尚未抽到可用题目" description="请补充并审核通过题库题目后点击「重新检测」。" />
-                    ) : (
-                      <ol className="space-y-2">
-                        {draftQuestions.map((q, idx) => (
-                          <PreviewQuestionItem
-                            key={q.id}
-                            courseId={courseId}
-                            question={q}
-                            index={idx}
-                            total={draftQuestions.length}
-                            onMove={(delta) => moveQuestion(idx, delta)}
-                            onSwap={() => setSwapTarget(q)}
-                            onRemove={() => removeQuestion(q.id)}
-                          />
-                        ))}
-                      </ol>
-                    )}
-                  </div>
+                  <ActivityAssemblyPreviewList
+                    courseId={courseId}
+                    draftQuestions={draftQuestions}
+                    coveredCount={liveCoverage.covered}
+                    totalTargetCount={liveCoverage.total}
+                    isBusy={Boolean(busy)}
+                    onReroll={handleRerollPreview}
+                    onSort={sortQuestions}
+                    onMoveQuestion={moveQuestion}
+                    onSelectSwap={setSwapTarget}
+                    onRemoveQuestion={removeQuestion}
+                  />
                 ) : (
                   preview.ok && (
                     <p className="text-xs text-muted-foreground">

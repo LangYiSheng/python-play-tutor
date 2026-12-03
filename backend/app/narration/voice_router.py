@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+import asyncio
+from collections.abc import Callable
+import contextvars
+import functools
+from typing import Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +18,51 @@ from ..models import User
 from . import tts, voices
 
 router = APIRouter(prefix="/teacher/voices", tags=["narration-voices"])
+_ENROLL_SEMAPHORE = asyncio.BoundedSemaphore(4)
+_T = TypeVar("_T")
+
+
+async def _await_voice_thread(func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+    """Keep semaphore slot and DB Session alive until the worker thread actually exits."""
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    fut = loop.run_in_executor(None, functools.partial(ctx.run, func, *args, **kwargs))
+    cancelled = False
+    while True:
+        try:
+            res = await asyncio.shield(fut)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return res
+
+
+def _enroll_and_serialize(
+    db: Session,
+    user: User,
+    *,
+    name: str,
+    filename: str,
+    raw_bytes: bytes,
+    target_model: str | None,
+    is_default: bool,
+    sample_seconds: int | None,
+) -> dict[str, Any]:
+    voice = voices.enroll_voice(
+        db,
+        user,
+        name=name,
+        filename=filename,
+        raw_bytes=raw_bytes,
+        target_model=target_model,
+        is_default=is_default,
+        sample_seconds=sample_seconds,
+    )
+    if db.in_transaction():
+        db.commit()
+    return voices.serialize_voice(voice)
 
 
 class BindVoiceInput(BaseModel):
@@ -59,6 +108,7 @@ async def enroll_my_voice(
     sample_seconds: Annotated[int | None, Form()] = None,
     consent: Annotated[bool, Form()] = False,
 ) -> dict[str, Any]:
+    await _await_voice_thread(db.commit)
     if not consent:
         raise HTTPException(422, "请先确认音频为本人真实声音或已获本人授权")
     chunks: list[bytes] = []
@@ -70,24 +120,24 @@ async def enroll_my_voice(
         chunks.append(chunk)
     raw_bytes = b"".join(chunks)
     try:
-        voice = voices.enroll_voice(
-            db,
-            user,
-            name=name,
-            filename=file.filename or "sample.wav",
-            raw_bytes=raw_bytes,
-            target_model=target_model,
-            is_default=is_default,
-            sample_seconds=sample_seconds,
-        )
+        async with _ENROLL_SEMAPHORE:
+            return await _await_voice_thread(
+                _enroll_and_serialize,
+                db,
+                user,
+                name=name,
+                filename=file.filename or "sample.wav",
+                raw_bytes=raw_bytes,
+                target_model=target_model,
+                is_default=is_default,
+                sample_seconds=sample_seconds,
+            )
     except tts.SpeechUnavailable as exc:
         raise HTTPException(409, str(exc)) from exc
     except tts.SpeechFailed as exc:
         raise HTTPException(502, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    db.commit()
-    return voices.serialize_voice(voice)
 
 
 @router.post("/bind", status_code=201)
@@ -123,7 +173,8 @@ def refresh_my_voice(
         raise HTTPException(404, str(exc)) from exc
     except tts.SpeechFailed as exc:
         raise HTTPException(502, str(exc)) from exc
-    db.commit()
+    if db.in_transaction():
+        db.commit()
     return voices.serialize_voice(voice)
 
 
@@ -154,7 +205,8 @@ def remove_my_voice(
         voices.delete_voice(db, user, voice_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    db.commit()
+    if db.in_transaction():
+        db.commit()
     return Response(status_code=204)
 
 

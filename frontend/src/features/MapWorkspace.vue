@@ -178,46 +178,26 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { requiredProgress } from "../shared/chapterTasks";
 import GameSelect from "../shared/GameSelect.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
 import {
-  buildingMessage,
   getWorldMap,
-  mapTargets,
-  portalAvailable,
-  portalBlockedMessage,
-  portalRoute,
   stageContextFor,
   worldConfig,
-  worldTargetHint,
-  type WorldTarget,
 } from "../game/config/worldConfig";
 import { paintMapPreview } from "../game/config/worldRender";
-
-interface MapChoice {
-  key: string;
-  id: string;
-  label: string;
-  mapKey: string;
-  x: number;
-  y: number;
-  category: "building" | "person" | "place";
-  description: string;
-  target?: WorldTarget;
-}
-
-type IconName = InstanceType<typeof GameIcon>["$props"]["name"];
-
-function targetIcon(target: MapChoice): IconName {
-  if (target.id === "teleport_shrine") return "star";
-  if (target.id === "chapter_entry") return "arrowDown";
-  if (target.id === "chapter_exit") return "arrowRight";
-  if (target.category === "person") return "people";
-  if (target.category === "building") return "building";
-  return "compass";
-}
+import {
+  buildChapterMapOptions,
+  buildMapChoices,
+  computeFittedMapWidth,
+  computeMarkerPercentPosition,
+  filterMapChoices,
+  resolveMapNavigationBlock,
+  targetIcon,
+  type MapChoice,
+  type MapFilterKind,
+} from "./mapTargets";
 
 const session = useSession();
 const selectedChapterId = ref(session.currentChapterId ?? undefined);
@@ -236,23 +216,12 @@ const previewMap = computed(() =>
     : (session.world?.player.map_key ?? worldConfig.default_spawn.map_key),
 );
 const chapterOptions = computed(() =>
-  session.orderedChapters.map((chapter) => {
-    const unlocked = session.isChapterUnlocked(chapter.id);
-    const progress = requiredProgress(
-      session.taskChapters.find((item) => item.id === chapter.id),
-    );
-    const status = !unlocked
-      ? "未解锁"
-      : !progress
-        ? "进度待载入"
-        : progress.total
-          ? `必做 ${progress.done}/${progress.total}`
-          : "无必做任务";
-    return {
-      value: chapter.id,
-      label: `第 ${chapter.order_index} 章 · ${chapter.title} · ${status}${chapter.id === session.currentChapterId ? " · 当前所在" : ""}`,
-    };
-  }),
+  buildChapterMapOptions(
+    session.orderedChapters,
+    session.taskChapters,
+    session.currentChapterId,
+    (chapterId) => session.isChapterUnlocked(chapterId),
+  ),
 );
 const previewStage = computed(() =>
   stageContextFor(
@@ -267,7 +236,7 @@ watch(
     selectedChapterId.value = id ?? undefined;
   },
 );
-const filter = ref<"all" | "buildings" | "people">("all");
+const filter = ref<MapFilterKind>("all");
 const selectedKey = ref("");
 const canvas = ref<HTMLCanvasElement>();
 const stage = ref<HTMLElement>();
@@ -293,94 +262,33 @@ const playerPosition = computed(() =>
     : null,
 );
 const fittedWidth = computed(() =>
-  compact.value
-    ? Math.max(560, stageSize.value.width)
-    : stageSize.value.width && stageSize.value.height
-      ? Math.min(
-          stageSize.value.width,
-          (stageSize.value.height * bounds.value.width) / bounds.value.height,
-        )
-      : 0,
-);
-const targets = computed<MapChoice[]>(() => {
-  const runtime = { ...session.world, stageContext: previewStage.value };
-  const places = mapTargets(previewMap.value, runtime)
-    .filter(
-      (target) =>
-        !(target.id === "chapter_entry" || target.id === "chapter_exit") ||
-        worldTargetHint(target, [], runtime),
-    )
-    .map((target) => {
-      const building =
-        target.building ??
-        currentMap.value.buildings.find((item) => item.id === target.portal?.building_id);
-      return {
-        key: `place:${target.id}`,
-        id: building?.id ?? target.id,
-        label:
-          target.id === "chapter_exit"
-            ? previewStage.value.exitUnlocked
-              ? "东门出口 · 已解锁"
-              : "东门出口 · 未解锁"
-            : (building?.label ?? target.label),
-        mapKey: previewMap.value,
-        x: target.x,
-        y: target.y,
-        target,
-        category: building || target.portal ? ("building" as const) : ("place" as const),
-        description: building
-          ? buildingMessage(building)
-          : target.id === "chapter_exit" && !previewStage.value.exitUnlocked
-            ? previewStage.value.exitBlockedMessage
-            : target.portal
-              ? target.portal.action_label
-              : target.label,
-      };
-    });
-  const people: MapChoice[] = (session.world?.npcs ?? [])
-    .filter((npc) => npc.map_key === previewMap.value)
-    .map((npc) => ({
-      key: `person:${npc.key}`,
-      id: npc.key,
-      label: npc.name,
-      mapKey: npc.map_key,
-      x: npc.tile_x,
-      y: npc.tile_y,
-      category: "person",
-      description: `前往${npc.name}身边交谈。`,
-    }));
-  return [...places, ...people];
-});
-const visibleTargets = computed(() =>
-  targets.value.filter(
-    (target) =>
-      filter.value === "all" ||
-      (filter.value === "people" ? target.category === "person" : target.category === "building"),
+  computeFittedMapWidth(
+    compact.value,
+    stageSize.value.width,
+    stageSize.value.height,
+    bounds.value,
   ),
+);
+const targets = computed<MapChoice[]>(() =>
+  buildMapChoices(previewMap.value, session.world, previewStage.value),
+);
+const visibleTargets = computed(() =>
+  filterMapChoices(targets.value, filter.value),
 );
 const selected = computed(() =>
   visibleTargets.value.find((target) => target.key === selectedKey.value),
 );
-const navigationBlock = computed(() => {
-  const target = selected.value,
-    player = session.world?.player,
-    flags = session.world?.flags ?? [];
-  if (!target || !player) return "";
-  if (otherChapter.value && !selectedChapterUnlocked.value) return selectedChapterLockReason.value;
-  if (target.target?.portal && !portalAvailable(target.target.portal, flags, session.world))
-    return portalBlockedMessage(target.target.portal, session.world) || "这个入口尚未开放。";
-  if (otherChapter.value || player.map_key === target.mapKey) return "";
-  if (portalRoute(player.map_key, target.mapKey, flags, worldConfig, session.world)) return "";
-  const allFlags = [...new Set(worldConfig.portals.flatMap((portal) => portal.required_flags))];
-  const route = portalRoute(player.map_key, target.mapKey, allFlags);
-  const blocked = route?.find((portal) => !portalAvailable(portal, flags, session.world));
-  return (blocked && portalBlockedMessage(blocked, session.world)) || "暂时没有可通行的路线。";
-});
+const navigationBlock = computed(() =>
+  resolveMapNavigationBlock({
+    selected: selected.value,
+    world: session.world,
+    otherChapter: otherChapter.value,
+    selectedChapterUnlocked: selectedChapterUnlocked.value,
+    selectedChapterLockReason: selectedChapterLockReason.value,
+  }),
+);
 function markerPosition(x: number, y: number) {
-  return {
-    left: `${((x + 0.5 - bounds.value.x) / bounds.value.width) * 100}%`,
-    top: `${((y + 0.5 - bounds.value.y) / bounds.value.height) * 100}%`,
-  };
+  return computeMarkerPercentPosition(x, y, bounds.value);
 }
 function go() {
   if (!selected.value || navigationBlock.value) return;

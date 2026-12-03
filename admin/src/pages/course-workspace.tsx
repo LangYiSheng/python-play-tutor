@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,15 @@ export function CoursePicker({courses, items, classes, onOpen, onCreated, teache
   const canSave = mode === "transfer"
     ? candidates.some(teacher => String(teacher.id) === value)
     : Boolean(value.trim());
+  const classroomsByCourseId = useMemo(() => {
+    const map = new Map<number, Classroom[]>();
+    for (const room of classes) {
+      const list = map.get(room.course_id);
+      if (list) list.push(room);
+      else map.set(room.course_id, [room]);
+    }
+    return map;
+  }, [classes]);
   function edit(action: typeof mode, course?: CourseInstance) {
     setSelected(course); setValue(action === "rename" ? course?.name ?? "" : ""); setMode(action); setError(""); setSearch("");
   }
@@ -52,7 +61,7 @@ export function CoursePicker({courses, items, classes, onOpen, onCreated, teache
       <button className="hub-create" onClick={() => setCreating(true)}><Plus size={24}/>创建新课程</button>
       {courses.loading && !items.length && <HubCardsSkeleton count={2} inline />}
       {items.map(c => {
-        const rooms = classes.filter(room => room.course_id === c.id).map(room => room.name).join("、");
+        const rooms = (classroomsByCourseId.get(c.id) ?? []).map(room => room.name).join("、");
         return <article key={c.id} className="surface hub-card">
         <div className="hub-card-head"><h2>{c.name}</h2>
           <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={c.name + "的更多操作"}/>}><MoreHorizontal/></DropdownMenuTrigger>

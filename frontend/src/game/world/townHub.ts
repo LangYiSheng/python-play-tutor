@@ -162,11 +162,209 @@ function rectIntersects(
   return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
+export const COLLIDER_GRID_CELL = 64;
+
+export interface ColliderSpatialGrid {
+  readonly cellSize: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly worldW: number;
+  readonly worldH: number;
+  readonly colliders: readonly TownBox[];
+  readonly buckets: readonly (readonly number[])[];
+  readonly seen: Uint32Array;
+  stamp: number;
+}
+
+export function createColliderSpatialGrid(
+  colliders: readonly TownBox[],
+  worldW: number,
+  worldH: number,
+  cellSize = COLLIDER_GRID_CELL,
+): ColliderSpatialGrid {
+  const safeCell = Math.max(8, Math.floor(cellSize));
+  const cols = Math.max(1, Math.ceil(worldW / safeCell) + 1);
+  const rows = Math.max(1, Math.ceil(worldH / safeCell) + 1);
+  const buckets: number[][] = Array.from({ length: cols * rows }, () => []);
+
+  for (let i = 0; i < colliders.length; i += 1) {
+    const c = colliders[i]!;
+    const minCol = Math.max(0, Math.floor(c.x / safeCell));
+    const maxCol = Math.min(cols - 1, Math.floor((c.x + Math.max(0, c.w)) / safeCell));
+    const minRow = Math.max(0, Math.floor(c.y / safeCell));
+    const maxRow = Math.min(rows - 1, Math.floor((c.y + Math.max(0, c.h)) / safeCell));
+    for (let gy = minRow; gy <= maxRow; gy += 1) {
+      const rowOffset = gy * cols;
+      for (let gx = minCol; gx <= maxCol; gx += 1) {
+        buckets[rowOffset + gx]!.push(i);
+      }
+    }
+  }
+
+  return {
+    cellSize: safeCell,
+    cols,
+    rows,
+    worldW,
+    worldH,
+    colliders,
+    buckets,
+    seen: new Uint32Array(colliders.length),
+    stamp: 0,
+  };
+}
+
+export function hitsColliderLinear(
+  px: number,
+  py: number,
+  worldW: number,
+  worldH: number,
+  colliders: readonly TownBox[],
+): boolean {
+  const hw = 5;
+  const hh = 3.5;
+  const bx = px - hw;
+  const by = py - hh * 2;
+  if (bx < 4 || by < 8 || bx + hw * 2 > worldW - 4 || by + hh * 2 > worldH - 2) {
+    return true;
+  }
+  for (let i = 0; i < colliders.length; i += 1) {
+    const c = colliders[i]!;
+    if (rectIntersects(bx, by, hw * 2, hh * 2, c.x, c.y, c.w, c.h)) return true;
+  }
+  return false;
+}
+
+export function hitsColliderGrid(
+  px: number,
+  py: number,
+  grid: ColliderSpatialGrid,
+): boolean {
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
+  const hw = 5;
+  const hh = 3.5;
+  const bw = hw * 2;
+  const bh = hh * 2;
+  const bx = px - hw;
+  const by = py - bh;
+  if (
+    bx < 4 ||
+    by < 8 ||
+    bx + bw > grid.worldW - 4 ||
+    by + bh > grid.worldH - 2
+  ) {
+    return true;
+  }
+
+  const minCol = Math.max(0, Math.floor(bx / grid.cellSize));
+  const maxCol = Math.min(grid.cols - 1, Math.floor((bx + bw) / grid.cellSize));
+  const minRow = Math.max(0, Math.floor(by / grid.cellSize));
+  const maxRow = Math.min(grid.rows - 1, Math.floor((by + bh) / grid.cellSize));
+
+  let stamp = (grid.stamp + 1) >>> 0;
+  if (stamp === 0) {
+    grid.seen.fill(0);
+    stamp = 1;
+  }
+  grid.stamp = stamp;
+
+  for (let gy = minRow; gy <= maxRow; gy += 1) {
+    const rowOffset = gy * grid.cols;
+    for (let gx = minCol; gx <= maxCol; gx += 1) {
+      const bucket = grid.buckets[rowOffset + gx]!;
+      for (let k = 0; k < bucket.length; k += 1) {
+        const idx = bucket[k]!;
+        if (grid.seen[idx] === stamp) continue;
+        grid.seen[idx] = stamp;
+        const c = grid.colliders[idx]!;
+        if (rectIntersects(bx, by, bw, bh, c.x, c.y, c.w, c.h)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function stepSmoothPosition(
+  px: number,
+  py: number,
+  dx: number,
+  dy: number,
+  metaWidth: number,
+  metaHeight: number,
+  hits: (x: number, y: number) => boolean,
+): { nx: number; ny: number; tileX: number; tileY: number; moved: boolean } {
+  let nx = px;
+  let ny = py;
+
+  if (dx !== 0) {
+    if (!hits(nx + dx, ny)) {
+      nx += dx;
+    } else if (dy === 0) {
+      for (let nudge = 1; nudge <= 5; nudge += 1) {
+        if (!hits(nx + dx, ny - nudge)) {
+          ny -= Math.min(Math.abs(dx) * 0.85, nudge);
+          break;
+        }
+        if (!hits(nx + dx, ny + nudge)) {
+          ny += Math.min(Math.abs(dx) * 0.85, nudge);
+          break;
+        }
+      }
+    }
+  }
+
+  if (dy !== 0) {
+    if (!hits(nx, ny + dy)) {
+      ny += dy;
+    } else if (dx === 0) {
+      for (let nudge = 1; nudge <= 5; nudge += 1) {
+        if (!hits(nx - nudge, ny + dy)) {
+          nx -= Math.min(Math.abs(dy) * 0.85, nudge);
+          break;
+        }
+        if (!hits(nx + nudge, ny + dy)) {
+          nx += Math.min(Math.abs(dy) * 0.85, nudge);
+          break;
+        }
+      }
+    }
+  }
+
+  const moved = Math.hypot(nx - px, ny - py) > 0.05;
+  const tileX = Math.max(0, Math.min(metaWidth - 1, Math.floor(nx / TILE)));
+  const tileY = Math.max(0, Math.min(metaHeight - 1, Math.floor((ny - 3) / TILE)));
+  return { nx, ny, tileX, tileY, moved };
+}
+
+function setDepthIfChanged<
+  T extends { depth: number; setDepth: (value: number) => T },
+>(target: T | undefined | null, depth: number): void {
+  if (target && target.depth !== depth) {
+    target.setDepth(depth);
+  }
+}
+
+interface BuildingLabelBase {
+  id: string;
+  text: string;
+  kind: "building-core" | "building-cottage";
+  wx: number;
+  wy: number;
+  targetKey: string;
+  accent?: string;
+  anchorPxX: number;
+  anchorPxY: number;
+}
+
 export class TownHubController implements TownHubSurface {
   readonly meta: TownMeta;
   private readonly manifest: SrwAtlasManifest;
   private readonly worldW: number;
   private readonly worldH: number;
+  private readonly colliderGrid: ColliderSpatialGrid;
+  private buildingLabelBases: BuildingLabelBase[] = [];
+  private pathVersion = 0;
+  private lastTrailSig = "";
 
   private groundFrames: string[] = [];
   private groundImage: Phaser.GameObjects.Image | null = null;
@@ -219,6 +417,11 @@ export class TownHubController implements TownHubSurface {
     this.manifest = manifest;
     this.worldW = meta.width * TILE;
     this.worldH = meta.height * TILE;
+    this.colliderGrid = createColliderSpatialGrid(
+      meta.colliders,
+      this.worldW,
+      this.worldH,
+    );
   }
 
   build() {
@@ -233,6 +436,19 @@ export class TownHubController implements TownHubSurface {
     this.chimneyTimers = [];
     this.subPath = [];
     this.pendingMicro = null;
+    this.pathVersion = 0;
+    this.lastTrailSig = "";
+    this.buildingLabelBases = this.meta.buildings.map((b) => ({
+      id: `building-${b.id}`,
+      text: b.label,
+      kind: b.core ? "building-core" : "building-cottage",
+      wx: b.spriteX,
+      wy: b.spriteY - b.height - (b.id === "mayor_hall" ? 12 : 4),
+      targetKey: b.id,
+      accent: b.color,
+      anchorPxX: b.anchor.x * TILE + 8,
+      anchorPxY: b.anchor.y * TILE + 12,
+    }));
     this.groundFrameIdx = 0;
     this.groundAnimTimer = 0;
     this.debugStaticDirty = true;
@@ -262,6 +478,9 @@ export class TownHubController implements TownHubSurface {
   destroy() {
     this.subPath = [];
     this.pendingMicro = null;
+    this.pathVersion = 0;
+    this.lastTrailSig = "";
+    this.buildingLabelBases = [];
     this.doors = [];
     this.windowGlows = [];
     this.occluders = [];
@@ -1317,12 +1536,14 @@ export class TownHubController implements TownHubSurface {
   }
 
   clearPath() {
+    this.pathVersion += 1;
     this.subPath = [];
     this.pendingMicro = null;
     this.drawPathTrail();
   }
 
   setTilePath(tiles: { x: number; y: number }[], keepPendingMicro = false) {
+    this.pathVersion += 1;
     if (!keepPendingMicro) this.pendingMicro = null;
     this.subPath = tiles.map((t) => ({
       x: t.x * TILE + 8,
@@ -1626,63 +1847,23 @@ export class TownHubController implements TownHubSurface {
   }
 
   private hitsCollider(px: number, py: number): boolean {
-    const hw = 5;
-    const hh = 3.5;
-    const bx = px - hw;
-    const by = py - hh * 2;
-    if (bx < 4 || by < 8 || bx + hw * 2 > this.worldW - 4 || by + hh * 2 > this.worldH - 2) {
-      return true;
-    }
-    for (let i = 0; i < this.meta.colliders.length; i += 1) {
-      const c = this.meta.colliders[i]!;
-      if (rectIntersects(bx, by, hw * 2, hh * 2, c.x, c.y, c.w, c.h)) return true;
-    }
-    return false;
+    return hitsColliderGrid(px, py, this.colliderGrid);
   }
 
   private movePlayerSmooth(dx: number, dy: number): boolean {
-    let nx = this.scene.player.x;
-    let ny = this.scene.player.y;
-
-    if (dx !== 0) {
-      if (!this.hitsCollider(nx + dx, ny)) {
-        nx += dx;
-      } else if (dy === 0) {
-        for (let nudge = 1; nudge <= 5; nudge += 1) {
-          if (!this.hitsCollider(nx + dx, ny - nudge)) {
-            ny -= Math.min(Math.abs(dx) * 0.85, nudge);
-            break;
-          }
-          if (!this.hitsCollider(nx + dx, ny + nudge)) {
-            ny += Math.min(Math.abs(dx) * 0.85, nudge);
-            break;
-          }
-        }
-      }
-    }
-
-    if (dy !== 0) {
-      if (!this.hitsCollider(nx, ny + dy)) {
-        ny += dy;
-      } else if (dx === 0) {
-        for (let nudge = 1; nudge <= 5; nudge += 1) {
-          if (!this.hitsCollider(nx - nudge, ny + dy)) {
-            nx -= Math.min(Math.abs(dy) * 0.85, nudge);
-            break;
-          }
-          if (!this.hitsCollider(nx + nudge, ny + dy)) {
-            nx += Math.min(Math.abs(dy) * 0.85, nudge);
-            break;
-          }
-        }
-      }
-    }
-
-    const moved = Math.hypot(nx - this.scene.player.x, ny - this.scene.player.y) > 0.05;
-    this.scene.player.setPosition(nx, ny);
-    this.scene.tileX = Math.max(0, Math.min(this.meta.width - 1, Math.floor(nx / TILE)));
-    this.scene.tileY = Math.max(0, Math.min(this.meta.height - 1, Math.floor((ny - 3) / TILE)));
-    return moved;
+    const step = stepSmoothPosition(
+      this.scene.player.x,
+      this.scene.player.y,
+      dx,
+      dy,
+      this.meta.width,
+      this.meta.height,
+      (x, y) => this.hitsCollider(x, y),
+    );
+    this.scene.player.setPosition(step.nx, step.ny);
+    this.scene.tileX = step.tileX;
+    this.scene.tileY = step.tileY;
+    return step.moved;
   }
 
   update(time: number, delta: number) {
@@ -1809,10 +1990,16 @@ export class TownHubController implements TownHubSurface {
       this.scene.player.setFrame(row * 3 + 1);
     }
 
-    this.scene.player.setDepth(this.scene.player.y);
-    this.scene.playerShadow
-      ?.setPosition(this.scene.player.x, this.scene.player.y - 1)
-      .setDepth(this.scene.player.y - 0.1);
+    setDepthIfChanged(this.scene.player, this.scene.player.y);
+    const shadow = this.scene.playerShadow;
+    if (shadow) {
+      const sx = this.scene.player.x;
+      const sy = this.scene.player.y - 1;
+      if (shadow.x !== sx || shadow.y !== sy) {
+        shadow.setPosition(sx, sy);
+      }
+      setDepthIfChanged(shadow, this.scene.player.y - 0.1);
+    }
   }
 
   private onPathArrived() {
@@ -1912,8 +2099,10 @@ export class TownHubController implements TownHubSurface {
         v.curRow = row;
         if (!this.state.reducedMotion) v.sprite.play(`${v.spriteKey}_walk_${row}`, true);
       }
-      v.sprite.setPosition(v.x, v.y).setDepth(v.y);
-      v.shadow.setPosition(v.x, v.y - 1).setDepth(v.y - 0.1);
+      v.sprite.setPosition(v.x, v.y);
+      setDepthIfChanged(v.sprite, v.y);
+      v.shadow.setPosition(v.x, v.y - 1);
+      setDepthIfChanged(v.shadow, v.y - 0.1);
     }
   }
 
@@ -1987,12 +2176,13 @@ export class TownHubController implements TownHubSurface {
             a.facingLeft = a.endX < a.startX;
             a.sprite.anims.stop();
             a.sprite.setTexture("bird_standing", birdStandingFrame(a.colorIdx, a.facingLeft));
-            a.sprite.setPosition(a.x, a.y).setDepth(a.y);
+            a.sprite.setPosition(a.x, a.y);
+            setDepthIfChanged(a.sprite, a.y);
             a.shadow
               .setPosition(a.x, a.y - 1)
               .setScale(1)
-              .setAlpha(0.22)
-              .setDepth(a.y - 0.1);
+              .setAlpha(0.22);
+            setDepthIfChanged(a.shadow, a.y - 0.1);
           } else {
             const t = a.flyT;
             const gx = Phaser.Math.Linear(a.startX, a.endX, t);
@@ -2000,12 +2190,13 @@ export class TownHubController implements TownHubSurface {
             const alt = Math.sin(t * Math.PI) * 30;
             a.x = gx;
             a.y = gy;
-            a.sprite.setPosition(gx, gy - alt).setDepth(gy + 40);
+            a.sprite.setPosition(gx, gy - alt);
+            setDepthIfChanged(a.sprite, gy + 40);
             a.shadow
               .setPosition(gx, gy - 1)
               .setScale(Math.max(0.45, 1 - alt / 46))
-              .setAlpha(0.18)
-              .setDepth(gy - 0.1);
+              .setAlpha(0.18);
+            setDepthIfChanged(a.shadow, gy - 0.1);
           }
         }
       } else if (a.species === "cat_sleep") {
@@ -2081,8 +2272,9 @@ export class TownHubController implements TownHubSurface {
             a.sprite.setFrame(a.curRow * 3 + 1);
           }
         }
-        a.sprite.setDepth(a.sprite.y);
-        a.shadow.setPosition(a.sprite.x, a.sprite.y - 1).setDepth(a.sprite.y - 0.1);
+        setDepthIfChanged(a.sprite, a.sprite.y);
+        a.shadow.setPosition(a.sprite.x, a.sprite.y - 1);
+        setDepthIfChanged(a.shadow, a.sprite.y - 0.1);
       }
     }
   }
@@ -2292,16 +2484,37 @@ export class TownHubController implements TownHubSurface {
   getLabelAnchors(): WorldLabelAnchor[] {
     const px = this.scene.player.x;
     const py = this.scene.player.y;
-    return [...this.stageLandmarks(px, py), ...this.meta.buildings.map((b): WorldLabelAnchor => ({
-      id: `building-${b.id}`,
-      text: b.label,
-      kind: b.core ? "building-core" : "building-cottage",
-      wx: b.spriteX,
-      wy: b.spriteY - b.height - (b.id === "mayor_hall" ? 12 : 4),
-      targetKey: b.id,
-      accent: b.color,
-      near: Math.hypot(px - (b.anchor.x * TILE + 8), py - (b.anchor.y * TILE + 12)) <= 44,
-    }))];
+    const bases =
+      this.buildingLabelBases.length > 0
+        ? this.buildingLabelBases
+        : this.meta.buildings.map((b) => ({
+            id: `building-${b.id}`,
+            text: b.label,
+            kind: (b.core ? "building-core" : "building-cottage") as
+              | "building-core"
+              | "building-cottage",
+            wx: b.spriteX,
+            wy: b.spriteY - b.height - (b.id === "mayor_hall" ? 12 : 4),
+            targetKey: b.id,
+            accent: b.color,
+            anchorPxX: b.anchor.x * TILE + 8,
+            anchorPxY: b.anchor.y * TILE + 12,
+          }));
+    return [
+      ...this.stageLandmarks(px, py),
+      ...bases.map(
+        (b): WorldLabelAnchor => ({
+          id: b.id,
+          text: b.text,
+          kind: b.kind,
+          wx: b.wx,
+          wy: b.wy,
+          targetKey: b.targetKey,
+          accent: b.accent,
+          near: Math.hypot(px - b.anchorPxX, py - b.anchorPxY) <= 44,
+        }),
+      ),
+    ];
   }
 
   private drawDebugOverlay() {
@@ -2411,8 +2624,21 @@ export class TownHubController implements TownHubSurface {
   private drawPathTrail() {
     const g = this.pathGraphics;
     if (!g) return;
+    if (!this.subPath.length) {
+      if (this.lastTrailSig !== "") {
+        this.lastTrailSig = "";
+        g.clear();
+      }
+      return;
+    }
+    const first = this.subPath[0]!;
+    const last = this.subPath[this.subPath.length - 1]!;
+    const qx = Math.round(this.scene.player.x * 2);
+    const qy = Math.round((this.scene.player.y - 2) * 2);
+    const sig = `${this.pathVersion}:${this.subPath.length}:${first.tx},${first.ty}:${last.tx},${last.ty}:${qx},${qy}`;
+    if (sig === this.lastTrailSig) return;
+    this.lastTrailSig = sig;
     g.clear();
-    if (!this.subPath.length) return;
     g.lineStyle(3, 0x6b5236, 0.36);
     g.beginPath();
     g.moveTo(this.scene.player.x, this.scene.player.y - 2);
@@ -2432,7 +2658,6 @@ export class TownHubController implements TownHubSurface {
       g.fillStyle(0xf8dc8c, isLast ? 0.94 : 0.65);
       g.fillCircle(pt.x, pt.y, isLast ? 2.8 : 1.7);
     }
-    const last = this.subPath[this.subPath.length - 1]!;
     g.lineStyle(1.5, 0xfae29c, 0.92);
     g.strokeCircle(last.x, last.y, 4.5);
   }

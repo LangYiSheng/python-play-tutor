@@ -47,33 +47,47 @@ def _replace_staged(source, destination):
 
 
 def export_course(course_id: int, db: Session, user: User):
-    with exchange_guard(exchange_root()):
-        # Exclusive gate ensures one consistent export while blocking both edits and learner writes.
-        lock_course_content(db, course_id, exclusive=True)
-        instance = own_course(db, user, course_id)
-        temporary = Path(tempfile.mkdtemp(prefix="course-export-", dir=exchange_root()))
-        root = temporary / "package"
-        root.mkdir()
+    user_id = user.id
+    if db.in_transaction():
+        db.commit()
+    exchange = exchange_root()
+    with exchange_guard(exchange):
+        temporary: Path | None = None
         try:
+            # Exclusive gate ensures one consistent export while blocking both edits and learner writes.
+            lock_course_content(db, course_id, exclusive=True)
+            fresh_user = _fresh_active_teacher(db, user_id)
+            instance = own_course(db, fresh_user, course_id)
+            temporary = Path(tempfile.mkdtemp(prefix="course-export-", dir=exchange))
+            root = temporary / "package"
+            root.mkdir()
             write_package(db, instance, root)
             load_bundle(root)
             name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", instance.name).strip(" .")[:48] or "课程"
             timestamp = now().astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d-%H%M%S")
             destination = exchange_path(f"export-{course_id}-{name}-{timestamp}-{uuid4().hex[:8]}")
             # Persist ownership before publishing the directory to catalog readers.
-            db.add(CourseExport(directory=destination.name, exporter_id=user.id))
+            db.add(CourseExport(directory=destination.name, exporter_id=fresh_user.id))
             db.commit()
             _replace_staged(root, destination)
             shutil.rmtree(temporary)
+            return {"directory": destination.name, "path": f"data/course/{destination.name}"}
+        except HTTPException:
+            if db.in_transaction():
+                db.rollback()
+            if temporary is not None:
+                shutil.rmtree(temporary, ignore_errors=True)
+            raise
         except (PackageError, OSError, ValueError, SQLAlchemyError) as exc:
-            db.rollback()
-            shutil.rmtree(temporary, ignore_errors=True)
+            if db.in_transaction():
+                db.rollback()
+            if temporary is not None:
+                shutil.rmtree(temporary, ignore_errors=True)
             raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "课程导出失败") from exc
-        return {"directory": destination.name, "path": f"data/course/{destination.name}"}
 
 
-def _save_preview(db, user, course_id, bundle, directory, digest):
-    instance = db.get(CourseInstance, course_id)
+def _save_preview(db, user, course_id, bundle, directory, digest, *, instance=None):
+    instance = instance or db.get(CourseInstance, course_id, populate_existing=True)
     impact = preview_impact(db, instance, bundle)
     preview = CourseImportPreview(
         id=str(uuid4()),
@@ -90,9 +104,14 @@ def _save_preview(db, user, course_id, bundle, directory, digest):
         },
         expires_at=now() + timedelta(hours=24),
     )
-    _replace_staged(directory, exchange_path(preview.storage_key))
-    db.add(preview)
-    db.commit()
+    staged_target = exchange_path(preview.storage_key)
+    _replace_staged(directory, staged_target)
+    try:
+        db.add(preview)
+        db.commit()
+    except BaseException:
+        shutil.rmtree(staged_target, ignore_errors=True)
+        raise
     return {
         "id": preview.id,
         "expected_revision": preview.expected_revision,
@@ -155,72 +174,129 @@ def available_packages(course_id: int | None, db: Session, user: User):
         raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "无法读取可选课程包，请稍后刷新") from exc
 
 
+def _fresh_active_teacher(db: Session, user_id: int) -> User:
+    fresh_user = db.get(User, user_id, populate_existing=True)
+    if fresh_user is None or fresh_user.disabled or fresh_user.role not in {"teacher", "admin"}:
+        raise HTTPException(403, "账号已停用或无教师权限")
+    return fresh_user
+
+
+def _verify_package_still_visible(db: Session, user: User, directory_name: str, exchange: Path) -> None:
+    pkg_dir = exchange / directory_name
+    if not (pkg_dir / "manifest.yaml").is_file():
+        raise HTTPException(404, "课程包已变化或不存在，请刷新列表")
+    owner_row = db.execute(
+        select(CourseExport.exporter_id).where(CourseExport.directory == directory_name)
+    ).one_or_none()
+    shared = owner_row is None
+    mine = owner_row is not None and owner_row[0] == user.id
+    if not (shared or mine or user.role == "admin"):
+        raise HTTPException(404, "课程包已变化或不存在，请刷新列表")
+
+
 def preview_available_course(course_id: int, body: AvailablePackageInput, db: Session, user: User):
-    with exchange_guard(exchange_root()):
+    user_id = user.id
+    if db.in_transaction():
+        db.commit()
+    exchange = exchange_root()
+    with exchange_guard(exchange):
         from app.course_packages.catalog import copy_directory
 
-        lock_course_content(db, course_id, exclusive=True)
-        own_course(db, user, course_id)
-        exchange = exchange_root()
         try:
+            try:
+                fresh_user = _fresh_active_teacher(db, user_id)
+                own_course(db, fresh_user, course_id)
+                selected = selected_package(db, fresh_user, body.package_key)
+                selected_path = Path(selected["path"])
+                selected_dir = str(selected["directory"])
+            finally:
+                if db.in_transaction():
+                    db.commit()
+
             with tempfile.TemporaryDirectory(prefix="course-catalog-", dir=exchange) as temporary:
                 root = Path(temporary) / "package"
-                selected = selected_package(db, user, body.package_key)
-                digest = copy_directory(selected["path"], root, exchange, LIMITS)
+                digest = copy_directory(selected_path, root, exchange, LIMITS)
                 bundle = load_bundle(root)
-                return _save_preview(db, user, course_id, bundle, root, digest)
+
+                lock_course_content(db, course_id, exclusive=True)
+                fresh_user = _fresh_active_teacher(db, user_id)
+                instance = own_course(db, fresh_user, course_id)
+                _verify_package_still_visible(db, fresh_user, selected_dir, exchange)
+                return _save_preview(db, fresh_user, course_id, bundle, root, digest, instance=instance)
         except HTTPException:
-            db.rollback()
+            if db.in_transaction():
+                db.rollback()
             raise
-        except (PackageError, OSError) as exc:
-            db.rollback()
+        except (PackageError, OSError, SQLAlchemyError) as exc:
+            if db.in_transaction():
+                db.rollback()
             if isinstance(exc, OSError):
                 import logging
 
                 logging.getLogger(__name__).exception("Course directory preview failed")
-            raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "课程包读取失败，请刷新列表并重新预览") from exc
+            raise HTTPException(
+                422, str(exc) if isinstance(exc, PackageError) else "课程包读取失败，请刷新列表并重新预览"
+            ) from exc
 
 
 def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session, user: User):
-    with exchange_guard(exchange_root()):
-        lock_course_content(db, course_id, exclusive=True)
-        instance = own_course(db, user, course_id)
-        preview = db.scalar(select(CourseImportPreview).where(CourseImportPreview.id == preview_id).with_for_update())
-        if not preview or preview.course_id != course_id or preview.teacher_id != user.id:
-            raise HTTPException(404, "导入预览不存在")
-        if preview.applied_request_id:
-            if preview.applied_request_id != str(body.request_id) or body.expected_revision != preview.expected_revision:
-                raise HTTPException(409, "此预览已由另一次操作导入")
-            return {**preview.result, "duplicate": True}
-        receipt = db.scalar(
-            select(CourseImportPreview).where(
-                CourseImportPreview.course_id == course_id, CourseImportPreview.applied_request_id == str(body.request_id)
-            )
-        )
-        if receipt:
-            if receipt.archive_sha256 != preview.archive_sha256:
-                raise HTTPException(409, "请求ID已经用于不同的课程包")
-            return {**receipt.result, "duplicate": True}
-        if as_utc(preview.expires_at) <= now():
-            raise HTTPException(409, "导入预览已过期，请重新预览")
-        revision = instance.revision
-        if body.expected_revision != preview.expected_revision or revision != preview.expected_revision:
-            raise HTTPException(409, "班级课程已修改，请重新预览差异")
-        if db.scalar(
-            select(AssistantCall.id)
-            .where(AssistantCall.classroom_id.in_(course_class_ids(course_id)), AssistantCall.status.in_(["running", "cancel_requested"]))
-            .limit(1)
-        ):
-            raise HTTPException(409, "班级助教会话仍在运行，请完成后重试导入")
+    user_id = user.id
+    if db.in_transaction():
+        db.commit()
+    exchange = exchange_root()
+    with exchange_guard(exchange):
         try:
-            with tempfile.TemporaryDirectory(prefix="course-apply-", dir=exchange_root()) as temporary:
+            lock_course_content(db, course_id, exclusive=True)
+            fresh_user = _fresh_active_teacher(db, user_id)
+            instance = own_course(db, fresh_user, course_id)
+            preview = db.scalar(
+                select(CourseImportPreview)
+                .where(CourseImportPreview.id == preview_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if not preview or preview.course_id != course_id or preview.teacher_id != fresh_user.id:
+                raise HTTPException(404, "导入预览不存在")
+            if preview.applied_request_id:
+                if preview.applied_request_id != str(body.request_id) or body.expected_revision != preview.expected_revision:
+                    raise HTTPException(409, "此预览已由另一次操作导入")
+                duplicate_res = {**preview.result, "duplicate": True}
+                db.commit()
+                return duplicate_res
+            receipt = db.scalar(
+                select(CourseImportPreview).where(
+                    CourseImportPreview.course_id == course_id,
+                    CourseImportPreview.applied_request_id == str(body.request_id),
+                )
+            )
+            if receipt:
+                if receipt.archive_sha256 != preview.archive_sha256:
+                    raise HTTPException(409, "请求ID已经用于不同的课程包")
+                receipt_res = {**receipt.result, "duplicate": True}
+                db.commit()
+                return receipt_res
+            if as_utc(preview.expires_at) <= now():
+                raise HTTPException(409, "导入预览已过期，请重新预览")
+            revision = instance.revision
+            if body.expected_revision != preview.expected_revision or revision != preview.expected_revision:
+                raise HTTPException(409, "班级课程已修改，请重新预览差异")
+            if db.scalar(
+                select(AssistantCall.id)
+                .where(
+                    AssistantCall.classroom_id.in_(course_class_ids(course_id)),
+                    AssistantCall.status.in_(["running", "cancel_requested"]),
+                )
+                .limit(1)
+            ):
+                raise HTTPException(409, "班级助教会话仍在运行，请完成后重试导入")
+            with tempfile.TemporaryDirectory(prefix="course-apply-", dir=exchange) as temporary:
                 from app.course_packages.catalog import copy_directory
 
                 root = Path(temporary) / "package"
                 staged = exchange_path(preview.storage_key)
                 if not staged.is_dir():
                     raise PackageError("暂存课程目录不可用，请从目录重新预览")
-                digest = copy_directory(staged, root, exchange_root(), LIMITS)
+                digest = copy_directory(staged, root, exchange, LIMITS)
                 if digest != preview.archive_sha256:
                     raise PackageError("暂存目录校验失败，请重新预览")
                 bundle = load_bundle(root)
@@ -241,44 +317,94 @@ def apply_course(course_id: int, preview_id: str, body: ApplyInput, db: Session,
                 db.commit()
                 return preview.result
         except HTTPException:
-            db.rollback()
+            if db.in_transaction():
+                db.rollback()
             raise
         except (PackageError, ValueError, OSError, SQLAlchemyError) as exc:
-            db.rollback()
+            if db.in_transaction():
+                db.rollback()
             raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "课程包导入失败，未修改班级课程") from exc
 
 
 def create_from_package(body: CreateFromPackageInput, db: Session, user: User):
     from app.course_packages.catalog import copy_directory
 
+    user_id = user.id
+    if db.in_transaction():
+        db.commit()
     exchange = exchange_root()
     request_id = str(body.request_id)
     signature = {"package_key": body.package_key, "name": body.name}
     with exchange_guard(exchange):
-        receipt = db.scalar(select(CourseImportPreview).where(
-            CourseImportPreview.teacher_id == user.id, CourseImportPreview.applied_request_id == request_id
-        ))
-        if receipt:
-            if receipt.summary.get("create_course") != signature:
-                raise HTTPException(409, "此请求已用于其他课程操作")
-            return receipt.result
         try:
-            selected = selected_package(db, user, body.package_key)
+            try:
+                fresh_user = _fresh_active_teacher(db, user_id)
+                receipt = db.scalar(
+                    select(CourseImportPreview).where(
+                        CourseImportPreview.teacher_id == fresh_user.id,
+                        CourseImportPreview.applied_request_id == request_id,
+                    )
+                )
+                if receipt:
+                    if receipt.summary.get("create_course") != signature:
+                        raise HTTPException(409, "此请求已用于其他课程操作")
+                    return receipt.result
+                selected = selected_package(db, fresh_user, body.package_key)
+                selected_path = Path(selected["path"])
+                selected_dir = str(selected["directory"])
+            finally:
+                if db.in_transaction():
+                    db.commit()
+
             with tempfile.TemporaryDirectory(prefix="course-apply-", dir=exchange) as temporary:
                 root = Path(temporary) / "package"
-                digest = copy_directory(selected["path"], root, exchange, LIMITS)
+                digest = copy_directory(selected_path, root, exchange, LIMITS)
                 bundle = load_bundle(root)
-                course = CourseInstance(teacher_id=user.id, name=body.name, package_id="course-" + uuid4().hex, package_version="1")
+                fresh_user = _fresh_active_teacher(db, user_id)
+                _verify_package_still_visible(db, fresh_user, selected_dir, exchange)
+                existing_receipt = db.scalar(
+                    select(CourseImportPreview).where(
+                        CourseImportPreview.teacher_id == fresh_user.id,
+                        CourseImportPreview.applied_request_id == request_id,
+                    )
+                )
+                if existing_receipt:
+                    if existing_receipt.summary.get("create_course") != signature:
+                        raise HTTPException(409, "此请求已用于其他课程操作")
+                    saved_res = existing_receipt.result
+                    db.commit()
+                    return saved_res
+                course = CourseInstance(
+                    teacher_id=fresh_user.id,
+                    name=body.name,
+                    package_id="course-" + uuid4().hex,
+                    package_version="1",
+                )
                 db.add(course)
                 db.flush()
                 import_bundle(db, course, bundle, root)
                 course.name = body.name
                 result = {"id": course.id, "name": course.name}
-                db.add(CourseImportPreview(teacher_id=user.id, course_id=course.id, expected_revision=0,
-                                          archive_sha256=digest, storage_key="", summary={"create_course": signature},
-                                          applied_request_id=request_id, result=result, expires_at=now()))
+                db.add(
+                    CourseImportPreview(
+                        teacher_id=fresh_user.id,
+                        course_id=course.id,
+                        expected_revision=0,
+                        archive_sha256=digest,
+                        storage_key="",
+                        summary={"create_course": signature},
+                        applied_request_id=request_id,
+                        result=result,
+                        expires_at=now(),
+                    )
+                )
                 db.commit()
                 return result
+        except HTTPException:
+            if db.in_transaction():
+                db.rollback()
+            raise
         except (PackageError, ValueError, OSError, SQLAlchemyError) as exc:
-            db.rollback()
+            if db.in_transaction():
+                db.rollback()
             raise HTTPException(422, str(exc) if isinstance(exc, PackageError) else "从课程包创建课程失败") from exc

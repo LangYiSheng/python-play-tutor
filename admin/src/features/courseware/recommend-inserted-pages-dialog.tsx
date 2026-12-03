@@ -1,16 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  ArrowLeftRight,
-  Check,
-  Dices,
-  FileText,
-  Minus,
-  Plus,
-  RefreshCw,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, Dices, RefreshCw, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { DialogSkeleton } from "@/components/skeletons";
@@ -25,188 +14,89 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { pageRanges } from "@/features/content-workspace/graph-layout";
-import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
-import { errorMessage } from "@/lib/api";
+import { errorMessage, token } from "@/lib/api";
 import { requestId as createRequestId } from "@/lib/course-packages";
+import { useDraft } from "@/lib/drafts";
 import {
   materialBlocksApi,
-  objectiveKindLabel,
   type AiDraftDifficulty,
-  type AiDraftQuestion,
   type ApplyRecommendationItem,
   type ApproveAndInsertPayload,
-  type ApprovedQuestionInput,
   type BatchAiDraftTarget,
   type InsertedPageItem,
-  type InsertedPageQuestion,
   type InsertedPageRecommendation,
   type RecommendInsertedPagesResponse,
 } from "@/lib/material-blocks-api";
 import {
   DIFFICULTY_LABELS,
   NO_CHAPTER_AI_HINT,
-  normalizeDraftAnswer,
   validateAndNormalizeDraft,
   type EditableAiDraft,
 } from "./inserted-page-dialogs";
+import {
+  BATCH_LIMIT,
+  NO_EMPTY_SLOT_AI_HINT,
+  applyBatchOptionEdit,
+  applyGlobalTargetCount,
+  bankFirst,
+  buildApplyRecommendationItem,
+  buildApprovedPagePayload,
+  buildBaselineByKp,
+  buildInitialRecommendationDrafts,
+  clampTargetCount,
+  collectReviewedQuestionsByKp,
+  getUnusedCandidates,
+  hasUnsavedChangesOutsideKp,
+  isMainPlanDirty,
+  otherSelectedBankIds,
+  preferUnshared,
+  rerollKpDraftQuestions,
+  serializeDraftQuestions,
+  shuffleCopy,
+  toBankDraftItem,
+  toEditableDrafts,
+  type BatchEditableGroup,
+  type KpBaselineSnapshot,
+  type KpDraftState,
+  type SelectedEmptyTarget,
+} from "./recommend-inserted-pages-helpers";
+import {
+  BatchAiReviewGroupRow,
+  RecommendKnowledgePointRow,
+} from "./recommend-inserted-pages-rows";
 
-interface BankDraftQuestionItem {
-  type: "bank";
-  key: string;
-  question: InsertedPageQuestion;
-}
+const DISCARD_CLOSE_MESSAGE = "有尚未保存的推荐练习草稿修改，关闭后将丢失，是否继续？";
+const DISCARD_BATCH_EDIT_MESSAGE = "当前有尚未采纳的 AI 草稿修改，继续操作将丢弃这些修改，是否继续？";
 
-interface AiReviewedDraftQuestionItem {
-  type: "ai_reviewed";
-  key: string;
-  tempId: string;
-  approved: ApprovedQuestionInput;
-  rawDraft: EditableAiDraft;
-}
+const unconfirmedRecommendationRequestIds = new Map<string, string>();
+let lastRequestIdCacheToken: string | null = null;
 
-type DraftQuestionItem = BankDraftQuestionItem | AiReviewedDraftQuestionItem;
-
-interface KpDraftState {
-  kpId: number;
-  rec: InsertedPageRecommendation;
-  targetCount: number;
-  draftQuestions: DraftQuestionItem[];
-}
-
-interface BatchEditableGroup {
-  knowledge_point_id: number;
-  knowledge_point_title: string;
-  rec: InsertedPageRecommendation;
-  missingCount: number;
-  existingDraftCount: number;
-  drafts: EditableAiDraft[];
-  skipped: number;
-  error: string;
-}
-
-const NO_EMPTY_SLOT_AI_HINT =
-  "当前已选知识点暂无空位（调大题数或删除题目留出空位后可 AI 补全）";
-const BATCH_LIMIT = 100;
-const AMBIGUOUS_PAGE_HINT = "该知识点已有多个插页，请先在插页列表中清理重复项后再更新。";
-
-function clampTargetCount(value: number): number {
-  if (!Number.isFinite(value)) return 2;
-  return Math.max(1, Math.min(5, Math.round(value)));
-}
-
-function shuffleCopy<T>(items: readonly T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+function acquireUnconfirmedBatchRequestId(
+  courseId: number,
+  materialId: number,
+  payloadItems: ApproveAndInsertPayload[],
+): { signature: string; id: string } {
+  const currentToken = token() ?? "";
+  if (lastRequestIdCacheToken !== currentToken) {
+    unconfirmedRecommendationRequestIds.clear();
+    lastRequestIdCacheToken = currentToken;
   }
-  return arr;
-}
-
-function toBankDraftItem(question: InsertedPageQuestion): BankDraftQuestionItem {
-  return {
-    type: "bank",
-    key: `bank:${question.id}`,
-    question,
-  };
-}
-
-function getCandidatePool(rec: InsertedPageRecommendation): InsertedPageQuestion[] {
-  const rawSource =
-    rec.candidate_questions ?? [
-      ...(rec.existing_questions ?? []),
-      ...(rec.recommended_questions ?? []),
-    ];
-  const seen = new Set<string>();
-  const pool: InsertedPageQuestion[] = [];
-  for (const q of rawSource) {
-    if (q && q.id && !seen.has(q.id)) {
-      seen.add(q.id);
-      pool.push(q);
-    }
+  const signature = JSON.stringify({
+    token: currentToken,
+    courseId,
+    materialId,
+    items: payloadItems,
+  });
+  const cached = unconfirmedRecommendationRequestIds.get(signature);
+  if (cached) {
+    return { signature, id: cached };
   }
-  return pool;
-}
-
-function getUsedBankIds(draftQuestions: readonly DraftQuestionItem[]): Set<string> {
-  const ids = new Set<string>();
-  for (const item of draftQuestions) {
-    if (item.type === "bank") {
-      ids.add(item.question.id);
-    }
-  }
-  return ids;
-}
-
-function getUnusedCandidates(
-  rec: InsertedPageRecommendation,
-  draftQuestions: readonly DraftQuestionItem[],
-): InsertedPageQuestion[] {
-  const usedIds = getUsedBankIds(draftQuestions);
-  return getCandidatePool(rec).filter((q) => !usedIds.has(q.id));
-}
-
-function otherSelectedBankIds(
-  drafts: Map<number, KpDraftState>,
-  selected: Set<number>,
-  kpId: number,
-): Set<string> {
-  const occupied = new Set<string>();
-  for (const id of selected) {
-    if (id === kpId) continue;
-    for (const item of drafts.get(id)?.draftQuestions ?? []) {
-      if (item.type === "bank") occupied.add(item.question.id);
-    }
-  }
-  return occupied;
-}
-
-function preferUnshared(pool: InsertedPageQuestion[], occupied: Set<string>) {
-  return [...pool.filter((q) => !occupied.has(q.id)), ...pool.filter((q) => occupied.has(q.id))];
-}
-
-function bankFirst(questions: DraftQuestionItem[]) {
-  return [...questions.filter((q) => q.type === "bank"), ...questions.filter((q) => q.type === "ai_reviewed")];
-}
-
-function rerollKpDraftQuestions(
-  rec: InsertedPageRecommendation,
-  currentQuestions: readonly DraftQuestionItem[],
-  targetCount: number,
-  occupied: Set<string>,
-): DraftQuestionItem[] {
-  const keptAi = currentQuestions
-    .filter((item): item is AiReviewedDraftQuestionItem => item.type === "ai_reviewed")
-    .slice(0, targetCount);
-  const bankSlots = Math.max(0, targetCount - keptAi.length);
-  if (bankSlots === 0) return keptAi;
-
-  const pool = getCandidatePool(rec);
-  if (pool.length === 0) return keptAi;
-
-  const prevBankIds = getUsedBankIds(currentQuestions);
-  const unused = shuffleCopy(pool.filter((q) => !prevBankIds.has(q.id)));
-  const used = shuffleCopy(pool.filter((q) => prevBankIds.has(q.id)));
-  const picked = preferUnshared([...unused, ...used], occupied).slice(0, bankSlots).map(toBankDraftItem);
-  return [...picked, ...keptAi];
-}
-
-function pageFields(rec: InsertedPageRecommendation, defaultRequired: boolean) {
-  const existing = rec.existing_page_id != null;
-  return {
-    ...(existing ? { inserted_page_id: rec.existing_page_id } : {}),
-    title: (existing && rec.existing_title) || rec.title || `${rec.knowledge_point_title} · 随堂练习`,
-    after_page_no: (existing ? rec.existing_after_page_no : null) ?? rec.after_page_no,
-    review_page_no: (existing ? rec.existing_review_page_no : null) ?? rec.review_page_no ?? rec.pages[0] ?? rec.after_page_no,
-    required: (existing ? rec.existing_required : null) ?? defaultRequired,
-    knowledge_point_id: rec.knowledge_point_id,
-  };
+  const id = crypto.randomUUID?.() ?? createRequestId();
+  unconfirmedRecommendationRequestIds.set(signature, id);
+  return { signature, id };
 }
 
 export function RecommendInsertedPagesDialog({
@@ -216,6 +106,7 @@ export function RecommendInsertedPagesDialog({
   courseId,
   materialId,
   canUseAi = true,
+  syncedSinglePage = null,
   onApplied,
   onTriggerAi,
 }: {
@@ -225,8 +116,17 @@ export function RecommendInsertedPagesDialog({
   courseId: number;
   materialId: number;
   canUseAi?: boolean;
+  syncedSinglePage?: {
+    seq: number;
+    sourceKpId?: number | null;
+    page: InsertedPageItem;
+  } | null;
   onApplied: (items: InsertedPageItem[]) => void;
-  onTriggerAi: (rec: InsertedPageRecommendation, defaultRequired: boolean) => void;
+  onTriggerAi: (
+    rec: InsertedPageRecommendation,
+    defaultRequired: boolean,
+    hasOtherUnsavedDrafts?: boolean,
+  ) => void;
 }) {
   const [questionsPerPage, setQuestionsPerPage] = useState("2");
   const [defaultRequired, setDefaultRequired] = useState(false);
@@ -236,27 +136,34 @@ export function RecommendInsertedPagesDialog({
   const [result, setResult] = useState<RecommendInsertedPagesResponse | null>(null);
   const [kpDrafts, setKpDrafts] = useState<Map<number, KpDraftState>>(() => new Map());
   const [selectedKpIds, setSelectedKpIds] = useState<Set<number>>(() => new Set());
+  const [baselineByKp, setBaselineByKp] = useState<Map<number, KpBaselineSnapshot> | null>(null);
 
   const [viewMode, setViewMode] = useState<"recommend" | "batch-review">("recommend");
   const [batchDifficulty, setBatchDifficulty] = useState<AiDraftDifficulty>("balanced");
   const [batchGenerating, setBatchGenerating] = useState(false);
   const [retryingKpId, setRetryingKpId] = useState<number | null>(null);
   const [batchGroups, setBatchGroups] = useState<BatchEditableGroup[]>([]);
+  const [batchDraftEdited, setBatchDraftEdited] = useState(false);
+
   const loadGenRef = useRef(0);
   const batchGenRef = useRef(0);
-  const confirmationId = useRef<string | null>(null);
+  const pendingSingleAiKpIdRef = useRef<number | null>(null);
+  const lastSyncedSinglePageSeqRef = useRef<number | null>(null);
+  const selectedKpIdsRef = useRef(selectedKpIds);
+  selectedKpIdsRef.current = selectedKpIds;
+  const kpDraftsRef = useRef(kpDrafts);
+  kpDraftsRef.current = kpDrafts;
+  const defaultRequiredRef = useRef(defaultRequired);
+  defaultRequiredRef.current = defaultRequired;
+  const baselineByKpRef = useRef(baselineByKp);
+  baselineByKpRef.current = baselineByKp;
+  const batchDraftEditedRef = useRef(batchDraftEdited);
+  batchDraftEditedRef.current = batchDraftEdited;
 
-  useLayoutEffect(() => {
-    confirmationId.current = null;
-  }, [kpDrafts, selectedKpIds, batchGroups, defaultRequired, batchDifficulty, questionsPerPage]);
-
-  function getConfirmationId() {
-    return confirmationId.current ??= crypto.randomUUID?.() ?? createRequestId();
-  }
-
-  const returnToRecommendations = useCallback(() => {
+  const resetBatchReviewState = useCallback(() => {
     ++batchGenRef.current;
     setBatchGroups([]);
+    setBatchDraftEdited(false);
     setBatchGenerating(false);
     setRetryingKpId(null);
     setError("");
@@ -272,36 +179,13 @@ export function RecommendInsertedPagesDialog({
         });
         if (generation !== loadGenRef.current) return;
         setResult(res);
-        const recs = res.recommendations ?? [];
-        const initialSelected = new Set<number>();
-        const initialDraftMap = new Map<number, KpDraftState>();
-
-        for (const rec of recs) {
-          const hasExistingQuestions =
-            rec.already_exists &&
-            Array.isArray(rec.existing_questions) &&
-            rec.existing_questions.length > 0;
-          const baseQuestions = hasExistingQuestions
-            ? rec.existing_questions!
-            : (rec.recommended_questions ?? []);
-          const targetCount = hasExistingQuestions
-            ? clampTargetCount(rec.existing_questions!.length)
-            : normalizedQpp;
-
-          initialDraftMap.set(rec.knowledge_point_id, {
-            kpId: rec.knowledge_point_id,
-            rec,
-            targetCount,
-            draftQuestions: baseQuestions.slice(0, targetCount).map(toBankDraftItem),
-          });
-
-          if (!rec.ambiguous_existing_pages && !rec.already_exists && (rec.recommended_questions?.length ?? 0) > 0) {
-            initialSelected.add(rec.knowledge_point_id);
-          }
-        }
-
+        const { initialDraftMap, initialSelected } = buildInitialRecommendationDrafts(
+          res.recommendations ?? [],
+          normalizedQpp,
+        );
         setKpDrafts(initialDraftMap);
         setSelectedKpIds(initialSelected);
+        setBaselineByKp(buildBaselineByKp(initialDraftMap, initialSelected));
       } catch (e) {
         if (generation === loadGenRef.current) setError(errorMessage(e));
       } finally {
@@ -313,10 +197,13 @@ export function RecommendInsertedPagesDialog({
 
   useLayoutEffect(() => {
     const generation = ++loadGenRef.current;
-    returnToRecommendations();
+    pendingSingleAiKpIdRef.current = null;
+    lastSyncedSinglePageSeqRef.current = syncedSinglePage?.seq ?? null;
+    resetBatchReviewState();
     setResult(null);
     setKpDrafts(new Map());
     setSelectedKpIds(new Set());
+    setBaselineByKp(null);
     setLoading(open);
     if (open) {
       setQuestionsPerPage("2");
@@ -327,11 +214,122 @@ export function RecommendInsertedPagesDialog({
       ++loadGenRef.current;
       ++batchGenRef.current;
     };
-  }, [open, loadRecommendations, returnToRecommendations]);
+  }, [open, loadRecommendations, resetBatchReviewState]);
+
+  useEffect(() => {
+    if (!open || !syncedSinglePage) return;
+    if (lastSyncedSinglePageSeqRef.current === syncedSinglePage.seq) return;
+    lastSyncedSinglePageSeqRef.current = syncedSinglePage.seq;
+    const savedPage = syncedSinglePage.page;
+    const targetKpId = savedPage.knowledge_point_id;
+    const expectedKpId =
+      syncedSinglePage.sourceKpId !== undefined
+        ? syncedSinglePage.sourceKpId
+        : pendingSingleAiKpIdRef.current;
+    pendingSingleAiKpIdRef.current = null;
+    if (targetKpId == null || (expectedKpId != null && targetKpId !== expectedKpId)) {
+      return;
+    }
+
+    const nextQuestions = savedPage.questions.map(toBankDraftItem);
+    const nextTargetCount = clampTargetCount(Math.max(1, savedPage.questions.length));
+
+    setResult((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        recommendations: prev.recommendations.map((rec) =>
+          rec.knowledge_point_id === targetKpId
+            ? {
+                ...rec,
+                already_exists: true,
+                existing_page_id: savedPage.id,
+                existing_title: savedPage.title,
+                existing_after_page_no: savedPage.after_page_no,
+                existing_review_page_no: savedPage.review_page_no,
+                existing_required: savedPage.required,
+                existing_questions: savedPage.questions,
+                needs_ai_generation: false,
+              }
+            : rec,
+        ),
+      };
+    });
+
+    setKpDrafts((prev) => {
+      const current = prev.get(targetKpId);
+      if (!current) return prev;
+      const updatedRec: InsertedPageRecommendation = {
+        ...current.rec,
+        already_exists: true,
+        existing_page_id: savedPage.id,
+        existing_title: savedPage.title,
+        existing_after_page_no: savedPage.after_page_no,
+        existing_review_page_no: savedPage.review_page_no,
+        existing_required: savedPage.required,
+        existing_questions: savedPage.questions,
+        needs_ai_generation: false,
+      };
+      const next = new Map(prev);
+      next.set(targetKpId, {
+        ...current,
+        rec: updatedRec,
+        targetCount: nextTargetCount,
+        draftQuestions: nextQuestions,
+      });
+      return next;
+    });
+
+    setSelectedKpIds((prev) => {
+      if (!prev.has(targetKpId)) return prev;
+      const next = new Set(prev);
+      next.delete(targetKpId);
+      return next;
+    });
+
+    setBaselineByKp((prev) => {
+      if (!prev || !prev.has(targetKpId)) return prev;
+      const next = new Map(prev);
+      next.set(targetKpId, {
+        selected: false,
+        targetCount: nextTargetCount,
+        questionSig: serializeDraftQuestions(nextQuestions),
+      });
+      return next;
+    });
+  }, [open, syncedSinglePage]);
+
+  const hasAiReviewedInDrafts = useMemo(() => {
+    for (const state of kpDrafts.values()) {
+      if (state.draftQuestions.some((item) => item.type === "ai_reviewed")) {
+        return true;
+      }
+    }
+    return false;
+  }, [kpDrafts]);
+
+  const mainPlanDirty = useMemo(
+    () =>
+      !loading &&
+      isMainPlanDirty(
+        kpDrafts,
+        selectedKpIds,
+        defaultRequired,
+        questionsPerPage,
+        baselineByKp,
+      ),
+    [loading, kpDrafts, selectedKpIds, defaultRequired, questionsPerPage, baselineByKp],
+  );
+
+  const dirty = mainPlanDirty || batchDraftEdited || hasAiReviewedInDrafts;
+  useDraft(open && dirty);
 
   const recommendations = useMemo(() => result?.recommendations ?? [], [result]);
 
-  const selectable = recommendations.filter((rec) => !rec.ambiguous_existing_pages);
+  const selectable = useMemo(
+    () => recommendations.filter((rec) => !rec.ambiguous_existing_pages),
+    [recommendations],
+  );
   const allSelected = selectable.length > 0 && selectedKpIds.size === selectable.length;
   const someSelected = selectedKpIds.size > 0 && !allSelected;
 
@@ -365,13 +363,8 @@ export function RecommendInsertedPagesDialog({
     [selectedStates],
   );
 
-  const selectedEmptyTargets = useMemo(() => {
-    const targets: Array<{
-      kpId: number;
-      rec: InsertedPageRecommendation;
-      state: KpDraftState;
-      missingCount: number;
-    }> = [];
+  const selectedEmptyTargets = useMemo<SelectedEmptyTarget[]>(() => {
+    const targets: SelectedEmptyTarget[] = [];
     for (const state of selectedStates) {
       const missingCount = state.targetCount - state.draftQuestions.length;
       if (missingCount >= 1) {
@@ -391,16 +384,6 @@ export function RecommendInsertedPagesDialog({
     [selectedEmptyTargets],
   );
 
-  const batchValidationMap = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof validateAndNormalizeDraft>>();
-    for (const group of batchGroups) {
-      for (const draft of group.drafts) {
-        map.set(draft.temp_id, validateAndNormalizeDraft(draft));
-      }
-    }
-    return map;
-  }, [batchGroups]);
-
   const batchSummary = useMemo(() => {
     let totalDrafts = 0;
     let selectedDraftCount = 0;
@@ -418,7 +401,7 @@ export function RecommendInsertedPagesDialog({
           overLimitGroups += 1;
         }
         for (const d of chosen) {
-          if (batchValidationMap.get(d.temp_id)?.error) invalidSelectedCount += 1;
+          if (validateAndNormalizeDraft(d).error) invalidSelectedCount += 1;
         }
       }
     }
@@ -436,7 +419,7 @@ export function RecommendInsertedPagesDialog({
       overLimitGroups,
       totalPageCount: activeKpIds.size,
     };
-  }, [batchGroups, batchValidationMap, selectedStates]);
+  }, [batchGroups, selectedStates]);
 
   function handleToggleSelectAll() {
     if (allSelected) {
@@ -446,14 +429,14 @@ export function RecommendInsertedPagesDialog({
     }
   }
 
-  function toggleRec(kpId: number, checked: boolean) {
+  const toggleRec = useCallback((kpId: number, checked: boolean) => {
     setSelectedKpIds((prev) => {
       const next = new Set(prev);
       if (checked) next.add(kpId);
       else next.delete(kpId);
       return next;
     });
-  }
+  }, []);
 
   function handleGlobalQuestionsPerPageChange(value: string) {
     const parsed = Number(value);
@@ -461,36 +444,10 @@ export function RecommendInsertedPagesDialog({
     if (viewMode !== "recommend") return;
     const nextCount = clampTargetCount(parsed);
     setQuestionsPerPage(String(nextCount));
-    setKpDrafts((prev) => {
-      const next = new Map(prev);
-      for (const [kpId, state] of prev.entries()) {
-        if (state.draftQuestions.length > nextCount) {
-          next.set(kpId, {
-            ...state,
-            targetCount: nextCount,
-            draftQuestions: state.draftQuestions.slice(0, nextCount),
-          });
-        } else if (state.draftQuestions.length < nextCount) {
-          const needed = nextCount - state.draftQuestions.length;
-          const unused = preferUnshared(
-            shuffleCopy(getUnusedCandidates(state.rec, state.draftQuestions)),
-            otherSelectedBankIds(next, selectedKpIds, kpId),
-          );
-          const appended = unused.slice(0, needed).map(toBankDraftItem);
-          next.set(kpId, {
-            ...state,
-            targetCount: nextCount,
-            draftQuestions: bankFirst([...state.draftQuestions, ...appended]),
-          });
-        } else {
-          next.set(kpId, { ...state, targetCount: nextCount });
-        }
-      }
-      return next;
-    });
+    setKpDrafts((prev) => applyGlobalTargetCount(prev, selectedKpIdsRef.current, nextCount));
   }
 
-  function updateSingleKpTargetCount(kpId: number, rawCount: number) {
+  const updateSingleKpTargetCount = useCallback((kpId: number, rawCount: number) => {
     const nextCount = clampTargetCount(rawCount);
     setKpDrafts((prev) => {
       const current = prev.get(kpId);
@@ -506,9 +463,9 @@ export function RecommendInsertedPagesDialog({
       });
       return next;
     });
-  }
+  }, []);
 
-  function removeQuestionFromKp(kpId: number, index: number) {
+  const removeQuestionFromKp = useCallback((kpId: number, index: number) => {
     setKpDrafts((prev) => {
       const current = prev.get(kpId);
       if (!current || index < 0 || index >= current.draftQuestions.length) return prev;
@@ -519,15 +476,18 @@ export function RecommendInsertedPagesDialog({
       });
       return next;
     });
-  }
+  }, []);
 
-  function replaceQuestionInKp(kpId: number, index: number) {
+  const replaceQuestionInKp = useCallback((kpId: number, index: number) => {
     setKpDrafts((prev) => {
       const current = prev.get(kpId);
       if (!current || index < 0 || index >= current.draftQuestions.length) return prev;
       const unused = getUnusedCandidates(current.rec, current.draftQuestions);
       if (unused.length === 0) return prev;
-      const replacement = preferUnshared(shuffleCopy(unused), otherSelectedBankIds(prev, selectedKpIds, kpId))[0];
+      const replacement = preferUnshared(
+        shuffleCopy(unused),
+        otherSelectedBankIds(prev, selectedKpIdsRef.current, kpId),
+      )[0];
       const nextQuestions = [...current.draftQuestions];
       nextQuestions[index] = toBankDraftItem(replacement);
       const next = new Map(prev);
@@ -537,9 +497,9 @@ export function RecommendInsertedPagesDialog({
       });
       return next;
     });
-  }
+  }, []);
 
-  function fillEmptySlotsFromBank(kpId: number) {
+  const fillEmptySlotsFromBank = useCallback((kpId: number) => {
     setKpDrafts((prev) => {
       const current = prev.get(kpId);
       if (!current) return prev;
@@ -547,7 +507,7 @@ export function RecommendInsertedPagesDialog({
       if (missing <= 0) return prev;
       const unused = preferUnshared(
         shuffleCopy(getUnusedCandidates(current.rec, current.draftQuestions)),
-        otherSelectedBankIds(prev, selectedKpIds, kpId),
+        otherSelectedBankIds(prev, selectedKpIdsRef.current, kpId),
       );
       if (unused.length === 0) return prev;
       const appended = unused.slice(0, missing).map(toBankDraftItem);
@@ -558,9 +518,9 @@ export function RecommendInsertedPagesDialog({
       });
       return next;
     });
-  }
+  }, []);
 
-  function rerollSingleKp(kpId: number) {
+  const rerollSingleKp = useCallback((kpId: number) => {
     setKpDrafts((prev) => {
       const current = prev.get(kpId);
       if (!current) return prev;
@@ -571,12 +531,12 @@ export function RecommendInsertedPagesDialog({
           current.rec,
           current.draftQuestions,
           current.targetCount,
-          otherSelectedBankIds(prev, selectedKpIds, kpId),
+          otherSelectedBankIds(prev, selectedKpIdsRef.current, kpId),
         ),
       });
       return next;
     });
-  }
+  }, []);
 
   function rerollAllKps() {
     setKpDrafts((prev) => {
@@ -588,7 +548,7 @@ export function RecommendInsertedPagesDialog({
             state.rec,
             state.draftQuestions,
             state.targetCount,
-            otherSelectedBankIds(next, selectedKpIds, kpId),
+            otherSelectedBankIds(next, selectedKpIdsRef.current, kpId),
           ),
         });
       }
@@ -596,25 +556,18 @@ export function RecommendInsertedPagesDialog({
     });
   }
 
-  function toEditableDrafts(
-    drafts: AiDraftQuestion[],
-    existingDraftCount: number,
-    missingCount: number,
-  ): EditableAiDraft[] {
-    const maxSlots = Math.max(0, Math.min(missingCount, 5 - existingDraftCount));
-    return drafts.map((item, idx) => ({
-      ...item,
-      options: Array.isArray(item.options) ? item.options.map((o) => String(o).trim()) : [],
-      answer: normalizeDraftAnswer(item),
-      explanation: item.explanation ?? "",
-      selected: idx < maxSlots,
-    }));
-  }
-
   async function runBatchAi(targets = selectedEmptyTargets) {
     if (!canUseAi || batchGenerating || submitting || targets.length === 0) return;
+    if (
+      viewMode === "batch-review" &&
+      batchDraftEdited &&
+      !window.confirm(DISCARD_BATCH_EDIT_MESSAGE)
+    ) {
+      return;
+    }
     const generation = ++batchGenRef.current;
     setBatchGroups([]);
+    setBatchDraftEdited(false);
     if (targets.length > BATCH_LIMIT) {
       setError(`每次最多为 ${BATCH_LIMIT} 个知识点补题，请减少勾选数量。`);
       return;
@@ -663,13 +616,33 @@ export function RecommendInsertedPagesDialog({
     }
   }
 
-  async function retrySingleGroup(group: BatchEditableGroup) {
-    if (!canUseAi || batchGenerating || submitting || retryingKpId !== null) return;
+  const retryContextRef = useRef({
+    canUseAi,
+    batchGenerating,
+    submitting,
+    retryingKpId,
+    courseId,
+    materialId,
+    batchDifficulty,
+  });
+  retryContextRef.current = {
+    canUseAi,
+    batchGenerating,
+    submitting,
+    retryingKpId,
+    courseId,
+    materialId,
+    batchDifficulty,
+  };
+
+  const retrySingleGroup = useCallback(async (group: BatchEditableGroup) => {
+    const ctx = retryContextRef.current;
+    if (!ctx.canUseAi || ctx.batchGenerating || ctx.submitting || ctx.retryingKpId !== null) return;
     const generation = batchGenRef.current;
     setRetryingKpId(group.knowledge_point_id);
     setError("");
     try {
-      const res = await materialBlocksApi.aiDraftBatch(courseId, materialId, {
+      const res = await materialBlocksApi.aiDraftBatch(ctx.courseId, ctx.materialId, {
         items: [
           {
             knowledge_point_id: group.knowledge_point_id,
@@ -678,7 +651,7 @@ export function RecommendInsertedPagesDialog({
             missing_count: group.missingCount,
           },
         ],
-        difficulty: batchDifficulty,
+        difficulty: ctx.batchDifficulty,
       });
       if (generation !== batchGenRef.current) return;
       const updated = res.groups?.find((g) => g.knowledge_point_id === group.knowledge_point_id);
@@ -705,77 +678,56 @@ export function RecommendInsertedPagesDialog({
     } finally {
       if (generation === batchGenRef.current) setRetryingKpId(null);
     }
-  }
+  }, []);
 
-  function updateBatchDraft(
-    kpId: number,
-    tempId: string,
-    updater: (draft: EditableAiDraft) => EditableAiDraft,
-  ) {
-    setBatchGroups((prev) =>
-      prev.map((group) =>
-        group.knowledge_point_id === kpId
-          ? {
-              ...group,
-              drafts: group.drafts.map((d) => (d.temp_id === tempId ? updater(d) : d)),
-            }
-          : group,
-      ),
-    );
-  }
+  const updateBatchDraft = useCallback(
+    (
+      kpId: number,
+      tempId: string,
+      updater: (draft: EditableAiDraft) => EditableAiDraft,
+    ) => {
+      setBatchDraftEdited(true);
+      setBatchGroups((prev) =>
+        prev.map((group) =>
+          group.knowledge_point_id === kpId
+            ? {
+                ...group,
+                drafts: group.drafts.map((d) => (d.temp_id === tempId ? updater(d) : d)),
+              }
+            : group,
+        ),
+      );
+    },
+    [],
+  );
 
-  function updateBatchOption(kpId: number, tempId: string, optIndex: number, nextValue: string) {
-    updateBatchDraft(kpId, tempId, (d) => {
-      const prevVal = d.options[optIndex];
-      const nextOptions = d.options.map((opt, idx) => (idx === optIndex ? nextValue : opt));
-      let nextAnswer = d.answer;
-      if (prevVal.trim().length > 0) {
-        if (d.kind === "single_choice" && typeof d.answer === "string" && d.answer === prevVal) {
-          nextAnswer = nextValue;
-        } else if (d.kind === "multiple_choice" && Array.isArray(d.answer)) {
-          nextAnswer = d.answer.map((a) => (a === prevVal ? nextValue : a));
-        }
-      }
-      return { ...d, options: nextOptions, answer: nextAnswer };
-    });
-  }
+  const updateBatchOption = useCallback(
+    (kpId: number, tempId: string, optIndex: number, nextValue: string) => {
+      updateBatchDraft(kpId, tempId, (d) => applyBatchOptionEdit(d, optIndex, nextValue));
+    },
+    [updateBatchDraft],
+  );
 
-  function reviewedQuestionsByKp() {
-    const adoptedByKp = new Map<number, AiReviewedDraftQuestionItem[]>();
-    for (const group of batchGroups) {
-      const state = kpDrafts.get(group.knowledge_point_id);
-      if (!state || !selectedKpIds.has(state.kpId) || state.rec.ambiguous_existing_pages) continue;
-      const slots = Math.max(0, state.targetCount - state.draftQuestions.length);
-      const selectedDrafts = group.drafts.filter((d) => d.selected).slice(0, slots);
-      if (selectedDrafts.length === 0) continue;
-      const verifiedItems: AiReviewedDraftQuestionItem[] = [];
-      for (let i = 0; i < selectedDrafts.length; i += 1) {
-        const draft = selectedDrafts[i];
-        const checked = validateAndNormalizeDraft(draft);
-        if (checked.error || !checked.question) {
-          setError(
-            `「${group.knowledge_point_title}」第 ${i + 1} 道已勾选题目未通过校验：${checked.error ?? "题目格式无效"}`,
-          );
-          return;
-        }
-        verifiedItems.push({
-          type: "ai_reviewed",
-          key: `ai:${draft.temp_id}:${Date.now()}:${i}`,
-          tempId: draft.temp_id,
-          approved: checked.question,
-          rawDraft: { ...draft },
-        });
-      }
-      adoptedByKp.set(group.knowledge_point_id, verifiedItems);
+  function handleReturnToRecommendations() {
+    if (busy) return;
+    if (batchDraftEdited && !window.confirm(DISCARD_BATCH_EDIT_MESSAGE)) {
+      return;
     }
-
-    return adoptedByKp;
+    resetBatchReviewState();
   }
 
   function adoptBatchApprovedToDraft() {
     if (submitting || batchGenerating) return;
-    const adoptedByKp = reviewedQuestionsByKp();
-    if (!adoptedByKp?.size) return;
+    const { adoptedByKp, error: reviewError } = collectReviewedQuestionsByKp(
+      batchGroups,
+      kpDrafts,
+      selectedKpIds,
+    );
+    if (reviewError) {
+      setError(reviewError);
+      return;
+    }
+    if (!adoptedByKp.size) return;
 
     setKpDrafts((prev) => {
       const next = new Map(prev);
@@ -791,39 +743,7 @@ export function RecommendInsertedPagesDialog({
       return next;
     });
 
-    returnToRecommendations();
-  }
-
-  async function applyBatchApprovedDirectly() {
-    if (submitting || batchGenerating) return;
-    const reviewed = reviewedQuestionsByKp();
-    if (!reviewed?.size) return;
-    const payloadItems: ApproveAndInsertPayload[] = [];
-    let totalNewAiCount = 0;
-    for (const { kpId, rec, draftQuestions } of selectedStates) {
-      const questions = [...draftQuestions, ...(reviewed.get(kpId) ?? [])];
-      if (!questions.length) continue;
-      const item = approvedPage(rec, questions);
-      payloadItems.push(item);
-      totalNewAiCount += item.approved_questions.length;
-    }
-    if (exceedsSaveLimit(payloadItems.length)) return;
-
-    setSubmitting(true);
-    setError("");
-    try {
-      const res = await materialBlocksApi.approveAndInsertBatch(courseId, materialId, payloadItems, getConfirmationId());
-      toast.add({
-        title: `已审核通过 ${res.created_questions?.length ?? totalNewAiCount} 道 AI 新题，并落库 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
-        type: "success",
-      });
-      onApplied(res.items ?? []);
-      onOpenChange(false);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSubmitting(false);
-    }
+    resetBatchReviewState();
   }
 
   function exceedsSaveLimit(count: number) {
@@ -832,12 +752,77 @@ export function RecommendInsertedPagesDialog({
     return true;
   }
 
-  function approvedPage(rec: InsertedPageRecommendation, questions: DraftQuestionItem[]) {
-    return {
-      ...pageFields(rec, defaultRequired),
-      existing_question_ids: [...getUsedBankIds(questions)],
-      approved_questions: questions.flatMap((item) => item.type === "ai_reviewed" ? [item.approved] : []),
-    };
+  function finishSubmitAndClose(items: InsertedPageItem[]) {
+    setBatchDraftEdited(false);
+    onApplied(items);
+    onOpenChange(false);
+  }
+
+  const handleTriggerSingleAi = useCallback(
+    (rec: InsertedPageRecommendation, req: boolean) => {
+      pendingSingleAiKpIdRef.current = rec.knowledge_point_id;
+      const hasOtherUnsaved = hasUnsavedChangesOutsideKp(
+        rec.knowledge_point_id,
+        kpDraftsRef.current,
+        selectedKpIdsRef.current,
+        defaultRequiredRef.current,
+        baselineByKpRef.current,
+        batchDraftEditedRef.current,
+      );
+      onTriggerAi(rec, req, hasOtherUnsaved);
+    },
+    [onTriggerAi],
+  );
+
+  async function applyBatchApprovedDirectly() {
+    if (submitting || batchGenerating) return;
+    const { adoptedByKp: reviewed, error: reviewError } = collectReviewedQuestionsByKp(
+      batchGroups,
+      kpDrafts,
+      selectedKpIds,
+    );
+    if (reviewError) {
+      setError(reviewError);
+      return;
+    }
+    if (!reviewed.size) return;
+
+    const payloadItems: ApproveAndInsertPayload[] = [];
+    let totalNewAiCount = 0;
+    for (const { kpId, rec, draftQuestions } of selectedStates) {
+      const questions = [...draftQuestions, ...(reviewed.get(kpId) ?? [])];
+      if (!questions.length) continue;
+      const item = buildApprovedPagePayload(rec, questions, defaultRequired);
+      payloadItems.push(item);
+      totalNewAiCount += item.approved_questions.length;
+    }
+    if (exceedsSaveLimit(payloadItems.length)) return;
+
+    setSubmitting(true);
+    setError("");
+    try {
+      const { signature, id: reqId } = acquireUnconfirmedBatchRequestId(
+        courseId,
+        materialId,
+        payloadItems,
+      );
+      const res = await materialBlocksApi.approveAndInsertBatch(
+        courseId,
+        materialId,
+        payloadItems,
+        reqId,
+      );
+      unconfirmedRecommendationRequestIds.delete(signature);
+      toast.add({
+        title: `已审核通过 ${res.created_questions?.length ?? totalNewAiCount} 道 AI 新题，并落库 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
+        type: "success",
+      });
+      finishSubmitAndClose(res.items ?? []);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleSubmitMainDraft() {
@@ -856,25 +841,30 @@ export function RecommendInsertedPagesDialog({
     try {
       if (selectedAiQuestionCount > 0) {
         const payloadItems: ApproveAndInsertPayload[] = selectedStates.map(
-          ({ rec, draftQuestions }) => approvedPage(rec, draftQuestions),
+          ({ rec, draftQuestions }) =>
+            buildApprovedPagePayload(rec, draftQuestions, defaultRequired),
+        );
+        const { signature, id: reqId } = acquireUnconfirmedBatchRequestId(
+          courseId,
+          materialId,
+          payloadItems,
         );
         const res = await materialBlocksApi.approveAndInsertBatch(
           courseId,
           materialId,
           payloadItems,
-          getConfirmationId(),
+          reqId,
         );
+        unconfirmedRecommendationRequestIds.delete(signature);
         toast.add({
           title: `已审核通过 ${res.created_questions?.length ?? selectedAiQuestionCount} 道 AI 新题，并落库 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
           type: "success",
         });
-        onApplied(res.items ?? []);
-        onOpenChange(false);
+        finishSubmitAndClose(res.items ?? []);
       } else {
-        const items: ApplyRecommendationItem[] = selectedStates.map(({ rec, draftQuestions }) => ({
-          ...pageFields(rec, defaultRequired),
-          question_ids: [...getUsedBankIds(draftQuestions)],
-        }));
+        const items: ApplyRecommendationItem[] = selectedStates.map(({ rec, draftQuestions }) =>
+          buildApplyRecommendationItem(rec, draftQuestions, defaultRequired),
+        );
         const res = await materialBlocksApi.applyRecommendations(courseId, materialId, items);
         toast.add({
           title:
@@ -883,8 +873,7 @@ export function RecommendInsertedPagesDialog({
               : `已批量创建 ${res.created?.length ?? items.length} 页随堂练习`,
           type: "success",
         });
-        onApplied(res.items ?? []);
-        onOpenChange(false);
+        finishSubmitAndClose(res.items ?? []);
       }
     } catch (e) {
       setError(errorMessage(e));
@@ -893,38 +882,18 @@ export function RecommendInsertedPagesDialog({
     }
   }
 
-  function renderAiTriggerButton(state: KpDraftState, label: string) {
-    const currentBankQuestions = state.draftQuestions
-      .filter((item): item is BankDraftQuestionItem => item.type === "bank")
-      .map((item) => item.question);
-    const recWithCurrentBank: InsertedPageRecommendation = {
-      ...state.rec,
-      recommended_questions: currentBankQuestions,
-    };
+  const busy = submitting || batchGenerating || retryingKpId !== null;
+  const aiTriggerDisabled = submitting || batchGenerating;
 
-    const button = (
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        disabled={!canUseAi || submitting || batchGenerating || state.rec.ambiguous_existing_pages}
-        title={!canUseAi ? NO_CHAPTER_AI_HINT : undefined}
-        onClick={() => {
-          onTriggerAi(recWithCurrentBank, defaultRequired);
-        }}
-      >
-        <Sparkles /> {label}
-      </Button>
-    );
-    if (canUseAi) return button;
-    return (
-      <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex" title={NO_CHAPTER_AI_HINT} />}>
-          {button}
-        </TooltipTrigger>
-        <TooltipContent>{NO_CHAPTER_AI_HINT}</TooltipContent>
-      </Tooltip>
-    );
+  function requestOpenChange(next: boolean) {
+    if (busy) return;
+    if (!next && dirty && !window.confirm(DISCARD_CLOSE_MESSAGE)) {
+      return;
+    }
+    if (!next) {
+      setBatchDraftEdited(false);
+    }
+    onOpenChange(next);
   }
 
   function renderBatchAiButton() {
@@ -963,7 +932,6 @@ export function RecommendInsertedPagesDialog({
     );
   }
 
-  const busy = submitting || batchGenerating || retryingKpId !== null;
   const primarySubmitLabel = submitting
     ? "正在落库…"
     : selectedExistingPageCount > 0
@@ -975,12 +943,7 @@ export function RecommendInsertedPagesDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!busy) onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="flex max-h-[90vh] w-[min(94vw,68rem)] flex-col overflow-x-hidden sm:max-w-5xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2 pr-6">
@@ -1083,292 +1046,23 @@ export function RecommendInsertedPagesDialog({
                 recommendations.map((rec) => {
                   const state = kpDrafts.get(rec.knowledge_point_id);
                   if (!state) return null;
-
-                  const checked = selectedKpIds.has(rec.knowledge_point_id);
-                  const draftCount = state.draftQuestions.length;
-                  const missingCount = Math.max(0, state.targetCount - draftCount);
-                  const candidatePool = getCandidatePool(rec);
-                  const unusedCandidates = getUnusedCandidates(rec, state.draftQuestions);
-                  const effectiveBankTotal = Math.max(
-                    rec.available_ready_count ?? 0,
-                    candidatePool.length,
-                  );
-                  const showSingleAiSupplement =
-                    rec.needs_ai_generation || effectiveBankTotal < state.targetCount;
-                  const fields = pageFields(rec, defaultRequired);
-                  const sec = rec.section?.trim() ? cleanGraphLabel(rec.section) : "";
-
                   return (
-                    <div
+                    <RecommendKnowledgePointRow
                       key={rec.knowledge_point_id}
-                      className={`rounded-xl border p-3.5 text-sm transition-colors ${
-                        checked && draftCount === 0
-                          ? "border-amber-400/70 bg-amber-50/20 dark:bg-amber-950/10"
-                          : checked
-                            ? "border-primary/50 bg-primary/[0.025]"
-                            : "border-border bg-background"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                          <Checkbox
-                            aria-label={`选择知识点「${rec.knowledge_point_title}」的推荐插页`}
-                            checked={checked}
-                            disabled={busy || rec.ambiguous_existing_pages}
-                            onCheckedChange={(v) => toggleRec(rec.knowledge_point_id, Boolean(v))}
-                          />
-                          <span className="font-semibold text-foreground">
-                            {fields.title}
-                          </span>
-                          {sec && (
-                            <Badge variant="outline" className="max-w-full h-auto min-h-5 whitespace-normal break-words px-1.5 text-[10px]">
-                              {sec}
-                            </Badge>
-                          )}
-                          <Badge
-                            variant="secondary"
-                            className="max-w-full h-auto min-h-5 whitespace-normal break-words px-1.5 text-[10px] tabular-nums"
-                          >
-                            <FileText className="mr-0.5 size-2.5" /> 第 {pageRanges(rec.pages)} 页
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            插在第 {fields.after_page_no} 页后 · 回溯第 {fields.review_page_no} 页
-                          </span>
-                          {rec.already_exists && (
-                            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                              已配置
-                            </Badge>
-                          )}
-                        </div>
-
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            已配 {draftCount}/{state.targetCount} 题
-                          </span>
-                          <div className="inline-flex items-center rounded-md border bg-background">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              className="h-6 w-6 rounded-r-none border-0"
-                              aria-label={`减少知识点「${rec.knowledge_point_title}」题数`}
-                              title="减少 1 题"
-                              disabled={busy || state.targetCount <= 1}
-                              onClick={() =>
-                                updateSingleKpTargetCount(
-                                  rec.knowledge_point_id,
-                                  state.targetCount - 1,
-                                )
-                              }
-                            >
-                              <Minus />
-                            </Button>
-                            <input
-                              type="number"
-                              min={1}
-                              max={5}
-                              aria-label={`知识点「${rec.knowledge_point_title}」题数`}
-                              disabled={busy}
-                              value={state.targetCount}
-                              onChange={(e) => {
-                                const parsed = Number(e.target.value);
-                                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5) {
-                                  updateSingleKpTargetCount(
-                                    rec.knowledge_point_id,
-                                    Math.round(parsed),
-                                  );
-                                }
-                              }}
-                              className="h-6 w-8 border-x bg-transparent text-center text-xs font-medium tabular-nums outline-none focus-visible:bg-muted/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                            />
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              className="h-6 w-6 rounded-l-none border-0"
-                              aria-label={`增加知识点「${rec.knowledge_point_title}」题数`}
-                              title="增加 1 题"
-                              disabled={busy || state.targetCount >= 5}
-                              onClick={() =>
-                                updateSingleKpTargetCount(
-                                  rec.knowledge_point_id,
-                                  state.targetCount + 1,
-                                )
-                              }
-                            >
-                              <Plus />
-                            </Button>
-                          </div>
-                          <span
-                            className="inline-flex"
-                            title={
-                              candidatePool.length === 0
-                                ? "本知识点题库暂无候选题可重摇"
-                                : undefined
-                            }
-                          >
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              aria-label={`重摇知识点「${rec.knowledge_point_title}」题目`}
-                              title={
-                                candidatePool.length === 0
-                                  ? "本知识点题库暂无候选题可重摇"
-                                  : "从本知识点题库候选池随机重抽题目（保留已审校 AI 题）"
-                              }
-                              disabled={busy || candidatePool.length === 0}
-                              onClick={() => rerollSingleKp(rec.knowledge_point_id)}
-                            >
-                              <Dices /> 重摇
-                            </Button>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 space-y-1.5 pl-6">
-                        {rec.ambiguous_existing_pages && <p className="text-amber-700 dark:text-amber-300">{AMBIGUOUS_PAGE_HINT}</p>}
-                        {draftCount > 0 && (
-                          <ul className="space-y-1.5">
-                            {state.draftQuestions.map((item, idx) => {
-                              const itemKind =
-                                item.type === "bank" ? item.question.kind : item.approved.kind;
-                              const itemTitle =
-                                item.type === "bank"
-                                  ? item.question.title || item.question.prompt
-                                  : item.approved.title || item.approved.prompt;
-                              const itemPrompt =
-                                item.type === "bank"
-                                  ? item.question.prompt
-                                  : item.approved.prompt;
-                              const canReplace = unusedCandidates.length > 0;
-                              const replaceTooltip = canReplace
-                                ? `换一题（题库还有 ${unusedCandidates.length} 道候选题）`
-                                : "暂无可替换候选题";
-
-                              return (
-                                <li
-                                  key={item.key}
-                                  className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
-                                >
-                                  <span className="w-4 shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                                    {idx + 1}.
-                                  </span>
-                                  <Badge
-                                    variant="outline"
-                                    className="h-4.5 shrink-0 px-1 text-[10px]"
-                                  >
-                                    {objectiveKindLabel(itemKind)}
-                                  </Badge>
-                                  {item.type === "ai_reviewed" && (
-                                    <Badge
-                                      variant="secondary"
-                                      className="h-4.5 shrink-0 border-emerald-500/35 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
-                                    >
-                                      AI 已审校 · 待入库
-                                    </Badge>
-                                  )}
-                                  <div
-                                    className="min-w-0 flex-1 truncate"
-                                    title={itemPrompt || itemTitle}
-                                  >
-                                    <span className="font-medium text-foreground">{itemTitle}</span>
-                                    {itemPrompt && itemPrompt !== itemTitle && (
-                                      <span className="ml-2 text-muted-foreground">
-                                        {itemPrompt}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-1">
-                                    <span
-                                      className="inline-flex"
-                                      title={!canReplace ? replaceTooltip : undefined}
-                                    >
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="ghost"
-                                        aria-label={`换一题（替换）：${itemTitle}`}
-                                        title={replaceTooltip}
-                                        disabled={busy || !canReplace}
-                                        onClick={() =>
-                                          replaceQuestionInKp(rec.knowledge_point_id, idx)
-                                        }
-                                      >
-                                        <ArrowLeftRight /> 换一题
-                                      </Button>
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      size="icon-xs"
-                                      variant="ghost"
-                                      className="text-muted-foreground hover:text-destructive"
-                                      aria-label={`删除题目：${itemTitle}`}
-                                      title="从当前草稿移除此题（留出空位）"
-                                      disabled={busy}
-                                      onClick={() =>
-                                        removeQuestionFromKp(rec.knowledge_point_id, idx)
-                                      }
-                                    >
-                                      <Trash2 />
-                                    </Button>
-                                  </div>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-
-                        {missingCount > 0 && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-amber-400/70 bg-amber-50/50 px-3 py-2 text-xs dark:bg-amber-950/20">
-                            {draftCount === 0 && candidatePool.length === 0 ? (
-                              <>
-                                <span className="text-amber-800 dark:text-amber-200">
-                                  空位 · 还缺 {missingCount} 题 ·{" "}
-                                  {canUseAi
-                                    ? "题库暂无就绪客观题（可勾选后用上方批量 AI 补全，或单点 AI 生题并采用）"
-                                    : `题库暂无就绪客观题（${NO_CHAPTER_AI_HINT}）`}
-                                </span>
-                                {renderAiTriggerButton(state, "AI 生题并采用")}
-                              </>
-                            ) : unusedCandidates.length > 0 ? (
-                              <>
-                                <span className="text-amber-800 dark:text-amber-200">
-                                  空位 · 还缺 {missingCount} 题（题库还有 {unusedCandidates.length}{" "}
-                                  道候选题可补入，也可勾选后用上方 AI 补全）
-                                </span>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="outline"
-                                    aria-label={`从题库补入「${rec.knowledge_point_title}」题目`}
-                                    disabled={busy}
-                                    onClick={() => fillEmptySlotsFromBank(rec.knowledge_point_id)}
-                                  >
-                                    <Plus /> 从题库补入
-                                  </Button>
-                                  {rec.needs_ai_generation &&
-                                    renderAiTriggerButton(state, "去 AI 补题")}
-                                </div>
-                              </>
-                            ) : (
-                              <>
-                                <span className="text-amber-800 dark:text-amber-200">
-                                  {showSingleAiSupplement
-                                    ? canUseAi
-                                      ? `空位 · 还缺 ${missingCount} 题（当前题库仅有 ${effectiveBankTotal} 道就绪题，少于设定题数，可用上方批量 AI 补全或单点去 AI 补题）`
-                                      : `空位 · 还缺 ${missingCount} 题 · 当前题库仅有 ${effectiveBankTotal} 道就绪题（${NO_CHAPTER_AI_HINT}）`
-                                    : `空位 · 还缺 ${missingCount} 题（可勾选本知识点后用上方批量 AI 补全）`}
-                                </span>
-                                {showSingleAiSupplement &&
-                                  renderAiTriggerButton(state, "去 AI 补题")}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                      state={state}
+                      checked={selectedKpIds.has(rec.knowledge_point_id)}
+                      defaultRequired={defaultRequired}
+                      canUseAi={canUseAi}
+                      busy={busy}
+                      aiTriggerDisabled={aiTriggerDisabled}
+                      onToggleSelect={toggleRec}
+                      onUpdateTargetCount={updateSingleKpTargetCount}
+                      onRerollSingle={rerollSingleKp}
+                      onReplaceQuestion={replaceQuestionInKp}
+                      onRemoveQuestion={removeQuestionFromKp}
+                      onFillEmptyFromBank={fillEmptySlotsFromBank}
+                      onTriggerSingleAi={handleTriggerSingleAi}
+                    />
                   );
                 })
               )}
@@ -1403,7 +1097,7 @@ export function RecommendInsertedPagesDialog({
                   type="button"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => onOpenChange(false)}
+                  onClick={() => requestOpenChange(false)}
                 >
                   取消
                 </Button>
@@ -1430,7 +1124,7 @@ export function RecommendInsertedPagesDialog({
                 size="xs"
                 variant="ghost"
                 disabled={busy}
-                onClick={returnToRecommendations}
+                onClick={handleReturnToRecommendations}
               >
                 <ArrowLeft /> 返回推荐方案
               </Button>
@@ -1486,318 +1180,18 @@ export function RecommendInsertedPagesDialog({
                   description="点击上方「重新批量生成」为已勾选知识点的空位生成待审 AI 题目。"
                 />
               ) : (
-                batchGroups.map((group) => {
-                  const chosenCount = group.drafts.filter((d) => d.selected).length;
-                  const totalForKp = group.existingDraftCount + chosenCount;
-                  const retrying = retryingKpId === group.knowledge_point_id;
-                  return (
-                    <section
-                      key={group.knowledge_point_id}
-                      className="space-y-2.5 rounded-xl border bg-background p-3.5 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">
-                          {group.knowledge_point_title}
-                        </span>
-                        <Badge
-                          variant="secondary"
-                          className="max-w-full h-auto min-h-5 whitespace-normal break-words px-1.5 text-[10px] tabular-nums"
-                        >
-                          第 {pageRanges(group.rec.pages)} 页
-                        </Badge>
-                        <span className="text-muted-foreground tabular-nums">
-                          草稿已有 {group.existingDraftCount} 题 · 空位缺 {group.missingCount} 题 ·
-                          已选新题 {chosenCount} 道（合并共 {totalForKp} / 5 题）
-                        </span>
-                        {group.error && (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            className="ml-auto"
-                            disabled={busy}
-                            onClick={() => void retrySingleGroup(group)}
-                          >
-                            <RefreshCw /> {retrying ? "重试中…" : "重试此知识点"}
-                          </Button>
-                        )}
-                      </div>
-
-                      {group.error ? (
-                        <p
-                          role="alert"
-                          className="rounded-md border border-destructive/40 bg-destructive/[0.04] px-2.5 py-2 text-xs text-destructive"
-                        >
-                          {group.error}
-                        </p>
-                      ) : group.drafts.length === 0 ? (
-                        <p className="text-muted-foreground">本知识点未返回可用草稿。</p>
-                      ) : (
-                        group.drafts.map((draft, idx) => {
-                          const validationError = draft.selected
-                            ? (batchValidationMap.get(draft.temp_id)?.error ?? null)
-                            : null;
-                          return (
-                            <div
-                              key={draft.temp_id}
-                              className={`space-y-2 rounded-lg border p-3 transition-colors ${
-                                validationError
-                                  ? "border-destructive bg-destructive/[0.03]"
-                                  : draft.selected
-                                    ? "border-primary/45 bg-background"
-                                    : "border-border/70 bg-muted/20 opacity-70"
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Checkbox
-                                  aria-label={`勾选「${group.knowledge_point_title}」草稿 ${idx + 1}`}
-                                  checked={draft.selected}
-                                  disabled={submitting || (!draft.selected && chosenCount >= group.missingCount)}
-                                  onCheckedChange={(v) =>
-                                    updateBatchDraft(
-                                      group.knowledge_point_id,
-                                      draft.temp_id,
-                                      (d) => ({
-                                        ...d,
-                                        selected: Boolean(v),
-                                      }),
-                                    )
-                                  }
-                                />
-                                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-                                  {objectiveKindLabel(draft.kind)}
-                                </Badge>
-                                <Input
-                                  aria-label={`「${group.knowledge_point_title}」草稿 ${idx + 1} 标题`}
-                                  className="h-7 min-w-40 flex-1 text-xs font-medium"
-                                  value={draft.title}
-                                  disabled={submitting}
-                                  onChange={(e) =>
-                                    updateBatchDraft(
-                                      group.knowledge_point_id,
-                                      draft.temp_id,
-                                      (d) => ({
-                                        ...d,
-                                        title: e.target.value,
-                                      }),
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              {validationError && (
-                                <p role="alert" className="text-[11px] font-medium text-destructive">
-                                  {validationError}
-                                </p>
-                              )}
-
-                              <div className="space-y-1">
-                                <Label
-                                  htmlFor={`batch-prompt-${draft.temp_id}`}
-                                  className="text-[11px] text-muted-foreground"
-                                >
-                                  题干
-                                </Label>
-                                <Textarea
-                                  id={`batch-prompt-${draft.temp_id}`}
-                                  rows={2}
-                                  className="min-h-0 text-xs leading-relaxed"
-                                  disabled={submitting}
-                                  value={draft.prompt}
-                                  onChange={(e) =>
-                                    updateBatchDraft(
-                                      group.knowledge_point_id,
-                                      draft.temp_id,
-                                      (d) => ({
-                                        ...d,
-                                        prompt: e.target.value,
-                                      }),
-                                    )
-                                  }
-                                />
-                              </div>
-
-                              {(draft.kind === "single_choice" ||
-                                draft.kind === "multiple_choice") &&
-                                draft.options.length > 0 && (
-                                  <div className="space-y-1">
-                                    <span className="text-[11px] text-muted-foreground">
-                                      选项与参考答案
-                                    </span>
-                                    {draft.options.map((opt, optIdx) => {
-                                      const trimmedOpt = opt.trim();
-                                      const isCorrect =
-                                        trimmedOpt.length > 0 &&
-                                        (draft.kind === "single_choice"
-                                          ? typeof draft.answer === "string" &&
-                                            draft.answer.trim() === trimmedOpt
-                                          : Array.isArray(draft.answer) &&
-                                            draft.answer.some(
-                                              (a) => String(a).trim() === trimmedOpt,
-                                            ));
-                                      return (
-                                        <div key={optIdx} className="flex items-center gap-2">
-                                          <Checkbox
-                                            aria-label={`「${group.knowledge_point_title}」草稿 ${idx + 1} 选项 ${optIdx + 1} 设为正确答案`}
-                                            checked={isCorrect}
-                                            disabled={submitting || trimmedOpt.length === 0}
-                                            onCheckedChange={(checked) =>
-                                              updateBatchDraft(
-                                                group.knowledge_point_id,
-                                                draft.temp_id,
-                                                (d) => {
-                                                  if (d.kind === "single_choice") {
-                                                    return { ...d, answer: checked ? opt : "" };
-                                                  }
-                                                  const curr = Array.isArray(d.answer)
-                                                    ? d.answer
-                                                    : [];
-                                                  const nextAns = checked
-                                                    ? Array.from(
-                                                        new Set([
-                                                          ...curr.filter(
-                                                            (a) => a.trim() !== trimmedOpt,
-                                                          ),
-                                                          opt,
-                                                        ]),
-                                                      )
-                                                    : curr.filter((a) => a.trim() !== trimmedOpt);
-                                                  return { ...d, answer: nextAns };
-                                                },
-                                              )
-                                            }
-                                          />
-                                          <Input
-                                            aria-label={`「${group.knowledge_point_title}」草稿 ${idx + 1} 选项 ${optIdx + 1}`}
-                                            className="h-7 flex-1 text-xs"
-                                            disabled={submitting}
-                                            value={opt}
-                                            onChange={(e) =>
-                                              updateBatchOption(
-                                                group.knowledge_point_id,
-                                                draft.temp_id,
-                                                optIdx,
-                                                e.target.value,
-                                              )
-                                            }
-                                          />
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-
-                              {draft.kind === "boolean" && (
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[11px] text-muted-foreground">
-                                    参考答案：
-                                  </span>
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant={draft.answer === true ? "default" : "outline"}
-                                    disabled={submitting}
-                                    onClick={() =>
-                                      updateBatchDraft(
-                                        group.knowledge_point_id,
-                                        draft.temp_id,
-                                        (d) => ({
-                                          ...d,
-                                          answer: true,
-                                        }),
-                                      )
-                                    }
-                                  >
-                                    正确
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant={draft.answer === false ? "default" : "outline"}
-                                    disabled={submitting}
-                                    onClick={() =>
-                                      updateBatchDraft(
-                                        group.knowledge_point_id,
-                                        draft.temp_id,
-                                        (d) => ({
-                                          ...d,
-                                          answer: false,
-                                        }),
-                                      )
-                                    }
-                                  >
-                                    错误
-                                  </Button>
-                                </div>
-                              )}
-
-                              {draft.kind === "fill" && (
-                                <div className="space-y-1">
-                                  <Label
-                                    htmlFor={`batch-ans-${draft.temp_id}`}
-                                    className="text-[11px] text-muted-foreground"
-                                  >
-                                    参考答案（多个同义答案请按每行一个填写）
-                                  </Label>
-                                  <Textarea
-                                    id={`batch-ans-${draft.temp_id}`}
-                                    rows={2}
-                                    className="min-h-0 text-xs leading-relaxed"
-                                    disabled={submitting}
-                                    value={
-                                      Array.isArray(draft.answer)
-                                        ? draft.answer.join("\n")
-                                        : String(draft.answer ?? "")
-                                    }
-                                    onChange={(e) => {
-                                      const rawVal = e.target.value;
-                                      updateBatchDraft(
-                                        group.knowledge_point_id,
-                                        draft.temp_id,
-                                        (d) => ({
-                                          ...d,
-                                          answer: rawVal.includes("\n")
-                                            ? rawVal.split(/\r?\n/)
-                                            : rawVal,
-                                        }),
-                                      );
-                                    }}
-                                  />
-                                </div>
-                              )}
-
-                              <div className="space-y-1">
-                                <Label
-                                  htmlFor={`batch-exp-${draft.temp_id}`}
-                                  className="text-[11px] text-muted-foreground"
-                                >
-                                  题目解析
-                                </Label>
-                                <Textarea
-                                  id={`batch-exp-${draft.temp_id}`}
-                                  rows={2}
-                                  className="min-h-0 text-xs leading-relaxed"
-                                  disabled={submitting}
-                                  value={draft.explanation}
-                                  onChange={(e) =>
-                                    updateBatchDraft(
-                                      group.knowledge_point_id,
-                                      draft.temp_id,
-                                      (d) => ({
-                                        ...d,
-                                        explanation: e.target.value,
-                                      }),
-                                    )
-                                  }
-                                />
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </section>
-                  );
-                })
+                batchGroups.map((group) => (
+                  <BatchAiReviewGroupRow
+                    key={group.knowledge_point_id}
+                    group={group}
+                    busy={busy}
+                    retrying={retryingKpId === group.knowledge_point_id}
+                    submitting={submitting}
+                    onRetryGroup={retrySingleGroup}
+                    onUpdateDraft={updateBatchDraft}
+                    onUpdateOption={updateBatchOption}
+                  />
+                ))
               )}
             </div>
 
@@ -1806,7 +1200,7 @@ export function RecommendInsertedPagesDialog({
                 type="button"
                 variant="ghost"
                 disabled={busy}
-                onClick={returnToRecommendations}
+                onClick={handleReturnToRecommendations}
               >
                 返回推荐方案
               </Button>

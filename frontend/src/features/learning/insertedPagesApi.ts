@@ -140,108 +140,160 @@ function shouldFallbackEmptyInsertedPages(cause: unknown): boolean {
   if (cause instanceof ApiError) {
     return cause.status === 404;
   }
-  if (
-    cause &&
+  return (
+    Boolean(cause) &&
     typeof cause === "object" &&
-    "status" in cause &&
-    typeof (cause as { status?: unknown }).status === "number"
+    "status" in (cause as object) &&
+    (cause as { status?: unknown }).status === 404
+  );
+}
+
+const VALID_INLINE_QUESTION_KINDS = new Set([
+  "single_choice",
+  "multiple_choice",
+  "boolean",
+  "fill",
+]);
+
+function isValidInsertedPageProgress(value: unknown): value is StudentInsertedPageProgress {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Partial<StudentInsertedPageProgress>;
+  return (
+    typeof p.total_questions === "number" &&
+    Number.isInteger(p.total_questions) &&
+    p.total_questions >= 0 &&
+    typeof p.answered_questions === "number" &&
+    Number.isInteger(p.answered_questions) &&
+    p.answered_questions >= 0 &&
+    typeof p.correct_questions === "number" &&
+    Number.isInteger(p.correct_questions) &&
+    p.correct_questions >= 0 &&
+    p.correct_questions <= p.answered_questions &&
+    p.answered_questions <= p.total_questions &&
+    typeof p.completed === "boolean" &&
+    typeof p.all_correct === "boolean" &&
+    typeof p.has_wrong === "boolean"
+  );
+}
+
+function isValidInsertedPageQuestion(value: unknown): value is StudentInlineQuestion {
+  if (!value || typeof value !== "object") return false;
+  const q = value as Partial<StudentInlineQuestion>;
+  if (
+    typeof q.id !== "string" ||
+    !q.id ||
+    typeof q.kind !== "string" ||
+    !VALID_INLINE_QUESTION_KINDS.has(q.kind) ||
+    typeof q.prompt !== "string"
   ) {
-    return (cause as { status: number }).status === 404;
+    return false;
   }
-  if (cause instanceof Error) {
-    const msg = cause.message || "";
-    if (
-      cause.name === "TypeError" &&
-      (msg.includes("Failed to parse URL") || msg.includes("Invalid URL"))
-    ) {
-      return true;
-    }
-    if (/^Unexpected\b/i.test(msg)) {
-      return true;
-    }
+  if (
+    (q.kind === "single_choice" || q.kind === "multiple_choice") &&
+    (!Array.isArray(q.options) || q.options.some((opt: unknown) => typeof opt !== "string"))
+  ) {
+    return false;
   }
-  return false;
+  return true;
 }
 
 export async function fetchInsertedPages(
   materialId: number,
   classroomId: number | null | undefined,
+  signal?: AbortSignal,
 ): Promise<StudentInsertedPagesPayload> {
   if (!materialId || classroomId === null || classroomId === undefined) {
     return emptyPayload(materialId);
   }
   try {
-    const raw = await api.get<Partial<StudentInsertedPagesPayload> | undefined>(
-      `/materials/${materialId}/inserted-pages?classroom_id=${classroomId}`,
-    );
-    if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) {
-      return emptyPayload(materialId);
+    const path = `/materials/${materialId}/inserted-pages?classroom_id=${classroomId}`;
+    const raw = await (signal
+      ? api.get<Partial<StudentInsertedPagesPayload> | undefined>(path, signal)
+      : api.get<Partial<StudentInsertedPagesPayload> | undefined>(path));
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.material_id !== "number" ||
+      raw.material_id !== materialId ||
+      (raw.knowledge_segments !== undefined && !Array.isArray(raw.knowledge_segments)) ||
+      !Array.isArray(raw.items) ||
+      raw.items.some(
+        (page) =>
+          !page ||
+          typeof page !== "object" ||
+          typeof page.id !== "number" ||
+          typeof page.after_page_no !== "number" ||
+          typeof page.required !== "boolean" ||
+          !Array.isArray(page.questions) ||
+          page.questions.some((q) => !isValidInsertedPageQuestion(q)) ||
+          !isValidInsertedPageProgress(page.progress),
+      )
+    ) {
+      throw new Error("随堂练习数据格式异常，请重试");
     }
     const knowledgeSegments = Array.isArray(raw.knowledge_segments)
       ? raw.knowledge_segments
       : [];
     const items = raw.items.map((page) => ({
       ...page,
-      questions: Array.isArray(page.questions)
-        ? page.questions.map((question) => {
-            const latest = normalizeAttempt(
-              question.latest_attempt,
-              undefined,
-              page.id,
-              question.id,
-            );
-            const attemptCount =
-              typeof question.attempt_count === "number"
-                ? question.attempt_count
-                : latest
-                  ? latest.attempt_no
-                  : 0;
-            let firstAttemptCorrect: boolean | null | undefined;
-            if (
-              typeof question.first_attempt_correct === "boolean" ||
-              question.first_attempt_correct === null
-            ) {
-              firstAttemptCorrect = question.first_attempt_correct;
-            } else if (latest !== null) {
-              if (
-                (attemptCount === 1 &&
-                  latest.attempt_no === 1 &&
-                  latest.is_first_attempt !== false) ||
-                latest.attempt_no === 1 ||
-                latest.is_first_attempt === true
-              ) {
-                firstAttemptCorrect = latest.is_correct;
-              }
-            }
+      questions: page.questions.map((question) => {
+        const latest = normalizeAttempt(
+          question.latest_attempt,
+          undefined,
+          page.id,
+          question.id,
+        );
+        const attemptCount =
+          typeof question.attempt_count === "number"
+            ? question.attempt_count
+            : latest
+              ? latest.attempt_no
+              : 0;
+        let firstAttemptCorrect: boolean | null | undefined;
+        if (
+          typeof question.first_attempt_correct === "boolean" ||
+          question.first_attempt_correct === null
+        ) {
+          firstAttemptCorrect = question.first_attempt_correct;
+        } else if (latest !== null) {
+          if (
+            (attemptCount === 1 &&
+              latest.attempt_no === 1 &&
+              latest.is_first_attempt !== false) ||
+            latest.attempt_no === 1 ||
+            latest.is_first_attempt === true
+          ) {
+            firstAttemptCorrect = latest.is_correct;
+          }
+        }
 
-            let hadWrongAttempt: boolean | undefined;
-            if (typeof question.had_wrong_attempt === "boolean") {
-              hadWrongAttempt = question.had_wrong_attempt;
-            } else if (latest !== null && !latest.is_correct) {
-              hadWrongAttempt = true;
-            } else if (firstAttemptCorrect === false) {
-              hadWrongAttempt = true;
-            } else if (firstAttemptCorrect === true && attemptCount === 1) {
-              hadWrongAttempt = false;
-            }
+        let hadWrongAttempt: boolean | undefined;
+        if (typeof question.had_wrong_attempt === "boolean") {
+          hadWrongAttempt = question.had_wrong_attempt;
+        } else if (latest !== null && !latest.is_correct) {
+          hadWrongAttempt = true;
+        } else if (firstAttemptCorrect === false) {
+          hadWrongAttempt = true;
+        } else if (firstAttemptCorrect === true && attemptCount === 1) {
+          hadWrongAttempt = false;
+        }
 
-            return {
-              ...question,
-              attempt_count: attemptCount,
-              options: Array.isArray(question.options) ? question.options : [],
-              latest_attempt: latest,
-              ...(firstAttemptCorrect !== undefined
-                ? { first_attempt_correct: firstAttemptCorrect }
-                : {}),
-              ...(hadWrongAttempt !== undefined
-                ? { had_wrong_attempt: hadWrongAttempt }
-                : {}),
-            };
-          })
-        : [],
+        return {
+          ...question,
+          attempt_count: attemptCount,
+          options: Array.isArray(question.options) ? question.options : [],
+          latest_attempt: latest,
+          ...(firstAttemptCorrect !== undefined
+            ? { first_attempt_correct: firstAttemptCorrect }
+            : {}),
+          ...(hadWrongAttempt !== undefined
+            ? { had_wrong_attempt: hadWrongAttempt }
+            : {}),
+        };
+      }),
     }));
     return {
-      material_id: typeof raw.material_id === "number" ? raw.material_id : materialId,
+      material_id: raw.material_id,
       knowledge_segments: knowledgeSegments,
       items,
     };

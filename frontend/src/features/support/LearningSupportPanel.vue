@@ -186,6 +186,7 @@
       <AssistantPanel
         v-if="activityId || materialId"
         ref="assistantPanel"
+        :active="assistantActivated"
         :activity-id="activityId"
         :material-id="materialId"
         :allowed="allowed"
@@ -291,6 +292,7 @@ defineEmits<{
 }>();
 const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const tab = ref<"goals" | "outline" | "questions" | "assistant">("goals"),
+  assistantActivated = ref(false),
   highlightedGroupKey = ref<string | null>(null),
   highlightedSlidePageNo = ref<number | null>(null),
   goalsTab = ref<HTMLButtonElement>(),
@@ -320,15 +322,21 @@ function scheduleOutlineHighlightClear() {
 }
 
 watch(
-  () => props.materialId,
+  () => `${props.activityId ?? ""}:${props.materialId ?? ""}`,
   () => {
     clearOutlineHighlight();
+    assistantActivated.value = tab.value === "assistant";
   },
 );
 
-watch(tab, (nextTab) => {
-  if (nextTab !== "outline") clearOutlineHighlight();
-});
+watch(
+  tab,
+  (nextTab) => {
+    if (nextTab === "assistant") assistantActivated.value = true;
+    if (nextTab !== "outline") clearOutlineHighlight();
+  },
+  { immediate: true, flush: "sync" },
+);
 
 onBeforeUnmount(() => {
   if (highlightClearTimer !== undefined) clearTimeout(highlightClearTimer);
@@ -477,6 +485,7 @@ defineExpose({
     preserveExistingDraft?: boolean;
   }) => {
     sidebarCollapsed.value = false;
+    assistantActivated.value = true;
     tab.value = "assistant";
     await nextTick();
     const panel = assistantPanel.value as

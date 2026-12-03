@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, download, errorMessage, fileBlob } from "@/lib/api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { PracticeGoal } from "@/lib/types";
 
 export type ScriptStylePreset = "natural" | "concise" | "conversational";
@@ -533,16 +534,31 @@ export const courseStudioApi = {
     ),
 };
 
+const EMPTY_STUDIO_JOBS: CourseStudioJob[] = [];
+
 export function useCourseStudioJobs(
   courseId: number,
   onJobDone?: (job: CourseStudioJob) => void,
   onJobFailed?: (job: CourseStudioJob) => void,
 ) {
-  const [jobs, setJobs] = useState<CourseStudioJob[]>([]);
-  const [error, setError] = useState("");
+  const visitRef = useRef<{ courseId: number; visitId: number }>({
+    courseId,
+    visitId: 1,
+  });
+  if (visitRef.current.courseId !== courseId) {
+    visitRef.current = { courseId, visitId: visitRef.current.visitId + 1 };
+  }
+  const currentVisitId = visitRef.current.visitId;
+  const [snapshot, setSnapshot] = useState<{
+    visitId: number;
+    courseId: number;
+    jobs: CourseStudioJob[];
+    error: string;
+  }>(() => ({ visitId: currentVisitId, courseId, jobs: EMPTY_STUDIO_JOBS, error: "" }));
   const [tick, setTick] = useState(0);
   const doneRef = useRef<Set<string>>(new Set());
   const failedRef = useRef<Set<string>>(new Set());
+  const initializedVisitRef = useRef<number | null>(null);
   const cbRef = useRef(onJobDone);
   const failCbRef = useRef(onJobFailed);
   useEffect(() => {
@@ -553,44 +569,59 @@ export function useCourseStudioJobs(
   useEffect(() => {
     doneRef.current.clear();
     failedRef.current.clear();
-  }, [courseId]);
+    initializedVisitRef.current = null;
+  }, [courseId, currentVisitId]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    courseStudioApi
-      .listJobs(courseId, 20, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        const list = Array.isArray(res?.jobs) ? res.jobs : [];
-        setError("");
-        setJobs(list);
+  useVisibilityPoll(
+    async (signal) => {
+      const pollVisitId = currentVisitId;
+      try {
+        const res = await courseStudioApi.listJobs(courseId, 20, signal);
+        if (signal.aborted || visitRef.current.visitId !== pollVisitId) return false;
+        const list = Array.isArray(res?.jobs) ? res.jobs : EMPTY_STUDIO_JOBS;
+        const shouldNotify = initializedVisitRef.current === pollVisitId;
+        initializedVisitRef.current = pollVisitId;
+        setSnapshot({ visitId: pollVisitId, courseId, jobs: list, error: "" });
         for (const job of list) {
           if (job.status === "done" && !doneRef.current.has(job.id)) {
             doneRef.current.add(job.id);
-            if (tick > 0) cbRef.current?.(job);
+            if (shouldNotify) cbRef.current?.(job);
           } else if (
             (job.status === "failed" || job.status === "cancelled" || job.status === "interrupted")
             && !failedRef.current.has(job.id)
           ) {
             failedRef.current.add(job.id);
-            if (tick > 0) failCbRef.current?.(job);
+            if (shouldNotify) failCbRef.current?.(job);
           }
         }
-        if (list.some((j) => j.status === "queued" || j.status === "running")) {
-          timer = window.setTimeout(() => setTick((n) => n + 1), 3000);
+        return list.some((j) => j.status === "queued" || j.status === "running");
+      } catch (e) {
+        const aborted =
+          signal.aborted ||
+          (typeof e === "object" && e !== null && "name" in e && (e as { name?: unknown }).name === "AbortError");
+        if (!aborted && visitRef.current.visitId === pollVisitId) {
+          setSnapshot((prev) => ({
+            visitId: pollVisitId,
+            courseId,
+            jobs: prev.visitId === pollVisitId ? prev.jobs : EMPTY_STUDIO_JOBS,
+            error: errorMessage(e),
+          }));
         }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(errorMessage(e));
-      });
-    return () => {
-      controller.abort();
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [courseId, tick]);
+        throw e;
+      }
+    },
+    {
+      enabled: courseId > 0,
+      intervalMs: 3000,
+      scopeKey: `${courseId}:${currentVisitId}:${tick}`,
+    },
+  );
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const isCurrentSnapshot =
+    courseId > 0 && snapshot.courseId === courseId && snapshot.visitId === currentVisitId;
+  const jobs = isCurrentSnapshot ? snapshot.jobs : EMPTY_STUDIO_JOBS;
+  const error = isCurrentSnapshot ? snapshot.error : "";
   const activeCount = jobs.filter((j) => j.status === "queued" || j.status === "running").length;
   return { jobs, activeCount, error, refresh };
 }

@@ -12,6 +12,16 @@ import { download, errorMessage, fileBlob } from "@/lib/api";
 import { materialKindLabel } from "@/lib/material-kind";
 import { useEffect, useState } from "react";
 import { MaterialPreview } from "./types";
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 export function MaterialViewer({
   material,
   onClose,
@@ -24,7 +34,7 @@ export function MaterialViewer({
     [viewMode, setViewMode] = useState<"file" | "text">("file"),
     [error, setError] = useState("");
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     let objectUrl = "";
     setUrl("");
     setBlobData(null);
@@ -36,20 +46,20 @@ export function MaterialViewer({
         material.kind === "presentation" ||
         material.kind === "video")
     ) {
-      fileBlob(material.media_url.replace(/^\/api/, ""))
+      fileBlob(material.media_url.replace(/^\/api/, ""), controller.signal)
         .then((blob) => {
-          if (active) {
-            objectUrl = URL.createObjectURL(blob);
-            setBlobData(blob);
-            setUrl(objectUrl);
-          }
+          if (controller.signal.aborted) return;
+          objectUrl = URL.createObjectURL(blob);
+          setBlobData(blob);
+          setUrl(objectUrl);
         })
         .catch((e) => {
-          if (active) setError(errorMessage(e));
+          if (controller.signal.aborted || isAbortError(e)) return;
+          setError(errorMessage(e));
         });
     }
     return () => {
-      active = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [material]);

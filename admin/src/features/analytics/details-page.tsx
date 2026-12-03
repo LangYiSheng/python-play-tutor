@@ -74,10 +74,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
 import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
+import { useCourseInsights } from "./use-course-insights";
 import {
   activityProgressSummary,
   formatSeconds,
@@ -87,7 +89,6 @@ import {
   type ActivityStudentResult,
   type ChapterStageCount,
   type ClassroomActivityReport,
-  type InsightsOverview,
   type ReportActivity,
 } from "./types";
 
@@ -143,7 +144,7 @@ function studentTaskState(
   return result.completed ? "completed" : "in_progress";
 }
 
-function matrixCellBadge(activity: ReportActivity, result?: ActivityStudentResult) {
+export function matrixCellBadge(activity: ReportActivity, result?: ActivityStudentResult) {
   if (!result) {
     return <span className="text-xs text-muted-foreground">未开始</span>;
   }
@@ -192,9 +193,7 @@ export function TaskDetailsPage({
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
   );
-  const insights = useResource<InsightsOverview>(
-    courseId ? `/teacher/courses/${courseId}/insights` : null,
-  );
+  const insights = useCourseInsights(courseId);
   const [view, setView] = useState<"list" | "matrix">("list");
   const [chartOpen, setChartOpen] = useState(true);
   const [chartMode, setChartMode] = useState<"class" | "compare">("class");
@@ -205,12 +204,25 @@ export function TaskDetailsPage({
   const [reqFilter, setReqFilter] = useState("all");
   const [openFilter, setOpenFilter] = useState("all");
   const [studentScope, setStudentScope] = useState<"all" | "lagging">("all");
+  const [listPage, setListPage] = useState(1);
+  const [listSize, setListSize] = useState(DEFAULT_PAGE_SIZE);
+  const [matrixPage, setMatrixPage] = useState(1);
+  const [matrixSize, setMatrixSize] = useState(DEFAULT_PAGE_SIZE);
+  const [prevClassroomId, setPrevClassroomId] = useState(classroomId);
 
   const [selectedActivityId, setSelectedActivityId] = useState("");
   const [drawerTab, setDrawerTab] = useState<"all" | "incomplete" | "in_progress" | "completed">("all");
   const [drawerQuery, setDrawerQuery] = useState("");
   const [learnerId, setLearnerId] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  if (prevClassroomId !== classroomId) {
+    setPrevClassroomId(classroomId);
+    setListPage(1);
+    setMatrixPage(1);
+    setSelectedActivityId("");
+    setLearnerId(null);
+  }
 
   const d = report.data;
 
@@ -340,6 +352,164 @@ export function TaskDetailsPage({
   const refreshing = report.loading || (Boolean(courseId) && insights.loading);
   const effectiveChartMode = canCompareClassrooms ? chartMode : "class";
 
+  const needle = query.trim().toLowerCase();
+
+  const classSummary = useMemo(() => {
+    const studentDoneReqCount = new Map<number, number>();
+    if (!d) {
+      return {
+        totalStudents: 0,
+        openRequiredTasks: [] as ReportActivity[],
+        openReqExpected: 0,
+        openReqCompleted: 0,
+        openReqPct: 0,
+        startedStudents: 0,
+        allDoneStudents: 0,
+        notStartedStudents: 0,
+        inProgressStudents: 0,
+        studentDoneReqCount,
+      };
+    }
+    const totalStudents = d.students.length;
+    const openRequiredTasks = d.activities.filter((a) => a.opened && a.required);
+    const openReqExpected = openRequiredTasks.length * totalStudents;
+    const openReqCompleted = openRequiredTasks.reduce((sum, a) => sum + a.completed, 0);
+    const openReqPct = pct(openReqCompleted, openReqExpected);
+
+    let allDoneStudents = 0;
+    let startedStudents = 0;
+    for (const s of d.students) {
+      const anyRecord = d.activities.some((a) => Boolean(a.results[s.id]));
+      if (anyRecord) startedStudents += 1;
+      let doneReq = 0;
+      for (const a of openRequiredTasks) {
+        if (a.results[s.id]?.completed) doneReq += 1;
+      }
+      studentDoneReqCount.set(s.id, doneReq);
+      if (openRequiredTasks.length > 0 && doneReq === openRequiredTasks.length) {
+        allDoneStudents += 1;
+      }
+    }
+    const notStartedStudents = Math.max(0, totalStudents - startedStudents);
+    const inProgressStudents = Math.max(0, totalStudents - allDoneStudents - notStartedStudents);
+
+    return {
+      totalStudents,
+      openRequiredTasks,
+      openReqExpected,
+      openReqCompleted,
+      openReqPct,
+      startedStudents,
+      allDoneStudents,
+      notStartedStudents,
+      inProgressStudents,
+      studentDoneReqCount,
+    };
+  }, [d]);
+
+  const activityMetricsById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        inProg: number;
+        notStarted: number;
+        donePct: number;
+        avgScore: number | null;
+        appendedUsers: number;
+      }
+    >();
+    if (!d) return map;
+    const totalStudents = d.students.length;
+    for (const a of d.activities) {
+      const values = Object.values(a.results);
+      const inProg = a.in_progress ?? values.filter((r) => !r.completed).length;
+      const notStarted = Math.max(0, totalStudents - a.completed - inProg);
+      const donePct = pct(a.completed, totalStudents);
+      let avgScore: number | null = null;
+      if (a.kind === "assessment") {
+        let sum = 0;
+        let count = 0;
+        for (const r of values) {
+          if (r.score != null) {
+            sum += r.score;
+            count += 1;
+          }
+        }
+        if (count > 0) avgScore = Math.round((sum / count) * 10) / 10;
+      }
+      let appendedUsers = 0;
+      for (const r of values) {
+        if ((r.appended ?? 0) > 0) appendedUsers += 1;
+      }
+      map.set(a.id, { inProg, notStarted, donePct, avgScore, appendedUsers });
+    }
+    return map;
+  }, [d]);
+
+  const filteredActivities = useMemo(() => {
+    if (!d) return [] as ReportActivity[];
+    return d.activities.filter((a) => {
+      if (chapterFilter !== "all" && a.chapter !== chapterFilter) return false;
+      if (kindFilter !== "all" && a.kind !== kindFilter) return false;
+      if (reqFilter !== "all" && (reqFilter === "required") !== a.required) return false;
+      if (openFilter !== "all" && (openFilter === "active") !== a.opened) return false;
+      if (view === "list" && needle) {
+        return `${a.chapter} ${a.title}`.toLowerCase().includes(needle);
+      }
+      return true;
+    });
+  }, [d, chapterFilter, kindFilter, reqFilter, openFilter, view, needle]);
+
+  const matrixStudents = useMemo(() => {
+    if (!d) return [];
+    const reqTotal = classSummary.openRequiredTasks.length;
+    return d.students.filter((s) => {
+      if (needle && !`${s.name} ${s.student_id}`.toLowerCase().includes(needle)) {
+        return false;
+      }
+      if (studentScope === "lagging") {
+        return (classSummary.studentDoneReqCount.get(s.id) ?? 0) < reqTotal;
+      }
+      return true;
+    });
+  }, [d, needle, studentScope, classSummary]);
+
+  const safeListPage = Math.min(
+    listPage,
+    Math.max(1, Math.ceil(filteredActivities.length / listSize)),
+  );
+  const visibleActivities = useMemo(
+    () => filteredActivities.slice((safeListPage - 1) * listSize, safeListPage * listSize),
+    [filteredActivities, safeListPage, listSize],
+  );
+
+  const safeMatrixPage = Math.min(
+    matrixPage,
+    Math.max(1, Math.ceil(matrixStudents.length / matrixSize)),
+  );
+  const visibleMatrixStudents = useMemo(
+    () => matrixStudents.slice((safeMatrixPage - 1) * matrixSize, safeMatrixPage * matrixSize),
+    [matrixStudents, safeMatrixPage, matrixSize],
+  );
+
+  const selectedActivity = useMemo(
+    () => (d ? (d.activities.find((a) => a.id === selectedActivityId) ?? null) : null),
+    [d, selectedActivityId],
+  );
+
+  const drawerStudents = useMemo(() => {
+    if (!d || !selectedActivity) return [];
+    const q = drawerQuery.trim().toLowerCase();
+    return d.students.filter((s) => {
+      const state = studentTaskState(selectedActivity.results[s.id]);
+      if (drawerTab === "completed" && state !== "completed") return false;
+      if (drawerTab === "in_progress" && state !== "in_progress") return false;
+      if (drawerTab === "incomplete" && state === "completed") return false;
+      if (q && !`${s.name} ${s.student_id}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [d, selectedActivity, drawerTab, drawerQuery]);
+
   function reloadAll() {
     report.reload();
     if (courseId) insights.reload();
@@ -374,51 +544,18 @@ export function TaskDetailsPage({
     );
   }
 
-  const totalStudents = d.students.length;
-  const needle = query.trim().toLowerCase();
-
-  const filteredActivities = d.activities.filter((a) => {
-    if (chapterFilter !== "all" && a.chapter !== chapterFilter) return false;
-    if (kindFilter !== "all" && a.kind !== kindFilter) return false;
-    if (reqFilter !== "all" && (reqFilter === "required") !== a.required) return false;
-    if (openFilter !== "all" && (openFilter === "active") !== a.opened) return false;
-    if (view === "list" && needle) {
-      return `${a.chapter} ${a.title}`.toLowerCase().includes(needle);
-    }
-    return true;
-  });
-
-  const openRequiredTasks = d.activities.filter((a) => a.opened && a.required);
-  const openReqExpected = openRequiredTasks.length * totalStudents;
-  const openReqCompleted = openRequiredTasks.reduce((sum, a) => sum + a.completed, 0);
-  const openReqPct = pct(openReqCompleted, openReqExpected);
-
-  let allDoneStudents = 0;
-  let startedStudents = 0;
-  for (const s of d.students) {
-    const anyRecord = d.activities.some((a) => Boolean(a.results[s.id]));
-    if (anyRecord) startedStudents += 1;
-    if (
-      openRequiredTasks.length > 0 &&
-      openRequiredTasks.every((a) => Boolean(a.results[s.id]?.completed))
-    ) {
-      allDoneStudents += 1;
-    }
-  }
-  const notStartedStudents = Math.max(0, totalStudents - startedStudents);
-  const inProgressStudents = Math.max(0, totalStudents - allDoneStudents - notStartedStudents);
-
-  const matrixStudents = d.students.filter((s) => {
-    if (needle && !`${s.name} ${s.student_id}`.toLowerCase().includes(needle)) {
-      return false;
-    }
-    if (studentScope === "lagging") {
-      return openRequiredTasks.some((a) => !a.results[s.id]?.completed);
-    }
-    return true;
-  });
-
-  const selectedActivity = d.activities.find((a) => a.id === selectedActivityId) ?? null;
+  const {
+    totalStudents,
+    openRequiredTasks,
+    openReqExpected,
+    openReqCompleted,
+    openReqPct,
+    startedStudents,
+    allDoneStudents,
+    notStartedStudents,
+    inProgressStudents,
+    studentDoneReqCount,
+  } = classSummary;
 
   const isFiltered =
     Boolean(needle) ||
@@ -435,6 +572,8 @@ export function TaskDetailsPage({
     setReqFilter("all");
     setOpenFilter("all");
     setStudentScope("all");
+    setListPage(1);
+    setMatrixPage(1);
   }
 
   function openTaskDrawer(activityId: string) {
@@ -443,25 +582,11 @@ export function TaskDetailsPage({
     setDrawerQuery("");
   }
 
-  const drawerStudents = selectedActivity
-    ? d.students.filter((s) => {
-        const state = studentTaskState(selectedActivity.results[s.id]);
-        if (drawerTab === "completed" && state !== "completed") return false;
-        if (drawerTab === "in_progress" && state !== "in_progress") return false;
-        if (drawerTab === "incomplete" && state === "completed") return false;
-        const q = drawerQuery.trim().toLowerCase();
-        if (q && !`${s.name} ${s.student_id}`.toLowerCase().includes(q)) return false;
-        return true;
-      })
-    : [];
-
-  const selectedInProgress = selectedActivity
-    ? (selectedActivity.in_progress ??
-      Object.values(selectedActivity.results).filter((r) => !r.completed).length)
-    : 0;
-  const selectedNotStarted = selectedActivity
-    ? Math.max(0, totalStudents - selectedActivity.completed - selectedInProgress)
-    : 0;
+  const selectedMetrics = selectedActivity
+    ? activityMetricsById.get(selectedActivity.id)
+    : undefined;
+  const selectedInProgress = selectedMetrics?.inProg ?? 0;
+  const selectedNotStarted = selectedMetrics?.notStarted ?? 0;
 
   async function handleExport(
     fmt: "xlsx" | "csv",
@@ -780,14 +905,21 @@ export function TaskDetailsPage({
           label={view === "matrix" ? "搜索学生姓名或学号" : "搜索章节或活动"}
           placeholder={view === "matrix" ? "搜索学号或姓名" : "搜索章节或任务点"}
           value={query}
-          onValueChange={setQuery}
+          onValueChange={(v) => {
+            setQuery(v);
+            setListPage(1);
+            setMatrixPage(1);
+          }}
         />
         <SelectField
           aria-label="筛选章节"
           title={chapterFilter === "all" ? "全部章节" : chapterFilter}
           className="max-w-56 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
           value={chapterFilter}
-          onValueChange={setChapterFilter}
+          onValueChange={(v) => {
+            setChapterFilter(v);
+            setListPage(1);
+          }}
         >
           <option value="all">全部章节</option>
           {chapterOptions.map((ch) => (
@@ -799,7 +931,10 @@ export function TaskDetailsPage({
         <SelectField
           aria-label="任务类型"
           value={kindFilter}
-          onValueChange={setKindFilter}
+          onValueChange={(v) => {
+            setKindFilter(v);
+            setListPage(1);
+          }}
         >
           <option value="all">全部类型</option>
           <option value="reading">资料阅读</option>
@@ -810,7 +945,10 @@ export function TaskDetailsPage({
         <SelectField
           aria-label="任务要求"
           value={reqFilter}
-          onValueChange={setReqFilter}
+          onValueChange={(v) => {
+            setReqFilter(v);
+            setListPage(1);
+          }}
         >
           <option value="all">全部要求</option>
           <option value="required">仅看必做</option>
@@ -819,7 +957,10 @@ export function TaskDetailsPage({
         <SelectField
           aria-label="开放状态"
           value={openFilter}
-          onValueChange={setOpenFilter}
+          onValueChange={(v) => {
+            setOpenFilter(v);
+            setListPage(1);
+          }}
         >
           <option value="all">全部状态</option>
           <option value="active">已开放</option>
@@ -829,7 +970,10 @@ export function TaskDetailsPage({
           <SelectField
             aria-label="学生督学筛选"
             value={studentScope}
-            onValueChange={(v) => setStudentScope(v === "lagging" ? "lagging" : "all")}
+            onValueChange={(v) => {
+              setStudentScope(v === "lagging" ? "lagging" : "all");
+              setMatrixPage(1);
+            }}
           >
             <option value="all">全部在班学生</option>
             <option value="lagging">仅看有未完成必做</option>
@@ -849,9 +993,17 @@ export function TaskDetailsPage({
         ) : (
           <div className="page-enter surface overflow-hidden">
             <ManagementTable
-              paginate
               columnTools={false}
-              key={`list:${query}:${chapterFilter}:${kindFilter}:${reqFilter}:${openFilter}`}
+              externalPagination={{
+                page: safeListPage,
+                size: listSize,
+                total: filteredActivities.length,
+                onPage: setListPage,
+                onSize: (s) => {
+                  setListSize(s);
+                  setListPage(1);
+                },
+              }}
             >
               <TableHeader>
                 <TableRow>
@@ -864,25 +1016,13 @@ export function TaskDetailsPage({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredActivities.map((a) => {
-                  const inProg =
-                    a.in_progress ??
-                    Object.values(a.results).filter((r) => !r.completed).length;
-                  const notStarted = Math.max(0, totalStudents - a.completed - inProg);
-                  const donePct = pct(a.completed, totalStudents);
-                  const scores =
-                    a.kind === "assessment"
-                      ? Object.values(a.results)
-                          .map((r) => r.score)
-                          .filter((s): s is number => s != null)
-                      : [];
-                  const avgScore =
-                    scores.length > 0
-                      ? Math.round((scores.reduce((x, y) => x + y, 0) / scores.length) * 10) / 10
-                      : null;
-                  const appendedUsers = Object.values(a.results).filter(
-                    (r) => (r.appended ?? 0) > 0,
-                  ).length;
+                {visibleActivities.map((a) => {
+                  const metrics = activityMetricsById.get(a.id);
+                  const inProg = metrics?.inProg ?? 0;
+                  const notStarted = metrics?.notStarted ?? 0;
+                  const donePct = metrics?.donePct ?? 0;
+                  const avgScore = metrics?.avgScore ?? null;
+                  const appendedUsers = metrics?.appendedUsers ?? 0;
 
                   return (
                     <TableRow key={a.id}>
@@ -1001,9 +1141,17 @@ export function TaskDetailsPage({
       ) : (
         <div className="page-enter surface overflow-x-auto">
           <ManagementTable
-            paginate
             columnTools={false}
-            key={`matrix:${query}:${chapterFilter}:${kindFilter}:${reqFilter}:${openFilter}:${studentScope}`}
+            externalPagination={{
+              page: safeMatrixPage,
+              size: matrixSize,
+              total: matrixStudents.length,
+              onPage: setMatrixPage,
+              onSize: (s) => {
+                setMatrixSize(s);
+                setMatrixPage(1);
+              },
+            }}
           >
             <TableHeader>
               <TableRow>
@@ -1028,10 +1176,8 @@ export function TaskDetailsPage({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {matrixStudents.map((s) => {
-                const doneCount = openRequiredTasks.filter((a) =>
-                  Boolean(a.results[s.id]?.completed),
-                ).length;
+              {visibleMatrixStudents.map((s) => {
+                const doneCount = studentDoneReqCount.get(s.id) ?? 0;
                 const donePct = pct(doneCount, openRequiredTasks.length);
                 return (
                   <TableRow key={s.id}>

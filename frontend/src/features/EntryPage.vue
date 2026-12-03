@@ -78,7 +78,7 @@ async function enterTown() {
   if (session.user?.role === "student") {
     sessionStorage.setItem("reborn-arrival", "yes");
     await preloadWorld();
-    await session.load();
+    await session.load({ handoffToNavigation: true });
     startArrival();
     departing.value = true;
     await new Promise(resolve => setTimeout(resolve, 450));

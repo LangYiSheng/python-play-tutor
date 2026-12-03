@@ -189,10 +189,10 @@ export function canRetryNarrationJob(job: NarrationJobState | null): job is Narr
 }
 
 export const narrationApi = {
-  list: (courseId: number, materialId: number) =>
-    api.get<NarrationList>(base(courseId, materialId)),
-  quota: (courseId: number, materialId: number) =>
-    api.get<NarrationQuota>(`${base(courseId, materialId)}/quota`),
+  list: (courseId: number, materialId: number, signal?: AbortSignal) =>
+    api.get<NarrationList>(base(courseId, materialId), signal),
+  quota: (courseId: number, materialId: number, signal?: AbortSignal) =>
+    api.get<NarrationQuota>(`${base(courseId, materialId)}/quota`, signal),
   generatePage: (
     courseId: number,
     materialId: number,
@@ -229,8 +229,8 @@ export const narrationApi = {
         ...cleanScriptOptions(options),
       },
     ),
-  job: (courseId: number, materialId: number) =>
-    api.get<NarrationJobState>(`${base(courseId, materialId)}/job`),
+  job: (courseId: number, materialId: number, signal?: AbortSignal) =>
+    api.get<NarrationJobState>(`${base(courseId, materialId)}/job`, signal),
   retryJob: (courseId: number, materialId: number, expectedStartedAt: string) =>
     api.post<NarrationJobState>(
       `/teacher/courses/${courseId}/synthesis/${materialId}/retry`,
@@ -329,17 +329,23 @@ export const narrationApi = {
       `${base(courseId, materialId)}/calibrate`,
       {},
     ),
-  calibration: (courseId: number, materialId: number, partial = false) =>
+  calibration: (
+    courseId: number,
+    materialId: number,
+    partial = false,
+    signal?: AbortSignal,
+  ) =>
     api.get<CalibrationReport>(
       `${base(courseId, materialId)}/calibrate${partial ? "?partial=1" : ""}`,
+      signal,
     ),
   applyCalibration: (courseId: number, materialId: number) =>
     api.post<CalibrationReport["applied_pages"]>(
       `${base(courseId, materialId)}/calibrate/apply`,
       {},
     ),
-  audioStatus: (courseId: number, materialId: number) =>
-    api.get<NarrationAudioStatus>(`${base(courseId, materialId)}/audio`),
+  audioStatus: (courseId: number, materialId: number, signal?: AbortSignal) =>
+    api.get<NarrationAudioStatus>(`${base(courseId, materialId)}/audio`, signal),
   synthesizeAudio: (courseId: number, materialId: number, pageNo: number, force = false) =>
     api.post<{
       page_no: number;

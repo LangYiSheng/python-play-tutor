@@ -327,3 +327,43 @@ def test_knowledge_point_deletion_can_opt_in_to_delete_sole_related_questions(cl
     assert db.scalar(select(KnowledgePoint).where(KnowledgePoint.id == 9201)) is None
     assert db.scalar(select(Question).where(Question.id == 'opt-del-sole')) is None
     assert db.scalar(select(Question).where(Question.id == 'opt-del-shared')) is not None
+
+
+def test_reading_activity_material_deletion_blocks_only_last_required_not_optional(client, db, teacher, classroom):
+    from app.models import ActivityMaterial
+
+    owner = teacher['id']
+    chapter = Chapter(id=9301, title='阅读资料删检章', order_index=103, owner_id=owner)
+    mat_req = Material(id=9301, title='唯一必读资料', owner_id=owner, content={'pages': []})
+    mat_opt_a = Material(id=9302, title='选读资料A', owner_id=owner, content={'pages': []})
+    mat_opt_b = Material(id=9303, title='选读资料B', owner_id=owner, content={'pages': []})
+    act_req = Activity(id='reading-req-only', chapter_id=9301, title='必读活动', kind='reading', owner_id=owner)
+    act_opt = Activity(id='reading-opt-only', chapter_id=9301, title='纯选读活动', kind='reading', owner_id=owner)
+    db.add_all([chapter, mat_req, mat_opt_a, mat_opt_b, act_req, act_opt])
+    db.flush()
+    db.add_all([
+        MaterialChapter(material_id=9301, chapter_id=9301),
+        MaterialChapter(material_id=9302, chapter_id=9301),
+        MaterialChapter(material_id=9303, chapter_id=9301),
+        ActivityMaterial(activity_id=act_req.id, material_id=9301, required=True, order_index=0),
+        ActivityMaterial(activity_id=act_opt.id, material_id=9302, required=False, order_index=0),
+        ActivityMaterial(activity_id=act_opt.id, material_id=9303, required=False, order_index=1),
+    ])
+    db.commit()
+
+    # Removing the sole required material is blocked (preview reports blocker; confirm rejects 409)
+    req_plan = preview(client, teacher, classroom, 'material', mat_req.id)
+    assert any(b['kind'] == 'activity' and b['id'] == act_req.id for b in req_plan['blockers']), req_plan
+    assert confirm(client, teacher, classroom, req_plan).status_code == 409
+
+    # Removing one optional material when the reading activity already has 0 required materials is allowed
+    opt_plan = preview(client, teacher, classroom, 'material', mat_opt_a.id)
+    assert not opt_plan['blockers'], opt_plan
+    assert any(d['kind'] == 'activity' and d['id'] == act_opt.id for d in opt_plan['detach'])
+    res = confirm(client, teacher, classroom, opt_plan)
+    assert res.status_code == 200, res.text
+    assert db.scalar(select(Material).where(Material.id == mat_opt_a.id)) is None
+    remaining = db.scalars(
+        select(ActivityMaterial).where(ActivityMaterial.activity_id == act_opt.id).order_by(ActivityMaterial.order_index)
+    ).all()
+    assert [(r.material_id, r.order_index) for r in remaining] == [(mat_opt_b.id, 0)]

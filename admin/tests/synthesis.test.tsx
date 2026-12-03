@@ -1,6 +1,6 @@
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { render } from "./render-with-toasts";
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Synthesis } from '../src/pages/synthesis';
 import { api } from '../src/lib/api';
 
@@ -13,6 +13,10 @@ const task = { id: 1, requested_by: '老师', scope: '第 1–2 页', material_a
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.get).mockResolvedValue({ items: [task], total: 1, counts: { running: 0, failed: 1, interrupted: 0 } });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 });
 it('shows global synthesis records with their class and keeps changes in class workspaces', async () => {
   vi.mocked(api.get).mockResolvedValue({ items: [{ ...task, course_name: '一班' }], total: 1, counts: { running: 0, failed: 1, interrupted: 0 } });
@@ -231,4 +235,149 @@ it.each([
     fireEvent.click(within(resultRow).getByRole('button', { name: '进入课程' }));
     expect(openCourse).toHaveBeenCalledWith(7);
   }
+});
+
+it('debounces rapid task search inputs with IME guard, atomically resets page=1, and pauses polling when hidden', async () => {
+  vi.useFakeTimers();
+  vi.mocked(api.get).mockImplementation(async () => ({
+    items: Array.from({ length: 10 }, (_, idx) => ({ ...task, id: idx + 1, title: `讲义 ${idx + 1}` })),
+    total: 25,
+    counts: { running: 0, failed: 1, interrupted: 0 },
+  }));
+
+  render(<Synthesis courseId={7} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(1);
+
+  // Move to page 2 first
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.get).mock.calls[1][0]).toContain('page=2');
+
+  const input = screen.getByRole('textbox', { name: '搜索任务或资料名称' });
+
+  // IME composition does not fire intermediate requests
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: 'bianliang' } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  expect(api.get).toHaveBeenCalledTimes(2);
+
+  fireEvent.change(input, { target: { value: '变量' } });
+  fireEvent.compositionEnd(input);
+
+  // Rapid 10-step typing before 250ms settles -> only final query sent once, atomically with page=1
+  for (let i = 1; i <= 10; i += 1) {
+    fireEvent.change(input, { target: { value: `变量讲义-${i}` } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40);
+    });
+  }
+  expect(api.get).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  expect(api.get).toHaveBeenCalledTimes(3);
+  const committedUrl = vi.mocked(api.get).mock.calls[2][0];
+  expect(committedUrl).toContain('query=' + encodeURIComponent('变量讲义-10'));
+  expect(committedUrl).toContain('page=1');
+
+  // Enter flushes immediately without waiting 250ms
+  fireEvent.change(input, { target: { value: '回车即查' } });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(4);
+  expect(vi.mocked(api.get).mock.calls[3][0]).toContain('query=' + encodeURIComponent('回车即查'));
+
+  // Clearing refreshes immediately without waiting 250ms
+  await act(async () => {
+    fireEvent.change(input, { target: { value: '' } });
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(5);
+  expect(vi.mocked(api.get).mock.calls[4][0]).toContain('query=&');
+
+  // Hiding document pauses 5s polling; showing document refreshes immediately
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(api.get).toHaveBeenCalledTimes(5);
+
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(6);
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('clamps out-of-bounds page back to valid maxPage and re-reads valid rows when running task count decreases', async () => {
+  vi.useFakeTimers();
+  let shrunk = false;
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    const parsed = new URL(url, 'http://localhost');
+    const requestedPage = Number(parsed.searchParams.get('page') ?? '1');
+    if (!shrunk) {
+      const items =
+        requestedPage === 1
+          ? Array.from({ length: 10 }, (_, idx) => ({ ...task, id: idx + 1, title: `运行任务 ${idx + 1}` }))
+          : Array.from({ length: 5 }, (_, idx) => ({ ...task, id: idx + 11, title: `运行任务 ${idx + 11}` }));
+      return {
+        items,
+        total: 15,
+        counts: { running: 15, failed: 0, interrupted: 0, done: 0 },
+      };
+    }
+    if (requestedPage > 1) {
+      return {
+        items: [],
+        total: 8,
+        counts: { running: 8, failed: 0, interrupted: 0, done: 7 },
+      };
+    }
+    return {
+      items: Array.from({ length: 8 }, (_, idx) => ({ ...task, id: idx + 1, title: `剩余任务 ${idx + 1}` })),
+      total: 8,
+      counts: { running: 8, failed: 0, interrupted: 0, done: 7 },
+    };
+  });
+
+  render(<Synthesis courseId={7} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.getByText('运行任务 1')).toBeInTheDocument();
+
+  // Navigate to page 2 while total=15
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await Promise.resolve();
+  });
+  expect(screen.getByText('运行任务 11')).toBeInTheDocument();
+
+  // Running tasks shrink from 15 -> 8 on next poll: page=2 clamps back to page=1 and immediately re-fetches page=1
+  shrunk = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(screen.getByText('剩余任务 1')).toBeInTheDocument();
+  expect(screen.getByText('剩余任务 8')).toBeInTheDocument();
+  expect(screen.queryByText('没有进行中的任务')).not.toBeInTheDocument();
+  expect(vi.mocked(api.get).mock.calls.at(-1)?.[0]).toContain('page=1');
 });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InsightsPage } from "@/features/analytics/insights-page";
@@ -6,10 +6,15 @@ import { TaskDetailsPage } from "@/features/analytics/details-page";
 import { GradesPage } from "@/features/analytics/grades-page";
 import { MistakesPage } from "@/features/analytics/mistakes-page";
 import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
+import { clearCourseInsightsCache, useCourseInsights } from "@/features/analytics/use-course-insights";
+import { setToken } from "@/lib/api";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  setToken(null);
+  clearCourseInsightsCache();
 });
 
 describe("learning analytics pages", () => {
@@ -1747,5 +1752,606 @@ describe("learning analytics pages", () => {
 
     await user.click(screen.getByRole("button", { name: "切回全部班级" }));
     expect(onAssistantRoomChange).toHaveBeenCalledWith(null);
+  });
+
+  it("constructs only current-page 10 × 20 = 200 grade cells for a 2,000-student × 20-exam classroom while preserving full-class export", async () => {
+    const students = Array.from({ length: 2000 }, (_, idx) => ({
+      id: idx + 1,
+      student_id: `2026${String(idx + 1).padStart(4, "0")}`,
+      name: `学生${idx + 1}`,
+      enrolled: true,
+    }));
+
+    const readsByStudent = new Map<number, number>();
+    let totalResultReads = 0;
+    const activities = Array.from({ length: 20 }, (_, examIdx) => {
+      const rawResults: Record<number, { completed: boolean; score: number | null; assessment_status?: "graded" | "grading" }> = {};
+      for (let s = 1; s <= 2000; s += 1) {
+        rawResults[s] =
+          s % 10 === 0
+            ? { completed: false, score: null, assessment_status: "grading" }
+            : { completed: true, score: (s + examIdx * 3) % 101, assessment_status: "graded" };
+      }
+      const proxiedResults = new Proxy(rawResults, {
+        get(target, prop, receiver) {
+          const id = Number(prop);
+          if (Number.isInteger(id) && id > 0) {
+            totalResultReads += 1;
+            readsByStudent.set(id, (readsByStudent.get(id) ?? 0) + 1);
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      return {
+        id: `exam-${examIdx + 1}`,
+        title: `第${examIdx + 1}次测验`,
+        chapter: `第 ${Math.floor(examIdx / 4) + 1} 章`,
+        chapter_id: Math.floor(examIdx / 4) + 1,
+        chapter_order: Math.floor(examIdx / 4) + 1,
+        kind: "assessment",
+        required: true,
+        material_titles: {},
+        opened: true,
+        completed: 1800,
+        results: proxiedResults,
+      };
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          students,
+          activities,
+        }),
+      }) as unknown as Response),
+    );
+
+    const user = userEvent.setup();
+    const { container } = render(<GradesPage classroomId={9} classroomName="两千人大班" />);
+
+    expect(await screen.findByText("第 1–10 条，共 2000 条")).toBeVisible();
+
+    // DOM mounts 1 header row + 10 student rows = 11 rows, and 10 × 20 = 200 grade cells
+    const bodyRows = container.querySelectorAll("tbody tr");
+    expect(bodyRows).toHaveLength(10);
+    const mountedGradeCells = container.querySelectorAll("tbody td.px-3");
+    expect(mountedGradeCells).toHaveLength(200);
+
+    // Off-page students (11..2000) were ONLY read during the 2 memoized stats passes (20 × 2 = 40 reads/student, 0 GradeCellContent constructed);
+    // Page 1 students (1..10) had 1 extra read per exam for GradeCellContent = 10 × 20 = 200 GradeCellContent constructions!
+    expect(readsByStudent.get(1)).toBe(60);
+    expect(readsByStudent.get(11)).toBe(40);
+    expect(readsByStudent.get(2000)).toBe(40);
+    const constructedCellsInitial = totalResultReads - 2000 * 20 * 2;
+    expect(constructedCellsInitial).toBe(200);
+
+    // Flipping to page 2 reuses memoized stats (0 stats reads) and constructs ONLY 10 × 20 = 200 GradeCellContent cells!
+    totalResultReads = 0;
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 11–20 条，共 2000 条")).toBeVisible();
+    expect(totalResultReads).toBe(200);
+  });
+
+  it("shares in-flight and 30s cached course insights across classrooms while clearing previous class rows and invalidating on token change", async () => {
+    setToken("teacher-one");
+    let insightsCalls = 0;
+    let resolveFirstInsights!: (res: Response) => void;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/insights")) {
+          insightsCalls += 1;
+          const payload = {
+            name: "Python程序设计",
+            teacher: "王老师",
+            totals: { classrooms: 2, students: 60 },
+            usage: {},
+            assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+            classroom_chapters: [
+              {
+                classroom_id: 9,
+                classroom_name: "计科一班",
+                student_count: 30,
+                chapter_id: 1,
+                chapter_title: "第一章 变量",
+                chapter_order: 1,
+                stages: {
+                  reading: { task_count: 1, completed: 24, total: 30 },
+                  objective: { task_count: 0, completed: 0, total: 0 },
+                  programming: { task_count: 0, completed: 0, total: 0 },
+                  assessment: { task_count: 0, completed: 0, total: 0 },
+                },
+              },
+              {
+                classroom_id: 10,
+                classroom_name: "计科二班",
+                student_count: 30,
+                chapter_id: 1,
+                chapter_title: "第一章 变量",
+                chapter_order: 1,
+                stages: {
+                  reading: { task_count: 1, completed: 27, total: 30 },
+                  objective: { task_count: 0, completed: 0, total: 0 },
+                  programming: { task_count: 0, completed: 0, total: 0 },
+                  assessment: { task_count: 0, completed: 0, total: 0 },
+                },
+              },
+            ],
+          };
+          if (insightsCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              resolveFirstInsights = resolve;
+            });
+          }
+          return Response.json(payload);
+        }
+
+        const isRoom9 = url.includes("/classrooms/9/");
+        return Response.json({
+          total_chapters: 1,
+          open_chapters: 1,
+          students: [
+            {
+              id: isRoom9 ? 1 : 2,
+              student_id: isRoom9 ? "20260001" : "20260002",
+              name: isRoom9 ? "一班专属张同学" : "二班专属李同学",
+              enrolled: true,
+            },
+          ],
+          activities: [
+            {
+              id: isRoom9 ? "act-9" : "act-10",
+              title: isRoom9 ? "一班专属必读讲义" : "二班专属必读讲义",
+              chapter: "第一章 变量",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "reading",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              in_progress: 0,
+              results: isRoom9 ? { 1: { completed: true } } : { 2: { completed: true } },
+            },
+          ],
+        });
+      }),
+    );
+
+    const view = render(
+      <TaskDetailsPage key={9} courseId={77} classroomId={9} classroomName="计科一班" />,
+    );
+    expect(await screen.findByText("一班专属必读讲义")).toBeVisible();
+    expect(insightsCalls).toBe(1);
+
+    // Switch to classroom 10 while first /insights request is STILL IN FLIGHT:
+    // Classroom 9 rows must clear immediately, and in-flight /insights Promise is shared (still 1 call)
+    view.rerender(
+      <TaskDetailsPage key={10} courseId={77} classroomId={10} classroomName="计科二班" />,
+    );
+    expect(screen.queryByText("一班专属必读讲义")).toBeNull();
+    expect(await screen.findByText("二班专属必读讲义")).toBeVisible();
+    expect(insightsCalls).toBe(1);
+
+    await act(async () => {
+      resolveFirstInsights(
+        Response.json({
+          name: "Python程序设计",
+          teacher: "王老师",
+          totals: { classrooms: 2, students: 60 },
+          usage: {},
+          assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+          classroom_chapters: [
+            {
+              classroom_id: 9,
+              classroom_name: "计科一班",
+              student_count: 30,
+              chapter_id: 1,
+              chapter_title: "第一章 变量",
+              chapter_order: 1,
+              stages: {
+                reading: { task_count: 1, completed: 24, total: 30 },
+                objective: { task_count: 0, completed: 0, total: 0 },
+                programming: { task_count: 0, completed: 0, total: 0 },
+                assessment: { task_count: 0, completed: 0, total: 0 },
+              },
+            },
+            {
+              classroom_id: 10,
+              classroom_name: "计科二班",
+              student_count: 30,
+              chapter_id: 1,
+              chapter_title: "第一章 变量",
+              chapter_order: 1,
+              stages: {
+                reading: { task_count: 1, completed: 27, total: 30 },
+                objective: { task_count: 0, completed: 0, total: 0 },
+                programming: { task_count: 0, completed: 0, total: 0 },
+                assessment: { task_count: 0, completed: 0, total: 0 },
+              },
+            },
+          ],
+        }),
+      );
+    });
+    expect(await screen.findByRole("tab", { name: "全课各班对比" })).toBeVisible();
+
+    // Switch back to classroom 9 within 30s soft TTL -> reuses cached insights (still 1 call!)
+    view.rerender(
+      <TaskDetailsPage key={9} courseId={77} classroomId={9} classroomName="计科一班" />,
+    );
+    expect(screen.queryByText("二班专属必读讲义")).toBeNull();
+    expect(await screen.findByText("一班专属必读讲义")).toBeVisible();
+    expect(insightsCalls).toBe(1);
+
+    // Changing teacher token invalidates identity scope and re-fetches /insights
+    setToken("teacher-two");
+    view.rerender(
+      <TaskDetailsPage key={11} courseId={77} classroomId={10} classroomName="计科二班" />,
+    );
+    await waitFor(() => expect(insightsCalls).toBe(2));
+  });
+
+  it("debounces 10 rapid search inputs with IME guard and atomic page=1 reset in MistakesPage and AssistantStatsPage", async () => {
+    vi.useFakeTimers();
+    const mistakeUrls: string[] = [];
+    const assistantUrls: string[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/analytics/mistakes")) {
+          mistakeUrls.push(url);
+          return Response.json({
+            course_id: 9,
+            classroom_id: null,
+            source: "all",
+            classrooms: [{ id: 10, name: "一班", status: "active" }],
+            chapters: [],
+            summary: {
+              total_wrong_attempts: 5,
+              total_attempts: 10,
+              overall_error_rate: 50,
+              affected_students: 2,
+              wrong_question_count: 15,
+              weak_kp_count: 0,
+              by_source: {
+                inline: { attempts: 10, wrong_attempts: 5, error_rate: 50 },
+                practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+                assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+              },
+            },
+            knowledge_points: [],
+            questions: {
+              total: 15,
+              page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1),
+              size: 10,
+              items: [
+                {
+                  question_id: "q-1",
+                  title: "列表推导式错题",
+                  kind: "single_choice",
+                  prompt: "题干",
+                  options: ["A", "B"],
+                  difficulty: "易",
+                  explanation: "",
+                  chapter_id: 1,
+                  chapter_title: "第一章",
+                  knowledge_points: [],
+                  material_id: null,
+                  material_title: null,
+                  page_no: null,
+                  total_attempts: 10,
+                  wrong_attempts: 5,
+                  error_rate: 50,
+                  learners: 4,
+                  accepted_learners: 2,
+                  wrong_learners: 2,
+                  appended_count: 0,
+                  sources: ["inline"],
+                  by_source: {
+                    inline: { attempts: 10, wrong: 5 },
+                    practice: { attempts: 0, wrong: 0 },
+                    assessment: { attempts: 0, wrong: 0 },
+                  },
+                },
+              ],
+            },
+          });
+        }
+        assistantUrls.push(url);
+        return Response.json({
+          course_id: 9,
+          classroom_id: null,
+          scene: "all",
+          classrooms: [{ id: 10, name: "一班", status: "active" }],
+          summary: {
+            total_questions: 15,
+            total_sessions: 3,
+            asking_students: 2,
+            learning_questions: 15,
+            practice_questions: 0,
+            inline_exercise_questions: 0,
+          },
+          page_hotspots: [],
+          question_hotspots: [],
+          students: [],
+          messages: {
+            total: 15,
+            page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1),
+            size: 10,
+            items: [
+              {
+                id: "m-1",
+                session_id: "s-1",
+                created_at: "2026-12-01T04:00:00Z",
+                user_id: 101,
+                student_id: "20260001",
+                student_name: "林同学",
+                classroom_id: 10,
+                classroom_name: "一班",
+                scene: "learning",
+                material_id: null,
+                material_title: null,
+                page_no: null,
+                activity_id: null,
+                activity_title: null,
+                question_id: null,
+                question_title: null,
+                is_inline_exercise: false,
+                content: "提问原文",
+              },
+            ],
+          },
+        });
+      }),
+    );
+
+    const { unmount } = render(<MistakesPage courseId={9} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mistakeUrls).toHaveLength(1);
+
+    // Go to page 2
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+      await Promise.resolve();
+    });
+    expect(mistakeUrls).toHaveLength(2);
+    expect(mistakeUrls[1]).toContain("page=2");
+
+    const mistakeInput = screen.getByRole("textbox", { name: "搜索错题或知识点" });
+    for (let i = 1; i <= 10; i += 1) {
+      fireEvent.change(mistakeInput, { target: { value: `切片-${i}` } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40);
+      });
+    }
+    // Zero intermediate requests while typing
+    expect(mistakeUrls).toHaveLength(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(mistakeUrls).toHaveLength(3);
+    expect(mistakeUrls[2]).toContain("search=" + encodeURIComponent("切片-10"));
+    expect(mistakeUrls[2]).toContain("page=1");
+    unmount();
+
+    // AssistantStatsPage: IME guard + rapid input debounce
+    render(<AssistantStatsPage courseId={9} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(assistantUrls).toHaveLength(1);
+
+    const assistantInput = screen.getByRole("textbox", { name: "搜索提问内容、学生或题目" });
+    fireEvent.compositionStart(assistantInput);
+    fireEvent.change(assistantInput, { target: { value: "xunhuan" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(assistantUrls).toHaveLength(1);
+
+    fireEvent.change(assistantInput, { target: { value: "循环" } });
+    fireEvent.compositionEnd(assistantInput);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(assistantUrls).toHaveLength(2);
+    expect(assistantUrls[1]).toContain("search=" + encodeURIComponent("循环"));
+
+    // Already-committed query -> enter IME composition & temporarily become "" -> finish selecting candidate:
+    // MUST NOT send any intermediate empty search request!
+    fireEvent.compositionStart(assistantInput);
+    fireEvent.change(assistantInput, { target: { value: "" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(assistantUrls).toHaveLength(2);
+
+    fireEvent.change(assistantInput, { target: { value: "列表" } });
+    fireEvent.compositionEnd(assistantInput);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(assistantUrls).toHaveLength(3);
+    expect(assistantUrls[2]).toContain("search=" + encodeURIComponent("列表"));
+    expect(assistantUrls.slice(1).some((u) => !u.includes("search="))).toBe(false);
+
+    // Ordinary clear outside IME still commits "" immediately without waiting 250ms
+    await act(async () => {
+      fireEvent.change(assistantInput, { target: { value: "" } });
+      await Promise.resolve();
+    });
+    expect(assistantUrls).toHaveLength(4);
+    expect(assistantUrls[3]).not.toContain("search=");
+  });
+
+  it("does not abort consumer B or overwrite cache with stale response when consumer A calls reload() during shared insights load", async () => {
+    setToken("shared-teacher");
+    let callCount = 0;
+    let firstSignal: AbortSignal | undefined;
+    let resolveFirst!: (res: Response) => void;
+    let resolveSecond!: (res: Response) => void;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        callCount += 1;
+        if (callCount === 1) {
+          firstSignal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    );
+
+    function InsightsConsumer({ id }: { id: string }) {
+      const { data, error, loading, reload } = useCourseInsights(88);
+      return (
+        <div>
+          <span>{`name-${id}:${data?.name ?? "none"}`}</span>
+          <span>{`err-${id}:${error}`}</span>
+          <span>{`load-${id}:${String(loading)}`}</span>
+          <button type="button" onClick={reload}>{`reload-${id}`}</button>
+        </div>
+      );
+    }
+
+    const view = render(
+      <div>
+        <InsightsConsumer id="A" />
+        <InsightsConsumer id="B" />
+      </div>,
+    );
+
+    expect(callCount).toBe(1);
+    expect(screen.getByText("load-A:true")).toBeInTheDocument();
+    expect(screen.getByText("load-B:true")).toBeInTheDocument();
+
+    // Consumer A forces reload while Consumer B is still awaiting shared request #1
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "reload-A" }));
+    });
+    expect(callCount).toBe(2);
+    expect(firstSignal?.aborted).toBe(false);
+    expect(screen.getByText("err-B:")).toBeInTheDocument();
+
+    const makePayload = (name: string) => ({
+      name,
+      teacher: "王老师",
+      totals: { classrooms: 1, students: 30 },
+      usage: {},
+      assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+      classroom_chapters: [],
+    });
+
+    // Stale request #1 finishes first -> MUST NOT overwrite entry #2 or surface stale data
+    await act(async () => {
+      resolveFirst(Response.json(makePayload("过期快照")));
+      await Promise.resolve();
+    });
+    expect(screen.getByText("name-A:none")).toBeInTheDocument();
+    expect(screen.getByText("name-B:none")).toBeInTheDocument();
+    expect(screen.getByText("err-B:")).toBeInTheDocument();
+
+    // Fresh request #2 resolves -> BOTH Consumer A and Consumer B receive latest data with zero AbortError
+    await act(async () => {
+      resolveSecond(Response.json(makePayload("最新洞察数据")));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("name-A:最新洞察数据")).toBeInTheDocument();
+    expect(screen.getByText("name-B:最新洞察数据")).toBeInTheDocument();
+    expect(screen.getByText("err-A:")).toBeInTheDocument();
+    expect(screen.getByText("err-B:")).toBeInTheDocument();
+
+    // Subsequent consumer within 30s TTL reads "最新洞察数据" from cache without extra fetch
+    view.unmount();
+    render(<InsightsConsumer id="C" />);
+    expect(screen.getByText("name-C:最新洞察数据")).toBeInTheDocument();
+    expect(callCount).toBe(2);
+  });
+
+  it("ignores 401 session-expired side effect from a superseded course insights request", async () => {
+    clearCourseInsightsCache();
+    setToken("token-stale-401-guard");
+    let expiredEvents = 0;
+    const onExpired = () => {
+      expiredEvents += 1;
+    };
+    window.addEventListener("session-expired", onExpired);
+    let resolveFirst!: (res: Response) => void;
+    let resolveSecond!: (res: Response) => void;
+    let callCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        callCount += 1;
+        return new Promise<Response>((resolve) => {
+          if (callCount === 1) resolveFirst = resolve;
+          else resolveSecond = resolve;
+        });
+      }),
+    );
+
+    function InsightsViewer({ id }: { id: string }) {
+      const { data, reload } = useCourseInsights(88);
+      return (
+        <div>
+          <span>{`${id}:${data?.name ?? "none"}`}</span>
+          <button type="button" onClick={reload}>{`reload-${id}`}</button>
+        </div>
+      );
+    }
+
+    try {
+      render(
+        <div>
+          <InsightsViewer id="A" />
+          <InsightsViewer id="B" />
+        </div>,
+      );
+      act(() => {
+        fireEvent.click(screen.getByRole("button", { name: "reload-A" }));
+      });
+      await act(async () => {
+        resolveSecond(
+          Response.json({
+            name: "有效课程",
+            teacher: "王老师",
+            totals: { classrooms: 1, students: 10 },
+            usage: {},
+            assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+            classroom_chapters: [],
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(await screen.findByText("A:有效课程")).toBeInTheDocument();
+      expect(screen.getByText("B:有效课程")).toBeInTheDocument();
+
+      // Superseded request #1 resolves late with 401 -> must NOT clear session token or emit session-expired
+      await act(async () => {
+        resolveFirst(Response.json({ detail: "expired" }, { status: 401 }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(expiredEvents).toBe(0);
+      expect(sessionStorage.getItem("pythontopia-reborn-session")).toBe("token-stale-401-guard");
+    } finally {
+      window.removeEventListener("session-expired", onExpired);
+    }
   });
 });

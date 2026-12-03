@@ -33,6 +33,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { errorMessage } from "@/lib/api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import {
   convertRecordedBlobToWav,
   DEFAULT_CLONE_READING_SCRIPT,
@@ -85,6 +86,104 @@ function voiceStatusBadge(status: TeacherVoice["status"]) {
   return <Badge variant="destructive">复刻失败</Badge>;
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+function createRefreshGate(maxConcurrent: number) {
+  let inFlight = 0;
+  const waiters = new Set<() => void>();
+
+  const pump = () => {
+    while (inFlight < maxConcurrent && waiters.size > 0) {
+      const next = waiters.values().next().value as (() => void) | undefined;
+      if (!next) break;
+      waiters.delete(next);
+      next();
+    }
+  };
+
+  return async function runWithGate<T>(
+    shouldStop: () => boolean,
+    signal: AbortSignal,
+    task: () => Promise<T>,
+  ): Promise<T | null> {
+    if (shouldStop()) return null;
+    if (inFlight >= maxConcurrent) {
+      const acquired = await new Promise<boolean>((resolve) => {
+        const cancelWait = () => {
+          waiters.delete(grant);
+          cleanup();
+          resolve(false);
+        };
+        const onVisibilityChange = () => {
+          if (isDocumentHidden() || shouldStop()) {
+            cancelWait();
+          }
+        };
+        const cleanup = () => {
+          signal.removeEventListener("abort", cancelWait);
+          if (typeof document !== "undefined") {
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+          }
+        };
+        const grant = () => {
+          cleanup();
+          if (shouldStop()) {
+            resolve(false);
+            return;
+          }
+          inFlight += 1;
+          resolve(true);
+        };
+        waiters.add(grant);
+        signal.addEventListener("abort", cancelWait, { once: true });
+        if (typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", onVisibilityChange);
+        }
+      });
+      if (!acquired) {
+        pump();
+        return null;
+      }
+    } else {
+      inFlight += 1;
+    }
+
+    try {
+      if (shouldStop()) return null;
+      return await task();
+    } finally {
+      inFlight -= 1;
+      pump();
+    }
+  };
+}
+
+const runWithSharedVoiceRefreshGate = createRefreshGate(2);
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+  shouldStop?: () => boolean,
+): Promise<R[]> {
+  const results: R[] = [];
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        if (shouldStop?.()) return;
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        results[currentIndex] = await worker(items[currentIndex]);
+      }
+    }),
+  );
+  return results;
+}
+
 export function MyVoicesDialog({
   open,
   onOpenChange,
@@ -98,6 +197,7 @@ export function MyVoicesDialog({
   const [error, setError] = useState("");
   const [capabilities, setCapabilities] = useState<SpeechCapabilities | null>(null);
   const [voices, setVoices] = useState<TeacherVoice[]>([]);
+  const [openEpoch, setOpenEpoch] = useState(0);
 
   // List actions: rename & preview
   const [renamingId, setRenamingId] = useState<number | null>(null);
@@ -122,6 +222,7 @@ export function MyVoicesDialog({
   const [sampleUrl, setSampleUrl] = useState("");
   const [sampleSeconds, setSampleSeconds] = useState<number | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [requestingMic, setRequestingMic] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordElapsed, setRecordElapsed] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -132,6 +233,24 @@ export function MyVoicesDialog({
   const [bindModel, setBindModel] = useState("");
   const [bindDefault, setBindDefault] = useState(true);
 
+  const openRef = useRef(open);
+  openRef.current = open;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const enrollTabRef = useRef(enrollTab);
+  enrollTabRef.current = enrollTab;
+  const voicesRef = useRef(voices);
+  voicesRef.current = voices;
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+
+  const openEpochRef = useRef(0);
+  const dialogOpenAbortRef = useRef<AbortController | null>(null);
+  const requestingMicRef = useRef(false);
+  const recordAttemptIdRef = useRef(0);
+  const previewUrlRef = useRef("");
+  const sampleUrlRef = useRef("");
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
@@ -141,6 +260,22 @@ export function MyVoicesDialog({
   const meterCtxRef = useRef<AudioContext | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
+
+  const replacePreviewUrl = useCallback((nextUrl: string) => {
+    if (previewUrlRef.current && previewUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = nextUrl;
+    setPreviewUrl(nextUrl);
+  }, []);
+
+  const replaceSampleUrl = useCallback((nextUrl: string) => {
+    if (sampleUrlRef.current && sampleUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(sampleUrlRef.current);
+    }
+    sampleUrlRef.current = nextUrl;
+    setSampleUrl(nextUrl);
+  }, []);
 
   const stopRecordingResources = useCallback(() => {
     if (recordTimerRef.current !== null) {
@@ -159,114 +294,236 @@ export function MyVoicesDialog({
       for (const track of mediaStreamRef.current.getTracks()) track.stop();
       mediaStreamRef.current = null;
     }
+    mediaRecorderRef.current = null;
+    requestingMicRef.current = false;
+    setRequestingMic(false);
     setRecording(false);
     setMicLevel(0);
   }, []);
 
+  const cancelRecordingFlow = useCallback(() => {
+    recordAttemptIdRef.current += 1;
+    const activeRecorder = mediaRecorderRef.current;
+    if (activeRecorder) {
+      activeRecorder.ondataavailable = null;
+      activeRecorder.onstop = null;
+      if (activeRecorder.state !== "inactive") {
+        try {
+          activeRecorder.stop();
+        } catch {
+          // Ignore recorder stop errors during teardown.
+        }
+      }
+    }
+    stopRecordingResources();
+    setBusy((prev) => (prev === "converting" ? "" : prev));
+  }, [stopRecordingResources]);
+
   const clearPreviewUrl = useCallback(() => {
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return "";
-    });
-  }, []);
+    replacePreviewUrl("");
+  }, [replacePreviewUrl]);
 
   const clearSample = useCallback(() => {
+    recordAttemptIdRef.current += 1;
     setSampleFile(null);
     setSampleSeconds(null);
     setDragActive(false);
     dragDepthRef.current = 0;
-    setSampleUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return "";
-    });
+    replaceSampleUrl("");
     if (fileInputRef.current) fileInputRef.current.value = "";
-  }, []);
+  }, [replaceSampleUrl]);
 
-  const loadVoices = useCallback(async (silent = false) => {
-    if (!silent) {
-      setLoading(true);
-      setError("");
-    }
-    try {
-      const data = await voiceApi.list();
-      setCapabilities(data.capabilities);
-      setVoices(data.voices);
-      setEnrollModel((prev) => prev || data.capabilities.default_model || "");
-      setBindModel((prev) => prev || data.capabilities.default_model || "");
-    } catch (err) {
-      if (!silent) setError(errorMessage(err));
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
+  const loadVoices = useCallback(
+    async (silent = false, signal?: AbortSignal, epoch?: number): Promise<boolean> => {
+      const targetEpoch = epoch ?? openEpochRef.current;
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
+      try {
+        const data = await voiceApi.list(signal);
+        if (signal?.aborted || openEpochRef.current !== targetEpoch || !openRef.current) {
+          return false;
+        }
+        setCapabilities(data.capabilities);
+        setVoices(data.voices);
+        setEnrollModel((prev) => prev || data.capabilities.default_model || "");
+        setBindModel((prev) => prev || data.capabilities.default_model || "");
+        return true;
+      } catch (err) {
+        if (
+          signal?.aborted ||
+          openEpochRef.current !== targetEpoch ||
+          !openRef.current ||
+          (typeof err === "object" &&
+            err !== null &&
+            "name" in err &&
+            (err as { name?: unknown }).name === "AbortError")
+        ) {
+          return false;
+        }
+        if (!silent) setError(errorMessage(err));
+        return false;
+      } finally {
+        if (!silent && openEpochRef.current === targetEpoch && openRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
+    const nextEpoch = openEpochRef.current + 1;
+    openEpochRef.current = nextEpoch;
+    dialogOpenAbortRef.current?.abort();
+    dialogOpenAbortRef.current = open ? new AbortController() : null;
+    setOpenEpoch(nextEpoch);
+    setBusy("");
     if (open) {
       setView("list");
       setError("");
       setRenamingId(null);
       setPreviewVoiceId(null);
       clearPreviewUrl();
-      void loadVoices();
+      void loadVoices(false, undefined, nextEpoch);
     } else {
-      stopRecordingResources();
+      cancelRecordingFlow();
+      setPreviewVoiceId(null);
       clearPreviewUrl();
       clearSample();
     }
-  }, [open, loadVoices, stopRecordingResources, clearPreviewUrl, clearSample]);
+  }, [open, loadVoices, cancelRecordingFlow, clearPreviewUrl, clearSample]);
 
   useEffect(() => {
     return () => {
-      stopRecordingResources();
+      openEpochRef.current += 1;
+      dialogOpenAbortRef.current?.abort();
+      dialogOpenAbortRef.current = null;
+      cancelRecordingFlow();
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = "";
+      }
+      if (sampleUrlRef.current) {
+        URL.revokeObjectURL(sampleUrlRef.current);
+        sampleUrlRef.current = "";
+      }
     };
-  }, [stopRecordingResources]);
+  }, [cancelRecordingFlow]);
 
   // Auto-poll any voice currently in "processing" state while dialog is open on list view.
   const hasProcessing = open && view === "list" && voices.some((v) => v.status === "processing");
-  useEffect(() => {
-    if (!hasProcessing) return;
-    const timer = window.setInterval(() => {
-      const pending = voices.filter((v) => v.status === "processing");
-      void Promise.all(pending.map((v) => voiceApi.refresh(v.id).catch(() => null))).then((updated) => {
-        if (updated.some(Boolean)) {
-          void loadVoices(true);
-          onChanged?.();
+  useVisibilityPoll(
+    async (signal) => {
+      const epoch = openEpochRef.current;
+      const shouldStop = () =>
+        signal.aborted ||
+        isDocumentHidden() ||
+        openEpochRef.current !== epoch ||
+        !openRef.current ||
+        viewRef.current !== "list";
+      if (shouldStop()) return false;
+      const pending = voicesRef.current.filter((v) => v.status === "processing");
+      if (pending.length === 0) return false;
+
+      const changedVoices = await mapWithConcurrency(
+        pending,
+        2,
+        async (voice) => {
+          return runWithSharedVoiceRefreshGate(shouldStop, signal, async () => {
+            if (shouldStop()) return null;
+            const updated = await voiceApi.refresh(voice.id).catch(() => null);
+            if (!updated || shouldStop()) return null;
+            const changed =
+              updated.status !== voice.status ||
+              updated.error !== voice.error ||
+              updated.provider_voice_id !== voice.provider_voice_id;
+            return changed ? updated : null;
+          });
+        },
+        shouldStop,
+      );
+
+      if (shouldStop()) {
+        return;
+      }
+      if (changedVoices.some(Boolean)) {
+        const refreshed = await loadVoices(true, signal, epoch);
+        if (!refreshed || shouldStop()) {
+          return;
         }
-      });
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [hasProcessing, voices, loadVoices, onChanged]);
+        onChangedRef.current?.();
+      }
+    },
+    {
+      enabled: hasProcessing,
+      intervalMs: 3000,
+      immediate: false,
+      scopeKey: `${openEpoch}:${view}`,
+    },
+  );
+
+  function isRecordAttemptActive(attemptId: number): boolean {
+    return (
+      recordAttemptIdRef.current === attemptId &&
+      openRef.current &&
+      viewRef.current === "enroll" &&
+      enrollTabRef.current === "record"
+    );
+  }
 
   async function startRecording() {
-    if (!canRecord || recording) return;
+    if (!canRecord || recording || requestingMicRef.current || Boolean(busy)) return;
     setError("");
     clearSample();
+    const attemptId = recordAttemptIdRef.current + 1;
+    recordAttemptIdRef.current = attemptId;
+    requestingMicRef.current = true;
+    setRequestingMic(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isRecordAttemptActive(attemptId)) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      requestingMicRef.current = false;
+      setRequestingMic(false);
       mediaStreamRef.current = stream;
       recordChunksRef.current = [];
       const recorder = new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (event) => {
+        if (!isRecordAttemptActive(attemptId)) return;
         if (event.data && event.data.size > 0) recordChunksRef.current.push(event.data);
       };
       recorder.onstop = () => {
         const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
         const rawBlob = new Blob(recordChunksRef.current, { type: recorder.mimeType || "audio/webm" });
         stopRecordingResources();
-        if (rawBlob.size === 0) return;
+        if (!isRecordAttemptActive(attemptId) || rawBlob.size === 0) return;
         setBusy("converting");
         void convertRecordedBlobToWav(rawBlob, elapsedSec)
           .then(({ file, durationSeconds }) => {
+            if (!isRecordAttemptActive(attemptId)) return;
+            const nextUrl = URL.createObjectURL(file);
+            if (!isRecordAttemptActive(attemptId)) {
+              URL.revokeObjectURL(nextUrl);
+              return;
+            }
             setSampleFile(file);
             setSampleSeconds(durationSeconds);
-            setSampleUrl((prev) => {
-              if (prev) URL.revokeObjectURL(prev);
-              return URL.createObjectURL(file);
-            });
+            replaceSampleUrl(nextUrl);
           })
-          .catch((e) => setError(errorMessage(e)))
-          .finally(() => setBusy(""));
+          .catch((e) => {
+            if (!isRecordAttemptActive(attemptId)) return;
+            setError(errorMessage(e));
+          })
+          .finally(() => {
+            if (recordAttemptIdRef.current === attemptId) {
+              setBusy((prev) => (prev === "converting" ? "" : prev));
+            }
+          });
       };
 
       // Live volume meter
@@ -280,6 +537,7 @@ export function MyVoicesDialog({
           source.connect(analyser);
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
           const tickLevel = () => {
+            if (!isRecordAttemptActive(attemptId)) return;
             analyser.getByteTimeDomainData(dataArray);
             let sum = 0;
             for (let i = 0; i < dataArray.length; i += 1) {
@@ -301,6 +559,10 @@ export function MyVoicesDialog({
       setRecording(true);
       recorder.start();
       recordTimerRef.current = window.setInterval(() => {
+        if (!isRecordAttemptActive(attemptId)) {
+          cancelRecordingFlow();
+          return;
+        }
         const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
         setRecordElapsed(sec);
         if (sec >= 60 && mediaRecorderRef.current?.state === "recording") {
@@ -308,6 +570,9 @@ export function MyVoicesDialog({
         }
       }, 250);
     } catch (err) {
+      if (!isRecordAttemptActive(attemptId)) {
+        return;
+      }
       stopRecordingResources();
       setError(`无法开启麦克风：${errorMessage(err)}。你也可以直接切换到「上传本地音频」。`);
     }
@@ -317,7 +582,7 @@ export function MyVoicesDialog({
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
       mediaRecorderRef.current.stop();
     } else {
-      stopRecordingResources();
+      cancelRecordingFlow();
     }
   }
 
@@ -331,13 +596,14 @@ export function MyVoicesDialog({
       setError("音频文件不能超过 10 MB，请裁剪为 10–30 秒清晰人声。");
       return;
     }
+    const attemptId = recordAttemptIdRef.current + 1;
+    recordAttemptIdRef.current = attemptId;
+    const nextUrl = URL.createObjectURL(picked);
     setSampleFile(picked);
     setSampleSeconds(null);
-    setSampleUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(picked);
-    });
+    replaceSampleUrl(nextUrl);
     const duration = await probeAudioDuration(picked);
+    if (recordAttemptIdRef.current !== attemptId || !openRef.current) return;
     if (duration !== null && duration > 60) {
       setError(`音频时长约 ${duration} 秒，建议裁剪到 10–30 秒（最长 60 秒）。`);
       clearSample();
@@ -396,6 +662,7 @@ export function MyVoicesDialog({
       setError("请先勾选确认音频为本人真实声音或已获本人授权");
       return;
     }
+    const epoch = openEpochRef.current;
     setBusy("enroll");
     setError("");
     try {
@@ -407,6 +674,8 @@ export function MyVoicesDialog({
         sampleSeconds,
         consent: enrollConsent,
       });
+      onChanged?.();
+      if (openEpochRef.current !== epoch) return;
       toast.add({
         title: created.status === "ready" ? `声音「${created.name}」复刻成功` : `已提交「${created.name}」复刻任务`,
         description: created.status === "ready" ? "可以点击试听样音检查效果。" : "云端正在训练音色，稍后自动刷新。",
@@ -417,16 +686,20 @@ export function MyVoicesDialog({
       setView("list");
       setPreviewVoiceId(created.status === "ready" ? created.id : null);
       await loadVoices();
-      onChanged?.();
     } catch (err) {
-      setError(errorMessage(err));
+      if (openEpochRef.current === epoch) {
+        setError(errorMessage(err));
+      }
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function submitBind(e: FormEvent) {
     e.preventDefault();
+    const epoch = openEpochRef.current;
     setBusy("bind");
     setError("");
     try {
@@ -436,21 +709,27 @@ export function MyVoicesDialog({
         target_model: bindModel.trim() || undefined,
         is_default: bindDefault,
       });
+      onChanged?.();
+      if (openEpochRef.current !== epoch) return;
       toast.add({ title: `已绑定声音「${created.name}」`, type: "success" });
       setBindName("");
       setBindVoiceId("");
       setView("list");
       setPreviewVoiceId(created.id);
       await loadVoices();
-      onChanged?.();
     } catch (err) {
-      setError(errorMessage(err));
+      if (openEpochRef.current === epoch) {
+        setError(errorMessage(err));
+      }
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function runPreview(voiceId: number, overrideStyleId?: string, overrideSpeed?: string) {
+    const epoch = openEpochRef.current;
     setBusy(`preview-${voiceId}`);
     setError("");
     clearPreviewUrl();
@@ -466,28 +745,42 @@ export function MyVoicesDialog({
         ...(instruction !== undefined ? { instruction } : {}),
         ...(speed !== undefined && Number.isFinite(speed) ? { speed } : {}),
       });
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       const url = URL.createObjectURL(blob);
+      if (openEpochRef.current !== epoch || !openRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       setPreviewVoiceId(voiceId);
-      setPreviewUrl(url);
+      replacePreviewUrl(url);
     } catch (err) {
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function setAsDefault(voice: TeacherVoice) {
+    const epoch = openEpochRef.current;
     setBusy(`default-${voice.id}`);
     setError("");
     try {
       await voiceApi.update(voice.id, { is_default: true });
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       toast.add({ title: `已将「${voice.name}」设为我的默认音色`, type: "success" });
-      await loadVoices();
+      const refreshed = await loadVoices(false, dialogOpenAbortRef.current?.signal, epoch);
+      if (!refreshed || openEpochRef.current !== epoch || !openRef.current) return;
       onChanged?.();
     } catch (err) {
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
@@ -497,71 +790,123 @@ export function MyVoicesDialog({
       setRenamingId(null);
       return;
     }
+    const epoch = openEpochRef.current;
     setBusy(`rename-${voice.id}`);
     setError("");
     try {
       await voiceApi.update(voice.id, { name: trimmed });
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setRenamingId(null);
       toast.add({ title: "声音名称已更新", type: "success" });
-      await loadVoices();
+      const refreshed = await loadVoices(false, dialogOpenAbortRef.current?.signal, epoch);
+      if (!refreshed || openEpochRef.current !== epoch || !openRef.current) return;
       onChanged?.();
     } catch (err) {
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function handleRefresh(voice: TeacherVoice) {
+    const epoch = openEpochRef.current;
+    const signal =
+      dialogOpenAbortRef.current?.signal ?? new AbortController().signal;
+    const shouldStop = () =>
+      signal.aborted ||
+      isDocumentHidden() ||
+      openEpochRef.current !== epoch ||
+      !openRef.current ||
+      viewRef.current !== "list";
     setBusy(`refresh-${voice.id}`);
     setError("");
     try {
-      const updated = await voiceApi.refresh(voice.id);
+      const updated = await runWithSharedVoiceRefreshGate(
+        shouldStop,
+        signal,
+        () => voiceApi.refresh(voice.id),
+      );
+      if (!updated || shouldStop()) return;
       toast.add({
         title: updated.status === "ready" ? `「${updated.name}」已就绪` : "已刷新复刻状态",
         type: updated.status === "failed" ? "warning" : "info",
       });
-      await loadVoices();
+      const refreshed = await loadVoices(false, signal, epoch);
+      if (!refreshed || shouldStop()) return;
       onChanged?.();
     } catch (err) {
+      if (shouldStop()) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function handleDelete(voice: TeacherVoice) {
     if (!window.confirm(`确定删除声音「${voice.name}」？使用该音色的课件将回退到默认音色。`)) return;
+    const epoch = openEpochRef.current;
     setBusy(`delete-${voice.id}`);
     setError("");
     try {
       await voiceApi.remove(voice.id);
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       if (previewVoiceId === voice.id) {
         setPreviewVoiceId(null);
         clearPreviewUrl();
       }
       toast.add({ title: `已删除声音「${voice.name}」`, type: "success" });
-      await loadVoices();
+      const refreshed = await loadVoices(false, dialogOpenAbortRef.current?.signal, epoch);
+      if (!refreshed || openEpochRef.current !== epoch || !openRef.current) return;
       onChanged?.();
     } catch (err) {
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
   }
 
   async function handleApply(voice: TeacherVoice) {
     if (!onApplyVoice) return;
+    const epoch = openEpochRef.current;
     setBusy(`apply-${voice.id}`);
     setError("");
     try {
       await onApplyVoice(voice);
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       onOpenChange(false);
     } catch (err) {
+      if (openEpochRef.current !== epoch || !openRef.current) return;
       setError(errorMessage(err));
     } finally {
-      setBusy("");
+      if (openEpochRef.current === epoch) {
+        setBusy("");
+      }
     }
+  }
+
+  const isDismissBlocked =
+    Boolean(busy) &&
+    busy !== "converting" &&
+    !busy.startsWith("preview-") &&
+    !busy.startsWith("refresh-");
+
+  function handleDialogOpenChange(next: boolean) {
+    if (isDismissBlocked) return;
+    if (!next) {
+      cancelRecordingFlow();
+      if (busy.startsWith("preview-") || busy.startsWith("refresh-")) {
+        setBusy("");
+      }
+    }
+    onOpenChange(next);
   }
 
   const engineLabel = capabilities
@@ -569,14 +914,7 @@ export function MyVoicesDialog({
     : "";
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (busy && busy !== "converting") return;
-        if (!next && recording) stopRecordingResources();
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[88vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -909,7 +1247,7 @@ export function MyVoicesDialog({
                 <Tabs
                   value={enrollTab}
                   onValueChange={(value) => {
-                    if (recording) stopRecording();
+                    cancelRecordingFlow();
                     setEnrollTab(value === "record" ? "record" : "upload");
                   }}
                 >
@@ -931,7 +1269,15 @@ export function MyVoicesDialog({
                         <p className="text-amber-800/90 dark:text-amber-300/90">
                           网页录音要求 HTTPS 域名或本机访问。你可以用手机录音机 / 电脑录好 15 秒音频后直接上传，效果同样清晰。
                         </p>
-                        <Button size="xs" type="button" variant="outline" onClick={() => setEnrollTab("upload")}>
+                        <Button
+                          size="xs"
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            cancelRecordingFlow();
+                            setEnrollTab("upload");
+                          }}
+                        >
                           <Upload /> 切换到上传本地音频
                         </Button>
                       </div>
@@ -942,10 +1288,10 @@ export function MyVoicesDialog({
                             <Button
                               type="button"
                               size="sm"
-                              disabled={Boolean(busy)}
+                              disabled={Boolean(busy) || requestingMic}
                               onClick={() => void startRecording()}
                             >
-                              <Mic /> {sampleFile ? "重新录制" : "开始录音"}
+                              <Mic /> {requestingMic ? "等待麦克风授权…" : sampleFile ? "重新录制" : "开始录音"}
                             </Button>
                           ) : (
                             <Button type="button" size="sm" variant="destructive" onClick={stopRecording}>
@@ -1111,7 +1457,12 @@ export function MyVoicesDialog({
 
         <DialogFooter>
           {view === "list" ? (
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isDismissBlocked}
+              onClick={() => handleDialogOpenChange(false)}
+            >
               关闭
             </Button>
           ) : view === "enroll" ? (
@@ -1121,7 +1472,7 @@ export function MyVoicesDialog({
                 variant="outline"
                 disabled={busy === "enroll"}
                 onClick={() => {
-                  if (recording) stopRecordingResources();
+                  cancelRecordingFlow();
                   setError("");
                   setView("list");
                 }}
@@ -1133,6 +1484,7 @@ export function MyVoicesDialog({
                 form="enroll-voice-form"
                 disabled={
                   Boolean(busy) ||
+                  requestingMic ||
                   recording ||
                   !sampleFile ||
                   !enrollName.trim() ||

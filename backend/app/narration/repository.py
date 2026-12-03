@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from contextlib import contextmanager
 from collections.abc import Iterator
 from typing import Any
@@ -12,12 +13,117 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
 
 from app.materials.presentation import authoring_page_text
+from app.materials.storage import get_storage
 from ..models import Material, User, now
 from .models import (CONTENT_SOURCES, CONTENT_STATUSES, IMAGE_STATES, VISIBLE_STATUSES, MaterialTagDict,
                      NarrationJob, NarrationRun, PageContent, PageNarration)
 
+log = logging.getLogger("narration")
 MAX_TEXT = 4000
 MIN_SECONDS, MAX_SECONDS = 30, 300
+PENDING_DELETES_KEY = "narration_pending_deletes"
+STAGED_AUDIO_KEYS = "narration_staged_keys"
+
+
+def _safe_delete_audio_key(storage: Any, key: str) -> bool:
+    try:
+        storage.delete(key)
+        return True
+    except Exception:  # noqa: BLE001 -- leftover object must not fail committed DB state
+        return False
+
+
+def discard_staged_key(key: str) -> bool:
+    """Delete an uncommitted newly staged audio object outside DB transactions."""
+    return _safe_delete_audio_key(get_storage(), key)
+
+
+def _referenced_audio_keys(db: Session, candidates: list[str]) -> set[str] | None:
+    if not candidates:
+        return set()
+    try:
+        referenced = {
+            key
+            for key in db.scalars(
+                select(PageNarration.audio_key).where(PageNarration.audio_key.in_(candidates))
+            )
+            if key
+        }
+    except Exception:  # noqa: BLE001
+        log.warning(
+            "Failed to check audio_key references for %d candidate keys; skipping physical deletion",
+            len(candidates),
+            exc_info=True,
+        )
+        try:
+            if db.in_transaction():
+                db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    try:
+        if db.in_transaction() and not db.in_nested_transaction():
+            db.commit()
+    except Exception:  # noqa: BLE001
+        try:
+            if db.in_transaction():
+                db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+    return referenced
+
+
+def _restore_deferred_keys(db: Session, info_key: str, keys: list[str]) -> None:
+    if not keys:
+        return
+    bucket: list[str] = db.info.setdefault(info_key, [])
+    for item in keys:
+        if item not in bucket:
+            bucket.append(item)
+
+
+def flush_pending_deletes(db: Session) -> list[str]:
+    """Delete unreferenced old/staged audio keys after outer db.commit() returns."""
+    if db.in_nested_transaction():
+        return []
+    old_keys = list(db.info.pop(PENDING_DELETES_KEY, ()))
+    staged_keys = list(db.info.pop(STAGED_AUDIO_KEYS, ()))
+    candidates = list(dict.fromkeys([*old_keys, *staged_keys]))
+    if not candidates:
+        return []
+    still_referenced = _referenced_audio_keys(db, candidates)
+    if still_referenced is None:
+        _restore_deferred_keys(db, PENDING_DELETES_KEY, old_keys)
+        _restore_deferred_keys(db, STAGED_AUDIO_KEYS, staged_keys)
+        return []
+    storage = get_storage()
+    deleted: list[str] = []
+    for candidate in candidates:
+        if candidate in still_referenced:
+            continue
+        if _safe_delete_audio_key(storage, candidate):
+            deleted.append(candidate)
+    return deleted
+
+
+def clear_pending_deletes(db: Session) -> list[str]:
+    """Keep previous recordings on rollback and reclaim any unreferenced newly staged keys."""
+    db.info.pop(PENDING_DELETES_KEY, None)
+    staged_keys = list(dict.fromkeys(db.info.pop(STAGED_AUDIO_KEYS, ())))
+    if not staged_keys:
+        return []
+    still_referenced = _referenced_audio_keys(db, staged_keys)
+    if still_referenced is None:
+        _restore_deferred_keys(db, STAGED_AUDIO_KEYS, staged_keys)
+        return []
+    storage = get_storage()
+    reclaimed: list[str] = []
+    for staged_key in staged_keys:
+        if staged_key in still_referenced:
+            continue
+        if _safe_delete_audio_key(storage, staged_key):
+            reclaimed.append(staged_key)
+    return reclaimed
 
 
 def text_hash(text: str) -> str:
@@ -47,7 +153,7 @@ def page_text(material: Material, page_no: int) -> str | None:
 def source_hash(material: Material, page_no: int) -> str:
     """Include the uploaded asset, including image-only pages, in review validity."""
     content = material.content or {}
-    payload = {"page": page_map(material).get(page_no), "file": material.storage_key,
+    payload = {"page": page_map(material).get(page_no), "file": getattr(material, "storage_key", None),
                "sha256": content.get("sha256"), "preview": content.get("preview_key")}
     return text_hash(json.dumps(payload, ensure_ascii=False, sort_keys=True))
 
@@ -61,16 +167,32 @@ def narration_page_hash(material: Material, page_no: int, raw: str | None, row: 
     content = material.content or {}
     payload = {"page": page_no, "title": row.title if row else "", "tags": row.tags if row else [],
                "text": (row.text if row is not None and row.text.strip() else (raw or "")),
-               "file": material.storage_key, "sha256": content.get("sha256"),
+               "file": getattr(material, "storage_key", None), "sha256": content.get("sha256"),
                "preview": content.get("preview_key")}
     return text_hash(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
+def page_narration_hash(
+    material: Material,
+    page_no: int,
+    pages: dict[int, dict[str, Any]],
+    contents: dict[int, PageContent],
+) -> str | None:
+    """Pure in-memory narration hash for one page using preloaded maps."""
+    page = pages.get(page_no)
+    if page is None:
+        return None
+    return narration_page_hash(material, page_no, str(page.get("text") or ""), contents.get(page_no))
 
 
 def revision(item: PageNarration | None) -> str:
     if item is None:
         return "missing"
-    return text_hash(json.dumps([item.id, item.text, item.status, item.page_hash,
-                                item.updated_at.isoformat() if item.updated_at else None]))
+    updated: str | None = None
+    if item.updated_at is not None:
+        dt = item.updated_at
+        updated = (dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)).isoformat()
+    return text_hash(json.dumps([item.id, item.text, item.status, item.page_hash, updated]))
 
 
 def rows(db: Session, material_id: int) -> list[PageNarration]:
@@ -83,23 +205,58 @@ def row(db: Session, material_id: int, page_no: int) -> PageNarration | None:
                                                  PageNarration.page_no == page_no))
 
 
-def sync_staleness(db: Session, material: Material) -> bool:
+def sync_staleness(
+    db: Session,
+    material: Material,
+    *,
+    pages: dict[int, dict[str, Any]] | None = None,
+    contents: dict[int, PageContent] | None = None,
+    items: list[PageNarration] | None = None,
+) -> bool:
     """Void a review when the page it was written against changed or disappeared.
 
     A replacement upload rewrites `Material.content` wholesale; rows live in their own
     table, so they survive — but they must not stay approved against different text.
     """
-    pages = page_map(material)
+    resolved_items = items if items is not None else rows(db, material.id)
+    if not resolved_items:
+        return False
+    resolved_pages = pages if pages is not None else page_map(material)
+    resolved_contents = contents if contents is not None else content_map(db, material.id)
     changed = False
-    for item in rows(db, material.id):
-        current = pages.get(item.page_no)
-        if current is None or narration_hash(db, material, item.page_no) != item.page_hash:
+    for item in resolved_items:
+        expected = page_narration_hash(material, item.page_no, resolved_pages, resolved_contents)
+        if expected is None or expected != item.page_hash:
             if item.status in {"draft", "accepted", "rejected"}:
                 item.status = "stale"
                 changed = True
     if changed:
         db.flush()
     return changed
+
+
+def sync_page_staleness(
+    db: Session,
+    material: Material,
+    page_no: int,
+) -> tuple[PageNarration | None, dict[int, dict[str, Any]], PageContent | None]:
+    """Single-page staleness check avoiding whole-deck queries on single-page playback."""
+    item = row(db, material.id, page_no)
+    pages = page_map(material)
+    if item is None:
+        return None, pages, None
+    c_row = content_row(db, material.id, page_no)
+    page = pages.get(page_no)
+    expected = (
+        narration_page_hash(material, page_no, str(page.get("text") or ""), c_row)
+        if page is not None
+        else None
+    )
+    if expected is None or expected != item.page_hash:
+        if item.status in {"draft", "accepted", "rejected"}:
+            item.status = "stale"
+            db.flush()
+    return item, pages, c_row
 
 
 def snapshot(material: Material, item: PageNarration | None, page: dict[str, Any] | None,
@@ -226,10 +383,34 @@ def remove(db: Session, material: Material, page_no: int) -> bool:
     return True
 
 
-def visible(db: Session, material: Material) -> list[PageNarration]:
+def is_item_visible(
+    material: Material,
+    item: PageNarration,
+    pages: dict[int, dict[str, Any]],
+    contents: dict[int, PageContent],
+) -> bool:
+    if item.status not in VISIBLE_STATUSES or not item.text.strip():
+        return False
+    expected = page_narration_hash(material, item.page_no, pages, contents)
+    return expected is not None and item.page_hash == expected
+
+
+def visible(
+    db: Session,
+    material: Material,
+    *,
+    pages: dict[int, dict[str, Any]] | None = None,
+    contents: dict[int, PageContent] | None = None,
+    items: list[PageNarration] | None = None,
+) -> list[PageNarration]:
     """Only teacher-approved wording reaches a student."""
-    return [item for item in rows(db, material.id) if item.status in VISIBLE_STATUSES and item.text.strip()
-            and item.page_hash == narration_hash(db, material, item.page_no)]
+    resolved_items = items if items is not None else rows(db, material.id)
+    candidates = [item for item in resolved_items if item.status in VISIBLE_STATUSES and item.text.strip()]
+    if not candidates:
+        return []
+    resolved_pages = pages if pages is not None else page_map(material)
+    resolved_contents = contents if contents is not None else content_map(db, material.id)
+    return [item for item in candidates if is_item_visible(material, item, resolved_pages, resolved_contents)]
 
 
 # 心跳超过这个时间就认为上一次任务已经死掉（进程被杀、容器重启），允许接管。
@@ -271,8 +452,10 @@ def task(db: Session, material: Material, kind: str, user: User,
     try:
         yield
         db.commit()
+        flush_pending_deletes(db)
     except BaseException as exc:
         db.rollback()
+        clear_pending_deletes(db)
         message = str(exc.detail) if isinstance(exc, HTTPException) else "任务未完成，请查看错误后重试"
         release(db, material.id, status="failed", message=message)
         raise
@@ -452,6 +635,7 @@ def release(db: Session, material_id: int, *, status: str = "done", message: str
             extra: dict[str, Any] | None = None) -> None:
     if status in {"failed", "cancelled"}:
         db.rollback()
+        clear_pending_deletes(db)
     job = owned_job(db, material_id)
     if job is None:
         return

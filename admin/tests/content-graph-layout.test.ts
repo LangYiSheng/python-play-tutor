@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { graphLayout, type GraphData, type GraphQuestion, type Job, type MaterialDetail, type PointDetail } from "@/features/content-workspace/graph-layout";
+import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
+import { buildKnowledgeTree } from "@/features/content-workspace/studio-graph-layout";
+import type { KnowledgeOverview } from "@/lib/course-studio-api";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const data: GraphData = {
   title: "计算思维",
@@ -49,5 +58,122 @@ describe("教师课程图谱", () => {
     const orphan = { ...question, points: [], chapter_ids: [], sources: [] };
     const located = graphLayout(data, null, null, [], undefined, [], orphan);
     expect(located.links.filter(l => l.to === "question-test-1")).toEqual([{ from: "course-0", to: "question-test-1" }]);
+  });
+
+  it("StudioGraphCanvas 使用 role=group 暴露内部节点按钮键盘交互，合并 rAF 拖拽并在 pointercancel 时清理拖拽状态", () => {
+    const rafMap = new Map<number, FrameRequestCallback>();
+    let nextRafId = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      nextRafId += 1;
+      rafMap.set(nextRafId, cb);
+      return nextRafId;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafMap.delete(id);
+    });
+
+    const overview: KnowledgeOverview = {
+      chapters: [
+        {
+          id: 1,
+          stable_id: "ch-1",
+          order_index: 1,
+          title: "第一章 基础语法",
+          materials: [],
+          points: [
+            {
+              id: 101,
+              stable_id: "pt-101",
+              chapter_id: 1,
+              title: "变量与赋值",
+              section: "1.1 变量",
+              brief: "变量绑定对象",
+              question_count: 3,
+              sources: [{ material_id: 4, material_title: "讲义", pages: [2, 3] }],
+            },
+          ],
+        },
+      ],
+    };
+    const root = buildKnowledgeTree(overview, "Python 程序设计", "all");
+    const onSelect = vi.fn();
+
+    render(
+      createElement(StudioGraphCanvas, {
+        root,
+        mode: "tree",
+        selectedId: "",
+        onSelect,
+      }),
+    );
+
+    const flushRaf = (ts = 16) => {
+      const pending = [...rafMap.entries()];
+      rafMap.clear();
+      for (const [, cb] of pending) cb(ts);
+    };
+
+    expect(screen.queryByRole("img", { name: "PPT 知识点图谱画布" })).toBeNull();
+    const svg = screen.getByRole("group", { name: "PPT 知识点图谱画布" });
+    Object.defineProperty(svg, "clientWidth", { value: 800, configurable: true });
+    Object.defineProperty(svg, "clientHeight", { value: 500, configurable: true });
+    act(() => {
+      flushRaf(16);
+    });
+    const initialViewBox = svg.getAttribute("viewBox");
+
+    const pointNode = screen.getByRole("button", { name: "变量与赋值" });
+    expect(pointNode).toHaveAttribute("tabindex", "0");
+    pointNode.focus();
+    fireEvent.keyDown(pointNode, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].id).toBe("p:101");
+
+    fireEvent.keyDown(pointNode, { key: " " });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+
+    // Drag coalesces multiple pointermoves into a single rAF viewBox update and suppresses click selection
+    fireEvent.pointerDown(svg, { button: 0, clientX: 100, clientY: 100 });
+    expect(svg).toHaveClass("grabbing");
+    fireEvent.pointerMove(svg, { clientX: 120, clientY: 110 });
+    fireEvent.pointerMove(svg, { clientX: 150, clientY: 130 });
+    fireEvent.pointerMove(svg, { clientX: 180, clientY: 150 });
+    expect(rafMap.size).toBe(1);
+    expect(svg.getAttribute("viewBox")).toBe(initialViewBox);
+
+    act(() => {
+      flushRaf(32);
+    });
+    const pannedViewBox = svg.getAttribute("viewBox");
+    expect(pannedViewBox).not.toBe(initialViewBox);
+
+    // Click right after drag does not select node
+    fireEvent.click(pointNode);
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    fireEvent.pointerUp(window);
+
+    // pointercancel cleans up grabbing class, cancels pending rAF pan, and clears dragRef immediately
+    fireEvent.pointerDown(svg, { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
+    expect(svg).toHaveClass("grabbing");
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 260, clientY: 250 });
+    expect(rafMap.size).toBe(1);
+
+    // Another pointer's pointercancel/pointerup must NOT interrupt pointerId 1 drag
+    fireEvent.pointerCancel(window, { pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(svg).toHaveClass("grabbing");
+    expect(rafMap.size).toBe(1);
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 290, clientY: 270 });
+    expect(rafMap.size).toBe(1);
+
+    fireEvent.pointerCancel(window, { pointerId: 1 });
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(rafMap.size).toBe(0);
+    expect(svg).not.toHaveClass("grabbing");
+    expect(svg.getAttribute("viewBox")).toBe(pannedViewBox);
+
+    // Subsequent click after pointercancel is NOT blocked by stale dragRef.moved
+    fireEvent.click(pointNode);
+    expect(onSelect).toHaveBeenCalledTimes(3);
   });
 });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import re
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.materials.storage import get_storage, storage_root
@@ -21,6 +23,8 @@ from . import audio, tts
 from .client import transport_reason
 from .contracts import SpeechSettings
 from .models import MATERIAL_VOICE_MODES, MaterialNarrationSetting, TeacherVoice
+
+log = logging.getLogger(__name__)
 
 MAX_SAMPLE_BYTES = 10 * 1024 * 1024
 MIN_SAMPLE_BYTES = 2048
@@ -127,10 +131,15 @@ def list_voices(db: Session, user_id: int) -> list[dict[str, Any]]:
     return [serialize_voice(v, material_count=int(counts.get(v.id, 0))) for v in rows]
 
 
-def _get_owned_voice(db: Session, user_id: int, voice_id: int) -> TeacherVoice:
-    voice = db.scalar(
-        select(TeacherVoice).where(TeacherVoice.id == voice_id, TeacherVoice.owner_id == user_id)
+def _get_owned_voice(db: Session, user_id: int, voice_id: int, *, for_update: bool = False) -> TeacherVoice:
+    stmt = (
+        select(TeacherVoice)
+        .where(TeacherVoice.id == voice_id, TeacherVoice.owner_id == user_id)
+        .execution_options(populate_existing=True)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    voice = db.scalar(stmt)
     if voice is None:
         raise LookupError("未找到该音色或无权操作")
     return voice
@@ -466,9 +475,29 @@ def _call_dashscope_delete_voice(config: SpeechSettings, *, target_model: str, v
     }
     try:
         with httpx.Client(timeout=15) as client:
-            client.post(url, headers=headers, json=body)
+            resp = client.post(url, headers=headers, json=body)
+            if resp.status_code != 200:
+                log.warning("DashScope delete_voice %s returned HTTP %s", voice_id, resp.status_code)
     except httpx.HTTPError:
-        pass
+        log.warning("DashScope delete_voice %s failed over HTTP", voice_id, exc_info=True)
+
+
+def _lock_active_teacher(db: Session, user_id: int) -> User:
+    owner = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if owner is None or owner.disabled or owner.role not in {"teacher", "admin"}:
+        raise ValueError("当前教师账号不可用")
+    return owner
+
+
+def _require_active_teacher_readonly(db: Session, user_id: int) -> None:
+    owner = db.get(User, user_id, populate_existing=True)
+    if owner is None or owner.disabled or owner.role not in {"teacher", "admin"}:
+        raise ValueError("当前教师账号不可用")
 
 
 def _clear_teacher_default(db: Session, user_id: int, *, exclude_id: int | None = None) -> None:
@@ -504,18 +533,24 @@ def enroll_voice(
     is_default: bool = True,
     sample_seconds: int | None = None,
 ) -> TeacherVoice:
-    cleaned_name = _clean_voice_name(name)
-    _check_teacher_voice_quota(db, user.id)
-    ext = Path(filename or "").suffix.lower()
-    mime = ALLOWED_SAMPLE_MIME.get(ext)
-    if mime is None:
-        raise ValueError("仅支持 .wav / .mp3 / .m4a / .ogg / .flac / .webm 音频文件")
-    if len(raw_bytes) < MIN_SAMPLE_BYTES:
-        raise ValueError("音频文件过小或为空，请录制至少 10 秒清晰人声")
-    if len(raw_bytes) > MAX_SAMPLE_BYTES:
-        raise ValueError("音频文件不能超过 10 MB")
+    user_id = user.id
+    try:
+        cleaned_name = _clean_voice_name(name)
+        _require_active_teacher_readonly(db, user_id)
+        _check_teacher_voice_quota(db, user_id)
+        ext = Path(filename or "").suffix.lower()
+        mime = ALLOWED_SAMPLE_MIME.get(ext)
+        if mime is None:
+            raise ValueError("仅支持 .wav / .mp3 / .m4a / .ogg / .flac / .webm 音频文件")
+        if len(raw_bytes) < MIN_SAMPLE_BYTES:
+            raise ValueError("音频文件过小或为空，请录制至少 10 秒清晰人声")
+        if len(raw_bytes) > MAX_SAMPLE_BYTES:
+            raise ValueError("音频文件不能超过 10 MB")
+        config = tts.settings(db)
+    finally:
+        if db.in_transaction():
+            db.commit()
 
-    config = tts.settings(db)
     if not config["base_url"]:
         raise tts.SpeechUnavailable("管理员尚未配置语音合成服务")
     if config["protocol"] != "dashscope":
@@ -527,7 +562,8 @@ def enroll_voice(
     if not model_name:
         raise ValueError("未指定目标语音模型，请先在全站语音设置中配置模型")
 
-    prefix = _make_prefix(user.id)
+    storage = get_storage()
+    prefix = _make_prefix(user_id)
     remote_voice_id, status = _call_dashscope_create_voice(
         config,
         target_model=model_name,
@@ -536,32 +572,77 @@ def enroll_voice(
         audio_bytes=raw_bytes,
     )
 
-    sample_key = f"voice-samples/{user.id}/{uuid4().hex}{ext}"
-    storage = get_storage()
-    with tempfile.TemporaryDirectory(prefix="voice-sample-", dir=storage_root()) as tmp_name:
-        local = Path(tmp_name) / f"sample{ext}"
-        local.write_bytes(raw_bytes)
-        storage.put(sample_key, local)
+    sample_key = f"voice-samples/{user_id}/{uuid4().hex}{ext}"
+    commit_attempted = False
+    committed = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="voice-sample-", dir=storage_root()) as tmp_name:
+            local = Path(tmp_name) / f"sample{ext}"
+            local.write_bytes(raw_bytes)
+            storage.put(sample_key, local)
 
-    want_default = bool(is_default and status == "ready")
-    if want_default:
-        _clear_teacher_default(db, user.id)
+        _lock_active_teacher(db, user_id)
+        _check_teacher_voice_quota(db, user_id)
+        want_default = bool(is_default and status == "ready")
+        if want_default:
+            _clear_teacher_default(db, user_id)
 
-    voice = TeacherVoice(
-        owner_id=user.id,
-        name=cleaned_name,
-        provider="dashscope",
-        target_model=model_name,
-        provider_voice_id=remote_voice_id,
-        status=status,
-        error="",
-        sample_key=sample_key,
-        sample_seconds=sample_seconds if (sample_seconds and sample_seconds > 0) else None,
-        is_default=want_default,
-    )
-    db.add(voice)
-    db.flush()
-    return voice
+        voice = TeacherVoice(
+            owner_id=user_id,
+            name=cleaned_name,
+            provider="dashscope",
+            target_model=model_name,
+            provider_voice_id=remote_voice_id,
+            status=status,
+            error="",
+            sample_key=sample_key,
+            sample_seconds=sample_seconds if (sample_seconds and sample_seconds > 0) else None,
+            is_default=want_default,
+        )
+        db.add(voice)
+        db.flush()
+        commit_attempted = True
+        db.commit()
+        committed = True
+        return voice
+    except BaseException as exc:
+        if not committed:
+            should_compensate = False
+            if not commit_attempted or isinstance(exc, IntegrityError):
+                if db.in_transaction():
+                    try:
+                        db.rollback()
+                        should_compensate = True
+                    except Exception:  # noqa: BLE001
+                        log.warning(
+                            "Rollback failed after enroll failure for voice %s; skipping destructive cleanup",
+                            remote_voice_id,
+                            exc_info=True,
+                        )
+                else:
+                    should_compensate = True
+            else:
+                if db.in_transaction():
+                    try:
+                        db.rollback()
+                    except Exception:  # noqa: BLE001
+                        pass
+                log.warning(
+                    "Voice enroll commit outcome uncertain for voice %s; preserving sample %s and remote voice",
+                    remote_voice_id,
+                    sample_key,
+                )
+
+            if should_compensate:
+                try:
+                    storage.delete(sample_key)
+                except Exception:  # noqa: BLE001
+                    log.warning("Failed to clean up voice sample %s after enroll failure", sample_key, exc_info=True)
+                try:
+                    _call_dashscope_delete_voice(config, target_model=model_name, voice_id=remote_voice_id)
+                except Exception:  # noqa: BLE001
+                    log.warning("Failed to delete remote voice %s after enroll failure", remote_voice_id, exc_info=True)
+        raise
 
 
 def bind_voice(
@@ -573,13 +654,16 @@ def bind_voice(
     target_model: str = "",
     is_default: bool = True,
 ) -> TeacherVoice:
+    user_id = user.id
     cleaned_name = _clean_voice_name(name)
     cleaned_id = provider_voice_id.strip()
     if not cleaned_id:
         raise ValueError("请填写平台生成的音色 ID")
     if len(cleaned_id) > 200:
         raise ValueError("音色 ID 过长")
-    _check_teacher_voice_quota(db, user.id)
+
+    _lock_active_teacher(db, user_id)
+    _check_teacher_voice_quota(db, user_id)
 
     config = tts.settings(db)
     provider = config["protocol"] if config["base_url"] else "manual"
@@ -588,10 +672,10 @@ def bind_voice(
         cleaned_model = config["model"]
 
     if is_default:
-        _clear_teacher_default(db, user.id)
+        _clear_teacher_default(db, user_id)
 
     voice = TeacherVoice(
-        owner_id=user.id,
+        owner_id=user_id,
         name=cleaned_name,
         provider=provider,
         target_model=cleaned_model,
@@ -608,22 +692,42 @@ def bind_voice(
 
 
 def refresh_voice(db: Session, user: User, voice_id: int) -> TeacherVoice:
-    voice = _get_owned_voice(db, user.id, voice_id)
-    if voice.status != "processing" or voice.provider != "dashscope" or not voice.provider_voice_id:
-        return voice
-    config = tts.settings(db)
+    user_id = user.id
+    try:
+        _require_active_teacher_readonly(db, user_id)
+        voice = _get_owned_voice(db, user_id, voice_id)
+        status = voice.status
+        provider = voice.provider
+        provider_voice_id = voice.provider_voice_id
+        target_model = voice.target_model
+        if status != "processing" or provider != "dashscope" or not provider_voice_id:
+            return voice
+        config = tts.settings(db)
+    finally:
+        if db.in_transaction():
+            db.commit()
+
     if not config["base_url"] or not config["api_key"]:
         return voice
+
     next_status, err_msg = _call_dashscope_query_voice(
         config,
-        target_model=voice.target_model or config["model"],
-        voice_id=voice.provider_voice_id,
+        target_model=target_model or config["model"],
+        voice_id=provider_voice_id,
     )
-    voice.status = next_status
-    voice.error = err_msg
-    voice.updated_at = now()
-    db.flush()
-    return voice
+    try:
+        _lock_active_teacher(db, user_id)
+        current = _get_owned_voice(db, user_id, voice_id, for_update=True)
+        if current.status == "processing" and current.provider_voice_id == provider_voice_id:
+            current.status = next_status
+            current.error = err_msg
+            current.updated_at = now()
+        db.commit()
+        return current
+    except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        raise
 
 
 def update_voice(
@@ -634,14 +738,16 @@ def update_voice(
     name: str | None = None,
     is_default: bool | None = None,
 ) -> TeacherVoice:
-    voice = _get_owned_voice(db, user.id, voice_id)
+    user_id = user.id
+    _lock_active_teacher(db, user_id)
+    voice = _get_owned_voice(db, user_id, voice_id, for_update=True)
     if name is not None:
         voice.name = _clean_voice_name(name)
     if is_default is not None:
         if is_default:
             if voice.status != "ready":
                 raise ValueError("音色尚未就绪，不能设为默认")
-            _clear_teacher_default(db, user.id, exclude_id=voice.id)
+            _clear_teacher_default(db, user_id, exclude_id=voice.id)
             voice.is_default = True
         else:
             voice.is_default = False
@@ -651,28 +757,45 @@ def update_voice(
 
 
 def delete_voice(db: Session, user: User, voice_id: int) -> None:
-    voice = _get_owned_voice(db, user.id, voice_id)
+    user_id = user.id
+    try:
+        _lock_active_teacher(db, user_id)
+        voice = _get_owned_voice(db, user_id, voice_id, for_update=True)
+    except LookupError:
+        if db.in_transaction():
+            db.commit()
+        raise
+    except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        raise
     sample_key = voice.sample_key
     remote_provider = voice.provider
     remote_model = voice.target_model
     remote_voice_id = voice.provider_voice_id
     should_remote_delete = remote_provider == "dashscope" and bool(sample_key) and bool(remote_voice_id)
+    config: SpeechSettings | None = tts.settings(db) if should_remote_delete else None
 
-    db.execute(
-        update(MaterialNarrationSetting)
-        .where(MaterialNarrationSetting.teacher_voice_id == voice.id)
-        .values(voice_mode="auto", teacher_voice_id=None, updated_at=now())
-    )
-    db.delete(voice)
-    db.flush()
+    try:
+        db.execute(
+            update(MaterialNarrationSetting)
+            .where(MaterialNarrationSetting.teacher_voice_id == voice.id)
+            .values(voice_mode="auto", teacher_voice_id=None, updated_at=now())
+        )
+        db.delete(voice)
+        db.commit()
+    except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        raise
 
     if sample_key:
         try:
             get_storage().delete(sample_key)
         except Exception:  # noqa: BLE001
-            pass
-    if should_remote_delete:
-        _call_dashscope_delete_voice(tts.settings(db), target_model=remote_model, voice_id=remote_voice_id)
+            log.warning("Failed to delete voice sample %s", sample_key, exc_info=True)
+    if should_remote_delete and config is not None:
+        _call_dashscope_delete_voice(config, target_model=remote_model, voice_id=remote_voice_id)
 
 
 def preview_voice(
@@ -684,18 +807,27 @@ def preview_voice(
     instruction: str | None = None,
     speed: float | None = None,
 ) -> tuple[bytes, str]:
-    voice = _get_owned_voice(db, user.id, voice_id)
-    if voice.status != "ready":
+    user_id = user.id
+    try:
+        _require_active_teacher_readonly(db, user_id)
+        voice = _get_owned_voice(db, user_id, voice_id)
+        status = voice.status
+        reason = tts.unavailable_reason(db)
+        base = tts.settings(db)
+        compatible = _voice_compatible(voice, base)
+        engine = _apply_voice_override(base, voice, instruction=instruction, speed=speed)
+    finally:
+        if db.in_transaction():
+            db.commit()
+
+    if status != "ready":
         raise ValueError("该音色尚未就绪，暂不能试听")
-    reason = tts.unavailable_reason(db)
     if reason:
         raise tts.SpeechUnavailable(reason)
-    base = tts.settings(db)
-    if not _voice_compatible(voice, base):
+    if not compatible:
         raise ValueError("该音色与当前全站语音协议不兼容")
     sample_text = (text or "").strip() or DEFAULT_PREVIEW_TEXT
     if len(sample_text) > MAX_PREVIEW_CHARS:
         raise ValueError(f"试听文本不能超过 {MAX_PREVIEW_CHARS} 字")
-    engine = _apply_voice_override(base, voice, instruction=instruction, speed=speed)
     payload, stored_format, _ = audio.synthesize_audio_bytes(sample_text, engine)
     return payload, audio.media_type(f"preview.{stored_format}")

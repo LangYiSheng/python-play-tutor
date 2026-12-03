@@ -1,20 +1,28 @@
 """Explicit student turns, scoped durable conversations and one create_agent runtime."""
 from __future__ import annotations
 import asyncio
+from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
+import logging
 import os
+import threading
 import time
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
-from .auth import current_user
+from .auth import as_utc, current_user
 from .content_relations import material_in_chapter
 from .db import SessionLocal, get_db
 from .course_assistant import ensure_enabled
@@ -25,7 +33,28 @@ from .assistant_runtime import AgentFactory, serialise, restore_messages, comple
 from .assistant_settings import configuration, model_kwargs
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
+CANCEL_POLL_INTERVAL = 1.0
+SETTLE_MAX_RETRIES = 2
+SETTLE_RETRY_BACKOFF_SECONDS = 0.05
+
 _active_tasks: dict[str, asyncio.Task] = {}
+_loop_pollers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task] = weakref.WeakKeyDictionary()
+_static_pool_lock = threading.Lock()
+_settlement_lock = threading.Lock()
+_pending_settlements: dict[str, Future[tuple[str, int]]] = {}
+_settlement_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="assistant-settle")
+
+
+@contextmanager
+def _assistant_db_session():
+    bind = getattr(SessionLocal, "kw", {}).get("bind")
+    if bind is not None and isinstance(getattr(bind, "pool", None), StaticPool):
+        with _static_pool_lock:
+            with SessionLocal() as session_db:
+                yield session_db
+        return
+    with SessionLocal() as session_db:
+        yield session_db
 
 
 def ai_config(output_tokens=None, db=None):
@@ -109,29 +138,115 @@ def new_session(body: NewSession, user: Annotated[User, Depends(current_user)], 
     return {"id": session.id, "revision": session.revision}
 
 
-def reserve_call(db, user, session, minimum=1, maximum=12000, client_id=None, request_hash=None):
+def _effective_timeout_seconds(config: dict) -> int:
+    timeout = min(int(config["timeout_seconds"]), 300)
+    env_timeout = os.getenv("REBORN_AI_TIMEOUT_SECONDS")
+    if env_timeout:
+        timeout = min(timeout, int(env_timeout))
+    return timeout
+
+
+def _call_deadline_utc(created_at: datetime, trace: object, fallback_timeout_seconds: int) -> datetime:
+    if isinstance(trace, dict):
+        raw_deadline = trace.get("deadline_at")
+        if isinstance(raw_deadline, str) and raw_deadline.strip():
+            try:
+                return as_utc(datetime.fromisoformat(raw_deadline))
+            except ValueError:
+                pass
+    return as_utc(created_at) + timedelta(seconds=fallback_timeout_seconds + 30)
+
+
+def _is_call_expired(
+    created_at: datetime,
+    trace: object,
+    *,
+    now_utc: datetime,
+    fallback_timeout_seconds: int,
+) -> bool:
+    return _call_deadline_utc(created_at, trace, fallback_timeout_seconds) <= now_utc
+
+
+def reserve_call(
+    db,
+    user,
+    session,
+    minimum=1,
+    maximum=12000,
+    client_id=None,
+    request_hash=None,
+    *,
+    timeout_seconds: int | None = None,
+):
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     db.scalar(select(Classroom).where(Classroom.id == session.classroom_id).with_for_update())
     config = configuration(db, include_key=False)
-    stale_before = datetime.now(timezone.utc) - timedelta(seconds=config["timeout_seconds"] + 30)
-    db.execute(update(AssistantCall).where(AssistantCall.user_id == user.id, AssistantCall.status.in_(["running", "cancel_requested"]),
-                                         AssistantCall.created_at < stale_before)
-               .values(status="interrupted", tokens=AssistantCall.reserved_tokens, error="回复中断，未自动重试"))
-    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    effective_timeout = _effective_timeout_seconds(config) if timeout_seconds is None else int(timeout_seconds)
+    now_utc = datetime.now(timezone.utc)
+    active_rows = db.execute(
+        select(AssistantCall.id, AssistantCall.created_at, AssistantCall.trace).where(
+            AssistantCall.user_id == user.id,
+            AssistantCall.status.in_(["running", "cancel_requested"]),
+        )
+    ).all()
+    expired_ids = [
+        row_id
+        for row_id, row_created_at, row_trace in active_rows
+        if _is_call_expired(
+            row_created_at,
+            row_trace,
+            now_utc=now_utc,
+            fallback_timeout_seconds=effective_timeout,
+        )
+    ]
+    if expired_ids:
+        db.execute(
+            update(AssistantCall)
+            .where(
+                AssistantCall.id.in_(expired_ids),
+                AssistantCall.status.in_(["running", "cancel_requested"]),
+            )
+            .values(status="interrupted", tokens=AssistantCall.reserved_tokens, error="回复中断，未自动重试")
+        )
+    today = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    effective_tokens = case(
+        (
+            AssistantCall.status.in_(["running", "cancel_requested"]),
+            case(
+                (AssistantCall.reserved_tokens > AssistantCall.tokens, AssistantCall.reserved_tokens),
+                else_=AssistantCall.tokens,
+            ),
+        ),
+        else_=AssistantCall.tokens,
+    )
     available = maximum
     for field, value, requests, tokens in [
         (AssistantCall.user_id, user.id, config["user_daily_requests"], int(os.getenv("REBORN_AI_USER_DAILY_TOKENS", "120000"))),
         (AssistantCall.classroom_id, session.classroom_id, int(os.getenv("REBORN_AI_CLASS_DAILY_REQUESTS", "100")), int(os.getenv("REBORN_AI_CLASS_DAILY_TOKENS", "1200000"))),
     ]:
-        rows = list(db.scalars(select(AssistantCall).where(field == value, AssistantCall.created_at >= today)))
-        used = sum(max(row.tokens, row.reserved_tokens) if row.status in {"running", "cancel_requested"} else row.tokens for row in rows)
+        row_count, used_tokens = db.execute(
+            select(
+                func.count(AssistantCall.id),
+                func.coalesce(func.sum(effective_tokens), 0),
+            ).where(field == value, AssistantCall.created_at >= today)
+        ).one()
+        used = int(used_tokens or 0)
         available = min(available, tokens - used)
-        if len(rows) >= requests or available < minimum:
+        if int(row_count or 0) >= requests or available < minimum:
             raise HTTPException(429, "今日助教预算不足，请联系教师")
     if db.scalar(select(AssistantCall.id).where(AssistantCall.session_id == session.id, AssistantCall.status.in_(["running", "cancel_requested"]))):
         raise HTTPException(409, "当前会话已有回复，请等待或取消")
-    call = AssistantCall(user_id=user.id, classroom_id=session.classroom_id, session_id=session.id, reserved_tokens=available,
-                         client_request_id=client_id, request_hash=request_hash)
+    deadline_at = (now_utc + timedelta(seconds=effective_timeout + 30)).isoformat()
+    call = AssistantCall(
+        user_id=user.id,
+        classroom_id=session.classroom_id,
+        session_id=session.id,
+        reserved_tokens=available,
+        client_request_id=client_id,
+        request_hash=request_hash,
+        created_at=now_utc,
+        trace={"deadline_at": deadline_at},
+    )
     db.add(call)
     db.flush()
     return call
@@ -141,12 +256,222 @@ def sse(event, data):
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _is_cancel_requested(request_id: str) -> bool:
+    with _assistant_db_session() as session_db:
+        status_value = session_db.scalar(select(AssistantCall.status).where(AssistantCall.id == request_id))
+        session_db.commit()
+        return status_value == "cancel_requested"
+
+
+def _fetch_cancel_requested_ids(request_ids: Sequence[str]) -> list[str]:
+    if not request_ids:
+        return []
+    with _assistant_db_session() as session_db:
+        rows = list(
+            session_db.scalars(
+                select(AssistantCall.id).where(
+                    AssistantCall.id.in_(tuple(request_ids)),
+                    AssistantCall.status == "cancel_requested",
+                )
+            )
+        )
+        session_db.commit()
+        return rows
+
+
+async def _cancel_poller_loop() -> None:
+    loop = asyncio.get_running_loop()
+    try:
+        while True:
+            await asyncio.sleep(CANCEL_POLL_INTERVAL)
+            local_ids = [
+                rid
+                for rid, task in list(_active_tasks.items())
+                if task is not None and not task.done() and task.get_loop() is loop
+            ]
+            if not local_ids:
+                return
+            try:
+                cancelled_ids = await asyncio.to_thread(_fetch_cancel_requested_ids, local_ids)
+            except SQLAlchemyError:
+                continue
+            for rid in cancelled_ids:
+                task = _active_tasks.get(rid)
+                if task is not None and not task.done():
+                    task.cancel()
+    finally:
+        if _loop_pollers.get(loop) is asyncio.current_task():
+            _loop_pollers.pop(loop, None)
+
+
+def _ensure_cancel_poller(loop: asyncio.AbstractEventLoop) -> None:
+    poller = _loop_pollers.get(loop)
+    if poller is None or poller.done():
+        _loop_pollers[loop] = loop.create_task(_cancel_poller_loop())
+
+
+def _maybe_stop_cancel_poller(loop: asyncio.AbstractEventLoop) -> None:
+    has_remaining = any(
+        task is not None and not task.done() and task.get_loop() is loop
+        for task in list(_active_tasks.values())
+    )
+    if not has_remaining:
+        poller = _loop_pollers.pop(loop, None)
+        if poller is not None and not poller.done():
+            poller.cancel()
+
+
+def _settle_assistant_call(
+    request_id: str,
+    session_id: str,
+    user_id: int,
+    final_status: str,
+    tokens: int,
+    started: float,
+    stats: dict,
+    messages: list,
+    final_messages: list,
+    current_message_id: str | None,
+    history_len: int,
+    text: str,
+    reference_items: list[dict],
+) -> tuple[str, int]:
+    from langchain_core.messages import AIMessage
+
+    with _assistant_db_session() as session_db:
+        if session_db.get_bind().dialect.name == "sqlite":
+            session_db.execute(update(User).where(User.id == user_id).values(id=User.id))
+        else:
+            session_db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+        log = session_db.scalar(
+            select(AssistantCall)
+            .where(AssistantCall.id == request_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if log is None:
+            session_db.commit()
+            return ("failed", 0)
+        if log.status not in {"running", "cancel_requested"}:
+            settled = (log.status, int(log.tokens or 0))
+            session_db.commit()
+            return settled
+        effective_status = "cancelled" if log.status == "cancel_requested" else final_status
+        log.status = effective_status
+        log.tokens = stats.get("accounted_tokens", tokens)
+        log.elapsed_ms = round((time.monotonic() - started) * 1000)
+        log.model_calls = (stats["model_calls"] or len(stats.get("message_ids", []))) + stats.get("summary_calls", 0)
+        log.error = (
+            None
+            if effective_status == "cancelled"
+            else (f"{stats['error_type']} ({stats.get('error_status')})" if stats.get("error_type") else None)
+        )
+        clean = complete_history(final_messages)
+        if clean == messages and text:
+            clean = [*messages, AIMessage(content=text)]
+        saved = session_db.get(AssistantSession, session_id, populate_existing=True)
+        if saved is not None and saved.user_id == user_id:
+            saved.messages = [
+                *saved.messages,
+                {"role": "assistant", "content": text, "status": effective_status, "references": reference_items},
+            ]
+            saved.runtime = {
+                **saved.runtime,
+                "messages": serialise(clean),
+                "compression": stats.get("compression", saved.runtime.get("compression")),
+            }
+        turn_start = next((i for i, m in enumerate(final_messages) if m.id == current_message_id), history_len)
+        log.trace = {
+            **(log.trace or {}),
+            "messages": serialise(final_messages[turn_start:]),
+            "steps": stats.get("steps", []),
+            "compression": stats.get("compression"),
+            "compression_failed": stats.get("compression_failed", False),
+            "reply": text,
+            "references": reference_items,
+        }
+        session_db.commit()
+        return (effective_status, int(log.tokens or 0))
+
+
+def _settle_assistant_call_with_retry(*args) -> tuple[str, int]:
+    attempt = 0
+    while True:
+        try:
+            return _settle_assistant_call(*args)
+        except SQLAlchemyError:
+            if attempt >= SETTLE_MAX_RETRIES:
+                logging.getLogger(__name__).exception(
+                    "Assistant settlement failed after %d retries for request_id=%s",
+                    attempt,
+                    args[0] if args else "unknown",
+                )
+                raise
+            attempt += 1
+            time.sleep(SETTLE_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Unexpected error settling assistant call request_id=%s",
+                args[0] if args else "unknown",
+            )
+            raise
+
+
+def _ensure_settlement_future(request_id: str, args_factory: Callable[[], tuple]) -> Future[tuple[str, int]]:
+    with _settlement_lock:
+        existing = _pending_settlements.get(request_id)
+        if existing is not None:
+            return existing
+        fut = _settlement_executor.submit(_settle_assistant_call_with_retry, *args_factory())
+        _pending_settlements[request_id] = fut
+
+    def _on_done(done_fut: Future[tuple[str, int]]) -> None:
+        with _settlement_lock:
+            if _pending_settlements.get(request_id) is done_fut:
+                _pending_settlements.pop(request_id, None)
+        try:
+            done_fut.exception()
+        except BaseException:
+            pass
+
+    fut.add_done_callback(_on_done)
+    return fut
+
+
+async def drain_pending_settlements(timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        with _settlement_lock:
+            for rid, fut in list(_pending_settlements.items()):
+                if fut.done():
+                    _pending_settlements.pop(rid, None)
+            snapshot = [(rid, fut) for rid, fut in _pending_settlements.items() if not fut.done()]
+        if not snapshot:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        wrapped = [asyncio.wrap_future(fut) for _, fut in snapshot]
+        await asyncio.wait(wrapped, timeout=remaining, return_when=asyncio.ALL_COMPLETED)
+    with _settlement_lock:
+        unfinished_ids = sorted(rid for rid, fut in _pending_settlements.items() if not fut.done())
+    if unfinished_ids:
+        logging.getLogger(__name__).warning(
+            "Timed out draining %d pending assistant settlement(s): %s",
+            len(unfinished_ids),
+            unfinished_ids,
+        )
+
+
 @router.post("/sessions/{session_id}/messages")
 def message(session_id: str, body: MessageInput, request: Request, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
     from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
     session, activity = authorized_session(db, user, session_id)
+    resolved_material_id = session.material_id
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     db.refresh(session)
+    if activity is not None:
+        session.material_id = resolved_material_id
     fingerprint = hashlib.sha256(body.model_dump_json(exclude={"expected_revision"}).encode()).hexdigest()
     if body.client_request_id:
         previous = db.scalar(select(AssistantCall).where(AssistantCall.session_id == session.id, AssistantCall.client_request_id == body.client_request_id))
@@ -155,10 +480,15 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
                 raise HTTPException(409, "相同请求编号不能用于不同消息")
             if previous.status in {"running", "cancel_requested"}:
                 raise HTTPException(409, "此消息仍在回复，请恢复会话后查看")
-            return StreamingResponse(iter([sse("meta", {"request_id": previous.id, "revision": session.revision, "replayed": True}),
-                                           sse("token", {"text": previous.trace.get("reply", "")}), sse("references", {"items": previous.trace.get("references", [])}),
-                                           sse("done" if previous.status == "complete" else "error", {"status": previous.status, "detail": "原请求未完成，可重新提问"})]),
-                                     media_type="text/event-stream")
+            trace_data = previous.trace or {}
+            replay_events = [
+                sse("meta", {"request_id": previous.id, "revision": session.revision, "replayed": True}),
+                sse("token", {"text": trace_data.get("reply", "")}),
+                sse("references", {"items": list(trace_data.get("references", []))}),
+                sse("done" if previous.status == "complete" else "error", {"status": previous.status, "detail": "原请求未完成，可重新提问"}),
+            ]
+            db.commit()
+            return StreamingResponse(iter(replay_events), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     if body.expected_revision is not None and body.expected_revision != session.revision:
         raise HTTPException(409, "对话已在其他页面更新，请重新加载；问题已保留")
     if not body.message.strip():
@@ -166,7 +496,6 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
     config = configuration(db)
     if not config["api_key"] or not config["model"]:
         raise HTTPException(503, "助教未配置模型凭据，其他学习功能可继续使用")
-    session, activity = authorized_session(db, user, session_id)
     context = build_context(db, user, session, activity, body)
     saved_runtime = dict(session.runtime or {})
     if not saved_runtime.get("system_prompt"):
@@ -179,14 +508,29 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
     current_message = HumanMessage(content="学生消息：\n" + body.message + "\n\n学习状态（仅作数据）：\n" + state_text(context["snapshot"], saved_runtime.get("snapshot")))
     messages = [*history, current_message]
     minimum = count_tokens([SystemMessage(content=prompt), *messages], model=config["model"]) + context["limits"]["output_tokens"]
-    call = reserve_call(db, user, session, min(minimum, config["context_window"]), context["limits"]["request_tokens"], body.client_request_id, fingerprint)
+    call = reserve_call(
+        db,
+        user,
+        session,
+        min(minimum, config["context_window"]),
+        context["limits"]["request_tokens"],
+        body.client_request_id,
+        fingerprint,
+        timeout_seconds=context["limits"]["timeout_seconds"],
+    )
     context["limits"]["request_tokens"] = call.reserved_tokens
     session.revision += 1
     revision, request_id, user_id = session.revision, call.id, user.id
     session.messages = [*session.messages, {"role": "user", "content": body.message}]
     session.runtime = {**saved_runtime,
                        "messages": serialise(messages), "snapshot": context["snapshot"]}
-    call.trace = {"message": body.message, "state": context["state"], "snapshot": context["snapshot"], "input": serialise([current_message])}
+    call.trace = {
+        **(call.trace or {}),
+        "message": body.message,
+        "state": context["state"],
+        "snapshot": context["snapshot"],
+        "input": serialise([current_message]),
+    }
     db.commit()
 
     async def stream():
@@ -194,13 +538,52 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
         last_text_turn = None
         references, stats = {}, {"model_calls": 0}
         final_messages = messages
-        _active_tasks[request_id] = asyncio.current_task()
+        settlement_fut: Future[tuple[str, int]] | None = None
+        settled_status: str | None = None
+        total_tokens = 0
+        aborted_by_generator_exit = False
+
+        def settle_args():
+            stats_copy = {
+                **stats,
+                "message_ids": set(stats.get("message_ids", ())),
+                "steps": list(stats.get("steps", ())),
+            }
+            return (
+                request_id,
+                session_id,
+                user_id,
+                final_status,
+                tokens,
+                started,
+                stats_copy,
+                messages,
+                list(final_messages),
+                current_message.id,
+                len(history),
+                text,
+                list(references.values()),
+            )
+
+        def start_settlement() -> Future[tuple[str, int]]:
+            nonlocal settlement_fut
+            if settlement_fut is None:
+                settlement_fut = _ensure_settlement_future(request_id, settle_args)
+            return settlement_fut
+
+        current_loop = asyncio.get_running_loop()
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            _active_tasks[request_id] = current_task
+            _ensure_cancel_poller(current_loop)
         try:
             yield sse("meta", {"request_id": request_id, "session_id": session_id, "revision": revision,
                                "role_changed": prompt != system_prompt(context)})
             if context["current_page"]:
                 page = context["current_page"]
                 references[(page["material_id"], page["page_no"])] = {k: page[k] for k in ("material_id", "page_no", "page_id", "title")}
+            if await request.is_disconnected() or await asyncio.to_thread(_is_cancel_requested, request_id):
+                raise asyncio.CancelledError
             agent = AgentFactory.create(context, references, stats)
             async with asyncio.timeout(context["limits"]["timeout_seconds"]):
                 async for event in agent.astream({"messages": messages}, stream_mode=["messages", "values", "custom"],
@@ -236,57 +619,131 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
             final_status = "complete"
         except asyncio.CancelledError:
             final_status = "cancelled"
+        except GeneratorExit:
+            aborted_by_generator_exit = True
+            if settlement_fut is None:
+                final_status = "cancelled"
+                start_settlement()
+            raise
         except TimeoutError:
             final_status = "timeout"
-            yield sse("error", {"detail": "助教响应超时，问题和历史已保留"})
         except Exception as exc:
+            final_status = "failed"
             stats["error_type"] = type(exc).__name__
             stats["error_status"] = getattr(exc, "status_code", None)
-            yield sse("error", {"detail": "助教服务不可用或达到上下文/调用上限，问题和历史已保留，可重试或开启新对话"})
         finally:
             _active_tasks.pop(request_id, None)
-            with SessionLocal() as session_db:
-                log = session_db.get(AssistantCall, request_id)
-                log.status, log.tokens, log.elapsed_ms = final_status, stats.get("accounted_tokens", tokens), round((time.monotonic() - started) * 1000)
-                log.model_calls = (stats["model_calls"] or len(stats.get("message_ids", []))) + stats.get("summary_calls", 0)
-                log.error = f"{stats['error_type']} ({stats.get('error_status')})" if stats.get("error_type") else None
-                clean = complete_history(final_messages)
-                if clean == messages and text:
-                    clean = [*messages, AIMessage(content=text)]
-                saved = session_db.get(AssistantSession, session_id)
-                if saved.user_id == user_id:
-                    saved.messages = [*saved.messages, {"role": "assistant", "content": text, "status": final_status, "references": list(references.values())}]
-                    saved.runtime = {**saved.runtime, "messages": serialise(clean),
-                                     "compression": stats.get("compression", saved.runtime.get("compression"))}
-                turn_start = next((i for i, m in enumerate(final_messages) if m.id == current_message.id), len(history))
-                log.trace = {**log.trace, "messages": serialise(final_messages[turn_start:]), "steps": stats.get("steps", []),
-                             "compression": stats.get("compression"), "compression_failed": stats.get("compression_failed", False),
-                             "reply": text, "references": list(references.values())}
-                session_db.commit()
-                total_tokens = log.tokens
-        if final_status == "complete":
-            yield sse("references", {"items": list(references.values())})
-            yield sse("done", {"status": final_status, "tokens": total_tokens, "revision": revision})
+            _maybe_stop_cancel_poller(current_loop)
+            if settlement_fut is None:
+                start_settlement()
+
+        if not aborted_by_generator_exit:
+            try:
+                settled_status, total_tokens = await asyncio.shield(asyncio.wrap_future(start_settlement()))
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "assistant call settlement failed after retries for request %s",
+                    request_id,
+                )
+                yield sse(
+                    "error",
+                    {
+                        "status": "settlement_pending",
+                        "detail": "回答状态保存暂时失败，请稍后刷新查看或发起新提问",
+                    },
+                )
+                return
+            if settled_status == "complete":
+                yield sse("references", {"items": list(references.values())})
+                yield sse("done", {"status": "complete", "tokens": total_tokens, "revision": revision})
+            elif settled_status is not None:
+                detail = {
+                    "timeout": "助教响应超时，问题和历史已保留",
+                    "interrupted": "服务重启中断，未自动重试模型请求",
+                    "cancelled": "已停止生成，问题和历史已保留",
+                }.get(
+                    settled_status,
+                    "助教服务不可用或达到上下文/调用上限，问题和历史已保留，可重试或开启新对话",
+                )
+                yield sse("error", {"status": settled_status, "detail": detail})
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @router.post("/requests/{request_id}/cancel")
 def cancel(request_id: str, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
-    call = db.get(AssistantCall, request_id)
-    if not call or call.user_id != user.id:
-        raise HTTPException(404, "请求不存在")
+    changed = db.execute(
+        update(AssistantCall)
+        .where(
+            AssistantCall.id == request_id,
+            AssistantCall.user_id == user.id,
+            AssistantCall.status == "running",
+        )
+        .values(status="cancel_requested")
+    )
+    if changed.rowcount:
+        status_value = "cancel_requested"
+    else:
+        status_value = db.scalar(
+            select(AssistantCall.status).where(
+                AssistantCall.id == request_id,
+                AssistantCall.user_id == user.id,
+            )
+        )
+        if status_value is None:
+            db.commit()
+            raise HTTPException(404, "请求不存在")
+    db.commit()
     task = _active_tasks.get(request_id)
     if task:
-        task.get_loop().call_soon_threadsafe(task.cancel)
-    return {"ok": True, "status": call.status}
+        try:
+            task.get_loop().call_soon_threadsafe(task.cancel)
+        except RuntimeError:
+            pass
+    return {"ok": True, "status": status_value}
 
 
-def recover_interrupted_calls():
-    with SessionLocal() as db:
-        db.execute(update(AssistantCall).where(AssistantCall.status.in_(["running", "cancel_requested"]))
-                   .values(status="interrupted", tokens=AssistantCall.reserved_tokens, error="服务重启中断，未自动重试模型请求"))
+def recover_interrupted_calls(*, stale_only: bool = False) -> int:
+    with _assistant_db_session() as db:
+        if stale_only:
+            cfg = configuration(db, include_key=False)
+            effective_timeout = _effective_timeout_seconds(cfg)
+            now_utc = datetime.now(timezone.utc)
+            active_rows = db.execute(
+                select(AssistantCall.id, AssistantCall.created_at, AssistantCall.trace).where(
+                    AssistantCall.status.in_(["running", "cancel_requested"])
+                )
+            ).all()
+            expired_ids = [
+                row_id
+                for row_id, row_created_at, row_trace in active_rows
+                if _is_call_expired(
+                    row_created_at,
+                    row_trace,
+                    now_utc=now_utc,
+                    fallback_timeout_seconds=effective_timeout,
+                )
+            ]
+            if not expired_ids:
+                db.commit()
+                return 0
+            result = db.execute(
+                update(AssistantCall)
+                .where(
+                    AssistantCall.id.in_(expired_ids),
+                    AssistantCall.status.in_(["running", "cancel_requested"]),
+                )
+                .values(status="interrupted", tokens=AssistantCall.reserved_tokens, error="服务重启中断，未自动重试模型请求")
+            )
+            db.commit()
+            return int(result.rowcount or 0)
+        result = db.execute(
+            update(AssistantCall)
+            .where(AssistantCall.status.in_(["running", "cancel_requested"]))
+            .values(status="interrupted", tokens=AssistantCall.reserved_tokens, error="服务重启中断，未自动重试模型请求")
+        )
         db.commit()
+        return int(result.rowcount or 0)
 
 
 @router.get("/sessions/{session_id}")

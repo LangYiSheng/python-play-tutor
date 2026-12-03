@@ -23,6 +23,7 @@ import { courseStudioApi, useCourseStudioJobs, type KnowledgeOverview, type Cour
 import { materialKindLabel } from "@/lib/material-kind";
 import type { Chapter, Course, Material } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { ChapterTree } from "./chapter-tree";
 import { CoursewareTourDialog, type CoursewareTourTarget } from "./courseware-tour";
 import { DropImportOverlay, filterUploadableCourseFiles, uploadMaterialsBatch } from "./drop-import-overlay";
@@ -158,6 +159,8 @@ function CoursewareInner({
   const [listening, setListening] = useState<Material | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
+  const previewSeqRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchSkipped, setBatchSkipped] = useState<{ filename: string; reason: string }[]>([]);
@@ -171,6 +174,7 @@ function CoursewareInner({
   } | null>(null);
   const [urlSearch, setUrlSearch] = useState(() => routeSearch ?? location.search);
   const appliedDeepLinkRef = useRef<string | null>(null);
+  const cancelledPreviewForLinkRef = useRef<string | null>(null);
   const dragDepth = useRef(0);
 
   useEffect(() => {
@@ -182,6 +186,7 @@ function CoursewareInner({
   useEffect(() => {
     const onPopState = () => {
       appliedDeepLinkRef.current = null;
+      cancelledPreviewForLinkRef.current = null;
       setUrlSearch(location.search);
     };
     window.addEventListener("popstate", onPopState);
@@ -211,14 +216,42 @@ function CoursewareInner({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const materials: Material[] = Array.isArray(matResource.data)
-    ? matResource.data
-    : matResource.data?.items ?? [];
+  const [polledMaterialsSnapshot, setPolledMaterialsSnapshot] = useState<{
+    base: MaterialsPayload | null;
+    data: MaterialsPayload;
+  } | null>(null);
+  const materialsReloadGenRef = useRef(0);
+  const prevMatDataRef = useRef(matResource.data);
+  const matResourceDataRef = useRef(matResource.data);
+  matResourceDataRef.current = matResource.data;
+
+  if (prevMatDataRef.current !== matResource.data) {
+    prevMatDataRef.current = matResource.data;
+    materialsReloadGenRef.current += 1;
+    if (polledMaterialsSnapshot !== null) {
+      setPolledMaterialsSnapshot(null);
+    }
+  }
+
+  const effectiveMaterialsPayload =
+    polledMaterialsSnapshot && polledMaterialsSnapshot.base === matResource.data
+      ? polledMaterialsSnapshot.data
+      : matResource.data;
+
+  const materials: Material[] = Array.isArray(effectiveMaterialsPayload)
+    ? effectiveMaterialsPayload
+    : effectiveMaterialsPayload?.items ?? [];
   const chapters = course.data?.chapters ?? [];
+
+  const reloadMaterials = useCallback(() => {
+    materialsReloadGenRef.current += 1;
+    setPolledMaterialsSnapshot(null);
+    matResource.reload();
+  }, [matResource.reload]);
 
   function reloadAll() {
     course.reload();
-    matResource.reload();
+    reloadMaterials();
     knowledge.reload();
   }
 
@@ -247,12 +280,46 @@ function CoursewareInner({
     materialDelete.ask([m]);
   }
 
-  useEffect(() => {
-    if (materials.some((m) => m.status === "queued" || m.status === "processing")) {
-      const timer = window.setTimeout(matResource.reload, 2500);
-      return () => window.clearTimeout(timer);
-    }
-  }, [materials, matResource.reload]);
+  const hasConvertingMaterials = useMemo(
+    () => materials.some((m) => m.status === "queued" || m.status === "processing"),
+    [materials],
+  );
+  useVisibilityPoll(
+    async (signal) => {
+      const gen = materialsReloadGenRef.current;
+      const base = matResourceDataRef.current;
+      const next = await api.get<MaterialsPayload>(
+        scoped("/teacher/materials", courseId),
+        signal,
+      );
+      if (signal.aborted || materialsReloadGenRef.current !== gen) return;
+      setPolledMaterialsSnapshot({ base, data: next });
+    },
+    {
+      enabled: hasConvertingMaterials,
+      intervalMs: 2500,
+      immediate: false,
+      scopeKey: courseId,
+    },
+  );
+
+  const cancelPreviewRequest = useCallback(() => {
+    previewSeqRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setPreviewBusy(false);
+    setPreviewError("");
+    setPreviewData(null);
+  }, []);
+
+  useEffect(
+    () => () => {
+      previewSeqRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    },
+    [],
+  );
 
   const activeMaterial = materials.find((m) => m.id === selectedMaterialId) ?? null;
   const activeChapterId = selectedChapterId ?? chapters[0]?.id ?? null;
@@ -331,15 +398,37 @@ function CoursewareInner({
   }
 
   async function previewMaterial(m: Material) {
+    previewAbortRef.current?.abort();
+    const seq = previewSeqRef.current + 1;
+    previewSeqRef.current = seq;
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setPreviewBusy(true);
     setPreviewError("");
     try {
-      const result = await api.get<MaterialPreview>(scoped(`/teacher/materials/${m.id}`, courseId));
+      const result = await api.get<MaterialPreview>(
+        scoped(`/teacher/materials/${m.id}`, courseId),
+        controller.signal,
+      );
+      if (controller.signal.aborted || previewSeqRef.current !== seq) return;
       setPreviewData(result);
     } catch (e) {
+      if (
+        controller.signal.aborted ||
+        previewSeqRef.current !== seq ||
+        (typeof e === "object" &&
+          e !== null &&
+          "name" in e &&
+          (e as { name?: unknown }).name === "AbortError")
+      ) {
+        return;
+      }
       setPreviewError(errorMessage(e));
     } finally {
-      setPreviewBusy(false);
+      if (previewSeqRef.current === seq) {
+        previewAbortRef.current = null;
+        setPreviewBusy(false);
+      }
     }
   }
 
@@ -374,21 +463,29 @@ function CoursewareInner({
     const nextSearch = url.search;
     history.replaceState(history.state, "", `${url.pathname}${nextSearch}`);
     appliedDeepLinkRef.current = null;
+    cancelledPreviewForLinkRef.current = null;
     setUrlSearch(nextSearch);
   }, []);
 
   useEffect(() => {
     const { materialId, pageNo } = parseCoursewareRouteParams(urlSearch);
     if (!materialId) {
+      appliedDeepLinkRef.current = null;
+      cancelledPreviewForLinkRef.current = null;
       setMissingMaterialNotice(null);
       return;
     }
-    const linkKey = `${materialId}:${pageNo ?? ""}:${urlSearch}`;
+    const linkKey = `${courseId}:${materialId}:${pageNo ?? ""}:${urlSearch}`;
     if (appliedDeepLinkRef.current === linkKey) return;
+    if (cancelledPreviewForLinkRef.current !== linkKey) {
+      cancelledPreviewForLinkRef.current = linkKey;
+      cancelPreviewRequest();
+    }
     if (matResource.loading || matResource.data === null || matResource.error) return;
     const target = materials.find((m) => m.id === materialId);
     if (!target) {
       appliedDeepLinkRef.current = linkKey;
+      cancelPreviewRequest();
       setSelectedMaterialId(null);
       setRequestedPage(null);
       toggleTree(true);
@@ -396,6 +493,7 @@ function CoursewareInner({
       return;
     }
     appliedDeepLinkRef.current = linkKey;
+    cancelPreviewRequest();
     setMissingMaterialNotice(null);
     setRequestedTab(null);
     setSelectedMaterialId(target.id);
@@ -409,9 +507,10 @@ function CoursewareInner({
     if (pageNo !== null) {
       setRequestedPage((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
     }
-  }, [urlSearch, materials, matResource.loading, matResource.data, matResource.error, knowledge.reload]);
+  }, [courseId, urlSearch, materials, matResource.loading, matResource.data, matResource.error, knowledge.reload, cancelPreviewRequest]);
 
   function openMaterial(mat: Material, cid?: number | null, preserveIntent = false) {
+    cancelPreviewRequest();
     setMissingMaterialNotice(null);
     if (!preserveIntent) {
       setRequestedTab(null);
@@ -595,6 +694,7 @@ function CoursewareInner({
               selectedChapterId={activeMaterial ? null : activeChapterId}
               selectedMaterialId={activeMaterial?.id ?? null}
               onSelectChapter={(cid) => {
+                cancelPreviewRequest();
                 setMissingMaterialNotice(null);
                 setRequestedTab(null);
                 setSelectedChapterId(cid);
@@ -764,7 +864,15 @@ function CoursewareInner({
       <MaterialDialog editor={editor} course={course} />
       {attachChapter && <AttachMaterial courseId={courseId} chapter={attachChapter} materials={materials}
         onClose={() => setAttachChapter(null)} onAttached={() => { setAttachChapter(null); reloadAll(); }} />}
-      {previewData && <MaterialViewer material={previewData} onClose={() => setPreviewData(null)} />}
+      {previewData && (
+        <MaterialViewer
+          material={previewData}
+          onClose={() => {
+            cancelPreviewRequest();
+            setPreviewData(null);
+          }}
+        />
+      )}
       {listening && (
         <NarrationPlayer
           key={`${courseId}:${listening.id}`}

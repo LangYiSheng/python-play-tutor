@@ -306,9 +306,10 @@ describe("inline exercise living textbook flow", () => {
 
     // Next item in unified flow after Slide 2 is Exercise 501
     await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    });
     expect(wrapper.get(".inline-exercise-card").text()).toContain(
       "变量规则随堂小测",
     );

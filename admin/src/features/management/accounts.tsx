@@ -2,8 +2,8 @@ import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { ListEmpty } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { useState, type FormEvent } from "react";
-import { Ban, CircleCheck, Ellipsis, KeyRound, Pencil, Plus, Trash2, UserPlus } from "lucide-react";
-import { ErrorNotice, PageHeader, Pager, TableSearch } from "@/components/common";
+import { Ban, CircleCheck, Ellipsis, KeyRound, Pencil, Plus, Search, Trash2, UserPlus } from "lucide-react";
+import { ErrorNotice, PageHeader, Pager } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
 import { PasswordInput } from "@/components/password-input";
 import { SelectField } from "@/components/select-field";
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, token } from "@/lib/api";
+import { useDebouncedQuery } from "@/lib/use-debounced-query";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 import type { User } from "@/lib/types";
@@ -45,10 +46,19 @@ function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChang
   const [editing, setEditing] = useState<AccountEdit | null>(null);
   const [addingStudent, setAddingStudent] = useState(false);
   const [selectedClass, setSelectedClass] = useState("all");
+  const queryDebounce = useDebouncedQuery(query, { scopeKey: `${role}:${selectedClass}` });
+  const committedQuery = queryDebounce.committed;
+  const [prevCommittedQuery, setPrevCommittedQuery] = useState(committedQuery);
+  let effectivePage = page;
+  if (prevCommittedQuery !== committedQuery) {
+    setPrevCommittedQuery(committedQuery);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
+  }
   const classes = useResource<{ id: number; name: string; teacher_name: string; status: string }[]>(
     teacher ? null : "/teacher/classrooms/management",
   );
-  const params = new URLSearchParams({ role, q: query.trim(), page: String(page), size: String(size) });
+  const params = new URLSearchParams({ role, q: committedQuery.trim(), page: String(effectivePage), size: String(size) });
   if (selectedClass !== "all") params.set("classroom_id", selectedClass);
   const accounts = useResource<AccountList>(`/admin/accounts?${params}`);
   return <>
@@ -57,7 +67,22 @@ function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChang
         : <Button onClick={() => setAddingStudent(true)}><UserPlus />添加学生</Button>}
     </PageHeader>
     <div className="mb-4 flex flex-wrap items-center gap-2">
-      <TableSearch label={`搜索姓名或${numberLabel}`} value={query} onValueChange={value => { setQuery(value); setPage(1); }} />
+      <div className="search">
+        <Search size={16} aria-hidden="true" />
+        <Input
+          aria-label={`搜索姓名或${numberLabel}`}
+          placeholder={`搜索姓名或${numberLabel}`}
+          value={query}
+          {...queryDebounce.compositionProps}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              queryDebounce.flush();
+            }
+          }}
+          onChange={e => setQuery(e.target.value)}
+        />
+      </div>
       {!teacher && <SelectField aria-label="筛选班级" value={selectedClass} onValueChange={value => { setSelectedClass(value); setPage(1); }}>
         <option value="all">全部班级</option>
         {classes.data?.map(c => <option key={c.id} value={c.id}>{`${c.teacher_name} | ${c.name}${c.status === "archived" ? "（已归档）" : ""}`}</option>)}
@@ -104,9 +129,9 @@ function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChang
           </DropdownMenu>
         </div>}</TableCell>
       </TableRow>;})}</TableBody></ManagementTable>
-      <Pager total={accounts.data.total} page={page} size={size} onPage={setPage} onSize={v => { setPage(1); setSize(v); }} />
+      <Pager total={accounts.data.total} page={effectivePage} size={size} onPage={setPage} onSize={v => { setPage(1); setSize(v); }} />
     </> : <div className="surface">
-      <ListEmpty title={teacher ? "暂无教师账号" : "暂无学生账号"} filtered={Boolean(query.trim()) || selectedClass !== "all"} reset={() => { setQuery(""); setSelectedClass("all"); setPage(1); }} action={teacher && <Button onClick={() => setEditing({action:"create"})}>创建教师账号</Button>} />
+      <ListEmpty title={teacher ? "暂无教师账号" : "暂无学生账号"} filtered={Boolean(query.trim()) || Boolean(committedQuery.trim()) || selectedClass !== "all"} reset={() => { setQuery(""); queryDebounce.flush(""); setSelectedClass("all"); setPage(1); }} action={teacher && <Button onClick={() => setEditing({action:"create"})}>创建教师账号</Button>} />
     </div>)}
     {addingStudent && <AddStudentDialog onClose={() => setAddingStudent(false)} onAdded={accounts.reload} />}
     {editing && <AccountDialog edit={editing} onClose={() => setEditing(null)} onSaved={message => {

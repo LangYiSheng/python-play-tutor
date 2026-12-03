@@ -39,9 +39,14 @@
     <p v-if="!allowed" class="assistant-service-notice" role="status">
       本活动未开放助教，可以继续独立学习。
     </p>
-    <p v-else-if="!available" class="assistant-service-notice" role="status">
-      {{ unavailable || "助教暂不可用，可以继续阅读或练习。" }}
-    </p>
+    <div v-else-if="active && !checkingStatus && !available" class="assistant-service-notice" role="status">
+      <span>{{ unavailable || "助教暂不可用，可以继续阅读或练习。" }}</span>
+      <button type="button" class="assistant-retry" aria-label="重试连接助教" @click="retryHydration">重试</button>
+    </div>
+    <div v-else-if="active && !checkingStatus && historyLoadFailed" class="assistant-service-notice" role="status">
+      <span>历史会话暂时无法加载，可重试恢复或创建新对话。</span>
+      <button type="button" class="assistant-retry" aria-label="重试恢复历史会话" @click="retryHydration">重试</button>
+    </div>
     <p v-if="roleChanged" class="assistant-service-notice">角色设置已更新，开启新对话后生效。</p>
     <div v-if="activeContextLabel" class="assistant-context-chip" role="status">
       <GameIcon name="practice" />
@@ -65,7 +70,7 @@
         v-model="question"
         placeholder="向助教提问"
         rows="2"
-        :disabled="!available || !allowed || busy || startingConversation"
+        :disabled="(active && !checkingStatus && !available) || !allowed || busy || startingConversation"
         @keydown="composerKeydown"
         :aria-invalid="overLimit ? 'true' : undefined"
         :aria-describedby="overLimit ? `${inputId}-error` : undefined"
@@ -79,7 +84,7 @@
           class="primary assistant-send"
           aria-label="发送"
           title="发送"
-          :disabled="!available || !allowed || startingConversation || !question.trim() || overLimit"
+          :disabled="(active && !checkingStatus && !available) || !allowed || startingConversation || !question.trim() || overLimit"
         >
           <GameIcon name="arrowUp" />
         </button>
@@ -87,6 +92,29 @@
     </form>
   </section>
 </template>
+<script lang="ts">
+import { api } from "../../shared/api";
+
+let inFlightAssistantStatus: {
+  identityKey: string;
+  promise: Promise<{ available: boolean; reason: string }>;
+} | null = null;
+
+function fetchAssistantStatusSingleflight(identityKey: string) {
+  if (inFlightAssistantStatus && inFlightAssistantStatus.identityKey === identityKey) {
+    return inFlightAssistantStatus.promise;
+  }
+  const promise = api
+    .get<{ available: boolean; reason: string }>("/assistant/status")
+    .finally(() => {
+      if (inFlightAssistantStatus?.promise === promise) {
+        inFlightAssistantStatus = null;
+      }
+    });
+  inFlightAssistantStatus = { identityKey, promise };
+  return promise;
+}
+</script>
 <script setup lang="ts">
 import { useCharacterImage } from "../../shared/characterImage";
 import GameIcon from "../../shared/GameIcon.vue";
@@ -94,29 +122,33 @@ import AssistantMarkdown from "./AssistantMarkdown.vue";
 import CharacterSprite from "../../shared/CharacterSprite.vue";
 import type { Npc } from "../../shared/types";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { api, notify } from "../../shared/api";
+import { ApiError, notify, withGetSignal } from "../../shared/api";
 import "./assistantUi.css";
 import { randomUUID } from "../../shared/uuid";
 import type { AssistantState, ReadInteractiveState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
-const props = defineProps<{
-  activityId?: string;
-  materialId?: number;
-
-  allowed: boolean;
-  pageNo?: number;
-  videoTime?: number;
-  code?: string;
-  state?: AssistantState;
-  contextLabel?: string;
-  readInteractiveState?: ReadInteractiveState;
-  roleName: string;
-  portraitUrl?: string;
-  sprite?: Npc["sprite"];
-}>();
+const props = withDefaults(
+  defineProps<{
+    active?: boolean;
+    activityId?: string;
+    materialId?: number;
+    allowed: boolean;
+    pageNo?: number;
+    videoTime?: number;
+    code?: string;
+    state?: AssistantState;
+    contextLabel?: string;
+    readInteractiveState?: ReadInteractiveState;
+    roleName: string;
+    portraitUrl?: string;
+    sprite?: Npc["sprite"];
+  }>(),
+  { active: true },
+);
 const emit = defineEmits<{ cite: [materialId: number, page: number]; clearContext: [] }>();
 const session = useSession(),
   available = ref(false),
+  checkingStatus = ref(false),
   unavailable = ref(""),
   question = ref(""),
   textareaRef = ref<HTMLTextAreaElement>(),
@@ -176,49 +208,177 @@ async function setComposerDraft(options?: {
   textareaRef.value?.focus();
 }
 defineExpose({ setComposerDraft, clearContext });
+const hydrationPhase = ref<"idle" | "loading" | "ready" | "error">("idle"),
+  historyLoadFailed = ref(false);
 let sessionId = "",
   requestId = "",
   controller: AbortController | undefined,
+  restoreController: AbortController | undefined,
+  remoteHydrationTask: Promise<void> | undefined,
+  hydratedTargetKey = "",
+  loadingTargetKey = "",
+  activeStreamFlush: ((scrollNow?: boolean) => void) | undefined,
   generation = 0;
-async function restore() {
-  const current = ++generation;
+
+function resetSessionState() {
+  ++generation;
+  restoreController?.abort();
+  restoreController = undefined;
+  remoteHydrationTask = undefined;
+  hydratedTargetKey = "";
+  loadingTargetKey = "";
+  hydrationPhase.value = "idle";
+  historyLoadFailed.value = false;
   cancel();
   sessionId = "";
-  revision = 0; roleChanged.value = false;
+  revision = 0;
+  roleChanged.value = false;
   available.value = false;
-  unavailable.value = "正在连接助教…";
+  checkingStatus.value = false;
+  unavailable.value = props.active ? "正在连接助教…" : "";
   question.value = "";
   localContextLabel.value = "";
   contextClearedLocally.value = false;
   messages.value = [];
   startingConversation.value = false;
   copiedIndex.value = null;
-  const key = storageKey.value;
-  try {
-    const s = await api.get<{ available: boolean; reason: string }>(
-      "/assistant/status",
-    );
-    if (current !== generation) return;
-    available.value = s.available;
-    unavailable.value = s.reason;
-  } catch {
-    if (current !== generation) return;
-    unavailable.value = "助教服务暂时不可用";
-  }
-  if (current !== generation) return;
-  const savedId = sessionStorage.getItem(key) ?? "";
-  if (!savedId) return;
-  try {
-    const saved = await api.get<{ revision: number; role_changed: boolean; messages: { role: string; content: string; references?: Citation[] }[] }>(`/assistant/sessions/${savedId}`);
-    if (current !== generation) return;
-    sessionId = savedId;
-    revision = saved.revision ?? 0; roleChanged.value = saved.role_changed ?? false;
-    messages.value = saved.messages.filter(m => m.role === "user" || m.role === "assistant").map(m => ({ role: m.role, text: m.content, references: m.references }));
-  } catch {
-    // Keep the recovery pointer when history is temporarily unavailable.
+  if (props.active) {
+    void ensureHydrated();
   }
 }
+
+function retryHydration() {
+  if (checkingStatus.value || busy.value || startingConversation.value || !props.allowed) return;
+  hydratedTargetKey = "";
+  hydrationPhase.value = "idle";
+  void ensureHydrated();
+}
+
+function ensureHydrated(): Promise<void> {
+  const key = storageKey.value;
+  if (hydrationPhase.value === "ready" && hydratedTargetKey === key) {
+    return Promise.resolve();
+  }
+  if (remoteHydrationTask && loadingTargetKey === key) {
+    return remoteHydrationTask;
+  }
+  loadingTargetKey = key;
+  const current = generation;
+  restoreController?.abort();
+  const activeRestore = new AbortController();
+  restoreController = activeRestore;
+  hydrationPhase.value = "loading";
+  checkingStatus.value = true;
+  historyLoadFailed.value = false;
+  unavailable.value = "正在连接助教…";
+  const identityKey = `${api.token() ?? ""}:${session.user?.id ?? ""}:${session.classroomId ?? ""}`;
+
+  const task = (async () => {
+    let statusOk = false;
+    try {
+      const s = await fetchAssistantStatusSingleflight(identityKey);
+      if (current !== generation || activeRestore.signal.aborted) return;
+      available.value = s.available;
+      unavailable.value = s.reason;
+      statusOk = s.available;
+    } catch {
+      if (current !== generation || activeRestore.signal.aborted) return;
+      available.value = false;
+      unavailable.value = "助教服务暂时不可用";
+    } finally {
+      if (current === generation && !activeRestore.signal.aborted) {
+        checkingStatus.value = false;
+      }
+    }
+    if (current !== generation || activeRestore.signal.aborted) return;
+    if (!statusOk) {
+      hydrationPhase.value = "error";
+      hydratedTargetKey = "";
+      return;
+    }
+    const savedId = sessionStorage.getItem(key) ?? "";
+    if (!savedId || sessionId) {
+      historyLoadFailed.value = false;
+      hydrationPhase.value = "ready";
+      hydratedTargetKey = key;
+      return;
+    }
+    try {
+      const saved = await withGetSignal(activeRestore.signal, () =>
+        api.get<{ revision: number; role_changed: boolean; messages: { role: string; content: string; references?: Citation[] }[] }>(`/assistant/sessions/${savedId}`),
+      );
+      if (current !== generation || activeRestore.signal.aborted || sessionId) return;
+      if (
+        !saved ||
+        typeof saved !== "object" ||
+        !Array.isArray(saved.messages) ||
+        saved.messages.some(
+          (m) =>
+            !m ||
+            typeof m !== "object" ||
+            typeof m.role !== "string" ||
+            ((m.role === "user" || m.role === "assistant") && typeof m.content !== "string"),
+        )
+      ) {
+        throw new Error("历史会话数据格式异常");
+      }
+      const nextRevision = typeof saved.revision === "number" ? saved.revision : 0;
+      const nextRoleChanged = Boolean(saved.role_changed);
+      const nextMessages = saved.messages
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => {
+          let refs: Citation[] | undefined;
+          if (m.references !== undefined) {
+            if (!Array.isArray(m.references)) {
+              throw new Error("历史会话引用数据格式异常");
+            }
+            const validRefs = m.references.filter(
+              (refItem): refItem is Citation =>
+                Boolean(refItem) &&
+                typeof refItem === "object" &&
+                typeof refItem.material_id === "number" &&
+                typeof refItem.title === "string" &&
+                typeof refItem.page_no === "number",
+            );
+            if (validRefs.length !== m.references.length) {
+              throw new Error("历史会话引用数据格式异常");
+            }
+            refs = validRefs;
+          }
+          return { role: m.role, text: m.content, references: refs };
+        });
+      sessionId = savedId;
+      revision = nextRevision;
+      roleChanged.value = nextRoleChanged;
+      messages.value = nextMessages;
+      historyLoadFailed.value = false;
+      hydrationPhase.value = "ready";
+      hydratedTargetKey = key;
+    } catch (err) {
+      if (current !== generation || activeRestore.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 404) {
+        sessionStorage.removeItem(key);
+        historyLoadFailed.value = false;
+        hydrationPhase.value = "ready";
+        hydratedTargetKey = key;
+        return;
+      }
+      historyLoadFailed.value = true;
+      hydrationPhase.value = "error";
+      hydratedTargetKey = "";
+    }
+  })().finally(() => {
+    if (remoteHydrationTask === task) {
+      remoteHydrationTask = undefined;
+      loadingTargetKey = "";
+    }
+  });
+
+  remoteHydrationTask = task;
+  return task;
+}
 function cancel() {
+  activeStreamFlush?.(false);
   controller?.abort();
   if (requestId)
     void api
@@ -237,8 +397,13 @@ async function newConversation() {
       ...(props.activityId ? { activity_id: props.activityId } : { material_id: props.materialId }),
     });
     if (current !== generation) return;
+    restoreController?.abort();
+    restoreController = undefined;
     sessionStorage.setItem(key, created.id);
     sessionId = created.id;
+    historyLoadFailed.value = false;
+    hydrationPhase.value = "ready";
+    hydratedTargetKey = key;
     revision = 0; roleChanged.value = false;
     messages.value = []; question.value = ""; copiedIndex.value = null;
     localContextLabel.value = ""; contextClearedLocally.value = false;
@@ -265,8 +430,19 @@ function composerKeydown(event: KeyboardEvent) {
   }
 }
 async function send() {
-  if (!question.value.trim() || overLimit.value || busy.value || startingConversation.value || !props.allowed || !available.value) return;
-  const current = generation, key = storageKey.value;
+  if (!question.value.trim() || overLimit.value || busy.value || startingConversation.value || !props.allowed) return;
+  const key = storageKey.value;
+  if (remoteHydrationTask) {
+    await remoteHydrationTask;
+  } else if (hydrationPhase.value !== "ready" || hydratedTargetKey !== key) {
+    await ensureHydrated();
+  }
+  if (historyLoadFailed.value) {
+    notify("历史会话加载失败，请重试恢复或创建新对话。");
+    return;
+  }
+  if (!question.value.trim() || overLimit.value || busy.value || startingConversation.value || !props.allowed || !available.value || key !== storageKey.value) return;
+  const current = generation;
   busy.value = true;
   const activeController = new AbortController();
   controller = activeController;
@@ -280,6 +456,97 @@ async function send() {
   question.value = "";
   messages.value.push({ role: "user", text }, { role: "assistant", text: "" });
   const reply = messages.value[messages.value.length - 1]!;
+  let pendingTokenBuffer = "";
+  let streamRafId: number | null = null;
+  let scrollScheduled = false;
+  const cancelStreamFrame = () => {
+    if (streamRafId !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(streamRafId);
+      }
+      streamRafId = null;
+    }
+  };
+  const flushStreamBufferSync = (scrollNow = true) => {
+    cancelStreamFrame();
+    if (current !== generation) {
+      pendingTokenBuffer = "";
+      scrollScheduled = false;
+      return;
+    }
+    if (pendingTokenBuffer) {
+      reply.text += pendingTokenBuffer;
+      pendingTokenBuffer = "";
+    }
+    if (scrollNow || scrollScheduled) {
+      scrollScheduled = false;
+      void nextTick(() => {
+        if (current === generation) {
+          history.value?.scrollTo?.({ top: history.value.scrollHeight });
+        }
+      });
+    }
+  };
+  const scheduleStreamFlush = () => {
+    scrollScheduled = true;
+    if (streamRafId !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      streamRafId = requestAnimationFrame(() => {
+        streamRafId = null;
+        flushStreamBufferSync(false);
+      });
+    } else {
+      flushStreamBufferSync(true);
+    }
+  };
+  activeStreamFlush = flushStreamBufferSync;
+  const processEventBlock = (chunk: string) => {
+    const event = chunk
+      .split("\n")
+      .find((l) => l.startsWith("event:"))
+      ?.slice(6)
+      .trim();
+    const raw = chunk
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim())
+      .join("\n");
+    if (!raw) return;
+    const data = JSON.parse(raw) as {
+      text?: string;
+      detail?: string;
+      request_id?: string;
+      items?: Citation[];
+      revision?: number;
+      role_changed?: boolean;
+    };
+    if (event === "meta") {
+      requestId = data.request_id ?? "";
+      revision = data.revision ?? revision;
+      roleChanged.value = data.role_changed ?? false;
+    }
+    if (event === "status") {
+      if (pendingTokenBuffer) flushStreamBufferSync(false);
+      phase.value = data.text ?? "正在整理上下文…";
+      scheduleStreamFlush();
+    }
+    if (event === "token") {
+      phase.value = "正在回复…";
+      pendingTokenBuffer += data.text ?? "";
+      scheduleStreamFlush();
+    }
+    if (event === "references") {
+      flushStreamBufferSync(true);
+      reply.references = data.items ?? [];
+    }
+    if (event === "done") {
+      flushStreamBufferSync(true);
+    }
+    if (event === "error") {
+      flushStreamBufferSync(false);
+      throw new Error(data.detail ?? "助教服务错误");
+    }
+  };
   try {
     if (props.readInteractiveState && state.question_id) {
       try {
@@ -329,45 +596,41 @@ async function send() {
     while (!activeController.signal.aborted && current === generation) {
       const part = await reader.read();
       if (current !== generation || activeController.signal.aborted) break;
-      if (part.done) break;
+      if (part.done) {
+        buffer += decoder.decode();
+        buffer = buffer.replace(/\r\n/g, "\n");
+        let tailBoundary = buffer.indexOf("\n\n");
+        while (tailBoundary >= 0) {
+          const chunk = buffer.slice(0, tailBoundary);
+          buffer = buffer.slice(tailBoundary + 2);
+          processEventBlock(chunk);
+          tailBoundary = buffer.indexOf("\n\n");
+        }
+        break;
+      }
       buffer += decoder.decode(part.value, { stream: true });
       buffer = buffer.replace(/\r\n/g, "\n");
       let boundary = buffer.indexOf("\n\n");
       while (boundary >= 0) {
         const chunk = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        const event = chunk
-          .split("\n")
-          .find((l) => l.startsWith("event:"))
-          ?.slice(6)
-          .trim();
-        const raw = chunk
-          .split("\n")
-          .filter((l) => l.startsWith("data:"))
-          .map((l) => l.slice(5).trim())
-          .join("\n");
-        if (raw) {
-          const data = JSON.parse(raw) as {
-            text?: string;
-            detail?: string;
-            request_id?: string;
-            items?: Citation[];
-            revision?: number;
-            role_changed?: boolean;
-          };
-          if (event === "meta") { requestId = data.request_id ?? ""; revision = data.revision ?? revision; roleChanged.value = data.role_changed ?? false; }
-          if (event === "status") phase.value = data.text ?? '正在整理上下文…';
-          if (event === "token") { phase.value = '正在回复…'; reply.text += data.text ?? ""; }
-          if (event === "references") reply.references = data.items ?? [];
-          if (event === "error") throw new Error(data.detail ?? "助教服务错误");
-        }
+        processEventBlock(chunk);
         boundary = buffer.indexOf("\n\n");
       }
-      await nextTick();
-      history.value?.scrollTo({ top: history.value.scrollHeight });
+    }
+    if (current === generation) {
+      flushStreamBufferSync(true);
+    } else {
+      cancelStreamFrame();
+      pendingTokenBuffer = "";
     }
   } catch (e) {
-    if (current !== generation) return;
+    if (current !== generation) {
+      cancelStreamFrame();
+      pendingTokenBuffer = "";
+      return;
+    }
+    flushStreamBufferSync(false);
     if (e instanceof Error && e.name === "AbortError") {
       reply.text += "\n[已停止]";
     } else {
@@ -376,16 +639,35 @@ async function send() {
       reply.text += `\n${detail}`;
       notify(detail);
     }
+    void nextTick(() => {
+      if (current === generation) {
+        history.value?.scrollTo?.({ top: history.value.scrollHeight });
+      }
+    });
   } finally {
+    cancelStreamFrame();
+    if (activeStreamFlush === flushStreamBufferSync) {
+      activeStreamFlush = undefined;
+    }
     if (current === generation && controller === activeController) {
       requestId = "";
       busy.value = false;
     }
   }
 }
-watch(storageKey, restore, { immediate: true });
+watch(storageKey, resetSessionState, { immediate: true });
+watch(
+  () => props.active,
+  (isActive) => {
+    if (isActive) {
+      void ensureHydrated();
+    }
+  },
+);
 onBeforeUnmount(() => {
+  activeStreamFlush?.(false);
   generation++;
+  restoreController?.abort();
   cancel();
 });
 const characterImage = useCharacterImage(computed(() => props.portraitUrl));

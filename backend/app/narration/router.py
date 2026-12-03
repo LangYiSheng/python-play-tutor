@@ -6,10 +6,11 @@ package keeps its own model, prompts and (later) authoring client.
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.materials.delivery import stream_storage_key
 from ..auth import current_user, require_teacher
 from ..db import get_db
 from ..models import Material, User, now
@@ -149,19 +150,22 @@ def apply_calibration(course_id: int, material_id: int, db: Annotated[Session, D
 def list_narrations(course_id: int, material_id: int, db: Annotated[Session, Depends(get_db)],
                     user: Annotated[User, Depends(require_teacher)]) -> dict[str, Any]:
     material = teacher_material(db, user, course_id, material_id)
-    repository.sync_staleness(db, material)
-    db.commit()
     pages = repository.page_map(material)
     items = repository.rows(db, material.id)
-    by_page = {item.page_no: item for item in items}
     contents = repository.content_map(db, material.id)
-    return {
+    repository.sync_staleness(db, material, pages=pages, contents=contents, items=items)
+    by_page = {item.page_no: item for item in items}
+    payload = {
         "material_id": material.id,
         "title": material.title,
         "coverage": repository.coverage(pages, items),
-        "pages": [repository.snapshot(material, by_page.get(page_no), pages[page_no], contents.get(page_no))
-                  for page_no in sorted(pages)],
+        "pages": [
+            repository.snapshot(material, by_page.get(page_no), pages[page_no], contents.get(page_no))
+            for page_no in sorted(pages)
+        ],
     }
+    db.commit()
+    return payload
 
 
 @router.put("/voice")
@@ -340,8 +344,10 @@ def read_page_image(page_no: int, course_id: int, material_id: int, db: Annotate
                     user: Annotated[User, Depends(require_teacher)]) -> Response:
     """The same rendered page the model saw, so review can compare wording against the slide."""
     material = teacher_material(db, user, course_id, material_id)
+    descriptor = render.source_descriptor(material)
+    db.commit()
     try:
-        image = render.render_page(material, page_no)
+        image = render.render_page(descriptor, page_no)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     if image is None:
@@ -355,7 +361,9 @@ def read_page_pdf(page_no: int, course_id: int, material_id: int, db: Annotated[
                   user: Annotated[User, Depends(require_teacher)]) -> Response:
     """Single-page PDF slice fallback so browser rendering stays locked to the exact page number."""
     material = teacher_material(db, user, course_id, material_id)
-    pdf_bytes = render.render_page_pdf(material, page_no)
+    descriptor = render.source_descriptor(material)
+    db.commit()
+    pdf_bytes = render.render_page_pdf(descriptor, page_no)
     if pdf_bytes is None:
         raise HTTPException(404, "本页没有可预览的 PDF 页面")
     return Response(
@@ -379,21 +387,30 @@ def synthesize_audio_batch(course_id: int, material_id: int,
 
 
 @router.get("/{page_no}/audio/file")
-def stream_teacher_audio(page_no: int, course_id: int, material_id: int, db: Annotated[Session, Depends(get_db)],
-                         user: Annotated[User, Depends(require_teacher)]) -> FileResponse:
+def stream_teacher_audio(
+    page_no: int,
+    course_id: int,
+    material_id: int,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_teacher)],
+) -> StreamingResponse:
     """Let the teacher hear exactly what the student will hear."""
     instance_id = teacher_instance_id(db, user, course_id)
     material = require_scope(db.get(Material, material_id), instance_id)
     require_narratable(material)
-    repository.sync_staleness(db, material)
+    descriptor = audio.audio_stream_descriptor(db, material, page_no)
     db.commit()
-    found = audio.read_audio(db, material, page_no)
-    if found is None:
+    if descriptor is None:
         raise HTTPException(404, "本页还没有可播放的讲解音频")
-    _, path = found
-    return FileResponse(path, media_type=audio.media_type(path.name),
-                        filename=audio.download_name(material.id, page_no, path.name),
-                        headers={"Cache-Control": "private, no-store"})
+    key, filename, mime = descriptor
+    return stream_storage_key(
+        key,
+        request,
+        filename=filename,
+        media_type=mime,
+        missing_detail="本页还没有可播放的讲解音频",
+    )
 
 
 @router.get("/audio")
@@ -402,14 +419,16 @@ def read_audio_status(course_id: int, material_id: int, db: Annotated[Session, D
     instance_id = teacher_instance_id(db, user, course_id)
     material = require_scope(db.get(Material, material_id), instance_id)
     require_narratable(material)
-    repository.sync_staleness(db, material)
-    db.commit()
-    engine, voice_meta = voices.resolve_material_speech(db, material, user_id=user.id)
+    pages = repository.page_map(material)
     rows = repository.rows(db, material.id)
+    contents = repository.content_map(db, material.id) if rows else {}
+    repository.sync_staleness(db, material, pages=pages, contents=contents, items=rows)
+    engine, voice_meta = voices.resolve_material_speech(db, material, user_id=user.id)
+    available = tts.unavailable_reason(db) is None
     pages_payload: list[dict[str, Any]] = []
     mismatched_count = 0
     for item in rows:
-        ready = audio.current_audio(db, material, item.page_no) is not None
+        ready = audio.item_current_audio(material, item, pages, contents) is not None
         mismatch = ready and not audio.voice_matches(item, engine["voice"], voice_meta["system_voice"])
         if mismatch and item.status == "accepted":
             mismatched_count += 1
@@ -421,8 +440,9 @@ def read_audio_status(course_id: int, material_id: int, db: Annotated[Session, D
             "audio_voice": item.audio_voice,
             "voice_mismatch": mismatch,
         })
+    db.commit()
     return {
-        "available": tts.unavailable_reason(db) is None,
+        "available": available,
         "voice": engine["voice"],
         "voice_name": voice_meta["voice_name"],
         "voice_source": voice_meta["voice_source"],
@@ -450,14 +470,26 @@ def read_narrations(material_id: int, classroom_id: int, db: Annotated[Session, 
     from app.course_content.access import authorize_material
 
     material = authorize_material(db, user, classroom_id, material_id)
-    repository.sync_staleness(db, material)
+    pages = repository.page_map(material)
+    items = repository.rows(db, material.id)
+    contents = repository.content_map(db, material.id) if items else {}
+    repository.sync_staleness(db, material, pages=pages, contents=contents, items=items)
+    visible_items = repository.visible(db, material, pages=pages, contents=contents, items=items)
+    material_id_val = material.id
+    pages_payload = [
+        {
+            "page_no": item.page_no,
+            "text": item.text,
+            "target_seconds": item.target_seconds,
+            "audio": audio.item_current_audio(material, item, pages, contents) is not None,
+            "audio_seconds": item.audio_seconds,
+        }
+        for item in visible_items
+    ]
     db.commit()
     return {
-        "material_id": material.id,
-        "pages": [{"page_no": item.page_no, "text": item.text,
-                   "target_seconds": item.target_seconds,
-                   "audio": audio.current_audio(db, material, item.page_no) is not None,
-                   "audio_seconds": item.audio_seconds} for item in repository.visible(db, material)],
+        "material_id": material_id_val,
+        "pages": pages_payload,
     }
 
 
@@ -470,8 +502,10 @@ def read_student_page_image(page_no: int, material_id: int, classroom_id: int,
     from app.course_content.access import authorize_material
 
     material = authorize_material(db, user, classroom_id, material_id)
+    descriptor = render.source_descriptor(material)
+    db.commit()
     try:
-        image = render.render_page(material, page_no)
+        image = render.render_page(descriptor, page_no)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     if image is None:
@@ -481,20 +515,27 @@ def read_student_page_image(page_no: int, material_id: int, classroom_id: int,
 
 
 @student_router.get("/{page_no}/audio")
-def stream_narration_audio(page_no: int, material_id: int, classroom_id: int,
-                           db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]) -> FileResponse:
+def stream_narration_audio(
+    page_no: int,
+    material_id: int,
+    classroom_id: int,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(current_user)],
+) -> StreamingResponse:
     """Stream one approved page's audio; stale recordings are unavailable, not guessed."""
-    from fastapi.responses import FileResponse
-
     from app.course_content.access import authorize_material
 
     material = authorize_material(db, user, classroom_id, material_id)
-    repository.sync_staleness(db, material)
+    descriptor = audio.audio_stream_descriptor(db, material, page_no)
     db.commit()
-    found = audio.read_audio(db, material, page_no)
-    if found is None:
+    if descriptor is None:
         raise HTTPException(404, "本页还没有可播放的讲解音频")
-    item, path = found
-    return FileResponse(path, media_type=audio.media_type(path.name),
-                        filename=audio.download_name(material.id, page_no, path.name),
-                        headers={"Cache-Control": "private, no-store"})
+    key, filename, mime = descriptor
+    return stream_storage_key(
+        key,
+        request,
+        filename=filename,
+        media_type=mime,
+        missing_detail="本页还没有可播放的讲解音频",
+    )

@@ -190,7 +190,7 @@ describe("assessment and practice presentation", () => {
       await flushPromises();
       expect(wrapper.get('input[value="true"]').attributes("disabled")).toBeDefined();
       expect(wrapper.find(".assessment-score").exists()).toBe(false);
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(1850);
       await flushPromises();
       expect(wrapper.get('input[value="true"]').attributes("disabled")).toBeUndefined();
       await wrapper.findAll("button").find(button => button.text().includes("下一题"))!.trigger("click");

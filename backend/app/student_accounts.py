@@ -12,7 +12,7 @@ from typing import Annotated, Literal, TypedDict
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .account_ids import normalize_student_id
@@ -56,9 +56,14 @@ class CreateInput(BaseModel):
     students: list[StudentInput] = Field(min_length=1, max_length=MAX_ROWS)
 
 
-def new_student_account(student_id: str, name: str) -> User:
-    return User(student_id=student_id, name=name, role="student",
-                password_hash=hash_password(student_id), must_change_password=True)
+def new_student_account(student_id: str, name: str, *, password_hash: str | None = None) -> User:
+    return User(
+        student_id=student_id,
+        name=name,
+        role="student",
+        password_hash=password_hash if password_hash is not None else hash_password(student_id),
+        must_change_password=True,
+    )
 
 
 class InspectedStudent(TypedDict):
@@ -72,7 +77,14 @@ def inspect_students(db: Session, classroom_id: int, students: list[StudentInput
     seen: set[str] = set()
     errors: list[str] = []
     result: list[InspectedStudent] = []
-    existing = {u.student_id: u for u in db.scalars(select(User).where(User.student_id.in_([s.student_id for s in students])))}
+    existing = {
+        u.student_id: u
+        for u in db.scalars(
+            select(User)
+            .where(User.student_id.in_([s.student_id for s in students]))
+            .execution_options(populate_existing=True)
+        )
+    }
     previews = set(db.scalars(select(TownPreviewStudent.student_user_id).where(
         TownPreviewStudent.student_user_id.in_([u.id for u in existing.values()]))))
     members = set(db.scalars(select(Membership.user_id).where(Membership.classroom_id == classroom_id)))
@@ -84,7 +96,7 @@ def inspect_students(db: Session, classroom_id: int, students: list[StudentInput
         old = existing.get(student.student_id)
         if student.student_id in seen:
             errors.append(f"第{index}行：学号重复")
-        elif old and (old.role != "student" or old.id in previews):
+        elif old and (old.role != "student" or old.id in previews or (old.disabled and old.id not in members)):
             errors.append(f"第{index}行：该学号不能作为正式学生加入班级")
         elif old and old.id in elsewhere:
             errors.append(f"第{index}行：该学生已加入本课程的其他在教班级")
@@ -117,29 +129,121 @@ def roster(classroom_id: int, db: Annotated[Session, Depends(get_db)], user: Ann
              "disabled": u.disabled} for u in rows]
 
 
+def _reload_active_teacher(db: Session, teacher_id: int) -> User:
+    teacher = db.get(User, teacher_id, populate_existing=True)
+    if not teacher or not teacher.student_id or teacher.disabled:
+        db.commit()
+        raise HTTPException(401, "账号不可用")
+    if teacher.role not in {"teacher", "admin"}:
+        db.commit()
+        raise HTTPException(403, "需要教师权限")
+    return teacher
+
+
+def _lock_users_by_student_ids(db: Session, student_ids: Sequence[str]) -> list[User]:
+    if not student_ids:
+        return []
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(User).where(User.student_id.in_(student_ids)).values(id=User.id))
+    return list(
+        db.scalars(
+            select(User)
+            .where(User.student_id.in_(student_ids))
+            .order_by(User.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
 @router.post("", status_code=201)
 def create_students(classroom_id: int, body: CreateInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
-    own_classroom(db, user, classroom_id, exclusive=True)
-    rows = inspect_students(db, classroom_id, body.students)
-    created = bound = 0
+    teacher_id = user.id
+    own_classroom(db, user, classroom_id, exclusive=False)
+    preview_rows = inspect_students(db, classroom_id, body.students)
+    to_hash = [row["student_id"] for row in preview_rows if row["action"] == "create"]
+    previously_existing_sids = {row["student_id"] for row in preview_rows if row["action"] != "create"}
+    db.commit()
+
+    prehashed = {sid: hash_password(sid) for sid in to_hash}
+
+    reloaded_user = _reload_active_teacher(db, teacher_id)
     try:
-        for row in rows:
-            if row["action"] == "existing":
-                continue
-            if row["action"] == "bind":
-                student_id = db.scalar(select(User.id).where(User.student_id == row["student_id"]))
-                db.add(Membership(user_id=student_id, classroom_id=classroom_id))
-                bound += 1
-                continue
-            student = new_student_account(row["student_id"], row["name"])
-            db.add(student)
+        classroom = own_classroom(db, reloaded_user, classroom_id, exclusive=True)
+        requested_by_sid = {s.student_id: s.name for s in body.students}
+        # Lock all existing candidate User rows in ascending User.id order before re-validating
+        # so refreshed role, name, disabled, and membership state are authoritative.
+        locked_existing = _lock_users_by_student_ids(db, list(requested_by_sid))
+        locked_by_sid = {u.student_id: u for u in locked_existing if u.student_id is not None}
+        if any(sid not in locked_by_sid for sid in previously_existing_sids):
+            db.rollback()
+            raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+        rows = inspect_students(db, classroom_id, body.students)
+
+        # Never compute scrypt inside the course exclusive lock: if any 'create' student_id
+        # was not prehashed in Phase 2, roll back the entire batch with 409.
+        if any(row["student_id"] not in prehashed for row in rows if row["action"] == "create"):
+            db.rollback()
+            raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+
+        bind_sids = [row["student_id"] for row in rows if row["action"] == "bind"]
+        if bind_sids:
+            if any(sid not in locked_by_sid for sid in bind_sids):
+                db.rollback()
+                raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+            bind_user_ids = [locked_by_sid[sid].id for sid in bind_sids]
+            preview_ids = set(
+                db.scalars(select(TownPreviewStudent.student_user_id).where(TownPreviewStudent.student_user_id.in_(bind_user_ids)))
+            )
+            current_members = _member_ids_in_classroom(db, classroom_id, bind_user_ids)
+            from .classrooms.service import other_class_members
+
+            elsewhere_ids = set(
+                db.scalars(other_class_members(classroom).where(Membership.user_id.in_(bind_user_ids)))
+            )
+            for sid in bind_sids:
+                bound_user = locked_by_sid[sid]
+                if (
+                    bound_user.role != "student"
+                    or bound_user.disabled
+                    or bound_user.id in preview_ids
+                    or bound_user.name != requested_by_sid.get(sid)
+                    or bound_user.id in current_members
+                    or bound_user.id in elsewhere_ids
+                ):
+                    db.rollback()
+                    raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+
+        new_users = [
+            new_student_account(
+                row["student_id"],
+                row["name"],
+                password_hash=prehashed[row["student_id"]],
+            )
+            for row in rows
+            if row["action"] == "create"
+        ]
+        if new_users:
+            db.add_all(new_users)
             db.flush()
-            db.add(Membership(user_id=student.id, classroom_id=classroom_id))
-            created += 1
+        memberships = [
+            Membership(user_id=locked_by_sid[sid].id, classroom_id=classroom_id)
+            for sid in bind_sids
+        ] + [
+            Membership(user_id=student.id, classroom_id=classroom_id)
+            for student in new_users
+        ]
+        if memberships:
+            db.add_all(memberships)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+    except HTTPException:
+        db.rollback()
+        raise
+    created = len(new_users)
+    bound = len(bind_sids)
     return {"created": created, "bound": bound, "existing": len(rows) - created - bound}
 
 
@@ -307,16 +411,81 @@ def reset_account_password(db, account, password):
     db.execute(delete(AuthSession).where(AuthSession.user_id == account.id))
 
 
+def _member_ids_in_classroom(db: Session, classroom_id: int, user_ids: Sequence[int]) -> set[int]:
+    if not user_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(Membership.user_id).where(
+                Membership.classroom_id == classroom_id,
+                Membership.user_id.in_(user_ids),
+            )
+        )
+    )
+
+
 @router.post("/batch")
 def batch_students(classroom_id: int, body: BatchInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
+    if body.action == "reset-password":
+        teacher_id = user.id
+        own_classroom(db, user, classroom_id, exclusive=False)
+        preview_rows = list(db.scalars(select(User).where(User.student_id.in_(body.student_ids)).order_by(User.id)))
+        preview_members = _member_ids_in_classroom(db, classroom_id, [u.id for u in preview_rows])
+        if len(preview_rows) != len(body.student_ids) or any(u.role != "student" or u.id not in preview_members for u in preview_rows):
+            db.commit()
+            raise HTTPException(403, "只能操作当前班级的学生；本次未做任何修改")
+        for student in preview_rows:
+            if not student.student_id or len(student.student_id) < MIN_PASSWORD_LENGTH:
+                db.commit()
+                raise HTTPException(422, f"账号长度不足{MIN_PASSWORD_LENGTH}位，请由管理员设置临时密码")
+        sids_to_hash = [student.student_id for student in preview_rows if student.student_id]
+        db.commit()
+
+        prehashed = {sid: hash_password(sid) for sid in sids_to_hash}
+
+        reloaded_user = _reload_active_teacher(db, teacher_id)
+        try:
+            own_classroom(db, reloaded_user, classroom_id, exclusive=True)
+            rows = _lock_users_by_student_ids(db, body.student_ids)
+            member_ids = _member_ids_in_classroom(db, classroom_id, [u.id for u in rows])
+            if len(rows) != len(body.student_ids) or any(u.role != "student" or u.id not in member_ids for u in rows):
+                db.rollback()
+                raise HTTPException(403, "只能操作当前班级的学生；本次未做任何修改")
+            for student in rows:
+                if not student.student_id or len(student.student_id) < MIN_PASSWORD_LENGTH:
+                    db.rollback()
+                    raise HTTPException(422, f"账号长度不足{MIN_PASSWORD_LENGTH}位，请由管理员设置临时密码")
+                if student.student_id not in prehashed:
+                    db.rollback()
+                    raise HTTPException(409, "班级学生状态已变化，请刷新后重试；本次未做任何修改")
+                student.password_hash = prehashed[student.student_id]
+                student.must_change_password = True
+            db.execute(delete(AuthSession).where(AuthSession.user_id.in_([s.id for s in rows])))
+            db.commit()
+        except HTTPException:
+            db.rollback()
+            raise
+        return {"affected": len(rows)}
+
     classroom = own_classroom(db, user, classroom_id, exclusive=True)
-    rows = list(db.scalars(select(User).where(User.student_id.in_(body.student_ids)).order_by(User.id).with_for_update()))
-    if len(rows) != len(body.student_ids) or any(u.role != "student" or not db.get(Membership, (u.id, classroom_id)) for u in rows):
+    rows = list(
+        db.scalars(
+            select(User)
+            .where(User.student_id.in_(body.student_ids))
+            .order_by(User.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    member_ids = _member_ids_in_classroom(db, classroom_id, [u.id for u in rows])
+    if len(rows) != len(body.student_ids) or any(u.role != "student" or u.id not in member_ids for u in rows):
+        db.rollback()
         raise HTTPException(403, "只能操作当前班级的学生；本次未做任何修改")
     if body.action == "reset-progress":
         chapter_ids: list[int] | None = None
         if body.reset_scope == "chapters":
             if not body.chapter_ids:
+                db.rollback()
                 raise HTTPException(422, "请至少选择一个要重置的章节")
             chapter_ids = body.chapter_ids
         try:
@@ -326,11 +495,12 @@ def batch_students(classroom_id: int, body: BatchInput, db: Annotated[Session, D
             db.rollback()
             raise
         return {"affected": len(rows), "deleted": deleted}
-    for student in rows:
-        if body.action == "reset-password":
-            reset_account_password(db, student, student.student_id)
-        else:
-            db.delete(db.get(Membership, (student.id, classroom_id)))
+    db.execute(
+        delete(Membership).where(
+            Membership.classroom_id == classroom_id,
+            Membership.user_id.in_([s.id for s in rows]),
+        )
+    )
     db.commit()
     return {"affected": len(rows)}
 

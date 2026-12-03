@@ -120,10 +120,10 @@ import type {
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../../shared/api";
-import { pdfCache } from "../../shared/pdfCache";
+import { pdfCache, type PdfLease } from "../../shared/pdfCache";
 import { fitPdfPage } from "../../shared/pdfPageLayout";
 import { useWorkspaceFullscreen } from "./workspaceFullscreen";
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import "./pdfReader.css";
 
 const workspaceFullscreen = useWorkspaceFullscreen();
@@ -241,8 +241,8 @@ const headerDetail = computed(() => {
 });
 
 let doc: PDFDocumentProxy | undefined,
-  docUrl = "",
-  documentTask: PDFDocumentLoadingTask | undefined,
+  currentLease: PdfLease<PDFDocumentProxy> | undefined,
+  activeLoadController: AbortController | undefined,
   task: RenderTask | undefined,
   resizeObserver: ResizeObserver | undefined,
   resizeFrame = 0,
@@ -270,9 +270,16 @@ function onFullscreenChange(active: boolean) {
 function ignoreCancellation(error: unknown) {
   return error instanceof Error && ["AbortError", "RenderingCancelledException"].includes(error.name);
 }
-async function fileSize(url: string, headers: Record<string, string>) {
+async function fileSize(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+) {
   try {
-    const response = await fetch(url, { headers: { ...headers, Range: "bytes=0-0" } });
+    const response = await fetch(url, {
+      headers: { ...headers, Range: "bytes=0-0" },
+      signal,
+    });
     const total = Number(response.headers.get("content-range")?.split("/").pop());
     void response.body?.cancel().catch(() => undefined);
     return Number.isFinite(total) && total > 0 ? total : Number(response.headers.get("content-length")) || 0;
@@ -283,16 +290,16 @@ async function fileSize(url: string, headers: Record<string, string>) {
 async function load() {
   const generation = ++loadGeneration;
   ++renderGeneration;
+  activeLoadController?.abort();
+  const loadController = new AbortController();
+  activeLoadController = loadController;
   thumbnails.clear();
   task?.cancel();
   task = undefined;
-  const previousUrl = docUrl;
-  const previous = doc;
+  const previousLease = currentLease;
+  currentLease = undefined;
   doc = undefined;
-  docUrl = "";
-  if (previous) pdfCache.release(previousUrl);
-  void documentTask?.destroy().catch(() => undefined);
-  documentTask = undefined;
+  previousLease?.release();
   loading.value = true;
   rendering.value = false;
   samePageRerendering.value = false;
@@ -300,7 +307,8 @@ async function load() {
   renderedPageNo.value = null;
   error.value = "";
   emit("ready", null);
-  const current = () => !disposed && generation === loadGeneration;
+  const current = () =>
+    !disposed && generation === loadGeneration && !loadController.signal.aborted;
   try {
     const [{ getDocument, GlobalWorkerOptions }, worker] = await Promise.all([
       import("pdfjs-dist"),
@@ -311,29 +319,51 @@ async function load() {
     const token = api.token();
     const url = props.url.startsWith("/api") ? props.url : `/api${props.url}`;
     const httpHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
-    const total = pdfCache.has(url) ? 0 : await fileSize(url, httpHeaders ?? {});
-    const loaded = await pdfCache.acquire(url, () => {
-      const pending = getDocument({
-        url,
-        length: total || undefined,
-        isEvalSupported: false,
-        httpHeaders,
-        // PDF.js 的说明：关闭流式读取后，disableAutoFetch 才会真正按需取 Range。
-        // 首屏只拉当前页所需的 256 KiB 区块，不再整份下载后交给 pdf.js。
-        disableAutoFetch: true,
-        disableStream: true,
-        rangeChunkSize: 256 * 1024,
-      });
-      documentTask = pending;
-      return pending.promise;
-    }, total);
-    documentTask = undefined;
+    const lease = await pdfCache.acquireLease(
+      url,
+      async (sharedSignal) => {
+        const total = await fileSize(url, httpHeaders ?? {}, sharedSignal);
+        if (sharedSignal.aborted) {
+          const abortedErr = new Error("Aborted");
+          abortedErr.name = "AbortError";
+          throw abortedErr;
+        }
+        const pending = getDocument({
+          url,
+          length: total || undefined,
+          isEvalSupported: false,
+          httpHeaders,
+          // PDF.js 的说明：关闭流式读取后，disableAutoFetch 才会真正按需取 Range。
+          // 首屏只拉当前页所需的 256 KiB 区块，不再整份下载后交给 pdf.js。
+          disableAutoFetch: true,
+          disableStream: true,
+          rangeChunkSize: 256 * 1024,
+        });
+        const onSharedAbort = () => {
+          void pending.destroy().catch(() => undefined);
+        };
+        if (sharedSignal.aborted) {
+          onSharedAbort();
+        } else {
+          sharedSignal.addEventListener("abort", onSharedAbort, { once: true });
+        }
+        try {
+          const loadedDoc = await pending.promise;
+          return { doc: loadedDoc, bytes: total };
+        } finally {
+          sharedSignal.removeEventListener("abort", onSharedAbort);
+        }
+      },
+      0,
+      loadController.signal,
+    );
     if (!current()) {
-      pdfCache.release(url);
+      lease.release();
       return;
     }
+    currentLease = lease;
+    const loaded = lease.doc;
     doc = loaded;
-    docUrl = url;
     count.value = loaded.numPages;
     emit("pageCount", loaded.numPages);
     const valid = Math.min(count.value, Math.max(1, props.page));
@@ -508,13 +538,14 @@ onBeforeUnmount(() => {
   disposed = true;
   ++loadGeneration;
   ++renderGeneration;
+  activeLoadController?.abort();
+  activeLoadController = undefined;
   thumbnails.clear();
-  if (doc && docUrl) pdfCache.release(docUrl);
+  currentLease?.release();
+  currentLease = undefined;
   doc = undefined;
-  docUrl = "";
   task?.cancel();
   resizeObserver?.disconnect();
   cancelAnimationFrame(resizeFrame);
-  void documentTask?.destroy().catch(() => undefined);
 });
 </script>

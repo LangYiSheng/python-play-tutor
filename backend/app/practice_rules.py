@@ -1,5 +1,6 @@
 """Knowledge-point practice quotas shared by authoring, package import and learner draws."""
 from collections import deque
+from collections.abc import Collection
 from random import SystemRandom
 from typing import Annotated
 
@@ -118,6 +119,56 @@ def candidate_pool(db, activity, *, rules=None):
         if practice_question_available(kind, "ready", has_samples):
             pool[point_id][question_id] = kind
     return pool
+
+
+def goal_candidate_pool(
+    db,
+    activity,
+    point_id: int,
+    *,
+    exclude_question_ids: Collection[str] = (),
+) -> dict[str, str]:
+    """Return available practice candidates for a single knowledge point, pushing down exclusions."""
+    usage_col = Question.source["usage"].as_string()
+    assessment_stmt = (
+        select(ActivityQuestion.question_id)
+        .join(Activity, Activity.id == ActivityQuestion.activity_id)
+        .where(
+            Activity.course_instance_id == activity.course_instance_id,
+            Activity.chapter_id == activity.chapter_id,
+            Activity.kind == "assessment",
+            Activity.deleted_at.is_(None),
+        )
+    )
+    if activity.owner_id is not None:
+        assessment_stmt = assessment_stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == activity.owner_id))
+
+    stmt = (
+        select(Question.id, Question.kind, Question.samples[0].as_string().is_not(None))
+        .select_from(Question)
+        .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == Question.id)
+        .join(QuestionChapter, QuestionChapter.question_id == Question.id)
+        .where(
+            Question.course_instance_id == activity.course_instance_id,
+            Question.owner_id.is_(None) | (Question.owner_id == activity.owner_id),
+            Question.status == "ready",
+            (Question.kind == "python")
+            if activity.content.get("practice_kind") == "programming"
+            else (Question.kind != "python"),
+            usage_col.is_(None) | (usage_col != "assessment"),
+            Question.deleted_at.is_(None),
+            QuestionChapter.chapter_id == activity.chapter_id,
+            QuestionKnowledgePoint.knowledge_point_id == point_id,
+            Question.id.not_in(assessment_stmt),
+        )
+    )
+    if exclude_question_ids:
+        stmt = stmt.where(Question.id.not_in(tuple(exclude_question_ids)))
+    choices: dict[str, str] = {}
+    for question_id, kind, has_samples in db.execute(stmt.order_by(Question.id)):
+        if practice_question_available(kind, "ready", has_samples):
+            choices[question_id] = kind
+    return choices
 
 
 def _augment(group, candidates, assigned):

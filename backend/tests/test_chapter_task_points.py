@@ -202,3 +202,337 @@ def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
         rows = client.get(path, headers=headers).json()["items"]
         assert [r["material_id"] for r in rows] == expected
         assert all(r["required"] and r["rule"] == {"scope": "all"} for r in rows)
+
+
+def test_legacy_unattempted_assessment_unlocks_chapters_consistently_with_insights(
+    client, db, teacher, student
+):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func
+    from app.models import Activity, ActivityQuestion, AssessmentAttempt, Submission
+
+    course = CourseInstance(teacher_id=teacher["id"], name="历史完卷一致性", package_id="hot16", package_version="1")
+    db.add(course)
+    db.flush()
+    room = Classroom(course_id=course.id, name="老生班级", join_code="hot16-join")
+    db.add(room)
+    db.flush()
+    db.add(Membership(user_id=student["id"], classroom_id=room.id))
+    ch1 = Chapter(title="第1章", order_index=1, course_instance_id=course.id)
+    ch2 = Chapter(title="第2章", order_index=2, course_instance_id=course.id)
+    db.add_all([ch1, ch2])
+    db.flush()
+    db.add_all(
+        [
+            ChapterRelease(classroom_id=room.id, chapter_id=ch1.id, status="published"),
+            ChapterRelease(classroom_id=room.id, chapter_id=ch2.id, status="published"),
+        ]
+    )
+    q1 = Question(id="hot16-q1", title="题1", kind="boolean", status="ready", prompt="判断1", course_instance_id=course.id)
+    q2 = Question(id="hot16-q2", title="题2", kind="boolean", status="ready", prompt="判断2", course_instance_id=course.id)
+    q_retired = Question(
+        id="hot16-q-old",
+        title="已删旧题",
+        kind="boolean",
+        status="ready",
+        prompt="旧题",
+        course_instance_id=course.id,
+        deleted_at=now(),
+    )
+    exam = Activity(
+        id="hot16-exam",
+        title="第一章测验",
+        kind="assessment",
+        chapter_id=ch1.id,
+        course_instance_id=course.id,
+        owner_id=teacher["id"],
+        content={"published": True},
+    )
+    db.add_all([q1, q2, q_retired, exam])
+    db.flush()
+    for q in (q1, q2, q_retired):
+        db.add(QuestionChapter(question_id=q.id, chapter_id=ch1.id))
+        db.add(QuestionSecret(question_id=q.id, answer=True))
+    for idx, q in enumerate((q1, q2)):
+        db.add(ActivityQuestion(activity_id=exam.id, question_id=q.id, order_index=idx))
+    db.commit()
+
+    student_h, teacher_h = student["headers"], teacher["headers"]
+    moment = datetime(2026, 3, 1, tzinfo=timezone.utc)
+
+    # 1) Browser practice source or partial graded submission does NOT lock/complete the exam
+    db.add_all(
+        [
+            Submission(
+                user_id=student["id"],
+                classroom_id=room.id,
+                activity_id=exam.id,
+                question_id=q1.id,
+                idempotency_key="hot16-browser-1",
+                mode="submit",
+                answer=True,
+                status="accepted",
+                feedback={"source": "browser_practice"},
+                created_at=moment,
+            ),
+            Submission(
+                user_id=student["id"],
+                classroom_id=room.id,
+                activity_id=exam.id,
+                question_id=q2.id,
+                idempotency_key="hot16-browser-2",
+                mode="submit",
+                answer=True,
+                status="accepted",
+                feedback={"source": "browser_practice"},
+                created_at=moment,
+            ),
+            Submission(
+                user_id=student["id"],
+                classroom_id=room.id,
+                activity_id=exam.id,
+                question_id=q1.id,
+                idempotency_key="hot16-formal-q1",
+                mode="submit",
+                answer=True,
+                status="accepted",
+                feedback={},
+                created_at=moment + timedelta(seconds=1),
+            ),
+        ]
+    )
+    db.commit()
+
+    tasks_partial = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    assert not tasks_partial["chapters"][0]["completed"]
+    assert not tasks_partial["chapters"][0]["tasks"][0]["handed_in"]
+    world_partial = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
+    assert world_partial["unlocked_chapter_ids"] == [ch1.id]
+
+    # 2) Pending formal submission marks handed_in + grading, still blocks ch2, matches insights
+    pending_sub = Submission(
+        user_id=student["id"],
+        classroom_id=room.id,
+        activity_id=exam.id,
+        question_id=q2.id,
+        idempotency_key="hot16-formal-q2",
+        mode="submit",
+        answer=False,
+        status="prepared",
+        feedback={},
+        created_at=moment + timedelta(seconds=2),
+    )
+    db.add(pending_sub)
+    db.commit()
+
+    tasks_pending = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    exam_task_pending = tasks_pending["chapters"][0]["tasks"][0]
+    assert exam_task_pending["handed_in"] is True
+    assert exam_task_pending["grading_status"] == "grading"
+    assert exam_task_pending["completed"] is False
+    assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
+    insights_pending = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
+    assert insights_pending["assessment_summary"]["grading"] == 1
+    assert insights_pending["assessment_summary"]["graded"] == 0
+
+    # 3) Once graded, BEFORE opening /assessment (0 AssessmentAttempt rows!), chapter-tasks, world & insights all agree!
+    pending_sub.status = "wrong_answer"
+    db.commit()
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 0
+
+    tasks_before_open = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    world_before_open = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
+    insights_graded = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
+
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 0
+    assert tasks_before_open["chapters"][0]["completed"] is True
+    exam_task_before = tasks_before_open["chapters"][0]["tasks"][0]
+    assert (exam_task_before["completed"], exam_task_before["handed_in"], exam_task_before["grading_status"]) == (
+        True,
+        True,
+        "graded",
+    )
+    assert (exam_task_before["current"], exam_task_before["total"]) == (2, 2)
+    assert world_before_open["unlocked_chapter_ids"] == [ch1.id, ch2.id]
+    assert insights_graded["assessment_summary"]["graded"] == 1
+    assert insights_graded["completion"]["required_completed"] == 1
+
+    # 4) Opening /assessment binds the legacy attempt; chapter-tasks and world stay 100% identical!
+    opened = client.get(f"/api/activities/{exam.id}/assessment?classroom_id={room.id}", headers=student_h)
+    assert opened.status_code == 200 and opened.json()["legacy"] is True and opened.json()["score"] == 50
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 1
+
+    tasks_after_open = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    world_after_open = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
+    assert tasks_after_open["chapters"] == tasks_before_open["chapters"]
+    assert world_after_open["unlocked_chapter_ids"] == world_before_open["unlocked_chapter_ids"]
+
+
+def test_invalid_bound_question_never_shrinks_legacy_denominator_or_unlocks_next_chapter(
+    client, db, teacher, student
+):
+    from app.models import Activity, ActivityQuestion, Submission
+
+    course = CourseInstance(teacher_id=teacher["id"], name="无效绑定防缩分母", package_id="inv-bind", package_version="1")
+    db.add(course)
+    db.flush()
+    room = Classroom(course_id=course.id, name="防误解锁班", join_code="inv-bind-join")
+    db.add(room)
+    db.flush()
+    db.add(Membership(user_id=student["id"], classroom_id=room.id))
+    ch1 = Chapter(title="第1章", order_index=1, course_instance_id=course.id)
+    ch2 = Chapter(title="第2章", order_index=2, course_instance_id=course.id)
+    db.add_all([ch1, ch2])
+    db.flush()
+    db.add_all(
+        [
+            ChapterRelease(classroom_id=room.id, chapter_id=ch1.id, status="published"),
+            ChapterRelease(classroom_id=room.id, chapter_id=ch2.id, status="published"),
+        ]
+    )
+
+    q_ready = Question(id="inv-q-ready", title="就绪题", kind="boolean", status="ready", prompt="1", course_instance_id=course.id)
+    q_disabled = Question(id="inv-q-disabled", title="停用题", kind="boolean", status="disabled", prompt="2", course_instance_id=course.id)
+    exam = Activity(
+        id="inv-bind-exam",
+        title="含停用题旧测验",
+        kind="assessment",
+        chapter_id=ch1.id,
+        course_instance_id=course.id,
+        owner_id=teacher["id"],
+        content={"published": True},
+    )
+    db.add_all([q_ready, q_disabled, exam])
+    db.flush()
+    db.add_all(
+        [
+            QuestionChapter(question_id=q_ready.id, chapter_id=ch1.id),
+            QuestionChapter(question_id=q_disabled.id, chapter_id=ch1.id),
+            QuestionSecret(question_id=q_ready.id, answer=True),
+            QuestionSecret(question_id=q_disabled.id, answer=True),
+            ActivityQuestion(activity_id=exam.id, question_id=q_ready.id, order_index=0),
+            ActivityQuestion(activity_id=exam.id, question_id=q_disabled.id, order_index=1),
+            Submission(
+                id="inv-legacy-sub-1",
+                user_id=student["id"],
+                classroom_id=room.id,
+                activity_id=exam.id,
+                question_id=q_ready.id,
+                idempotency_key="inv-legacy-sub-1",
+                mode="submit",
+                answer=True,
+                status="accepted",
+            ),
+        ]
+    )
+    db.commit()
+
+    student_h, teacher_h = student["headers"], teacher["headers"]
+
+    # 1) Status: q_disabled is disabled -> denominator stays 2, NOT completed, Chapter 2 stays locked!
+    tasks = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    task = tasks["chapters"][0]["tasks"][0]
+    assert task["total"] == 2
+    assert task["completed"] is False and task["handed_in"] is False
+    assert tasks["chapters"][0]["completed"] is False
+    world = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
+    assert world["unlocked_chapter_ids"] == [ch1.id]
+
+    insights = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
+    assert insights["assessment_summary"]["graded"] == 0
+    assert insights["completion"]["required_completed"] == 0
+
+    # 2) Even if q_disabled becomes ready, if its QuestionChapter link is missing -> still invalid, denominator stays 2!
+    q_disabled.status = "ready"
+    db.query(QuestionChapter).filter_by(question_id=q_disabled.id, chapter_id=ch1.id).delete()
+    db.commit()
+
+    tasks_unlinked = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    assert tasks_unlinked["chapters"][0]["tasks"][0]["total"] == 2
+    assert tasks_unlinked["chapters"][0]["tasks"][0]["completed"] is False
+    assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
+
+    # 3) Restore QuestionChapter, then soft-delete q_disabled WITHOUT removing ActivityQuestion -> still total=2, NOT completed!
+    db.add(QuestionChapter(question_id=q_disabled.id, chapter_id=ch1.id))
+    q_disabled.deleted_at = now()
+    db.commit()
+
+    tasks_soft_del = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+    assert tasks_soft_del["chapters"][0]["tasks"][0]["total"] == 2
+    assert tasks_soft_del["chapters"][0]["tasks"][0]["completed"] is False
+    assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
+    assert client.get(f"/api/activities/{exam.id}/assessment?classroom_id={room.id}", headers=student_h).status_code == 409
+
+    # 4) Dangling ActivityQuestion pointing to a missing Question row -> still total=2, NOT completed!
+    from sqlalchemy import text
+    db.execute(text("PRAGMA foreign_keys=OFF"))
+    try:
+        db.execute(
+            text("UPDATE activity_questions SET question_id = 'missing-ghost-qid' WHERE activity_id = :aid AND question_id = :qid"),
+            {"aid": exam.id, "qid": q_disabled.id},
+        )
+        db.commit()
+        db.expire_all()
+        tasks_missing = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+        assert tasks_missing["chapters"][0]["tasks"][0]["total"] == 2
+        assert tasks_missing["chapters"][0]["tasks"][0]["completed"] is False
+        assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
+    finally:
+        db.execute(
+            text("UPDATE activity_questions SET question_id = :qid WHERE activity_id = :aid AND question_id = 'missing-ghost-qid'"),
+            {"aid": exam.id, "qid": q_disabled.id},
+        )
+        db.commit()
+        db.execute(text("PRAGMA foreign_keys=ON"))
+
+
+def test_participation_heartbeat_acquires_sqlite_learner_lock_and_rechecks_state_in_lock(
+    client, db, teacher, student, classroom, monkeypatch
+):
+    from sqlalchemy import event
+    import app.chapter_tasks.router as router_mod
+
+    cid = classroom["id"]
+    material = db.get(Material, 186)
+    page = material.content["pages"][0]
+    path = f"/api/chapters/179/materials/186/participation?classroom_id={cid}"
+
+    # 1) Verify SQLite write reservation (`UPDATE users`) occurs BEFORE `SELECT ... FROM material_participations`
+    executed: list[str] = []
+
+    def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+        sql = statement.strip()
+        if sql.upper().startswith(("SELECT", "UPDATE", "INSERT")):
+            executed.append(sql)
+
+    event.listen(db.bind, "before_cursor_execute", listener)
+    try:
+        ok_res = client.post(
+            path,
+            headers=student["headers"],
+            json={"page_id": page["id"], "sequence": 1, "session_id": "lock-order-sess", "visible": True},
+        )
+    finally:
+        event.remove(db.bind, "before_cursor_execute", listener)
+    assert ok_res.status_code == 200, ok_res.text
+    lock_idx = next(i for i, s in enumerate(executed) if s.upper().startswith("UPDATE USERS"))
+    mp_idx = next(i for i, s in enumerate(executed) if "material_participation" in s.lower())
+    assert lock_idx < mp_idx, f"Expected UPDATE users before reading material_participation: {executed}"
+
+    # 2) Simulate concurrent state change right as lock_learner acquires the lock -> in-lock recheck rejects!
+    real_lock = router_mod.lock_learner
+
+    def lock_and_pause_release(session, user_id):
+        real_lock(session, user_id)
+        rel = session.get(ChapterRelease, (cid, 179))
+        rel.status = "paused"
+        session.flush()
+
+    monkeypatch.setattr(router_mod, "lock_learner", lock_and_pause_release)
+    blocked = client.post(
+        path,
+        headers=student["headers"],
+        json={"page_id": page["id"], "sequence": 2, "session_id": "lock-order-sess", "visible": False},
+    )
+    assert blocked.status_code == 403
+    assert "尚未开放" in blocked.json()["detail"]

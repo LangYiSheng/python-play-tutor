@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AssessmentsPage } from "../src/features/assessments/assessments-page";
 import { ActivityAssemblyTab, clearAssemblyDraftStorage } from "../src/features/assessments/activity-assembly-tab";
@@ -2085,4 +2085,184 @@ it("applies chapter filter and opens highlighted target question once from ?tab=
   await waitFor(() => expect(questionRequests.at(-1)?.searchParams.has("chapter_id")).toBe(false));
   expect(detailFetches).toBe(1);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("debounces assembly draft sessionStorage writes by 300ms, flushes synchronously on unmount, and cancels pending timer on publish", async () => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 1,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 1 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [{ id: 81, title: "表达式", section: "1.1", ready_total: 1, draft_total: 0, ready_by_slot: { single_choice: 1 }, draft_by_slot: {} }],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      return json({
+        ok: true,
+        mode: "fixed",
+        category: "assessment",
+        chapter_id: 17,
+        total_requested: 1,
+        total_picked: 1,
+        total_shortage: 0,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 1 },
+        slot_rows: [{ slot: "single_choice", label: "单选题", requested: 2, available_ready: 2, available_draft: 0, picked: 2, shortage: 0, ai_supported: true }],
+        goal_rows: [],
+        questions: [
+          { id: "q-deb-1", title: "防抖测试题一", kind: "single_choice", slot: "single_choice", coding_type: "", difficulty: "易", usage: "both", has_samples: false, prompt_preview: "", knowledge_point_ids: [81], knowledge_point_titles: ["表达式"] },
+          { id: "q-deb-2", title: "防抖测试题二", kind: "single_choice", slot: "single_choice", coding_type: "", difficulty: "易", usage: "both", has_samples: false, prompt_preview: "", knowledge_point_ids: [81], knowledge_point_titles: ["表达式"] },
+        ],
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      });
+    }
+    if (url.pathname.endsWith("/teacher/courses/12/activities") && init?.method === "POST") {
+      return json({ ok: true }, 201);
+    }
+    return json({});
+  });
+
+  const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+  const draftWrites = () =>
+    setItemSpy.mock.calls.filter(([k]) => k === "pythontopia-assembly-draft:12");
+
+  const firstMount = render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  const titleInput = await screen.findByLabelText("活动名称");
+  expect(draftWrites()).toHaveLength(0);
+
+  // Rapidly type 5 characters within <300ms: coalesced in memory, 0 immediate setItem calls!
+  for (const val of ["防", "防抖", "防抖标", "防抖标题", "防抖标题终稿"]) {
+    fireEvent.change(titleInput, { target: { value: val } });
+  }
+  expect(draftWrites()).toHaveLength(0);
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
+
+  // Unmounting before 300ms flushes synchronously with ZERO draft loss!
+  firstMount.unmount();
+  expect(draftWrites()).toHaveLength(1);
+  expect(JSON.parse(sessionStorage.getItem("pythontopia-assembly-draft:12")!).title).toBe(
+    "防抖标题终稿",
+  );
+
+  // Remount restores flushed draft; advance to Step 2, reorder questions (schedules real 300ms trailing write), and immediately publish
+  const user = userEvent.setup();
+  render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+  expect(await screen.findByDisplayValue("防抖标题终稿")).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "全选" }));
+  await user.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+  expect(await screen.findByText("防抖测试题一")).toBeVisible();
+  expect(screen.getByText("防抖测试题二")).toBeVisible();
+
+  // Reordering questions in Step 2 schedules a live 300ms trailing write timer
+  const writesBeforeReorder = draftWrites().length;
+  fireEvent.click(screen.getByRole("button", { name: "下移第 1 题" }));
+  expect(draftWrites().length).toBe(writesBeforeReorder);
+
+  // Immediately publish before 300ms elapses -> cancels pending timer and clears storage
+  await user.click(screen.getByRole("button", { name: "创建并发布活动" }));
+  expect(await screen.findByRole("button", { name: "继续组建下一个活动" })).toBeVisible();
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
+
+  // Advance >350ms to verify cancelled trailing timer NEVER resurrects the cleared draft
+  await new Promise((r) => setTimeout(r, 350));
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
+  setItemSpy.mockRestore();
+});
+
+it("flushes course A draft to course A key and never leaks it into course B key when courseId prop switches", async () => {
+  const chapterB = { id: 27, stable_id: "ch-27", title: "函数进阶", order_index: 1, materials: [], points: [] };
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.includes("/courses/12/") && url.pathname.endsWith("/course-studio/knowledge")) {
+      return json({ chapters: [chapter] });
+    }
+    if (url.pathname.includes("/courses/13/") && url.pathname.endsWith("/course-studio/knowledge")) {
+      return json({ chapters: [chapterB] });
+    }
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      const is13 = url.pathname.includes("/courses/13/");
+      return json({
+        chapter_id: is13 ? 27 : 17,
+        chapter_title: is13 ? "函数进阶" : "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 0,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: {},
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [],
+        existing_activities: [],
+      });
+    }
+    return json({});
+  });
+
+  const view = render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  const titleA = await screen.findByLabelText("活动名称");
+  fireEvent.change(titleA, { target: { value: "课程A专属草稿标题" } });
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
+
+  // Switch courseId prop directly on the same mounted wrapper before 300ms elapses
+  view.rerender(
+    <ActivityAssemblyTab
+      courseId={13}
+      revision={0}
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  // Course A's pending draft was synchronously flushed to key :12, and key :13 stays untouched!
+  expect(JSON.parse(sessionStorage.getItem("pythontopia-assembly-draft:12")!).title).toBe(
+    "课程A专属草稿标题",
+  );
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:13")).toBeNull();
+
+  expect(await screen.findByDisplayValue("函数进阶 测验")).toBeVisible();
+  await new Promise((r) => setTimeout(r, 350));
+  expect(sessionStorage.getItem("pythontopia-assembly-draft:13")).toBeNull();
 });

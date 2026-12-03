@@ -10,6 +10,7 @@ import {
   MessageSquareText,
   MessagesSquare,
   RefreshCw,
+  Search,
   Users,
   X,
 } from "lucide-react";
@@ -19,12 +20,12 @@ import {
   ListEmpty,
   PageHeader,
   Pager,
-  TableSearch,
 } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Card,
   CardAction,
@@ -44,6 +45,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTimestamp } from "@/lib/time";
+import { useDebouncedQuery } from "@/lib/use-debounced-query";
 import { useResource } from "@/lib/use-resource";
 import {
   questionLabel,
@@ -110,6 +112,11 @@ export function AssistantStatsPage({
   const [size, setSize] = useState(10);
   const [studentPage, setStudentPage] = useState(1);
   const [studentPageSize, setStudentPageSize] = useState(STUDENTS_PAGE_SIZE);
+  const searchDebounce = useDebouncedQuery(search, {
+    scopeKey: `${courseId}:${classroomId ?? "all"}`,
+  });
+  const committedSearch = searchDebounce.committed;
+  const [prevCommittedSearch, setPrevCommittedSearch] = useState(committedSearch);
   const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
   const [prevScope, setPrevScope] = useState({ courseId, classroomId });
   const [filterMeta, setFilterMeta] = useState<{
@@ -122,12 +129,20 @@ export function AssistantStatsPage({
     classrooms: [],
   });
 
+  let effectivePage = page;
   if (prevScope.courseId !== courseId || prevScope.classroomId !== classroomId) {
     setPrevScope({ courseId, classroomId });
     setStudentFilter(null);
-    setPage(1);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
     setStudentPage(1);
     setExpandedMessages({});
+  }
+  if (prevCommittedSearch !== committedSearch) {
+    setPrevCommittedSearch(committedSearch);
+    if (page !== 1) setPage(1);
+    effectivePage = 1;
+    if (studentPage !== 1) setStudentPage(1);
   }
 
   useEffect(() => {
@@ -148,12 +163,12 @@ export function AssistantStatsPage({
       params.set("page_no", String(pageFilter.pageNo));
     }
     if (questionFilter) params.set("question_id", questionFilter.id);
-    const trimmed = search.trim();
+    const trimmed = committedSearch.trim();
     if (trimmed) params.set("search", trimmed);
-    params.set("page", String(page));
+    params.set("page", String(effectivePage));
     params.set("size", String(size));
     return `/teacher/courses/${courseId}/analytics/assistant?${params}`;
-  }, [courseId, classroomId, scene, studentFilter, pageFilter, questionFilter, search, page, size]);
+  }, [courseId, classroomId, scene, studentFilter, pageFilter, questionFilter, committedSearch, effectivePage, size]);
 
   const report = useResource<AssistantStatsReport>(requestPath);
 
@@ -210,7 +225,11 @@ export function AssistantStatsPage({
     : 0;
   const hasDrilldown = Boolean(studentFilter || pageFilter || questionFilter);
   const isFiltered =
-    classroomId !== null || scene !== "all" || hasDrilldown || Boolean(search.trim());
+    classroomId !== null ||
+    scene !== "all" ||
+    hasDrilldown ||
+    Boolean(search.trim()) ||
+    Boolean(committedSearch.trim());
 
   const totalStudentPages = Math.max(1, Math.ceil(students.length / studentPageSize));
   const safeStudentPage = Math.min(studentPage, totalStudentPages);
@@ -237,6 +256,7 @@ export function AssistantStatsPage({
     setPageFilter(null);
     setQuestionFilter(null);
     setSearch("");
+    searchDebounce.flush("");
     setPage(1);
     setStudentPage(1);
   }
@@ -419,16 +439,23 @@ export function AssistantStatsPage({
               </TabsList>
             </Tabs>
 
-            <TableSearch
-              label="搜索提问内容、学生或题目"
-              placeholder="搜索提问原文、学生姓名、学号或课件"
-              value={search}
-              maxLength={200}
-              onValueChange={(value) => {
-                setSearch(value);
-                setPage(1);
-              }}
-            />
+            <div className="search">
+              <Search size={16} aria-hidden="true" />
+              <Input
+                aria-label="搜索提问内容、学生或题目"
+                placeholder="搜索提问原文、学生姓名、学号或课件"
+                value={search}
+                maxLength={200}
+                {...searchDebounce.compositionProps}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    searchDebounce.flush();
+                  }
+                }}
+                onChange={(e) => setSearch(e.target.value.slice(0, 200))}
+              />
+            </div>
 
             {isFiltered && (
               <Button type="button" variant="ghost" size="sm" onClick={clearAllFilters}>

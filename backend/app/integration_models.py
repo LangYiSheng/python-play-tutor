@@ -1,15 +1,16 @@
 """Private integration state, included in the same Alembic metadata."""
 
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
-from .models import now, uid
+from .models import Submission, now, uid
 
 
 class SubmissionPayload(Base):
     __tablename__ = "submission_payloads"
     submission_id: Mapped[str] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"), primary_key=True)
+    submission: Mapped[Submission] = relationship(Submission)
     cases: Mapped[list] = mapped_column(JSON, default=list)
     public_count: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -48,7 +49,11 @@ class AssistantSession(Base):
 
 class AssistantCall(Base):
     __tablename__ = "assistant_calls"
-    __table_args__ = (UniqueConstraint("session_id", "client_request_id", name="uq_assistant_request"),)
+    __table_args__ = (
+        UniqueConstraint("session_id", "client_request_id", name="uq_assistant_request"),
+        Index("ix_assistant_calls_user_created", "user_id", "created_at"),
+        Index("ix_assistant_calls_classroom_created", "classroom_id", "created_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), index=True)

@@ -80,6 +80,7 @@ class CourseContent:
 
 class Membership(Base):
     __tablename__ = "memberships"
+    __table_args__ = (Index("ix_memberships_classroom_user", "classroom_id", "user_id"),)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), primary_key=True)
 
@@ -146,6 +147,7 @@ class MaterialChapter(Base):
 
 class MaterialParticipation(Base):
     __tablename__ = "material_participation"
+    __table_args__ = (Index("ix_material_participation_classroom_user", "classroom_id", "user_id"),)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
@@ -384,7 +386,17 @@ class QuestionSecret(Base):
 
 class Submission(Base):
     __tablename__ = "submissions"
-    __table_args__ = (UniqueConstraint("user_id", "classroom_id", "idempotency_key"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "classroom_id", "idempotency_key"),
+        Index(
+            "ix_submissions_prepared_queue",
+            "created_at",
+            "id",
+            postgresql_where=text("status = 'prepared'"),
+            sqlite_where=text("status = 'prepared'"),
+        ),
+        Index("ix_submissions_classroom_mode_created", "classroom_id", "mode", "created_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), index=True)

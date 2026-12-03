@@ -53,15 +53,17 @@ def checkpoint(db, user, classroom_id, checkpoint_id):
 def preview_restore(checkpoint_id: str, classroom_id: int, request: Request, db: Db, user: Actor):
     guard(db, user, classroom_id, request)
     row = checkpoint(db, user, classroom_id, checkpoint_id)
-    if row.definition_hash != definition_hash(db, classroom_id):
+    current_hash = definition_hash(db, classroom_id)
+    if row.definition_hash != current_hash:
         raise HTTPException(409, "课程定义或发布状态已变化，此检查点已失效")
-    return {"expected": state_token(db, user, classroom_id), "name": row.name}
+    return {"expected": state_token(db, user, classroom_id, definition_hash=current_hash), "name": row.name}
 
 
 def restore_checkpoint(checkpoint_id: str, body: RestoreInput, request: Request, db: Db, user: Actor):
     guard(db, user, body.classroom_id, request, mutate=True)
     row = checkpoint(db, user, body.classroom_id, checkpoint_id)
-    if row.definition_hash != definition_hash(db, body.classroom_id) or body.expected != state_token(db, user, body.classroom_id):
+    current_hash = definition_hash(db, body.classroom_id)
+    if row.definition_hash != current_hash or body.expected != state_token(db, user, body.classroom_id, definition_hash=current_hash):
         raise HTTPException(409, "检查点已失效或体验状态变化，请重新预览")
     data, owner = row.snapshot, {"user_id": user.id, "classroom_id": body.classroom_id}
     for saved in data[PlayerPosition.__tablename__]:

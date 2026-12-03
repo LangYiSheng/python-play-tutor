@@ -50,6 +50,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
 import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
@@ -62,6 +63,8 @@ import {
   type ReportStudent,
 } from "./types";
 
+const zhNumericCollator = new Intl.Collator("zh-CN", { numeric: true });
+
 function medianOf(sortedValues: number[]): number | null {
   if (sortedValues.length === 0) return null;
   const mid = Math.floor(sortedValues.length / 2);
@@ -69,7 +72,7 @@ function medianOf(sortedValues: number[]): number | null {
   return Math.round(((sortedValues[mid - 1] + sortedValues[mid]) / 2) * 10) / 10;
 }
 
-function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
+export function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
   if (result?.score != null) {
     if (result.score < 60) {
       return (
@@ -122,10 +125,24 @@ export function GradesPage({
   const [scope, setScope] = useState("all");
   const [gradeFilter, setGradeFilter] = useState("all");
   const [sortBy, setSortBy] = useState("student_id");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
+  const [prevClassroomId, setPrevClassroomId] = useState(classroomId);
   const [learnerId, setLearnerId] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  if (prevClassroomId !== classroomId) {
+    setPrevClassroomId(classroomId);
+    setPage(1);
+    setLearnerId(null);
+  }
+
   const d = report.data;
+
+  const activitiesById = useMemo(
+    () => new Map((d?.activities ?? []).map((a) => [a.id, a])),
+    [d],
+  );
 
   const studentStats = useMemo(() => {
     const map = new Map<
@@ -181,155 +198,239 @@ export function GradesPage({
     return map;
   }, [d]);
 
-  if (!d) return report.loading ? <DashboardSkeleton /> : <ErrorNotice message={report.error} />;
+  const distributionStats = useMemo(() => {
+    const activeExam =
+      selectedExamId === "all" ? null : (activitiesById.get(selectedExamId) ?? null);
+    if (!d) {
+      return {
+        activeExam,
+        analysisTotal: 0,
+        submittedPairs: 0,
+        expectedPairs: 0,
+        gradingCount: 0,
+        attentionCount: 0,
+        sortedDistScores: [] as number[],
+        meanScore: null as number | null,
+        medianScore: null as number | null,
+        maxScore: null as number | null,
+        minScore: null as number | null,
+        passCount: 0,
+        passRate: null as number | null,
+        bins: [] as DistributionBin[],
+      };
+    }
 
-  const activeExam =
-    selectedExamId === "all"
-      ? null
-      : (d.activities.find((a) => a.id === selectedExamId) ?? null);
+    const enrolledStudents = d.students.filter((s) => s.enrolled);
+    const analysisPopulation =
+      enrolledStudents.length > 0 ? enrolledStudents : d.students;
 
-  const enrolledStudents = d.students.filter((s) => s.enrolled);
-  const analysisPopulation = enrolledStudents.length > 0 ? enrolledStudents : d.students;
+    let submittedPairs = 0;
+    let expectedPairs: number;
+    let gradingCount = 0;
+    let attentionCount = 0;
+    const distributionScores: number[] = [];
+    let missingStudentsInDist = 0;
 
-  let submittedPairs = 0;
-  let expectedPairs: number;
-  let gradingCount = 0;
-  let attentionCount = 0;
-  const distributionScores: number[] = [];
-  let missingStudentsInDist = 0;
-
-  if (activeExam) {
-    expectedPairs = analysisPopulation.length;
-    for (const s of analysisPopulation) {
-      const res = activeExam.results[s.id];
-      if (!res || (res.score == null && (!res.assessment_status || res.assessment_status === "draft"))) {
-        missingStudentsInDist += 1;
-        continue;
+    if (activeExam) {
+      expectedPairs = analysisPopulation.length;
+      for (const s of analysisPopulation) {
+        const res = activeExam.results[s.id];
+        if (
+          !res ||
+          (res.score == null &&
+            (!res.assessment_status || res.assessment_status === "draft"))
+        ) {
+          missingStudentsInDist += 1;
+          continue;
+        }
+        submittedPairs += 1;
+        if (res.score != null) {
+          distributionScores.push(res.score);
+        } else if (res.assessment_status === "grading") {
+          gradingCount += 1;
+        } else if (res.assessment_status === "attention") {
+          attentionCount += 1;
+        }
       }
-      submittedPairs += 1;
-      if (res.score != null) {
-        distributionScores.push(res.score);
-      } else if (res.assessment_status === "grading") {
-        gradingCount += 1;
-      } else if (res.assessment_status === "attention") {
-        attentionCount += 1;
+    } else {
+      expectedPairs = analysisPopulation.length * d.activities.length;
+      for (const s of analysisPopulation) {
+        const st = studentStats.get(s.id);
+        submittedPairs += st?.submittedCount ?? 0;
+        if (st?.average != null) {
+          distributionScores.push(st.average);
+        } else if (d.activities.length > 0) {
+          missingStudentsInDist += 1;
+        }
+        for (const a of d.activities) {
+          const res = a.results[s.id];
+          if (res?.assessment_status === "grading") gradingCount += 1;
+          if (res?.assessment_status === "attention") attentionCount += 1;
+        }
       }
     }
-  } else {
-    expectedPairs = analysisPopulation.length * d.activities.length;
-    for (const s of analysisPopulation) {
-      const st = studentStats.get(s.id);
-      submittedPairs += st?.submittedCount ?? 0;
-      if (st?.average != null) {
-        distributionScores.push(st.average);
-      } else if (d.activities.length > 0) {
-        missingStudentsInDist += 1;
-      }
-      for (const a of d.activities) {
-        const res = a.results[s.id];
-        if (res?.assessment_status === "grading") gradingCount += 1;
-        if (res?.assessment_status === "attention") attentionCount += 1;
-      }
-    }
-  }
 
-  const sortedDistScores = [...distributionScores].sort((a, b) => a - b);
-  const meanScore =
-    sortedDistScores.length > 0
-      ? Math.round(
-          (sortedDistScores.reduce((a, b) => a + b, 0) / sortedDistScores.length) * 10,
-        ) / 10
-      : null;
-  const medianScore = medianOf(sortedDistScores);
-  const maxScore = sortedDistScores.length > 0 ? sortedDistScores[sortedDistScores.length - 1] : null;
-  const minScore = sortedDistScores.length > 0 ? sortedDistScores[0] : null;
-  const passCount = sortedDistScores.filter((v) => v >= 60).length;
-  const passRate = sortedDistScores.length > 0 ? pct(passCount, sortedDistScores.length) : null;
+    const sortedDistScores = [...distributionScores].sort((a, b) => a - b);
+    const meanScore =
+      sortedDistScores.length > 0
+        ? Math.round(
+            (sortedDistScores.reduce((a, b) => a + b, 0) / sortedDistScores.length) *
+              10,
+          ) / 10
+        : null;
+    const medianScore = medianOf(sortedDistScores);
+    const maxScore =
+      sortedDistScores.length > 0
+        ? sortedDistScores[sortedDistScores.length - 1]
+        : null;
+    const minScore = sortedDistScores.length > 0 ? sortedDistScores[0] : null;
+    const passCount = sortedDistScores.filter((v) => v >= 60).length;
+    const passRate =
+      sortedDistScores.length > 0 ? pct(passCount, sortedDistScores.length) : null;
 
-  const bins: DistributionBin[] = [
-    {
-      key: "missing",
-      label: "未交",
-      count: missingStudentsInDist,
-      color: "oklch(0.75 0 0)",
-      detail: activeExam ? "尚未提交本场测验" : "尚无已判完测验成绩",
-    },
-    {
-      key: "fail",
-      label: "<60",
-      count: sortedDistScores.filter((v) => v < 60).length,
-      color: "var(--chart-5)",
-      detail: "不及格（低于 60 分）",
-    },
-    {
-      key: "pass60",
-      label: "60–69",
-      count: sortedDistScores.filter((v) => v >= 60 && v < 70).length,
-      color: "var(--chart-3)",
-      detail: "及格档（60–69 分）",
-    },
-    {
-      key: "good70",
-      label: "70–79",
-      count: sortedDistScores.filter((v) => v >= 70 && v < 80).length,
-      color: "var(--chart-2)",
-      detail: "中等档（70–79 分）",
-    },
-    {
-      key: "great80",
-      label: "80–89",
-      count: sortedDistScores.filter((v) => v >= 80 && v < 90).length,
-      color: "var(--chart-1)",
-      detail: "良好档（80–89 分）",
-    },
-    {
-      key: "top90",
-      label: "90–100",
-      count: sortedDistScores.filter((v) => v >= 90).length,
-      color: "var(--chart-4)",
-      detail: "优秀档（90–100 分）",
-    },
-  ];
+    const bins: DistributionBin[] = [
+      {
+        key: "missing",
+        label: "未交",
+        count: missingStudentsInDist,
+        color: "oklch(0.75 0 0)",
+        detail: activeExam ? "尚未提交本场测验" : "尚无已判完测验成绩",
+      },
+      {
+        key: "fail",
+        label: "<60",
+        count: sortedDistScores.filter((v) => v < 60).length,
+        color: "var(--chart-5)",
+        detail: "不及格（低于 60 分）",
+      },
+      {
+        key: "pass60",
+        label: "60–69",
+        count: sortedDistScores.filter((v) => v >= 60 && v < 70).length,
+        color: "var(--chart-3)",
+        detail: "及格档（60–69 分）",
+      },
+      {
+        key: "good70",
+        label: "70–79",
+        count: sortedDistScores.filter((v) => v >= 70 && v < 80).length,
+        color: "var(--chart-2)",
+        detail: "中等档（70–79 分）",
+      },
+      {
+        key: "great80",
+        label: "80–89",
+        count: sortedDistScores.filter((v) => v >= 80 && v < 90).length,
+        color: "var(--chart-1)",
+        detail: "良好档（80–89 分）",
+      },
+      {
+        key: "top90",
+        label: "90–100",
+        count: sortedDistScores.filter((v) => v >= 90).length,
+        color: "var(--chart-4)",
+        detail: "优秀档（90–100 分）",
+      },
+    ];
+
+    return {
+      activeExam,
+      analysisTotal: analysisPopulation.length,
+      submittedPairs,
+      expectedPairs,
+      gradingCount,
+      attentionCount,
+      sortedDistScores,
+      meanScore,
+      medianScore,
+      maxScore,
+      minScore,
+      passCount,
+      passRate,
+      bins,
+    };
+  }, [d, selectedExamId, studentStats, activitiesById]);
 
   const needle = query.trim().toLowerCase();
-  const filteredStudents = d.students
-    .filter((s) => {
-      if (needle && !`${s.name} ${s.student_id}`.toLowerCase().includes(needle)) {
-        return false;
-      }
-      if (scope !== "all" && (scope === "active") !== s.enrolled) {
-        return false;
-      }
-      const st = studentStats.get(s.id);
-      if (gradeFilter === "missing") return Boolean(st?.hasMissing);
-      if (gradeFilter === "below60") return st?.average != null && st.average < 60;
-      if (gradeFilter === "attention") return Boolean(st?.hasPendingOrAttention);
-      if (gradeFilter === "passed_all") {
-        return !st?.hasMissing && st?.average != null && st.average >= 60;
-      }
-      return true;
-    })
-    .sort((a: ReportStudent, b: ReportStudent) => {
-      const sa = studentStats.get(a.id);
-      const sb = studentStats.get(b.id);
-      if (sortBy === "avg_desc") {
-        return (sb?.average ?? -1) - (sa?.average ?? -1) || a.student_id.localeCompare(b.student_id, "zh-CN", { numeric: true });
-      }
-      if (sortBy === "avg_asc") {
-        return (sa?.average ?? 999) - (sb?.average ?? 999) || a.student_id.localeCompare(b.student_id, "zh-CN", { numeric: true });
-      }
-      if (sortBy === "submitted_desc") {
-        return (sb?.submittedCount ?? 0) - (sa?.submittedCount ?? 0) || a.student_id.localeCompare(b.student_id, "zh-CN", { numeric: true });
-      }
-      if (sortBy.startsWith("exam:")) {
-        const examId = sortBy.slice(5);
-        const ex = d.activities.find((item) => item.id === examId);
-        const va = ex?.results[a.id]?.score ?? -1;
-        const vb = ex?.results[b.id]?.score ?? -1;
-        return vb - va || a.student_id.localeCompare(b.student_id, "zh-CN", { numeric: true });
-      }
-      return a.student_id.localeCompare(b.student_id, "zh-CN", { numeric: true });
-    });
+  const filteredStudents = useMemo(() => {
+    if (!d) return [] as ReportStudent[];
+    const sortExam = sortBy.startsWith("exam:")
+      ? (activitiesById.get(sortBy.slice(5)) ?? null)
+      : null;
+    return d.students
+      .filter((s) => {
+        if (needle && !`${s.name} ${s.student_id}`.toLowerCase().includes(needle)) {
+          return false;
+        }
+        if (scope !== "all" && (scope === "active") !== s.enrolled) {
+          return false;
+        }
+        const st = studentStats.get(s.id);
+        if (gradeFilter === "missing") return Boolean(st?.hasMissing);
+        if (gradeFilter === "below60") return st?.average != null && st.average < 60;
+        if (gradeFilter === "attention") return Boolean(st?.hasPendingOrAttention);
+        if (gradeFilter === "passed_all") {
+          return !st?.hasMissing && st?.average != null && st.average >= 60;
+        }
+        return true;
+      })
+      .sort((a: ReportStudent, b: ReportStudent) => {
+        const sa = studentStats.get(a.id);
+        const sb = studentStats.get(b.id);
+        if (sortBy === "avg_desc") {
+          return (
+            (sb?.average ?? -1) - (sa?.average ?? -1) ||
+            zhNumericCollator.compare(a.student_id, b.student_id)
+          );
+        }
+        if (sortBy === "avg_asc") {
+          return (
+            (sa?.average ?? 999) - (sb?.average ?? 999) ||
+            zhNumericCollator.compare(a.student_id, b.student_id)
+          );
+        }
+        if (sortBy === "submitted_desc") {
+          return (
+            (sb?.submittedCount ?? 0) - (sa?.submittedCount ?? 0) ||
+            zhNumericCollator.compare(a.student_id, b.student_id)
+          );
+        }
+        if (sortExam) {
+          const va = sortExam.results[a.id]?.score ?? -1;
+          const vb = sortExam.results[b.id]?.score ?? -1;
+          return vb - va || zhNumericCollator.compare(a.student_id, b.student_id);
+        }
+        return zhNumericCollator.compare(a.student_id, b.student_id);
+      });
+  }, [d, needle, scope, gradeFilter, sortBy, studentStats, activitiesById]);
+
+  const safePage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filteredStudents.length / size)),
+  );
+  const visibleStudents = useMemo(
+    () => filteredStudents.slice((safePage - 1) * size, safePage * size),
+    [filteredStudents, safePage, size],
+  );
+
+  if (!d) return report.loading ? <DashboardSkeleton /> : <ErrorNotice message={report.error} />;
+
+  const {
+    activeExam,
+    analysisTotal,
+    submittedPairs,
+    expectedPairs,
+    gradingCount,
+    attentionCount,
+    sortedDistScores,
+    meanScore,
+    medianScore,
+    maxScore,
+    minScore,
+    passCount,
+    passRate,
+    bins,
+  } = distributionStats;
 
   const isFiltered = Boolean(needle) || scope !== "all" || gradeFilter !== "all";
 
@@ -337,6 +438,7 @@ export function GradesPage({
     setQuery("");
     setScope("all");
     setGradeFilter("all");
+    setPage(1);
   }
 
   async function handleExport(fmt: "xlsx" | "csv") {
@@ -359,7 +461,7 @@ export function GradesPage({
     ? `${activeExam.chapter} · ${activeExam.title}`
     : "全部测验（个人均分）";
   const selectedSortExam = sortBy.startsWith("exam:")
-    ? d.activities.find((item) => item.id === sortBy.slice(5)) ?? null
+    ? (activitiesById.get(sortBy.slice(5)) ?? null)
     : null;
   const sortLabelMap: Record<string, string> = {
     student_id: "按学号升序",
@@ -589,7 +691,7 @@ export function GradesPage({
             <CardContent className="pt-1">
               <DistributionBarChart
                 bins={bins}
-                total={analysisPopulation.length}
+                total={analysisTotal}
               />
             </CardContent>
           </Card>
@@ -601,12 +703,18 @@ export function GradesPage({
           label="搜索学生姓名或学号"
           placeholder="搜索学号或姓名"
           value={query}
-          onValueChange={setQuery}
+          onValueChange={(v) => {
+            setQuery(v);
+            setPage(1);
+          }}
         />
         <SelectField
           aria-label="在班状态"
           value={scope}
-          onValueChange={setScope}
+          onValueChange={(v) => {
+            setScope(v);
+            setPage(1);
+          }}
         >
           <option value="all">全部状态</option>
           <option value="active">在班</option>
@@ -617,7 +725,10 @@ export function GradesPage({
             <SelectField
               aria-label="成绩状态筛选"
               value={gradeFilter}
-              onValueChange={setGradeFilter}
+              onValueChange={(v) => {
+                setGradeFilter(v);
+                setPage(1);
+              }}
             >
               <option value="all">全部成绩状态</option>
               <option value="missing">有未交测验</option>
@@ -630,7 +741,10 @@ export function GradesPage({
               title={activeSortTitle}
               className="max-w-60 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
               value={sortBy}
-              onValueChange={setSortBy}
+              onValueChange={(v) => {
+                setSortBy(v);
+                setPage(1);
+              }}
             >
               <option value="student_id">按学号升序</option>
               <option value="avg_desc">按个人均分从高到低</option>
@@ -658,9 +772,17 @@ export function GradesPage({
       ) : (
         <div className="surface overflow-x-auto">
           <ManagementTable
-            paginate
             toolsId="report-columns"
-            key={`${query}:${scope}:${gradeFilter}:${sortBy}`}
+            externalPagination={{
+              page: safePage,
+              size,
+              total: filteredStudents.length,
+              onPage: setPage,
+              onSize: (s) => {
+                setSize(s);
+                setPage(1);
+              },
+            }}
           >
             <TableHeader>
               <TableRow>
@@ -688,7 +810,7 @@ export function GradesPage({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredStudents.map((s) => {
+              {visibleStudents.map((s) => {
                 const st = studentStats.get(s.id);
                 return (
                   <TableRow key={s.id}>

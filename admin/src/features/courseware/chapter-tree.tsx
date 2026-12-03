@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronDown,
   Eye,
@@ -53,6 +53,8 @@ function statusLabel(status: string) {
   return status;
 }
 
+const EMPTY_MATERIALS: Material[] = [];
+
 export function ChapterTree({
   chapters,
   materials,
@@ -96,6 +98,23 @@ export function ChapterTree({
 }) {
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
   const term = query.trim().toLowerCase();
+
+  const { materialsByChapterId, allUncategorized } = useMemo(() => {
+    const byChapter = new Map<number, Material[]>();
+    const uncat: Material[] = [];
+    for (const mat of materials) {
+      if (mat.chapter_ids.length === 0) {
+        uncat.push(mat);
+        continue;
+      }
+      for (const cid of mat.chapter_ids) {
+        const list = byChapter.get(cid);
+        if (list) list.push(mat);
+        else byChapter.set(cid, [mat]);
+      }
+    }
+    return { materialsByChapterId: byChapter, allUncategorized: uncat };
+  }, [materials]);
 
   function matchesMaterial(m: Material) {
     return !term || m.title.toLowerCase().includes(term);
@@ -181,7 +200,10 @@ export function ChapterTree({
     );
   }
 
-  const uncategorized = materials.filter((m) => m.chapter_ids.length === 0 && matchesMaterial(m));
+  const uncategorized = useMemo(
+    () => (term ? allUncategorized.filter((m) => m.title.toLowerCase().includes(term)) : allUncategorized),
+    [allUncategorized, term],
+  );
 
   return (
     <aside
@@ -226,8 +248,8 @@ export function ChapterTree({
 
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]">
         {chapters.map((ch) => {
-          const chMaterials = materials.filter((m) => m.chapter_ids.includes(ch.id));
-          const visibleMats = chMaterials.filter(matchesMaterial);
+          const chMaterials = materialsByChapterId.get(ch.id) ?? EMPTY_MATERIALS;
+          const visibleMats = term ? chMaterials.filter(matchesMaterial) : chMaterials;
           const chMatch = !term || ch.title.toLowerCase().includes(term);
           if (!chMatch && visibleMats.length === 0) return null;
           const isOpen = term ? true : !collapsed[ch.id];

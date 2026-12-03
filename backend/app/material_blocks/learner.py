@@ -1,10 +1,9 @@
 """Student-facing projections and serialized, idempotent grading."""
 
-from collections import defaultdict
 from collections.abc import Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, tuple_, update
 
 from app.models import Question, QuestionSecret, User
 from app.question_types import grade_answer, question_type
@@ -28,40 +27,167 @@ def progress(questions: list[c.StudentQuestion]) -> c.Progress:
 
 
 def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[MaterialInsertedPage]) -> list[c.StudentPage]:
+    if not pages:
+        return []
     eligible = cat.questions(qid for p in pages for qid in p.config.get("question_ids", []))
-    history: dict[tuple[int, str], list[Attempt]] = defaultdict(list)
-    for attempt in cat.db.scalars(
-        select(Attempt)
-        .where(
-            Attempt.user_id == user.id,
-            Attempt.classroom_id == classroom_id,
-            Attempt.material_id == cat.material.id,
-            Attempt.inserted_page_id.in_([p.id for p in pages]),
-        )
-        .order_by(Attempt.attempt_no)
-    ):
-        if attempt.inserted_page_id is not None:
-            history[attempt.inserted_page_id, attempt.question_id].append(attempt)
+    if not eligible:
+        return []
+    page_ids = [p.id for p in pages]
+    agg_rows = list(
+        cat.db.execute(
+            select(
+                Attempt.inserted_page_id,
+                Attempt.question_id,
+                func.count(Attempt.id).label("attempt_count"),
+                func.max(case((Attempt.is_correct.is_(True), 1), else_=0)).label("ever_correct"),
+                func.max(case((Attempt.is_correct.is_(False), 1), else_=0)).label("had_wrong"),
+                func.min(Attempt.attempt_no).label("min_no"),
+                func.max(Attempt.attempt_no).label("max_no"),
+                func.max(
+                    case(
+                        (Attempt.is_first_attempt.is_(True), case((Attempt.is_correct.is_(True), 1), else_=0)),
+                        else_=None,
+                    )
+                ).label("first_by_flag"),
+                func.max(
+                    case(
+                        (Attempt.attempt_no == 1, case((Attempt.is_correct.is_(True), 1), else_=0)),
+                        else_=None,
+                    )
+                ).label("first_correct_at_1"),
+            )
+            .where(
+                Attempt.user_id == user.id,
+                Attempt.classroom_id == classroom_id,
+                Attempt.material_id == cat.material.id,
+                Attempt.inserted_page_id.in_(page_ids),
+                Attempt.question_id.in_(list(eligible)),
+            )
+            .group_by(Attempt.inserted_page_id, Attempt.question_id)
+        ).all()
+    )
+    stats_by_key: dict[tuple[int, str], tuple[int, bool, bool, int, int, bool | None]] = {}
+    fallback_first_keys: list[tuple[int, str, int]] = []
+    latest_keys: list[tuple[int, str, int]] = []
+    for pid, qid, count, ever_ok, had_bad, min_no, max_no, first_by_flag, first_at_1 in agg_rows:
+        if pid is None:
+            continue
+        raw_first = first_by_flag if first_by_flag is not None else first_at_1
+        first_val = None if raw_first is None else bool(raw_first)
+        stats_by_key[(pid, qid)] = (int(count), bool(ever_ok), bool(had_bad), int(min_no), int(max_no), first_val)
+        latest_keys.append((pid, qid, int(max_no)))
+        if first_val is None:
+            fallback_first_keys.append((pid, qid, int(min_no)))
+
+    tuple_chunk = 250
+    for start in range(0, len(fallback_first_keys), tuple_chunk):
+        f_chunk = fallback_first_keys[start : start + tuple_chunk]
+        for pid, qid, is_ok in cat.db.execute(
+            select(Attempt.inserted_page_id, Attempt.question_id, Attempt.is_correct)
+            .where(
+                Attempt.user_id == user.id,
+                Attempt.classroom_id == classroom_id,
+                Attempt.material_id == cat.material.id,
+                tuple_(Attempt.inserted_page_id, Attempt.question_id, Attempt.attempt_no).in_(f_chunk),
+            )
+            .order_by(Attempt.created_at.desc(), Attempt.id.desc())
+        ):
+            if pid is not None and (pid, qid) in stats_by_key:
+                cnt, ev_ok, hd_bad, mn, mx, cur = stats_by_key[(pid, qid)]
+                if cur is None:
+                    stats_by_key[(pid, qid)] = (cnt, ev_ok, hd_bad, mn, mx, bool(is_ok))
+
+    latest_by_key: dict[tuple[int, str], Attempt] = {}
+    for start in range(0, len(latest_keys), tuple_chunk):
+        l_chunk = latest_keys[start : start + tuple_chunk]
+        for att in cat.db.scalars(
+            select(Attempt)
+            .where(
+                Attempt.user_id == user.id,
+                Attempt.classroom_id == classroom_id,
+                Attempt.material_id == cat.material.id,
+                tuple_(Attempt.inserted_page_id, Attempt.question_id, Attempt.attempt_no).in_(l_chunk),
+            )
+            .order_by(Attempt.created_at, Attempt.id)
+        ):
+            if att.inserted_page_id is not None:
+                latest_by_key[(att.inserted_page_id, att.question_id)] = att
+
     items = []
     for page in pages:
         questions = []
         for qid in page.config.get("question_ids", []):
             if qid not in eligible:
                 continue
-            attempts = history[page.id, qid]
+            stat = stats_by_key.get((page.id, qid))
+            latest = latest_by_key.get((page.id, qid))
             questions.append(
                 c.StudentQuestion(
                     **cat.public_question(eligible[qid]).model_dump(),
-                    attempt_count=len(attempts),
-                    latest_attempt=c.AttemptView.model_validate(attempts[-1]) if attempts else None,
-                    ever_correct=any(a.is_correct for a in attempts),
-                    first_attempt_correct=attempts[0].is_correct if attempts else None,
-                    had_wrong_attempt=any(not a.is_correct for a in attempts),
+                    attempt_count=stat[0] if stat else 0,
+                    latest_attempt=c.AttemptView.model_validate(latest) if latest is not None else None,
+                    ever_correct=stat[1] if stat else False,
+                    first_attempt_correct=stat[5] if stat else None,
+                    had_wrong_attempt=stat[2] if stat else False,
                 )
             )
         if questions:
             items.append(c.StudentPage(**cat.info(page).model_dump(), questions=questions, progress=progress(questions)))
     return items
+
+
+def _single_page_progress(
+    cat: Catalog,
+    user_id: int,
+    classroom_id: int,
+    page: MaterialInsertedPage,
+    current_qid: str,
+    current_correct: bool,
+) -> c.Progress:
+    raw_qids = list(page.config.get("question_ids", []))
+    other_candidates = [qid for qid in raw_qids if qid != current_qid]
+    eligible_others = set(cat.questions(other_candidates)) if other_candidates else set()
+    page_qids = [qid for qid in raw_qids if qid == current_qid or qid in eligible_others]
+    latest_correct_by_qid: dict[str, bool] = {current_qid: current_correct}
+    if eligible_others:
+        max_sub = (
+            select(Attempt.question_id, func.max(Attempt.attempt_no).label("max_no"))
+            .where(
+                Attempt.user_id == user_id,
+                Attempt.classroom_id == classroom_id,
+                Attempt.material_id == cat.material.id,
+                Attempt.inserted_page_id == page.id,
+                Attempt.question_id.in_(list(eligible_others)),
+            )
+            .group_by(Attempt.question_id)
+            .subquery()
+        )
+        for qid, is_ok in cat.db.execute(
+            select(Attempt.question_id, Attempt.is_correct)
+            .join(
+                max_sub,
+                (Attempt.question_id == max_sub.c.question_id) & (Attempt.attempt_no == max_sub.c.max_no),
+            )
+            .where(
+                Attempt.user_id == user_id,
+                Attempt.classroom_id == classroom_id,
+                Attempt.material_id == cat.material.id,
+                Attempt.inserted_page_id == page.id,
+            )
+            .order_by(Attempt.created_at, Attempt.id)
+        ):
+            latest_correct_by_qid[qid] = bool(is_ok)
+    total = len(page_qids)
+    answered = sum(1 for qid in page_qids if qid in latest_correct_by_qid)
+    correct = sum(1 for qid in page_qids if latest_correct_by_qid.get(qid) is True)
+    return c.Progress(
+        total_questions=total,
+        answered_questions=answered,
+        correct_questions=correct,
+        completed=bool(total) and answered == total,
+        all_correct=bool(total) and correct == total,
+        has_wrong=answered > correct,
+    )
 
 
 def check_anchor(cat: Catalog, page: MaterialInsertedPage) -> None:
@@ -138,14 +264,15 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
     )
     db.add(attempt)
     db.flush()
-    view = student_pages(cat, user, body.classroom_id, [page])[0]
+    page_prog = _single_page_progress(cat, user.id, body.classroom_id, page, q.id, correct)
+    kp = cat.points.get(page.knowledge_point_id) if page.knowledge_point_id is not None else None
     q_review = cat.question_page_no(q)
     result = c.SubmitResult(
         attempt=c.AttemptView.model_validate(attempt),
         review_page_no=q_review if q_review is not None else page.review_page_no,
         knowledge_point_id=page.knowledge_point_id,
-        knowledge_point_title=view.knowledge_point_title,
-        page_progress=view.progress,
+        knowledge_point_title=kp.title if kp is not None else None,
+        page_progress=page_prog,
     )
     attempt.receipt = result.model_dump(mode="json")
     db.commit()

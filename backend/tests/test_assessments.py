@@ -314,3 +314,589 @@ def test_postgres_concurrent_hand_ins_have_one_atomic_paper():
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         admin.dispose()
+
+
+def test_thirty_question_mixed_assessment_sql_budget_fk_batch_and_readonly_status(
+    client, db, student, teacher, classroom, monkeypatch
+):
+    from contextlib import contextmanager
+    from sqlalchemy import event
+    import app.assessments as assessments_mod
+    from app.assessment_grades import status_signature
+    from app.integration_models import SubmissionPayload
+
+    db.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+    assert db.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+
+    @contextmanager
+    def capture_sql():
+        statements: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            stmt = statement.strip()
+            if stmt.upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE")):
+                statements.append(stmt)
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield statements
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    activity = Activity(
+        id="exam-30-mixed",
+        chapter_id=179,
+        title="30题混编测验",
+        kind="assessment",
+        npc_key="mayor_py",
+        assistant_allowed=False,
+        owner_id=teacher["id"],
+        content={"published": True},
+    )
+    db.add(activity)
+    db.flush()
+
+    qids: list[str] = []
+    entries: list[dict] = []
+    for i in range(15):
+        py_id = f"exam30-py-{i:02d}"
+        obj_id = f"exam30-obj-{i:02d}"
+        db.add(
+            make_question(
+                db,
+                id=py_id,
+                chapter_ids=[179],
+                title=f"编程题{i}",
+                kind="python",
+                prompt="输出给定数字",
+                options=[],
+                starter_code="# starter",
+                samples=[{"input": "1", "output": "1"}],
+                source={"explanation": f"编程解析{i}"},
+            )
+        )
+        db.add(
+            make_question(
+                db,
+                id=obj_id,
+                chapter_ids=[179],
+                title=f"客观题{i}",
+                kind="single_choice",
+                prompt="选择答案",
+                options=["A", "B"],
+                samples=[],
+                source={"explanation": f"客观解析{i}"},
+            )
+        )
+        db.flush()
+        db.add(
+            QuestionSecret(
+                question_id=py_id,
+                hidden_cases=[{"input": f"PRIVATE-HIDDEN-{i}", "output": f"PRIVATE-OUT-{i}"}],
+            )
+        )
+        db.add(QuestionSecret(question_id=obj_id, answer="A", hidden_cases=[]))
+        qids.extend([py_id, obj_id])
+        entries.append({"question_id": py_id, "code": f"print({i})"})
+        entries.append({"question_id": obj_id, "answer": "A" if i % 2 == 0 else "B"})
+
+    set_activity_questions(db, activity, qids)
+    db.commit()
+
+    cid = classroom["id"]
+    status_url = f"/api/activities/{activity.id}/assessment/status?classroom_id={cid}"
+    paper_url = f"/api/activities/{activity.id}/assessment?classroom_id={cid}"
+
+    # Before hand-in: /assessment/status is pure read-only draft with empty signature
+    pre_status = client.get(status_url, headers=student["headers"])
+    assert pre_status.status_code == 200, pre_status.text
+    assert pre_status.json() == {
+        "id": None,
+        "status": "draft",
+        "revision": 0,
+        "locked": False,
+        "completed": False,
+        "graded_count": 0,
+        "total": 30,
+        "status_signature": "",
+    }
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
+
+    wakeups: list[int] = []
+    orig_notify = assessments_mod.notify_judge_queue
+    monkeypatch.setattr(
+        assessments_mod,
+        "notify_judge_queue",
+        lambda: (wakeups.append(1), orig_notify()),
+    )
+
+    submitted = client.post(
+        f"/api/activities/{activity.id}/assessment/submit",
+        headers=student["headers"],
+        json={"classroom_id": cid, "idempotency_key": "batch-submit-30-mixed", "answers": entries},
+    )
+    assert submitted.status_code == 201, submitted.text
+    assert len(wakeups) == 1
+    paper_data = submitted.json()
+    assert paper_data["locked"] is True and paper_data["status"] == "grading"
+    assert paper_data["total"] == 30 and not paper_data["completed"]
+    assert "PRIVATE-HIDDEN-" not in submitted.text and "PRIVATE-OUT-" not in submitted.text
+    assert db.scalar(select(func.count()).select_from(SubmissionPayload)) == 15
+
+    # Poll /assessment/status on cold session: <= 4 SQL statements, 0 touches of question_secrets
+    db.expire_all()
+    with capture_sql() as status_sqls:
+        st_res = client.get(status_url, headers=student["headers"])
+    assert st_res.status_code == 200, st_res.text
+    assert len(status_sqls) <= 4, f"Expected <=4 SQLs on /assessment/status, got {len(status_sqls)}: {status_sqls}"
+    assert all("question_secrets" not in s.lower() for s in status_sqls)
+
+    st_body = st_res.json()
+    expected_statuses = {
+        qids[idx]: ("prepared" if idx % 2 == 0 else ("accepted" if (idx // 2) % 2 == 0 else "wrong_answer"))
+        for idx in range(30)
+    }
+    assert st_body == {
+        "id": paper_data["id"],
+        "status": "grading",
+        "revision": 1,
+        "locked": True,
+        "completed": False,
+        "graded_count": 15,
+        "total": 30,
+        "status_signature": status_signature(qids, expected_statuses, locked=True),
+    }
+
+    # Poll full /assessment on cold session: <= 5 SQL statements, 0 touches of question_secrets
+    db.expire_all()
+    with capture_sql() as paper_sqls:
+        full_res = client.get(paper_url, headers=student["headers"])
+    assert full_res.status_code == 200, full_res.text
+    assert len(paper_sqls) <= 5, f"Expected <=5 SQLs on /assessment, got {len(paper_sqls)}: {paper_sqls}"
+    assert all("question_secrets" not in s.lower() for s in paper_sqls)
+    assert "PRIVATE-HIDDEN-" not in full_res.text and "PRIVATE-OUT-" not in full_res.text
+
+
+def test_assessment_status_never_binds_legacy_paper_and_bound_legacy_skips_for_update(
+    client, db, student, classroom
+):
+    from datetime import datetime, timezone
+    from sqlalchemy import event
+
+    questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
+    moment = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    for idx, q in enumerate(questions):
+        db.add(
+            Submission(
+                user_id=student["id"],
+                classroom_id=classroom["id"],
+                activity_id="ch1-assessment",
+                question_id=q.id,
+                idempotency_key=f"ro-legacy-{idx}",
+                mode="submit",
+                answer=db.get(QuestionSecret, q.id).answer,
+                status="accepted",
+                feedback={},
+                created_at=moment,
+            )
+        )
+    db.commit()
+
+    # /assessment/status must remain strictly read-only and never bind AssessmentAttempt
+    status_res = client.get(
+        url(classroom, "/status") + f"?classroom_id={classroom['id']}",
+        headers=student["headers"],
+    )
+    assert status_res.status_code == 200
+    st = status_res.json()
+    assert st["id"] is None and st["locked"] is True and st["completed"] is True
+    assert st["status"] == "graded" and st["graded_count"] == len(questions) == st["total"]
+    assert len(st["status_signature"]) == 16
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
+
+    # First full GET binds legacy attempt once; second full GET must not issue FOR UPDATE or write
+    first_get = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"])
+    assert first_get.status_code == 200 and first_get.json()["id"] is not None
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 1
+
+    db.expire_all()
+    executed: list[str] = []
+
+    def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed.append(statement.strip())
+
+    event.listen(db.bind, "before_cursor_execute", listener)
+    try:
+        second_get = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"])
+    finally:
+        event.remove(db.bind, "before_cursor_execute", listener)
+    assert second_get.status_code == 200 and second_get.json()["id"] == first_get.json()["id"]
+    assert all("for update" not in s.lower() for s in executed)
+    assert all(not s.upper().startswith(("INSERT", "UPDATE", "DELETE")) for s in executed)
+
+
+def test_public_activity_and_draft_assessment_never_leak_private_source_keys(
+    client, db, student, classroom
+):
+    activity = db.get(Activity, "ch1-assessment")
+    q_secret_src = make_question(
+        db,
+        id="p0-sec-src-q1",
+        chapter_ids=[179],
+        title="题源保密题",
+        kind="python",
+        prompt="补全代码",
+        starter_code="# === BEGIN FILL ===\nx = 0\n# === END FILL ===\nprint(x)\n",
+        samples=[{"input": "", "output": "1\n"}],
+        source={
+            "coding_type": "fill_code",
+            "difficulty": "中",
+            "page_no": 3,
+            "tags": ["loop", {"correct_answer": "NESTED-TAG-SECRET-1001"}, 999],
+            "page_ids": ["p-1", {"answer": "NESTED-PAGEID-SECRET-1002"}, 42],
+            "page_nos": [3, True, {"secret": "NESTED-PAGENO-1003"}, "bad"],
+            "section": {"correct_answer": "NESTED-SCALAR-DICT-1004"},
+            "correct_answer": "SECRET-LEAK-ANSWER-991",
+            "answer": "SECRET-RAW-ANS-992",
+            "reference_code": "def secret_solution_993(): pass",
+            "reference_solution": "x = 994",
+            "hidden_cases": [{"input": "h1", "output": "PRIVATE-CASE-995"}],
+            "explanation": "SECRET-EXPLANATION-996",
+            "unlisted_private_note": "DO-NOT-LEAK-997",
+        },
+    )
+    q_nondict_src = make_question(
+        db,
+        id="p0-nondict-src-q2",
+        chapter_ids=[179],
+        title="历史非字典题源",
+        kind="single_choice",
+        prompt="选择 A",
+        options=["A", "B"],
+    )
+    q_nondict_src.source = ["legacy-list-source", "SECRET-LIST-998"]  # type: ignore[assignment]
+    db.flush()
+    db.add_all(
+        [
+            QuestionSecret(question_id=q_secret_src.id, answer={"reference_solution": "x = 1"}, hidden_cases=[]),
+            QuestionSecret(question_id=q_nondict_src.id, answer="A", hidden_cases=[]),
+        ]
+    )
+    set_activity_questions(db, activity, [q_secret_src.id, q_nondict_src.id])
+    db.commit()
+
+    cid = classroom["id"]
+    headers = student["headers"]
+
+    # Save a draft on the assessment before hand-in
+    draft_res = client.put(
+        f"/api/activities/{activity.id}/assessment",
+        headers=headers,
+        json={
+            "classroom_id": cid,
+            "revision": 0,
+            "answers": [{"question_id": q_nondict_src.id, "answer": "B"}],
+        },
+    )
+    assert draft_res.status_code == 200, draft_res.text
+
+    act_res = client.get(f"/api/activities/{activity.id}?classroom_id={cid}", headers=headers)
+    paper_res = client.get(f"/api/activities/{activity.id}/assessment?classroom_id={cid}", headers=headers)
+    assert act_res.status_code == 200, act_res.text
+    assert paper_res.status_code == 200, paper_res.text
+
+    for raw_text in (act_res.text, paper_res.text, draft_res.text):
+        for forbidden in (
+            "SECRET-LEAK-ANSWER-991",
+            "SECRET-RAW-ANS-992",
+            "secret_solution_993",
+            "x = 994",
+            "PRIVATE-CASE-995",
+            "SECRET-EXPLANATION-996",
+            "DO-NOT-LEAK-997",
+            "SECRET-LIST-998",
+            "NESTED-TAG-SECRET-1001",
+            "NESTED-PAGEID-SECRET-1002",
+            "NESTED-PAGENO-1003",
+            "NESTED-SCALAR-DICT-1004",
+        ):
+            assert forbidden not in raw_text, f"Leaked {forbidden} in student payload"
+
+    q_by_id = {q["id"]: q for q in act_res.json()["questions"]}
+    assert q_by_id[q_secret_src.id]["source"] == {
+        "coding_type": "fill_code",
+        "difficulty": "中",
+        "page_no": 3,
+        "tags": ["loop"],
+        "page_ids": ["p-1"],
+        "page_nos": [3],
+    }
+    assert q_by_id[q_nondict_src.id]["source"] == {}
+
+    # Preserve post-hand-in wrong-answer feedback.correct_answer contract on objective questions
+    sub_res = client.post(
+        f"/api/activities/{activity.id}/assessment/submit",
+        headers=headers,
+        json={
+            "classroom_id": cid,
+            "idempotency_key": "p0-nested-handin-check",
+            "answers": [
+                {"question_id": q_secret_src.id, "code": "# === BEGIN FILL ===\nx = 1\n# === END FILL ===\nprint(x)\n"},
+                {"question_id": q_nondict_src.id, "answer": "B"},
+            ],
+        },
+    )
+    assert sub_res.status_code == 201, sub_res.text
+    res_by_qid = {r["question_id"]: r for r in sub_res.json()["results"]}
+    assert res_by_qid[q_nondict_src.id]["feedback"]["correct_answer"] == "A"
+
+
+def test_second_open_chapter_30_question_assessment_status_sql_budget_and_narrow_attempt(
+    client, db, teacher, student, classroom
+):
+    from contextlib import contextmanager
+    from sqlalchemy import event
+    from app.assessment_grades import status_signature
+    from app.models import ChapterRelease, MaterialChapter, MaterialParticipation
+
+    @contextmanager
+    def capture_sql():
+        statements: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE")):
+                statements.append(statement.strip())
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield statements
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    cid = classroom["id"]
+    course_id = classroom["course_id"]
+
+    # Ensure both Chapter 179 (1st) and Chapter 180 (2nd) are published & open
+    for ch_id in (179, 180):
+        rel = db.get(ChapterRelease, (cid, ch_id))
+        if rel is None:
+            db.add(ChapterRelease(classroom_id=cid, chapter_id=ch_id, status="published"))
+        else:
+            rel.status = "published"
+            rel.opens_at = None
+
+    # Complete all required tasks in Chapter 179 so Chapter 180 is unlocked
+    from app.models import Material
+
+    for link in db.scalars(select(MaterialChapter).where(MaterialChapter.chapter_id == 179)):
+        link.required = True
+        link.rule = {"scope": "count", "count": 1}
+        mat_row = db.get(Material, link.material_id)
+        if mat_row and mat_row.course_instance_id == course_id:
+            pages = [p["id"] for p in mat_row.content.get("pages", [])[:1]]
+            mp = db.get(MaterialParticipation, (student["id"], cid, 179, mat_row.id))
+            if mp is None:
+                db.add(
+                    MaterialParticipation(
+                        user_id=student["id"],
+                        classroom_id=cid,
+                        chapter_id=179,
+                        material_id=mat_row.id,
+                        evidence={"pages": pages, "seconds": 30},
+                    )
+                )
+            else:
+                mp.evidence = {"pages": pages, "seconds": 30}
+
+    for ch1_act in db.scalars(
+        select(Activity).where(Activity.course_instance_id == course_id, Activity.chapter_id == 179)
+    ):
+        if ch1_act.kind == "practice":
+            ch1_act.content = {**ch1_act.content, "required": False}
+    db.commit()
+
+    # Hand in Chapter 179 assessment first
+    ch1_paper = hand_in(client, db, student, classroom)
+    assert ch1_paper.status_code == 201, ch1_paper.text
+
+    # Create a 30-question mixed paper in the 2nd open chapter (180)
+    ch2_exam = Activity(
+        id="ch2-30q-status-exam",
+        chapter_id=180,
+        course_instance_id=course_id,
+        title="第二章30题测验",
+        kind="assessment",
+        owner_id=teacher["id"],
+        npc_key="professor",
+        content={"published": True},
+    )
+    db.add(ch2_exam)
+    db.flush()
+
+    qids: list[str] = []
+    entries: list[dict] = []
+    for i in range(15):
+        py_id = f"ch2-b30-py-{i}"
+        obj_id = f"ch2-b30-obj-{i}"
+        make_question(
+            db,
+            id=py_id,
+            chapter_ids=[180],
+            title=f"二章编程{i}",
+            kind="python",
+            prompt="输出",
+            starter_code="# write\n",
+            samples=[{"input": "1", "output": "1"}],
+        )
+        make_question(
+            db,
+            id=obj_id,
+            chapter_ids=[180],
+            title=f"二章单选{i}",
+            kind="single_choice",
+            prompt="选择",
+            options=["A", "B"],
+        )
+        db.flush()
+        db.add_all(
+            [
+                QuestionSecret(question_id=py_id, hidden_cases=[{"input": "SECRET-CH2", "output": "OUT"}]),
+                QuestionSecret(question_id=obj_id, answer="A", hidden_cases=[]),
+            ]
+        )
+        qids.extend([py_id, obj_id])
+        entries.append({"question_id": py_id, "code": f"print({i})\n" + ("# padding\n" * 20)})
+        entries.append({"question_id": obj_id, "answer": "A"})
+
+    set_activity_questions(db, ch2_exam, qids)
+    db.commit()
+
+    sub_res = client.post(
+        f"/api/activities/{ch2_exam.id}/assessment/submit",
+        headers=student["headers"],
+        json={"classroom_id": cid, "idempotency_key": "ch2-30q-submit-key", "answers": entries},
+    )
+    assert sub_res.status_code == 201, sub_res.text
+
+    status_url = f"/api/activities/{ch2_exam.id}/assessment/status?classroom_id={cid}"
+    db.expire_all()
+    with capture_sql() as sqls:
+        st_res = client.get(status_url, headers=student["headers"])
+    assert st_res.status_code == 200, st_res.text
+    assert len(sqls) <= 7, f"Expected <=7 SQLs on 2nd-chapter /assessment/status, got {len(sqls)}: {sqls}"
+    lowered = [s.lower() for s in sqls]
+    assert all("question_secrets" not in s for s in lowered)
+    assert all("assessment_attempts.answers" not in s for s in lowered)
+    assert all("submissions.code" not in s for s in lowered)
+
+    expected = {qids[idx]: ("prepared" if idx % 2 == 0 else "accepted") for idx in range(30)}
+    assert st_res.json() == {
+        "id": sub_res.json()["id"],
+        "status": "grading",
+        "revision": 1,
+        "locked": True,
+        "completed": False,
+        "graded_count": 15,
+        "total": 30,
+        "status_signature": status_signature(qids, expected, locked=True),
+    }
+
+    # Verify prerequisite lock is still enforced if Chapter 179 becomes incomplete
+    unmet_q = make_question(db, id="ch1-req-prac-q", chapter_ids=[179], title="必做补题", kind="boolean", prompt="?")
+    unmet_prac = Activity(
+        id="ch1-req-blocker",
+        chapter_id=179,
+        course_instance_id=course_id,
+        title="第一章必做练习",
+        kind="practice",
+        owner_id=teacher["id"],
+        content={"published": True, "required": True},
+    )
+    db.add(unmet_prac)
+    db.flush()
+    set_activity_questions(db, unmet_prac, [unmet_q.id])
+    db.commit()
+    db.expire_all()
+    blocked_res = client.get(status_url, headers=student["headers"])
+    assert blocked_res.status_code == 403
+    assert "请先完成" in blocked_res.json()["detail"]
+
+
+def test_assessment_status_in_no_attempt_and_draft_states_never_touches_answers_or_secrets(
+    client, db, teacher, student, classroom
+):
+    from contextlib import contextmanager
+    from sqlalchemy import event
+
+    @contextmanager
+    def capture_sql():
+        statements: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE")):
+                statements.append(statement.strip())
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield statements
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    cid = classroom["id"]
+    status_url = f"/api/activities/ch1-assessment/assessment/status?classroom_id={cid}"
+
+    # 1) No-attempt state: 0 touches of assessment_attempts.answers or question_secrets
+    db.expire_all()
+    with capture_sql() as no_att_sqls:
+        r_none = client.get(status_url, headers=student["headers"])
+    assert r_none.status_code == 200, r_none.text
+    assert r_none.json()["status"] == "draft" and r_none.json()["id"] is None
+    for s in (stmt.lower() for stmt in no_att_sqls):
+        assert "assessment_attempts.answers" not in s
+        assert "question_secrets" not in s
+
+    # 2) Draft state (with saved answers): still 0 touches of assessment_attempts.answers or question_secrets
+    qs = assessment_questions(db, db.get(Activity, "ch1-assessment"))
+    put_draft = client.put(
+        "/api/activities/ch1-assessment/assessment",
+        headers=student["headers"],
+        json={
+            "classroom_id": cid,
+            "revision": 0,
+            "answers": [{"question_id": qs[0].id, "answer": "A"}],
+        },
+    )
+    assert put_draft.status_code == 200, put_draft.text
+
+    db.expire_all()
+    with capture_sql() as draft_sqls:
+        r_draft = client.get(status_url, headers=student["headers"])
+    assert r_draft.status_code == 200, r_draft.text
+    assert r_draft.json()["status"] == "draft" and r_draft.json()["revision"] == 1
+    for s in (stmt.lower() for stmt in draft_sqls):
+        assert "assessment_attempts.answers" not in s
+        assert "question_secrets" not in s
+
+    # 3) Same-chapter required practice gate is still enforced in draft state
+    req_q = make_question(db, id="draft-gate-prac-q", chapter_ids=[179], title="门禁练习题", kind="boolean", prompt="?")
+    req_prac = Activity(
+        id="draft-gate-prac",
+        chapter_id=179,
+        course_instance_id=classroom["course_id"],
+        title="本章必做门禁练习",
+        kind="practice",
+        owner_id=teacher["id"],
+        content={"published": True, "required": True},
+    )
+    db.add(req_prac)
+    db.flush()
+    set_activity_questions(db, req_prac, [req_q.id])
+    db.commit()
+    db.expire_all()
+    with capture_sql() as gated_sqls:
+        gated = client.get(status_url, headers=student["headers"])
+    assert gated.status_code == 403
+    assert "必做练习" in gated.json()["detail"]
+    for s in (stmt.lower() for stmt in gated_sqls):
+        assert "assessment_attempts.answers" not in s
+        assert "question_secrets" not in s

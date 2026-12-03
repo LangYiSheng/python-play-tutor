@@ -18,6 +18,27 @@ export class ApiError extends Error {
     super(message);
   }
 }
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.name === "AbortError") ||
+    (typeof DOMException !== "undefined" &&
+      error instanceof DOMException &&
+      error.name === "AbortError")
+  );
+}
+let scopedGetSignal: AbortSignal | undefined;
+export function withGetSignal<T>(
+  signal: AbortSignal | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = scopedGetSignal;
+  scopedGetSignal = signal;
+  try {
+    return fn();
+  } finally {
+    scopedGetSignal = previous;
+  }
+}
 export const api = {
   token: () => sessionStorage.getItem(TOKEN_KEY),
   setToken: (token: string | null) => {
@@ -32,19 +53,31 @@ export const api = {
     if (token) headers.set("Authorization", `Bearer ${token}`);
     const res = await fetch(`/api${path}`, { ...init, headers });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new ApiError(
-        res.status,
-        typeof body.detail === "string"
-          ? body.detail
-          : JSON.stringify(body.detail),
-      );
+      let detail = res.statusText;
+      try {
+        const body = await res.json();
+        detail =
+          typeof body?.detail === "string"
+            ? body.detail
+            : JSON.stringify(body?.detail ?? res.statusText);
+      } catch (err) {
+        if (init.signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err)
+            ? err
+            : new DOMException("Aborted", "AbortError");
+        }
+      }
+      if (init.signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      throw new ApiError(res.status, detail);
     }
     if (res.status === 204) return undefined as T;
     return res.json() as Promise<T>;
   },
-  get<T>(path: string) {
-    return this.request<T>(path);
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    const activeSignal = signal ?? scopedGetSignal;
+    return this.request<T>(path, activeSignal ? { signal: activeSignal } : {});
   },
   post<T>(path: string, body: unknown) {
     return this.request<T>(path, {
@@ -63,7 +96,10 @@ export const api = {
       headers,
       signal,
     });
-    if (!res.ok) throw new ApiError(res.status, "资料加载失败或无权访问");
+    if (!res.ok) {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      throw new ApiError(res.status, "资料加载失败或无权访问");
+    }
     return res.blob();
   },
 };

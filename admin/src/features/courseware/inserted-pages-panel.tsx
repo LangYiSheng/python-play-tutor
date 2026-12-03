@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -36,7 +36,7 @@ import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { NarrationPage } from "@/features/materials/narration/api";
-import { buildSlidePageGroups } from "@/features/materials/narration/slide-page-rail";
+import { buildSlidePageGroups, type SlidePageGroup } from "@/features/materials/narration/slide-page-rail";
 import { errorMessage } from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import {
@@ -92,6 +92,200 @@ function draftFromItem(item: InsertedPageItem): EditorDraft {
     missingQuestionIds: [...(item.missing_question_ids ?? [])],
   };
 }
+
+const EMPTY_INSERTED_ITEMS: InsertedPageItem[] = [];
+
+const InsertedPagesOutline = memo(function InsertedPagesOutline({
+  pageCount,
+  hasAvailablePages,
+  hasKnowledgeGroups,
+  slideGroups,
+  effectivePages,
+  availablePageNos,
+  itemsByAfterPage,
+  extraInsertedPages,
+  selectedEditingId,
+  isBusy,
+  onJumpSlide,
+  onStartCreateAt,
+  onSelectExisting,
+  onMoveInsertedPage,
+}: {
+  pageCount: number;
+  hasAvailablePages: boolean;
+  hasKnowledgeGroups: boolean;
+  slideGroups: SlidePageGroup[];
+  effectivePages: NarrationPage[];
+  availablePageNos: number[];
+  itemsByAfterPage: Map<number, InsertedPageItem[]>;
+  extraInsertedPages: InsertedPageItem[];
+  selectedEditingId: number | null;
+  isBusy: boolean;
+  onJumpSlide: (pageNo: number) => void;
+  onStartCreateAt: (afterPageNo: number, kp?: KnowledgePointItem | null) => void;
+  onSelectExisting: (item: InsertedPageItem) => void;
+  onMoveInsertedPage: (item: InsertedPageItem, direction: -1 | 1) => void;
+}) {
+  function renderOutlinePage(page: NarrationPage, groupKp: KnowledgePointItem | null) {
+    const attached = itemsByAfterPage.get(page.page_no) ?? EMPTY_INSERTED_ITEMS;
+    const pageTitle = page.digest?.title || page.title || "";
+    const pageIdx = availablePageNos.indexOf(page.page_no);
+    return (
+      <div key={page.page_no} className="space-y-1">
+        <div className="group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/60">
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            onClick={() => onJumpSlide(page.page_no)}
+            title={`查看第 ${page.page_no} 页幻灯片`}
+          >
+            <span className="shrink-0 font-medium text-muted-foreground tabular-nums">
+              P{page.page_no}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-foreground/85">
+              {pageTitle || `第 ${page.page_no} 页`}
+            </span>
+          </button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
+            aria-label={`在第 ${page.page_no} 页后插入练习页`}
+            disabled={isBusy || !hasAvailablePages}
+            onClick={() => onStartCreateAt(page.page_no, groupKp)}
+          >
+            <Plus /> 插页
+          </Button>
+        </div>
+
+        {attached.map((item) => {
+          const isSelected = selectedEditingId === item.id;
+          const qCount = item.questions?.length ?? item.config?.question_ids?.length ?? 0;
+          const canMoveUp = hasAvailablePages && (attached[0]?.id !== item.id || pageIdx > 0);
+          const canMoveDown =
+            hasAvailablePages &&
+            (attached[attached.length - 1]?.id !== item.id ||
+              (pageIdx >= 0 && pageIdx < availablePageNos.length - 1));
+          return (
+            <div
+              key={item.id}
+              className={`flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors motion-reduce:transition-none ${
+                isSelected
+                  ? "border-primary bg-primary/8 text-foreground shadow-2xs"
+                  : "border-primary/25 bg-primary/[0.03] hover:border-primary/45 hover:bg-primary/[0.06]"
+              }`}
+            >
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
+                onClick={() => onSelectExisting(item)}
+              >
+                <div className="flex items-center gap-1.5">
+                  <FileCheck2 size={13} className="shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <span className="tabular-nums">{qCount} 题</span>
+                  {item.required && (
+                    <Badge variant="default" className="h-4 px-1 text-[10px]">
+                      必答
+                    </Badge>
+                  )}
+                  {item.review_page_no && (
+                    <span className="tabular-nums">回溯 P{item.review_page_no}</span>
+                  )}
+                </div>
+              </button>
+              <div className="flex shrink-0 flex-col">
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="size-5"
+                  aria-label={`上移${item.title}`}
+                  disabled={isBusy || !canMoveUp}
+                  onClick={() => onMoveInsertedPage(item, -1)}
+                >
+                  <ArrowUp />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="size-5"
+                  aria-label={`下移${item.title}`}
+                  disabled={isBusy || !canMoveDown}
+                  onClick={() => onMoveInsertedPage(item, 1)}
+                >
+                  <ArrowDown />
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="课件与插页页面大纲"
+      className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-lg border bg-background p-2.5 [scrollbar-width:thin]"
+    >
+      <div className="flex items-center justify-between px-1 text-xs font-medium text-muted-foreground">
+        <span>页面与随堂插页大纲</span>
+        <span className="tabular-nums">{pageCount} 页课件</span>
+      </div>
+
+      {!hasAvailablePages ? (
+        <div className="my-auto rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
+          当前课件暂无可用页面（0 页），请确认课件原文件已完成解析后再插入或排序随堂练习页。
+        </div>
+      ) : hasKnowledgeGroups ? (
+        <div className="space-y-2.5">
+          {slideGroups.map((group) => (
+            <div key={group.key} className="space-y-1">
+              <div className="flex items-center justify-between gap-1 rounded bg-muted/45 px-2 py-1 text-[11px]">
+                <span className="min-w-0 truncate font-medium text-foreground">
+                  {group.section ? `${group.section} · ` : ""}
+                  {group.title}
+                </span>
+                <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+                  {group.pages.length}页
+                </span>
+              </div>
+              <div className="space-y-1 pl-0.5">
+                {group.pages.map((p) => renderOutlinePage(p, group.point))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {effectivePages.map((p) => renderOutlinePage(p, null))}
+        </div>
+      )}
+
+      {extraInsertedPages.length > 0 && (
+        <div className="space-y-1 border-t pt-2">
+          <p className="px-1 text-[11px] font-medium text-muted-foreground">其他位置插页</p>
+          {extraInsertedPages.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectExisting(item)}
+              className="flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-xs hover:bg-muted"
+            >
+              <span className="truncate font-medium">{item.title}</span>
+              <span className="text-[10px] text-muted-foreground">P{item.after_page_no}后</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </aside>
+  );
+});
 
 export function InsertedPagesPanel({
   courseId,
@@ -157,6 +351,12 @@ export function InsertedPagesPanel({
   const [recommendOpen, setRecommendOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [aiContext, setAiContext] = useState<AiInsertedPageContext | null>(null);
+  const keepRecommendOpenOnSingleAiRef = useRef(false);
+  const [syncedSinglePage, setSyncedSinglePage] = useState<{
+    seq: number;
+    sourceKpId: number | null;
+    page: InsertedPageItem;
+  } | null>(null);
 
   const sortedItems = useMemo(
     () =>
@@ -226,43 +426,60 @@ export function InsertedPagesPanel({
 
   const requiredCount = sortedItems.filter((item) => item.required).length;
 
-  function findKnowledgePointForPage(pageNo: number): KnowledgePointItem | null {
-    for (const pt of materialPoints) {
-      const src = pt.sources.find((s) => s.material_id === materialId);
-      if (src?.pages.includes(pageNo)) return pt;
-    }
-    return null;
-  }
+  const onJumpSlideRef = useRef(onJumpSlide);
+  onJumpSlideRef.current = onJumpSlide;
+  const onSelectPageIdRef = useRef(onSelectPageId);
+  onSelectPageIdRef.current = onSelectPageId;
+  const onItemsChangedRef = useRef(onItemsChanged);
+  onItemsChangedRef.current = onItemsChanged;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
-  function startCreateAt(afterPageNo: number, kp?: KnowledgePointItem | null) {
-    if (!hasAvailablePages) return;
-    const validAfter = availablePageNos.includes(afterPageNo) ? afterPageNo : availablePageNos[0];
-    const matchedKp = kp ?? findKnowledgePointForPage(validAfter);
-    const kpSrc = matchedKp?.sources.find((s) => s.material_id === materialId);
-    const kpValidPages = (kpSrc?.pages ?? []).filter((p) => availablePageNos.includes(p));
-    const defaultReview = kpValidPages.length > 0 ? Math.min(...kpValidPages) : validAfter;
-    setActionError("");
-    onSelectPageId(null);
-    setDraft({
-      mode: "create",
-      id: null,
-      title: matchedKp ? `${cleanGraphLabel(matchedKp.title)} · 随堂练习` : `第 ${validAfter} 页随堂练习`,
-      afterPageNo: validAfter,
-      knowledgePointId: matchedKp?.id ?? null,
-      reviewPageNo: defaultReview,
-      required: false,
-      questions: [],
-      missingQuestionIds: [],
-    });
-  }
+  const handleJumpSlide = useCallback((targetPageNo: number) => {
+    onJumpSlideRef.current(targetPageNo);
+  }, []);
 
-  function handleSelectExisting(item: InsertedPageItem) {
+  const startCreateAt = useCallback(
+    (afterPageNo: number, kp?: KnowledgePointItem | null) => {
+      if (!hasAvailablePages) return;
+      const validAfter = availablePageNos.includes(afterPageNo) ? afterPageNo : availablePageNos[0];
+      let matchedKp = kp ?? null;
+      if (!matchedKp) {
+        for (const pt of materialPoints) {
+          const src = pt.sources.find((s) => s.material_id === materialId);
+          if (src?.pages.includes(validAfter)) {
+            matchedKp = pt;
+            break;
+          }
+        }
+      }
+      const kpSrc = matchedKp?.sources.find((s) => s.material_id === materialId);
+      const kpValidPages = (kpSrc?.pages ?? []).filter((p) => availablePageNos.includes(p));
+      const defaultReview = kpValidPages.length > 0 ? Math.min(...kpValidPages) : validAfter;
+      setActionError("");
+      onSelectPageIdRef.current(null);
+      setDraft({
+        mode: "create",
+        id: null,
+        title: matchedKp ? `${cleanGraphLabel(matchedKp.title)} · 随堂练习` : `第 ${validAfter} 页随堂练习`,
+        afterPageNo: validAfter,
+        knowledgePointId: matchedKp?.id ?? null,
+        reviewPageNo: defaultReview,
+        required: false,
+        questions: [],
+        missingQuestionIds: [],
+      });
+    },
+    [hasAvailablePages, availablePageNos, materialPoints, materialId],
+  );
+
+  const handleSelectExisting = useCallback((item: InsertedPageItem) => {
     setActionError("");
-    onSelectPageId(item.id);
+    onSelectPageIdRef.current(item.id);
     setDraft((prev) =>
       prev?.mode === "edit" && prev.id === item.id ? prev : draftFromItem(item),
     );
-  }
+  }, []);
 
   async function handleBatchRequired(required: boolean) {
     if (busy || sortedItems.length === 0) return;
@@ -320,79 +537,89 @@ export function InsertedPagesPanel({
     }
   }
 
-  async function handleMoveInsertedPage(item: InsertedPageItem, direction: -1 | 1) {
-    if (busy || !hasAvailablePages) return;
-    const sameAnchor = itemsByAfterPage.get(item.after_page_no) ?? [];
-    const idx = sameAnchor.findIndex((entry) => entry.id === item.id);
-    if (idx < 0) return;
+  const handleMoveInsertedPage = useCallback(
+    async (item: InsertedPageItem, direction: -1 | 1) => {
+      if (busyRef.current || !hasAvailablePages) return;
+      const sameAnchor = itemsByAfterPage.get(item.after_page_no) ?? [];
+      const idx = sameAnchor.findIndex((entry) => entry.id === item.id);
+      if (idx < 0) return;
 
-    const updatedOrder: { id: number; after_page_no: number; sort_order: number }[] = [];
-    const targetIdx = idx + direction;
+      const updatedOrder: { id: number; after_page_no: number; sort_order: number }[] = [];
+      const targetIdx = idx + direction;
 
-    if (targetIdx >= 0 && targetIdx < sameAnchor.length) {
-      // Swap within same PPT page anchor
-      const reorderedGroup = [...sameAnchor];
-      const [moved] = reorderedGroup.splice(idx, 1);
-      reorderedGroup.splice(targetIdx, 0, moved);
-      for (const entry of sortedItems) {
-        if (entry.after_page_no === item.after_page_no) {
-          const pos = reorderedGroup.findIndex((g) => g.id === entry.id);
-          updatedOrder.push({ id: entry.id, after_page_no: entry.after_page_no, sort_order: pos });
-        } else {
-          updatedOrder.push({
-            id: entry.id,
-            after_page_no: entry.after_page_no,
-            sort_order: entry.sort_order,
-          });
+      if (targetIdx >= 0 && targetIdx < sameAnchor.length) {
+        // Swap within same PPT page anchor
+        const reorderedGroup = [...sameAnchor];
+        const [moved] = reorderedGroup.splice(idx, 1);
+        reorderedGroup.splice(targetIdx, 0, moved);
+        for (const entry of sortedItems) {
+          if (entry.after_page_no === item.after_page_no) {
+            const pos = reorderedGroup.findIndex((g) => g.id === entry.id);
+            updatedOrder.push({ id: entry.id, after_page_no: entry.after_page_no, sort_order: pos });
+          } else {
+            updatedOrder.push({
+              id: entry.id,
+              after_page_no: entry.after_page_no,
+              sort_order: entry.sort_order,
+            });
+          }
+        }
+      } else {
+        // Move to adjacent real PPT page anchor
+        const currentPageIdx = availablePageNos.indexOf(item.after_page_no);
+        const nextPageIdx = currentPageIdx + direction;
+        if (currentPageIdx < 0 || nextPageIdx < 0 || nextPageIdx >= availablePageNos.length) return;
+        const nextAfter = availablePageNos[nextPageIdx];
+        const destGroup = itemsByAfterPage.get(nextAfter) ?? [];
+        const nextDestOrder = direction < 0 ? [...destGroup, item] : [item, ...destGroup];
+        const remainingSource = sameAnchor.filter((entry) => entry.id !== item.id);
+
+        for (const entry of sortedItems) {
+          if (entry.id === item.id) {
+            const pos = nextDestOrder.findIndex((g) => g.id === entry.id);
+            updatedOrder.push({ id: entry.id, after_page_no: nextAfter, sort_order: pos });
+          } else if (entry.after_page_no === nextAfter) {
+            const pos = nextDestOrder.findIndex((g) => g.id === entry.id);
+            updatedOrder.push({ id: entry.id, after_page_no: nextAfter, sort_order: pos });
+          } else if (entry.after_page_no === item.after_page_no) {
+            const pos = remainingSource.findIndex((g) => g.id === entry.id);
+            updatedOrder.push({ id: entry.id, after_page_no: entry.after_page_no, sort_order: pos });
+          } else {
+            updatedOrder.push({
+              id: entry.id,
+              after_page_no: entry.after_page_no,
+              sort_order: entry.sort_order,
+            });
+          }
         }
       }
-    } else {
-      // Move to adjacent real PPT page anchor
-      const currentPageIdx = availablePageNos.indexOf(item.after_page_no);
-      const nextPageIdx = currentPageIdx + direction;
-      if (currentPageIdx < 0 || nextPageIdx < 0 || nextPageIdx >= availablePageNos.length) return;
-      const nextAfter = availablePageNos[nextPageIdx];
-      const destGroup = itemsByAfterPage.get(nextAfter) ?? [];
-      const nextDestOrder = direction < 0 ? [...destGroup, item] : [item, ...destGroup];
-      const remainingSource = sameAnchor.filter((entry) => entry.id !== item.id);
 
-      for (const entry of sortedItems) {
-        if (entry.id === item.id) {
-          const pos = nextDestOrder.findIndex((g) => g.id === entry.id);
-          updatedOrder.push({ id: entry.id, after_page_no: nextAfter, sort_order: pos });
-        } else if (entry.after_page_no === nextAfter) {
-          const pos = nextDestOrder.findIndex((g) => g.id === entry.id);
-          updatedOrder.push({ id: entry.id, after_page_no: nextAfter, sort_order: pos });
-        } else if (entry.after_page_no === item.after_page_no) {
-          const pos = remainingSource.findIndex((g) => g.id === entry.id);
-          updatedOrder.push({ id: entry.id, after_page_no: entry.after_page_no, sort_order: pos });
-        } else {
-          updatedOrder.push({
-            id: entry.id,
-            after_page_no: entry.after_page_no,
-            sort_order: entry.sort_order,
-          });
-        }
+      setBusy("reorder");
+      setActionError("");
+      try {
+        const res = await materialBlocksApi.reorder(courseId, materialId, updatedOrder);
+        const nextItems = res.items ?? [];
+        onItemsChangedRef.current(nextItems);
+        setDraft((prev) => {
+          if (!prev || prev.mode !== "edit" || prev.id !== item.id) return prev;
+          const serverItem = nextItems.find((it) => it.id === prev.id);
+          return serverItem ? { ...prev, afterPageNo: serverItem.after_page_no } : prev;
+        });
+      } catch (e) {
+        setActionError(errorMessage(e));
+      } finally {
+        setBusy("");
       }
-    }
+    },
+    [hasAvailablePages, itemsByAfterPage, sortedItems, availablePageNos, courseId, materialId],
+  );
 
-    setBusy("reorder");
-    setActionError("");
-    try {
-      const res = await materialBlocksApi.reorder(courseId, materialId, updatedOrder);
-      const nextItems = res.items ?? [];
-      onItemsChanged(nextItems);
-      setDraft((prev) => {
-        if (!prev || prev.mode !== "edit" || prev.id !== item.id) return prev;
-        const serverItem = nextItems.find((it) => it.id === prev.id);
-        return serverItem ? { ...prev, afterPageNo: serverItem.after_page_no } : prev;
-      });
-    } catch (e) {
-      setActionError(errorMessage(e));
-    } finally {
-      setBusy("");
-    }
-  }
+  const handleMoveOutlineItem = useCallback(
+    (item: InsertedPageItem, direction: -1 | 1) => {
+      void handleMoveInsertedPage(item, direction);
+    },
+    [handleMoveInsertedPage],
+  );
 
   async function handleSaveDraft() {
     if (!draft || busy) return;
@@ -550,6 +777,7 @@ export function InsertedPagesPanel({
 
   function openAiFromDraft() {
     if (!draft || !canUseAi) return;
+    keepRecommendOpenOnSingleAiRef.current = false;
     const kp = materialPoints.find((p) => p.id === draft.knowledgePointId);
     const kpPages = (kp?.sources.find((s) => s.material_id === materialId)?.pages ?? []).filter((p) =>
       availablePageNos.includes(p),
@@ -559,6 +787,8 @@ export function InsertedPagesPanel({
       afterPageNo: draft.afterPageNo,
       title: draft.title,
       knowledgePointId: draft.knowledgePointId,
+      knowledgePointTitle: kp?.title,
+      lockKnowledgePoint: false,
       reviewPageNo: draft.reviewPageNo,
       required: draft.required,
       existingQuestionIds: draft.questions.map((q) => q.id),
@@ -566,7 +796,11 @@ export function InsertedPagesPanel({
     });
   }
 
-  function openAiFromRecommendation(rec: InsertedPageRecommendation, defaultRequired: boolean) {
+  function openAiFromRecommendation(
+    rec: InsertedPageRecommendation,
+    defaultRequired: boolean,
+    hasOtherUnsavedDrafts = false,
+  ) {
     if (!canUseAi) return;
     const validRecPages = rec.pages.filter((p) => availablePageNos.includes(p));
     const matches = sortedItems.filter(
@@ -576,6 +810,7 @@ export function InsertedPagesPanel({
       toast.add({ title: "该知识点已有多个插页，请先在插页列表中清理重复项。", type: "error" });
       return;
     }
+    keepRecommendOpenOnSingleAiRef.current = Boolean(hasOtherUnsavedDrafts);
     const existingPage = rec.existing_page_id != null
       ? matches.find((page) => page.id === rec.existing_page_id)
       : matches[0];
@@ -584,6 +819,8 @@ export function InsertedPagesPanel({
       afterPageNo: rec.existing_after_page_no ?? existingPage?.after_page_no ?? rec.after_page_no,
       title: rec.existing_title || existingPage?.title || rec.title || `${rec.knowledge_point_title} · 随堂练习`,
       knowledgePointId: rec.knowledge_point_id,
+      knowledgePointTitle: rec.knowledge_point_title,
+      lockKnowledgePoint: rec.knowledge_point_id != null,
       reviewPageNo: rec.existing_review_page_no ?? existingPage?.review_page_no ?? rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no,
       required: rec.existing_required ?? existingPage?.required ?? defaultRequired,
       existingQuestionIds: rec.recommended_questions.map((question) => question.id),
@@ -591,112 +828,21 @@ export function InsertedPagesPanel({
     });
   }
 
-  function renderOutlinePage(page: NarrationPage, groupKp: KnowledgePointItem | null) {
-    const attached = itemsByAfterPage.get(page.page_no) ?? [];
-    const pageTitle = page.digest?.title || page.title || "";
-    const pageIdx = availablePageNos.indexOf(page.page_no);
-    return (
-      <div key={page.page_no} className="space-y-1">
-        <div className="group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/60">
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            onClick={() => onJumpSlide(page.page_no)}
-            title={`查看第 ${page.page_no} 页幻灯片`}
-          >
-            <span className="shrink-0 font-medium text-muted-foreground tabular-nums">
-              P{page.page_no}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-foreground/85">
-              {pageTitle || `第 ${page.page_no} 页`}
-            </span>
-          </button>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
-            aria-label={`在第 ${page.page_no} 页后插入练习页`}
-            disabled={Boolean(busy) || !hasAvailablePages}
-            onClick={() => startCreateAt(page.page_no, groupKp)}
-          >
-            <Plus /> 插页
-          </Button>
-        </div>
+  const extraInsertedPages = useMemo(() => {
+    const coveredPageNos = new Set(effectivePages.map((p) => p.page_no));
+    return sortedItems.filter((item) => !coveredPageNos.has(item.after_page_no));
+  }, [effectivePages, sortedItems]);
+  const selectedEditingId = draft?.mode === "edit" ? draft.id : null;
+  const isBusy = Boolean(busy);
 
-        {attached.map((item) => {
-          const isSelected = draft?.mode === "edit" && draft.id === item.id;
-          const qCount = item.questions?.length ?? item.config?.question_ids?.length ?? 0;
-          const canMoveUp = hasAvailablePages && (attached[0]?.id !== item.id || pageIdx > 0);
-          const canMoveDown =
-            hasAvailablePages &&
-            (attached[attached.length - 1]?.id !== item.id ||
-              (pageIdx >= 0 && pageIdx < availablePageNos.length - 1));
-          return (
-            <div
-              key={item.id}
-              className={`flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors motion-reduce:transition-none ${
-                isSelected
-                  ? "border-primary bg-primary/8 text-foreground shadow-2xs"
-                  : "border-primary/25 bg-primary/[0.03] hover:border-primary/45 hover:bg-primary/[0.06]"
-              }`}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
-                onClick={() => handleSelectExisting(item)}
-              >
-                <div className="flex items-center gap-1.5">
-                  <FileCheck2 size={13} className="shrink-0 text-primary" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                  <span className="tabular-nums">{qCount} 题</span>
-                  {item.required && (
-                    <Badge variant="default" className="h-4 px-1 text-[10px]">
-                      必答
-                    </Badge>
-                  )}
-                  {item.review_page_no && (
-                    <span className="tabular-nums">回溯 P{item.review_page_no}</span>
-                  )}
-                </div>
-              </button>
-              <div className="flex shrink-0 flex-col">
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="size-5"
-                  aria-label={`上移${item.title}`}
-                  disabled={Boolean(busy) || !canMoveUp}
-                  onClick={() => void handleMoveInsertedPage(item, -1)}
-                >
-                  <ArrowUp />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="size-5"
-                  aria-label={`下移${item.title}`}
-                  disabled={Boolean(busy) || !canMoveDown}
-                  onClick={() => void handleMoveInsertedPage(item, 1)}
-                >
-                  <ArrowDown />
-                </Button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
-
-  const coveredPageNos = new Set(effectivePages.map((p) => p.page_no));
-  const extraInsertedPages = sortedItems.filter((item) => !coveredPageNos.has(item.after_page_no));
-
-  if (loading) {
+  if (
+    loading &&
+    !recommendOpen &&
+    !aiContext &&
+    !pickerOpen &&
+    sortedItems.length === 0 &&
+    !draft
+  ) {
     return <WorkspaceSkeleton />;
   }
 
@@ -790,61 +936,22 @@ export function InsertedPagesPanel({
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)]">
         {/* Left: Knowledge + PPT slides + Inline Inserted Pages outline */}
-        <aside
-          aria-label="课件与插页页面大纲"
-          className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-lg border bg-background p-2.5 [scrollbar-width:thin]"
-        >
-          <div className="flex items-center justify-between px-1 text-xs font-medium text-muted-foreground">
-            <span>页面与随堂插页大纲</span>
-            <span className="tabular-nums">{pageCount} 页课件</span>
-          </div>
-
-          {!hasAvailablePages ? (
-            <div className="my-auto rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-              当前课件暂无可用页面（0 页），请确认课件原文件已完成解析后再插入或排序随堂练习页。
-            </div>
-          ) : hasKnowledgeGroups ? (
-            <div className="space-y-2.5">
-              {slideGroups.map((group) => (
-                <div key={group.key} className="space-y-1">
-                  <div className="flex items-center justify-between gap-1 rounded bg-muted/45 px-2 py-1 text-[11px]">
-                    <span className="min-w-0 truncate font-medium text-foreground">
-                      {group.section ? `${group.section} · ` : ""}
-                      {group.title}
-                    </span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
-                      {group.pages.length}页
-                    </span>
-                  </div>
-                  <div className="space-y-1 pl-0.5">
-                    {group.pages.map((p) => renderOutlinePage(p, group.point))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {effectivePages.map((p) => renderOutlinePage(p, null))}
-            </div>
-          )}
-
-          {extraInsertedPages.length > 0 && (
-            <div className="space-y-1 border-t pt-2">
-              <p className="px-1 text-[11px] font-medium text-muted-foreground">其他位置插页</p>
-              {extraInsertedPages.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectExisting(item)}
-                  className="flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-xs hover:bg-muted"
-                >
-                  <span className="truncate font-medium">{item.title}</span>
-                  <span className="text-[10px] text-muted-foreground">P{item.after_page_no}后</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </aside>
+        <InsertedPagesOutline
+          pageCount={pageCount}
+          hasAvailablePages={hasAvailablePages}
+          hasKnowledgeGroups={hasKnowledgeGroups}
+          slideGroups={slideGroups}
+          effectivePages={effectivePages}
+          availablePageNos={availablePageNos}
+          itemsByAfterPage={itemsByAfterPage}
+          extraInsertedPages={extraInsertedPages}
+          selectedEditingId={selectedEditingId}
+          isBusy={isBusy}
+          onJumpSlide={handleJumpSlide}
+          onStartCreateAt={startCreateAt}
+          onSelectExisting={handleSelectExisting}
+          onMoveInsertedPage={handleMoveOutlineItem}
+        />
 
         {/* Right: Inserted page configuration & question list */}
         <section
@@ -1252,6 +1359,7 @@ export function InsertedPagesPanel({
         courseId={courseId}
         materialId={materialId}
         canUseAi={canUseAi}
+        syncedSinglePage={syncedSinglePage}
         onApplied={(nextItems) => {
           onItemsChanged(nextItems);
           if (nextItems.length > 0 && selectedPageId === null) {
@@ -1288,7 +1396,10 @@ export function InsertedPagesPanel({
       <AiInsertedPageDialog
         open={Boolean(aiContext)}
         onOpenChange={(next) => {
-          if (!next) setAiContext(null);
+          if (!next) {
+            keepRecommendOpenOnSingleAiRef.current = false;
+            setAiContext(null);
+          }
         }}
         courseId={courseId}
         materialId={materialId}
@@ -1296,7 +1407,24 @@ export function InsertedPagesPanel({
         materialPoints={materialPoints}
         context={aiContext}
         onApproved={(res) => {
-          setRecommendOpen(false);
+          const keepRecommendOpen = keepRecommendOpenOnSingleAiRef.current;
+          const sourceKpId = aiContext?.knowledgePointId ?? null;
+          keepRecommendOpenOnSingleAiRef.current = false;
+          if (keepRecommendOpen && recommendOpen) {
+            if (
+              res.inserted_page &&
+              sourceKpId != null &&
+              res.inserted_page.knowledge_point_id === sourceKpId
+            ) {
+              setSyncedSinglePage((prev) => ({
+                seq: (prev?.seq ?? 0) + 1,
+                sourceKpId,
+                page: res.inserted_page!,
+              }));
+            }
+          } else {
+            setRecommendOpen(false);
+          }
           void onReload().then(() => {
             if (res.inserted_page) {
               onSelectPageId(res.inserted_page.id);

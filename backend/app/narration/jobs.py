@@ -152,11 +152,14 @@ async def worker() -> None:
     running: dict[int, asyncio.Task[None]] = {}
     while True:
         running = {key: task for key, task in running.items() if not task.done()}
-        try:
-            for material_id in await asyncio.to_thread(_queued_ids):
-                if material_id in running or len(running) >= CONCURRENCY:
-                    continue
-                running[material_id] = asyncio.create_task(asyncio.to_thread(_run_in_session, material_id))
-        except SQLAlchemyError:
-            log.warning("narration worker cannot reach the database; retrying in %ss", POLL_SECONDS)
+        if len(running) < CONCURRENCY:
+            try:
+                for material_id in await asyncio.to_thread(_queued_ids):
+                    if material_id in running:
+                        continue
+                    if len(running) >= CONCURRENCY:
+                        break
+                    running[material_id] = asyncio.create_task(asyncio.to_thread(_run_in_session, material_id))
+            except SQLAlchemyError:
+                log.warning("narration worker cannot reach the database; retrying in %ss", POLL_SECONDS)
         await asyncio.sleep(POLL_SECONDS)

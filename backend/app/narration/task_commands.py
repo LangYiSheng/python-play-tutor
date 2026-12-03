@@ -3,13 +3,18 @@
 Own task leases, durable progress and per-page commits; page reads never call these.
 """
 
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import hashlib
+import json
 import os
+import threading
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ..course_scope import lock_course_content
 from ..models import Material, User
 from ..teacher_scope import require_scope, teacher_instance_id
 from . import audio, calibrate, config, defaults, digest, repository, service, tts, voices
@@ -376,10 +381,18 @@ def _apply_latest(db: Session, material: Material, extra: dict[str, Any] | None)
 class _AuthoringKnowledgeLLM:
     """Adapter letting Course Studio knowledge extraction reuse narration.client retries and test stubs."""
 
-    def __init__(self, settings: dict[str, Any], *, check_cancel: Any = None) -> None:
+    def __init__(
+        self,
+        settings: dict[str, Any],
+        *,
+        check_cancel: Callable[[], None] | None = None,
+        before_remote_call: Callable[[], None] | None = None,
+    ) -> None:
         self._settings = settings
         self.model = str(settings.get("model") or "")
         self._check_cancel = check_cancel
+        self._before_remote_call = before_remote_call
+        self.has_called = False
 
     def chat_json(
         self,
@@ -392,6 +405,9 @@ class _AuthoringKnowledgeLLM:
     ) -> tuple[Any, dict[str, Any]]:
         if self._check_cancel is not None:
             self._check_cancel()
+        if self._before_remote_call is not None:
+            self._before_remote_call()
+        self.has_called = True
         del temperature
         reply = model_client.chat(
             messages,
@@ -404,30 +420,65 @@ class _AuthoringKnowledgeLLM:
         return reply["raw"], dict(reply.get("usage") or {})
 
 
+def _knowledge_source_fingerprint(material: Material, pages: list[dict[str, Any]]) -> str:
+    payload = {
+        "stable_id": material.stable_id,
+        "storage_key": material.storage_key,
+        "pages": pages,
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def _extract_knowledge(db: Session, material: Material, extra: dict[str, Any] | None) -> bool:
-    from ..course_studio import knowledge_service
+    from ..course_studio import adapter, knowledge_service
     from ..course_studio.engine.llm import LLMFailed, LLMUnavailable
 
-    repository.ensure_lease(db, material.id)
+    material_id = material.id
+    instance_id = material.course_instance_id
+    repository.ensure_lease(db, material_id)
+    before_fp = _knowledge_source_fingerprint(material, adapter.material_pages(db, material))
+    settings = dict(config.settings(db))
     repository.beat(
         db,
-        material.id,
+        material_id,
         done=0,
         total=1,
         message="正在抽取知识点…",
         checkpoint={"action": "extract_knowledge"},
     )
     db.commit()
+
+    def _release_read_tx() -> None:
+        if db.in_transaction():
+            db.commit()
+
     llm = _AuthoringKnowledgeLLM(
-        dict(config.settings(db)),
-        check_cancel=lambda: repository.check_cancel(db, material.id),
+        settings,
+        check_cancel=lambda: repository.check_cancel(db, material_id),
+        before_remote_call=_release_read_tx,
     )
+
+    def _check_cancel_and_reverify() -> None:
+        if not llm.has_called:
+            repository.check_cancel(db, material_id)
+            return
+        if instance_id is not None:
+            lock_course_content(db, instance_id, exclusive=True)
+        repository.check_cancel(db, material_id)
+        repository.ensure_lease(db, material_id)
+        db.expire_all()
+        fresh_mat = db.get(Material, material_id)
+        if fresh_mat is None or fresh_mat.course_instance_id != instance_id:
+            raise ValueError("资料已在抽取期间删除或变更，未写入知识点")
+        if _knowledge_source_fingerprint(fresh_mat, adapter.material_pages(db, fresh_mat)) != before_fp:
+            raise ValueError("资料或整理稿已修改，本次知识点抽取未覆盖新内容，请重试")
+
     try:
         result = knowledge_service.extract_material_knowledge(
             db,
             material,
             llm=llm,
-            check_cancel=lambda: repository.check_cancel(db, material.id),
+            check_cancel=_check_cancel_and_reverify,
         )
     except repository.CancellationRequested:
         raise
@@ -441,13 +492,13 @@ def _extract_knowledge(db: Session, material: Material, extra: dict[str, Any] | 
         ValueError,
     ) as exc:
         db.rollback()
-        repository.release(db, material.id, status="failed", message=str(exc), extra=extra)
+        repository.release(db, material_id, status="failed", message=str(exc), extra=extra)
         return False
     if result.get("skipped"):
         note = str(result.get("reason") or "已跳过知识点抽取")
     else:
         note = f"已抽取 {result['total_extracted']} 个知识点（新增 {result['created']}，更新 {result['updated']}）"
-    repository.beat(db, material.id, done=1, total=1, message=note, checkpoint={})
+    repository.beat(db, material_id, done=1, total=1, message=note, checkpoint={})
     db.commit()
     return True
 
@@ -504,8 +555,8 @@ def synthesize_audio(
     material = require_scope(db.get(Material, material_id), instance_id)
     require_narratable(material)
     repository.sync_staleness(db, material)
-    db.commit()
     engine, _ = voices.resolve_material_speech(db, material, user_id=user.id)
+    db.commit()
     with repository.task(db, material, "audio", user, request={
         "operation": "audio_page", "page_no": page_no, "body": {"force": force},
     }):
@@ -519,18 +570,31 @@ def synthesize_audio(
                 force=force,
             )
         except tts.SpeechUnavailable as exc:
+            if db.in_transaction():
+                db.rollback()
+            audio.clear_pending_deletes(db)
             repository.release(db, material.id, status="failed", message=str(exc))
             raise HTTPException(409, str(exc)) from exc
         except tts.SpeechFailed as exc:
+            if db.in_transaction():
+                db.rollback()
+            audio.clear_pending_deletes(db)
             repository.release(db, material.id, status="failed", message=str(exc))
             raise HTTPException(502, str(exc)) from exc
         except LookupError as exc:
+            if db.in_transaction():
+                db.rollback()
+            audio.clear_pending_deletes(db)
             repository.release(db, material.id, status="failed", message=str(exc))
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
+            if db.in_transaction():
+                db.rollback()
+            audio.clear_pending_deletes(db)
             repository.release(db, material.id, status="failed", message=str(exc))
             raise HTTPException(409, str(exc)) from exc
         db.commit()
+        audio.flush_pending_deletes(db)
         repository.release(db, material.id, message="本页音频已生成")
         return result
 
@@ -552,6 +616,56 @@ def synthesize_audio_batch(course_id: int, material_id: int, db: Session, user: 
         "voice_mode": voice_meta["voice_mode"],
         "teacher_voice_id": voice_meta["selected_voice_id"],
     })
+
+
+class _AudioBatchSlot:
+    def __init__(self, page_no: int, text_digest: str, engine: SpeechSettings) -> None:
+        self.page_no = page_no
+        self.text_digest = text_digest
+        self.engine = engine
+        self.lock = threading.Lock()
+        self.handed_off = False
+        self.abandoned = False
+        self.reclaimed = False
+
+
+def _try_reclaim_slot_audio(slot: _AudioBatchSlot, fut: Future[tuple[bytes, str, int, str]]) -> None:
+    with slot.lock:
+        if slot.handed_off or not slot.abandoned or slot.reclaimed:
+            return
+        if not fut.done() or fut.cancelled() or fut.exception() is not None:
+            return
+        slot.reclaimed = True
+    _, _, _, orphan_key = fut.result()
+    audio.discard_staged_key(orphan_key)
+
+
+def _bind_slot_reclaim_callback(
+    slot: _AudioBatchSlot,
+) -> Callable[[Future[tuple[bytes, str, int, str]]], None]:
+    def _callback(finished_fut: Future[tuple[bytes, str, int, str]]) -> None:
+        _try_reclaim_slot_audio(slot, finished_fut)
+
+    return _callback
+
+
+def _synthesize_and_stage_audio(
+    material_id: int,
+    page_no: int,
+    text: str,
+    digest: str,
+    engine: SpeechSettings,
+) -> tuple[bytes, str, int, str]:
+    payload, stored_format, seconds = audio.synthesize_audio_bytes(text, engine)
+    staged_key = audio.stage_audio_bytes(
+        material_id,
+        page_no,
+        digest,
+        payload,
+        stored_format,
+        voice=engine["voice"],
+    )
+    return payload, stored_format, seconds, staged_key
 
 
 def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) -> None:
@@ -585,30 +699,31 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
         and (only_pages is None or item.page_no in only_pages)
     ]
     total = len(wanted)
-    repository.beat(db, material.id, done=0, total=total)
+    material_id = material.id
+    repository.beat(db, material_id, done=0, total=total)
     db.commit()
     workers = _effective_audio_workers(resolved_engine["protocol"])
     pending_pages = [item.page_no for item in wanted]
     cursor = 0
 
-    def _beat_progress(message: str, in_flight: list[int]) -> None:
+    def _beat_progress(message: str, in_flight_pages: list[int]) -> None:
         repository.beat(
             db,
-            material.id,
+            material_id,
             done=len(made) + len(reused) + len(failed),
             total=total,
             message=message,
-            checkpoint={"pages": sorted(in_flight)} if in_flight else {},
+            checkpoint={"pages": sorted(in_flight_pages)} if in_flight_pages else {},
         )
         db.commit()
 
     def _fill_slots(
         pool: ThreadPoolExecutor,
-        in_flight: dict[Future[tuple[bytes, str, int]], tuple[int, str, SpeechSettings]],
+        in_flight: dict[Future[tuple[bytes, str, int, str]], _AudioBatchSlot],
     ) -> None:
         nonlocal cursor
         while cursor < len(pending_pages) and len(in_flight) < workers:
-            repository.check_cancel(db, material.id)
+            repository.check_cancel(db, material_id)
             page_no = pending_pages[cursor]
             cursor += 1
             try:
@@ -623,30 +738,39 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
             except (tts.SpeechFailed, tts.SpeechUnavailable, ValueError, LookupError) as exc:
                 db.rollback()
                 failed.append({"page_no": page_no, "error": str(exc)[:160]})
-                _beat_progress(f"音频第 {page_no} 页", [meta[0] for meta in in_flight.values()])
+                _beat_progress(f"音频第 {page_no} 页", [s.page_no for s in in_flight.values()])
                 continue
             if reused_rec is not None:
                 reused.append(page_no)
-                _beat_progress(f"音频第 {page_no} 页", [meta[0] for meta in in_flight.values()])
+                _beat_progress(f"音频第 {page_no} 页", [s.page_no for s in in_flight.values()])
                 continue
             assert pending is not None
             text, text_digest, engine = pending
-            fut = pool.submit(audio.synthesize_audio_bytes, text, engine)
-            in_flight[fut] = (page_no, text_digest, engine)
+            slot = _AudioBatchSlot(page_no, text_digest, engine)
+            fut = pool.submit(_synthesize_and_stage_audio, material_id, page_no, text, text_digest, engine)
+            fut.add_done_callback(_bind_slot_reclaim_callback(slot))
+            in_flight[fut] = slot
         if in_flight:
-            repository.beat(db, material.id, checkpoint={"pages": sorted(meta[0] for meta in in_flight.values())})
+            repository.beat(db, material_id, checkpoint={"pages": sorted(s.page_no for s in in_flight.values())})
+            db.commit()
+        elif db.in_transaction():
             db.commit()
 
     pool = ThreadPoolExecutor(max_workers=max(1, min(workers, max(1, total))))
-    in_flight: dict[Future[tuple[bytes, str, int]], tuple[int, str, SpeechSettings]] = {}
+    in_flight: dict[Future[tuple[bytes, str, int, str]], _AudioBatchSlot] = {}
     try:
         _fill_slots(pool, in_flight)
         while in_flight:
             done_futs, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
             for fut in done_futs:
-                page_no, text_digest, engine_used = in_flight.pop(fut)
+                slot = in_flight.pop(fut)
+                with slot.lock:
+                    slot.handed_off = True
+                page_no = slot.page_no
+                text_digest = slot.text_digest
+                engine_used = slot.engine
                 try:
-                    payload, fmt, secs = fut.result()
+                    payload, fmt, secs, staged_key = fut.result()
                     audio.commit_synthesized_page(
                         db,
                         material,
@@ -658,15 +782,29 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
                         voice=engine_used["voice"],
                         model=engine_used["model"],
                         force=force_regen,
+                        staged_key=staged_key,
                     )
                     made.append(page_no)
-                except (tts.SpeechFailed, tts.SpeechUnavailable, ValueError, LookupError) as exc:
-                    db.rollback()
+                except (tts.SpeechFailed, tts.SpeechUnavailable, ValueError, LookupError, OSError) as exc:
+                    if db.in_transaction():
+                        db.rollback()
+                    audio.clear_pending_deletes(db)
                     failed.append({"page_no": page_no, "error": str(exc)[:160]})
-                _beat_progress(f"音频第 {page_no} 页", [meta[0] for meta in in_flight.values()])
-            repository.check_cancel(db, material.id)
+                _beat_progress(f"音频第 {page_no} 页", [s.page_no for s in in_flight.values()])
+                audio.flush_pending_deletes(db)
+            repository.check_cancel(db, material_id)
             _fill_slots(pool, in_flight)
     except BaseException:
+        if db.in_transaction():
+            db.rollback()
+        audio.clear_pending_deletes(db)
+        remaining_items = list(in_flight.items())
+        in_flight.clear()
+        for pending_fut, pending_slot in remaining_items:
+            with pending_slot.lock:
+                if not pending_slot.handed_off:
+                    pending_slot.abandoned = True
+            _try_reclaim_slot_audio(pending_slot, pending_fut)
         pool.shutdown(wait=False, cancel_futures=True)
         raise
     else:
@@ -675,7 +813,7 @@ def run_audio_batch(db: Session, material: Material, request: dict[str, Any]) ->
     failed.sort(key=lambda item: item["page_no"])
     repository.release(
         db,
-        material.id,
+        material_id,
         status="failed" if failed else "done",
         message=f"音频完成 {len(made) + len(reused)} 页，失败 {len(failed)} 页",
         extra={

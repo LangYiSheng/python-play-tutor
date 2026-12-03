@@ -307,7 +307,7 @@ function clearAudio() {
   audio.value?.pause();
   playing.value = false;
   if (currentAudioKey) {
-    mediaCache.unpin(currentAudioKey);
+    mediaCache.unpin(currentAudioKey, clip.value || undefined);
     currentAudioKey = "";
   }
   clip.value = "";
@@ -411,7 +411,7 @@ async function loadAudio() {
       { pin: true, signal: controller.signal },
     );
     if (ticket !== audioGeneration || controller.signal.aborted) {
-      mediaCache.unpin(key);
+      mediaCache.unpin(key, url);
       return;
     }
     currentAudioKey = key;

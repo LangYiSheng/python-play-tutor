@@ -1260,3 +1260,333 @@ def test_chapter_reset_preserves_shared_material_exercise_attempt(ex: Example, s
                                  "reset_scope": "chapters", "chapter_ids": [179]})
     assert reset.status_code == 200, reset.text
     assert ex.db.scalar(select(Attempt.id).where(Attempt.inserted_page_id == page["id"])) is not None
+
+
+def test_inline_exercise_twenty_retries_group_by_aggregates_and_idempotency_conflict(ex: Example) -> None:
+    from sqlalchemy import event
+
+    page_id = ex.create("inline-f", "inline-b", "inline-s", required=True)["id"]
+
+    # Q1 (inline-f): 20 attempts — first wrong, middle right, final (#20) wrong -> ever_correct=True, latest=False
+    first_f = ex.submit(page_id, "inline-f", "wrong-1", "retry20-f-01")
+    for n in range(2, 20):
+        ans = "PRIVATE-FILL" if n == 10 else f"wrong-{n}"
+        ex.submit(page_id, "inline-f", ans, f"retry20-f-{n:02d}")
+    last_f = ex.submit(page_id, "inline-f", "wrong-20", "retry20-f-20")
+
+    # Q2 (inline-b): first right (False), then wrong (True), then right (False) -> first_attempt_correct=True, had_wrong_attempt=True
+    ex.submit(page_id, "inline-b", False, "retry20-b-01")
+    ex.submit(page_id, "inline-b", True, "retry20-b-02")
+    last_b = ex.submit(page_id, "inline-b", False, "retry20-b-03")
+
+    # Q3 (inline-s): always wrong ("二") -> ever_correct=False, first_attempt_correct=False
+    ex.submit(page_id, "inline-s", "二", "retry20-s-01")
+    last_s = ex.submit(page_id, "inline-s", "二", "retry20-s-02")
+
+    # Page progress uses latest_attempt correctness (only inline-b is currently correct = 1/3), NOT ever_correct!
+    assert last_s["page_progress"] == {
+        "total_questions": 3,
+        "answered_questions": 3,
+        "correct_questions": 1,
+        "completed": True,
+        "all_correct": False,
+        "has_wrong": True,
+    }
+
+    # Idempotent replay returns identical receipt; mismatched answer/question/page returns 409
+    assert ex.submit(page_id, "inline-f", "wrong-1", "retry20-f-01") == first_f
+    assert ex.submit(page_id, "inline-f", "wrong-20", "retry20-f-20") == last_f
+    ex.submit(page_id, "inline-f", "PRIVATE-FILL", "retry20-f-20", expected=409)
+    ex.submit(page_id, "inline-b", False, "retry20-f-20", expected=409)
+
+    def measure_read():
+        ex.db.expire_all()
+        sqls: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                sqls.append(statement.strip())
+
+        event.listen(ex.db.bind, "before_cursor_execute", listener)
+        try:
+            data = ex.read()["items"][0]
+        finally:
+            event.remove(ex.db.bind, "before_cursor_execute", listener)
+        return data, sqls
+
+    view, read_sqls_20 = measure_read()
+    assert len(read_sqls_20) <= 14, f"Expected bounded SQLs on student_pages, got {len(read_sqls_20)}"
+
+    by_qid = {q["id"]: q for q in view["questions"]}
+    qf = by_qid["inline-f"]
+    assert qf["attempt_count"] == 20
+    assert qf["ever_correct"] is True
+    assert qf["first_attempt_correct"] is False
+    assert qf["had_wrong_attempt"] is True
+    assert qf["latest_attempt"]["id"] == last_f["attempt"]["id"]
+    assert qf["latest_attempt"]["attempt_no"] == 20
+    assert qf["latest_attempt"]["is_correct"] is False
+
+    qb = by_qid["inline-b"]
+    assert qb["attempt_count"] == 3
+    assert qb["ever_correct"] is True
+    assert qb["first_attempt_correct"] is True
+    assert qb["had_wrong_attempt"] is True
+    assert qb["latest_attempt"]["id"] == last_b["attempt"]["id"]
+    assert qb["latest_attempt"]["is_correct"] is True
+
+    qs = by_qid["inline-s"]
+    assert qs["attempt_count"] == 2
+    assert qs["ever_correct"] is False
+    assert qs["first_attempt_correct"] is False
+    assert qs["had_wrong_attempt"] is True
+    assert qs["latest_attempt"]["id"] == last_s["attempt"]["id"]
+    assert view["progress"] == last_s["page_progress"]
+
+    # Adding 15 more retries must keep student_pages SQL count strictly constant
+    for extra in range(21, 36):
+        ex.submit(page_id, "inline-f", f"wrong-{extra}", f"retry20-f-{extra:02d}")
+    view_35, read_sqls_35 = measure_read()
+    assert len(read_sqls_35) == len(read_sqls_20)
+    assert next(q for q in view_35["questions"] if q["id"] == "inline-f")["attempt_count"] == 35
+
+
+def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(ex: Example, student) -> None:
+    page_id = ex.create("inline-f", "inline-b")["id"]
+    uid = student["id"]
+
+    # Case 1 (inline-f): No attempt_no == 1 exists; attempt_no=2 has is_first_attempt=True (correct), attempt_no=3 wrong
+    # Case 2 (inline-b): attempt_no=1 has is_first_attempt=False (wrong), attempt_no=2 has is_first_attempt=True (correct)
+    ex.db.add_all(
+        [
+            Attempt(
+                user_id=uid,
+                classroom_id=ex.classroom,
+                material_id=ex.material,
+                inserted_page_id=page_id,
+                after_page_no=1,
+                question_id="inline-f",
+                idempotency_key="hist-flag-f-2",
+                attempt_no=2,
+                is_first_attempt=True,
+                answer="PRIVATE-FILL",
+                is_correct=True,
+                feedback={"status": "accepted"},
+                receipt={},
+            ),
+            Attempt(
+                user_id=uid,
+                classroom_id=ex.classroom,
+                material_id=ex.material,
+                inserted_page_id=page_id,
+                after_page_no=1,
+                question_id="inline-f",
+                idempotency_key="hist-flag-f-3",
+                attempt_no=3,
+                is_first_attempt=False,
+                answer="wrong",
+                is_correct=False,
+                feedback={"status": "wrong_answer"},
+                receipt={},
+            ),
+            Attempt(
+                user_id=uid,
+                classroom_id=ex.classroom,
+                material_id=ex.material,
+                inserted_page_id=page_id,
+                after_page_no=1,
+                question_id="inline-b",
+                idempotency_key="hist-flag-b-1",
+                attempt_no=1,
+                is_first_attempt=False,
+                answer=True,
+                is_correct=False,
+                feedback={"status": "wrong_answer"},
+                receipt={},
+            ),
+            Attempt(
+                user_id=uid,
+                classroom_id=ex.classroom,
+                material_id=ex.material,
+                inserted_page_id=page_id,
+                after_page_no=1,
+                question_id="inline-b",
+                idempotency_key="hist-flag-b-2",
+                attempt_no=2,
+                is_first_attempt=True,
+                answer=False,
+                is_correct=True,
+                feedback={"status": "accepted"},
+                receipt={},
+            ),
+        ]
+    )
+    ex.db.commit()
+    ex.db.expire_all()
+
+    by_qid = {q["id"]: q for q in ex.read()["items"][0]["questions"]}
+    assert by_qid["inline-f"]["first_attempt_correct"] is True
+    assert by_qid["inline-f"]["latest_attempt"]["is_correct"] is False
+    assert by_qid["inline-b"]["first_attempt_correct"] is True
+
+
+def test_deleting_material_referenced_by_retained_activity_detaches_resource_cleanly(
+    ex: Example, teacher: dict[str, Any]
+) -> None:
+    from app.models import Activity, ActivityMaterial, ActivityQuestion, Material
+
+    mat_del = Material(
+        course_instance_id=ex.course,
+        owner_id=teacher["id"],
+        stable_id="del-res-mat-1",
+        title="待删活动参考资料",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": 801, "page_no": 1}]},
+    )
+    mat_keep = Material(
+        course_instance_id=ex.course,
+        owner_id=teacher["id"],
+        stable_id="keep-res-mat-2",
+        title="保留活动参考资料",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": 802, "page_no": 1}]},
+    )
+    ex.db.add_all([mat_del, mat_keep])
+    ex.db.flush()
+    ex.db.add_all(
+        [
+            MaterialChapter(material_id=mat_del.id, chapter_id=179),
+            MaterialChapter(material_id=mat_keep.id, chapter_id=179),
+        ]
+    )
+
+    prac_act = Activity(
+        id="ret-prac-with-res",
+        course_instance_id=ex.course,
+        chapter_id=179,
+        owner_id=teacher["id"],
+        title="带参考资料的保留练习",
+        kind="practice",
+        npc_key="professor",
+        content={"published": True, "required": False},
+    )
+    ex.db.add(prac_act)
+    ex.db.flush()
+    ex.db.add_all(
+        [
+            ActivityQuestion(activity_id=prac_act.id, question_id="inline-f", order_index=0),
+            ActivityMaterial(
+                activity_id=prac_act.id,
+                material_id=mat_del.id,
+                order_index=0,
+                required=False,
+                learning={},
+            ),
+            ActivityMaterial(
+                activity_id=prac_act.id,
+                material_id=mat_keep.id,
+                order_index=1,
+                required=False,
+                learning={},
+            ),
+        ]
+    )
+    ex.db.commit()
+
+    # 1) Preview deleting mat_del: explicitly lists prac_act in detach, no blockers
+    prev = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/preview",
+        headers=ex.staff,
+        json={"targets": [{"kind": "material", "id": str(mat_del.id)}]},
+    )
+    assert prev.status_code == 200, prev.text
+    plan = prev.json()
+    assert not plan["blockers"], plan
+    assert any(d["kind"] == "activity" and d["id"] == prac_act.id for d in plan["detach"])
+
+    # 2) Confirm deletion and verify student GET /api/activities/{id} succeeds without 409 corruption
+    conf = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/{plan['id']}/confirm",
+        headers=ex.staff,
+        json={"confirmation": plan["confirmation"], "confirmed": True},
+    )
+    assert conf.status_code == 200, conf.text
+
+    student_act = ex.client.get(
+        f"/api/activities/{prac_act.id}?classroom_id={ex.classroom}",
+        headers=ex.learner,
+    )
+    assert student_act.status_code == 200, student_act.text
+    assert [r["material_id"] for r in student_act.json()["resources"]] == [mat_keep.id]
+
+    # 3) Legacy non-dict question.source=[] does not crash preview (with include_related_questions) or confirm;
+    #    and deleting the sole required material of a retained reading activity reports a blocker!
+    ex.db.get(Question, "inline-s").source = ["legacy-non-dict-source"]  # type: ignore[assignment]
+    mat_sole = Material(
+        course_instance_id=ex.course,
+        owner_id=teacher["id"],
+        stable_id="sole-read-mat",
+        title="阅读活动唯一必读资料",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": 803, "page_no": 1}]},
+    )
+    ex.db.add(mat_sole)
+    ex.db.flush()
+    ex.db.add(MaterialChapter(material_id=mat_sole.id, chapter_id=179))
+    read_act = Activity(
+        id="ret-read-sole-mat",
+        course_instance_id=ex.course,
+        chapter_id=179,
+        owner_id=teacher["id"],
+        title="唯一资料阅读活动",
+        kind="reading",
+        npc_key="librarian",
+        content={"published": True},
+    )
+    ex.db.add(read_act)
+    ex.db.flush()
+    ex.db.add(
+        ActivityMaterial(
+            activity_id=read_act.id,
+            material_id=mat_sole.id,
+            order_index=0,
+            required=True,
+            learning={"reading": {"scope": "all"}},
+        )
+    )
+    ex.db.commit()
+
+    # Non-dict question.source=[] works cleanly on mat_keep deletion preview & confirm
+    prev_keep = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/preview",
+        headers=ex.staff,
+        json={"targets": [{"kind": "material", "id": str(mat_keep.id)}], "include_related_questions": True},
+    )
+    assert prev_keep.status_code == 200, prev_keep.text
+    plan_keep = prev_keep.json()
+    assert not plan_keep["blockers"], plan_keep
+    conf_keep = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/{plan_keep['id']}/confirm",
+        headers=ex.staff,
+        json={"confirmation": plan_keep["confirmation"], "confirmed": True},
+    )
+    assert conf_keep.status_code == 200, conf_keep.text
+
+    # Reading activity losing its sole required material is blocked in preview and rejected in confirm
+    prev_sole = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/preview",
+        headers=ex.staff,
+        json={"targets": [{"kind": "material", "id": str(mat_sole.id)}], "include_related_questions": True},
+    )
+    assert prev_sole.status_code == 200, prev_sole.text
+    plan_sole = prev_sole.json()
+    assert any(b["kind"] == "activity" and b["id"] == read_act.id for b in plan_sole["blockers"])
+    conf_sole = ex.client.post(
+        f"/api/teacher/courses/{ex.course}/content-deletions/{plan_sole['id']}/confirm",
+        headers=ex.staff,
+        json={"confirmation": plan_sole["confirmation"], "confirmed": True},
+    )
+    assert conf_sole.status_code == 409

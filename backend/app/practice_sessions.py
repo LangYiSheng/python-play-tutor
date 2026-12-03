@@ -5,8 +5,9 @@ from random import SystemRandom
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
+from app.assessment_grades import practice_completed
 from app.models import PracticeSession, Question, User
-from app.practice_rules import allocate_initial, candidate_pool
+from app.practice_rules import allocate_initial, candidate_pool, goal_candidate_pool
 
 
 def lock_learner(db, user_id):
@@ -61,9 +62,7 @@ def practice_progress(db, user, classroom_id, activity):
     for goal in rules["goals"]:
         kinds = {kind: count for (point, kind), count in counts.items() if point == goal["knowledge_point_id"]}
         goals.append({**goal, "accepted": sum(kinds.values()), "accepted_by_kind": dict(kinds)})
-    complete = bool(items) and len(passed) == len(items) and all(
-        goal["accepted"] >= goal["total"] and all(goal["accepted_by_kind"].get(k, 0) >= n for k, n in goal["by_kind"].items())
-        for goal in goals)
+    complete = practice_completed(rules, items, (), ())
     return {"page_no": None, "visited_pages": [], "completed": complete,
             "accepted_question_ids": [item["question_id"] for item in passed],
             "practice": {"goals": goals,
@@ -91,12 +90,16 @@ def record_attempt(db, session, activity, submission):
     item["status"] = "accepted" if submission.status == "accepted" else "wrong"
     if first and item["status"] == "wrong":
         point = item["knowledge_point_id"]
-        pool = candidate_pool(db, activity).get(point, {})
-        unused = set(pool).difference(i["question_id"] for i in items)
-        if unused:
+        pool = goal_candidate_pool(
+            db,
+            activity,
+            point,
+            exclude_question_ids={i["question_id"] for i in items},
+        )
+        if pool:
             goal = next(goal for goal in activity.content["practice_rules"]["goals"] if goal["knowledge_point_id"] == point)
             passed = Counter(i["kind"] for i in items if i["status"] == "accepted" and i["knowledge_point_id"] == point)
-            preferred = [qid for qid in unused if passed[pool[qid]] < goal["by_kind"].get(pool[qid], 0)]
-            qid = SystemRandom().choice(preferred or list(unused))
+            preferred = [qid for qid in pool if passed[pool[qid]] < goal["by_kind"].get(pool[qid], 0)]
+            qid = SystemRandom().choice(preferred or list(pool))
             items.append(_item(point, qid, pool[qid], appended=True))
     session.items = items

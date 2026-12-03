@@ -16,7 +16,7 @@ from app.auth import issue
 from app.course_content.report_export import csv_bytes
 from app.models import (
     Activity, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, Material, MaterialChapter,
-    MaterialParticipation, Membership, PracticeSession, Question, Submission, User,
+    MaterialParticipation, Membership, PracticeSession, Question, QuestionChapter, Submission, User,
 )
 
 
@@ -37,6 +37,8 @@ def report_room(client: TestClient, db: Session, teacher: dict[str, Any]) -> int
     question = Question(id="export-q", course_instance_id=course, stable_id="q", title="判断题",
                         kind="single_choice", prompt="选择合法变量名", status="ready", options=["a_1", "1_a"])
     db.add(question)
+    db.flush()
+    db.add(QuestionChapter(question_id=question.id, chapter_id=chapter.id))
     for key, title in [("e1", "测验一"), ("e2", "测验二"), ("p", "练习")]:
         db.add(Activity(id=key, course_instance_id=course, chapter_id=chapter.id, stable_id=key, title=title,
                         kind="practice" if key == "p" else "assessment",
@@ -185,3 +187,355 @@ def test_grades_summary_csv_export(client: TestClient, db: Session, teacher: dic
     rows = list(csv.reader(io.StringIO(res.content.decode("utf-8-sig"), newline="")))
     assert rows[0][0] == "统计范围"
     assert "测验统计汇总" in unquote(res.headers["content-disposition"])
+
+
+def test_activity_and_grades_report_sql_count_constant_from_50_to_200_students(
+    client: TestClient, db: Session, teacher: dict[str, Any]
+) -> None:
+    from contextlib import contextmanager
+    from sqlalchemy import event
+    from app.models import TownPreviewStudent
+
+    @contextmanager
+    def count_selects():
+        sqls: list[str] = []
+
+        def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                sqls.append(statement.strip())
+
+        event.listen(db.bind, "before_cursor_execute", listener)
+        try:
+            yield sqls
+        finally:
+            event.remove(db.bind, "before_cursor_execute", listener)
+
+    headers = teacher["headers"]
+    course = client.post("/api/teacher/courses", headers=headers, json={"name": "大班报表课程"}).json()["id"]
+    room = client.post(f"/api/teacher/courses/{course}/classrooms", headers=headers, json={"name": "200人测试班"}).json()["id"]
+    ch = Chapter(course_instance_id=course, stable_id="scale-rep-ch", title="第一章", order_index=1)
+    db.add(ch)
+    db.flush()
+    db.add(ChapterRelease(classroom_id=room, chapter_id=ch.id, status="published"))
+    mat = Material(
+        course_instance_id=course,
+        stable_id="scale-rep-doc",
+        title="讲义",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": "p1", "page_no": 1}, {"id": "p2", "page_no": 2}]},
+    )
+    db.add(mat)
+    db.flush()
+    db.add(MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}))
+    q = Question(
+        id="scale-rep-q",
+        course_instance_id=course,
+        stable_id="srq",
+        title="题",
+        kind="single_choice",
+        prompt="选",
+        status="ready",
+        options=["A", "B"],
+    )
+    db.add(q)
+    db.add_all(
+        [
+            Activity(id="sr-exam", course_instance_id=course, chapter_id=ch.id, stable_id="sre", title="测验", kind="assessment", content={}),
+            Activity(id="sr-prac", course_instance_id=course, chapter_id=ch.id, stable_id="srp", title="练习", kind="practice", content={"practice_kind": "objective", "required": True}),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            QuestionChapter(question_id=q.id, chapter_id=ch.id),
+            ActivityQuestion(activity_id="sr-exam", question_id=q.id, order_index=0),
+            ActivityQuestion(activity_id="sr-prac", question_id=q.id, order_index=0),
+        ]
+    )
+
+    preview = User(student_id="999888777", name="体验生", role="student", password_hash="unused")
+    departed = User(student_id="999000001", name="退班留痕生", role="student", password_hash="unused")
+    db.add_all([preview, departed])
+    db.flush()
+    db.add(Membership(user_id=preview.id, classroom_id=room))
+    db.add(TownPreviewStudent(classroom_id=room, teacher_id=teacher["id"], student_user_id=preview.id))
+    db.add(
+        Submission(
+            id="sr-preview-exam",
+            user_id=preview.id,
+            classroom_id=room,
+            activity_id="sr-exam",
+            question_id=q.id,
+            idempotency_key="sr-preview-exam",
+            mode="submit",
+            status="accepted",
+        )
+    )
+    db.add(
+        Submission(
+            id="sr-departed-exam",
+            user_id=departed.id,
+            classroom_id=room,
+            activity_id="sr-exam",
+            question_id=q.id,
+            idempotency_key="sr-departed-exam",
+            mode="submit",
+            status="accepted",
+        )
+    )
+    db.add(
+        AssessmentAttempt(
+            user_id=departed.id,
+            classroom_id=room,
+            activity_id="sr-exam",
+            state="submitted",
+            question_ids=[q.id],
+            submission_ids={q.id: "sr-departed-exam"},
+        )
+    )
+
+    def add_batch(start: int, end: int) -> None:
+        users = [
+            User(student_id=f"20269{idx:05d}", name=f"成员{idx}", role="student", password_hash="unused")
+            for idx in range(start, end)
+        ]
+        db.add_all(users)
+        db.flush()
+        items = []
+        for idx, u in enumerate(users, start=start):
+            items.append(Membership(user_id=u.id, classroom_id=room))
+            items.append(
+                MaterialParticipation(
+                    user_id=u.id,
+                    classroom_id=room,
+                    chapter_id=ch.id,
+                    material_id=mat.id,
+                    evidence={"pages": ["p1", "p2"], "seconds": 20},
+                )
+            )
+            esid = f"sr-e-{idx}"
+            psid = f"sr-p-{idx}"
+            items.extend(
+                [
+                    Submission(
+                        id=esid,
+                        user_id=u.id,
+                        classroom_id=room,
+                        activity_id="sr-exam",
+                        question_id=q.id,
+                        idempotency_key=esid,
+                        mode="submit",
+                        status="accepted" if idx % 3 else "wrong_answer",
+                    ),
+                    AssessmentAttempt(
+                        user_id=u.id,
+                        classroom_id=room,
+                        activity_id="sr-exam",
+                        state="submitted",
+                        question_ids=[q.id],
+                        submission_ids={q.id: esid},
+                    ),
+                    Submission(
+                        id=psid,
+                        user_id=u.id,
+                        classroom_id=room,
+                        activity_id="sr-prac",
+                        question_id=q.id,
+                        idempotency_key=psid,
+                        mode="submit",
+                        status="accepted",
+                    ),
+                    PracticeSession(
+                        user_id=u.id,
+                        classroom_id=room,
+                        activity_id="sr-prac",
+                        items=[{"question_id": q.id, "appended": bool(idx % 2)}],
+                    ),
+                ]
+            )
+        db.add_all(items)
+        db.commit()
+
+    add_batch(0, 50)
+    db.expire_all()
+    with count_selects() as details_sql_50:
+        det_50 = client.get(f"/api/teacher/classrooms/{room}/activity-report", headers=headers)
+    db.expire_all()
+    with count_selects() as grades_sql_50:
+        grd_50 = client.get(f"/api/teacher/classrooms/{room}/activity-report?grades=true", headers=headers)
+    assert det_50.status_code == 200 and grd_50.status_code == 200
+    assert len(det_50.json()["students"]) == 50
+    assert len(grd_50.json()["students"]) == 51  # 50 enrolled + 1 departed, preview excluded!
+    assert all(s["id"] != preview.id for s in grd_50.json()["students"])
+
+    add_batch(50, 200)
+    db.expire_all()
+    with count_selects() as details_sql_200:
+        det_200 = client.get(f"/api/teacher/classrooms/{room}/activity-report", headers=headers)
+    db.expire_all()
+    with count_selects() as grades_sql_200:
+        grd_200 = client.get(f"/api/teacher/classrooms/{room}/activity-report?grades=true", headers=headers)
+    assert det_200.status_code == 200 and grd_200.status_code == 200
+    assert len(det_200.json()["students"]) == 200
+    assert len(grd_200.json()["students"]) == 201
+    assert len(details_sql_200) == len(details_sql_50) <= 16
+    assert len(grades_sql_200) == len(grades_sql_50) <= 14
+
+
+def test_over_thousand_members_and_submissions_do_not_exceed_sqlite_bind_limit(
+    client: TestClient, db: Session, teacher: dict[str, Any]
+) -> None:
+    headers = teacher["headers"]
+    course = client.post("/api/teacher/courses", headers=headers, json={"name": "千人上限课"}).json()["id"]
+    room = client.post(f"/api/teacher/courses/{course}/classrooms", headers=headers, json={"name": "千人班"}).json()["id"]
+    ch = Chapter(course_instance_id=course, stable_id="k1k-ch", title="第一章", order_index=1)
+    mat = Material(
+        course_instance_id=course,
+        stable_id="k1k-mat",
+        title="讲义",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": "p1", "page_no": 1}]},
+    )
+    q = Question(
+        id="k1k-q",
+        course_instance_id=course,
+        stable_id="k1kq",
+        title="题",
+        kind="single_choice",
+        prompt="选",
+        status="ready",
+        options=["A", "B"],
+    )
+    db.add_all([ch, mat, q])
+    db.flush()
+    db.add_all(
+        [
+            ChapterRelease(classroom_id=room, chapter_id=ch.id, status="published"),
+            MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}),
+            QuestionChapter(question_id=q.id, chapter_id=ch.id),
+            Activity(id="k1k-exam", course_instance_id=course, chapter_id=ch.id, stable_id="k1ke", title="测验", kind="assessment", content={}),
+            Activity(id="k1k-prac", course_instance_id=course, chapter_id=ch.id, stable_id="k1kp", title="练习", kind="practice", content={"practice_kind": "objective", "required": True}),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            ActivityQuestion(activity_id="k1k-exam", question_id=q.id, order_index=0),
+            ActivityQuestion(activity_id="k1k-prac", question_id=q.id, order_index=0),
+        ]
+    )
+
+    users = [
+        User(student_id=f"3026{idx:06d}", name=f"千人班学生{idx}", role="student", password_hash="unused")
+        for idx in range(1050)
+    ]
+    db.add_all(users)
+    db.flush()
+
+    rows: list[Any] = []
+    for idx, u in enumerate(users):
+        rows.append(Membership(user_id=u.id, classroom_id=room))
+        rows.append(
+            MaterialParticipation(
+                user_id=u.id,
+                classroom_id=room,
+                chapter_id=ch.id,
+                material_id=mat.id,
+                evidence={"pages": ["p1"], "seconds": 12},
+            )
+        )
+        esid = f"k1k-sub-{idx}"
+        rows.append(
+            Submission(
+                id=esid,
+                user_id=u.id,
+                classroom_id=room,
+                activity_id="k1k-exam",
+                question_id=q.id,
+                idempotency_key=esid,
+                mode="submit",
+                status="accepted" if idx % 2 == 0 else "wrong_answer",
+            )
+        )
+        rows.append(
+            AssessmentAttempt(
+                user_id=u.id,
+                classroom_id=room,
+                activity_id="k1k-exam",
+                state="submitted",
+                question_ids=[q.id],
+                submission_ids={q.id: esid},
+            )
+        )
+    # Also attach >1,000 submissions on users[0] to exercise student_record / _batch_bound_statuses chunking
+    extra_questions = [
+        Question(
+            id=f"k1k-extra-q-{i}",
+            course_instance_id=course,
+            stable_id=f"k1kxq{i}",
+            title=f"题{i}",
+            kind="boolean",
+            prompt="p",
+            status="ready",
+        )
+        for i in range(1050)
+    ]
+    db.add_all(extra_questions)
+    db.flush()
+    extra_sub_map: dict[str, str] = {}
+    for i, eq in enumerate(extra_questions):
+        xsid = f"k1k-u0-xsub-{i}"
+        extra_sub_map[eq.id] = xsid
+        rows.append(
+            Submission(
+                id=xsid,
+                user_id=users[0].id,
+                classroom_id=room,
+                activity_id="k1k-prac",
+                question_id=eq.id,
+                idempotency_key=xsid,
+                mode="submit",
+                status="accepted",
+            )
+        )
+    rows.append(
+        Activity(id="k1k-big-exam", course_instance_id=course, chapter_id=ch.id, stable_id="k1kbe", title="超长快照卷", kind="assessment", content={})
+    )
+    db.add_all(rows)
+    db.flush()
+    db.add(
+        AssessmentAttempt(
+            user_id=users[0].id,
+            classroom_id=room,
+            activity_id="k1k-big-exam",
+            state="submitted",
+            question_ids=list(extra_sub_map),
+            submission_ids=extra_sub_map,
+        )
+    )
+    db.commit()
+
+    det = client.get(f"/api/teacher/classrooms/{room}/activity-report", headers=headers)
+    assert det.status_code == 200, det.text
+    assert len(det.json()["students"]) == 1050
+
+    grd = client.get(f"/api/teacher/classrooms/{room}/activity-report?grades=true", headers=headers)
+    assert grd.status_code == 200, grd.text
+    assert len(grd.json()["students"]) == 1050
+
+    prog = client.get(f"/api/teacher/classrooms/{room}/progress", headers=headers)
+    assert prog.status_code == 200, prog.text
+    assert len(prog.json()["members"]) == 1050
+    assert len(prog.json()["submissions"]) == 2100
+
+    rec = client.get(f"/api/teacher/classrooms/{room}/students/{users[0].id}", headers=headers)
+    assert rec.status_code == 200, rec.text
+    assert len(rec.json()["submissions"]) == 1051
+
+    # Student opening a handed-in 1,050-question paper chunks attempt.question_ids cleanly
+    u0_headers = {"Authorization": "Bearer " + issue(db, users[0])["access_token"]}
+    big_act = client.get(f"/api/activities/k1k-big-exam?classroom_id={room}", headers=u0_headers)
+    assert big_act.status_code == 200, big_act.text
+    assert len(big_act.json()["questions"]) == 1050

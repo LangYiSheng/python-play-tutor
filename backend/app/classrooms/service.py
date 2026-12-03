@@ -4,7 +4,8 @@ import secrets
 
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password, issue, preview_classroom, token_hash
@@ -77,29 +78,88 @@ def open_town_session(classroom_id: int, db: Session, user: User, credentials: H
     return issue(db, student, preview_teacher_token_hash=token_hash(credentials.credentials))
 
 
+def _lock_student_row(db: Session, user_id: int) -> User | None:
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(User).where(User.id == user_id).values(id=User.id))
+    return db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def _acquire_and_verify_join(
+    db: Session,
+    user_id: int,
+    classroom_id: int,
+    code: str,
+    *,
+    require_student_id: bool = True,
+) -> tuple[User, Classroom]:
+    if db.get_bind().dialect.name == "sqlite":
+        locked_user = _lock_student_row(db, user_id)
+        lock_course(db, classroom_id, exclusive=False)
+    else:
+        # Shared course lock fences against concurrent archive/restore/bulk-roster exclusive locks
+        # while allowing distinct students in the same course to join concurrently.
+        lock_course(db, classroom_id, exclusive=False)
+        locked_user = _lock_student_row(db, user_id)
+    if not locked_user or locked_user.disabled or (require_student_id and not locked_user.student_id):
+        db.commit()
+        raise HTTPException(401, "账号不可用")
+    if locked_user.role != "student" or db.get(TownPreviewStudent, locked_user.id):
+        db.commit()
+        raise HTTPException(403, "只有正式学生可以通过加入码加入班级")
+    classroom = db.get(Classroom, classroom_id, populate_existing=True)
+    if not classroom or classroom.status != "active" or classroom.join_code != code:
+        db.commit()
+        raise HTTPException(404, "加入码无效")
+    if db.scalar(other_class_members(classroom).where(Membership.user_id == locked_user.id).limit(1)):
+        db.commit()
+        raise HTTPException(409, "已加入本课程的其他在教班级")
+    return locked_user, classroom
+
+
 def join_classroom(body: JoinInput, db: Session, user: User):
     if user.role != "student" or db.get(TownPreviewStudent, user.id):
         raise HTTPException(403, "只有正式学生可以通过加入码加入班级")
-    classroom = db.scalar(select(Classroom).where(Classroom.join_code == body.join_code.strip()))
-    if not classroom:
+    code = body.join_code.strip()
+    classroom_id = db.scalar(select(Classroom.id).where(Classroom.join_code == code))
+    if classroom_id is None:
         raise HTTPException(404, "加入码无效")
-    classroom_id = classroom.id
-    lock_course(db, classroom_id, exclusive=True)
-    classroom = db.get(Classroom, classroom_id, populate_existing=True)
-    if not classroom or classroom.status != "active":
-        raise HTTPException(404, "加入码无效")
-    if db.scalar(other_class_members(classroom).where(Membership.user_id == user.id).limit(1)):
-        raise HTTPException(409, "已加入本课程的其他在教班级")
-    if not db.get(Membership, (user.id, classroom.id)):
-        db.add(Membership(user_id=user.id, classroom_id=classroom.id))
+    if db.get_bind().dialect.name == "sqlite":
+        # End the read lookup before taking SQLite's write lock to avoid SHARED->RESERVED upgrade conflicts.
+        db.commit()
+    require_student_id = bool(user.student_id)
+    locked_user, classroom = _acquire_and_verify_join(
+        db, user.id, classroom_id, code, require_student_id=require_student_id
+    )
+    if not db.get(Membership, (locked_user.id, classroom.id), populate_existing=True):
+        db.add(Membership(user_id=locked_user.id, classroom_id=classroom.id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            locked_user, classroom = _acquire_and_verify_join(
+                db, user.id, classroom_id, code, require_student_id=require_student_id
+            )
+            if not db.get(Membership, (locked_user.id, classroom.id), populate_existing=True):
+                db.commit()
+                raise
+            db.commit()
+    else:
         db.commit()
     teacher = db.get(User, classroom.teacher_id)
-    return classroom_payload(classroom, user, teacher.name if teacher else None)
+    result = classroom_payload(classroom, locked_user, teacher.name if teacher else None)
+    db.commit()
+    return result
 
 
 def remove_member(classroom_id: int, student_id: int, db: Session, user: User):
     own_classroom(db, user, classroom_id)
-    item = db.get(Membership, (student_id, classroom_id))
+    db.scalar(select(User.id).where(User.id == student_id).with_for_update())
+    item = db.get(Membership, (student_id, classroom_id), populate_existing=True)
     if item:
         db.delete(item)
         db.commit()

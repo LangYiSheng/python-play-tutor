@@ -68,19 +68,16 @@ def test_live_postgres_bounded_queue_restart_and_claim(monkeypatch):
             # Simulate a process restart before dispatch. Prepared work survives.
             practice._recover_dispatching()
             start = time.perf_counter()
-            await practice.reconcile_once()
-            with factory() as db:
-                rows = list(db.scalars(select(Submission)))
-                assert sum(r.status == "accepted" for r in rows) == 5
-                assert sum(r.status == "prepared" for r in rows) == 8
-            await practice.reconcile_once()
-            await practice.reconcile_once()
-            print(f"PostgreSQL queue: 12 submissions x 5 cases in {time.perf_counter()-start:.3f}s")
+            dispatched = await practice.reconcile_once()
+            print(f"PostgreSQL sliding queue: {dispatched} submissions x 5 cases in {time.perf_counter()-start:.3f}s")
+            assert dispatched == 12
             with factory() as db:
                 rows = list(db.scalars(select(Submission)))
                 assert all(r.status == "accepted" and r.feedback["passed_count"] == 5 for r in rows)
                 assert all(len(r.feedback["samples"]) == 1 for r in rows)
-                rows[0].status = "dispatching"
+                target = db.get(Submission, ids[0])
+                assert target is not None
+                target.status = "dispatching"
                 db.commit()
             practice._recover_dispatching()
             await practice.reconcile_once()

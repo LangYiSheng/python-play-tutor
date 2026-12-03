@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..course_scope import lock_course_content
 from ..course_studio.engine import pacing
 from ..de_ai import strip_ai_crutches
 from ..models import Material, now
@@ -323,30 +324,66 @@ def _commit_window_pages(
     seconds: int,
     opts: ScriptOptions,
     budget_map: dict[int, dict[str, Any]],
+    *,
+    skip_concurrent_edits: bool = False,
 ) -> list[int]:
-    """主线程校验并发修改并落库。"""
+    """主线程对齐课程锁序复核并发修改并落库；批处理窗内遇到教师新保存手稿安全跳过。"""
+    material_id = material.id
+    instance_id = material.course_instance_id
+    if instance_id is not None:
+        lock_course_content(db, instance_id, exclusive=True)
     db.expire_all()
-    if any(page_hash(db, material, no) != before[no] for no in page_nos):
-        raise ValueError("整理稿已修改，本次生成未覆盖新内容，请重试")
-    if any(repository.revision(repository.row(db, material.id, no)) != before_revision[no] for no in page_nos):
-        raise ValueError("讲解已被修改，本次生成未覆盖新内容，请重试")
+    fresh_material = db.scalar(
+        select(Material)
+        .where(Material.id == material_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if fresh_material is None:
+        raise LookupError("资料不存在或已删除")
+    repository.ensure_lease(db, material_id)
+    existing_rows = {
+        item.page_no: item
+        for item in db.scalars(
+            select(PageNarration)
+            .where(PageNarration.material_id == material_id, PageNarration.page_no.in_(page_nos))
+            .order_by(PageNarration.page_no)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    current_hashes = {no: page_hash(db, fresh_material, no) for no in page_nos}
+    if not skip_concurrent_edits:
+        if any(current_hashes[no] != before[no] for no in page_nos):
+            raise ValueError("整理稿已修改，本次生成未覆盖新内容，请重试")
+        if any(repository.revision(existing_rows.get(no)) != before_revision[no] for no in page_nos):
+            raise ValueError("讲解已被修改，本次生成未覆盖新内容，请重试")
+
+    written: list[int] = []
+    skipped_for_source = 0
     for page in pages:
         pno = int(page["page_no"])
-        reference = page_source(db, material, pno) or ""
+        if current_hashes[pno] != before[pno]:
+            skipped_for_source += 1
+            continue
+        if repository.revision(existing_rows.get(pno)) != before_revision[pno]:
+            log.info("narration page %s: skipped overwrite because wording changed concurrently", pno)
+            continue
+        reference = page_source(db, fresh_material, pno) or ""
         anchors, dropped = repository.grounded_anchors(reference, page["anchors"])
         if dropped:
             log.info("narration page %s: dropped anchors not found on page: %s", pno, dropped)
-        item = repository.row(db, material.id, pno) or PageNarration(material_id=material.id, page_no=pno)
+        item = existing_rows.get(pno) or PageNarration(material_id=material_id, page_no=pno)
         item.text = page["text"]
         item.bridge_in = ""
         item.target_seconds = seconds
         item.status = "draft"
         item.source = "ai_generated"
-        item.page_hash = page_hash(db, material, pno)
+        item.page_hash = current_hashes[pno]
         b_info = budget_map.get(pno)
         page_budget = int(b_info["char_budget"]) if b_info is not None else None
         item.input_hash = input_hash(
-            db, material, pno, settings, seconds,
+            db, fresh_material, pno, settings, seconds,
             style_preset=opts.style_preset, custom_style=opts.custom_style, char_budget=page_budget,
         )
         item.prompt_version = prompts.WINDOW_VERSION
@@ -358,8 +395,12 @@ def _commit_window_pages(
         item.reviewed_at = None
         item.updated_at = now()
         db.add(item)
+        written.append(pno)
+
+    if skip_concurrent_edits and skipped_for_source == len(pages):
+        raise ValueError("整理稿已修改，本次生成未覆盖新内容，请重试")
     db.commit()
-    return [page["page_no"] for page in pages]
+    return written
 
 
 def run_window(
@@ -379,7 +420,9 @@ def run_window(
     before = {no: page_hash(db, material, no) for no in page_nos}
     before_revision = {no: repository.revision(repository.row(db, material.id, no)) for no in page_nos}
     context, body = payload(db, material, page_nos, seconds, options=opts, budgets=budget_map)
-    pages, usage, model_name = _call_window_with_repair(material, page_nos, context, body, settings)
+    material_title = material.title
+    db.commit()
+    pages, usage, model_name = _call_window_with_repair(material_title, page_nos, context, body, settings)
     written = _commit_window_pages(
         db, material, page_nos, pages, model_name, before, before_revision, settings, seconds, opts, budget_map
     )
@@ -425,7 +468,14 @@ def generate_page(
         style_preset=opts.style_preset, custom_style=opts.custom_style, char_budget=char_budget,
     )
     if existing is not None and existing.input_hash == fingerprint and existing.status in {"draft", "accepted"}:
-        return {"page_no": page_no, "status": existing.status, "reused": True, "model": existing.model}
+        reused_result: GeneratedPage = {
+            "page_no": page_no,
+            "status": existing.status,
+            "reused": True,
+            "model": existing.model,
+        }
+        db.commit()
+        return reused_result
     if used_today(db, instance_id) >= settings["daily_pages"]:
         raise NarrationUnavailable("本班今日讲解生成额度已用完，请明天再试")
     run_window(db, material, [page_no], settings, seconds, options=opts, budgets=budgets)
@@ -504,6 +554,7 @@ def generate_range(
             prepared.append((group, before, before_revision, context, body))
 
         material_title = material.title
+        db.commit()
         outcomes: list[tuple[list[dict[str, Any]] | None, str, BaseException | None]] = []
         if len(prepared) == 1:
             g, _, _, ctx, bdy = prepared[0]
@@ -531,11 +582,34 @@ def generate_range(
                 if err is not None:
                     raise err
                 assert pages_out is not None
-                repository.ensure_lease(db, material.id)
                 written = _commit_window_pages(
-                    db, material, group, pages_out, model_name, before, before_revision, settings, seconds, opts, budgets
+                    db,
+                    material,
+                    group,
+                    pages_out,
+                    model_name,
+                    before,
+                    before_revision,
+                    settings,
+                    seconds,
+                    opts,
+                    budgets,
+                    skip_concurrent_edits=True,
                 )
-                results.extend({"page_no": no, "status": "draft", "reused": False, "model": model_name} for no in written)
+                written_set = set(written)
+                for no in group:
+                    if no in written_set:
+                        results.append({"page_no": no, "status": "draft", "reused": False, "model": model_name})
+                    else:
+                        cur = repository.row(db, material.id, no)
+                        results.append(
+                            {
+                                "page_no": no,
+                                "status": cur.status if cur else "draft",
+                                "reused": True,
+                                "model": cur.model if cur else "",
+                            }
+                        )
                 repository.beat(
                     db,
                     material.id,

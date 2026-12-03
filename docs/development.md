@@ -206,7 +206,7 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 图书馆资料助教与活动助教共用下列模型配置和预算。升级到资料级会话结构前备份当前库和私有存储；执行head迁移即可，无需新建Activity、重新导入资料或重置账号。没有凭据时图书管理员入口仍保留，但真实显示不可用。
 
-基础Compose显式传入服务所需环境配置（见 `deploy/.env.example`）；在 `deploy/.env` 里填值即生效，留空则用代码内默认。仍不在 Compose 里的两个键：`REBORN_CORS_ORIGINS`（生产同源，仅供分离源开发）与 `REBORN_CONVERTER_IMAGE`（API 直连 Docker 的另一种模式；Compose 用 `converter` 服务，配 `REBORN_CONVERTER_URL/TOKEN`）。需要额外的自定义变量时再用私有 Compose override。所有凭据只在后端配置，不进入前端构建。
+基础Compose显式传入服务所需环境配置（见 `deploy/.env.example`）；在 `deploy/.env` 里填值即生效，留空则用代码内默认。仍不在 Compose 里的配置键包括：`REBORN_CORS_ORIGINS`（生产同源，仅供分离源开发）、`REBORN_CONVERTER_IMAGE`（API 直连 Docker 的另一种模式；Compose 用 `converter` 服务，配 `REBORN_CONVERTER_URL/TOKEN`），以及可选高并发调优变量 `REBORN_PROCESS_ROLE`（`all` 默认、`api` 仅对外 API、`worker` 仅后台队列，便于多 API 进程配单 worker 拆分）、`REBORN_DB_POOL_SIZE`（默认 5）、`REBORN_DB_MAX_OVERFLOW`（默认 10）与 `REBORN_DB_POOL_TIMEOUT`（默认 10 秒）。需要额外的自定义变量时再用私有 Compose override。所有凭据只在后端配置，不进入前端构建。
 
 ### AI助教
 

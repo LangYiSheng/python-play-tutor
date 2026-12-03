@@ -1,21 +1,23 @@
 """Course participation totals and class-specific activity and assessment reports."""
-from collections import Counter
+from collections import Counter, defaultdict
+from types import SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select, union
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
+from app.assessment_grades import ACCEPTED, evaluate_assessment_summary, resolve_assessment_state
 from app.auth import as_utc, require_teacher
 from app.chapter_tasks.rules import reading_task
-from app.chapter_tasks.service import activity_task
+from app.chapter_tasks.service import evaluate_activity_task
 from app.classrooms.access import own_classroom
 from app.course_content.analytics_contracts import AssistantReport, MistakesReport, SceneFilter, SourceFilter
 from app.course_content.analytics_details import mistake_details
 from app.course_content.analytics_scope import formal_students
 from app.course_content.assistant_analytics import assistant_details
 from app.course_content.insights_analytics import build_course_insights_extras
-from app.course_content.presentation import progress_payload
+from app.course_content.learning import bound_activity_questions_batch
 from app.course_content.report_contracts import ClassroomReport, ReportActivity, TaskResult
 from app.course_content.report_export import ExportFormat, ExportKind, ExportView, export_report
 from app.course_scope import course_class_ids
@@ -24,7 +26,6 @@ from app.integration_models import AssistantSession
 from app.models import (
     Activity,
     ActivityProgress,
-    ActivityQuestion,
     AssessmentAttempt,
     Chapter,
     ChapterRelease,
@@ -154,18 +155,19 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
     evidence = participation([room.id])
     student_ids = union(members, select(evidence.c.user_id)) if grades else members
     students = list(
-        db.scalars(
-            select(User)
+        db.execute(
+            select(User.id, User.name, User.student_id)
             .where(
                 User.id.in_(student_ids),
                 User.role == "student",
                 User.id.not_in(select(TownPreviewStudent.student_user_id)),
             )
             .order_by(User.student_id)
-        )
+        ).all()
     )
     activities_query = (
         select(Activity, Chapter.title)
+        .options(lazyload(Activity.resources))
         .join(Chapter, Chapter.id == Activity.chapter_id)
         .where(
             Activity.course_instance_id == room.course_id,
@@ -206,7 +208,8 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             for r in db.scalars(
                 select(MaterialParticipation).where(
                     MaterialParticipation.classroom_id == room.id,
-                    MaterialParticipation.user_id.in_(roster),
+                    MaterialParticipation.user_id.in_(members),
+                    MaterialParticipation.user_id.in_(formal_students()),
                 )
             )
         }
@@ -270,34 +273,81 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             )
 
     activity_rows = list(db.execute(activities_query))
-    activity_ids = [act.id for act, _ in activity_rows]
-    fixed_counts: dict[str, int] = dict(
-        db.execute(
-            select(ActivityQuestion.activity_id, func.count(ActivityQuestion.question_id))
-            .where(ActivityQuestion.activity_id.in_(activity_ids or [""]))
-            .group_by(ActivityQuestion.activity_id)
-        ).all()
+    activity_objs = [act for act, _ in activity_rows]
+    activity_ids = [act.id for act in activity_objs]
+    chunk_size = 400
+
+    active_qids_by_activity, binding_valid_by_activity, fixed_counts = bound_activity_questions_batch(
+        db, activity_objs, course_id=room.course_id, teacher_id=room.teacher_id, include_raw_counts=True
     )
+
     session_appended: dict[tuple[str, int], int] = {}
+    session_items_by_key: dict[tuple[str, int], list] = {}
     if not grades and activity_ids:
-        for ps in db.scalars(
-            select(PracticeSession).where(
-                PracticeSession.classroom_id == room.id,
-                PracticeSession.activity_id.in_(activity_ids),
-            )
-        ):
-            session_appended[(ps.activity_id, ps.user_id)] = sum(1 for item in ps.items if item.get("appended"))
+        for start in range(0, len(activity_ids), chunk_size):
+            a_chunk = activity_ids[start : start + chunk_size]
+            for aid, uid, items in db.execute(
+                select(PracticeSession.activity_id, PracticeSession.user_id, PracticeSession.items).where(
+                    PracticeSession.classroom_id == room.id,
+                    PracticeSession.activity_id.in_(a_chunk),
+                )
+            ):
+                session_items_by_key[(aid, uid)] = items
+                session_appended[(aid, uid)] = sum(1 for item in items if item.get("appended"))
+
     attempt_submitted_at: dict[tuple[str, int], str | None] = {}
-    if activity_ids:
-        for att in db.scalars(
-            select(AssessmentAttempt).where(
+    attempt_by_key: dict[tuple[str, int], SimpleNamespace] = {}
+    for start in range(0, len(activity_ids), chunk_size):
+        a_chunk = activity_ids[start : start + chunk_size]
+        for aid, uid, state, qids, sub_ids, submitted_at in db.execute(
+            select(
+                AssessmentAttempt.activity_id,
+                AssessmentAttempt.user_id,
+                AssessmentAttempt.state,
+                AssessmentAttempt.question_ids,
+                AssessmentAttempt.submission_ids,
+                AssessmentAttempt.submitted_at,
+            ).where(
                 AssessmentAttempt.classroom_id == room.id,
-                AssessmentAttempt.activity_id.in_(activity_ids),
+                AssessmentAttempt.activity_id.in_(a_chunk),
             )
         ):
-            attempt_submitted_at[(att.activity_id, att.user_id)] = (
-                as_utc(att.submitted_at).isoformat() if att.submitted_at else None
+            attempt_submitted_at[(aid, uid)] = as_utc(submitted_at).isoformat() if submitted_at else None
+            attempt_by_key[(aid, uid)] = SimpleNamespace(
+                state=state, question_ids=qids, submission_ids=sub_ids
             )
+
+    sub_status_by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
+    sub_status_by_qid_sid_key: dict[tuple[str, int], dict[tuple[str, str], str]] = defaultdict(dict)
+    legacy_status_by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
+    accepted_by_key: dict[tuple[str, int], set[str]] = defaultdict(set)
+    if activity_ids:
+        fb_source = Submission.feedback["source"].as_string()
+        for start in range(0, len(activity_ids), chunk_size):
+            a_chunk = activity_ids[start : start + chunk_size]
+            for sid, uid, aid, qid, status, source in db.execute(
+                select(
+                    Submission.id,
+                    Submission.user_id,
+                    Submission.activity_id,
+                    Submission.question_id,
+                    Submission.status,
+                    fb_source,
+                )
+                .where(
+                    Submission.classroom_id == room.id,
+                    Submission.activity_id.in_(a_chunk),
+                    Submission.mode == "submit",
+                )
+                .order_by(Submission.created_at.desc(), Submission.id.desc())
+            ):
+                key = (aid, uid)
+                if status in ACCEPTED:
+                    accepted_by_key[key].add(qid)
+                if source != "browser_practice":
+                    sub_status_by_key[key][sid] = status
+                    sub_status_by_qid_sid_key[key][(qid, sid)] = status
+                    legacy_status_by_key[key].setdefault(qid, status)
 
     for activity, chapter_title in activity_rows:
         release = releases.get(activity.chapter_id)
@@ -307,27 +357,53 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             and (not release.opens_at or as_utc(release.opens_at) <= current_time)
             and activity.content.get("published") is not False
         )
+        fixed_qids = active_qids_by_activity[activity.id]
+        binding_valid = binding_valid_by_activity.get(activity.id, True)
         results = {}
         for student in students:
             if (student.id, activity.id) not in started:
                 continue
+            key = (activity.id, student.id)
+            att = attempt_by_key.get(key)
             if activity.kind == "assessment":
-                state = progress_payload(db, student, room.id, activity)
+                qids, statuses_by_qid, locked, _ = resolve_assessment_state(
+                    att.state if att else None,
+                    att.question_ids if att else None,
+                    att.submission_ids if att else None,
+                    fixed_qids,
+                    sub_status_by_key[key],
+                    legacy_status_by_key[key],
+                    binding_valid=binding_valid,
+                    submission_status_by_qid_sid=sub_status_by_qid_sid_key[key],
+                )
+                summary = evaluate_assessment_summary(qids, statuses_by_qid, locked=locked)
                 results[student.id] = {
-                    "completed": state["completed"],
-                    "score": state["score"],
-                    "assessment_status": state["assessment_status"],
-                    "correct_count": state["correct_count"],
-                    "total": state["total"],
-                    "submitted_at": attempt_submitted_at.get((activity.id, student.id)),
+                    "completed": summary["completed"],
+                    "score": summary["score"],
+                    "assessment_status": summary["status"],
+                    "correct_count": summary["correct_count"],
+                    "total": summary["total"],
+                    "submitted_at": attempt_submitted_at.get(key),
                 }
             else:
-                task = activity_task(db, student, room, activity)
+                task = evaluate_activity_task(
+                    activity,
+                    fixed_qids=fixed_qids,
+                    binding_valid=binding_valid,
+                    accepted_qids=accepted_by_key[key],
+                    session_items=session_items_by_key.get(key),
+                    attempt_state=att.state if att else None,
+                    attempt_question_ids=att.question_ids if att else None,
+                    attempt_submission_ids=att.submission_ids if att else None,
+                    submission_status_by_id=sub_status_by_key[key],
+                    submission_status_by_qid_sid=sub_status_by_qid_sid_key[key],
+                    legacy_status_by_qid=legacy_status_by_key[key],
+                )
                 results[student.id] = {
                     "completed": task["completed"],
                     "accepted": task["current"],
                     "assigned": task["total"],
-                    "appended": session_appended.get((activity.id, student.id), 0),
+                    "appended": session_appended.get(key, 0),
                 }
         completed_count = sum(1 for row in results.values() if row["completed"])
         in_progress_count = sum(1 for row in results.values() if not row["completed"])

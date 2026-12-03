@@ -1444,9 +1444,10 @@ describe("LessonWorkspace unified player bar integration", () => {
     const wrapEl = wrapper.get(".lpb-seg-track-wrap").element;
     dispatchPointer(wrapEl, "pointerdown", { clientX: 12 + 360 });
     dispatchPointer(wrapEl, "pointerup", { clientX: 12 + 360 });
-    await flushPromises();
-
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    });
     expect(wrapper.get(".inline-exercise-card").text()).toContain("第一页后必答门禁");
     expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
 

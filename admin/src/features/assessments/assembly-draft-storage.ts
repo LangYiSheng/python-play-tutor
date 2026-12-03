@@ -9,6 +9,7 @@ import type {
 import type { PracticeGoal } from "@/lib/types";
 
 export const ASSEMBLY_DRAFT_PREFIX = "pythontopia-assembly-draft:";
+export const ASSEMBLY_DRAFT_DEBOUNCE_MS = 300;
 
 const VALID_CATEGORIES = new Set<ActivityAssemblyCategory>([
   "assessment",
@@ -41,11 +42,82 @@ export interface AssemblyDraftSnapshot {
   manuallyEdited: boolean;
 }
 
+interface PendingDraftWrite {
+  snapshot: AssemblyDraftSnapshot;
+  timerId: ReturnType<typeof setTimeout>;
+}
+
+const pendingDraftWrites = new Map<number, PendingDraftWrite>();
+
 export function assemblyDraftKey(courseId: number): string {
   return `${ASSEMBLY_DRAFT_PREFIX}${courseId}`;
 }
 
+function persistAssemblyDraftImmediate(courseId: number, snapshot: AssemblyDraftSnapshot): void {
+  try {
+    sessionStorage.setItem(assemblyDraftKey(courseId), JSON.stringify(snapshot));
+  } catch {
+    // Ignore quota or restricted storage errors.
+  }
+}
+
+export function cancelAssemblyDraftWrite(courseId?: number): void {
+  if (courseId !== undefined) {
+    const pending = pendingDraftWrites.get(courseId);
+    if (pending) {
+      clearTimeout(pending.timerId);
+      pendingDraftWrites.delete(courseId);
+    }
+    return;
+  }
+  for (const pending of pendingDraftWrites.values()) {
+    clearTimeout(pending.timerId);
+  }
+  pendingDraftWrites.clear();
+}
+
+export function flushAssemblyDraft(courseId?: number): void {
+  if (courseId !== undefined) {
+    const pending = pendingDraftWrites.get(courseId);
+    if (!pending) return;
+    clearTimeout(pending.timerId);
+    pendingDraftWrites.delete(courseId);
+    persistAssemblyDraftImmediate(courseId, pending.snapshot);
+    return;
+  }
+  const entries = [...pendingDraftWrites.entries()];
+  pendingDraftWrites.clear();
+  for (const [id, pending] of entries) {
+    clearTimeout(pending.timerId);
+    persistAssemblyDraftImmediate(id, pending.snapshot);
+  }
+}
+
+export function scheduleAssemblyDraftWrite(
+  courseId: number,
+  snapshot: AssemblyDraftSnapshot,
+  delayMs: number = ASSEMBLY_DRAFT_DEBOUNCE_MS,
+): void {
+  const existing = pendingDraftWrites.get(courseId);
+  if (existing) {
+    clearTimeout(existing.timerId);
+  }
+  if (delayMs <= 0) {
+    pendingDraftWrites.delete(courseId);
+    persistAssemblyDraftImmediate(courseId, snapshot);
+    return;
+  }
+  const timerId = setTimeout(() => {
+    const current = pendingDraftWrites.get(courseId);
+    if (!current || current.timerId !== timerId) return;
+    pendingDraftWrites.delete(courseId);
+    persistAssemblyDraftImmediate(courseId, current.snapshot);
+  }, delayMs);
+  pendingDraftWrites.set(courseId, { snapshot, timerId });
+}
+
 export function clearAssemblyDraftStorage(): void {
+  cancelAssemblyDraftWrite();
   try {
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i += 1) {
@@ -61,6 +133,7 @@ export function clearAssemblyDraftStorage(): void {
 }
 
 export function removeAssemblyDraft(courseId: number): void {
+  cancelAssemblyDraftWrite(courseId);
   try {
     sessionStorage.removeItem(assemblyDraftKey(courseId));
   } catch {
@@ -69,11 +142,8 @@ export function removeAssemblyDraft(courseId: number): void {
 }
 
 export function writeAssemblyDraft(courseId: number, snapshot: AssemblyDraftSnapshot): void {
-  try {
-    sessionStorage.setItem(assemblyDraftKey(courseId), JSON.stringify(snapshot));
-  } catch {
-    // Ignore quota or restricted storage errors.
-  }
+  cancelAssemblyDraftWrite(courseId);
+  persistAssemblyDraftImmediate(courseId, snapshot);
 }
 
 function parseQuotas(raw: unknown): Record<string, number> | null {
@@ -166,6 +236,7 @@ function isPreviewResponse(raw: unknown): raw is ActivityAssemblyPreviewResponse
 }
 
 export function readAssemblyDraft(courseId: number): AssemblyDraftSnapshot | null {
+  flushAssemblyDraft(courseId);
   try {
     const raw = sessionStorage.getItem(assemblyDraftKey(courseId));
     if (!raw) return null;

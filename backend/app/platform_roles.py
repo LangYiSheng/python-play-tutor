@@ -80,20 +80,32 @@ class Role:
         return {"key": self.key, "name": self.name, "portrait": self.portrait["url"], "sprite": self.sprite}
 
 
+def _build_role(key: str, row: PlatformRole | None) -> Role:
+    name, room, portrait, sprite, persona = DEFAULT_ROLES[key]
+    config = row.configuration if row else {}
+    return Role(
+        key,
+        config.get("name", name),
+        config.get("persona", persona),
+        config.get("portrait") or asset_descriptor(f"builtin:portrait:{portrait}", "portrait"),
+        config.get("sprite") or asset_descriptor(f"builtin:sprite:chara_{sprite}", "sprite"),
+        {"map_key": room, "tile_x": 9, "tile_y": 5, "direction": "down"},
+        row.revision if row else 0,
+    )
+
+
 def role(db, key):
     if key not in DEFAULT_ROLES:
         raise HTTPException(404, "教学角色不存在")
-    name, room, portrait, sprite, persona = DEFAULT_ROLES[key]
-    row = db.get(PlatformRole, key)
-    config = row.configuration if row else {}
-    return Role(key, config.get("name", name), config.get("persona", persona),
-                config.get("portrait") or asset_descriptor(f"builtin:portrait:{portrait}", "portrait"),
-                config.get("sprite") or asset_descriptor(f"builtin:sprite:chara_{sprite}", "sprite"),
-                {"map_key": room, "tile_x": 9, "tile_y": 5, "direction": "down"}, row.revision if row else 0)
+    return _build_role(key, db.get(PlatformRole, key))
 
 
 def roles(db):
-    return [role(db, key) for key in DEFAULT_ROLES]
+    rows_by_key = {
+        row.key: row
+        for row in db.scalars(select(PlatformRole).where(PlatformRole.key.in_(tuple(DEFAULT_ROLES))))
+    }
+    return [_build_role(key, rows_by_key.get(key)) for key in DEFAULT_ROLES]
 
 
 DB = Annotated[Session, Depends(get_db)]

@@ -69,7 +69,7 @@ import GamePanelHeader from "../shared/GamePanelHeader.vue";
 import { taskProgress, type ChapterTask } from "../shared/chapterTasks";
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { api } from "../shared/api";
+import { api, isAbortError, withGetSignal } from "../shared/api";
 import { useSession } from "../shared/session";
 import type { Material } from "../shared/types";
 
@@ -79,7 +79,7 @@ const props = defineProps<{ scope?: "all" | "chapter"; chapterId?: number }>();
 const session = useSession(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
 const query = ref(""), chapter = ref<ChapterSelection>("all");
 const kindLabels: Record<string, string> = { text: "文本课件", pdf: "PDF 课件", presentation: "演示课件", video: "课程视频" };
-let ownerKey = "", generation = 0, disposed = false, scrollPosition = 0;
+let ownerKey = "", generation = 0, disposed = false, scrollPosition = 0, loadController: AbortController | undefined;
 const chapters = computed(() => {
   const groups = new Map<number, Material[]>((session.taskChapters ?? []).map(c => [c.id, []]));
   for (const material of materials.value) {
@@ -146,6 +146,8 @@ function open(material: Material, chapterId: number) { saveView(); session.navig
 watch([query, chapter], saveView, { flush: "post" });
 watch(() => [session.user?.id, session.classroomId, props.scope, props.chapterId] as const, async ([userId, classroomId]) => {
   saveView();
+  loadController?.abort();
+  loadController = undefined;
   const current = ++generation;
   ownerKey = userId !== undefined && classroomId !== null ? `${userId}:${classroomId}${props.scope === "chapter" ? `:chapter:${props.chapterId}` : ""}` : "";
   materials.value = [];
@@ -161,13 +163,19 @@ watch(() => [session.user?.id, session.classroomId, props.scope, props.chapterId
   const restoredScroll = Number(saved.scroll ?? sessionStorage.getItem(`library-scroll:${ownerKey}`) ?? 0);
   scrollPosition = Number.isFinite(restoredScroll) ? Math.max(0, restoredScroll) : 0;
   if (!ownerKey) { loading.value = false; return; }
+  const controller = new AbortController();
+  loadController = controller;
   try {
-    const result = await api.get<Material[]>(`/library?classroom_id=${classroomId}`);
-    if (disposed || current !== generation || session.user?.id !== userId || session.classroomId !== classroomId) return;
+    const result = await withGetSignal(controller.signal, () =>
+      api.get<Material[]>(`/library?classroom_id=${classroomId}`),
+    );
+    if (disposed || current !== generation || controller.signal.aborted || session.user?.id !== userId || session.classroomId !== classroomId) return;
     materials.value = result;
     if (chapter.value !== "all" && !chapters.value.some(item => item.id === chapter.value)) chapter.value = "all";
   } catch (reason) {
-    if (!disposed && current === generation) error.value = reason instanceof Error ? reason.message : "资料加载失败";
+    if (!disposed && current === generation && !controller.signal.aborted && !isAbortError(reason)) {
+      error.value = reason instanceof Error ? reason.message : "资料加载失败";
+    }
   } finally {
     if (!disposed && current === generation) {
       loading.value = false;
@@ -176,7 +184,7 @@ watch(() => [session.user?.id, session.classroomId, props.scope, props.chapterId
     }
   }
 }, { immediate: true });
-onBeforeUnmount(() => { saveView(); disposed = true; generation++; });
+onBeforeUnmount(() => { saveView(); disposed = true; generation++; loadController?.abort(); loadController = undefined; });
 </script>
 <style scoped>
 .library-content { border: 0; border-radius: 0; }

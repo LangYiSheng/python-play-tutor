@@ -1,6 +1,7 @@
 import { TablePreferences } from "@/components/management-table";
 import { ClassPicker } from "@/components/class-picker";
-import { useState, useEffect, lazy, Suspense, type ReactNode } from "react";
+import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
+import { useState, useEffect, Suspense, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -65,34 +66,83 @@ import {
   WorkspaceSkeleton,
 } from "@/components/skeletons";
 import { PasswordDialog } from "@/components/password-dialog";
-import { MyVoicesDialog } from "@/features/voices/my-voices-dialog";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, setToken, token } from "@/lib/api";
 import { clearAssemblyDraftStorage } from "@/features/assessments/assembly-draft-storage";
+import { clearCourseInsightsCache } from "@/features/analytics/use-course-insights";
 import { DraftProvider, useCanLeave } from "@/lib/drafts";
 import { openTownPreview } from "@/lib/town-preview";
-import type { User, Classroom } from "@/lib/types";
+import type { User, Classroom, CourseInstance } from "@/lib/types";
 import { CoursePicker } from "@/pages/course-workspace";
-import { CourseGuide, type GuideTarget } from "@/pages/course-guide";
-import { InsightsPage, type AnalyticsTarget } from "@/features/analytics/insights-page";
-import { TaskDetailsPage } from "@/features/analytics/details-page";
-import { GradesPage } from "@/features/analytics/grades-page";
-import { MistakesPage } from "@/features/analytics/mistakes-page";
-import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
+import type { GuideTarget } from "@/pages/course-guide";
+import type { AnalyticsTarget } from "@/features/analytics/insights-page";
 import { useResource } from "@/lib/use-resource";
-import type { CourseInstance } from "@/lib/types";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LearningTasks } from "@/features/activities/activities-page";
 import { Login } from "@/pages/login";
-import { Students } from "@/pages/students";
-const KnowledgeGraph = lazy(() => import("@/features/content-workspace/knowledge-graph").then(module => ({ default: module.KnowledgeGraph })));
-const Courseware = lazy(() => import("@/features/courseware/courseware-page").then(module => ({ default: module.CoursewarePage })));
-const Assessments = lazy(() => import("@/features/assessments/assessments-page").then(module => ({ default: module.AssessmentsPage })));
-import { Packages } from "@/pages/packages";
-import { Teaching } from "@/pages/teaching";
-const Synthesis = lazy(() => import("@/pages/synthesis").then(module => ({ default: module.Synthesis })));
-const Judge = lazy(() => import("@/pages/judge").then(module => ({ default: module.Judge })));
-import { ClassroomManagement, Accounts, GlobalCourses, GlobalOverview, GlobalSettings } from "@/features/management/pages";
+
+const MyVoicesDialog = lazyRoute(() =>
+  import("@/features/voices/my-voices-dialog").then((m) => ({ default: m.MyVoicesDialog })),
+);
+const CourseGuide = lazyRoute(() =>
+  import("@/pages/course-guide").then((m) => ({ default: m.CourseGuide })),
+);
+const InsightsPage = lazyRoute(() =>
+  import("@/features/analytics/insights-page").then((m) => ({ default: m.InsightsPage })),
+);
+const TaskDetailsPage = lazyRoute(() =>
+  import("@/features/analytics/details-page").then((m) => ({ default: m.TaskDetailsPage })),
+);
+const GradesPage = lazyRoute(() =>
+  import("@/features/analytics/grades-page").then((m) => ({ default: m.GradesPage })),
+);
+const MistakesPage = lazyRoute(() =>
+  import("@/features/analytics/mistakes-page").then((m) => ({ default: m.MistakesPage })),
+);
+const AssistantStatsPage = lazyRoute(() =>
+  import("@/features/analytics/assistant-stats-page").then((m) => ({ default: m.AssistantStatsPage })),
+);
+const LearningTasks = lazyRoute(() =>
+  import("@/features/activities/activities-page").then((m) => ({ default: m.LearningTasks })),
+);
+const Students = lazyRoute(() =>
+  import("@/pages/students").then((m) => ({ default: m.Students })),
+);
+const KnowledgeGraph = lazyRoute(() =>
+  import("@/features/content-workspace/knowledge-graph").then((m) => ({ default: m.KnowledgeGraph })),
+);
+const Courseware = lazyRoute(() =>
+  import("@/features/courseware/courseware-page").then((m) => ({ default: m.CoursewarePage })),
+);
+const Assessments = lazyRoute(() =>
+  import("@/features/assessments/assessments-page").then((m) => ({ default: m.AssessmentsPage })),
+);
+const Packages = lazyRoute(() =>
+  import("@/pages/packages").then((m) => ({ default: m.Packages })),
+);
+const Teaching = lazyRoute(() =>
+  import("@/pages/teaching").then((m) => ({ default: m.Teaching })),
+);
+const Synthesis = lazyRoute(() =>
+  import("@/pages/synthesis").then((m) => ({ default: m.Synthesis })),
+);
+const Judge = lazyRoute(() =>
+  import("@/pages/judge").then((m) => ({ default: m.Judge })),
+);
+const ClassroomManagement = lazyRoute(() =>
+  import("@/features/management/classrooms").then((m) => ({ default: m.ClassroomManagement })),
+);
+const Accounts = lazyRoute(() =>
+  import("@/features/management/accounts").then((m) => ({ default: m.Accounts })),
+);
+const GlobalCourses = lazyRoute(() =>
+  import("@/features/management/global-courses").then((m) => ({ default: m.GlobalCourses })),
+);
+const GlobalOverview = lazyRoute(() =>
+  import("@/features/management/overview").then((m) => ({ default: m.GlobalOverview })),
+);
+const GlobalSettings = lazyRoute(() =>
+  import("@/features/management/settings").then((m) => ({ default: m.GlobalSettings })),
+);
 
 const globalNav = [
   { key: "overview", title: "全局概览", icon: ChartNoAxesCombined },
@@ -315,6 +365,7 @@ function Workbench() {
     [page, setPage] = useState<Page>(currentPage),
     [passwordOpen, setPasswordOpen] = useState(false),
     [voicesOpen, setVoicesOpen] = useState(false),
+    [voicesMounted, setVoicesMounted] = useState(false),
     [newClass, setNewClass] = useState(false),
     [className, setClassName] = useState(""),
     [courseId, setCourseId] = useState(Number(new URLSearchParams(location.search).get("course"))),
@@ -468,12 +519,14 @@ function Workbench() {
     const expire = () => {
       toast.close();
       clearAssemblyDraftStorage();
+      clearCourseInsightsCache();
       clearClassroomStorage();
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
       setPasswordOpen(false);
       setVoicesOpen(false);
+      setVoicesMounted(false);
       setNewClass(false);
       setClassName("");
       setRouteSearch("");
@@ -579,12 +632,14 @@ function Workbench() {
       setToken(null);
       toast.close();
       clearAssemblyDraftStorage();
+      clearCourseInsightsCache();
       clearClassroomStorage(user?.id);
       setUser(null);
       setClasses(null);
       setRequestedClass(null);
       setPasswordOpen(false);
       setVoicesOpen(false);
+      setVoicesMounted(false);
       setNewClass(false);
       setClassName("");
       setError("");
@@ -797,7 +852,7 @@ function Workbench() {
       <Empty title="本课程尚未创建班级" />
       <div className="flex justify-center pb-8"><Button onClick={openNewClassDialog}>创建班级</Button></div>
     </div>;
-    if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Students classroomId={classroom!.id} archived={isArchivedClassroom}/></>;
+    if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Suspense fallback={<TableSkeleton />}><Students classroomId={classroom!.id} archived={isArchivedClassroom}/></Suspense></>;
     if (page === "details") return <TaskDetailsPage courseId={course.id} classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} />;
     if (page === "grades") return <GradesPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} onOpenJudge={() => navigate("judge")} />;
     if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id} archived={isArchivedClassroom}/>;
@@ -874,7 +929,7 @@ function Workbench() {
               <ChevronDown size={15} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align={hub ? "end" : "start"}>
-              <DropdownMenuItem onClick={() => setVoicesOpen(true)}>
+              <DropdownMenuItem onClick={() => { setVoicesMounted(true); setVoicesOpen(true); }}>
                 <Mic />
                 我的声音
               </DropdownMenuItem>
@@ -889,6 +944,7 @@ function Workbench() {
             </DropdownMenuContent>
           </DropdownMenu>);
   const myCourses = courses.data?.filter(row => row.teacher_id === user.id) ?? [];
+  const routeBoundaryKey = `${user.id}:${courseId ?? "global"}:${usesClassPicker ? (classroomId ?? "none") : analyticsAllClassPage ? (analyticsClassroomId ?? "all") : "course"}:${page}`;
   return (
     <>
     {hub ? <main className="course-hub hub-enter">
@@ -900,8 +956,17 @@ function Workbench() {
       <ErrorNotice message={error}/>
       <Tabs value={page} onValueChange={value => navigate(value === "packages" ? "packages" : "courses")}>
         <TabsList aria-label="教学工作台">{hubNav.map(item => <TabsTrigger key={item.key} value={item.key}>{item.title}</TabsTrigger>)}</TabsList>
-        <TabsContent value="courses"><CoursePicker classes={activeClasses} exportCourse={exportCourse} exporting={exporting} courses={courses} items={myCourses} onOpen={selectCourse} onCreated={openCreatedCourse} teacherName={user.name} admin={isAdmin}/></TabsContent>
-        <TabsContent value="packages"><Packages revision={packageRevision} courses={myCourses} onCreated={openCreatedCourse}/></TabsContent>
+        <RouteErrorBoundary
+          resetKey={`${user.id}:hub:${page}`}
+          onBackToCourses={page === "packages" ? () => navigate("courses") : undefined}
+        >
+          <TabsContent value="courses"><CoursePicker classes={activeClasses} exportCourse={exportCourse} exporting={exporting} courses={courses} items={myCourses} onOpen={selectCourse} onCreated={openCreatedCourse} teacherName={user.name} admin={isAdmin}/></TabsContent>
+          <TabsContent value="packages">
+            <Suspense fallback={pageFallback("packages")}>
+              <Packages revision={packageRevision} courses={myCourses} onCreated={openCreatedCourse}/>
+            </Suspense>
+          </TabsContent>
+        </RouteErrorBoundary>
       </Tabs>
     </main> : <div className={`workbench ${sidebar ? "" : "sidebar-collapsed"}`}>
       {sidebar && <button className="sidebar-backdrop" aria-label="关闭导航菜单" onClick={() => setSidebar(false)} />}
@@ -980,9 +1045,11 @@ function Workbench() {
         <main className={course && page === "content-graph" ? "main-content graph-main"
           : course && page === "courseware" ? "main-content courseware-main" : "main-content"}>
           <ErrorNotice message={error} />
-          <Suspense key={`${user.id}:${classPage ? classroomId : courseId}:${page}`} fallback={pageFallback(page)}>
-            <TablePreferences><div className="page-stage">{renderPage()}</div></TablePreferences>
-          </Suspense>
+          <RouteErrorBoundary resetKey={routeBoundaryKey} onBackToCourses={() => navigate("courses")}>
+            <Suspense key={`${user.id}:${classPage ? classroomId : courseId}:${page}`} fallback={pageFallback(page)}>
+              <TablePreferences><div className="page-stage">{renderPage()}</div></TablePreferences>
+            </Suspense>
+          </RouteErrorBoundary>
         </main>
       </div>
     </div>}
@@ -992,7 +1059,21 @@ function Workbench() {
         onUser={setUser}
         user={user}
       />
-      <MyVoicesDialog open={voicesOpen} onOpenChange={setVoicesOpen} />
+      {(voicesMounted || voicesOpen) && (
+        <RouteErrorBoundary
+          resetKey={`${user.id}:voices`}
+          variant="floating"
+          title="我的声音加载失败"
+          onClose={() => {
+            setVoicesOpen(false);
+            setVoicesMounted(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <MyVoicesDialog open={voicesOpen} onOpenChange={setVoicesOpen} />
+          </Suspense>
+        </RouteErrorBoundary>
+      )}
       <Dialog
         open={newClass}
         onOpenChange={(v) => {

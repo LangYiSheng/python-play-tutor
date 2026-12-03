@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.coding_questions import CODING_TYPES
-from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
+from app.content_relations import question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import question_scope
 from app.material_blocks.models import MaterialExerciseAttempt
@@ -62,42 +62,100 @@ def validate_question_links(db, user, body, instance_id=None):
             raise HTTPException(403, "无权使用其他教师的私有知识点")
 
 
-def teacher_question_payload(db, question, user):
+def _teacher_questions_payload_batch(db: Session, questions: list[Question], user: User) -> list[dict]:
+    from collections import defaultdict
     from app.course_content.presentation import public_question
 
-    secret = db.get(QuestionSecret, question.id)
-    activities_query = (
-        select(Activity).join(ActivityQuestion, ActivityQuestion.activity_id == Activity.id).where(ActivityQuestion.question_id == question.id)
-    )
-    chapter_ids = question_chapter_ids(db, question.id)
-    point_ids = question_knowledge_point_ids(db, question.id)
-    if user.role != "admin":
-        activities_query = activities_query.where(Activity.owner_id.is_(None) | (Activity.owner_id == user.id))
-        chapter_ids = list(
-            db.scalars(select(Chapter.id).where(Chapter.id.in_(chapter_ids), Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id)))
-        )
-        point_ids = list(
-            db.scalars(
-                select(KnowledgePoint.id).where(
-                    KnowledgePoint.id.in_(point_ids),
-                    KnowledgePoint.chapter_id.in_(chapter_ids),
+    if not questions:
+        return []
+    qids = [q.id for q in questions]
+    secrets_by_qid: dict[str, QuestionSecret] = {}
+    chapters_by_qid: dict[str, list[int]] = defaultdict(list)
+    points_by_qid: dict[str, list[int]] = defaultdict(list)
+    activities_by_qid: dict[str, list[dict]] = defaultdict(list)
+
+    for start in range(0, len(qids), 500):
+        chunk = qids[start : start + 500]
+        for secret in db.scalars(select(QuestionSecret).where(QuestionSecret.question_id.in_(chunk))):
+            secrets_by_qid[secret.question_id] = secret
+
+        if user.role == "admin":
+            for qid, cid in db.execute(
+                select(QuestionChapter.question_id, QuestionChapter.chapter_id)
+                .where(QuestionChapter.question_id.in_(chunk))
+                .order_by(QuestionChapter.chapter_id)
+            ):
+                chapters_by_qid[qid].append(cid)
+            for qid, pid in db.execute(
+                select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
+                .where(QuestionKnowledgePoint.question_id.in_(chunk))
+                .order_by(QuestionKnowledgePoint.knowledge_point_id)
+            ):
+                points_by_qid[qid].append(pid)
+            act_stmt = (
+                select(ActivityQuestion.question_id, Activity.id, Activity.title, Activity.chapter_id)
+                .join(Activity, Activity.id == ActivityQuestion.activity_id)
+                .where(ActivityQuestion.question_id.in_(chunk), Activity.deleted_at.is_(None))
+            )
+        else:
+            for qid, cid in db.execute(
+                select(QuestionChapter.question_id, Chapter.id)
+                .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+                .where(
+                    QuestionChapter.question_id.in_(chunk),
+                    Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id),
+                    Chapter.deleted_at.is_(None),
+                )
+                .order_by(Chapter.id)
+            ):
+                chapters_by_qid[qid].append(cid)
+            chapter_sets = {qid: set(cids) for qid, cids in chapters_by_qid.items()}
+            for qid, pid, kp_cid in db.execute(
+                select(QuestionKnowledgePoint.question_id, KnowledgePoint.id, KnowledgePoint.chapter_id)
+                .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+                .where(
+                    QuestionKnowledgePoint.question_id.in_(chunk),
                     KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == user.id),
+                    KnowledgePoint.deleted_at.is_(None),
+                )
+                .order_by(KnowledgePoint.id)
+            ):
+                if kp_cid in chapter_sets.get(qid, ()):
+                    points_by_qid[qid].append(pid)
+            act_stmt = (
+                select(ActivityQuestion.question_id, Activity.id, Activity.title, Activity.chapter_id)
+                .join(Activity, Activity.id == ActivityQuestion.activity_id)
+                .where(
+                    ActivityQuestion.question_id.in_(chunk),
+                    Activity.owner_id.is_(None) | (Activity.owner_id == user.id),
+                    Activity.deleted_at.is_(None),
                 )
             )
+        for qid, aid, atitle, ach_id in db.execute(act_stmt):
+            activities_by_qid[qid].append({"id": aid, "title": atitle, "chapter_id": ach_id})
+
+    out: list[dict] = []
+    for question in questions:
+        secret = secrets_by_qid.get(question.id)
+        out.append(
+            {
+                **public_question(question),
+                "chapter_ids": chapters_by_qid[question.id],
+                "knowledge_point_ids": points_by_qid[question.id],
+                "source_type": question.source_type,
+                "status": question.status,
+                "source": question.source,
+                "owner_id": question.owner_id,
+                "activities": activities_by_qid[question.id],
+                "answer": secret.answer if secret else None,
+                "hidden_cases": secret.hidden_cases if secret else [],
+            }
         )
-    activities = db.scalars(activities_query).all()
-    return {
-        **public_question(question),
-        "chapter_ids": chapter_ids,
-        "knowledge_point_ids": point_ids,
-        "source_type": question.source_type,
-        "status": question.status,
-        "source": question.source,
-        "owner_id": question.owner_id,
-        "activities": [{"id": a.id, "title": a.title, "chapter_id": a.chapter_id} for a in activities],
-        "answer": secret.answer if secret else None,
-        "hidden_cases": secret.hidden_cases if secret else [],
-    }
+    return out
+
+
+def teacher_question_payload(db, question, user):
+    return _teacher_questions_payload_batch(db, [question], user)[0]
 
 
 def validate_practice_question_edit(db, question, body):
@@ -246,7 +304,8 @@ def visible_questions(db, user, course_id, *, reviewable=False):
 
 def list_questions(db: Session, user: User, course_id: int | None = None):
     query = visible_questions(db, user, course_id)
-    return [teacher_question_payload(db, item, user) for item in db.scalars(query.order_by(Question.id))]
+    items = list(db.scalars(query.order_by(Question.id)))
+    return _teacher_questions_payload_batch(db, items, user)
 
 
 def question_page(

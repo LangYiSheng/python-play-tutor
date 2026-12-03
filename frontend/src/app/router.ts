@@ -20,12 +20,53 @@ export const router = createRouter({
     { path: "/:pathMatch(.*)*", redirect: "/world" },
   ],
 });
+let navGuardSeq = 0;
 router.beforeEach(async (to) => {
-  if (to.path !== "/" && to.path !== "/credits" && !api.token()) return "/";
-  if (api.token() && to.path !== "/credits") {
+  const guardSeq = ++navGuardSeq;
+  if (to.path === "/credits") return undefined;
+
+  while (guardSeq === navGuardSeq) {
+    const capturedToken = api.token();
+    if (!capturedToken) {
+      return to.path !== "/" ? "/" : undefined;
+    }
+
     const session = useSession();
-    try { session.user = await api.get<User>("/auth/me"); }
-    catch { session.reset(); return to.path === "/" ? undefined : "/"; }
-    if (session.user.must_change_password && to.path !== "/") return "/";
+    const capturedAuthEpoch = session.getAuthEpoch();
+    const isStillCurrentAuth = () =>
+      guardSeq === navGuardSeq &&
+      api.token() === capturedToken &&
+      session.getAuthEpoch() === capturedAuthEpoch;
+
+    const reused = session.consumeNavigationAuth();
+    if (reused) {
+      if (!isStillCurrentAuth()) {
+        if (guardSeq !== navGuardSeq) return false;
+        continue;
+      }
+      session.user = reused;
+    } else {
+      try {
+        const verified = await api.get<User>("/auth/me");
+        if (!isStillCurrentAuth()) {
+          if (guardSeq !== navGuardSeq) return false;
+          continue;
+        }
+        session.user = verified;
+        const postAssignEpoch = session.getAuthEpoch();
+        if (!verified.must_change_password && to.path === "/world") {
+          session.acceptNavigationAuth(verified, capturedToken, postAssignEpoch);
+        }
+      } catch {
+        if (!isStillCurrentAuth()) {
+          if (guardSeq !== navGuardSeq) return false;
+          continue;
+        }
+        session.reset();
+        return to.path === "/" ? undefined : "/";
+      }
+    }
+    return session.user?.must_change_password && to.path !== "/" ? "/" : undefined;
   }
+  return false;
 });

@@ -457,3 +457,61 @@ it("prompts for confirmation to clear existing records when modifying an assessm
   expect(await screen.findByText(/为保护历史成绩不可清除/)).toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull();
 });
+
+it("mounts at most 50 candidate rows per page in PaperEditor while select-all covers all 120 visible questions", async () => {
+  const puts: { question_ids?: string[] }[] = [];
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      { id: "big-quiz", title: "大题库练习", kind: "practice", practice_kind: "objective", chapter_id: 1, question_ids: [] },
+    ],
+  };
+  const largeCandidates = Array.from({ length: 120 }, (_, i) => {
+    const num = String(i + 1).padStart(3, "0");
+    return {
+      id: `q-${num}`,
+      title: `大题库题目${num}`,
+      kind: "single_choice",
+      status: "ready",
+      owner_id: null,
+      chapter_ids: [1],
+      knowledge_point_ids: [11],
+      has_samples: false,
+    };
+  });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)) as { question_ids?: string[] });
+        return json({});
+      }
+      if (url.includes("/catalog")) return json(course);
+      if (url.includes("/question-candidates")) return json(largeCandidates);
+      return json([]);
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "选题大题库练习" }));
+
+  expect(await screen.findByRole("checkbox", { name: "大题库题目001" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "大题库题目050" })).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "大题库题目051" })).not.toBeInTheDocument();
+  expect(screen.getByText(/显示第 1–50 题（第 1 \/ 3 页，共 120 题）/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("checkbox", { name: "大题库题目051" })).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "大题库题目001" })).not.toBeInTheDocument();
+  expect(screen.getByText(/显示第 51–100 题（第 2 \/ 3 页，共 120 题）/)).toBeVisible();
+
+  // Select-all still selects the full 120-question visible set across all pages
+  await user.click(screen.getByRole("checkbox", { name: "全选当前 120 题" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0].question_ids).toHaveLength(120);
+});

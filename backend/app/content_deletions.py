@@ -16,8 +16,8 @@ from .deletion_models import ContentDeletionPreview
 from .material_blocks.models import MaterialInsertedPage
 from .material_blocks.service import detach_questions, remove_page
 from .models import (
-    Activity, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance, KnowledgePoint,
-    Material, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint,
+    Activity, ActivityMaterial, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance,
+    KnowledgePoint, Material, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint,
     User, now,
 )
 from .teacher_scope import commit_content, require_scope, teacher_instance_id
@@ -64,9 +64,32 @@ def material_source_id(source):
     return str(source.get("material_stable_id") or "") if isinstance(source, dict) else ""
 
 
-def plan_deletion(db, user, instance, targets):
-    rows = {kind: {str(row.id): row for row in db.scalars(select(model).where(model.course_instance_id == instance.id))}
-            for kind, model in MODELS.items()}
+def _load_course_rows_and_selections(db, instance_id: int):
+    rows = {
+        kind: {
+            str(row.id): row
+            for row in db.scalars(
+                select(model)
+                .where(model.course_instance_id == instance_id)
+                .execution_options(populate_existing=(model is Activity))
+            )
+        }
+        for kind, model in MODELS.items()
+    }
+    act_ids = [r.id for r in rows["activity"].values()]
+    selections = (
+        list(db.scalars(select(ActivityQuestion).where(ActivityQuestion.activity_id.in_(act_ids))))
+        if act_ids
+        else []
+    )
+    return rows, selections
+
+
+def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded_selections=None):
+    if preloaded_rows is not None and preloaded_selections is not None:
+        rows, selections = preloaded_rows, preloaded_selections
+    else:
+        rows, selections = _load_course_rows_and_selections(db, instance.id)
     retiring = {kind: {} for kind in MODELS}
     blockers, detach, preserved = [], [], []
 
@@ -87,16 +110,43 @@ def plan_deletion(db, user, instance, targets):
             raise HTTPException(403, "只能删除自己管理的内容，共享课程由管理员维护")
         add(target["kind"], target["id"], target.get("reason") or "本次选择")
 
-    selections = list(db.scalars(select(ActivityQuestion).where(ActivityQuestion.activity_id.in_([r.id for r in rows["activity"].values()]))))
-    questions_by_activity = {key: {str(link.question_id) for link in selections if str(link.activity_id) == key} for key in rows["activity"]}
+    questions_by_activity: dict[str, set[str]] = {key: set() for key in rows["activity"]}
+    for link in selections:
+        act_key = str(link.activity_id)
+        if act_key in questions_by_activity:
+            questions_by_activity[act_key].add(str(link.question_id))
 
     for kind in ("knowledge_point", "activity"):
         for key, row in rows[kind].items():
             if str(row.chapter_id) in retiring["chapter"]:
                 add(kind, key, "所属章节将删除")
+    retiring_question_ids = set(retiring["question"])
     for key, selected in questions_by_activity.items():
-        if selected and selected <= set(retiring["question"]):
+        if selected and selected <= retiring_question_ids:
             add("activity", key, "删除所选题目后活动将为空")
+    retiring_material_keys = set(retiring["material"])
+    blocked_resource_acts: set[str] = set()
+    if retiring_material_keys:
+        for key, row in rows["activity"].items():
+            if key in retiring["activity"] or not row.resources:
+                continue
+            removed_res = [res for res in row.resources if str(res.material_id) in retiring_material_keys]
+            if not removed_res:
+                continue
+            remaining_res = [res for res in row.resources if str(res.material_id) not in retiring_material_keys]
+            if (
+                row.kind in {"lesson", "reading"}
+                and any(res.required for res in removed_res)
+                and not any(res.required for res in remaining_res)
+            ):
+                blocked_resource_acts.add(key)
+                blockers.append(
+                    {
+                        "message": f"阅读活动「{row.title}」移除该资料后将缺少必读资料，请先调整活动资料",
+                        "kind": "activity",
+                        "id": key,
+                    }
+                )
     retired_material_ids = {str(rows["material"][key].stable_id) for key in retiring["material"] if rows["material"][key].stable_id}
     live_material_ids = {str(row.stable_id) for row in rows["material"].values() if row.stable_id} - retired_material_ids
     retained_sources = {}
@@ -149,6 +199,14 @@ def plan_deletion(db, user, instance, targets):
     for link in selections:
         if str(link.question_id) in retiring["question"] and str(link.activity_id) not in retiring["activity"]:
             unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”；已交试卷保持原题集和成绩")
+    if retiring_material_keys:
+        for key, row in rows["activity"].items():
+            if key in retiring["activity"] or key in blocked_resource_acts:
+                continue
+            for res in row.resources:
+                mid_key = str(res.material_id)
+                if mid_key in retiring_material_keys and mid_key in rows["material"]:
+                    unlink("activity", key, f"移除关联资料“{title(rows['material'][mid_key])}”")
     point_ids = {int(key) for key in retiring["knowledge_point"]}
     if retiring["question"] or point_ids:
         for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)
@@ -174,14 +232,15 @@ def plan_deletion(db, user, instance, targets):
         if key in rows["question"] and key not in retiring["question"]:
             unlink("question", key, "解除已删除知识点的关联")
     for key, row in rows["question"].items():
-        if key not in retiring["question"] and str(row.source.get("material_id")) in retiring["material"]:
+        src = row.source if isinstance(row.source, dict) else {}
+        if key not in retiring["question"] and str(src.get("material_id")) in retiring["material"]:
             unlink("question", key, "清除已删除资料的来源引用与页码；题目保留")
     for key in retained_sources:
         unlink("knowledge_point", key, "移除已删除课件的页码来源；知识点保留")
     # Retain full rows/files, including records referenced only through JSON snapshots.
     evidence, learners = {}, set()
-    association_tables = {"activity_questions", "material_chapters", "question_chapters", "question_knowledge_points", "question_secrets",
-                          "chapter_releases", "material_inserted_pages"}
+    association_tables = {"activity_questions", "activity_materials", "material_chapters", "question_chapters",
+                          "question_knowledge_points", "question_secrets", "chapter_releases", "material_inserted_pages"}
     model_tables = {model.__tablename__: kind for kind, model in MODELS.items()}
     for table in Base.metadata.sorted_tables:
         if table.name in association_tables or table.name in model_tables:
@@ -244,18 +303,21 @@ def _find_related_questions(db: Session, user: User, retiring: dict[str, dict[st
     if not editable_qids:
         return {}
 
+    editable_list = list(editable_qids)
     related: dict[str, str] = {}
     if retiring["knowledge_point"]:
         live_kp_ids = {int(k) for k in rows["knowledge_point"]}
         retiring_kp_ids = {int(k) for k in retiring["knowledge_point"]}
         kp_by_q: dict[str, set[int]] = {}
-        for qid, kpid in db.execute(
-            select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id).where(
-                QuestionKnowledgePoint.question_id.in_(editable_qids)
-            )
-        ):
-            if kpid in live_kp_ids:
-                kp_by_q.setdefault(str(qid), set()).add(kpid)
+        for start in range(0, len(editable_list), 400):
+            q_chunk = editable_list[start : start + 400]
+            for qid, kpid in db.execute(
+                select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id).where(
+                    QuestionKnowledgePoint.question_id.in_(q_chunk)
+                )
+            ):
+                if kpid in live_kp_ids:
+                    kp_by_q.setdefault(str(qid), set()).add(kpid)
         for qid, kp_set in kp_by_q.items():
             if (kp_set & retiring_kp_ids) and kp_set <= retiring_kp_ids:
                 related[qid] = "仅关联本次删除的知识点，已勾选同步删除"
@@ -263,20 +325,24 @@ def _find_related_questions(db: Session, user: User, retiring: dict[str, dict[st
     if retiring["material"]:
         for qid in editable_qids:
             q = q_rows[qid]
-            if str((getattr(q, "source", None) or {}).get("material_id")) in retiring["material"]:
+            raw_src = getattr(q, "source", None)
+            src = raw_src if isinstance(raw_src, dict) else {}
+            if str(src.get("material_id")) in retiring["material"]:
                 related.setdefault(qid, "来源于本次删除的课件，已勾选同步删除")
 
     if retiring["chapter"]:
         live_ch_ids = {int(k) for k in rows["chapter"]}
         retiring_ch_ids = {int(k) for k in retiring["chapter"]}
         ch_by_q: dict[str, set[int]] = {}
-        for qid, cid in db.execute(
-            select(QuestionChapter.question_id, QuestionChapter.chapter_id).where(
-                QuestionChapter.question_id.in_(editable_qids)
-            )
-        ):
-            if cid in live_ch_ids:
-                ch_by_q.setdefault(str(qid), set()).add(cid)
+        for start in range(0, len(editable_list), 400):
+            q_chunk = editable_list[start : start + 400]
+            for qid, cid in db.execute(
+                select(QuestionChapter.question_id, QuestionChapter.chapter_id).where(
+                    QuestionChapter.question_id.in_(q_chunk)
+                )
+            ):
+                if cid in live_ch_ids:
+                    ch_by_q.setdefault(str(qid), set()).add(cid)
         for qid, ch_set in ch_by_q.items():
             if (ch_set & retiring_ch_ids) and ch_set <= retiring_ch_ids:
                 related.setdefault(qid, "仅属于本次删除的章节，已勾选同步删除")
@@ -289,7 +355,10 @@ def preview_deletion(course_id: int, body: PreviewInput, user: Teacher, db: Data
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     instance = db.get(CourseInstance, instance_id)
     base_targets = list({(t.kind, t.id): t.model_dump() for t in body.targets}.values())
-    plan, fingerprint, retiring, rows = plan_deletion(db, user, instance, base_targets)
+    rows, selections = _load_course_rows_and_selections(db, instance_id)
+    plan, fingerprint, retiring, _ = plan_deletion(
+        db, user, instance, base_targets, preloaded_rows=rows, preloaded_selections=selections
+    )
     related = _find_related_questions(db, user, retiring, rows)
     related_count = len(related)
     targets = base_targets
@@ -298,7 +367,9 @@ def preview_deletion(course_id: int, body: PreviewInput, user: Teacher, db: Data
             *base_targets,
             *({"kind": "question", "id": qid, "reason": reason} for qid, reason in sorted(related.items())),
         ]
-        plan, fingerprint, *_ = plan_deletion(db, user, instance, targets)
+        plan, fingerprint, *_ = plan_deletion(
+            db, user, instance, targets, preloaded_rows=rows, preloaded_selections=selections
+        )
     first = next(item for item in plan["remove"] if item["kind"] == base_targets[0]["kind"] and item["id"] == base_targets[0]["id"])
     confirmation = first["title"] if len(base_targets) == 1 else f"删除所选{len(base_targets)}项"
     preview = ContentDeletionPreview(teacher_id=user.id, course_instance_id=instance_id,
@@ -336,6 +407,13 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
             rows[kind][key].deleted_at = at
     chapter_ids = [int(k) for k in retiring["chapter"]]
     point_ids = [int(k) for k in retiring["knowledge_point"]]
+    material_ids = [int(k) for k in retiring["material"]]
+    affected_resource_acts = [
+        row
+        for key, row in rows["activity"].items()
+        if key not in retiring["activity"]
+        and any(str(res.material_id) in retiring["material"] for res in row.resources)
+    ]
     if retiring["material"] or retiring["question"] or point_ids:
         for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance_id)):
             if str(page.material_id) in retiring["material"]:
@@ -349,14 +427,22 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
         (QuestionKnowledgePoint, QuestionKnowledgePoint.knowledge_point_id, point_ids),
         (ActivityQuestion, ActivityQuestion.question_id, list(retiring["question"])),
         (ActivityQuestion, ActivityQuestion.activity_id, list(retiring["activity"])),
+        (ActivityMaterial, ActivityMaterial.material_id, material_ids),
+        (ActivityMaterial, ActivityMaterial.activity_id, list(retiring["activity"])),
     ):
-        db.execute(delete(model).where(column.in_(keys)))
+        if keys:
+            db.execute(delete(model).where(column.in_(keys)))
+    for act in affected_resource_acts:
+        db.expire(act, ["resources"])
+        for idx, res in enumerate(act.resources):
+            res.order_index = idx
     for key, row in rows["activity"].items():
         if key not in retiring["activity"] and set(row.content.get("knowledge_point_ids", [])) & set(point_ids):
             row.content = {**row.content, "knowledge_point_ids": [p for p in row.content["knowledge_point_ids"] if p not in point_ids]}
     for key, row in rows["question"].items():
-        if key not in retiring["question"] and str(row.source.get("material_id")) in retiring["material"]:
-            row.source = {k: v for k, v in row.source.items() if k not in {"material_id", "page_no"}}
+        src = row.source if isinstance(row.source, dict) else {}
+        if key not in retiring["question"] and str(src.get("material_id")) in retiring["material"]:
+            row.source = {k: v for k, v in src.items() if k not in {"material_id", "page_no"}}
     retired_material_ids = {str(rows["material"][key].stable_id) for key in retiring["material"] if rows["material"][key].stable_id}
     for key, row in rows["knowledge_point"].items():
         if key in retiring["knowledge_point"] or not retired_material_ids:

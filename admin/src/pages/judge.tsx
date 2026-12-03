@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { TableHeader, TableHead, TableBody, TableRow, TableCell } from "@/components/ui/table";
 import { SelectField } from "@/components/select-field";
 import { api, errorMessage, request, token } from "@/lib/api";
+import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import { formatTimestamp } from "@/lib/time";
 import { judgeDateQuery, recentJudgeDates, type JudgeDates } from "@/lib/judge-dates";
 import { useResource } from "@/lib/use-resource";
@@ -54,40 +55,59 @@ interface Detail extends Submission {
 }
 const timestamp = (value: string | null) => value ? formatTimestamp(value) : "暂无记录";
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 function useJudgePolling<T>(path: string) {
-  const [data, setData] = useState<T | null>(null), [error, setError] = useState(""), [revision, setRevision] = useState(0);
-  const [refreshing, setRefreshing] = useState(false), [updatedAt, setUpdatedAt] = useState("");
-  const lastPath = useRef(path);
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [prevPath, setPrevPath] = useState(path);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState("");
   const reload = useCallback(() => setRevision(v => v + 1), []);
-  useEffect(() => {
-    const controller = new AbortController();
-    const captured = token();
-    let active = true, timer: ReturnType<typeof setTimeout>;
-    if (lastPath.current !== path) {
-      lastPath.current = path;
-      setData(null);
-    }
+
+  if (prevPath !== path) {
+    setPrevPath(path);
+    setData(null);
     setError("");
-    async function poll() {
+  }
+
+  useVisibilityPoll(
+    async (signal) => {
+      const captured = token();
       setRefreshing(true);
       try {
-        const value = await api.get<T>(path, controller.signal);
-        if (active && captured === token()) {
+        const value = await api.get<T>(path, signal);
+        if (!signal.aborted && captured === token()) {
           setData(value);
           setError("");
           setUpdatedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
         }
-      } catch (e) { if (active) setError(errorMessage(e)); }
-      finally {
-        if (active) {
+      } catch (e) {
+        if (!signal.aborted && !isAbortError(e)) {
+          setError(errorMessage(e));
+        }
+        throw e;
+      } finally {
+        if (!signal.aborted) {
           setRefreshing(false);
-          timer = setTimeout(() => void poll(), 10_000);
         }
       }
-    }
-    void poll();
-    return () => { active = false; controller.abort(); clearTimeout(timer); };
-  }, [path, revision]);
+    },
+    {
+      enabled: true,
+      intervalMs: 10_000,
+      scopeKey: `${path}|${revision}`,
+    },
+  );
+
   return { data, error, refreshing, updatedAt, reload };
 }
 

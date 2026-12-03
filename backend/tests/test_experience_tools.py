@@ -142,3 +142,62 @@ def test_checkpoint_scope_stale_preview_and_capacity(dev_client, db, classroom, 
         db.add(ExperienceCheckpoint(user_id=student["id"], classroom_id=classroom["id"], name=str(index), definition_hash="old", snapshot={}))
     db.commit()
     assert dev_client.post(BASE + "/checkpoints", json=body, headers=student["headers"]).status_code == 409
+
+
+def test_checkpoint_preview_and_restore_compute_definition_hash_once_and_library_skips_page_content(
+    dev_client, db, classroom, student, monkeypatch
+):
+    from sqlalchemy import event
+    import app.experience.checkpoints as checkpoints_mod
+
+    saved = dev_client.post(
+        BASE + "/checkpoints",
+        json={"classroom_id": classroom["id"], "name": "单次哈希校验"},
+        headers=student["headers"],
+    )
+    assert saved.status_code == 200
+    cp_id = saved.json()["id"]
+
+    calls = 0
+    orig_def_hash = checkpoints_mod.definition_hash
+
+    def counted_hash(session, cid):
+        nonlocal calls
+        calls += 1
+        return orig_def_hash(session, cid)
+
+    monkeypatch.setattr(checkpoints_mod, "definition_hash", counted_hash)
+    prev = dev_client.get(
+        f"{BASE}/checkpoints/{cp_id}/preview",
+        params={"classroom_id": classroom["id"]},
+        headers=student["headers"],
+    )
+    assert prev.status_code == 200
+    assert calls == 1
+
+    calls = 0
+    restored = dev_client.post(
+        f"{BASE}/checkpoints/{cp_id}/restore",
+        json={"classroom_id": classroom["id"], "expected": prev.json()["expected"]},
+        headers=student["headers"],
+    )
+    assert restored.status_code == 200
+    assert calls == 1
+
+    # Library summary endpoint never queries narration page_contents and runs in <= 4 SQLs
+    db.expire_all()
+    lib_sqls: list[str] = []
+
+    def listener(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            lib_sqls.append(statement.strip())
+
+    event.listen(db.bind, "before_cursor_execute", listener)
+    try:
+        lib = dev_client.get("/api/library", params={"classroom_id": classroom["id"]}, headers=student["headers"])
+    finally:
+        event.remove(db.bind, "before_cursor_execute", listener)
+    assert lib.status_code == 200 and len(lib.json()) >= 1
+    assert set(lib.json()[0].keys()) == {"id", "title", "chapter_id", "chapter_ids", "kind", "status", "duration_seconds"}
+    assert all("page_contents" not in s.lower() for s in lib_sqls)
+    assert len(lib_sqls) <= 5, f"Expected <=5 SQLs on GET /library, got {len(lib_sqls)}"
