@@ -18,8 +18,10 @@ export const codingUsageLabels: Record<CodingUsage, string> = {
   assessment: "测验专用",
 };
 
-export const FILL_START_RE = /^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*开始[ \t]*===[ \t]*$/;
-export const FILL_END_RE = /^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*结束[ \t]*===[ \t]*$/;
+export const FILL_START_RE =
+  /^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*开始[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$/;
+export const FILL_END_RE =
+  /^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*结束[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$/;
 
 export interface FillSlotRange {
   id: string;
@@ -84,15 +86,24 @@ export function nextFillSlotSnippet(existingCode: string): string {
     }
   }
   const next = maxId + 1;
-  return `# === 填空区 ${next} 开始 ===\npass  # 请在此补全代码\n# === 填空区 ${next} 结束 ===`;
+  return `# === 填空区 ${next} 开始 ===\npass  # 请在此替换为你的代码（勿删上下两行填空区标记）\n# === 填空区 ${next} 结束 ===`;
 }
 
-function trimOuterBlankLines(lines: string[]): string[] {
-  let start = 0;
-  let end = lines.length;
-  while (start < end && !(lines[start] ?? "").trim()) start += 1;
-  while (end > start && !(lines[end - 1] ?? "").trim()) end -= 1;
-  return lines.slice(start, end);
+function normalizeSkeletonSegment(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    if (FILL_START_RE.test(line)) {
+      out.push("__FILL_START__");
+      continue;
+    }
+    if (FILL_END_RE.test(line)) {
+      out.push("__FILL_END__");
+      continue;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
 }
 
 export function parseFillTemplate(code: string): { template: FillTemplate | null; error: string | null } {
@@ -282,11 +293,13 @@ export function validateFillSubmission(starterCode: string, submittedCode: strin
   }
   const submitted = parseFillTemplate(submittedCode);
   if (submitted.error || !submitted.template) {
-    return [`提交代码破坏了填空区标记：${submitted.error ?? "解析失败"}`];
+    return [
+      `填空区标记被误删或改坏（${submitted.error ?? "解析失败"}）：请保留 \`# === 填空区 N 开始/结束 ===\` 两行注释，仅替换中间的占位代码`,
+    ];
   }
   if (!sameLines(starter.template.slotIds, submitted.template.slotIds)) {
     return [
-      `填空区数量或编号被修改（期望 ${starter.template.slotIds.join(", ")}，实际 ${submitted.template.slotIds.join(", ")}）`,
+      `填空区数量或编号被修改（期望 ${starter.template.slotIds.join(", ")}，实际 ${submitted.template.slotIds.join(", ")}）：请勿删改 \`# === 填空区 N 开始/结束 ===\` 注释行`,
     ];
   }
   const errors: string[] = [];
@@ -294,10 +307,12 @@ export function validateFillSubmission(starterCode: string, submittedCode: strin
   for (let i = 0; i < total; i += 1) {
     const exp = starter.template.skeletonSegments[i] ?? [];
     const act = submitted.template.skeletonSegments[i] ?? [];
-    const normExp = i === 0 || i === total - 1 ? trimOuterBlankLines(exp) : exp;
-    const normAct = i === 0 || i === total - 1 ? trimOuterBlankLines(act) : act;
+    const normExp = normalizeSkeletonSegment(exp);
+    const normAct = normalizeSkeletonSegment(act);
     if (!sameLines(normExp, normAct)) {
-      errors.push(`锁定框架第 ${i + 1} 段被修改，请仅在填空区标记内作答`);
+      errors.push(
+        `填空区外的锁定框架第 ${i + 1} 段被修改：请保持标记外的既有代码不变，只在 \`# === 填空区 开始/结束 ===\` 之间作答`,
+      );
     }
   }
   if (errors.length) return errors;

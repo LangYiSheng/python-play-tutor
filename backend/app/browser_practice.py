@@ -3,7 +3,7 @@
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .coding_questions import check_fill_submission_for_question
+from .coding_questions import check_fill_submission_for_question, diagnose_coding_feedback
 from .models import Submission
 
 
@@ -36,11 +36,26 @@ def stage_browser_submission(db, user, classroom_id, activity, question, code, k
     passed = sum(result["status"] == "accepted" for result in results)
     status = next((result["status"] for result in results if result["status"] == "runtime_error"),
                   "accepted" if passed == len(results) else "wrong_answer")
+    feedback: dict = {
+        "source": "browser_practice",
+        "passed_count": passed,
+        "total_count": len(results),
+        "samples": results,
+    }
+    if status == "accepted":
+        source = getattr(question, "source", None)
+        explanation = str(source.get("explanation") or "").strip() if isinstance(source, dict) else ""
+        if explanation:
+            feedback["explanation"] = explanation
+    else:
+        requires_stdin = any(str(sample.get("input", "")).strip() for sample in question.samples)
+        detail = diagnose_coding_feedback(code, status, results, requires_stdin=requires_stdin)
+        if detail:
+            feedback["detail"] = detail
     row = Submission(user_id=user.id, classroom_id=classroom_id, activity_id=activity.id,
                      question_id=question.id, idempotency_key=key, mode="submit", code=code,
                      answer=[case.model_dump() for case in cases], status=status,
-                     feedback={"source": "browser_practice", "passed_count": passed,
-                               "total_count": len(results), "samples": results})
+                     feedback=feedback)
     db.add(row)
     db.flush()
     return row

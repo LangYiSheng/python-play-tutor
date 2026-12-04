@@ -254,3 +254,18 @@ it("displays coding subtype badge, blocks tampered fill_code skeleton, and reset
   expect(wrapper.emitted("update:code")?.at(-1)).toEqual([starter]);
   wrapper.unmount();
 });
+
+it("tolerates harmless blank lines and marker spacing in fill_code while blocking skeleton edits", async () => {
+  const { validateFillSubmission } = await import("../../shared/codingQuestions");
+  const starter =
+    "x = int(input())\n# === 填空区 1 开始 ===\ny = 0\n# === 填空区 1 结束 ===\nprint(y)\n";
+  const benign =
+    "\nx = int(input())\n\n  #=== 填空区1开始 ===\ny = x * 2\n# ＝＝＝　填空区 1 结束　＝＝＝\n\nprint(y)\n";
+  expect(validateFillSubmission(starter, benign)).toEqual([]);
+
+  const editedSkeleton =
+    "x = int(input())\n# === 填空区 1 开始 ===\ny = x * 2\n# === 填空区 1 结束 ===\nprint(y + 1)\n";
+  const errs = validateFillSubmission(starter, editedSkeleton);
+  expect(errs.length).toBeGreaterThan(0);
+  expect(errs[0]).toContain("锁定框架");
+});

@@ -116,6 +116,8 @@ def test_coding_subtypes_reference_privacy_and_fill_validation(client, teacher, 
 
 
 def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, classroom, branching_course):
+    from app.content_relations import set_activity_questions, set_question_chapters
+
     question = db.get(Question, "course-476")
     question.starter_code = (
         "s = input()\n"
@@ -125,6 +127,8 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         "print(ans)\n"
     )
     question.source = {**(question.source or {}), "coding_type": "fill_code"}
+    set_question_chapters(db, question.id, [179])
+    set_activity_questions(db, "ch1-practice", [question.id])
     db.commit()
 
     cases = [
@@ -141,7 +145,7 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch2-code",
+            "activity_id": "ch1-practice",
             "question_id": question.id,
             "idempotency_key": "fill-tampered-001",
             "code": "print(input())\n",
@@ -163,7 +167,7 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch2-code",
+            "activity_id": "ch1-practice",
             "question_id": question.id,
             "idempotency_key": "fill-valid-001",
             "code": valid_code,
@@ -342,3 +346,170 @@ def test_fill_code_lexical_bypass_duplicate_slots_and_source_privacy(client, db,
     created_q = db.get(Question, payload["created_ids"][0])
     assert "reference_solution" not in created_q.source
     assert "hidden_cases" not in created_q.source
+
+
+def test_fill_code_tolerates_harmless_blank_lines_and_marker_spacing():
+    from app.coding_questions import validate_fill_submission
+
+    two_slot = (
+        "x = int(input())\n"
+        "# === 填空区 1 开始 ===\n"
+        "a = 0\n"
+        "# === 填空区 1 结束 ===\n"
+        "locked = a + 1\n"
+        "# === 填空区 2 开始 ===\n"
+        "b = 0\n"
+        "# === 填空区 2 结束 ===\n"
+        "print(locked, b)\n"
+    )
+    # Adding blank lines around markers/locked segments and tweaking marker comment spaces is tolerated.
+    benign = (
+        "\n"
+        "x = int(input())\n"
+        "\n"
+        "  #=== 填空区1开始 ===\n"
+        "a = x * 2\n"
+        "# ＝＝＝　填空区 1 结束　＝＝＝\n"
+        "\n"
+        "locked = a + 1\n"
+        "\n"
+        "# === 填空区 2 开始 ===\n"
+        "b = locked * 3\n"
+        "# === 填空区 2 结束 ===\n"
+        "\n"
+        "print(locked, b)\n"
+    )
+    assert validate_fill_submission(two_slot, benign) == []
+
+    # Modifying locked code or its indentation is still rejected with beginner-friendly guidance.
+    bad_indent = two_slot.replace("locked = a + 1", "  locked = a + 1")
+    errs = validate_fill_submission(two_slot, bad_indent)
+    assert errs and "锁定框架" in errs[0] and "填空区" in errs[0]
+
+    # Deleting an end marker is still rejected with clear recovery wording.
+    missing_end = two_slot.replace("# === 填空区 1 结束 ===\n", "")
+    errs = validate_fill_submission(two_slot, missing_end)
+    assert errs and "填空区" in errs[0]
+
+
+def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, student, classroom, branching_course):
+    from app.coding_questions import diagnose_coding_feedback
+
+    # Static wrong_answer diagnostics
+    assert "提示文字" in diagnose_coding_feedback('x = input("请输入：")\nprint(x)', "wrong_answer", requires_stdin=True)
+    assert "print()" in diagnose_coding_feedback("x = int(input())\ny = x + 1", "wrong_answer", requires_stdin=True)
+    assert "未使用 input()" in diagnose_coding_feedback("print(42)", "wrong_answer", requires_stdin=True)
+    assert diagnose_coding_feedback("x = int(input())\nprint(x + 1)", "wrong_answer", requires_stdin=True) == ""
+
+    # Exception diagnostics
+    assert "中文全角符号" in diagnose_coding_feedback(
+        "if x > 0：\n    print(x)",
+        "runtime_error",
+        [{"stderr": "SyntaxError: invalid character '：' (U+FF1A)"}],
+    )
+    assert "缩进错误" in diagnose_coding_feedback(
+        "if True:\nprint(1)",
+        "compile_error",
+        [{"stderr": "IndentationError: expected an indented block"}],
+    )
+    assert "EOFError" in diagnose_coding_feedback(
+        "a = input()\nb = input()",
+        "runtime_error",
+        [{"stderr": "Traceback...\nEOFError: EOF when reading a line"}],
+    )
+    assert "input().split()" in diagnose_coding_feedback(
+        "a = int(input())",
+        "runtime_error",
+        [{"stderr": "ValueError: invalid literal for int() with base 10: '1 2'"}],
+    )
+    assert "TypeError" in diagnose_coding_feedback(
+        "print(input() + 1)",
+        "runtime_error",
+        [{"stderr": 'TypeError: can only concatenate str (not "int") to str'}],
+    )
+
+    # End-to-end browser practice submission: Chinese diagnostic on failure, explanation only on accepted
+    from app.content_relations import set_activity_questions, set_question_chapters
+
+    question = db.get(Question, "course-476")
+    question.source = {**(question.source or {}), "explanation": "解题思路：用无参 input() 读入后直接 print() 输出。"}
+    set_question_chapters(db, question.id, [179])
+    set_activity_questions(db, "ch1-practice", [question.id])
+    db.commit()
+
+    wrong_cases = [
+        {
+            "input": sample["input"],
+            "output": sample.get("expected_output", sample.get("output", "")),
+            "stdout": "请输入：" + sample.get("expected_output", sample.get("output", "")),
+            "stderr": "",
+        }
+        for sample in question.samples
+    ]
+    wrong_res = client.post(
+        "/api/submissions",
+        headers=student["headers"],
+        json={
+            "classroom_id": classroom["id"],
+            "activity_id": "ch1-practice",
+            "question_id": question.id,
+            "idempotency_key": "diag-wrong-prompt-001",
+            "code": 'print(input("请输入："))',
+            "browser_cases": wrong_cases,
+        },
+    )
+    assert wrong_res.status_code == 201, wrong_res.text
+    wrong_fb = wrong_res.json()["feedback"]
+    assert "提示文字" in wrong_fb.get("detail", "")
+    assert "explanation" not in wrong_fb
+
+    err_cases = [
+        {
+            "input": sample["input"],
+            "output": sample.get("expected_output", sample.get("output", "")),
+            "stdout": "",
+            "stderr": "EOFError: EOF when reading a line",
+        }
+        for sample in question.samples
+    ]
+    err_res = client.post(
+        "/api/submissions",
+        headers=student["headers"],
+        json={
+            "classroom_id": classroom["id"],
+            "activity_id": "ch1-practice",
+            "question_id": question.id,
+            "idempotency_key": "diag-eof-001",
+            "code": "a = input()\nb = input()\nprint(a, b)",
+            "browser_cases": err_cases,
+        },
+    )
+    assert err_res.status_code == 201, err_res.text
+    assert "EOFError" in err_res.json()["feedback"].get("detail", "")
+    assert "explanation" not in err_res.json()["feedback"]
+
+    ok_cases = [
+        {
+            "input": sample["input"],
+            "output": sample.get("expected_output", sample.get("output", "")),
+            "stdout": sample.get("expected_output", sample.get("output", "")),
+            "stderr": "",
+        }
+        for sample in question.samples
+    ]
+    ok_res = client.post(
+        "/api/submissions",
+        headers=student["headers"],
+        json={
+            "classroom_id": classroom["id"],
+            "activity_id": "ch1-practice",
+            "question_id": question.id,
+            "idempotency_key": "diag-accepted-001",
+            "code": "print(input())",
+            "browser_cases": ok_cases,
+        },
+    )
+    assert ok_res.status_code == 201, ok_res.text
+    ok_fb = ok_res.json()["feedback"]
+    assert ok_fb["explanation"] == "解题思路：用无参 input() 读入后直接 print() 输出。"
+    assert "detail" not in ok_fb

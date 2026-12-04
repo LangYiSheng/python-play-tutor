@@ -437,11 +437,17 @@ def _save_dispatch(submission_id, status, feedback, diagnostics=None):
         if row is None:
             db.commit()
             return
-        row.status, row.feedback = status, feedback
+        saved_feedback = dict(feedback or {})
+        if status == "accepted" and "explanation" not in saved_feedback:
+            q = db.get(Question, row.question_id)
+            explanation = question_explanation(q) if q is not None else ""
+            if explanation:
+                saved_feedback["explanation"] = explanation
+        row.status, row.feedback = status, saved_feedback
         diagnostic = db.get(SubmissionDiagnostic, submission_id)
         if diagnostic:
             diagnostic.cases = diagnostics or []
-            diagnostic.finished_at, diagnostic.detail = now(), feedback.get("detail", "")
+            diagnostic.finished_at, diagnostic.detail = now(), saved_feedback.get("detail", "")
         db.commit()
 
 

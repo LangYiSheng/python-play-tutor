@@ -7,6 +7,7 @@ import time
 
 import httpx
 
+from .coding_questions import diagnose_coding_feedback
 from .judge import JudgeNotDispatched, JudgeResult, JudgeSubmissionUnknown, JudgeUnavailable
 
 JUDGE_HTTP_LIMITS = httpx.Limits(max_connections=8, max_keepalive_connections=4)
@@ -103,5 +104,16 @@ class GoJudgeAdapter:
                 if state == "infrastructure_error":
                     return JudgeResult(state, {"status": state, "detail": "隔离执行服务异常，请联系管理员", "samples": samples})
         state = next((s for s in states if s != "accepted"), "accepted")
-        return JudgeResult(state, {"status": state, "samples": samples, "passed_count": states.count("accepted"),
-                                  "total_count": len(states), "elapsed_ms": round((time.monotonic() - start) * 1000)})
+        feedback = {
+            "status": state,
+            "samples": samples,
+            "passed_count": states.count("accepted"),
+            "total_count": len(states),
+            "elapsed_ms": round((time.monotonic() - start) * 1000),
+        }
+        if state != "accepted":
+            requires_stdin = any(str(case.get("input", "")).strip() for case in cases[:public_count])
+            detail = diagnose_coding_feedback(code, state, samples, requires_stdin=requires_stdin)
+            if detail:
+                feedback["detail"] = detail
+        return JudgeResult(state, feedback)

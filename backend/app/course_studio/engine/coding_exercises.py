@@ -216,7 +216,8 @@ def _type_specific_rules(coding_type: str) -> str:
             "  ...\n"
             "  # === 填空区 1 结束 ===\n"
             "- reference_solution 中保留这些起止标记及正确的核心代码；\n"
-            "- starter_code 与 reference_solution 在标记之外的每一行必须逐字符完全一致，仅将标记内的核心代码替换为 `pass  # 请在此补全代码` 或简短占位；\n"
+            "- starter_code 与 reference_solution 在标记之外的每一行必须逐字符完全一致，仅将标记内的核心代码替换为 `pass  # 请在此替换为你的代码（勿删上下两行填空区标记）` 或简短占位；\n"
+            "- 请在 hints[0] 用 1 句新手友好的话说明作答位置（例如：只修改「填空区 1 开始」与「填空区 1 结束」之间的代码，保留上下两行注释标记和其余框架代码）；\n"
             "- 必须确保 starter_code 无法通过全部测试用例。"
         )
     if coding_type == "debug":

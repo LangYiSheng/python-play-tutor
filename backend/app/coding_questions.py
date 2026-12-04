@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+from collections.abc import Sequence
 import io
 import re
 import tokenize
@@ -12,8 +14,12 @@ CODING_TYPES = ("fill_code", "debug", "design")
 CODING_USAGES = ("both", "practice", "assessment")
 FORBIDDEN_PUBLIC_SOURCE_KEYS = frozenset({"reference_solution", "alt_solution", "hidden_cases", "answer"})
 
-FILL_START_RE = re.compile(r"^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*开始[ \t]*===[ \t]*$", re.ASCII)
-FILL_END_RE = re.compile(r"^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*结束[ \t]*===[ \t]*$", re.ASCII)
+FILL_START_RE = re.compile(
+    r"^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*开始[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$"
+)
+FILL_END_RE = re.compile(
+    r"^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*结束[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$"
+)
 
 
 @dataclass(frozen=True)
@@ -29,14 +35,20 @@ def _norm_lines(code: str) -> list[str]:
     return clean.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def _trim_outer_blank_lines(lines: tuple[str, ...]) -> tuple[str, ...]:
-    start = 0
-    end = len(lines)
-    while start < end and not lines[start].strip():
-        start += 1
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-    return lines[start:end]
+def _normalize_skeleton_segment(lines: tuple[str, ...]) -> tuple[str, ...]:
+    """Compare locked code lines while tolerating harmless blank lines and marker comment spacing."""
+    out: list[str] = []
+    for line in lines:
+        if not line.strip():
+            continue
+        if FILL_START_RE.match(line):
+            out.append("__FILL_START__")
+            continue
+        if FILL_END_RE.match(line):
+            out.append("__FILL_END__")
+            continue
+        out.append(line.rstrip())
+    return tuple(out)
 
 
 def extract_fill_template(code: str) -> tuple[FillTemplate | None, str | None]:
@@ -122,19 +134,23 @@ def validate_fill_submission(starter_code: str, submitted_code: str) -> list[str
         return [f"初始模板无效：{err}"]
     tpl_sub, sub_err = extract_fill_template(submitted_code)
     if sub_err or tpl_sub is None:
-        return [f"提交代码破坏了填空区标记：{sub_err}"]
+        return [f"填空区标记被误删或改坏（{sub_err}）：请保留 `# === 填空区 N 开始/结束 ===` 两行注释，仅替换中间的占位代码"]
     if tpl_sub.slot_ids != tpl_starter.slot_ids:
-        return [f"填空区数量或编号被修改（期望 {list(tpl_starter.slot_ids)}，实际 {list(tpl_sub.slot_ids)}）"]
+        return [
+            f"填空区数量或编号被修改（期望 {list(tpl_starter.slot_ids)}，实际 {list(tpl_sub.slot_ids)}）："
+            "请勿删改 `# === 填空区 N 开始/结束 ===` 注释行"
+        ]
 
     errors: list[str] = []
-    total = len(tpl_starter.skeleton_segments)
     for idx, (expected_seg, actual_seg) in enumerate(
         zip(tpl_starter.skeleton_segments, tpl_sub.skeleton_segments, strict=True)
     ):
-        norm_exp = _trim_outer_blank_lines(expected_seg) if idx in (0, total - 1) else expected_seg
-        norm_act = _trim_outer_blank_lines(actual_seg) if idx in (0, total - 1) else actual_seg
+        norm_exp = _normalize_skeleton_segment(expected_seg)
+        norm_act = _normalize_skeleton_segment(actual_seg)
         if norm_exp != norm_act:
-            errors.append(f"锁定框架第 {idx + 1} 段被修改，请仅在填空区标记内作答")
+            errors.append(
+                f"填空区外的锁定框架第 {idx + 1} 段被修改：请保持标记外的既有代码不变，只在 `# === 填空区 开始/结束 ===` 之间作答"
+            )
     if errors:
         return errors
 
@@ -182,6 +198,165 @@ def check_fill_submission_for_question(question: Any, code: str | None) -> str |
         return None
     errors = validate_fill_submission(starter_code, code or "")
     return "；".join(errors) if errors else None
+
+
+_FULLWIDTH_CODE_PUNCT = frozenset("（），：；“”‘’＝＋－＊／【】")
+
+
+def _strip_line_comment(line: str) -> str:
+    quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(line):
+        if quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "#":
+            return line[:idx]
+    return line
+
+
+def _syntax_has_fullwidth_punct(code: str, err_text: str) -> bool:
+    if "invalid character" in err_text:
+        return True
+    lines = _norm_lines(code or "")
+    try:
+        ast.parse(code or "")
+    except SyntaxError as exc:
+        line_no = exc.lineno or 0
+        candidates = []
+        if 1 <= line_no <= len(lines):
+            candidates.append(lines[line_no - 1])
+        if 2 <= line_no <= len(lines):
+            candidates.append(lines[line_no - 2])
+        return any(ch in _FULLWIDTH_CODE_PUNCT for line in candidates for ch in _strip_line_comment(line))
+    return False
+
+
+def _first_public_error(public_samples: Sequence[dict[str, Any]]) -> str:
+    for sample in public_samples:
+        if not isinstance(sample, dict):
+            continue
+        for key in ("stderr", "compile_output"):
+            text = str(sample.get(key) or "").strip()
+            if text:
+                return text
+    return ""
+
+
+def diagnose_coding_feedback(
+    code: str,
+    status: str,
+    public_samples: Sequence[dict[str, Any]] = (),
+    *,
+    requires_stdin: bool = False,
+) -> str:
+    """Return a concise beginner-friendly Chinese hint using ONLY student code and public samples."""
+    if status == "accepted":
+        return ""
+
+    if status in {"compile_error", "runtime_error"}:
+        err_text = _first_public_error(public_samples)
+        non_empty = [ln.strip() for ln in err_text.replace("\r\n", "\n").splitlines() if ln.strip()]
+        last_line = non_empty[-1] if non_empty else ""
+
+        if last_line.startswith(("IndentationError", "TabError")):
+            return (
+                "缩进错误（IndentationError）：Python 通过缩进划分代码块，请统一使用 4 个空格缩进，"
+                "不要混用空格与 Tab，并检查 if/for/while/def 后的下一行是否正确缩进。"
+            )
+        if last_line.startswith("SyntaxError"):
+            if _syntax_has_fullwidth_punct(code, err_text):
+                return (
+                    "语法错误（SyntaxError）：代码中疑似混入了中文全角符号（如 ：、（）、，、“” 等），"
+                    "请切换到英文输入法重新输入标点。"
+                )
+            return "语法错误（SyntaxError）：请检查报错行及上一行是否缺少冒号（:）、引号或括号未成对闭合，或误用了中文符号。"
+        if last_line.startswith("EOFError"):
+            return (
+                "输入读取次数过多（EOFError）：代码调用 input() 的次数超过了样例提供的行数；"
+                "若同一行有多个数据，请用一次 input().split() 读取，不要连续多次调用 input()。"
+            )
+        if last_line.startswith("ValueError"):
+            if "invalid literal for int()" in err_text or "could not convert string to float" in err_text:
+                return (
+                    "类型转换失败（ValueError）：传入 int()/float() 的文本不是单个合法数字；"
+                    "若同一行包含多个空格分隔的数据，请先用 input().split() 拆分后再逐个转换。"
+                )
+            return "数值或解包错误（ValueError）：请检查类型转换格式，以及 split() 拆分后的变量个数是否与输入格式一致。"
+        if last_line.startswith("NameError"):
+            return "未定义名称（NameError）：使用了尚未赋值或拼写有误的变量名/函数名，请核对拼写与大小写是否一致。"
+        if last_line.startswith("TypeError"):
+            return (
+                "类型不匹配（TypeError）：不同数据类型不能直接运算（例如 input() 返回的是字符串，"
+                "参与数值计算前须先用 int() 或 float() 转换），或函数调用参数个数/类型有误。"
+            )
+        if last_line.startswith("ZeroDivisionError"):
+            return "除零错误（ZeroDivisionError）：除法（/、//）或取余（%）的除数为 0，请补充边界判断避免除以 0。"
+        if last_line.startswith("IndexError"):
+            return "下标越界（IndexError）：访问列表或字符串的索引超出了有效范围（合法下标为 0 到 长度-1），请检查循环边界或空输入。"
+        if last_line.startswith("KeyError"):
+            return "字典键不存在（KeyError）：访问了字典中不存在的键，可先用 in 判断或改用 dict.get(key, 默认值)。"
+        if last_line.startswith("AttributeError"):
+            return "属性或方法不存在（AttributeError）：请检查当前对象的实际数据类型（如 str、list、int）以及方法名拼写。"
+        if last_line.startswith("RecursionError"):
+            return "递归层数过深（RecursionError）：请检查递归函数是否缺少终止条件，或参数未向终止条件收敛。"
+        if last_line.startswith(("ModuleNotFoundError", "ImportError")):
+            return "模块导入失败（ImportError）：当前练习环境仅支持 Python 标准库，请检查模块名拼写或改用内置语法实现。"
+        if status == "compile_error":
+            try:
+                ast.parse(code or "")
+            except IndentationError:
+                return (
+                    "缩进错误（IndentationError）：Python 通过缩进划分代码块，请统一使用 4 个空格缩进，"
+                    "不要混用空格与 Tab，并检查 if/for/while/def 后的下一行是否正确缩进。"
+                )
+            except SyntaxError:
+                if _syntax_has_fullwidth_punct(code, ""):
+                    return (
+                        "语法错误（SyntaxError）：代码中疑似混入了中文全角符号（如 ：、（）、，、“” 等），"
+                        "请切换到英文输入法重新输入标点。"
+                    )
+                return "语法错误（SyntaxError）：请检查是否缺少冒号（:）、引号或括号未成对闭合，或误用了中文符号。"
+            return "代码存在语法或缩进错误，请先核对英文标点、括号配对与缩进。"
+        return ""
+
+    if status == "wrong_answer":
+        try:
+            tree = ast.parse(code or "")
+        except SyntaxError:
+            return ""
+        has_prompted_input = False
+        uses_input = False
+        uses_print = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "input":
+                uses_input = True
+                if node.args or node.keywords:
+                    has_prompted_input = True
+            elif isinstance(node, ast.Name):
+                if node.id == "input":
+                    uses_input = True
+                elif node.id == "print":
+                    uses_print = True
+            elif isinstance(node, ast.Attribute):
+                if node.attr == "stdin":
+                    uses_input = True
+                elif node.attr == "stdout":
+                    uses_print = True
+        if has_prompted_input:
+            return "检测到 input(...) 中填写了提示文字：自动评测会把提示语一并输出到结果中导致判错，请改为无参 input()。"
+        if not uses_print:
+            return "代码未调用 print() 输出结果：自动评测只会比对 print() 打印到标准输出的内容，请用 print(...) 输出最终答案。"
+        if requires_stdin and not uses_input:
+            return "代码中未使用 input() 读取输入：本题数据由评测系统通过标准输入提供，请用无参 input() 读取数据，不要把示例数值写死在代码里。"
+    return ""
 
 
 def validate_coding_metadata(

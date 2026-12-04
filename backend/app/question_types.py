@@ -6,6 +6,7 @@ to equality grading.
 """
 
 from dataclasses import dataclass
+import re
 from typing import Any, Callable, Literal
 from .interactive_practice import validate_json_value
 
@@ -70,9 +71,80 @@ def _equal(answer, expected):
     return type(answer) is type(expected) and answer == expected
 
 
+_FILL_EXTRA_TRANSLATION = str.maketrans({
+    "\u3000": " ",
+    "\u00a0": " ",
+    "\u200b": "",
+    "\ufeff": "",
+    "‘": "'",
+    "’": "'",
+    "“": '"',
+    "”": '"',
+    "【": "[",
+    "】": "]",
+})
+_FILL_OP_SPACE_RE = re.compile(r"\s*([=+\-*/%,:()\[\]{}<>!])\s*")
+
+
+def _to_halfwidth_fill_chars(text: str) -> str:
+    return "".join(
+        chr(ord(ch) - 0xFEE0) if 0xFF01 <= ord(ch) <= 0xFF5E else ch
+        for ch in text.translate(_FILL_EXTRA_TRANSLATION)
+    )
+
+
+def normalize_fill_answer(text: str) -> str:
+    """Normalize harmless IME full-width symbols, quote styles, and operator spacing in fill answers."""
+    s = _to_halfwidth_fill_chars(text).strip()
+    if len(s) >= 2 and s[0] == "`" and s[-1] == "`" and "`" not in s[1:-1]:
+        s = s[1:-1].strip()
+    s = s.casefold()
+
+    out: list[str] = []
+    buf: list[str] = []
+    i, n = 0, len(s)
+
+    def flush_code() -> None:
+        if not buf:
+            return
+        chunk = re.sub(r"\s+", " ", "".join(buf))
+        chunk = _FILL_OP_SPACE_RE.sub(r"\1", chunk)
+        out.append(chunk)
+        buf.clear()
+
+    while i < n:
+        ch = s[i]
+        if ch in ("'", '"'):
+            j = i + 1
+            escaped = False
+            found = -1
+            while j < n:
+                c = s[j]
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == ch:
+                    found = j
+                    break
+                j += 1
+            if found != -1:
+                flush_code()
+                out.append(f'"{s[i + 1 : found]}"')
+                i = found + 1
+                continue
+        buf.append(ch)
+        i += 1
+    flush_code()
+    return "".join(out).strip()
+
+
 def _fill_grade(answer, expected):
+    if not isinstance(answer, str):
+        return False
     accepted = expected if isinstance(expected, list) else [expected]
-    return isinstance(answer, str) and answer.strip().casefold() in [str(item).strip().casefold() for item in accepted]
+    norm_answer = normalize_fill_answer(answer)
+    return norm_answer in {normalize_fill_answer(str(item)) for item in accepted}
 
 
 def _multiple_grade(answer, expected):

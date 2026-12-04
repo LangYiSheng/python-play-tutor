@@ -644,7 +644,7 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
-        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一标准答案字符串。")
+        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字），explanation 写评分标准或考点提示。")
     if avoid:
@@ -677,7 +677,7 @@ def build_quota_blocks(
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
-        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一标准答案字符串。")
+        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字）。")
     lines.append("请严格按照以下每个知识点的指定题量命题（knowledge_points 数组必须包含对应知识点原名，page_number 填本题真实依据的具体材料编号）：")

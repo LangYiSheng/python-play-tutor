@@ -30,7 +30,7 @@
         <span>{{ fillErrors[0] }}</span>
         <button type="button" class="coding-reset-inline" @click="resetStarterCode">恢复初始代码</button>
       </div>
-      <p v-else-if="!readOnly && isFillCode" class="coding-skeleton-hint">程序填空：请仅在高亮的填空区标记内编写代码，勿改动标记外框架。</p>
+      <p v-else-if="!readOnly && isFillCode" class="coding-skeleton-hint">程序填空：请保留「# === 填空区 开始/结束 ===」两行注释和其余框架代码，只替换中间高亮区域的占位语句。</p>
       <pre v-if="readOnly || pendingMode || busy" class="question-readonly-code">{{ code }}</pre>
       <CodeEditor v-else :model-value="code" :highlight-fill-slots="isFillCode" @update:model-value="$emit('update:code', $event)" />
     </section>

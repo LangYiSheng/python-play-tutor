@@ -149,3 +149,69 @@ def test_live_durable_dispatch_and_authenticated_receipt(client, db, student, cl
     asyncio.run(practice.dispatch_one(sid, GoJudgeAdapter("")))
     db.expire_all()
     assert db.get(Submission, sid).status == "accepted"
+
+
+def test_go_judge_diagnostics_never_leak_hidden_errors_and_dispatch_attaches_explanation(
+    client, db, student, classroom, monkeypatch, branching_course
+):
+    # Public runtime error yields beginner hint, while hidden-only stderr is never exposed.
+    calls = []
+
+    def handler(_request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(200, json=[execution(stdout="ok\n")])
+        return httpx.Response(200, json=[execution("Nonzero Exit Status", stdout="", stderr="ValueError: PRIVATE-SECRET", exit_status=1)])
+
+    result = asyncio.run(
+        GoJudgeAdapter("http://judge", httpx.MockTransport(handler)).execute(
+            "print(input())",
+            [{"input": "a\n", "output": "ok\n"}, {"input": "secret\n", "output": "secret\n"}],
+            public_count=1,
+        )
+    )
+    assert result.status == "runtime_error"
+    assert "PRIVATE-SECRET" not in json.dumps(result.feedback, ensure_ascii=False)
+    assert "detail" not in result.feedback
+
+    # Prompted input() on wrong_answer is diagnosed purely from student code.
+    bad_input_res = asyncio.run(
+        GoJudgeAdapter(
+            "http://judge",
+            httpx.MockTransport(lambda _: httpx.Response(200, json=[execution(stdout="请输入：ok\n")])),
+        ).execute('print(input("请输入："))', [{"input": "ok\n", "output": "ok\n"}], public_count=1)
+    )
+    assert bad_input_res.status == "wrong_answer"
+    assert "提示文字" in bad_input_res.feedback.get("detail", "")
+
+    # Server dispatch attaches question explanation only when accepted.
+    monkeypatch.setattr(practice, "SessionLocal", sessionmaker(db.bind, expire_on_commit=False))
+    question = db.get(Question, "course-476")
+    question.source = {**(question.source or {}), "explanation": "服务端评测通过后的详细思路解析。"}
+    db.commit()
+
+    wrong_sub = stage_server_submission(db, student, classroom, key="dispatch-exp-wrong-001", code="print(1)")
+    wrong_adapter = GoJudgeAdapter(
+        "http://judge",
+        httpx.MockTransport(lambda _: httpx.Response(200, json=[execution(stdout="1\n")])),
+    )
+    asyncio.run(practice.dispatch_one(wrong_sub["id"], wrong_adapter))
+    db.expire_all()
+    assert "explanation" not in db.get(Submission, wrong_sub["id"]).feedback
+
+    ok_sub = stage_server_submission(db, student, classroom, key="dispatch-exp-ok-001", code="print(input())")
+    ok_adapter = GoJudgeAdapter(
+        "http://judge",
+        httpx.MockTransport(lambda _: httpx.Response(200, json=[execution(stdout="ok\n")])),
+    )
+    # Set expected output on cases to match mock stdout
+    from app.integration_models import SubmissionPayload
+    payload_row = db.get(SubmissionPayload, ok_sub["id"])
+    payload_row.cases = [{"input": "ok\n", "expected_output": "ok\n"}]
+    payload_row.public_count = 1
+    db.commit()
+    asyncio.run(practice.dispatch_one(ok_sub["id"], ok_adapter))
+    db.expire_all()
+    saved_ok = db.get(Submission, ok_sub["id"])
+    assert saved_ok.status == "accepted"
+    assert saved_ok.feedback["explanation"] == "服务端评测通过后的详细思路解析。"
