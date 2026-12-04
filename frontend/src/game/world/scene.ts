@@ -103,6 +103,7 @@ export function createTownScene(
     saveTimer = 0;
     pendingTarget: string | null = null;
     travelTarget: string | null = null;
+    private approachTimer?: Phaser.Time.TimerEvent;
     objects: WorldTarget[] = [];
     transitioning = false;
     weather!: Phaser.GameObjects.Graphics;
@@ -176,6 +177,20 @@ export function createTownScene(
     }
 
     create() {
+      // Phaser 3.87 processes removals before insertions. An interactive object
+      // created and destroyed between frames must not be inserted afterwards.
+      const input = this.input as Phaser.Input.InputPlugin & {
+        pluginEvents: Phaser.Events.EventEmitter;
+        _pendingInsertion: Phaser.GameObjects.GameObject[];
+      };
+      const discardDestroyedInputs = () => {
+        for (let i = input._pendingInsertion.length - 1; i >= 0; i--) {
+          if (!input._pendingInsertion[i]!.scene) input._pendingInsertion.splice(i, 1);
+        }
+      };
+      input.pluginEvents.on(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
+        input.pluginEvents.off(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs));
       ready(this);
       this.build();
       this.input.on(
@@ -349,6 +364,10 @@ export function createTownScene(
     }
 
     changeMap(player: Player, fade = false) {
+      if (this.approachTimer) {
+        this.time.removeEvent(this.approachTimer);
+        this.approachTimer = undefined;
+      }
       this.mapKey = player.map_key;
       this.tileX = player.tile_x;
       this.tileY = player.tile_y;
@@ -361,7 +380,8 @@ export function createTownScene(
       }
       if (this.travelTarget) {
         const finalTarget = this.travelTarget;
-        this.time.delayedCall(200, () => {
+        this.approachTimer = this.time.delayedCall(200, () => {
+          this.approachTimer = undefined;
           if (this.travelTarget === finalTarget) this.approach(finalTarget);
         });
       }

@@ -3007,7 +3007,8 @@ export class TownHubController implements TownHubSurface {
     heart.fillRect(-2, 1, 4, 1);
     heart.fillRect(-1, 2, 2, 1);
     if (this.state.reducedMotion) {
-      this.scene.time.delayedCall(800, () => heart.destroy());
+      const timer = this.scene.time.delayedCall(800, () => heart.destroy());
+      heart.once("destroy", () => timer.remove());
       return;
     }
     this.scene.tweens.add({

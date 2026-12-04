@@ -87,7 +87,8 @@ export function buildWorld(
   scene.townHub?.destroy();
   scene.townHub = null;
   scene.busy = false;
-  scene.children.removeAll(true);
+  // destroy() unregisters input and updates, and mutates the live display list.
+  for (const child of scene.children.getChildren().slice()) child.destroy();
   scene.activeNpcs = [];
   scene.objects = [];
   scene.lampLights = [];
@@ -98,6 +99,8 @@ export function buildWorld(
   scene.trailKey = "";
   scene.focusTarget = null;
   scene.clickRipple = undefined;
+  scene.pathTrail = undefined;
+  scene.focusRing = undefined;
   scene.lastGlanceKey = "";
   scene.weatherDrawn = false;
   scene.raining = false;
