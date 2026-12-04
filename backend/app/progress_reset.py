@@ -298,13 +298,12 @@ def reset_students_progress(
         for model in (ActivityProgress, LearningRecord, SubmissionPayload, PracticeSession, AssessmentAttempt, Submission):
             deleted[model.__tablename__] = 0
 
-    # Clear any developer stage override flags when chapters are reset so progression stays consistent.
     deleted[WorldFlag.__tablename__] = _delete_rows(
         db,
         WorldFlag,
         WorldFlag.user_id.in_(target_uids),
         WorldFlag.classroom_id == classroom_id,
-        WorldFlag.key.like("dev_stage_override:%"),
+        WorldFlag.key.in_([f"dev_stage_override:{cid}" for cid in target_chapter_ids]),
     )
 
     db.flush()
@@ -312,7 +311,7 @@ def reset_students_progress(
     # Reconcile player positions: if a student stood in a reset chapter or a chapter that is now locked,
     # return them cleanly to the spawn point of their highest unlocked (or current reset) chapter.
     from .chapter_tasks.service import open_chapters
-    from .teaching.world.fixed import chapter_unlock_status, resolve_player_chapter
+    from .teaching.world.fixed import chapter_unlock_status, demo_pass_enabled, resolve_player_chapter
     from .chapter_maps import geometry, land
 
     chapters = open_chapters(db, classroom)
@@ -327,10 +326,93 @@ def reset_students_progress(
         unlocked_ids, _ = chapter_unlock_status(db, student, classroom, chapters)
         unlocked_set = set(unlocked_ids)
         effective_chapter_id = position.chapter_id if position.chapter_id is not None else (chapters[0].id if chapters else None)
-        if effective_chapter_id in target_chapter_set or effective_chapter_id not in unlocked_set:
-            chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
-            active = next((ch for ch in chapters if ch.id == chapter_id), None)
-            land(position, active, geometry(active)["spawn"])
-            repositioned += 1
+        if effective_chapter_id not in target_chapter_set:
+            if effective_chapter_id in unlocked_set:
+                continue
+            if position.chapter_id is not None and demo_pass_enabled(db, student, classroom_id):
+                current = db.get(Chapter, position.chapter_id)
+                if (current and current.course_instance_id == classroom.course_id and current.deleted_at is None
+                        and current.owner_id in (None, classroom.teacher_id)):
+                    continue
+        chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
+        active = next((ch for ch in chapters if ch.id == chapter_id), None)
+        land(position, active, geometry(active)["spawn"])
+        repositioned += 1
     deleted["player_positions_reset"] = repositioned
+    return deleted
+
+
+def reset_student_activity_progress(
+    db: Session,
+    classroom: Classroom,
+    user_id: int,
+    activity_id: str,
+    *,
+    cleared_scope: dict | None = None,
+    delete_rows=_delete_rows,
+) -> dict[str, int]:
+    """Reset a single practice or assessment activity for one student without touching other chapter data."""
+    classroom_id = classroom.id
+    activity = db.scalar(
+        select(Activity).where(
+            Activity.id == activity_id,
+            Activity.course_instance_id == classroom.course_id,
+            Activity.deleted_at.is_(None),
+            Activity.owner_id.is_(None) | (Activity.owner_id == classroom.teacher_id),
+        )
+    )
+    if not activity:
+        raise HTTPException(404, "活动不存在或不属于当前课程")
+    if activity.kind not in {"practice", "assessment"}:
+        raise HTTPException(422, "仅支持重置练习或测验活动")
+
+    statuses = db.execute(
+        select(Submission.id, Submission.status)
+        .where(
+            Submission.user_id == user_id,
+            Submission.classroom_id == classroom_id,
+            Submission.activity_id == activity_id,
+        )
+        .with_for_update()
+    ).all()
+    if any(status in PENDING_SUBMISSIONS for _, status in statuses):
+        raise HTTPException(409, "该活动还有未完成或状态待确认的判题提交，请处理完成后再重来")
+    _check_active_assistant(db, classroom_id, [user_id])
+
+    submission_ids = [submission_id for submission_id, _ in statuses]
+    if cleared_scope is not None:
+        fixed_questions = select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id == activity_id)
+        other_questions = select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id != activity_id)
+        cleared_scope.update(
+            chapter_ids=[],
+            activity_ids=[activity_id],
+            material_ids=[],
+            legacy_question_ids=sorted(db.scalars(fixed_questions.except_(other_questions))),
+        )
+
+    deleted: dict[str, int] = {}
+    deleted[StorySession.__tablename__] = delete_rows(
+        db,
+        StorySession,
+        StorySession.user_id == user_id,
+        StorySession.classroom_id == classroom_id,
+        StorySession.pending_activity_id == activity_id,
+    )
+    for model in (ActivityProgress, LearningRecord, PracticeSession, AssessmentAttempt):
+        deleted[model.__tablename__] = delete_rows(
+            db, model, model.user_id == user_id, model.classroom_id == classroom_id, model.activity_id == activity_id,
+        )
+    deleted[SubmissionPayload.__tablename__] = (
+        delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
+        if submission_ids
+        else 0
+    )
+    deleted[Submission.__tablename__] = delete_rows(
+        db,
+        Submission,
+        Submission.user_id == user_id,
+        Submission.classroom_id == classroom_id,
+        Submission.activity_id == activity_id,
+    )
+    db.flush()
     return deleted

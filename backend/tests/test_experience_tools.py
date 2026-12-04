@@ -3,7 +3,7 @@
 
 from sqlalchemy import select
 
-from app.models import (ActivityProgress, CourseInstance, ExperienceCheckpoint)
+from app.models import ActivityProgress, CourseInstance, ExperienceCheckpoint, MaterialChapter
 from test_dev_tools import dev_client  # noqa: F401
 
 BASE = "/api/dev/experience"
@@ -27,6 +27,20 @@ def test_content_jump_does_not_change_completion(dev_client, db, classroom, stud
     assert response.json()["workspace"]["question_no"] == 1
     assert not db.get(ActivityProgress, (student["id"], classroom["id"], "ch1-practice"))
     assert dev_client.post(BASE + "/open", json={**body, "question_no": 999}, headers=student["headers"]).status_code == 422
+
+
+def test_open_material_in_locked_chapter_preserves_player_position(dev_client, db, classroom, student):
+    scope, headers = {"classroom_id": classroom["id"]}, student["headers"]
+    before = dev_client.post(BASE + "/warp", json={**scope, "landmark": "library"}, headers=headers).json()["world"]
+    assert 180 not in before["unlocked_chapter_ids"]
+    material_id = db.scalar(select(MaterialChapter.material_id).where(MaterialChapter.chapter_id == 180))
+    response = dev_client.post(BASE + "/open", headers=headers, json={
+        **scope, "kind": "material", "target": str(material_id), "chapter_id": 180,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["workspace"]["chapter_id"] == 180
+    assert response.json()["world"]["player"] == before["player"]
+    assert response.json()["world"]["current_chapter_id"] == before["current_chapter_id"]
 
 
 def test_goal_practice_locator_tracks_personal_queue_without_drawing(dev_client, db, classroom, student):

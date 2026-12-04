@@ -72,6 +72,20 @@ describe("developer workspace", () => {
     expect(document.activeElement?.id).toBe("developer-tab-map-debug");
   });
 
+  it("offers demo pass only in the teacher preview stage tab", async () => {
+    const student = await panel();
+    expect(student.find("#developer-demo-pass").exists()).toBe(false);
+    student.unmount();
+    const session = useSession();
+    session.user = { ...session.user!, town_preview: true };
+    const mutate = vi.spyOn(session, "applyWorldMutation").mockResolvedValue(true);
+    const teacher = await panel();
+    await teacher.get("#developer-demo-pass").setValue(true);
+    expect(mutate).toHaveBeenCalledWith({
+      path: "/teacher-town/experience/demo-pass", body: { classroom_id: 2, enabled: true },
+    });
+  });
+
   it("controls map debug overlay, auto-run and atmosphere preview", async () => {
     const wrapper = await panel("map-debug");
     const preferences = useUiPreferences();
@@ -147,7 +161,7 @@ describe("developer workspace", () => {
   });
 
   it("shows the account, classroom and supports selective chapter or full reset confirmation", async () => {
-    const restart = vi.spyOn(useSession(), "restartCurrentClassroom").mockResolvedValue(true);
+    const restart = vi.spyOn(useSession(), "applyWorldMutation").mockResolvedValue(true);
     const wrapper = await panel("progress");
     expect(wrapper.text()).toContain("97972435969354");
     expect(wrapper.text()).toContain("第一班");

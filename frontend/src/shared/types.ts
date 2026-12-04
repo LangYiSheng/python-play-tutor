@@ -47,6 +47,7 @@ export interface WorldChapterTravelResponse {
   relocated?: boolean;
 }
 export interface ChapterTasksResponse {
+  demo_pass?: boolean;
   chapters: import("./chapterTasks").TaskChapter[];
   player_position?: Player & { chapter_id: number | null };
 }
@@ -80,6 +81,7 @@ export interface Chapter {
 }
 export interface CharacterIdentity { key: string; name: string; portrait: string; sprite: Npc["sprite"] }
 export interface World {
+  demo_pass?: boolean;
   relocated?: boolean;
   current_chapter_id?: number | null;
   unlocked_chapter_ids?: number[];

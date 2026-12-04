@@ -18,7 +18,7 @@ from .auth import as_utc, require_admin, require_teacher
 from app.classrooms.access import own_classroom
 from .db import SessionLocal, get_db
 from .integration_models import JudgeService, SubmissionDiagnostic, SubmissionPayload
-from .models import Activity, Classroom, Question, Submission, User, now
+from .models import Activity, Classroom, Question, Submission, TownPreviewStudent, User, now
 
 router = APIRouter(prefix="/teacher/judge", tags=["judge-management"])
 Teacher = Annotated[User, Depends(require_teacher)]
@@ -108,9 +108,15 @@ def save_health(health: dict, *, worker=False):
         db.commit()
 
 
+def exclude_preview_submissions():
+    return ~select(TownPreviewStudent.student_user_id).where(
+        TownPreviewStudent.student_user_id == Submission.user_id
+    ).exists()
+
+
 def queue_counts(db: Session, classroom_id: int | None = None, period=(None, None)):
     query = (select(Submission.status, func.count()).join(Question, Submission.question_id == Question.id)
-             .where(python_submission()))
+             .where(python_submission(), exclude_preview_submissions()))
     if classroom_id is not None:
         query = query.where(Submission.classroom_id == classroom_id)
     return dict(db.execute(within_period(query, period).group_by(Submission.status).execution_options(include_deleted=True)).all())
@@ -175,10 +181,18 @@ def summary(row: Submission, student: User, question: Question, activity: Activi
 
 
 def submissions_query(classroom_id: int | None):
-    statement = (select(Submission, User, Question, Activity, Classroom.name).join(User, Submission.user_id == User.id)
-            .join(Question, Submission.question_id == Question.id).join(Activity, Submission.activity_id == Activity.id)
-            .join(Classroom, Submission.classroom_id == Classroom.id)
-            .where(python_submission()).execution_options(include_deleted=True))
+    statement = (
+        select(Submission, User, Question, Activity, Classroom.name)
+        .join(User, Submission.user_id == User.id)
+        .join(Question, Submission.question_id == Question.id)
+        .join(Activity, Submission.activity_id == Activity.id)
+        .join(Classroom, Submission.classroom_id == Classroom.id)
+        .where(
+            python_submission(),
+            exclude_preview_submissions(),
+        )
+        .execution_options(include_deleted=True)
+    )
     return statement.where(Submission.classroom_id == classroom_id) if classroom_id is not None else statement
 
 

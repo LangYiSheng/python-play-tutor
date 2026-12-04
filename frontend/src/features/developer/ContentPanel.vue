@@ -20,7 +20,7 @@
         <label v-else class="town-field developer-position" for="developer-page">页码
           <input id="developer-page" v-model.number="pageNo" type="number" min="1" :max="material?.pages ?? 1" :disabled="action.busy || !material">
         </label>
-        <button class="town-primary" :disabled="action.busy || !chapter?.available || !material || material.status !== 'ready'" @click="openContent('material')">
+        <button class="town-primary" :disabled="action.busy || !(chapter?.accessible ?? chapter?.available) || !material || material.status !== 'ready'" @click="openContent('material')">
           <GameIcon name="book" />打开资料
         </button>
         <p v-if="!materials.length" class="developer-help">本章暂无资料。</p>
@@ -30,21 +30,29 @@
       <section class="developer-section" aria-labelledby="developer-activity-title">
         <h4 id="developer-activity-title" class="game-card-title"><GameIcon name="practice" />活动定位</h4>
         <label class="town-field" for="developer-activity">选择活动
-          <GameSelect id="developer-activity" v-model="activityId" :disabled="action.busy" aria-label="选择活动" :options="[{ value: '', label: '请选择活动' }, ...activities.map(item => ({ value: item.id, label: `${item.title}${item.published ? '' : ' · 未发布'}` }))]" />
+          <GameSelect id="developer-activity" v-model="activityId" :disabled="action.busy" aria-label="选择活动" :options="[{ value: '', label: '请选择活动' }, ...activities.map(item => ({ value: item.id, label: `${item.title}${item.draft_preview ? ' · 草稿预览' : item.demo_bypassed ? ' · 演示通行' : item.locked ? ' · ' + item.lock_reason : ''}` }))]" />
         </label>
         <label v-if="activity && ['practice', 'assessment'].includes(activity.kind)" class="town-field developer-position" for="developer-question">题号
           <input id="developer-question" v-model.number="questionNo" type="number" min="1" :max="activity.questions" :disabled="action.busy">
         </label>
-        <button class="town-primary" :disabled="action.busy || !chapter?.available || !activity?.published" @click="openContent('activity')">
+        <button class="town-primary" :disabled="action.busy || !(chapter?.accessible ?? chapter?.available) || (!activity?.published && !activity?.draft_preview) || activity?.locked" @click="openContent('activity')">
           <GameIcon name="practice" />打开活动
         </button>
         <p v-if="!activities.length" class="developer-help">本章暂无学习活动。</p>
-        <p v-else-if="activity && !activity.published" class="developer-help">此活动尚未发布。</p>
+        <div v-if="session.user?.town_preview && activity && ['practice', 'assessment'].includes(activity.kind)" class="developer-actions">
+          <button v-if="!confirming" class="town-secondary" :disabled="action.busy" @click="confirming = true">重来</button>
+          <template v-else>
+            <span>清除「{{ activity.title }}」的作答和进度？</span>
+            <button class="town-primary" :disabled="action.busy" @click="replay(activity.id)">确认重来</button>
+            <button class="town-secondary" :disabled="action.busy" @click="confirming = false">取消</button>
+          </template>
+        </div>
+        <ToolFeedback v-if="action.name === 'replay'" :error="action.error" :message="action.message" />
         <ToolFeedback v-if="action.name === 'activity'" :error="action.error" :message="action.message" />
       </section>
     </div>
     <footer class="developer-section developer-footer">
-      <p class="developer-help">打开内容不会记为完成。{{ chapter && !chapter.available ? '请先定位到可进入的章节。' : '' }}</p>
+      <p class="developer-help">打开内容不会记为完成。{{ chapter && !(chapter.accessible ?? chapter.available) ? '请先定位到可进入的章节。' : '' }}</p>
       <button class="town-secondary" :disabled="action.busy" @click="spawn"><GameIcon name="compass" />回到小镇出生点</button>
       <ToolFeedback v-if="action.name === 'spawn'" :error="action.error" />
     </footer>
@@ -59,7 +67,8 @@ import ToolFeedback from "./ToolFeedback.vue";
 import { useDeveloperTools, useToolAction } from "./useDeveloperTools";
 import type { ExperienceOverview } from "./types";
 
-const { overview, session } = useDeveloperTools();
+const confirming = ref(false);
+const { overview, session, load } = useDeveloperTools();
 const action = reactive(useToolAction());
 const chapterId = ref<number>();
 const materialId = ref("");
@@ -79,24 +88,41 @@ function chapterState(item: ExperienceOverview["chapters"][number]) {
 
 function openContent(kind: "material" | "activity") {
   const body = {
-    kind,
+    kind, chapter_id: chapterId.value,
     target: kind === "material" ? materialId.value : activityId.value,
     page_no: kind === "material" ? pageNo.value : 1,
     question_no: kind === "activity" ? questionNo.value : 1,
     video_time: kind === "material" ? videoTime.value : 0,
   };
   return action.run(kind, async ({ client, current }) => {
+    await session.prepareExperience();
+    if (!current()) return;
     const result = await client.openContent(body);
+    if (current() && result.world) {
+      session.world = result.world;
+      await session.refreshTasks({ force: true });
+    }
     if (current() && result.workspace) {
       session.navigate(result.workspace.kind === "material" ? {...result.workspace, chapter_id:chapterId.value} : result.workspace);
     }
   });
 }
 
+function replay(id: string) {
+  return action.run("replay", async ({ client, current }) => {
+    if (!await session.applyWorldMutation(client.resetActivityMutation(id)) || !current()) return;
+    confirming.value = false;
+    await load();
+    if (current()) action.message = "已清除当前活动的作答和进度。";
+  });
+}
+
 function spawn() {
   return action.run("spawn", async ({ client, current }) => {
-    const completed = await session.restartCurrentClassroom(client.spawnMutation());
-    if (current() && !completed) throw new Error("返回出生点未完成，请重试。");
+    const completed = await session.applyWorldMutation(client.spawnMutation());
+    if (!current()) return;
+    if (!completed) throw new Error("返回出生点未完成，请重试。");
+    session.open(null);
   });
 }
 
@@ -115,5 +141,5 @@ watch(chapterId, () => {
   action.clear();
 });
 watch(materialId, () => { pageNo.value = 1; videoTime.value = 0; });
-watch(activityId, () => { questionNo.value = 1; });
+watch(activityId, () => { confirming.value = false; questionNo.value = 1; });
 </script>

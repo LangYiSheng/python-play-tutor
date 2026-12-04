@@ -56,13 +56,23 @@ def authorize_classroom(db: Session, user: User, classroom_id: int) -> Classroom
     return _check_classroom_member(db, user, classroom, membership_uid)
 
 
-def _preview_override_chapter_id(db: Session, user: User, classroom: Classroom) -> int | None:
+_UNSET = object()
+
+
+def _is_preview_for_classroom(db: Session, user: User, classroom: Classroom) -> bool:
+    cached = getattr(user, "_preview_classroom_id", _UNSET)
+    if cached is not _UNSET:
+        return cached == classroom.id
     preview = db.get(TownPreviewStudent, user.id)
-    if preview is None or preview.classroom_id != classroom.id:
+    return preview is not None and preview.classroom_id == classroom.id
+
+
+def _preview_override_chapter_id(db: Session, user: User, classroom: Classroom) -> int | None:
+    if not _is_preview_for_classroom(db, user, classroom):
         return None
     from app.teaching.world.fixed import dev_override_chapter_id
 
-    override_id = dev_override_chapter_id(db, user, classroom.id, None)
+    override_id = dev_override_chapter_id(db, user, classroom.id, None, is_preview=True)
     if override_id is None:
         return None
     exists = db.scalar(
@@ -78,6 +88,7 @@ def _preview_override_chapter_id(db: Session, user: User, classroom: Classroom) 
 
 def accessible_chapter_ids(db: Session, user: User, classroom: Classroom) -> set[int]:
     from app.chapter_tasks.service import open_chapters
+    from app.teaching.world.fixed import demo_pass_enabled
 
     if user.role == "admin":
         return set(
@@ -98,10 +109,22 @@ def accessible_chapter_ids(db: Session, user: User, classroom: Classroom) -> set
                 )
             )
         )
+    is_preview = _is_preview_for_classroom(db, user, classroom)
+    if is_preview and demo_pass_enabled(db, user, classroom.id, is_preview=True):
+        return set(
+            db.scalars(
+                select(Chapter.id).where(
+                    Chapter.course_instance_id == classroom.course_id,
+                    Chapter.owner_id.is_(None) | (Chapter.owner_id == classroom.teacher_id),
+                    Chapter.deleted_at.is_(None),
+                )
+            )
+        )
     ids = {chapter.id for chapter in open_chapters(db, classroom, current_time=datetime.now(timezone.utc))}
-    preview_override = _preview_override_chapter_id(db, user, classroom)
-    if preview_override is not None:
-        ids.add(preview_override)
+    if is_preview:
+        preview_override = _preview_override_chapter_id(db, user, classroom)
+        if preview_override is not None:
+            ids.add(preview_override)
     return ids
 
 
@@ -144,6 +167,8 @@ def _validate_chapter_row(
 
 
 def authorize_chapter(db: Session, user: User, classroom_id: int, chapter_id: int) -> Classroom:
+    from app.teaching.world.fixed import demo_pass_enabled
+
     classroom = authorize_classroom(db, user, classroom_id)
     row = db.execute(
         select(Chapter, ChapterRelease)
@@ -156,8 +181,10 @@ def authorize_chapter(db: Session, user: User, classroom_id: int, chapter_id: in
     ).first()
     chapter = row[0] if row else None
     release = row[1] if row else None
-    preview_override = _preview_override_chapter_id(db, user, classroom)
-    require_open = not (user.role == "admin" or classroom.teacher_id == user.id or preview_override == chapter_id)
+    is_preview = _is_preview_for_classroom(db, user, classroom)
+    preview_override = _preview_override_chapter_id(db, user, classroom) if is_preview else None
+    demo_pass = is_preview and demo_pass_enabled(db, user, classroom.id, is_preview=True)
+    require_open = not (user.role == "admin" or classroom.teacher_id == user.id or preview_override == chapter_id or demo_pass)
     _validate_chapter_row(user, classroom, chapter, release, require_open=require_open)
     return classroom
 
@@ -260,23 +287,31 @@ def authorize_activity_with_attempt(
         first_incomplete_prerequisite_chapter,
         open_chapters,
     )
-    from app.teaching.world.fixed import dev_override_chapter_id
+    from app.teaching.world.fixed import demo_pass_enabled, dev_override_chapter_id
 
     chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))
-    preview_override = _preview_override_chapter_id(db, user, classroom)
+    is_preview = _is_preview_for_classroom(db, user, classroom)
+    demo_pass = is_preview and demo_pass_enabled(db, user, classroom.id, is_preview=True)
+    preview_override = _preview_override_chapter_id(db, user, classroom) if is_preview else None
+    is_draft = activity.content.get("published") is False
     target_idx = next((idx for idx, ch in enumerate(chapters) if ch.id == activity.chapter_id), None)
     if target_idx is None:
-        if preview_override == activity.chapter_id:
-            preview_chapter = db.get(Chapter, preview_override)
+        if is_preview and (preview_override == activity.chapter_id or demo_pass):
+            preview_chapter = db.get(Chapter, activity.chapter_id)
             _validate_chapter_row(user, classroom, preview_chapter, None, require_open=False)
             if user.role != "admin" and activity.owner_id is not None and activity.owner_id != classroom.teacher_id:
                 raise HTTPException(403, "无权访问其他教师的活动")
-            if activity.content.get("published") is False or (activity.owner_id and activity.owner_id != classroom.teacher_id):
-                raise HTTPException(403, "此活动不在当前班级发布范围")
-            if activity.kind in {"practice", "assessment"} and not (
+            if not demo_pass and not is_draft and activity.kind in {"practice", "assessment"} and not (
                 activity.kind == "assessment" and attempt is not None and attempt.state in {"submitted", "legacy"}
             ):
-                state = chapters_state_batch(db, user, classroom, [preview_chapter], include_draft_answers=False)[0]
+                state = chapters_state_batch(
+                    db,
+                    user,
+                    classroom,
+                    [preview_chapter],
+                    include_draft_answers=False,
+                    include_draft_activities=True,
+                )[0]
                 task = next((t for t in state["tasks"] if t.get("activity_id") == activity.id), None)
                 if not task or task["locked"]:
                     raise HTTPException(403, task["lock_reason"] if task else "此活动尚未发布")
@@ -300,10 +335,12 @@ def authorize_activity_with_attempt(
 
     if user.role != "admin" and activity.owner_id is not None and activity.owner_id != classroom.teacher_id:
         raise HTTPException(403, "无权访问其他教师的活动")
-    if activity.content.get("published") is False or (activity.owner_id and activity.owner_id != classroom.teacher_id):
+    if is_draft and not is_preview:
         raise HTTPException(403, "此活动不在当前班级发布范围")
 
     if activity.kind in {"practice", "assessment"}:
+        if demo_pass or (is_preview and is_draft):
+            return activity, classroom, attempt
         if (
             activity.kind == "assessment"
             and attempt is not None
@@ -314,7 +351,13 @@ def authorize_activity_with_attempt(
                     db, user, classroom, chapters[:target_idx]
                 )
                 if blocker_idx is not None:
-                    override_id = dev_override_chapter_id(db, user, classroom_id, {chapter.id for chapter in chapters})
+                    override_id = dev_override_chapter_id(
+                        db,
+                        user,
+                        classroom_id,
+                        {chapter.id for chapter in chapters},
+                        is_preview=is_preview,
+                    )
                     if activity.chapter_id != override_id:
                         blocker = chapters[blocker_idx]
                         prerequisite = f"「{blocker.title}」" if blocker else "前置章节"
@@ -329,7 +372,13 @@ def authorize_activity_with_attempt(
             None,
         )
         if blocker_idx is not None:
-            override_id = dev_override_chapter_id(db, user, classroom_id, {chapter.id for chapter in chapters})
+            override_id = dev_override_chapter_id(
+                db,
+                user,
+                classroom_id,
+                {chapter.id for chapter in chapters},
+                is_preview=is_preview,
+            )
             if activity.chapter_id != override_id:
                 blocker = chapters[blocker_idx]
                 prerequisite = f"「{blocker.title}」" if blocker else "前置章节"

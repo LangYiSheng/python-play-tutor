@@ -11,6 +11,13 @@ from app.integration_models import AssistantCall
 from app.models import Membership, Submission, TownPreviewStudent, User
 
 
+def is_teacher_town_request(db, user, classroom_id: int, request) -> bool:
+    if not request.url.path.startswith("/api/teacher-town/"):
+        return False
+    preview = db.get(TownPreviewStudent, user.id)
+    return preview is not None and preview.classroom_id == classroom_id
+
+
 def guard(db, user, classroom_id, request, *, mutate=False):
     if request.url.path.startswith("/api/dev/") and not dev_tools_enabled():
         raise HTTPException(404, "开发工具未启用")
@@ -45,3 +52,18 @@ def guard(db, user, classroom_id, request, *, mutate=False):
             .limit(1)
         ):
             raise HTTPException(409, "助教仍在回复，请结束后再操作")
+
+
+def guard_teacher_preview(db, user, classroom_id: int, request, *, mutate: bool = False):
+    """Strict gate for teacher-only demo tools."""
+    if not request.url.path.startswith("/api/teacher-town/"):
+        raise HTTPException(403, "此演示能力仅对教师体验会话开放")
+    guard(db, user, classroom_id, request, mutate=mutate)
+    preview = db.get(TownPreviewStudent, user.id)
+    if not preview or preview.classroom_id != classroom_id:
+        raise HTTPException(403, "此演示能力仅对本班教师体验存档开放")
+    room = preview_classroom(db, preview)
+    # current_user validated the parent session, its teacher and expiry before caching this binding.
+    if getattr(user, "_preview_classroom_id", None) != classroom_id or not getattr(user, "_preview_teacher_token_hash", None):
+        raise HTTPException(403, "缺少有效的教师体验会话绑定")
+    return preview, room

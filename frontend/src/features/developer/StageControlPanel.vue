@@ -15,12 +15,23 @@
       </div>
     </section>
 
+    <section v-if="session.user?.town_preview" class="developer-section">
+      <div class="developer-switch-row">
+        <label for="developer-demo-pass" class="developer-switch-copy"><strong>演示通行</strong><span>可跳过章节、活动和必答插页限制，学习进度按实际作答保存。</span></label>
+        <span class="game-switch">
+          <input id="developer-demo-pass" type="checkbox" role="switch" :checked="session.demoPass" :disabled="action.busy" @change="toggleDemoPass">
+          <span class="game-switch-track" aria-hidden="true"></span>
+        </span>
+      </div>
+      <ToolFeedback v-if="action.name === 'demo-pass'" :error="action.error" />
+    </section>
+
     <section class="developer-section" aria-labelledby="developer-stage-list-title">
       <div class="developer-list-heading">
         <h4 id="developer-stage-list-title" class="game-card-title">
           <GameIcon name="compass" />章节关卡直达
         </h4>
-        <span class="developer-help">可跨解锁限制进入任意开放章节</span>
+        <span class="developer-help">{{ session.user?.town_preview ? "可直达本课程未发布章节" : "可跨解锁限制进入任意开放章节" }}</span>
       </div>
 
       <p v-if="!chapters.length" class="town-empty">当前班级暂无课程章节。</p>
@@ -54,7 +65,7 @@
             <button
               type="button"
               class="town-primary"
-              :disabled="action.busy || !chapter.available"
+              :disabled="action.busy || !(chapter.accessible ?? chapter.available)"
               @click="jumpToChapter(chapter.id)"
             >
               <GameIcon name="compass" />
@@ -170,10 +181,19 @@ watch(activeTab, () => {
   resetTarget.value = null;
 });
 
+function toggleDemoPass(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = session.demoPass;
+  return action.run("demo-pass", async ({ client, current }) => {
+    if (await session.applyWorldMutation(client.demoPassMutation(enabled)) && current()) await load();
+  });
+}
+
 function jumpToChapter(chapterId: number) {
   resetTarget.value = null;
   return action.run("jump", async ({ client, current }) => {
-    const completed = await session.restartCurrentClassroom(
+    const completed = await session.applyWorldMutation(
       client.jumpChapterMutation(chapterId, "south_gate"),
     );
     if (current() && !completed) throw new Error("章节直达未完成，请重试。");
@@ -184,7 +204,7 @@ function jumpToChapter(chapterId: number) {
 function warp(landmark: LandmarkKey) {
   resetTarget.value = null;
   return action.run("warp", async ({ client, current }) => {
-    const completed = await session.restartCurrentClassroom(client.warpMutation(landmark));
+    const completed = await session.applyWorldMutation(client.warpMutation(landmark));
     if (current() && !completed) throw new Error("快捷瞬移未完成，请重试。");
     if (current()) session.open(null);
   });
@@ -199,7 +219,7 @@ function confirmChapterReset() {
   const target = resetTarget.value;
   if (!target) return;
   return action.run("reset-chapter", async ({ client, current }) => {
-    const completed = await session.restartCurrentClassroom(
+    const completed = await session.applyWorldMutation(
       client.resetChaptersMutation([target.id]),
     );
     if (!current()) return;

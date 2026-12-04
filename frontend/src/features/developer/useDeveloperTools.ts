@@ -44,9 +44,13 @@ export function createDeveloperTools() {
     };
   }
 
-  async function load() {
+  let inFlight: Promise<void> | undefined;
+  function load() {
     const scope = capture();
-    if (!scope) return;
+    if (!scope) return Promise.resolve();
+    return inFlight ??= fetchOverview(scope);
+  }
+  async function fetchOverview(scope: NonNullable<ReturnType<typeof capture>>) {
     const request = ++loadRequest;
     loading.value = true;
     loadError.value = "";
@@ -58,13 +62,17 @@ export function createDeveloperTools() {
         loadError.value = cause instanceof Error ? cause.message : "开发工具加载失败。";
       }
     } finally {
-      if (scope.current() && request === loadRequest) loading.value = false;
+      if (request === loadRequest) {
+        loading.value = false;
+        inFlight = undefined;
+      }
     }
   }
 
   watch(identity, () => {
     generation++;
     loadRequest++;
+    inFlight = undefined;
     pending.value = false;
     loading.value = false;
     loadError.value = "";

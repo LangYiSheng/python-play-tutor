@@ -1,6 +1,7 @@
 import {
   buildChapterMapBundle,
   compiledMapMatches,
+  decodeBlockedBitset,
   type AtlasManifestLike,
   type ChapterCompiledMap,
   type ChapterMapConfig,
@@ -9,6 +10,16 @@ import {
   type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
+
+function serverBlockedTiles(compiled: ChapterCompiledMap | null | undefined, meta: TownMeta) {
+  if (!compiled || compiled.width !== meta.width || compiled.height !== meta.height) return null;
+  const encoded = compiled.blocked_b64;
+  const bytes = Math.ceil(meta.width * meta.height / 8);
+  if (typeof encoded !== "string" || encoded.length !== 4 * Math.ceil(bytes / 3)
+      || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
+      || encoded.replace(/=+$/, "").length !== Math.ceil(bytes * 8 / 6)) return null;
+  return decodeBlockedBitset(encoded, meta.width, meta.height);
+}
 
 const MAX_BUNDLE_CACHE = 16;
 const bundleCache = new Map<string, GeneratedChapterMapBundle>();
@@ -110,14 +121,25 @@ export function resolveActiveTownMap(params: {
       },
       manifest,
     );
+    const baseMeta = bundle.townMeta as unknown as TownMeta;
+    const serverCompiled = chapterMap.map_compiled;
+    const serverBlocked = serverBlockedTiles(serverCompiled, baseMeta);
     const compiled =
-      chapterMap.map_compiled && compiledMapMatches(chapterMap.map_compiled, bundle.compiled)
-        ? chapterMap.map_compiled
-        : bundle.compiled;
+      serverCompiled && compiledMapMatches(serverCompiled, bundle.compiled)
+        ? serverCompiled
+        : serverCompiled && serverBlocked
+          ? { ...bundle.compiled, blocked_b64: serverCompiled.blocked_b64 }
+          : bundle.compiled;
+    const townMeta: TownMeta = serverBlocked
+      ? {
+          ...baseMeta,
+          navGrid: baseMeta.navGrid.map((cell, i) => serverBlocked[i] ? 9 : cell),
+        }
+      : baseMeta;
     return {
       isProcedural: true,
       signature: chapterMapSignature(chapterMap),
-      townMeta: bundle.townMeta as unknown as TownMeta,
+      townMeta,
       tiledMap: bundle.tiledMap,
       compiled,
     };

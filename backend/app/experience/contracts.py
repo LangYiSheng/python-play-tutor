@@ -47,9 +47,18 @@ class ResetChaptersInput(Scope):
     chapter_ids: list[int] = Field(min_length=1, max_length=200)
 
 
+class DemoPassInput(Scope):
+    enabled: bool
+
+
+class ResetActivityInput(Scope):
+    activity_id: str = Field(min_length=1, max_length=100)
+
+
 class OpenInput(Scope):
     kind: Literal["material", "activity"]
     target: str = Field(min_length=1, max_length=100)
+    chapter_id: int | None = Field(default=None, gt=0)
     page_no: int = Field(default=1, ge=1)
     question_no: int = Field(default=1, ge=1)
     video_time: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)

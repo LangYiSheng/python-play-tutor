@@ -23,6 +23,7 @@ from app.models import (
     Question,
     StorySession,
     Submission,
+    TownPreviewStudent,
     User,
 )
 from app.practice_rules import PracticeRules, allocate_initial, candidate_pool, chapter_activity_question_ids
@@ -161,9 +162,58 @@ class ActivityUpdate(BaseModel):
         return validate_id_list(value)
 
 
-def _confirm_and_clear_records(db, activity_id, message, confirmed, token):
+def _clear_preview_activity_records(
+    db: Session,
+    activity_id: str,
+) -> None:
+    preview_user_ids = select(TownPreviewStudent.student_user_id)
+    preview_subs = db.execute(
+        select(Submission.id, Submission.status)
+        .where(
+            Submission.activity_id == activity_id,
+            Submission.user_id.in_(preview_user_ids),
+        )
+        .with_for_update()
+    ).all()
+    if any(status in PENDING_SUBMISSIONS for _, status in preview_subs):
+        raise HTTPException(409, "教师体验存档有正在判题的提交，请等待判题完成后再调整题目")
+    preview_sub_ids = [sid for sid, _ in preview_subs]
+    if preview_sub_ids:
+        db.execute(
+            delete(SubmissionPayload)
+            .where(SubmissionPayload.submission_id.in_(preview_sub_ids))
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(
+            delete(Submission)
+            .where(Submission.id.in_(preview_sub_ids))
+            .execution_options(synchronize_session=False)
+        )
+    for model, attr in (
+        (AssessmentAttempt, AssessmentAttempt.activity_id),
+        (PracticeSession, PracticeSession.activity_id),
+        (ActivityProgress, ActivityProgress.activity_id),
+        (LearningRecord, LearningRecord.activity_id),
+        (StorySession, StorySession.pending_activity_id),
+    ):
+        db.execute(
+            delete(model)
+            .where(attr == activity_id, model.user_id.in_(preview_user_ids))
+            .execution_options(synchronize_session=False)
+        )
+
+
+def _confirm_and_clear_records(
+    db,
+    activity_id,
+    message,
+    confirmed,
+    token,
+):
     # Both editing endpoints hold the exclusive course lock. Lock classrooms as well
     # so a concurrent archive cannot cross the preview/confirmation check.
+    # Teacher preview accounts are isolated from formal student history checks.
+    preview_user_ids = select(TownPreviewStudent.student_user_id)
     fingerprint = hashlib.sha256(json.dumps(activity_id).encode())
     batches = {}
     classrooms = {}
@@ -177,7 +227,8 @@ def _confirm_and_clear_records(db, activity_id, message, confirmed, token):
             fields.append(Submission.status)
         rows = db.execute(
             select(*fields).select_from(model).join(Classroom, Classroom.id == model.classroom_id)
-            .where(activity_key == activity_id).order_by(*primary_key).with_for_update()
+            .where(activity_key == activity_id, ~model.user_id.in_(preview_user_ids))
+            .order_by(*primary_key).with_for_update()
         )
         keys = []
         fingerprint.update(model.__tablename__.encode())
@@ -195,6 +246,8 @@ def _confirm_and_clear_records(db, activity_id, message, confirmed, token):
         batches[model] = keys
 
     if not users and not confirmed:
+        _clear_preview_activity_records(db, activity_id)
+        db.flush()
         return
     digest = fingerprint.hexdigest()
     if not confirmed or token != digest:
@@ -213,6 +266,7 @@ def _confirm_and_clear_records(db, activity_id, message, confirmed, token):
     if pending:
         raise HTTPException(409, "还有未完成或状态待确认的判题提交，请处理完成后再清除已有记录")
 
+    _clear_preview_activity_records(db, activity_id)
     for model, keys in batches.items():
         columns = list(model.__table__.primary_key.columns)
         for start in range(0, len(keys), 200):
@@ -275,8 +329,13 @@ def update_activity(activity_id: str, body: ActivityUpdate, db: Session, user: U
         rules = changes.get("practice_rules", old_rules)
         rules_changed = rules != old_rules
         if rules_changed:
-            _confirm_and_clear_records(db, item.id, "该练习已有学生作答记录，修改出题方式需先清除已有记录",
-                                      body.clear_existing_records, body.clear_records_token)
+            _confirm_and_clear_records(
+                db,
+                item.id,
+                "该练习已有学生作答记录，修改出题方式需先清除已有记录",
+                body.clear_existing_records,
+                body.clear_records_token,
+            )
         if rules is not None:
             item.content = content
             configure_practice(db, item, user, rules, content.get("published", True), body.knowledge_point_ids)
@@ -346,7 +405,13 @@ def assign_activity_questions(db, activity, question_ids, instance_id, *, clear_
     if question_ids != existing_ids:
         message = ("该测验已有学生试卷记录，更换题集或顺序需先清除已有测验记录" if activity.kind == "assessment"
                    else "该练习已有学生作答记录，修改题单需先清除已有记录")
-        _confirm_and_clear_records(db, activity.id, message, clear_existing_records, clear_records_token)
+        _confirm_and_clear_records(
+            db,
+            activity.id,
+            message,
+            clear_existing_records,
+            clear_records_token,
+        )
     practice_occupied = (
         chapter_activity_question_ids(db, instance_id, activity.chapter_id, "practice", owner_id=activity.owner_id)
         if activity.kind == "assessment"
@@ -357,12 +422,12 @@ def assign_activity_questions(db, activity, question_ids, instance_id, *, clear_
         if activity.kind == "practice"
         else set()
     )
+    stale_preview_sessions = []
     if activity.kind == "assessment" and question_ids:
-        from app.models import PracticeSession
-
         requested_set = set(question_ids)
         session_stmt = (
-            select(PracticeSession)
+            select(PracticeSession, TownPreviewStudent.student_user_id)
+            .outerjoin(TownPreviewStudent, TownPreviewStudent.student_user_id == PracticeSession.user_id)
             .join(Activity, Activity.id == PracticeSession.activity_id)
             .where(
                 Activity.course_instance_id == instance_id,
@@ -373,9 +438,12 @@ def assign_activity_questions(db, activity, question_ids, instance_id, *, clear_
         )
         if activity.owner_id is not None:
             session_stmt = session_stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == activity.owner_id))
-        for session in db.scalars(session_stmt):
-            if any(isinstance(item, dict) and item.get("question_id") in requested_set for item in (session.items or [])):
+        for session, preview_id in db.execute(session_stmt):
+            if not any(isinstance(item, dict) and item.get("question_id") in requested_set for item in (session.items or [])):
+                continue
+            if preview_id is None:
                 raise HTTPException(409, "题目已进入本章学生练习个人题单，不能同时选入测验")
+            stale_preview_sessions.append(session)
     for question_id in sorted(question_ids):
         question = db.scalar(select(Question).where(Question.id == question_id).with_for_update())
         if not question:
@@ -403,6 +471,8 @@ def assign_activity_questions(db, activity, question_ids, instance_id, *, clear_
         if activity.chapter_id not in question_chapter_ids(db, question.id):
             raise HTTPException(422, "题目必须关联活动所在章节")
     with db.begin_nested():
+        for preview_session in stale_preview_sessions:
+            db.delete(preview_session)
         set_activity_questions(db, activity, question_ids)
         db.flush()
         if activity.kind == "assessment" and question_ids:

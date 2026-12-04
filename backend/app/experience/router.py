@@ -10,13 +10,17 @@ from app.experience.contracts import (
     Actor,
     ChapterInput,
     Db,
+    DemoPassInput,
     OpenInput,
+    ResetActivityInput,
     ResetChaptersInput,
     RestoreInput,
     SaveInput,
     Scope,
     WarpInput,
 )
+from app.experience.demo import reset_activity as _reset_activity
+from app.experience.demo import set_demo_pass_mode as _set_demo_pass_mode
 from app.experience.navigation import open_content as _open_content
 from app.experience.navigation import overview as _overview
 from app.experience.navigation import reset_chapters as _reset_chapters
@@ -75,3 +79,13 @@ def delete_checkpoint(checkpoint_id: str, classroom_id: int, request: Request, d
 @router.post("/spawn")
 def return_to_spawn(body: Scope, request: Request, db: Db, user: Actor):
     return _return_to_spawn(body=body, request=request, db=db, user=user)
+
+
+@router.post("/demo-pass")
+def set_demo_pass_mode(body: DemoPassInput, request: Request, db: Db, user: Actor):
+    return _set_demo_pass_mode(body=body, request=request, db=db, user=user)
+
+
+@router.post("/reset-activity")
+def reset_activity(body: ResetActivityInput, request: Request, db: Db, user: Actor):
+    return _reset_activity(body=body, request=request, db=db, user=user)

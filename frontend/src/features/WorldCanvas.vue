@@ -156,7 +156,7 @@
 <script setup lang="ts">
 import { useUiPreferences } from "../shared/uiPreferences";
 import GameIcon from "../shared/GameIcon.vue";
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import type {
   ChapterTravel,
   NavigationRequest,
@@ -268,6 +268,7 @@ const stageContext = computed(() =>
     session.orderedChapters,
     session.currentTaskChapter,
     activeCompiledMap.value,
+    session.demoPass,
   ),
 );
 function currentMapRevision(): number | undefined {
@@ -314,6 +315,8 @@ let game: WorldHandle | undefined,
   lastConfirmedKey = session.world ? JSON.stringify(normalizePlayer(session.world.player)) : "",
   lastConfirmedEpoch = session.world ? 0 : -1,
   lastRelocatedFromEpoch = -1,
+  rejectedSaveKey = "",
+  rejectedSaveEpoch = -1,
   inFlightKey = "",
   lastSaveError = "";
 interface PendingSaveEntry {
@@ -497,6 +500,7 @@ function startSavePump() {
               }
               continue;
             }
+            rejectedSaveKey = "";
             lastConfirmedKey = next.key;
             lastConfirmedEpoch = worldEpoch;
             lastSaveError = "";
@@ -509,6 +513,14 @@ function startSavePump() {
             emit("position", next.player);
           }
         } catch (e) {
+          if (!currentContext() || next.epoch !== worldEpoch) continue;
+          if (e instanceof ApiError && (e.status === 409 || e.status === 422)) {
+            rejectedSaveKey = next.key;
+            rejectedSaveEpoch = next.epoch;
+            if (unconfirmedLatest?.key === next.key) unconfirmedLatest = null;
+            notify(e.message);
+            continue;
+          }
           lastConfirmedKey = "";
           lastConfirmedEpoch = -1;
           if (currentContext() && !saveController.signal.aborted) {
@@ -531,6 +543,7 @@ function save(player: Player) {
   }
   const snapshot = normalizePlayer(player);
   const key = JSON.stringify(snapshot);
+  if (rejectedSaveEpoch === worldEpoch && rejectedSaveKey === key) return drainSaveLoop;
   if (
     !pumpingSaves &&
     !latestPendingPlayer &&
@@ -563,6 +576,7 @@ async function confirmSourcePosition(source: Player): Promise<ConfirmStatus> {
   }
   const snapshot = normalizePlayer(source);
   const key = JSON.stringify(snapshot);
+  if (rejectedSaveEpoch === worldEpoch && rejectedSaveKey === key) return "aborted";
   if (
     !pumpingSaves &&
     !latestPendingPlayer &&
@@ -909,16 +923,20 @@ watch(
 watch(() => preferences.musicVolume, volume => game?.setVolume(volume));
 watch(() => session.world, (world, prev) => {
   if (!world || !currentContext()) return;
-  if (world === skipNextWorldSync) {
+  if (toRaw(world) === toRaw(skipNextWorldSync)) {
     skipNextWorldSync = null;
     return;
   }
+  skipNextWorldSync = null;
+  const live = game?.getMapPosition?.() ?? prev?.player;
+  const playerChanged = live && (live.map_key !== world.player.map_key || Math.round(live.tile_x) !== world.player.tile_x
+    || Math.round(live.tile_y) !== world.player.tile_y || live.direction !== world.player.direction);
   const mapChanged =
     chapterMapSignature(world.chapter_map) !==
     chapterMapSignature(prev?.chapter_map);
   if (
     prev &&
-    (world.player.map_key !== prev.player.map_key ||
+    (playerChanged || world.player.map_key !== prev.player.map_key ||
       world.current_chapter_id !== prev.current_chapter_id ||
       mapChanged)
   ) {
@@ -928,6 +946,12 @@ watch(() => session.world, (world, prev) => {
     lastSaveError = "";
     lastConfirmedKey = JSON.stringify(normalizePlayer(world.player));
     lastConfirmedEpoch = worldEpoch;
+    session.setMapPosition(world.player);
+    if (game?.relocateWorld) {
+      game.setStageContext(stageContext.value);
+      void game.relocateWorld(world);
+      return;
+    }
   }
   game?.setRuntime({
     building_access: world.building_access,

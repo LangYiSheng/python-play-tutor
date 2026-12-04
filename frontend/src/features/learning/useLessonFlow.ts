@@ -125,6 +125,7 @@ export interface UseLessonFlowOptions {
   insertedPages: Ref<StudentInsertedPage[]>;
   visitedPages?: Ref<ReadonlySet<number> | number[] | undefined>;
   gatePendingOrFailed?: Ref<boolean>;
+  bypassRequiredGate?: Ref<boolean>;
   onSelectSlidePage: (pageNo: number) => void;
 }
 
@@ -436,6 +437,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   );
 
   const gateBlocked = computed(() => {
+    if (options.bypassRequiredGate?.value) return false;
     const ex = activeExercise.value;
     if (!ex) return false;
     return (
@@ -656,6 +658,7 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     items: LessonFlowItem[],
     beforeIndex: number,
   ): LessonFlowExerciseItem | null {
+    if (options.bypassRequiredGate?.value) return null;
     const limit = Math.min(Math.max(0, beforeIndex), items.length);
     for (let i = 0; i < limit; i++) {
       const candidate = items[i];
@@ -770,13 +773,15 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       (item) => item.kind === "slide" && item.pageNo === pageNo,
     );
     if (idx < 0) {
-      const blocker = items.find(
-        (item): item is LessonFlowExerciseItem =>
-          item.kind === "exercise" &&
-          item.required &&
-          !item.progress.completed &&
-          item.afterPageNo < pageNo,
-      );
+      const blocker = options.bypassRequiredGate?.value
+        ? null
+        : items.find(
+            (item): item is LessonFlowExerciseItem =>
+              item.kind === "exercise" &&
+              item.required &&
+              !item.progress.completed &&
+              item.afterPageNo < pageNo,
+          );
       if (blocker) {
         blockAtRequiredExercise(blocker);
         return false;
@@ -841,7 +846,11 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       return false;
     }
 
-    if (activeExerciseId.value === null && !activeSummary.value) {
+    if (
+      !options.bypassRequiredGate?.value &&
+      activeExerciseId.value === null &&
+      !activeSummary.value
+    ) {
       const curPageNo = activeSlidePageNo.value;
       const blockerByPage = items.find(
         (item): item is LessonFlowExerciseItem =>
@@ -856,6 +865,19 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       }
     }
     return true;
+  }
+
+  if (options.bypassRequiredGate) {
+    watch(
+      () => options.bypassRequiredGate?.value,
+      (bypass) => {
+        if (bypass) {
+          gateBlockedExerciseId.value = null;
+        } else {
+          enforceCurrentPositionGate();
+        }
+      },
+    );
   }
 
   function restoreToExercise(pageId: number): boolean {

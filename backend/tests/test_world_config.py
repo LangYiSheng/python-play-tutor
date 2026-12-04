@@ -323,3 +323,25 @@ def test_paused_chapter_skipped_first_chapter_and_empty_open_chapters(client, db
         headers=student["headers"],
     )
     assert empty_travel.status_code == 409 and "暂无开放章节" in empty_travel.json()["detail"]
+
+
+def test_fixed_town_hub_collision_and_meta_navgrid_match_at_crystal_pillar_south(client, student, classroom):
+    import json
+    from app.chapter_maps import outdoor_reachable
+    from app.config import ROOT
+
+    tmap = json.loads((ROOT / "frontend/public/assets/maps/town_hub.json").read_text(encoding="utf-8"))
+    meta = json.loads((ROOT / "frontend/public/assets/maps/town_hub_meta.json").read_text(encoding="utf-8"))
+    w, h = tmap["width"], tmap["height"]
+    assert (meta["width"], meta["height"]) == (w, h)
+    coll = next(layer["data"] for layer in tmap["layers"] if layer["name"] == "collision")
+    nav = meta["navGrid"]
+    for idx in range(w * h):
+        assert bool(coll[idx]) == (nav[idx] == 9), f"Mismatch at tile ({idx % w}, {idx // w})"
+
+    # Crystal pillar landing (32,23) walking south: (32,23..25) reachable, (32,26) blocked by plaza bench
+    for ty in (23, 24, 25):
+        assert outdoor_reachable(None, 32, ty) is True
+    assert outdoor_reachable(None, 32, 26) is False
+    assert position(client, student, classroom, "town_hub", 32, 25).status_code == 200
+    assert position(client, student, classroom, "town_hub", 32, 26).status_code == 422

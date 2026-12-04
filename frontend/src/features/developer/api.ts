@@ -17,6 +17,10 @@ export function experienceApi(classroomId: number, teacherPreview: boolean) {
     overview: () => api.get<ExperienceOverview>(`${base}${query}`),
     openContent: (body: OpenContentInput) =>
       api.post<ContentDestination>(`${base}/open`, { ...scope, ...body }),
+    demoPassMutation: (enabled: boolean) => ({
+      path: `${base}/demo-pass`,
+      body: { ...scope, enabled },
+    }),
     jumpChapterMutation: (chapterId: number, landmark: LandmarkKey = "south_gate") => ({
       path: `${base}/chapter`,
       body: { ...scope, chapter_id: chapterId, landmark },
@@ -29,6 +33,10 @@ export function experienceApi(classroomId: number, teacherPreview: boolean) {
       if (!chapterIds.length) throw new Error("请至少选择一个要重置的章节");
       return { path: `${base}/reset-chapters`, body: { ...scope, chapter_ids: [...chapterIds] } };
     },
+    resetActivityMutation: (activityId: string) => ({
+      path: `${base}/reset-activity`,
+      body: { ...scope, activity_id: activityId },
+    }),
     saveCheckpoint: (body: CheckpointInput) =>
       api.post(`${base}/checkpoints`, { ...scope, ...body }),
     previewCheckpoint: (id: string) =>

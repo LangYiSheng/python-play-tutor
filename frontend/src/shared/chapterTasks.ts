@@ -25,6 +25,8 @@ export interface ChapterTask {
   completed: boolean;
   locked: boolean;
   lock_reason: string | null;
+  draft_preview?: boolean;
+  demo_bypassed?: boolean;
   handed_in?: boolean;
   grading_status?: 'grading' | 'attention' | 'graded' | null;
   current: number;

@@ -54,8 +54,24 @@ it('opens an authorized activity at the requested question without marking progr
   await w.get('#developer-question').setValue('2');
   await w.findAll('button').find(b => b.text() === '打开活动')!.trigger('click');
   await flushPromises();
-  expect(post).toHaveBeenCalledExactlyOnceWith('/dev/experience/open', { classroom_id: 2, kind: 'activity', target: 'practice', page_no: 1, question_no: 2, video_time: 0 });
+  expect(post).toHaveBeenCalledExactlyOnceWith('/dev/experience/open', { classroom_id: 2, kind: 'activity', target: 'practice', chapter_id: 179, page_no: 1, question_no: 2, video_time: 0 });
   expect(navigate).toHaveBeenCalledWith({ kind: 'practice', activity_id: 'practice', question_no: 2 });
+});
+
+it('applies the spawn mutation and closes the panel only on success', async () => {
+  const session = useSession();
+  const mutate = vi.spyOn(session, 'applyWorldMutation').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const open = vi.spyOn(session, 'open');
+  const w = await tool();
+  const spawn = w.findAll('button').find(button => button.text() === '回到小镇出生点')!;
+  await spawn.trigger('click');
+  await flushPromises();
+  expect(open).not.toHaveBeenCalled();
+  expect(w.get('[role="alert"]').text()).toContain('返回出生点未完成');
+  await spawn.trigger('click');
+  await flushPromises();
+  expect(mutate).toHaveBeenLastCalledWith({ path: '/dev/experience/spawn', body: { classroom_id: 2 } });
+  expect(open).toHaveBeenCalledExactlyOnceWith(null);
 });
 
 it('ignores a late content response after switching account', async () => {
@@ -65,6 +81,7 @@ it('ignores a late content response after switching account', async () => {
   const w = await tool('content');
   await choose(w, '#developer-activity', '练习');
   await w.findAll('button').find(b => b.text() === '打开活动')!.trigger('click');
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
   session.user = { ...session.user!, id: 8 };
   await flushPromises();
   finish({ workspace: { kind: 'practice', activity_id: 'practice' } });
@@ -74,7 +91,7 @@ it('ignores a late content response after switching account', async () => {
 
 it('jumps directly to a locked chapter and warps to town landmarks from stage control', async () => {
   const session = useSession();
-  const restart = vi.spyOn(session, 'restartCurrentClassroom').mockResolvedValue(true);
+  const restart = vi.spyOn(session, 'applyWorldMutation').mockResolvedValue(true);
   const open = vi.spyOn(session, 'open');
   const w = await tool('stage');
   const rows = w.findAll('.developer-stage-row');
@@ -97,7 +114,7 @@ it('jumps directly to a locked chapter and warps to town landmarks from stage co
 
 it('resets a single chapter from stage control after inline confirmation', async () => {
   const session = useSession();
-  const restart = vi.spyOn(session, 'restartCurrentClassroom').mockResolvedValue(true);
+  const restart = vi.spyOn(session, 'applyWorldMutation').mockResolvedValue(true);
   const w = await tool('stage');
   await w.findAll('.developer-stage-row')[0]!.findAll('button').find(b => b.text().includes('重置本章'))!.trigger('click');
   expect(restart).not.toHaveBeenCalled();
@@ -106,5 +123,19 @@ it('resets a single chapter from stage control after inline confirmation', async
   expect(restart).toHaveBeenCalledWith({
     path: '/dev/experience/reset-chapters',
     body: { classroom_id: 2, chapter_ids: [179] },
+  });
+});
+
+it('restarts only the selected preview activity after confirmation', async () => {
+  const session = useSession();
+  session.user = { ...session.user!, town_preview: true };
+  const mutate = vi.spyOn(session, 'applyWorldMutation').mockResolvedValue(true);
+  const w = await tool('content');
+  await choose(w, '#developer-activity', '练习');
+  await w.findAll('button').find(b => b.text() === '重来')!.trigger('click');
+  expect(mutate).not.toHaveBeenCalled();
+  await w.findAll('button').find(b => b.text() === '确认重来')!.trigger('click');
+  expect(mutate).toHaveBeenCalledExactlyOnceWith({
+    path: '/teacher-town/experience/reset-activity', body: { classroom_id: 2, activity_id: 'practice' },
   });
 });

@@ -174,6 +174,7 @@
                 : null
             "
             :gate-blocked="lessonFlow.gateBlocked.value"
+            :allow-demo-skip="session.demoPass"
             :has-next="!insertedPagesBlocked && lessonFlow.hasNext.value"
             :draft-cache="inlineDraftCache"
             :storage-key-prefix="readingKey"
@@ -637,6 +638,7 @@ const lessonFlow = useLessonFlow({
   insertedPages,
   visitedPages: outlineVisitedPages,
   gatePendingOrFailed: insertedPagesBlocked,
+  bypassRequiredGate: computed(() => session.demoPass),
   onSelectSlidePage: (pageNo) => selectPage(pageNo),
 });
 

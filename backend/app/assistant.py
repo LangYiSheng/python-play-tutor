@@ -27,7 +27,7 @@ from .content_relations import material_in_chapter
 from .db import SessionLocal, get_db
 from .course_assistant import ensure_enabled
 from .integration_models import AssistantCall, AssistantSession
-from .models import Classroom, User
+from .models import Classroom, TownPreviewStudent, User
 from .assistant_context import MessageInput, LocalTextRetrieval, build_context, state_text, system_prompt, TEMPLATE_VERSION  # noqa: F401
 from .assistant_runtime import AgentFactory, serialise, restore_messages, complete_history, count_tokens
 from .assistant_settings import configuration, model_kwargs
@@ -220,20 +220,42 @@ def reserve_call(
         else_=AssistantCall.tokens,
     )
     available = maximum
-    for field, value, requests, tokens in [
-        (AssistantCall.user_id, user.id, config["user_daily_requests"], int(os.getenv("REBORN_AI_USER_DAILY_TOKENS", "120000"))),
-        (AssistantCall.classroom_id, session.classroom_id, int(os.getenv("REBORN_AI_CLASS_DAILY_REQUESTS", "100")), int(os.getenv("REBORN_AI_CLASS_DAILY_TOKENS", "1200000"))),
-    ]:
+    is_preview = db.get(TownPreviewStudent, user.id) is not None
+    if is_preview:
+        raw_preview_cap = os.getenv("REBORN_AI_PREVIEW_DAILY_REQUESTS")
+        preview_requests = (
+            int(raw_preview_cap.strip())
+            if raw_preview_cap is not None and raw_preview_cap.strip().isdigit()
+            else max(200, int(config["user_daily_requests"]))
+        )
+        preview_tokens = int(os.getenv("REBORN_AI_PREVIEW_DAILY_TOKENS", "1200000"))
         row_count, used_tokens = db.execute(
             select(
                 func.count(AssistantCall.id),
                 func.coalesce(func.sum(effective_tokens), 0),
-            ).where(field == value, AssistantCall.created_at >= today)
+            ).where(AssistantCall.user_id == user.id, AssistantCall.created_at >= today)
         ).one()
         used = int(used_tokens or 0)
-        available = min(available, tokens - used)
-        if int(row_count or 0) >= requests or available < minimum:
-            raise HTTPException(429, "今日助教预算不足，请联系教师")
+        available = min(available, preview_tokens - used)
+        if int(row_count or 0) >= preview_requests or available < minimum:
+            raise HTTPException(429, "今日教师体验助教演示额度已用尽")
+    else:
+        preview_user_ids = select(TownPreviewStudent.student_user_id)
+        for field, value, requests, tokens, exclude_preview in [
+            (AssistantCall.user_id, user.id, config["user_daily_requests"], int(os.getenv("REBORN_AI_USER_DAILY_TOKENS", "120000")), False),
+            (AssistantCall.classroom_id, session.classroom_id, int(os.getenv("REBORN_AI_CLASS_DAILY_REQUESTS", "100")), int(os.getenv("REBORN_AI_CLASS_DAILY_TOKENS", "1200000")), True),
+        ]:
+            stmt = select(
+                func.count(AssistantCall.id),
+                func.coalesce(func.sum(effective_tokens), 0),
+            ).where(field == value, AssistantCall.created_at >= today)
+            if exclude_preview:
+                stmt = stmt.where(~AssistantCall.user_id.in_(preview_user_ids))
+            row_count, used_tokens = db.execute(stmt).one()
+            used = int(used_tokens or 0)
+            available = min(available, tokens - used)
+            if int(row_count or 0) >= requests or available < minimum:
+                raise HTTPException(429, "今日助教预算不足，请联系教师")
     if db.scalar(select(AssistantCall.id).where(AssistantCall.session_id == session.id, AssistantCall.status.in_(["running", "cancel_requested"]))):
         raise HTTPException(409, "当前会话已有回复，请等待或取消")
     deadline_at = (now_utc + timedelta(seconds=effective_timeout + 30)).isoformat()

@@ -269,14 +269,14 @@
           <span>已完成本节随堂练习</span>
         </span>
       </template>
-      <template v-else-if="!page.required">
+      <template v-else-if="!page.required || allowDemoSkip">
         <button
           v-if="hasNext !== false"
           type="button"
           class="town-secondary inline-skip-next"
           @click="emit('skipNext')"
         >
-          暂不作答，继续下一页
+          {{ page.required ? "演示通行 · 跳过继续下一页" : "暂不作答，继续下一页" }}
         </button>
       </template>
       <span v-else class="inline-required-footer-hint">
@@ -321,6 +321,7 @@ const props = withDefaults(
     page: StudentInsertedPage;
     knowledgePointTitle?: string | null;
     gateBlocked?: boolean;
+    allowDemoSkip?: boolean;
     hasNext?: boolean;
     draftCache?: Map<string, InlineDraftRecord>;
     storageKeyPrefix?: string;
@@ -336,6 +337,7 @@ const props = withDefaults(
   {
     knowledgePointTitle: null,
     gateBlocked: false,
+    allowDemoSkip: false,
     hasNext: true,
     draftCache: undefined,
     storageKeyPrefix: undefined,

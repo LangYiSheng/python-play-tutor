@@ -471,6 +471,28 @@ describe("inline exercise living textbook flow", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("lets a teacher with demo pass continue past an unanswered required page", async () => {
+    setupDefaultFetch();
+    const session = useSession();
+    session.user = { ...session.user!, town_preview: true };
+    session.world = { ...session.world!, demo_pass: true };
+    vi.spyOn(api, "get").mockImplementation(async path => {
+      if (path.startsWith("/materials/201?")) return createMaterial();
+      if (path.includes("/inserted-pages")) return createInsertedPayload([createInsertedPage({ required: true, after_page_no: 1 })]);
+      if (path.includes("/narrations")) return { pages: [] };
+      return { available: true };
+    });
+    const post = vi.spyOn(api, "post");
+    const wrapper = await mountWorkspace({ materialId: 201 });
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").exists()).toBe(true);
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
+    expect(post.mock.calls.some(([path]) => path.includes("/attempt"))).toBe(false);
+  });
+
   it("blocks forward navigation on incomplete required exercises while allowing backward review, and marks skipped optional exercises as incomplete", async () => {
     setupDefaultFetch();
     const requiredEx = createInsertedPage({

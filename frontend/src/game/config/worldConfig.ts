@@ -81,6 +81,7 @@ export function stageContextFor(
   chapters: Chapter[],
   tasks?: TaskChapter,
   compiledMap?: ChapterCompiledMap | null,
+  demoPass = false,
 ): WorldStageContext {
   const index = chapters.findIndex(chapter => chapter.id === id);
   const current = chapters[index], previous = chapters[index - 1], next = current && chapters[index + 1];
@@ -89,7 +90,7 @@ export function stageContextFor(
   return {
     chapterId: id, orderIndex: current?.order_index ?? 0, title: current?.title ?? "",
     hasPrev: !!previous, prevLabel: previous?.title ?? "", hasNext: !!next, nextLabel: next?.title ?? "",
-    exitUnlocked: !!next && completed,
+    exitUnlocked: !!next && (demoPass || completed),
     exitBlockedMessage: summary ? `${gate}还没开。本章还需完成：${summary}。` : `完成本章全部必做任务后，${gate}才会开放。`,
   };
 }

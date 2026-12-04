@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from .config import dev_tools_enabled
 from .db import get_db
-from .models import AuthSession, Classroom, TownPreviewStudent, User
+from .models import AuthSession, Classroom, TownPreviewStudent, User, WorldFlag
 from .account_ids import normalize_student_id
 from .password_policy import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 
@@ -98,6 +98,11 @@ def current_user(request: Request, credentials: Annotated[HTTPAuthorizationCrede
                 or as_utc(teacher_session.expires_at) <= now):
             raise HTTPException(401, "体验会话已结束，请从教师工作台重新进入")
         preview_classroom(db, preview)
+        setattr(user, "_preview_classroom_id", preview.classroom_id)
+        setattr(user, "_preview_teacher_token_hash", preview_teacher_token_hash)
+    else:
+        setattr(user, "_preview_classroom_id", None)
+        setattr(user, "_preview_teacher_token_hash", None)
     if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}:
         raise HTTPException(403, "请先修改初始密码")
     return user
@@ -270,6 +275,8 @@ def logout(
         .execution_options(populate_existing=True)
     )
     if session:
+        if user.role in ("admin", "teacher"):
+            db.execute(delete(WorldFlag).where(WorldFlag.key == f"dev_demo_pass:{current_token_hash[:32]}"))
         db.delete(session)
     db.commit()
     return {"ok": True}

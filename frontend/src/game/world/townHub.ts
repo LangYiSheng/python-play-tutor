@@ -14,6 +14,7 @@ import {
   worldConfig,
   type WorldPortal,
 } from "../config/worldConfig";
+import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
 import { SRW_WATER_ANIM_KEY, textureKey } from "./assets";
@@ -291,6 +292,47 @@ export function hitsColliderGrid(
   return false;
 }
 
+export function pixelToTownTile(
+  px: number,
+  py: number,
+  metaWidth: number,
+  metaHeight: number,
+): { tileX: number; tileY: number } {
+  const tileX = Math.max(0, Math.min(metaWidth - 1, Math.floor(px / TILE)));
+  const tileY = Math.max(0, Math.min(metaHeight - 1, Math.floor((py - 3) / TILE)));
+  return { tileX, tileY };
+}
+
+/**
+ * 4-way BFS connectivity from spawn over walkable navGrid cells (`cell !== 9`),
+ * mirroring backend `outdoor_reachable` / `reachable_cells` / `_connected`.
+ */
+export function computeReachableTownTiles(
+  width: number,
+  height: number,
+  spawnX: number,
+  spawnY: number,
+  navGrid: readonly number[],
+): Uint8Array {
+  const cells = reachableFromAnchor({ x: spawnX, y: spawnY }, width, height, (x, y) => navGrid[y * width + x] === 9);
+  const reachable = new Uint8Array(width * height);
+  for (const index of cells) reachable[index] = 1;
+  return reachable;
+}
+
+export function hitsTownPlayerCollider(
+  px: number,
+  py: number,
+  grid: ColliderSpatialGrid,
+  metaWidth: number,
+  metaHeight: number,
+  reachableTiles: Uint8Array,
+): boolean {
+  if (hitsColliderGrid(px, py, grid)) return true;
+  const { tileX, tileY } = pixelToTownTile(px, py, metaWidth, metaHeight);
+  return reachableTiles[tileY * metaWidth + tileX] !== 1;
+}
+
 export function stepSmoothPosition(
   px: number,
   py: number,
@@ -309,11 +351,13 @@ export function stepSmoothPosition(
     } else if (dy === 0) {
       for (let nudge = 1; nudge <= 5; nudge += 1) {
         if (!hits(nx + dx, ny - nudge)) {
-          ny -= Math.min(Math.abs(dx) * 0.85, nudge);
+          const nextNy = ny - Math.min(Math.abs(dx) * 0.85, nudge);
+          if (!hits(nx, nextNy)) ny = nextNy;
           break;
         }
         if (!hits(nx + dx, ny + nudge)) {
-          ny += Math.min(Math.abs(dx) * 0.85, nudge);
+          const nextNy = ny + Math.min(Math.abs(dx) * 0.85, nudge);
+          if (!hits(nx, nextNy)) ny = nextNy;
           break;
         }
       }
@@ -326,11 +370,13 @@ export function stepSmoothPosition(
     } else if (dx === 0) {
       for (let nudge = 1; nudge <= 5; nudge += 1) {
         if (!hits(nx - nudge, ny + dy)) {
-          nx -= Math.min(Math.abs(dy) * 0.85, nudge);
+          const nextNx = nx - Math.min(Math.abs(dy) * 0.85, nudge);
+          if (!hits(nextNx, ny)) nx = nextNx;
           break;
         }
         if (!hits(nx + nudge, ny + dy)) {
-          nx += Math.min(Math.abs(dy) * 0.85, nudge);
+          const nextNx = nx + Math.min(Math.abs(dy) * 0.85, nudge);
+          if (!hits(nextNx, ny)) nx = nextNx;
           break;
         }
       }
@@ -338,8 +384,7 @@ export function stepSmoothPosition(
   }
 
   const moved = Math.hypot(nx - px, ny - py) > 0.05;
-  const tileX = Math.max(0, Math.min(metaWidth - 1, Math.floor(nx / TILE)));
-  const tileY = Math.max(0, Math.min(metaHeight - 1, Math.floor((ny - 3) / TILE)));
+  const { tileX, tileY } = pixelToTownTile(nx, ny, metaWidth, metaHeight);
   return { nx, ny, tileX, tileY, moved };
 }
 
@@ -371,6 +416,8 @@ export class TownHubController implements TownHubSurface {
   private readonly worldW: number;
   private readonly worldH: number;
   private readonly colliderGrid: ColliderSpatialGrid;
+  private readonly reachableTiles: Uint8Array;
+  private readonly reachableNavGrid: number[];
   private buildingLabelBases: BuildingLabelBase[] = [];
   private pathVersion = 0;
   private lastTrailSig = "";
@@ -428,12 +475,22 @@ export class TownHubController implements TownHubSurface {
     this.manifest = manifest;
     this.tiledMap = tiledMap;
     this.mapSig = mapSig;
-    this.worldW = meta.width * TILE;
-    this.worldH = meta.height * TILE;
+    this.worldW = this.meta.width * TILE;
+    this.worldH = this.meta.height * TILE;
     this.colliderGrid = createColliderSpatialGrid(
-      meta.colliders,
+      this.meta.colliders,
       this.worldW,
       this.worldH,
+    );
+    this.reachableTiles = computeReachableTownTiles(
+      this.meta.width,
+      this.meta.height,
+      this.meta.spawn.tileX,
+      this.meta.spawn.tileY,
+      meta.navGrid,
+    );
+    this.reachableNavGrid = meta.navGrid.map((cell, idx) =>
+      this.reachableTiles[idx] === 1 ? cell : 9,
     );
   }
 
@@ -1754,7 +1811,7 @@ export class TownHubController implements TownHubSurface {
     if (this.state.paused || this.scene.transitioning) return false;
     const W = this.meta.width;
     const H = this.meta.height;
-    const snapped = nearestWalkableTile(tx, ty, W, H, this.meta.navGrid, 4);
+    const snapped = nearestWalkableTile(tx, ty, W, H, this.reachableNavGrid, 4);
     if (!snapped) {
       if (showRipple) this.spawnClickRipple(tx * TILE + 8, ty * TILE + 8, true);
       return false;
@@ -1763,8 +1820,8 @@ export class TownHubController implements TownHubSurface {
       x: Math.max(0, Math.min(W - 1, Math.floor(this.scene.player.x / TILE))),
       y: Math.max(0, Math.min(H - 1, Math.floor((this.scene.player.y - 3) / TILE))),
     };
-    const startSafe = nearestWalkableTile(start.x, start.y, W, H, this.meta.navGrid, 2) ?? start;
-    const rawPath = findRoadWeightedPath(startSafe, snapped, W, H, this.meta.navGrid);
+    const startSafe = nearestWalkableTile(start.x, start.y, W, H, this.reachableNavGrid, 2) ?? start;
+    const rawPath = findRoadWeightedPath(startSafe, snapped, W, H, this.reachableNavGrid);
     if (!rawPath.length && (startSafe.x !== snapped.x || startSafe.y !== snapped.y)) {
       if (showRipple) this.spawnClickRipple(tx * TILE + 8, ty * TILE + 8, true);
       return false;
@@ -2084,6 +2141,17 @@ export class TownHubController implements TownHubSurface {
     return hitsColliderGrid(px, py, this.colliderGrid);
   }
 
+  private hitsPlayerCollider(px: number, py: number): boolean {
+    return hitsTownPlayerCollider(
+      px,
+      py,
+      this.colliderGrid,
+      this.meta.width,
+      this.meta.height,
+      this.reachableTiles,
+    );
+  }
+
   private movePlayerSmooth(dx: number, dy: number): boolean {
     const step = stepSmoothPosition(
       this.scene.player.x,
@@ -2092,7 +2160,7 @@ export class TownHubController implements TownHubSurface {
       dy,
       this.meta.width,
       this.meta.height,
-      (x, y) => this.hitsCollider(x, y),
+      (x, y) => this.hitsPlayerCollider(x, y),
     );
     this.scene.player.setPosition(step.nx, step.ny);
     this.scene.tileX = step.tileX;

@@ -126,12 +126,13 @@ def evaluate_activity_task(
         total = len(fixed_qids)
         current = sum(1 for qid in fixed_qids if qid in accepted)
         complete = bool(total) and binding_valid and current == total
+    published = activity.content.get("published", True) is not False
     return {
         "id": activity.id,
         "activity_id": activity.id,
         "title": activity.title,
         "kind": kind,
-        "required": kind == "assessment" or activity.content.get("required", True),
+        "required": False if not published else (kind == "assessment" or activity.content.get("required", True)),
         "completed": complete,
         "locked": False,
         "handed_in": handed_in,
@@ -140,6 +141,7 @@ def evaluate_activity_task(
         "current": current,
         "total": total,
         "unit": "题",
+        **({"draft_preview": True} if not published else {}),
     }
 
 
@@ -296,18 +298,24 @@ def _assemble_chapter_state(
     reading_evidence_by_mid: Mapping[int, dict],
     ordered_activities: Sequence[Activity],
     tasks_by_aid: Mapping[str, dict[str, Any]],
+    *,
+    bypass_locks: bool = False,
 ) -> dict[str, Any]:
     tasks = [reading_task(link, material, reading_evidence_by_mid.get(material.id, {})) for link, material in materials]
     readings_pending = any(t["required"] and not t["completed"] for t in tasks)
     practice_pending = False
     for activity in ordered_activities:
         task = dict(tasks_by_aid[activity.id])
+        is_draft_preview = bool(task.get("draft_preview"))
         if not task["completed"] and not task["handed_in"]:
             reason = "请先完成本章必读资料" if readings_pending else None
             if not reason and practice_pending and task["kind"] == "assessment":
                 reason = "请先完成本章必做练习"
-            task.update(locked=bool(reason), lock_reason=reason)
-        if task["kind"] != "assessment" and task["required"] and not task["completed"]:
+            if bypass_locks or is_draft_preview:
+                task.update(locked=False, lock_reason=reason, **({"demo_bypassed": True} if bypass_locks and reason else {}))
+            else:
+                task.update(locked=bool(reason), lock_reason=reason)
+        if not is_draft_preview and task["kind"] != "assessment" and task["required"] and not task["completed"]:
             practice_pending = True
         tasks.append(task)
     return {
@@ -319,7 +327,7 @@ def _assemble_chapter_state(
     }
 
 
-def _load_chapter_definitions(db, room, chapter_ids: Sequence[int]):
+def _load_chapter_definitions(db, room, chapter_ids: Sequence[int], *, include_draft_activities: bool = False):
     materials_by_chapter: dict[int, list[tuple[MaterialChapter, Material]]] = defaultdict(list)
     for link, material in db.execute(
         select(MaterialChapter, Material)
@@ -348,10 +356,10 @@ def _load_chapter_definitions(db, room, chapter_ids: Sequence[int]):
 
     by_chapter: dict[int, list[Activity]] = defaultdict(list)
     for act in raw_activities:
-        if act.content.get("published", True):
+        if include_draft_activities or act.content.get("published", True):
             by_chapter[act.chapter_id].append(act)
     for cid, acts in by_chapter.items():
-        acts.sort(key=lambda a: (a.kind == "assessment", a.content.get("order_index", 0), a.id))
+        acts.sort(key=lambda a: (a.kind == "assessment", a.content.get("published", True) is False, a.content.get("order_index", 0), a.id))
     return materials_by_chapter, by_chapter
 
 
@@ -362,11 +370,15 @@ def chapters_state_batch(
     chapters: Sequence[Chapter],
     *,
     include_draft_answers: bool = True,
+    include_draft_activities: bool = False,
+    bypass_locks: bool = False,
 ) -> list[dict[str, Any]]:
     if not chapters:
         return []
     chapter_ids = [chapter.id for chapter in chapters]
-    materials_by_chapter, activities_by_chapter = _load_chapter_definitions(db, room, chapter_ids)
+    materials_by_chapter, activities_by_chapter = _load_chapter_definitions(
+        db, room, chapter_ids, include_draft_activities=include_draft_activities
+    )
 
     reading_by_chapter: dict[int, dict[int, dict]] = defaultdict(dict)
     if materials_by_chapter:
@@ -392,13 +404,21 @@ def chapters_state_batch(
             reading_by_chapter[chapter.id],
             activities_by_chapter[chapter.id],
             tasks_by_aid,
+            bypass_locks=bypass_locks,
         )
         for chapter in chapters
     ]
 
 
-def chapter_state(db, user, room, chapter):
-    return chapters_state_batch(db, user, room, [chapter])[0]
+def chapter_state(db, user, room, chapter, *, include_draft_activities: bool = False, bypass_locks: bool = False):
+    return chapters_state_batch(
+        db,
+        user,
+        room,
+        [chapter],
+        include_draft_activities=include_draft_activities,
+        bypass_locks=bypass_locks,
+    )[0]
 
 
 def first_incomplete_prerequisite_chapter(

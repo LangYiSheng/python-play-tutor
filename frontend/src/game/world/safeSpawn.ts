@@ -26,7 +26,7 @@ export interface SafeTileInput {
   navGrid?: readonly number[];
 }
 
-function reachableFromAnchor(
+export function reachableFromAnchor(
   anchor: Tile,
   width: number,
   height: number,

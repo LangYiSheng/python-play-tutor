@@ -71,7 +71,7 @@
               class="task-row"
               :title="task.title"
               :icon="categoryIcon"
-              :badge="task.required ? '必做' : undefined"
+              :badge="task.draft_preview ? '草稿预览' : task.required ? '必做' : undefined"
               :completed="task.completed"
               :progress="cardProgress(task)"
               :disabled="task.locked"
@@ -86,7 +86,7 @@
               "
               @click="start(task)"
             >
-              {{ task.required ? "" : "选做 · " }}{{ taskProgress(task) }}
+              {{ task.draft_preview ? "未发布 · " : task.required ? "" : "选做 · " }}{{ task.demo_bypassed ? "演示通行 · " : "" }}{{ taskProgress(task) }}
             </ChapterContentCard>
           </ChapterCardGroup>
           <div v-if="!chapters.length" class="town-empty activity-empty">

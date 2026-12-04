@@ -18,6 +18,35 @@ from app.world_config import load_world_config
 UNLOCK_BATCH_SIZE = 4
 
 
+def preview_session_hash(user):
+    return getattr(user, "_preview_teacher_token_hash", None)
+
+
+def is_preview_student(db, user, classroom_id):
+    if hasattr(user, "_preview_classroom_id"):
+        return user._preview_classroom_id == classroom_id
+    preview = db.get(TownPreviewStudent, user.id)
+    return preview is not None and preview.classroom_id == classroom_id
+
+
+def demo_pass_enabled(db, user, classroom_id, *, is_preview=None):
+    teacher_hash = preview_session_hash(user)
+    if is_preview is None:
+        is_preview = is_preview_student(db, user, classroom_id)
+    if not teacher_hash or not is_preview:
+        return False
+    return db.get(WorldFlag, (user.id, classroom_id, f"dev_demo_pass:{teacher_hash[:32]}")) is not None
+
+
+def set_demo_pass(db, user, classroom_id, enabled):
+    key = f"dev_demo_pass:{preview_session_hash(user)[:32]}"
+    row = db.get(WorldFlag, (user.id, classroom_id, key))
+    if enabled and row is None:
+        db.add(WorldFlag(user_id=user.id, classroom_id=classroom_id, key=key))
+    elif not enabled and row is not None:
+        db.delete(row)
+
+
 def set_stage_override(db, user_id, classroom_id, chapter_id):
     db.execute(delete(WorldFlag).where(WorldFlag.user_id == user_id, WorldFlag.classroom_id == classroom_id,
                                        WorldFlag.key.like("dev_stage_override:%")))
@@ -27,7 +56,7 @@ def set_stage_override(db, user_id, classroom_id, chapter_id):
 
 def dev_override_chapter_id(db, user, classroom_id, open_ids: set[int] | None, *, is_preview: bool | None = None) -> int | None:
     if is_preview is None:
-        is_preview = db.get(TownPreviewStudent, user.id) is not None
+        is_preview = is_preview_student(db, user, classroom_id)
     if not dev_tools_enabled() and not is_preview:
         return None
     keys = list(
@@ -93,9 +122,12 @@ class ChapterWorld:
     chapters: list[Chapter]
     position: PlayerPosition | None
     override: int | None
+    demo_pass: bool = False
 
     @cached_property
     def progression(self):
+        if self.demo_pass:
+            return [c.id for c in self.chapters], {}
         return chapter_unlock_status(self.db, self.user, self.room, self.released)
 
     @property
@@ -109,11 +141,11 @@ class ChapterWorld:
     @cached_property
     def chapter(self):
         saved = self.position.chapter_id if self.position else None
-        first = self.released[0] if self.released else None
+        first = self.released[0] if self.released else (self.chapters[0] if self.demo_pass and self.chapters else None)
         if saved is None or (first and saved == first.id):
             return first
         if saved == self.override:
-            return next(c for c in self.chapters if c.id == saved)
+            return next((c for c in self.chapters if c.id == saved), first)
         allowed = list(self.unlocked)
         if self.override is not None and self.override not in allowed:
             allowed.append(self.override)
@@ -124,11 +156,13 @@ class ChapterWorld:
     def fast_chapter(self):
         """Resolve active chapter for position saves without task progression queries when saved chapter is still valid."""
         saved = self.position.chapter_id if self.position else None
-        first = self.released[0] if self.released else None
+        first = self.released[0] if self.released else (self.chapters[0] if self.demo_pass and self.chapters else None)
         if saved is None or (first and saved == first.id):
             return first
         if saved == self.override:
             return next((c for c in self.chapters if c.id == saved), None)
+        if self.demo_pass and any(c.id == saved for c in self.chapters):
+            return next(c for c in self.chapters if c.id == saved)
         if any(c.id == saved for c in self.released):
             return next(c for c in self.released if c.id == saved)
         return self.chapter
@@ -149,12 +183,12 @@ class ChapterWorld:
         ch = self.chapter if active_chapter is None else active_chapter
         chapter_id = ch.id if ch else None
         rev = ch.map_revision if ch else 1
-        if p and p.map_key != "town_hub":
-            return None
         if client_chapter_id is not None and client_chapter_id != chapter_id:
             return "chapter_changed"
         if p and p.chapter_id is not None and p.chapter_id != chapter_id:
             return "chapter_changed"
+        if p and p.map_key != "town_hub":
+            return None
         if client_revision is not None and client_revision != rev:
             return "map_regenerated"
         if p and ((p.map_revision is not None and p.map_revision != rev)
@@ -182,20 +216,40 @@ def resolve_chapter_world(db, user, room, position):
     chapters = open_chapters(db, room)
     released = chapters
     open_ids = {c.id for c in chapters}
-    preview = db.get(TownPreviewStudent, user.id)
-    is_preview = preview is not None and preview.classroom_id == room.id
+    is_preview = is_preview_student(db, user, room.id)
+    demo_pass = demo_pass_enabled(db, user, room.id, is_preview=is_preview)
     override = dev_override_chapter_id(db, user, room.id, None if is_preview else open_ids, is_preview=is_preview)
-    if is_preview and override is not None and override not in open_ids:
-        chapter = db.scalar(select(Chapter).where(Chapter.id == override, Chapter.course_instance_id == room.course_id,
-                                                  Chapter.deleted_at.is_(None)))
+    if is_preview and demo_pass:
+        chapters = list(
+            db.scalars(
+                select(Chapter)
+                .where(
+                    Chapter.course_instance_id == room.course_id,
+                    Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
+                    Chapter.deleted_at.is_(None),
+                )
+                .order_by(Chapter.order_index, Chapter.id)
+            )
+        )
+        if override is not None and not any(c.id == override for c in chapters):
+            override = None
+    elif is_preview and override is not None and override not in open_ids:
+        chapter = db.scalar(
+            select(Chapter).where(
+                Chapter.id == override,
+                Chapter.course_instance_id == room.course_id,
+                Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
+                Chapter.deleted_at.is_(None),
+            )
+        )
         if chapter:
             chapters = sorted([*chapters, chapter], key=lambda c: (c.order_index, c.id))
         else:
             override = None
-    return ChapterWorld(db, user, room, released, chapters, position, override)
+    return ChapterWorld(db, user, room, released, chapters, position, override, demo_pass)
 
 
-def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None):
+def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, commit=True):
     if state is None:
         state = load_chapter_world(db, user, classroom_id)
         relocated_reason = state.outdoor_change()
@@ -211,7 +265,7 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None):
     buildings = {p["building_id"]: {"enabled": True, "unlocked": True, "can_enter": True, "blocked_message": ""}
                  for p in config["portals"] if p.get("building_id")}
     released_ids = {c.id for c in state.released}
-    result = {"story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
+    result = {"demo_pass": state.demo_pass, "story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
               "unlocked_chapter_ids": state.unlocked,
               "chapter_map": {"chapter_id": current_chapter_id, **map_summary(chapter),
                               "map_compiled": chapter.map_compiled if chapter else None, "relocated_reason": relocated_reason},
@@ -221,5 +275,6 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None):
               "interactions": [], "chapters": [{"id": c.id, "title": c.title, "available": True, "order_index": c.order_index,
                                                 **({"preview_only": True} if c.id not in released_ids else {}),
                                                 **map_summary(c)} for c in state.chapters]}
-    db.commit()
+    if commit:
+        db.commit()
     return result

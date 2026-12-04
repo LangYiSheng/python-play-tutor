@@ -223,20 +223,22 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 
 ### 体验开发工具
 
-接口前缀为 /api/dev/experience（仅development且REBORN_DEV_TOOLS=1注册）与 /api/teacher-town/experience（仅教师本人当前班级体验学生）。每次校验classroom_id和认证归属，教师原身份/其他学生/其他班级不能借用；不存在或非本人检查点404，非法选择422，状态过期/待判题/助教进行中409。所有操作不调用模型。
+接口前缀为 /api/dev/experience（仅development且REBORN_DEV_TOOLS=1注册）与 /api/teacher-town/experience（仅教师本人当前班级体验学生）。每次校验classroom_id和认证归属，教师原身份/其他学生/其他班级不能借用；不存在或非本人检查点404，非法选择422，状态过期/待判题/助教进行中409。所有操作不调用模型。教师体验开启演示通行后，`/world` 与 `/chapter-tasks` 返回 `demo_pass: true`。活动条目通过 `draft_preview` 标识草稿，通过 `demo_bypassed` 标识已放行的任务锁。
 
 | 方法与路径 | 契约 |
 | --- | --- |
-| GET 空路径 | 传入 `classroom_id`，返回当前所在章节、角色位置、快捷地标、章节开放/解锁与必做进度摘要、资料与活动定位信息和检查点摘要。 |
-| POST /chapter | 传入 `classroom_id,chapter_id,landmark?`，核对该章已发布并已到开放时间后直接切换至目标章落点（支持跨常规顺序锁直达，供开发与教师体验验收）。 |
-| POST /warp | 传入 `classroom_id,landmark(south_gate\|crystal_pillar\|east_gate\|library\|workshop\|arena\|mayor_hall),chapter_id?`，在当前或指定开放章内瞬移至目标地标或建筑入口。 |
-| POST /reset-chapters | 传入 `classroom_id` 与非空 `chapter_ids`，按指定章节重置本人进度并校对落点。响应保留 `deleted`，并在 `cleared_scope` 中返回章节、活动、独占资料和可清理的旧题目草稿 ID。待判题或助教进行中返回 409。 |
-| POST /open | classroom_id、kind=material/activity、target、page_no/question_no（从1）、video_time（秒）；按正常学习权限返回workspace描述，不写完成记录。 |
+| GET 空路径 | 传入 `classroom_id`，返回当前所在章节、角色位置、快捷地标、章节开放/解锁与必做进度摘要、资料与活动定位信息、演示通行状态和检查点摘要。教师体验目录含未发布章和草稿活动，普通开发目录只含已开放内容。 |
+| POST /chapter | 传入 `classroom_id,chapter_id,landmark?`，普通开发账号可直达已开放章，教师体验可直达本课程未发布章，返回最新 `world`。 |
+| POST /warp | 传入 `classroom_id,landmark(south_gate\|crystal_pillar\|east_gate\|library\|workshop\|arena\|mayor_hall),chapter_id?`，在可定位的章节内瞬移至地标或建筑入口，返回最新 `world`。 |
+| POST /demo-pass | 教师体验专用。传入 `classroom_id,enabled`，返回 `demo_pass,world`。通行标志绑定教师后台登录会话，刷新后保留，教师退登后失效。关闭时清除章节直达标志，将处于未开放或未解锁章的角色送回可进入的章节。 |
+| POST /reset-activity | 教师体验专用。传入 `classroom_id,activity_id`，重置该练习或测验，保留资料阅读、其他活动及通行状态。返回 `deleted,cleared_scope,world`，其中 `world` 包含重置后的章节解锁状态。 |
+| POST /reset-chapters | 传入 `classroom_id` 与非空 `chapter_ids`，按指定章节重置本人进度并校对落点。返回最新 `world`、`deleted`，并在 `cleared_scope` 中返回章节、活动、独占资料和可清理的旧题目草稿 ID。待判题或助教进行中返回 409。 |
+| POST /open | 传入 `classroom_id,kind,target` 与可选 `chapter_id,page_no,question_no,video_time`。在同一事务中校验目标、同步角色所在章，返回 `workspace,world`。普通开发账号打开已开放但尚未解锁的章节资料时，若无该章直达标志，保留原落点。 |
 | POST /checkpoints | classroom_id、name（1–80字）、client_state（最多256KB）、可选UUID request_id；每班每人20个上限，同request_id重试返回同id。服务端生成体验快照，不接受客户端任务/成绩状态。 |
 | GET /checkpoints/{id}/preview | 核对本人班级和定义指纹，返回 `name,expected`。 |
 | POST /checkpoints/{id}/restore | classroom_id、expected；状态/定义变化409，校验地图合法点，恢复本人体验记录并返回client_state。客户端只恢复本人班级的read/draft缓存键。 |
 | DELETE /checkpoints/{id} | classroom_id查询；仅删除本人检查点。 |
-| POST /spawn | 回到本人当前班级的出生点。 |
+| POST /spawn | 回到本人当前班级的出生点，返回最新 `world`。客户端在当前游戏实例中应用新落点，成功后关闭工具面板。 |
 
 检查点保存角色位置和客户端阅读位置、草稿。恢复前须核对地图与定义指纹和本人当前体验状态。服务器保存的学习参与、提交、试卷、成绩和助教历史独立保留。
 

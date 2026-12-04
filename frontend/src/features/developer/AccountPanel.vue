@@ -101,7 +101,7 @@ function restart() {
   if (!confirming.value || (scope.value === "chapters" && !selectedChapterIds.value.length)) return;
   return action.run("reset", async ({ client, current }) => {
     const completed = scope.value === "chapters"
-      ? await session.restartCurrentClassroom(client.resetChaptersMutation(selectedChapterIds.value))
+      ? await session.applyWorldMutation(client.resetChaptersMutation(selectedChapterIds.value))
       : await session.restartCurrentClassroom();
     if (!current()) return;
     if (!completed) throw new Error("学生进度重置未完成，请重试。");

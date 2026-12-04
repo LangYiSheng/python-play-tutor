@@ -148,7 +148,7 @@ def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
     land(position, target, geometry(target)[landing])
     if state.override is not None and target.id != state.override:
         set_stage_override(db, user.id, body.classroom_id, None)
-        if state.override not in state.unlocked and state.override not in state.blockers:
+        if not state.demo_pass and state.override not in state.unlocked and state.override not in state.blockers:
             state.chapters = [ch for ch in state.chapters if ch.id != state.override]
     state.chapter = target
     payload = world_payload(db, user, body.classroom_id, state=state)

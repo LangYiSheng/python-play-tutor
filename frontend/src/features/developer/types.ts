@@ -1,4 +1,4 @@
-import type { Player, Workspace } from "../../shared/types";
+import type { Player, Workspace, World } from "../../shared/types";
 import type { ExperienceClientState } from "../../shared/devTools";
 
 export type DeveloperTab = "stage" | "content" | "progress" | "map-debug";
@@ -23,6 +23,8 @@ export interface ExperienceChapter {
   order_index?: number;
   title: string;
   available: boolean;
+  accessible?: boolean;
+  preview_only?: boolean;
   status: string;
   unlocked?: boolean;
   required_done?: number;
@@ -31,6 +33,7 @@ export interface ExperienceChapter {
 }
 
 export interface ExperienceOverview {
+  demo_pass?: boolean;
   current_chapter_id?: number | null;
   player?: Player;
   landmarks?: ExperienceLandmark[];
@@ -49,6 +52,10 @@ export interface ExperienceOverview {
     title: string;
     kind: string;
     published: boolean;
+    draft_preview?: boolean;
+    demo_bypassed?: boolean;
+    locked?: boolean;
+    lock_reason?: string | null;
     questions: number;
   }[];
   checkpoints: { id: string; name: string; created_at: string; valid: boolean }[];
@@ -57,6 +64,7 @@ export interface ExperienceOverview {
 export interface OpenContentInput {
   kind: "material" | "activity";
   target: string;
+  chapter_id?: number;
   page_no: number;
   question_no: number;
   video_time: number;
@@ -70,4 +78,5 @@ export interface CheckpointInput {
 
 export interface ContentDestination {
   workspace: Workspace;
+  world?: World;
 }

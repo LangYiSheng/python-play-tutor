@@ -15,6 +15,7 @@ import type {
 import { createWorkspaceNavigation } from "./navigation";
 import { createWorldPosition } from "./position";
 import { chapterRequirements, type TaskChapter } from "../chapterTasks";
+import { clearChapterCaches, type ClearedChapterScope } from "../devTools";
 import { createExperienceCoordinator } from "./experience";
 import { mediaCache } from "../mediaCache";
 import { pdfCache } from "../pdfCache";
@@ -103,14 +104,18 @@ export const useSession = defineStore("session", () => {
   }
   const taskChapters = ref<TaskChapter[]>([]);
   const tasksLoaded = ref(false);
+  const demoPass = computed(() => Boolean(user.value?.town_preview && world.value?.demo_pass));
   const orderedChapters = computed(() => {
     const activeId = world.value?.current_chapter_id ?? null;
     const worldChapterMeta = new Map(
       (world.value?.chapters ?? []).map((ch) => [ch.id, ch]),
     );
     if (tasksLoaded.value) {
-      return [...taskChapters.value]
-        .filter((ch) => !ch.preview_only || ch.id === activeId)
+      const active = activeId != null ? worldChapterMeta.get(activeId) : undefined;
+      const chapters = active?.preview_only && !taskChapters.value.some(ch => ch.id === activeId)
+        ? [...taskChapters.value, active] : taskChapters.value;
+      return [...chapters]
+        .filter((ch) => !ch.preview_only || ch.id === activeId || demoPass.value)
         .map(({ id, title, order_index, preview_only }) => {
           const meta = worldChapterMeta.get(id);
           return {
@@ -128,11 +133,11 @@ export const useSession = defineStore("session", () => {
     }
     const chapters = new Map<number, Chapter>();
     for (const { id, title, order_index, preview_only } of taskChapters.value) {
-      if (preview_only && id !== activeId) continue;
+      if (preview_only && id !== activeId && !demoPass.value) continue;
       chapters.set(id, { id, title, order_index, available: true, ...(preview_only ? { preview_only: true } : {}) });
     }
     for (const chapter of world.value?.chapters ?? []) {
-      if (chapter.available && (!chapter.preview_only || chapter.id === activeId)) chapters.set(chapter.id, chapter);
+      if (chapter.available && (!chapter.preview_only || chapter.id === activeId || demoPass.value)) chapters.set(chapter.id, chapter);
       else chapters.delete(chapter.id);
     }
     return [...chapters.values()].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
@@ -141,6 +146,10 @@ export const useSession = defineStore("session", () => {
     const unlocked = new Set<number>();
     const blockers = new Map<number, Chapter>();
     const list = orderedChapters.value;
+    if (demoPass.value) {
+      for (const chapter of list) unlocked.add(chapter.id);
+      return { unlocked, blockers };
+    }
     const serverUnlocked = world.value?.unlocked_chapter_ids ? new Set(world.value.unlocked_chapter_ids) : null;
     const serverCurrentIdx =
       world.value?.current_chapter_id != null
@@ -230,7 +239,7 @@ export const useSession = defineStore("session", () => {
   const currentChapterCompleted = computed(() => requirements.value.completed);
   const remainingRequiredKinds = computed(() => requirements.value.kinds);
   const currentChapterRemainingSummary = computed(() => requirements.value.summary);
-  const canUseChapterExit = computed(() => !!nextChapter.value && currentChapterCompleted.value && isChapterUnlocked(nextChapter.value.id));
+  const canUseChapterExit = computed(() => !!nextChapter.value && (demoPass.value || currentChapterCompleted.value) && isChapterUnlocked(nextChapter.value.id));
   async function refreshTasks(options?: { force?: boolean }) {
     const id = classroomId.value, owner = user.value?.id;
     if (!id) return;
@@ -477,6 +486,31 @@ export const useSession = defineStore("session", () => {
     if (user.value && id)
       sessionStorage.setItem(`classroom:${user.value.id}`, String(id));
   });
+  async function applyWorldMutation(mutation: { path: string; body: Record<string, unknown> }) {
+    const owner = user.value?.id;
+    const classroom = classroomId.value;
+    const token = api.token();
+    if (!owner || !classroom || experience.resetBusy.value) return false;
+    const current = () => user.value?.id === owner && classroomId.value === classroom && api.token() === token;
+    await experience.prepareExperience();
+    if (!current()) return false;
+    const result = await api.post<{ world?: World; cleared_scope?: ClearedChapterScope }>(mutation.path, mutation.body);
+    if (!current()) return false;
+    if (result.world) {
+      position.clearMapPosition();
+      world.value = result.world;
+    }
+    if (result.cleared_scope && clearChapterCaches(owner, classroom, result.cleared_scope).failedStorage) {
+      notify("进度已重置，本机草稿未能完全清除。");
+    }
+    try {
+      await refreshTasks({ force: true });
+    } catch {
+      notify("操作已完成，任务列表刷新失败。");
+    }
+    return current();
+  }
+
   function reset() {
     mediaCache.clear();
     pdfCache.clear();
@@ -524,6 +558,7 @@ export const useSession = defineStore("session", () => {
     registerRestartPreparation: experience.registerRestartPreparation,
     prepareExperience: experience.prepareExperience,
     restartCurrentClassroom: experience.restartCurrentClassroom,
+    applyWorldMutation, demoPass,
     load,
     refresh,
     switchClassroom,

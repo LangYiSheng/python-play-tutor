@@ -283,6 +283,7 @@ const previewStage = computed(() =>
     session.orderedChapters,
     session.taskChapters.find((chapter) => chapter.id === selectedChapterId.value),
     effectiveCompiledMap.value,
+    session.demoPass,
   ),
 );
 watch(

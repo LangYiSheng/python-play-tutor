@@ -180,6 +180,8 @@
 }
 .game-workspace .developer-radio {
   display: flex;
+  flex-direction: row;
+  font-weight: 400;
   align-items: center;
   gap: 8px;
   font-size: var(--game-label-size);
@@ -206,6 +208,8 @@
 }
 .game-workspace .developer-check-item {
   display: flex;
+  flex-direction: row;
+  font-weight: 400;
   align-items: center;
   gap: 8px;
   font-size: var(--game-label-size);
@@ -291,6 +295,7 @@
 }
 .game-workspace .developer-switch-row {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -301,6 +306,8 @@
   border-top: 1px solid var(--game-line);
 }
 .game-workspace .developer-switch-copy {
+  gap: 2px;
+  font-weight: 400;
   flex: 1 1 240px;
   min-width: 0;
   cursor: pointer;

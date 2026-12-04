@@ -18,7 +18,7 @@ from app.learning_rules import record_video, video_duration
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
 from app.practice_sessions import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
-from app.teaching.world.fixed import resolve_chapter_world
+from app.teaching.world.fixed import is_preview_student, resolve_chapter_world
 
 router = APIRouter(tags=["chapter tasks"])
 Db = Annotated[Session, Depends(get_db)]
@@ -40,9 +40,11 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
                                 "map_revision": initial.map_revision if initial else 1})
     items = [
         {**item, **({"preview_only": True} if item["id"] not in released_ids else {})}
-        for item in chapters_state_batch(db, user, room, chapters)
+        for item in chapters_state_batch(db, user, room, chapters,
+                                        include_draft_activities=is_preview_student(db, user, room.id),
+                                        bypass_locks=state.demo_pass)
     ]
-    return {"chapters": items,
+    return {"chapters": items, "demo_pass": state.demo_pass,
             "player_position": player}
 
 
