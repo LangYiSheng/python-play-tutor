@@ -11,7 +11,7 @@ from app.course_content.access import authorize_classroom
 from app.experience.access import guard
 from app.experience.contracts import Actor, Db, RestoreInput, SaveInput
 from app.experience.state import POSITION_FIELDS, definition_hash, snapshot, state_token
-from app.models import Chapter, ExperienceCheckpoint, PlayerPosition, TownPreviewStudent
+from app.models import ExperienceCheckpoint, PlayerPosition
 from app.teaching.world.fixed import set_stage_override
 from app.world_config import validate_point
 
@@ -71,31 +71,15 @@ def restore_checkpoint(checkpoint_id: str, body: RestoreInput, request: Request,
         raise HTTPException(409, "检查点已失效或体验状态变化，请重新预览")
     data, owner = row.snapshot, {"user_id": user.id, "classroom_id": body.classroom_id}
     room = authorize_classroom(db, user, body.classroom_id)
-    preview = db.get(TownPreviewStudent, user.id)
-    is_preview = preview is not None and preview.classroom_id == body.classroom_id
-    open_ids = {c.id for c in open_chapters(db, room)}
+    chapters = {chapter.id: chapter for chapter in open_chapters(db, room)}
     override_id = data.get("stage_override")
-    if override_id is not None:
-        override_chapter = db.scalar(
-            select(Chapter).where(
-                Chapter.id == override_id,
-                Chapter.course_instance_id == room.course_id,
-                Chapter.deleted_at.is_(None),
-            )
-        )
-        if override_chapter is None or (not is_preview and override_id not in open_ids):
-            raise HTTPException(409, "检查点所在章节不可恢复")
+    if override_id is not None and override_id not in chapters:
+        raise HTTPException(409, "检查点所在章节不可恢复")
     for saved in data[PlayerPosition.__tablename__]:
         chapter = None
         if saved.get("chapter_id") is not None:
-            chapter = db.scalar(
-                select(Chapter).where(
-                    Chapter.id == saved["chapter_id"],
-                    Chapter.course_instance_id == room.course_id,
-                    Chapter.deleted_at.is_(None),
-                )
-            )
-            if chapter is None or (not is_preview and chapter.id not in open_ids and chapter.id != override_id):
+            chapter = chapters.get(saved["chapter_id"])
+            if chapter is None:
                 raise HTTPException(409, "检查点所在章节已失效")
         if saved["map_key"] == "town_hub":
             if not outdoor_reachable(chapter, saved["tile_x"], saved["tile_y"]):

@@ -106,24 +106,18 @@ export const useSession = defineStore("session", () => {
   const tasksLoaded = ref(false);
   const demoPass = computed(() => Boolean(user.value?.town_preview && world.value?.demo_pass));
   const orderedChapters = computed(() => {
-    const activeId = world.value?.current_chapter_id ?? null;
     const worldChapterMeta = new Map(
       (world.value?.chapters ?? []).map((ch) => [ch.id, ch]),
     );
     if (tasksLoaded.value) {
-      const active = activeId != null ? worldChapterMeta.get(activeId) : undefined;
-      const chapters = active?.preview_only && !taskChapters.value.some(ch => ch.id === activeId)
-        ? [...taskChapters.value, active] : taskChapters.value;
-      return [...chapters]
-        .filter((ch) => !ch.preview_only || ch.id === activeId || demoPass.value)
-        .map(({ id, title, order_index, preview_only }) => {
+      return taskChapters.value
+        .map(({ id, title, order_index }) => {
           const meta = worldChapterMeta.get(id);
           return {
             id,
             title,
             order_index,
             available: true,
-            ...(preview_only || meta?.preview_only ? { preview_only: true } : {}),
             ...(meta?.map_mode !== undefined ? { map_mode: meta.map_mode } : {}),
             ...(meta?.map_config !== undefined ? { map_config: meta.map_config } : {}),
             ...(meta?.map_revision !== undefined ? { map_revision: meta.map_revision } : {}),
@@ -132,12 +126,11 @@ export const useSession = defineStore("session", () => {
         .sort((a, b) => a.order_index - b.order_index || a.id - b.id);
     }
     const chapters = new Map<number, Chapter>();
-    for (const { id, title, order_index, preview_only } of taskChapters.value) {
-      if (preview_only && id !== activeId && !demoPass.value) continue;
-      chapters.set(id, { id, title, order_index, available: true, ...(preview_only ? { preview_only: true } : {}) });
+    for (const { id, title, order_index } of taskChapters.value) {
+      chapters.set(id, { id, title, order_index, available: true });
     }
     for (const chapter of world.value?.chapters ?? []) {
-      if (chapter.available && (!chapter.preview_only || chapter.id === activeId || demoPass.value)) chapters.set(chapter.id, chapter);
+      if (chapter.available) chapters.set(chapter.id, chapter);
       else chapters.delete(chapter.id);
     }
     return [...chapters.values()].sort((a, b) => a.order_index - b.order_index || a.id - b.id);
@@ -159,9 +152,6 @@ export const useSession = defineStore("session", () => {
       let blocker: Chapter | undefined;
       for (const [idx, chapter] of list.entries()) {
         const taskChapter = taskChapters.value.find((item) => item.id === chapter.id);
-        if (chapter.preview_only || taskChapter?.preview_only) {
-          continue;
-        }
         if (blocker) {
           blockers.set(chapter.id, blocker);
           continue;

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password, issue, preview_classroom, token_hash
 from app.chapter_maps import geometry, land
+from app.chapter_tasks.service import open_chapters
 from app.classrooms.access import ClassroomPayload, classroom_payload, own_classroom
 from app.classrooms.contracts import ClassroomInput, JoinInput
 from app.course_scope import lock_course
@@ -58,6 +59,8 @@ def create_classroom(course_id: int, body: ClassroomInput, db: Session, user: Us
 def open_town_session(classroom_id: int, db: Session, user: User, credentials: HTTPAuthorizationCredentials, chapter_id: int | None = None):
     room = own_classroom(db, user, classroom_id, exclusive=True)
     chapter = require_scope(db.get(Chapter, chapter_id), room.course_id) if chapter_id is not None else None
+    if chapter is not None and chapter.id not in {item.id for item in open_chapters(db, room)}:
+        raise HTTPException(403, "章节尚未开放")
     preview = db.scalar(
         select(TownPreviewStudent).where(
             TownPreviewStudent.teacher_id == user.id,

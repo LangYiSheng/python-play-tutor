@@ -3357,7 +3357,7 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
     px: pcx * TILE + 8,
     py: (pcy + 1) * TILE + 2,
     solid: true,
-    cw: 24,
+    cw: 24, // 保留原放置占位，避免改变相同种子的布局。
     ch: 14,
     colliderKind: 'landmark',
     allowOnPlaza: true,
@@ -5063,6 +5063,12 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
     surroundTrees: surroundTrees.length,
   };
 
+  // 布局、导航和种子校验完成后，给相邻格的角色脚部各留出 1 像素。
+  const wellBase = colliders.find((c) => c.propId === 'plaza_well');
+  if (wellBase) {
+    wellBase.x += 1;
+    wellBase.w -= 2;
+  }
   return { tiledMap, townMeta, audit };
 }
 

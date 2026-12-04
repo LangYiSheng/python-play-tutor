@@ -315,6 +315,7 @@ def reset_students_progress(
     from .chapter_maps import geometry, land
 
     chapters = open_chapters(db, classroom)
+    open_ids = {chapter.id for chapter in chapters}
     target_chapter_set = set(target_chapter_ids)
     users_by_id = {u.id: u for u in db.scalars(select(User).where(User.id.in_(target_uids)))}
     repositioned = 0
@@ -329,11 +330,8 @@ def reset_students_progress(
         if effective_chapter_id not in target_chapter_set:
             if effective_chapter_id in unlocked_set:
                 continue
-            if position.chapter_id is not None and demo_pass_enabled(db, student, classroom_id):
-                current = db.get(Chapter, position.chapter_id)
-                if (current and current.course_instance_id == classroom.course_id and current.deleted_at is None
-                        and current.owner_id in (None, classroom.teacher_id)):
-                    continue
+            if position.chapter_id in open_ids and demo_pass_enabled(db, student, classroom_id):
+                continue
         chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
         active = next((ch for ch in chapters if ch.id == chapter_id), None)
         land(position, active, geometry(active)["spawn"])
@@ -363,6 +361,10 @@ def reset_student_activity_progress(
     )
     if not activity:
         raise HTTPException(404, "活动不存在或不属于当前课程")
+    from .chapter_tasks.service import open_chapters
+
+    if activity.chapter_id not in {chapter.id for chapter in open_chapters(db, classroom)}:
+        raise HTTPException(403, "章节尚未开放")
     if activity.kind not in {"practice", "assessment"}:
         raise HTTPException(422, "仅支持重置练习或测验活动")
 

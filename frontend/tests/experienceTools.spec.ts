@@ -58,6 +58,25 @@ it('opens an authorized activity at the requested question without marking progr
   expect(navigate).toHaveBeenCalledWith({ kind: 'practice', activity_id: 'practice', question_no: 2 });
 });
 
+it('keeps a paused chapter unavailable in the teacher content picker', async () => {
+  const session = useSession();
+  session.user = { ...session.user!, town_preview: true };
+  vi.mocked(api.get).mockResolvedValue({
+    ...overview,
+    chapters: [...overview.chapters, { id: 181, title: '第三章', available: false, accessible: false, status: 'paused' }],
+  });
+  const post = vi.spyOn(api, 'post');
+  const w = await tool('content');
+  const picker = w.get('#developer-chapter');
+  await picker.trigger('click');
+  const options = w.get(`[id="${picker.attributes('aria-controls')}"]`).findAll('[role="option"]');
+  const paused = options.find(option => option.text() === '第三章 · 已暂停')!;
+  expect(paused.attributes('aria-disabled')).toBe('true');
+  await paused.trigger('click');
+  expect(picker.text()).toContain('第一章');
+  expect(post).not.toHaveBeenCalled();
+});
+
 it('applies the spawn mutation and closes the panel only on success', async () => {
   const session = useSession();
   const mutate = vi.spyOn(session, 'applyWorldMutation').mockResolvedValueOnce(false).mockResolvedValueOnce(true);

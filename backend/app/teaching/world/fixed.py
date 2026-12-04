@@ -127,7 +127,7 @@ class ChapterWorld:
     @cached_property
     def progression(self):
         if self.demo_pass:
-            return [c.id for c in self.chapters], {}
+            return [c.id for c in self.released], {}
         return chapter_unlock_status(self.db, self.user, self.room, self.released)
 
     @property
@@ -141,7 +141,7 @@ class ChapterWorld:
     @cached_property
     def chapter(self):
         saved = self.position.chapter_id if self.position else None
-        first = self.released[0] if self.released else (self.chapters[0] if self.demo_pass and self.chapters else None)
+        first = self.released[0] if self.released else None
         if saved is None or (first and saved == first.id):
             return first
         if saved == self.override:
@@ -156,15 +156,12 @@ class ChapterWorld:
     def fast_chapter(self):
         """Resolve active chapter for position saves without task progression queries when saved chapter is still valid."""
         saved = self.position.chapter_id if self.position else None
-        first = self.released[0] if self.released else (self.chapters[0] if self.demo_pass and self.chapters else None)
+        first = self.released[0] if self.released else None
         if saved is None or (first and saved == first.id):
             return first
-        if saved == self.override:
-            return next((c for c in self.chapters if c.id == saved), None)
-        if self.demo_pass and any(c.id == saved for c in self.chapters):
-            return next(c for c in self.chapters if c.id == saved)
-        if any(c.id == saved for c in self.released):
-            return next(c for c in self.released if c.id == saved)
+        for chapter in self.released:
+            if chapter.id == saved:
+                return chapter
         return self.chapter
 
     @property
@@ -218,34 +215,7 @@ def resolve_chapter_world(db, user, room, position):
     open_ids = {c.id for c in chapters}
     is_preview = is_preview_student(db, user, room.id)
     demo_pass = demo_pass_enabled(db, user, room.id, is_preview=is_preview)
-    override = dev_override_chapter_id(db, user, room.id, None if is_preview else open_ids, is_preview=is_preview)
-    if is_preview and demo_pass:
-        chapters = list(
-            db.scalars(
-                select(Chapter)
-                .where(
-                    Chapter.course_instance_id == room.course_id,
-                    Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
-                    Chapter.deleted_at.is_(None),
-                )
-                .order_by(Chapter.order_index, Chapter.id)
-            )
-        )
-        if override is not None and not any(c.id == override for c in chapters):
-            override = None
-    elif is_preview and override is not None and override not in open_ids:
-        chapter = db.scalar(
-            select(Chapter).where(
-                Chapter.id == override,
-                Chapter.course_instance_id == room.course_id,
-                Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
-                Chapter.deleted_at.is_(None),
-            )
-        )
-        if chapter:
-            chapters = sorted([*chapters, chapter], key=lambda c: (c.order_index, c.id))
-        else:
-            override = None
+    override = dev_override_chapter_id(db, user, room.id, open_ids, is_preview=is_preview)
     return ChapterWorld(db, user, room, released, chapters, position, override, demo_pass)
 
 
@@ -264,7 +234,6 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
     fixed = roles(db)
     buildings = {p["building_id"]: {"enabled": True, "unlocked": True, "can_enter": True, "blocked_message": ""}
                  for p in config["portals"] if p.get("building_id")}
-    released_ids = {c.id for c in state.released}
     result = {"demo_pass": state.demo_pass, "story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
               "unlocked_chapter_ids": state.unlocked,
               "chapter_map": {"chapter_id": current_chapter_id, **map_summary(chapter),
@@ -273,7 +242,6 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
               "default_role": presentation(db, classroom_id, next(n for n in fixed if n.key == "librarian")),
               "quests": [], "flags": [], "building_access": buildings, "building_unlock": list(buildings),
               "interactions": [], "chapters": [{"id": c.id, "title": c.title, "available": True, "order_index": c.order_index,
-                                                **({"preview_only": True} if c.id not in released_ids else {}),
                                                 **map_summary(c)} for c in state.chapters]}
     if commit:
         db.commit()

@@ -74,7 +74,6 @@ export interface Chapter {
   title: string;
   order_index: number;
   available: boolean;
-  preview_only?: boolean;
   map_mode?: ChapterMapMode;
   map_config?: ChapterMapConfig | null;
   map_revision?: number;

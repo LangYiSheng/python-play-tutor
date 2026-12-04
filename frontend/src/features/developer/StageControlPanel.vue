@@ -17,7 +17,7 @@
 
     <section v-if="session.user?.town_preview" class="developer-section">
       <div class="developer-switch-row">
-        <label for="developer-demo-pass" class="developer-switch-copy"><strong>演示通行</strong><span>可跳过章节、活动和必答插页限制，学习进度按实际作答保存。</span></label>
+        <label for="developer-demo-pass" class="developer-switch-copy"><strong>演示通行</strong><span>可跳过开放章节、活动和必答插页限制，学习进度按实际作答保存。</span></label>
         <span class="game-switch">
           <input id="developer-demo-pass" type="checkbox" role="switch" :checked="session.demoPass" :disabled="action.busy" @change="toggleDemoPass">
           <span class="game-switch-track" aria-hidden="true"></span>
@@ -31,7 +31,7 @@
         <h4 id="developer-stage-list-title" class="game-card-title">
           <GameIcon name="compass" />章节关卡直达
         </h4>
-        <span class="developer-help">{{ session.user?.town_preview ? "可直达本课程未发布章节" : "可跨解锁限制进入任意开放章节" }}</span>
+        <span class="developer-help">可跨解锁限制进入任意开放章节</span>
       </div>
 
       <p v-if="!chapters.length" class="town-empty">当前班级暂无课程章节。</p>
@@ -65,7 +65,7 @@
             <button
               type="button"
               class="town-primary"
-              :disabled="action.busy || !(chapter.accessible ?? chapter.available)"
+              :disabled="action.busy || !chapter.available"
               @click="jumpToChapter(chapter.id)"
             >
               <GameIcon name="compass" />

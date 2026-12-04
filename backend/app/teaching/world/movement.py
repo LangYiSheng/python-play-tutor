@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.chapter_maps import geometry, land, outdoor_reachable
 from app.models import PlayerPosition, User
 from app.teaching.world.contracts import ChapterTravelInput, PositionInput, TransitionInput
-from app.teaching.world.fixed import load_chapter_world, set_stage_override, world_payload
+from app.teaching.world.fixed import is_preview_student, load_chapter_world, set_stage_override, world_payload
 from app.world_config import load_world_config
 
 
@@ -106,7 +106,14 @@ def transition(body: TransitionInput, db: Session, user: User):
 def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
     state = load_chapter_world(db, user, body.classroom_id)
     if not state.chapter:
+        if body.target_chapter_id is not None and is_preview_student(db, user, body.classroom_id):
+            raise HTTPException(403, "目标章节尚未开放或不存在")
         raise HTTPException(409, "当前班级暂无开放章节")
+    requested = None
+    if body.target_chapter_id is not None:
+        requested = next((ch for ch in state.chapters if ch.id == body.target_chapter_id), None)
+        if requested is None:
+            raise HTTPException(403, "目标章节尚未开放或不存在")
     mode = body.mode
     if state.player()["map_key"] == "town_hub":
         reason = state.outdoor_change(body.map_revision, body.chapter_id)
@@ -133,11 +140,9 @@ def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
         if body.target_chapter_id is not None and body.target_chapter_id != target.id:
             raise HTTPException(409, "章节顺序已更新，请刷新后重试")
     else:
-        if body.target_chapter_id is None:
+        if requested is None:
             raise HTTPException(422, "请选择要传送的目标章节")
-        target = next((ch for ch in state.chapters if ch.id == body.target_chapter_id), None)
-        if target is None:
-            raise HTTPException(403, "目标章节尚未开放或不存在")
+        target = requested
     if target.id not in state.unlocked and target.id != state.override:
         if mode == "prev_chapter":
             raise HTTPException(422, "请先完成前置章节必做任务，或使用开发工具切换章节")
@@ -148,8 +153,6 @@ def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
     land(position, target, geometry(target)[landing])
     if state.override is not None and target.id != state.override:
         set_stage_override(db, user.id, body.classroom_id, None)
-        if not state.demo_pass and state.override not in state.unlocked and state.override not in state.blockers:
-            state.chapters = [ch for ch in state.chapters if ch.id != state.override]
     state.chapter = target
     payload = world_payload(db, user, body.classroom_id, state=state)
     return {"player": payload["player"], "current_chapter_id": target.id, "world": payload}

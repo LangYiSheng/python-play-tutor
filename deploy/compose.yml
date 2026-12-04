@@ -120,7 +120,7 @@ services:
     tmpfs:
       - /work:rw,nosuid,nodev,size=512m,mode=1777
       - /tmp:rw,nosuid,nodev,size=64m,mode=1777
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: 1
     pids_limit: 64
     cap_drop: [ALL]

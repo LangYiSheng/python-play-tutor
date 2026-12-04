@@ -77,24 +77,10 @@ def _question_count(db, user, classroom_id, activity):
     return sum(max(goal["total"], sum(goal["by_kind"].values())) for goal in rules["goals"])
 
 
-def _require_target_chapter(db, classroom: Classroom, chapter_id: int, *, allow_unpublished: bool) -> Chapter:
-    chapter = db.scalar(
-        select(Chapter).where(
-            Chapter.id == chapter_id,
-            course_clause(db, Chapter, classroom.id),
-            Chapter.owner_id.is_(None) | (Chapter.owner_id == classroom.teacher_id),
-        )
-    )
-    if not chapter:
-        raise HTTPException(403, "章节不存在或不属于当前课程")
-    if allow_unpublished:
-        return chapter
-    release = db.get(ChapterRelease, (classroom.id, chapter_id))
-    from app.auth import as_utc
-    from app.models import now
-
-    if not release or release.status != "published" or (release.opens_at and as_utc(release.opens_at) > now()):
-        raise HTTPException(403, "章节尚未发布或未到开放时间，不能定位")
+def _require_open_chapter(chapters, chapter_id: int) -> Chapter:
+    chapter = next((item for item in chapters if item.id == chapter_id), None)
+    if chapter is None:
+        raise HTTPException(403, "章节尚未开放或不属于当前课程")
     return chapter
 
 
@@ -105,9 +91,7 @@ def _move_to_landmark(body, request, db, user):
     state = resolve_chapter_world(db, user, room, position)
     chapter = state.chapter
     if body.chapter_id is not None:
-        chapter = _require_target_chapter(
-            db, room, body.chapter_id, allow_unpublished=is_teacher_town_request(db, user, room.id, request),
-        )
+        chapter = _require_open_chapter(state.chapters, body.chapter_id)
         set_stage_override(db, user.id, room.id, chapter.id if chapter.id not in state.unlocked else None)
     point = _landmark_point(body.landmark, chapter)
     position = state.ensure_position()
@@ -193,7 +177,7 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
         db,
         user,
         room,
-        visible_chapters,
+        open_list,
         include_draft_activities=is_preview,
         bypass_locks=state.demo_pass,
     )
@@ -217,8 +201,7 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
                 "order_index": chapter.order_index,
                 "title": chapter.title,
                 "available": available,
-                "accessible": is_preview or available,
-                "preview_only": chapter.id not in released_ids,
+                "accessible": available,
                 "status": release.status if release else "unpublished",
                 "unlocked": chapter.id in unlocked_set,
                 "required_done": sum(1 for t in required_tasks if t["completed"]),
@@ -227,42 +210,33 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
             }
         )
 
-    material_rows = list(
-        db.scalars(
-            select(Material).where(
-                course_clause(db, Material, classroom_id),
-                Material.owner_id.is_(None) | (Material.owner_id == room.teacher_id),
-            )
+    material_rows = db.execute(
+        select(Material, MaterialChapter.chapter_id)
+        .join(MaterialChapter, MaterialChapter.material_id == Material.id)
+        .where(
+            course_clause(db, Material, classroom_id),
+            Material.owner_id.is_(None) | (Material.owner_id == room.teacher_id),
+            MaterialChapter.chapter_id.in_(released_ids),
         )
+        .order_by(Material.id, MaterialChapter.chapter_id)
     )
-    mat_ids = [row.id for row in material_rows]
-    mat_chapters_by_mid: dict[int, list[int]] = {}
-    if mat_ids:
-        for mid, cid in db.execute(
-            select(MaterialChapter.material_id, MaterialChapter.chapter_id).where(
-                MaterialChapter.material_id.in_(mat_ids)
-            )
-        ):
-            if is_preview or cid in released_ids:
-                mat_chapters_by_mid.setdefault(mid, []).append(cid)
-
-    materials = [
-        {
-            "id": row.id,
-            "title": row.title,
-            "kind": row.kind,
-            "status": row.status,
-            "pages": max(1, len((row.content or {}).get("pages", []))),
-            "chapters": mat_chapters_by_mid.get(row.id, []),
-        }
-        for row in material_rows
-        if is_preview or mat_chapters_by_mid.get(row.id)
-    ]
+    materials_by_id = {}
+    for row, chapter_id in material_rows:
+        if row.id not in materials_by_id:
+            materials_by_id[row.id] = {
+                "id": row.id,
+                "title": row.title,
+                "kind": row.kind,
+                "status": row.status,
+                "pages": max(1, len((row.content or {}).get("pages", []))),
+                "chapters": [],
+            }
+        materials_by_id[row.id]["chapters"].append(chapter_id)
 
     activity_rows = list(
         db.scalars(
             select(Activity).where(
-                Activity.chapter_id.in_(chapter_ids),
+                Activity.chapter_id.in_(released_ids),
                 course_clause(db, Activity, classroom_id),
                 Activity.owner_id.is_(None) | (Activity.owner_id == room.teacher_id),
             )
@@ -318,18 +292,17 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
         "player": player,
         "landmarks": _landmarks_for_chapter(active_chapter),
         "chapters": chapters,
-        "materials": materials,
+        "materials": list(materials_by_id.values()),
         "activities": activities,
         "checkpoints": checkpoints,
     }
 
 
-def _sync_open_chapter(db, user, room, chapter_id, *, is_preview):
+def _sync_open_chapter(db, user, room, state, chapter_id, *, is_preview):
     if chapter_id is None:
         return
-    chapter = _require_target_chapter(db, room, chapter_id, allow_unpublished=is_preview)
-    position = db.get(PlayerPosition, (user.id, room.id))
-    state = resolve_chapter_world(db, user, room, position)
+    chapter = _require_open_chapter(state.chapters, chapter_id)
+    position = state.position
     if is_preview:
         set_stage_override(db, user.id, room.id, chapter_id if chapter_id not in state.unlocked else None)
     elif chapter_id != state.override and chapter_id not in state.unlocked:
@@ -344,6 +317,10 @@ def open_content(body: OpenInput, request: Request, db: Db, user: Actor):
     is_preview = is_teacher_town_request(db, user, body.classroom_id, request)
     room = authorize_classroom(db, user, body.classroom_id)
     try:
+        position = db.get(PlayerPosition, (user.id, room.id))
+        state = resolve_chapter_world(db, user, room, position)
+        if body.chapter_id is not None:
+            _require_open_chapter(state.chapters, body.chapter_id)
         if body.kind == "material":
             if not body.target.isdigit():
                 raise HTTPException(422, "资料编号无效")
@@ -355,13 +332,12 @@ def open_content(body: OpenInput, request: Request, db: Db, user: Actor):
                     raise HTTPException(422, "资料不属于所选章节")
                 target_chapter_id = body.chapter_id
             elif mat_chapters:
-                position = db.get(PlayerPosition, (user.id, room.id))
-                open_ids = {c.id for c in open_chapters(db, room)}
-                if position and position.chapter_id in mat_chapters:
+                open_ids = {c.id for c in state.chapters}
+                if position and position.chapter_id in mat_chapters and position.chapter_id in open_ids:
                     target_chapter_id = position.chapter_id
                 else:
                     target_chapter_id = next((cid for cid in mat_chapters if cid in open_ids), mat_chapters[0])
-            _sync_open_chapter(db, user, room, target_chapter_id, is_preview=is_preview)
+            _sync_open_chapter(db, user, room, state, target_chapter_id, is_preview=is_preview)
             material = authorize_material(db, user, body.classroom_id, mat_id)
             if material.status != "ready":
                 raise HTTPException(409, "资料尚未就绪")
@@ -384,7 +360,7 @@ def open_content(body: OpenInput, request: Request, db: Db, user: Actor):
                 )
             )
             target_chapter_id = act_row.chapter_id if act_row else None
-            _sync_open_chapter(db, user, room, target_chapter_id, is_preview=is_preview)
+            _sync_open_chapter(db, user, room, state, target_chapter_id, is_preview=is_preview)
             activity = authorize_activity(db, user, body.classroom_id, body.target)
             kind = "lesson" if activity.kind in {"lesson", "reading"} else "practice"
             if kind == "practice" and body.question_no > max(1, _question_count(db, user, body.classroom_id, activity)):

@@ -767,7 +767,7 @@ async function buildTownHub() {
     spriteKey: 'well_full',
     tx: 28, ty: 23,
     px: 28 * TILE + 8, py: 24 * TILE + 2,
-    solid: true, cw: 24, ch: 15, colliderKind: 'landmark', allowOnPlaza: true, label: '星松许愿泉井',
+    solid: true, cw: 22, ch: 15, colliderKind: 'landmark', allowOnPlaza: true, label: '星松许愿泉井',
     interact: {
       kind: 'well',
       label: '星松许愿泉井',

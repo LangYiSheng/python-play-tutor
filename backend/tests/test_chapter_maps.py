@@ -219,30 +219,31 @@ def test_movement_portals_travel_and_regeneration(client, db, student, teacher, 
     assert ok(client.get(world_url, headers=headers))["player"] == expected
 
 
-def test_unreleased_preview_is_scoped(client, db, student, teacher, course, town):
+def test_preview_launch_and_checkpoint_are_scoped_to_open_chapters(client, db, student, teacher, course, town):
     room, (first, second, third) = town
     url = f"/api/teacher/classrooms/{room}/town-session"
     assert client.post(url, headers=teacher["headers"], json={"chapter_id": 179}).status_code == 404
     assert client.post(url, headers=student["headers"], json={"chapter_id": third}).status_code == 403
-    session = ok(client.post(url, headers=teacher["headers"], json={"chapter_id": third}))
+    assert client.post(url, headers=teacher["headers"], json={"chapter_id": third}).status_code == 403
+    session = ok(client.post(url, headers=teacher["headers"], json={"chapter_id": second}))
     preview = {"Authorization": "Bearer " + session["access_token"]}
     world_url = f"/api/world?classroom_id={room}"
     world = ok(client.get(world_url, headers=preview))
-    assert world["current_chapter_id"] == third and third in [c["id"] for c in world["chapters"]]
-    assert third in [c["id"] for c in ok(client.get(f"/api/chapter-tasks?classroom_id={room}", headers=preview))["chapters"]]
+    assert world["current_chapter_id"] == second and third not in [c["id"] for c in world["chapters"]]
+    assert third not in [c["id"] for c in ok(client.get(f"/api/chapter-tasks?classroom_id={room}", headers=preview))["chapters"]]
     assert third not in [c["id"] for c in ok(client.get(f"/api/chapter-tasks?classroom_id={room}", headers=student["headers"]))["chapters"]]
     assert world["player"] == {"map_key": "town_hub", **world["chapter_map"]["map_compiled"]["shrine_landing"], "map_revision": 1}
     dev_url = "/api/teacher-town/experience"
-    assert ok(client.get(dev_url, params={"classroom_id": room}, headers=preview))["current_chapter_id"] == third
+    assert ok(client.get(dev_url, params={"classroom_id": room}, headers=preview))["current_chapter_id"] == second
     warp = ok(client.post(dev_url + "/warp", headers=preview, json={"classroom_id": room, "landmark": "south_gate"}))
-    assert warp["chapter_id"] == third and warp["player"] == {"map_key": "town_hub", **world["chapter_map"]["map_compiled"]["spawn"]}
-    # Checkpoint saved on unpublished preview chapter restores both position and stage_override
-    cp = ok(client.post(dev_url + "/checkpoints", headers=preview, json={"classroom_id": room, "name": "未发布预览点", "client_state": {}}))
+    assert warp["chapter_id"] == second and warp["player"] == {"map_key": "town_hub", **world["chapter_map"]["map_compiled"]["spawn"]}
+    # A checkpoint in an open chapter restores the preview position.
+    cp = ok(client.post(dev_url + "/checkpoints", headers=preview, json={"classroom_id": room, "name": "第二章预览点", "client_state": {}}))
     ok(client.post("/api/world/chapter-travel", headers=preview, json={"classroom_id": room, "mode": "map_teleport", "target_chapter_id": first}))
     assert ok(client.get(world_url, headers=preview))["current_chapter_id"] == first
     pre_restore = ok(client.get(f"{dev_url}/checkpoints/{cp['id']}/preview", params={"classroom_id": room}, headers=preview))
     ok(client.post(f"{dev_url}/checkpoints/{cp['id']}/restore", headers=preview, json={"classroom_id": room, "expected": pre_restore["expected"]}))
-    assert ok(client.get(world_url, headers=preview))["current_chapter_id"] == third
+    assert ok(client.get(world_url, headers=preview))["current_chapter_id"] == second
     assert third not in [c["id"] for c in ok(client.get(world_url, headers=student["headers"]))["chapters"]]
     detail_url = f"/api/teacher/courses/{course}/chapters"
     detail = ok(client.get(f"{detail_url}/{third}/map", headers=teacher["headers"]))

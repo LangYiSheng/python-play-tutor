@@ -24,7 +24,6 @@ export interface ExperienceChapter {
   title: string;
   available: boolean;
   accessible?: boolean;
-  preview_only?: boolean;
   status: string;
   unlocked?: boolean;
   required_done?: number;

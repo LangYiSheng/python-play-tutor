@@ -79,7 +79,20 @@ describe("developer workspace", () => {
     const session = useSession();
     session.user = { ...session.user!, town_preview: true };
     const mutate = vi.spyOn(session, "applyWorldMutation").mockResolvedValue(true);
+    vi.mocked(api.get).mockResolvedValue({
+      ...defaultOverview,
+      chapters: [...defaultOverview.chapters, {
+        id: 3, title: "待开放章节", available: false, accessible: false, status: "published",
+      }],
+    });
     const teacher = await panel();
+    expect(teacher.text()).toContain("可跨解锁限制进入任意开放章节");
+    const closedRow = teacher.findAll(".developer-stage-row").find(row => row.text().includes("待开放章节"))!;
+    expect(closedRow.text()).toContain("等待开放");
+    const jump = closedRow.get("button.town-primary");
+    expect(jump.attributes("disabled")).toBeDefined();
+    await jump.trigger("click");
+    expect(mutate).not.toHaveBeenCalled();
     await teacher.get("#developer-demo-pass").setValue(true);
     expect(mutate).toHaveBeenCalledWith({
       path: "/teacher-town/experience/demo-pass", body: { classroom_id: 2, enabled: true },

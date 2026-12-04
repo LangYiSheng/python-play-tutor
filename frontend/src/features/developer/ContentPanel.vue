@@ -4,7 +4,7 @@
       <h4 id="developer-chapter-title" class="game-card-title"><GameIcon name="book" />章节</h4>
       <div class="developer-field-action">
         <label class="town-field" for="developer-chapter">选择章节
-          <GameSelect id="developer-chapter" v-model="chapterId" :disabled="action.busy" aria-label="选择章节" :options="(overview?.chapters ?? []).map(item => ({ value: item.id, label: `${item.title} · ${chapterState(item)}` }))" />
+          <GameSelect id="developer-chapter" v-model="chapterId" :disabled="action.busy" aria-label="选择章节" :options="(overview?.chapters ?? []).map(item => ({ value: item.id, label: `${item.title} · ${chapterState(item)}`, disabled: !item.available }))" />
         </label>
       </div>
     </section>
@@ -20,7 +20,7 @@
         <label v-else class="town-field developer-position" for="developer-page">页码
           <input id="developer-page" v-model.number="pageNo" type="number" min="1" :max="material?.pages ?? 1" :disabled="action.busy || !material">
         </label>
-        <button class="town-primary" :disabled="action.busy || !(chapter?.accessible ?? chapter?.available) || !material || material.status !== 'ready'" @click="openContent('material')">
+        <button class="town-primary" :disabled="action.busy || !chapter?.available || !material || material.status !== 'ready'" @click="openContent('material')">
           <GameIcon name="book" />打开资料
         </button>
         <p v-if="!materials.length" class="developer-help">本章暂无资料。</p>
@@ -35,7 +35,7 @@
         <label v-if="activity && ['practice', 'assessment'].includes(activity.kind)" class="town-field developer-position" for="developer-question">题号
           <input id="developer-question" v-model.number="questionNo" type="number" min="1" :max="activity.questions" :disabled="action.busy">
         </label>
-        <button class="town-primary" :disabled="action.busy || !(chapter?.accessible ?? chapter?.available) || (!activity?.published && !activity?.draft_preview) || activity?.locked" @click="openContent('activity')">
+        <button class="town-primary" :disabled="action.busy || !chapter?.available || (!activity?.published && !activity?.draft_preview) || activity?.locked" @click="openContent('activity')">
           <GameIcon name="practice" />打开活动
         </button>
         <p v-if="!activities.length" class="developer-help">本章暂无学习活动。</p>
@@ -52,7 +52,7 @@
       </section>
     </div>
     <footer class="developer-section developer-footer">
-      <p class="developer-help">打开内容不会记为完成。{{ chapter && !(chapter.accessible ?? chapter.available) ? '请先定位到可进入的章节。' : '' }}</p>
+      <p class="developer-help">打开内容不会记为完成。{{ chapter && !chapter.available ? '请先定位到可进入的章节。' : '' }}</p>
       <button class="town-secondary" :disabled="action.busy" @click="spawn"><GameIcon name="compass" />回到小镇出生点</button>
       <ToolFeedback v-if="action.name === 'spawn'" :error="action.error" />
     </footer>
@@ -83,7 +83,7 @@ const material = computed(() => materials.value.find(item => String(item.id) ===
 const activity = computed(() => activities.value.find(item => item.id === activityId.value));
 
 function chapterState(item: ExperienceOverview["chapters"][number]) {
-  return item.available ? "可进入" : item.status === "published" ? "等待开放" : "未发布";
+  return item.available ? "可进入" : item.status === "published" ? "等待开放" : item.status === "paused" ? "已暂停" : "未开放";
 }
 
 function openContent(kind: "material" | "activity") {
@@ -127,11 +127,11 @@ function spawn() {
 }
 
 watch(overview, value => {
-  if (!value?.chapters.some(item => item.id === chapterId.value)) {
+  if (!value?.chapters.some(item => item.available && item.id === chapterId.value)) {
     const preferred = value?.current_chapter_id ?? session.currentChapterId;
-    chapterId.value = value?.chapters.some(item => item.id === preferred)
+    chapterId.value = value?.chapters.some(item => item.available && item.id === preferred)
       ? preferred ?? undefined
-      : value?.chapters[0]?.id;
+      : value?.chapters.find(item => item.available)?.id;
   }
 }, { immediate: true });
 watch(chapterId, () => {

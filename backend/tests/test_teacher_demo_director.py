@@ -1,4 +1,7 @@
+from datetime import timedelta
 from uuid import uuid4
+
+import pytest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -11,13 +14,17 @@ from app.models import (
     ActivityQuestion,
     AssessmentAttempt,
     Chapter,
+    ChapterRelease,
+    Material,
     MaterialChapter,
     MaterialParticipation,
+    PlayerPosition,
     Question,
     QuestionChapter,
     QuestionSecret,
     Submission,
     WorldFlag,
+    now,
 )
 
 
@@ -39,115 +46,132 @@ def _launch_preview(client, classroom_id, teacher_headers):
     return body, {"Authorization": f"Bearer {body['access_token']}"}
 
 
-def test_teacher_preview_demo_pass_unpublished_chapter_and_draft_activity(db, classroom, teacher, student, monkeypatch):
+@pytest.mark.parametrize("release_status", ["unpublished", "paused", "scheduled"])
+def test_closed_chapter_is_status_only_even_with_demo_pass(db, classroom, teacher, monkeypatch, release_status):
+    client = _client(db, monkeypatch)
+    cid = classroom["id"]
+    scope = {"classroom_id": cid}
+    chapter = db.get(Chapter, 180)
+    release = db.get(ChapterRelease, (cid, chapter.id))
+    if release_status == "scheduled":
+        release.opens_at = now() + timedelta(days=1)
+    elif release_status == "paused":
+        release.status = "paused"
+    else:
+        db.delete(release)
+    activity = Activity(id="closed-practice", course_instance_id=chapter.course_instance_id, chapter_id=chapter.id,
+                        title="未开放章的练习", kind="practice", content={"published": True})
+    material = Material(course_instance_id=chapter.course_instance_id, title="未开放章的资料", kind="pdf",
+                        status="ready", content={})
+    db.add_all([activity, material])
+    db.flush()
+    db.add(MaterialChapter(chapter_id=chapter.id, material_id=material.id))
+    db.commit()
+    launched, headers = _launch_preview(client, cid, teacher["headers"])
+    base = "/api/teacher-town/experience"
+    for enabled in (False, True):
+        response = client.post(base + "/demo-pass", headers=headers, json={**scope, "enabled": enabled})
+        assert response.status_code == 200, response.text
+        assert response.json()["demo_pass"] is enabled
+        # A legacy indoor position and override must never grant access.
+        uid = launched["user"]["id"]
+        db.merge(PlayerPosition(user_id=uid, classroom_id=cid, chapter_id=chapter.id, map_key="library",
+                                tile_x=4, tile_y=4, direction="up"))
+        db.merge(WorldFlag(user_id=uid, classroom_id=cid, key=f"dev_stage_override:{chapter.id}"))
+        db.commit()
+        for path, payload in [
+            (base + "/chapter", {"chapter_id": chapter.id}),
+            (base + "/warp", {"chapter_id": chapter.id, "landmark": "library"}),
+            (base + "/open", {"chapter_id": chapter.id, "kind": "material", "target": str(material.id)}),
+            (base + "/open", {"kind": "activity", "target": activity.id}),
+            (base + "/reset-activity", {"activity_id": activity.id}),
+            ("/api/world/chapter-travel", {"mode": "map_teleport", "target_chapter_id": chapter.id}),
+        ]:
+            denied = client.post(path, headers=headers, json={**scope, **payload})
+            assert denied.status_code == 403, (path, denied.text)
+        heartbeat = client.post(f"/api/chapters/{chapter.id}/materials/{material.id}/participation",
+                                headers=headers, params=scope, json={"session_id": "closed", "sequence": 1, "visible": True})
+        assert heartbeat.status_code == 403, heartbeat.text
+        for path in [f"/api/activities/{activity.id}", f"/api/materials/{material.id}"]:
+            assert client.get(path, params=scope, headers=headers).status_code == 403
+        overview = client.get(base, params=scope, headers=headers).json()
+        row = next(item for item in overview["chapters"] if item["id"] == chapter.id)
+        assert row["available"] is False and row["accessible"] is False
+        assert all(chapter.id not in item["chapters"] for item in overview["materials"])
+        assert material.id not in [item["id"] for item in overview["materials"]]
+        assert activity.id not in [item["id"] for item in overview["activities"]]
+        tasks = client.get("/api/chapter-tasks", params=scope, headers=headers).json()
+        assert chapter.id not in [item["id"] for item in tasks["chapters"]]
+        world = client.get("/api/world", params=scope, headers=headers).json()
+        assert chapter.id not in [item["id"] for item in world["chapters"]]
+        assert chapter.id not in world["unlocked_chapter_ids"]
+        assert world["current_chapter_id"] == 179 and world["player"]["map_key"] == "town_hub"
+        assert world["relocated"]
+
+
+def test_preview_reset_and_checkpoint_restore_with_a_closed_chapter_position(db, classroom, teacher, monkeypatch):
+    client = _client(db, monkeypatch)
+    cid = classroom["id"]
+    scope = {"classroom_id": cid}
+    base = "/api/teacher-town/experience"
+    launched, headers = _launch_preview(client, cid, teacher["headers"])
+    assert client.post(base + "/demo-pass", headers=headers, json={**scope, "enabled": True}).status_code == 200
+    db.get(ChapterRelease, (cid, 180)).status = "paused"
+    db.merge(PlayerPosition(user_id=launched["user"]["id"], classroom_id=cid, chapter_id=180, map_key="library"))
+    db.commit()
+    saved = client.post(base + "/checkpoints", headers=headers, json={**scope, "name": "历史室内位置"})
+    assert saved.status_code == 200, saved.text
+    reset = client.post(base + "/reset-chapters", headers=headers, json={**scope, "chapter_ids": [179]})
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["deleted"]["player_positions_reset"] == 1
+    assert reset.json()["world"]["current_chapter_id"] == 179
+    path = base + "/checkpoints/" + saved.json()["id"]
+    preview = client.get(path + "/preview", headers=headers, params=scope)
+    assert preview.status_code == 200, preview.text
+    restore = client.post(path + "/restore", headers=headers, json={**scope, "expected": preview.json()["expected"]})
+    assert restore.status_code == 409, restore.text
+    position = db.get(PlayerPosition, (launched["user"]["id"], cid), populate_existing=True)
+    assert position.chapter_id == 179 and position.map_key == "town_hub"
+    db.get(ChapterRelease, (cid, 179)).status = "paused"
+    db.commit()
+    denied = client.post("/api/world/chapter-travel", headers=headers,
+                         json={**scope, "mode": "map_teleport", "target_chapter_id": 180})
+    assert denied.status_code == 403, denied.text
+    world = client.get("/api/world", params=scope, headers=headers).json()
+    assert world["current_chapter_id"] is None and world["chapters"] == [] and world["unlocked_chapter_ids"] == []
+
+
+def test_open_chapter_draft_preview_and_demo_pass_activity_locks(db, classroom, teacher, student, monkeypatch):
     client = _client(db, monkeypatch, dev_tools=True)
     cid = classroom["id"]
+    scope = {"classroom_id": cid}
     course_id = classroom["course_id"]
-
-    # Create an unpublished chapter and a draft activity inside it
-    unpub_chapter = Chapter(
-        course_instance_id=course_id,
-        order_index=9,
-        title="未发布演示章",
-        stable_id="ch-unpub-demo",
-    )
-    db.add(unpub_chapter)
-    db.flush()
-    draft_act = Activity(
-        id="draft-demo-practice",
-        course_instance_id=course_id,
-        chapter_id=unpub_chapter.id,
-        title="草稿练习活动",
-        kind="practice",
-        content={"published": False, "required": True, "practice_kind": "objective"},
-    )
-    db.add(draft_act)
-    db.add(QuestionChapter(question_id="ch1-computation", chapter_id=unpub_chapter.id))
-    db.add(ActivityQuestion(activity_id=draft_act.id, question_id="ch1-computation", order_index=0))
-    # Lock ch1-assessment behind required reading/practice by requiring chapter 1 material
-    ch1_quiz = db.scalar(select(Activity).where(Activity.course_instance_id == course_id, Activity.kind == "assessment"))
-    assert ch1_quiz is not None
-    ch1_mat_link = db.scalar(select(MaterialChapter).where(MaterialChapter.chapter_id == ch1_quiz.chapter_id))
-    assert ch1_mat_link is not None
-    ch1_mat_link.required = True
-    db.add(MaterialChapter(material_id=ch1_mat_link.material_id, chapter_id=unpub_chapter.id, required=True))
+    quiz = db.scalar(select(Activity).where(Activity.course_instance_id == course_id, Activity.kind == "assessment"))
+    link = db.scalar(select(MaterialChapter).where(MaterialChapter.chapter_id == quiz.chapter_id))
+    link.required = True
+    draft = Activity(id="draft-demo-practice", course_instance_id=course_id, chapter_id=quiz.chapter_id,
+                     title="草稿练习", kind="practice",
+                     content={"published": False, "required": True, "practice_kind": "objective"})
+    db.add(draft)
+    db.add(ActivityQuestion(activity_id=draft.id, question_id="ch1-computation", order_index=0))
     db.commit()
-
-    _, preview_headers = _launch_preview(client, cid, teacher["headers"])
-
-    # Normal dev student cannot use teacher-only demo endpoints or jump to unpublished chapter
-    assert client.post(
-        "/api/dev/experience/demo-pass",
-        json={"classroom_id": cid, "enabled": True},
-        headers=student["headers"],
-    ).status_code == 403
-    assert client.post(
-        "/api/teacher-town/experience/demo-pass",
-        json={"classroom_id": cid, "enabled": True},
-        headers=student["headers"],
-    ).status_code == 403
-    assert client.post(
-        "/api/dev/experience/chapter",
-        json={"classroom_id": cid, "chapter_id": unpub_chapter.id},
-        headers=student["headers"],
-    ).status_code == 403
-
-    assert client.post(
-        "/api/teacher-town/experience/reset-activity", headers=student["headers"],
-        json={"classroom_id": cid, "activity_id": draft_act.id},
-    ).status_code == 403
-
-    # Teacher preview can jump directly into unpublished chapter even before demo pass
-    jumped = client.post(
-        "/api/teacher-town/experience/chapter",
-        json={"classroom_id": cid, "chapter_id": unpub_chapter.id, "landmark": "crystal_pillar"},
-        headers=preview_headers,
-    )
-    assert jumped.status_code == 200, jumped.text
-    assert jumped.json()["chapter_id"] == unpub_chapter.id
-    assert jumped.json()["world"]["current_chapter_id"] == unpub_chapter.id
-
-    # Chapter tasks include draft activity marked as draft_preview with required=False
-    tasks_res = client.get(f"/api/chapter-tasks?classroom_id={cid}", headers=preview_headers)
-    assert tasks_res.status_code == 200, tasks_res.text
-    unpub_task_chapter = next(ch for ch in tasks_res.json()["chapters"] if ch["id"] == unpub_chapter.id)
-    draft_task = next(t for t in unpub_task_chapter["tasks"] if t.get("activity_id") == draft_act.id)
-    assert draft_task["draft_preview"] is True
-    assert draft_task["required"] is False
-    assert draft_task["locked"] is False
+    _, headers = _launch_preview(client, cid, teacher["headers"])
+    for base in ("/api/dev/experience", "/api/teacher-town/experience"):
+        assert client.post(base + "/demo-pass", json={**scope, "enabled": True}, headers=student["headers"]).status_code == 403
+    assert client.post("/api/teacher-town/experience/reset-activity", json={**scope, "activity_id": draft.id},
+                       headers=student["headers"]).status_code == 403
+    assert client.get(f"/api/activities/{draft.id}", params=scope, headers=student["headers"]).status_code == 403
+    tasks = client.get("/api/chapter-tasks", params=scope, headers=headers).json()
+    draft_task = next(t for ch in tasks["chapters"] for t in ch["tasks"] if t.get("activity_id") == draft.id)
+    assert draft_task["draft_preview"] and not draft_task["required"] and not draft_task["locked"]
     assert draft_task["lock_reason"] and "demo_bypassed" not in draft_task
-
-    # Teacher preview can open draft activity; normal student gets 403
-    assert client.get(f"/api/activities/{draft_act.id}?classroom_id={cid}", headers=preview_headers).status_code == 200
-    assert client.get(f"/api/activities/{draft_act.id}?classroom_id={cid}", headers=student["headers"]).status_code == 403
-
-    # Quiz in chapter 1 is locked before demo pass
-    assert client.get(f"/api/activities/{ch1_quiz.id}?classroom_id={cid}", headers=preview_headers).status_code == 403
-
-    # Enable demo pass: unlocks quiz and all course chapters WITHOUT writing any fake evidence
-    enabled = client.post(
-        "/api/teacher-town/experience/demo-pass",
-        json={"classroom_id": cid, "enabled": True},
-        headers=preview_headers,
-    )
-    assert enabled.status_code == 200, enabled.text
-    assert enabled.json()["demo_pass"] is True
-    assert enabled.json()["world"]["demo_pass"] is True
-    assert unpub_chapter.id in enabled.json()["world"]["unlocked_chapter_ids"]
-
-    quiz_res = client.get(f"/api/activities/{ch1_quiz.id}?classroom_id={cid}", headers=preview_headers)
-    assert quiz_res.status_code == 200, quiz_res.text
+    for enabled in (False, True, False):
+        response = client.post("/api/teacher-town/experience/demo-pass", headers=headers, json={**scope, "enabled": enabled})
+        assert response.status_code == 200 and response.json()["world"]["demo_pass"] is enabled
+        assert client.get(f"/api/activities/{draft.id}", params=scope, headers=headers).status_code == 200
+        assert client.get(f"/api/activities/{quiz.id}", params=scope, headers=headers).status_code == (200 if enabled else 403)
     assert db.scalar(select(MaterialParticipation).where(MaterialParticipation.classroom_id == cid)) is None
     assert db.scalar(select(Submission).where(Submission.classroom_id == cid)) is None
-
-    # Turn demo pass off -> real locks immediately return
-    disabled = client.post(
-        "/api/teacher-town/experience/demo-pass",
-        json={"classroom_id": cid, "enabled": False},
-        headers=preview_headers,
-    )
-    assert disabled.status_code == 200 and disabled.json()["demo_pass"] is False
-    assert client.get(f"/api/activities/{ch1_quiz.id}?classroom_id={cid}", headers=preview_headers).status_code == 403
 
 
 def test_single_activity_reset_preserves_reading_and_other_activities(db, classroom, teacher, monkeypatch):
@@ -352,9 +376,7 @@ def test_demo_pass_bound_to_teacher_login_session(db, classroom, teacher, monkey
     assert w2.json()["demo_pass"] is False
 
 
-def test_demo_pass_off_from_unpublished_chapter_indoors_relocates_to_open_chapter(db, classroom, teacher, monkeypatch):
-    from app.models import PlayerPosition
-
+def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapter(db, classroom, teacher, monkeypatch):
     client = _client(db, monkeypatch)
     cid = classroom["id"]
     course_id = classroom["course_id"]
@@ -364,19 +386,13 @@ def test_demo_pass_off_from_unpublished_chapter_indoors_relocates_to_open_chapte
         .order_by(Chapter.order_index, Chapter.id)
     )
     assert ch1 is not None
-    unpub_ch3 = Chapter(
-        course_instance_id=course_id,
-        order_index=30,
-        title="未发布第三章",
-        stable_id="m0-unpub-ch3",
-    )
-    db.add(unpub_ch3)
-    db.commit()
+    second = db.get(Chapter, 180)
 
     launched, preview_headers = _launch_preview(client, cid, teacher["headers"])
     preview_uid = launched["user"]["id"]
 
-    # Enable demo_pass -> travel via chapter-travel to unpublished ch3 -> warp indoors into library
+    travel = {"classroom_id": cid, "mode": "map_teleport", "target_chapter_id": second.id}
+    assert client.post("/api/world/chapter-travel", headers=preview_headers, json=travel).status_code == 422
     assert client.post(
         "/api/teacher-town/experience/demo-pass",
         headers=preview_headers,
@@ -385,9 +401,19 @@ def test_demo_pass_off_from_unpublished_chapter_indoors_relocates_to_open_chapte
     traveled = client.post(
         "/api/world/chapter-travel",
         headers=preview_headers,
-        json={"classroom_id": cid, "mode": "map_teleport", "target_chapter_id": unpub_ch3.id},
+        json=travel,
     )
-    assert traveled.status_code == 200 and traveled.json()["current_chapter_id"] == unpub_ch3.id
+    assert traveled.status_code == 200 and traveled.json()["current_chapter_id"] == second.id
+    for chapter_id, landmark, mode, target in [
+        (second.id, "crystal_pillar", "statue", ch1.id),
+        (ch1.id, "east_gate", "next_chapter", second.id),
+    ]:
+        jumped = client.post("/api/teacher-town/experience/chapter", headers=preview_headers,
+                             json={"classroom_id": cid, "chapter_id": chapter_id, "landmark": landmark})
+        assert jumped.status_code == 200, jumped.text
+        arrival = client.post("/api/world/chapter-travel", headers=preview_headers,
+                              json={"classroom_id": cid, "mode": mode, "target_chapter_id": target})
+        assert arrival.status_code == 200 and arrival.json()["current_chapter_id"] == target
     warped = client.post(
         "/api/teacher-town/experience/warp",
         headers=preview_headers,
@@ -399,9 +425,12 @@ def test_demo_pass_off_from_unpublished_chapter_indoors_relocates_to_open_chapte
                         json={"classroom_id": cid, "chapter_ids": [ch1.id]})
     assert reset.status_code == 200, reset.text
     assert reset.json()["deleted"]["player_positions_reset"] == 0
-    assert reset.json()["world"]["current_chapter_id"] == unpub_ch3.id
+    assert reset.json()["world"]["current_chapter_id"] == second.id
     assert reset.json()["world"]["player"] == warped.json()["world"]["player"]
 
+    # Simulate a saved direct-travel flag; disabling the pass must clear it as well.
+    db.add(WorldFlag(user_id=preview_uid, classroom_id=cid, key=f"dev_stage_override:{second.id}"))
+    db.commit()
     # Turn demo_pass OFF -> must clear stage_override and return safely to open ch1 town_hub
     off = client.post(
         "/api/teacher-town/experience/demo-pass",
@@ -426,7 +455,6 @@ def test_demo_pass_off_from_unpublished_chapter_indoors_relocates_to_open_chapte
 def test_dev_overview_hides_unpublished_catalog_and_skips_definition_hash_without_checkpoints(
     db, classroom, teacher, student, monkeypatch
 ):
-    from app.models import Material
     import app.experience.navigation as nav_mod
 
     client = _client(db, monkeypatch, dev_tools=True)
@@ -483,14 +511,14 @@ def test_dev_overview_hides_unpublished_catalog_and_skips_definition_hash_withou
     assert all(m["id"] != secret_mat.id for m in dev_data["materials"])
     assert all(a["id"] != draft_in_ch1.id for a in dev_data["activities"])
 
-    # Teacher preview still sees unpublished chapter, material, and draft activity
+    # Teacher preview sees the closed chapter status and the open chapter draft.
     _, preview_headers = _launch_preview(client, cid, teacher["headers"])
     prev_res = client.get("/api/teacher-town/experience", params={"classroom_id": cid}, headers=preview_headers)
     assert prev_res.status_code == 200, prev_res.text
     assert hash_calls == 0
     prev_data = prev_res.json()
     assert any(ch["id"] == unpub.id for ch in prev_data["chapters"])
-    assert any(m["id"] == secret_mat.id for m in prev_data["materials"])
+    assert all(m["id"] != secret_mat.id for m in prev_data["materials"])
     assert any(a["id"] == draft_in_ch1.id for a in prev_data["activities"])
 
 

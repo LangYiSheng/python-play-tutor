@@ -550,7 +550,7 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
     expect(getSpy).toHaveBeenCalled();
   });
 
-  it("uses real chapter title in generated lore and prevents preview_only chapters from blocking published chapters", () => {
+  it("uses the real chapter title in generated lore", () => {
     const customBundle = buildChapterMapBundle(
       {
         chapterIndex: 2,
@@ -563,19 +563,14 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
     );
     expect(customBundle.townMeta.chapterTopic.title).toBe("文件读写专章");
     expect(JSON.stringify(customBundle.townMeta)).not.toContain("数据类型与表达式运算");
+  });
 
+  it("unlocks only chapters in the open catalogue with demo pass enabled", () => {
     const session = useSession();
-    session.user = {
-      id: 99,
-      student_id: "00009999",
-      name: "教师体验学生",
-      role: "student",
-      dev_tools_enabled: true,
-      town_preview: true,
-    };
-    session.classroomId = 5;
+    session.user = { id: 99, student_id: "00009999", name: "体验学生", role: "student", town_preview: true };
     session.world = {
-      current_chapter_id: 2,
+      demo_pass: true,
+      current_chapter_id: 1,
       unlocked_chapter_ids: [1, 3],
       default_role: null,
       player: { map_key: "town_hub", tile_x: 22, tile_y: 20, direction: "down", map_revision: 1 },
@@ -583,43 +578,14 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
       npcs: [],
       chapters: [
         { id: 1, order_index: 1, title: "第一章", available: true },
-        { id: 2, order_index: 2, title: "未发布预览章", available: true, preview_only: true },
         { id: 3, order_index: 3, title: "第三章", available: true },
       ],
     };
-    session.taskChapters = [
-      { id: 1, order_index: 1, title: "第一章", completed: true, tasks: [] },
-      {
-        id: 2,
-        order_index: 2,
-        title: "未发布预览章",
-        completed: false,
-        preview_only: true,
-        tasks: [
-          {
-            id: "t2",
-            title: "未完必做",
-            kind: "reading",
-            required: true,
-            completed: false,
-            locked: false,
-            lock_reason: null,
-            current: 0,
-            total: 1,
-            unit: "页",
-          },
-        ],
-      },
-      { id: 3, order_index: 3, title: "第三章", completed: false, tasks: [] },
-    ];
+    session.taskChapters = session.world.chapters!.map(({ id, title, order_index }) =>
+      ({ id, title, order_index, completed: false, tasks: [] }));
     session.tasksLoaded = true;
-
-    // Previewing unpublished ch2 unlocks ch2 for preview AND keeps published ch3 unlocked
-    expect(session.isChapterUnlocked(2)).toBe(true);
+    expect(session.orderedChapters.map(ch => ch.id)).toEqual([1, 3]);
     expect(session.isChapterUnlocked(3)).toBe(true);
-
-    // Leaving ch2 removes preview_only ch2 from orderedChapters immediately
-    session.world.current_chapter_id = 1;
-    expect(session.orderedChapters.map((c) => c.id)).toEqual([1, 3]);
+    expect(session.isChapterUnlocked(2)).toBe(false);
   });
 });

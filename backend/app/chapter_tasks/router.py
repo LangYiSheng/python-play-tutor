@@ -33,17 +33,15 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
     position = db.get(PlayerPosition, (user.id, room.id))
     state = resolve_chapter_world(db, user, room, position)
     chapters = state.chapters
-    released_ids = {c.id for c in state.released}
     initial = state.chapter
+    if position and position.chapter_id is not None and position.chapter_id != (initial.id if initial else None):
+        position = None
     player = ({key: getattr(position, key) for key in ("map_key", "tile_x", "tile_y", "direction", "chapter_id", "map_revision")}
               if position else {"map_key": "town_hub", **geometry(initial)["spawn"], "chapter_id": None,
                                 "map_revision": initial.map_revision if initial else 1})
-    items = [
-        {**item, **({"preview_only": True} if item["id"] not in released_ids else {})}
-        for item in chapters_state_batch(db, user, room, chapters,
-                                        include_draft_activities=is_preview_student(db, user, room.id),
-                                        bypass_locks=state.demo_pass)
-    ]
+    items = chapters_state_batch(db, user, room, chapters,
+                                include_draft_activities=is_preview_student(db, user, room.id),
+                                bypass_locks=state.demo_pass)
     return {"chapters": items, "demo_pass": state.demo_pass,
             "player_position": player}
 

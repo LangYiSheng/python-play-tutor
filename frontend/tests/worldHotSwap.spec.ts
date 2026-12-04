@@ -155,10 +155,12 @@ describe("WorldCanvas hot-swap relocation", () => {
     gameMockState.setStageContext.mockClear();
     gameMockState.relocateWorld.mockClear();
 
-    // 1) Hot-switch to unpublished chapter 2 (not yet in taskChapters!) -> orderedChapters must include it immediately
+    // Switch to the second open chapter using demo pass.
+    session.taskChapters.push({ id: 2, title: "第二章", order_index: 2, completed: false, tasks: [] });
     const ch2World = makeWorld(2, 20, 30, [
-      { id: 2, title: "第二章未发布", order_index: 2, available: true, preview_only: true, map_mode: "fixed", map_revision: 1 },
+      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed", map_revision: 1 },
     ]);
+    ch2World.demo_pass = true;
     session.world = ch2World;
     await flushPromises();
 
@@ -171,7 +173,7 @@ describe("WorldCanvas hot-swap relocation", () => {
     };
     expect(stageArg.chapterId).toBe(2);
     expect(stageArg.orderIndex).toBe(2);
-    expect(stageArg.title).toBe("第二章未发布");
+    expect(stageArg.title).toBe("第二章");
     const lastStageIdx = gameMockState.calls.lastIndexOf("setStageContext");
     const relocateIdx = gameMockState.calls.lastIndexOf("relocateWorld");
     expect(lastStageIdx).toBeGreaterThanOrEqual(0);
@@ -181,7 +183,7 @@ describe("WorldCanvas hot-swap relocation", () => {
     gameMockState.relocateWorld.mockClear();
     gameMockState.currentMapPos = { map_key: "town_hub", tile_x: 20, tile_y: 30, direction: "down" };
     session.world = makeWorld(2, 21, 30, [
-      { id: 2, title: "第二章未发布", order_index: 2, available: true, preview_only: true, map_mode: "fixed", map_revision: 1 },
+      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed", map_revision: 1 },
     ]);
     await flushPromises();
     expect(gameMockState.relocateWorld).toHaveBeenCalledTimes(1);
