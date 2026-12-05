@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from .auth import as_utc, current_user
-from .content_relations import material_in_chapter
 from .db import SessionLocal, get_db
 from .course_assistant import ensure_enabled
 from .integration_models import AssistantCall, AssistantSession
@@ -67,10 +66,15 @@ class NewSession(BaseModel):
     activity_id: str | None = Field(default=None, min_length=1, max_length=100)
     material_id: int | None = Field(default=None, gt=0)
 
+    round_id: str | None = Field(default=None, min_length=1, max_length=36)
+    round_item_id: int | None = Field(default=None, gt=0)
+
     @model_validator(mode="after")
     def one_target(self):
-        if (self.activity_id is None) == (self.material_id is None):
-            raise ValueError("必须且只能指定一个活动或资料")
+        if (self.round_id is None) != (self.round_item_id is None):
+            raise ValueError("训练场须指定轮次与题位")
+        if sum(value is not None for value in (self.activity_id, self.material_id, self.round_id)) != 1:
+            raise ValueError("请选择一个活动、资料或训练场题位")
         return self
 
 
@@ -80,13 +84,16 @@ def authorized_session(db, user, session_id):
     if not session or session.user_id != user.id:
         raise HTTPException(404, "会话不存在")
     ensure_enabled(db, session.classroom_id)
+    if target := (session.runtime or {}).get("arena_target"):
+        from app.arena_access import arena_question
+        arena_question(db, user, session.classroom_id, **target)
+        return session, None
     if session.activity_id is None:
         authorize_library_assistant(db, user, session.classroom_id, session.material_id)
         return session, None
     activity = authorize_activity(db, user, session.classroom_id, session.activity_id)
     if activity.kind == "assessment":
         raise HTTPException(403, "此活动禁止使用助教")
-    session.material_id = activity_material(db, user, session.classroom_id, activity)
     return session, activity
 
 
@@ -96,16 +103,6 @@ def authorize_library_assistant(db, user, classroom_id, material_id):
     if material.status != "ready":
         raise HTTPException(409, "当前教学资料不可用")
     return material
-
-
-def activity_material(db, user, classroom_id, activity):
-    from app.course_content.access import authorize_material
-    for resource in activity.resources:
-        authorize_material(db, user, classroom_id, resource.material_id)
-        if not material_in_chapter(db, resource.material_id, activity.chapter_id):
-            raise HTTPException(409, "学习资料必须关联活动章节")
-    return activity.resources[0].material_id if activity.resources else None
-
 
 
 @router.get("/status")
@@ -119,18 +116,26 @@ def status(user: Annotated[User, Depends(current_user)], db: Annotated[Session, 
 @router.post("/sessions", status_code=201)
 def new_session(body: NewSession, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
     from app.course_content.access import authorize_activity
-    from .course_assistant import activity_npc, default_npc
+    from .course_assistant import session_npc
     activity = authorize_activity(db, user, body.classroom_id, body.activity_id) if body.activity_id is not None else None
     if activity and (activity.kind == "assessment"):
         raise HTTPException(403, "此活动禁止使用助教")
-    material_id = (activity_material(db, user, body.classroom_id, activity) if activity else
-                   authorize_library_assistant(db, user, body.classroom_id, body.material_id).id)
+    material_id = body.material_id
+    if material_id is not None:
+        authorize_library_assistant(db, user, body.classroom_id, material_id)
+    target = None
+    if body.round_id is not None:
+        from app.arena_access import arena_question
+        target = {"round_id": body.round_id, "round_item_id": body.round_item_id}
+        arena_question(db, user, body.classroom_id, **target)
     ensure_enabled(db, body.classroom_id)
-    npc = activity_npc(db, body.classroom_id, activity) if activity else default_npc(db, body.classroom_id)
+    npc = session_npc(db, body.classroom_id, activity, target)
     runtime = {}
     if npc:
-        context = {"kind": "practice" if activity and activity.kind == "practice" else "learning", "role": {"name": npc.name, "persona": npc.persona}}
+        context = {"kind": "practice" if target or (activity and activity.kind == "practice") else "learning", "role": {"name": npc.name, "persona": npc.persona}}
         runtime = {"system_prompt": system_prompt(context), "template_version": TEMPLATE_VERSION}
+    if target:
+        runtime["arena_target"] = target
     session = AssistantSession(user_id=user.id, classroom_id=body.classroom_id, activity_id=activity.id if activity else None,
                                material_id=material_id, runtime=runtime)
     db.add(session)
@@ -520,6 +525,17 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
         raise HTTPException(503, "助教未配置模型凭据，其他学习功能可继续使用")
     context = build_context(db, user, session, activity, body)
     saved_runtime = dict(session.runtime or {})
+    turn_state = context["state"]
+    if turn_state.get("round_item_id") is not None:
+        scope = ["round_item", turn_state["round_item_id"]]
+    elif ref := turn_state.get("inline_exercise"):
+        scope = ["inline", ref.get("chapter_id") or turn_state.get("chapter_id"), ref["inserted_page_id"], ref["question_id"]]
+    else:
+        scope = None
+    if scope != saved_runtime.get("evidence_scope"):
+        # Preserve the student's transcript but never replay another item's tool or grading history to the model.
+        saved_runtime = {k: v for k, v in saved_runtime.items() if k == "arena_target"}
+        saved_runtime.update(evidence_scope=scope, messages=[])
     if not saved_runtime.get("system_prompt"):
         saved_runtime.update(system_prompt=system_prompt(context), template_version=TEMPLATE_VERSION)
     prompt = saved_runtime["system_prompt"]
@@ -770,10 +786,11 @@ def recover_interrupted_calls(*, stale_only: bool = False) -> int:
 
 @router.get("/sessions/{session_id}")
 def session_history(session_id: str, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
-    from .course_assistant import activity_npc, default_npc
+    from .course_assistant import session_npc
     session, activity = authorized_session(db, user, session_id)
-    npc = activity_npc(db, session.classroom_id, activity) if activity else default_npc(db, session.classroom_id)
-    prompt = system_prompt({"kind": "practice" if activity and activity.kind == "practice" else "learning",
+    arena = session.runtime.get("arena_target")
+    npc = session_npc(db, session.classroom_id, activity, arena)
+    prompt = system_prompt({"kind": "practice" if arena or (activity and activity.kind == "practice") else "learning",
                             "role": {"name": npc.name, "persona": npc.persona}}) if npc else None
     return {"id": session.id, "activity_id": session.activity_id, "material_id": session.material_id, "messages": session.messages,
             "revision": session.revision, "role_changed": bool(session.runtime.get("system_prompt") and session.runtime["system_prompt"] != prompt)}

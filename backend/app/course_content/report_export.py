@@ -32,9 +32,9 @@ TASK_LABELS = {"reading": "资料阅读", "objective": "客观练习", "programm
                "practice": "课程练习", "assessment": "单元测验"}
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 GRADE_HEADERS = ["统计范围", "所属章节", "已交数", "应交数", "参考率(%)", "已判数", "平均分", "中位数", "最高分", "最低分",
-                 "及格人数(≥60)", "及格率(%)", "优秀人数(≥90)", "待判定", "评测异常", "未交"]
+                 "及格人数(≥60)", "及格率(%)", "优秀人数(≥90)", "待判定", "评测异常", "未交", "待补答"]
 DETAIL_HEADERS = ["章节", "任务点名称", "类型", "要求", "开放状态", "已完成人数", "进行中人数", "未开始人数",
-                  "完成率(%)", "已判均分", "补题人数"]
+                  "完成率(%)", "已判均分", "0 星人数", "1 星人数", "2 星人数", "3 星人数", "章节门槛", "未达门槛人数", "跳过主线人数", "待补答人数"]
 
 
 def percent(count: int, total: int) -> int:
@@ -55,6 +55,8 @@ def grade_cell(result: TaskResult | None) -> int | str:
         score = result.get("score")
         if score is not None:
             return score
+        if result.get("assessment_status") == "reopened":
+            return "待补答"
         if result.get("assessment_status") == "grading":
             return "待判定"
         if result.get("assessment_status") == "attention":
@@ -82,6 +84,7 @@ class GradeStatistics:
     submitted: int = 0
     pending: int = 0
     attention: int = 0
+    reopened: int = 0
     missing: int = 0
 
     def row(self, scope: str, chapter: str) -> TableRow:
@@ -89,7 +92,7 @@ class GradeStatistics:
         passed = sum(s >= 60 for s in scores)
         return [scope, chapter, self.submitted, self.expected, percent(self.submitted, self.expected) if self.expected else None,
                 len(scores), average(scores), tenth(median(scores)) if scores else None, max(scores, default=None), min(scores, default=None),
-                passed, percent(passed, len(scores)) if scores else None, sum(s >= 90 for s in scores), self.pending, self.attention, self.missing]
+                passed, percent(passed, len(scores)) if scores else None, sum(s >= 90 for s in scores), self.pending, self.attention, self.missing, self.reopened]
 
 
 def grade_summary(report: ClassroomReport) -> Iterator[TableRow]:
@@ -108,6 +111,8 @@ def grade_summary(report: ClassroomReport) -> Iterator[TableRow]:
             if isinstance(grade, int):
                 stats.scores.append(grade)
                 scores.append(grade)
+            elif grade == "待补答":
+                stats.reopened += 1
             elif grade == "待判定":
                 stats.pending += 1
             elif grade == "评测异常":
@@ -119,6 +124,7 @@ def grade_summary(report: ClassroomReport) -> Iterator[TableRow]:
             # In the all-exam distribution, this bin counts students without a graded mean.
             overall.missing += 1
     overall.submitted = sum(s.submitted for s in per_exam)
+    overall.reopened = sum(s.reopened for s in per_exam)
     overall.pending = sum(s.pending for s in per_exam)
     overall.attention = sum(s.attention for s in per_exam)
     yield list(GRADE_HEADERS)
@@ -133,13 +139,14 @@ def task_status(activity: ReportActivity, result: TaskResult | None) -> str:
         return f"{grade} 分" if isinstance(grade, int) else grade
     if not result:
         return "未开始"
+    if "stars" in result:
+        accuracy = result.get("first_round_accuracy")
+        return f"{result['stars']}/3★" + (f"（首轮正确率 {accuracy:.0%}）" if accuracy is not None else "")
     if result["completed"]:
         appended = result.get("appended", 0)
         return f"已完成（补题+{appended}）" if appended else "已完成"
     if activity["kind"] == "reading":
         resource = result["resources"][0]
-        if resource["video"]:
-            return f"进行中（已观看 {resource['seconds']} 秒）"
         return f"进行中（已读 {resource['read_count']}/{resource['read_total']} 页，耗时 {resource['seconds']} 秒）"
     return f"进行中（通过 {result['accepted']}/{result['assigned']} 题）"
 
@@ -168,12 +175,15 @@ def details_matrix(report: ClassroomReport) -> Iterator[TableRow]:
 def details_summary(report: ClassroomReport) -> Iterator[TableRow]:
     yield list(DETAIL_HEADERS)
     count = len(report["students"])
+    chapters = {row["chapter_id"]: row for row in report["chapter_stars"]}
     for a in report["activities"]:
         results = a["results"].values()
         scores = [s for r in results if (s := r.get("score")) is not None]
+        chapter = chapters[a["chapter_id"]]
         yield [a["chapter"], a["title"], task_kind(a), requirement(a), "已开放" if a["opened"] else "尚未开放",
                a["completed"], a["in_progress"], count - a["completed"] - a["in_progress"], percent(a["completed"], count),
-               average(scores), sum(r.get("appended", 0) > 0 for r in results)]
+               average(scores), *a.get("star_distribution", [None] * 4), chapter["threshold_stars"],
+               chapter["below_threshold_count"], chapter["skipped_required_count"], sum(r.get("reopened", False) for r in results)]
 
 
 def overview(report: ClassroomReport, kind: ExportKind, timestamp: datetime) -> list[TableRow]:

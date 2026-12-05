@@ -1,4 +1,3 @@
-from collections import defaultdict
 from math import isfinite
 from typing import Annotated
 
@@ -14,7 +13,6 @@ from app.course_content.access import (
 )
 from app.course_content.learning import learning_questions
 from app.course_content.presentation import progress_payload, public_question
-from app.course_content.resources import learning_materials, resource_payload
 from app.materials.presentation import material_payload
 
 from .auth import current_user
@@ -26,7 +24,6 @@ from .models import (
     KnowledgePoint,
     Material,
     MaterialChapter,
-    PracticeSession,
     Question,
     User,
 )
@@ -39,29 +36,8 @@ def get_activity(
     activity_id: str, classroom_id: int, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]
 ):
     activity, classroom, attempt = authorize_activity_with_attempt(
-        db, user, classroom_id, activity_id, load_resources=True, narrow_attempt=True
+        db, user, classroom_id, activity_id, narrow_attempt=True
     )
-    materials = learning_materials(db, activity) if activity.resources else {}
-    mat_chapter_ids: dict[int, list[int]] = defaultdict(list)
-    if materials:
-        for material in materials.values():
-            if material.deleted_at is not None or material.course_instance_id != classroom.course_id:
-                raise HTTPException(403, "内容不属于当前班级课程")
-            if material.owner_id not in {None, classroom.teacher_id} and user.role != "admin":
-                raise HTTPException(403, "无权访问其他班级教师资料")
-        allowed_chapters = accessible_chapter_ids(db, user, classroom)
-        if allowed_chapters:
-            for mid, cid in db.execute(
-                select(MaterialChapter.material_id, MaterialChapter.chapter_id)
-                .where(MaterialChapter.material_id.in_(list(materials)))
-                .order_by(MaterialChapter.chapter_id)
-            ):
-                if cid in allowed_chapters:
-                    mat_chapter_ids[mid].append(cid)
-        for material in materials.values():
-            if not mat_chapter_ids.get(material.id):
-                raise HTTPException(403, "资料未关联当前班级可访问的已发布章节或活动")
-
     kp_ids = activity.content.get("knowledge_point_ids", [])
     points = []
     if kp_ids:
@@ -97,17 +73,17 @@ def get_activity(
             )
 
     from .assessments import assessment_progress_payload
-    from .practice_sessions import assigned_questions, open_session
+    from .practice_rounds import activity_detail, assigned_questions, latest, best_stars, fixed_objectives
+    from .chapter_tasks.stars import coding_progress
 
-    personal = bool(activity.kind == "practice" and activity.content.get("practice_rules") and user.role == "student")
-    created_session = False
-    if personal:
-        existing_session = db.get(PracticeSession, (user.id, classroom_id, activity.id), populate_existing=True)
-        if existing_session is None:
-            open_session(db, user, classroom_id, activity)
-            created_session = True
-        questions = assigned_questions(db, user, classroom_id, activity)
-    elif activity.kind == "assessment" and user.role == "student" and attempt and attempt.state in {"submitted", "legacy"}:
+    extra = {}
+    if activity.kind == "practice" and activity.content.get("practice_kind", "objective") == "objective":
+        row = latest(db, user.id, classroom_id, activity.id)
+        questions = assigned_questions(db, row, classroom.course_id) if row else []
+        extra = activity_detail(db, user, classroom_id, activity, row, questions)
+        if not row and extra["practice_mode"] == "fixed":
+            questions = fixed_objectives(db, activity, classroom)
+    elif activity.kind == "assessment" and user.role == "student" and attempt and attempt.state == "submitted":
         historical: dict[str, Question] = {}
         att_qids = list(attempt.question_ids or ())
         for start in range(0, len(att_qids), 400):
@@ -131,6 +107,9 @@ def get_activity(
         )
     else:
         progress = progress_payload(db, user, classroom_id, activity)
+        if activity.content.get("practice_kind") == "programming":
+            _, coding = coding_progress(db, user.id, classroom_id, activity, questions)
+            extra = {"practice_mode": "fixed", "best_stars": best_stars(db,user.id,classroom_id,activity), "coding_progress": coding}
 
     payload = {
         "id": activity.id,
@@ -143,21 +122,9 @@ def get_activity(
         "progress": progress,
         "knowledge_point_ids": kp_ids,
         "knowledge_points": points,
-        "resources": [
-            {
-                **resource_payload(row),
-                "material": material_payload(
-                    db,
-                    materials[row.material_id],
-                    chapter_ids=mat_chapter_ids[row.material_id],
-                ),
-            }
-            for row in activity.resources
-        ],
+        **extra,
         "questions": [public_question(q) for q in questions],
     }
-    if created_session:
-        db.commit()
     return payload
 
 
@@ -202,28 +169,19 @@ def library(classroom_id: int, db: Annotated[Session, Depends(get_db)], user: An
         Material.title,
         Material.kind,
         Material.status,
+        MaterialChapter.chapter_id,
         case((Material.kind == "video", Material.content), else_=None).label("video_content"),
-    ).where(
+    ).join(MaterialChapter, MaterialChapter.material_id == Material.id).where(
         Material.course_instance_id == classroom.course_id,
         Material.deleted_at.is_(None),
+        MaterialChapter.chapter_id.in_(allowed_chapters),
     )
     if user.role != "admin":
         mat_stmt = mat_stmt.where(Material.owner_id.is_(None) | (Material.owner_id == classroom.teacher_id))
-    mat_rows = list(db.execute(mat_stmt.order_by(Material.id)).all())
-    if not mat_rows:
-        return []
-    mat_ids = [r.id for r in mat_rows]
-    chapters_by_mid: dict[int, list[int]] = defaultdict(list)
-    for mid, cid in db.execute(
-        select(MaterialChapter.material_id, MaterialChapter.chapter_id)
-        .where(MaterialChapter.material_id.in_(mat_ids), MaterialChapter.chapter_id.in_(allowed_chapters))
-        .order_by(MaterialChapter.chapter_id)
-    ):
-        chapters_by_mid[mid].append(cid)
-    results = []
-    for r in mat_rows:
-        cids = chapters_by_mid.get(r.id)
-        if not cids:
+    results = {}
+    for r in db.execute(mat_stmt.order_by(Material.id, MaterialChapter.chapter_id)):
+        if r.id in results:
+            results[r.id]["chapter_ids"].append(r.chapter_id)
             continue
         duration = (
             r.video_content.get("duration_seconds")
@@ -237,15 +195,13 @@ def library(classroom_id: int, db: Annotated[Session, Depends(get_db)], user: An
             or duration <= 0
         ):
             duration = None
-        results.append(
-            {
-                "id": r.id,
-                "title": r.title,
-                "chapter_id": cids[0],
-                "chapter_ids": cids,
-                "kind": r.kind,
-                "status": r.status,
-                "duration_seconds": duration,
-            }
-        )
-    return results
+        results[r.id] = {
+            "id": r.id,
+            "title": r.title,
+            "chapter_id": r.chapter_id,
+            "chapter_ids": [r.chapter_id],
+            "kind": r.kind,
+            "status": r.status,
+            "duration_seconds": duration,
+        }
+    return list(results.values())

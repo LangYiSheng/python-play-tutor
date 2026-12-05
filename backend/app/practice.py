@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
@@ -14,20 +14,24 @@ from fastapi import APIRouter, Depends, HTTPException
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from .auth import as_utc, current_user
+from .auth import current_user
 from .db import SessionLocal, get_db
 from .integration_models import JudgeService, SubmissionDiagnostic, SubmissionPayload
 from .judge import JudgeNotDispatched, JudgeSubmissionUnknown, JudgeUnavailable
 from .judge_management import probe_service, save_health
 from .go_judge import GoJudgeAdapter, create_judge_http_client
-from .models import Activity, Classroom, Question, QuestionSecret, Submission, User, now, uid
+from .models import Activity, Classroom, Question, Submission, User, now
 from .browser_practice import BrowserCase, stage_browser_submission
-from .practice_sessions import lock_learner, record_attempt, require_attempt
-from .question_types import answer_value, grade_answer, question_type
-from .interactive_practice import interactive_feedback, same_json, validate_receipt
+from .db_locks import lock_learner
+from .interactive_practice import same_json
+
+from app.submission_grading import public_submission, question_explanation, stage_submission as stage_submission, stage_submissions_batch as stage_submissions_batch
+from app.practice_rounds import assigned_questions, best_stars, payload, start
+from app.public_questions import public_question
+from app.course_content.access import authorize_activity
 
 router = APIRouter(tags=["practice"])
 JUDGE_CONCURRENCY = 4
@@ -128,168 +132,9 @@ class SubmissionInput(BaseModel):
     mode: Literal["submit"] = "submit"
     answer: dict | list | str | bool | None = None
     code: str | None = Field(default=None, max_length=20000)
+    round_id: str | None = None
+    round_item_id: int | None = None
     browser_cases: list[BrowserCase] | None = Field(default=None, min_length=1, max_length=20)
-
-
-def question_explanation(question) -> str:
-    """Return student-facing explanation stored in question.source, if any."""
-    source = getattr(question, "source", None)
-    if not isinstance(source, dict):
-        return ""
-    return str(source.get("explanation") or "").strip()
-
-
-def format_objective_answer(question, secret) -> str:
-    """Format an objective question's reference answer for locked post-hand-in review."""
-    if not question or not secret:
-        return ""
-    if question.kind == "interactive" or question_type(question.kind).execution == "python":
-        return ""
-    raw = answer_value(secret.answer)
-    if question.kind == "boolean":
-        if raw is True:
-            return "正确"
-        if raw is False:
-            return "错误"
-        return ""
-    if question.kind == "multiple_choice" and isinstance(raw, list):
-        return "；".join(str(item).strip() for item in raw if str(item).strip())
-    if question.kind == "fill":
-        if isinstance(raw, list):
-            items = [str(item).strip() for item in raw if str(item).strip()]
-            return items[0] if items else ""
-        return str(raw or "").strip()
-    return str(raw or "").strip()
-
-
-def public_submission(row: Submission, *, extra_feedback: dict | None = None) -> dict:
-    feedback = {**(row.feedback or {}), **extra_feedback} if extra_feedback else row.feedback
-    return {
-        "id": row.id,
-        "activity_id": row.activity_id,
-        "question_id": row.question_id,
-        "mode": row.mode,
-        "status": row.status,
-        "feedback": feedback,
-        "created_at": as_utc(row.created_at).isoformat(),
-    }
-
-
-def stage_submission(
-    db: Session,
-    user: User,
-    classroom_id: int,
-    activity: Activity,
-    question: Question,
-    answer: dict | list | str | bool | None,
-    code: str | None,
-    key: str,
-    mode: str,
-    *,
-    secrets_by_qid: dict[str, QuestionSecret] | None = None,
-    defer_flush: bool = False,
-) -> Submission:
-    """Stage existing grading evidence inside the caller's atomic transaction."""
-    secret = secrets_by_qid.get(question.id) if secrets_by_qid is not None else db.get(QuestionSecret, question.id)
-    if not secret:
-        raise HTTPException(503, "题目尚未配置评分规则")
-    row = Submission(
-        id=uid(),
-        user_id=user.id,
-        classroom_id=classroom_id,
-        activity_id=activity.id,
-        question_id=question.id,
-        idempotency_key=key,
-        mode=mode,
-        answer=answer,
-        code=code,
-    )
-    is_python = False
-    cases: list = []
-    public_count = 0
-    if question.kind == "interactive":
-        if activity.kind != "practice":
-            raise HTTPException(409, "交互练习题只能用于练习活动")
-        if code:
-            raise HTTPException(422, "交互练习题不接收代码提交")
-        try:
-            validate_receipt(answer)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if secret.answer is None:
-            raise HTTPException(503, "交互练习题尚未配置私有目标")
-        row.status, detail = interactive_feedback(answer, secret.answer)
-        row.feedback = {"source": "interactive_practice", "status": row.status, "detail": detail}
-    elif question_type(question.kind).execution == "python":
-        if not code or not code.strip():
-            raise HTTPException(422, "请填写代码")
-        cases = list(question.samples)
-        public_count = len(cases)
-        cases += list(secret.hidden_cases)
-        if not cases or len(cases) > 20:
-            raise HTTPException(503, "题目未配置有效且有界的测试用例")
-        row.status, row.feedback = "prepared", {"detail": "已保存，等待判题"}
-        is_python = True
-    else:
-        row.status = "accepted" if grade_answer(answer, secret.answer, question.kind) else "wrong_answer"
-        wrong_detail = "回答错误" if activity.kind == "assessment" else "请结合课件重新思考"
-        feedback = {"detail": "回答正确" if row.status == "accepted" else wrong_detail, "status": row.status}
-        if row.status == "accepted" or activity.kind == "assessment":
-            explanation = question_explanation(question)
-            if explanation:
-                feedback["explanation"] = explanation
-            if activity.kind == "assessment" and row.status != "accepted":
-                correct_text = format_objective_answer(question, secret)
-                if correct_text:
-                    feedback["correct_answer"] = correct_text
-        row.feedback = feedback
-    db.add(row)
-    if not defer_flush:
-        db.flush()
-    if is_python:
-        db.add(SubmissionPayload(submission=row, submission_id=row.id, cases=cases, public_count=public_count))
-        if not defer_flush:
-            db.flush()
-    return row
-
-
-def stage_submissions_batch(
-    db: Session,
-    user: User,
-    classroom_id: int,
-    activity: Activity,
-    items: Sequence[tuple[Question, dict | list | str | bool | None, str | None, str]],
-    mode: str = "submit",
-    *,
-    secrets_by_qid: dict[str, QuestionSecret] | None = None,
-) -> list[Submission]:
-    """Batch-stage multiple submissions with a single QuestionSecret prefetch and single flush."""
-    if not items:
-        return []
-    if secrets_by_qid is None:
-        qids = [question.id for question, _, _, _ in items]
-        secrets_by_qid = {
-            secret.question_id: secret
-            for secret in db.scalars(select(QuestionSecret).where(QuestionSecret.question_id.in_(qids)))
-        }
-    staged = [
-        stage_submission(
-            db,
-            user,
-            classroom_id,
-            activity,
-            question,
-            answer,
-            code,
-            key,
-            mode,
-            secrets_by_qid=secrets_by_qid,
-            defer_flush=True,
-        )
-        for question, answer, code, key in items
-    ]
-    db.flush()
-    return staged
 
 
 @router.post("/submissions", status_code=201)
@@ -304,71 +149,67 @@ def create_submission(body: SubmissionInput, user: Annotated[User, Depends(curre
     query = select(Submission).where(
         Submission.user_id == user.id, Submission.classroom_id == body.classroom_id, Submission.idempotency_key == body.idempotency_key
     )
-    personal = activity.kind == "practice" and activity.content.get("practice_rules")
-    if personal:
-        lock_learner(db, user.id)
-    existing = db.scalar(query)
-    if existing:
-        if not same_json(existing.answer, submitted_answer) or (existing.activity_id, existing.question_id, existing.mode, existing.code) != (
-            body.activity_id,
-            body.question_id,
-            body.mode,
-            body.code,
-        ):
-            raise HTTPException(409, "幂等键已用于不同提交")
-        return public_submission(existing)
-    if personal:
-        session, question = require_attempt(db, user, body.classroom_id, activity, body.question_id)
-        if not question_type(question.kind).complete(question, body.answer, body.code):
-            raise HTTPException(422, "请先完成本题再正式提交")
-    else:
-        classroom = db.get(Classroom, body.classroom_id)
-        question = next((item for item in learning_questions(db, activity, classroom.teacher_id) if item.id == body.question_id), None)
-        if not question:
-            raise HTTPException(404, "题目不属于当前活动")
-        db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    if activity.kind == "assessment":
-        raise HTTPException(409, "测验需要完成所有题目后统一提交试卷")
-    try:
-        if question_type(question.kind).execution == "python":
-            row = stage_browser_submission(db, user, body.classroom_id, activity, question,
-                                           body.code, body.idempotency_key, body.browser_cases)
-        else:
-            if body.browser_cases is not None:
-                raise HTTPException(422, "非编程题不接受浏览器评测结果")
-            row = stage_submission(db, user, body.classroom_id, activity, question, body.answer, body.code, body.idempotency_key, body.mode)
-        if personal:
-            record_attempt(db, session, activity, row)
+    lock_learner(db, user.id)
+    if activity.kind == "practice" and activity.content.get("practice_kind", "objective") == "objective":
+        from .practice_rounds import grade, validate_item
+
+        if body.browser_cases is not None or body.code:
+            raise HTTPException(422, "客观题不接受代码或评测回执")
+        row, item = validate_item(db, user, body.classroom_id, activity.id, body.round_id, body.round_item_id, body.question_id)
+        result = grade(db, user, db.get(Classroom, body.classroom_id), activity, row, item, body.answer, body.idempotency_key)
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        existing = db.scalar(query)
-        if not existing:
-            raise
-        if not same_json(existing.answer, submitted_answer) or (existing.activity_id, existing.question_id, existing.mode, existing.code) != (
-            body.activity_id,
-            body.question_id,
-            body.mode,
-            body.code,
+        return result
+    if body.round_id is not None or body.round_item_id is not None:
+        raise HTTPException(422, "此活动不接受客观题轮次")
+    if activity.kind != "practice" or activity.content.get("practice_kind") != "programming":
+        raise HTTPException(409, "测验需要完成所有题目后统一交卷")
+    classroom = db.get(Classroom, body.classroom_id)
+    questions = learning_questions(db, activity, classroom.teacher_id)
+    question = next((item for item in questions if item.id == body.question_id), None)
+    if not question or question.kind != "python":
+        raise HTTPException(404, "编程题不属于当前练习")
+    row = db.scalar(query)
+    if row:
+        if not same_json(row.answer, submitted_answer) or (row.activity_id, row.question_id, row.mode, row.code) != (
+            activity.id, question.id, body.mode, body.code
         ):
             raise HTTPException(409, "幂等键已用于不同提交")
-        return public_submission(existing)
-    return public_submission(row)
+        if row.practice_receipt:
+            return row.practice_receipt
+    else:
+        row = stage_browser_submission(db, user, classroom.id, activity, question, body.code, body.idempotency_key, body.browser_cases)
+    from app.chapter_tasks.stars import coding_progress, save_best, sync_chapter_progress_state
+    from app.models import Chapter
+    stars, progress = coding_progress(db, user.id, classroom.id, activity, questions)
+    best = save_best(db, user.id, classroom.id, activity.chapter_id, activity.id, "programming", stars, evidence=row.id)
+    sync_chapter_progress_state(db, user.id, classroom, db.get(Chapter, activity.chapter_id))
+    receipt = {**public_submission(row), "best_stars": best, "coding_progress": progress}
+    row.practice_receipt = receipt
+    db.commit()
+    return receipt
 
 
 @router.get("/submissions/{submission_id}")
 def get_submission(submission_id: str, classroom_id: int, user: Annotated[User, Depends(current_user)], db: Annotated[Session, Depends(get_db)]):
     from app.course_content.access import authorize_activity, authorize_classroom
-    from .models import Activity
 
     row = db.get(Submission, submission_id)
     if not row or row.user_id != user.id or row.classroom_id != classroom_id:
         raise HTTPException(404, "提交不存在")
-    authorize_classroom(db, user, classroom_id)
+    room = authorize_classroom(db, user, classroom_id)
+    if row.practice_mode == "arena":
+        from app.arena_access import arena_pool
+        question = db.scalar(arena_pool(db, user, room).where(Question.id == row.question_id))
+        result = public_submission(row)
+        feedback = result["feedback"] or {}
+        if not question or str(question.source.get("material_id")) != str(feedback.get("source_material_id")):
+            private_fields = {"correct_answer", "explanation", "source_material_id", "source_page_no"}
+            result["feedback"] = {k: v for k, v in feedback.items() if k not in private_fields}
+        return result
     activity = db.get(Activity, row.activity_id, execution_options={"include_deleted": True})
     if activity is None or activity.deleted_at is None:
         authorize_activity(db, user, classroom_id, row.activity_id)
-    return public_submission(row)
+    return row.practice_receipt or public_submission(row)
 
 
 def _valid_judge_case(case: object) -> bool:
@@ -437,6 +278,16 @@ def _save_dispatch(submission_id, status, feedback, diagnostics=None):
         if row is None:
             db.commit()
             return
+        from app.assessment_grades import GRADED
+        from app.chapter_tasks.stars import sync_chapter_progress_state
+        from app.models import Chapter
+        if db.get_bind().dialect.name == "postgresql":
+            from app.course_scope import lock_course
+            lock_course(db, row.classroom_id)
+        activity = db.get(Activity, row.activity_id) if row.activity_id else None
+        final = activity and activity.kind == "assessment" and status in GRADED
+        if final:
+            lock_learner(db, row.user_id)
         saved_feedback = dict(feedback or {})
         if status == "accepted" and "explanation" not in saved_feedback:
             q = db.get(Question, row.question_id)
@@ -444,6 +295,9 @@ def _save_dispatch(submission_id, status, feedback, diagnostics=None):
             if explanation:
                 saved_feedback["explanation"] = explanation
         row.status, row.feedback = status, saved_feedback
+        if final:
+            db.flush()
+            sync_chapter_progress_state(db, row.user_id, db.get(Classroom, row.classroom_id), db.get(Chapter, activity.chapter_id))
         diagnostic = db.get(SubmissionDiagnostic, submission_id)
         if diagnostic:
             diagnostic.cases = diagnostics or []
@@ -692,3 +546,23 @@ async def judge_worker():
                 _worker_http_client.reset(client_token)
     finally:
         _unregister_wakeup(wake_event)
+
+
+class NewRound(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    classroom_id: int
+    mode: Literal["standard", "weak_recovery"]
+
+
+@router.post("/activities/{activity_id}/rounds")
+def open_round(activity_id: str, body: NewRound, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]):
+    activity = authorize_activity(db, user, body.classroom_id, activity_id)
+    if user.role != "student" or activity.kind != "practice" or activity.content.get("practice_kind") == "programming":
+        raise HTTPException(403, "仅学生客观题练习可以开启轮次")
+    lock_learner(db, user.id)
+    room = db.get(Classroom, body.classroom_id)
+    row = start(db, user, room, activity, body.mode)
+    result = {"round": payload(db, row), "questions": [public_question(q) for q in assigned_questions(db, row, room.course_id)],
+              "best_stars": best_stars(db, user.id, room.id, activity)}
+    db.commit()
+    return result

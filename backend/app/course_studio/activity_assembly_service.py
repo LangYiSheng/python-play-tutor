@@ -6,6 +6,7 @@ import random
 from collections import defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import batched
 from typing import Any
 
 from fastapi import HTTPException
@@ -22,7 +23,8 @@ from ..models import (
     QuestionKnowledgePoint,
     User,
 )
-from ..practice_rules import allocate_initial, chapter_activity_question_ids
+from ..practice_rules import allocate_initial
+from ..question_usages import chapter_question_bindings, question_usages
 from ..teacher_scope import own_course
 from . import adapter, exercise_store
 from .contracts import (
@@ -61,11 +63,6 @@ CATEGORY_SLOTS: dict[ActivityAssemblyCategory, tuple[str, ...]] = {
     ),
     "objective_practice": OBJECTIVE_SLOTS,
     "programming_practice": CODING_SLOTS,
-}
-
-CATEGORY_GOAL_KINDS: dict[str, tuple[str, ...]] = {
-    "objective_practice": OBJECTIVE_SLOTS,
-    "programming_practice": ("python",),
 }
 
 SLOT_LABELS: dict[str, str] = {
@@ -115,6 +112,7 @@ class _QuestionRecord:
     stem_key: str
     kp_ids: tuple[int, ...]
     kp_titles: tuple[str, ...]
+    usage_fields: dict[str, Any]
     created_at: str = ""
     owner_id: int | None = None
 
@@ -213,6 +211,7 @@ def _serialize_question(record: _QuestionRecord, *, slot: str, can_approve: bool
         "knowledge_point_ids": list(record.kp_ids),
         "knowledge_point_titles": list(record.kp_titles),
         "can_approve": can_approve,
+        **record.usage_fields,
     }
 
 
@@ -247,12 +246,6 @@ def _load_chapter_records(
     *,
     activity_owner_id: int,
 ) -> tuple[list[KnowledgePoint], list[_QuestionRecord], frozenset[str], frozenset[str]]:
-    assessment_occupied = frozenset(
-        chapter_activity_question_ids(db, instance_id, chapter_id, "assessment", owner_id=activity_owner_id)
-    )
-    practice_occupied = frozenset(
-        chapter_activity_question_ids(db, instance_id, chapter_id, "practice", owner_id=activity_owner_id)
-    )
     points = list(
         db.scalars(
             adapter.visible_query(KnowledgePoint, instance_id, user)
@@ -277,7 +270,7 @@ def _load_chapter_records(
         )
     )
     if not q_rows:
-        return points, [], assessment_occupied, practice_occupied
+        return points, [], frozenset(), frozenset()
 
     seen_qids: set[str] = set()
     unique_questions: list[Question] = []
@@ -287,18 +280,20 @@ def _load_chapter_records(
             unique_questions.append(q)
 
     qids = [q.id for q in unique_questions]
+    usage_by_id = question_usages(db, instance_id, user, qids)
+    occupied = chapter_question_bindings(db, instance_id, chapter_id)
     q_kp_map: dict[str, list[int]] = defaultdict(list)
-    if kp_by_id:
+    for chunk in batched(qids, 500):
         links = db.execute(
             select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
             .where(
-                QuestionKnowledgePoint.question_id.in_(qids),
-                QuestionKnowledgePoint.knowledge_point_id.in_(list(kp_by_id)),
+                QuestionKnowledgePoint.question_id.in_(chunk),
             )
             .order_by(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
         )
         for qid, kid in links:
-            q_kp_map[str(qid)].append(int(kid))
+            if kid in kp_by_id:
+                q_kp_map[str(qid)].append(int(kid))
 
     records: list[_QuestionRecord] = []
     for q in unique_questions:
@@ -320,6 +315,7 @@ def _load_chapter_records(
                 coding_type=coding_type,
                 difficulty=difficulty,
                 usage=usage,
+                usage_fields=usage_by_id[q.id],
                 has_samples=has_samples,
                 prompt_preview=_prompt_preview(q.prompt),
                 stem_key=exercises_engine.stem_key(q.prompt or q.title or ""),
@@ -329,7 +325,7 @@ def _load_chapter_records(
                 owner_id=q.owner_id,
             )
         )
-    return points, records, assessment_occupied, practice_occupied
+    return points, records, frozenset(occupied["assessment"]), frozenset(occupied["practice"])
 
 
 def _load_existing_activities(
@@ -352,7 +348,7 @@ def _load_existing_activities(
     rows.sort(key=lambda item: (int((item.content or {}).get("order_index") or 0), item.id))
     q_counts: dict[str, int] = {}
     if rows:
-        act_ids = [row.id for row in rows]
+        act_ids = adapter.visible_query(Activity, instance_id, user).with_only_columns(Activity.id).where(Activity.chapter_id == chapter_id)
         count_rows = db.execute(
             select(ActivityQuestion.activity_id, func.count(Question.id))
             .join(Question, Question.id == ActivityQuestion.question_id)
@@ -976,8 +972,8 @@ def _preview_goals(
     activity_owner_id: int,
     body: ActivityAssemblyPreviewRequest,
 ) -> dict[str, Any]:
-    if body.category == "assessment":
-        raise HTTPException(422, "章节测验仅支持固定题单模式")
+    if body.category != "objective_practice":
+        raise HTTPException(422, "仅客观题练习支持知识点目标")
     if not body.goals:
         raise HTTPException(422, "请至少配置一个知识点练习目标")
 
@@ -985,13 +981,11 @@ def _preview_goals(
     if len(set(goal_kp_ids)) != len(goal_kp_ids):
         raise HTTPException(422, "练习知识点不能重复")
 
-    allowed_kinds = set(CATEGORY_GOAL_KINDS[body.category])
+    allowed_kinds = set(OBJECTIVE_SLOTS)
     for goal in body.goals:
         for kind_key in goal.by_kind:
             if kind_key not in allowed_kinds:
-                if body.category == "objective_practice":
-                    raise HTTPException(422, "客观题练习目标不能包含编程题")
-                raise HTTPException(422, "编程练习目标仅支持编程题型")
+                raise HTTPException(422, "客观题练习目标不能包含编程题")
 
     resolved_points = _validate_chapter_points(db, user, instance_id, body.chapter_id, goal_kp_ids)
     point_titles: dict[int, str] = {pt.id: pt.title for pt in resolved_points}
@@ -1032,7 +1026,7 @@ def _preview_goals(
             for kid in matched_kps:
                 draft_by_kp[kid].append(rec)
 
-    kind_keys = CATEGORY_GOAL_KINDS[body.category]
+    kind_keys = OBJECTIVE_SLOTS
     goal_rows: list[dict[str, Any]] = []
     base_rules_goals: list[dict[str, Any]] = []
     rules_goals: list[dict[str, Any]] = []
@@ -1113,7 +1107,7 @@ def _preview_goals(
             for qid in allocated.get(pid, []):
                 rec = record_by_id.get(qid)
                 if rec is not None:
-                    slot = "python" if body.category == "programming_practice" else rec.kind
+                    slot = rec.kind
                     sample_questions.append(_serialize_question(rec, slot=slot))
 
     total_requested = sum(int(row["target_pool_total"]) for row in goal_rows)
@@ -1126,70 +1120,58 @@ def _preview_goals(
     ai_knowledge_point_ids: list[int] = []
 
     if not ok:
-        if body.category == "objective_practice":
-            unmatched_by_kp: dict[int, dict[str | None, int]] = defaultdict(lambda: defaultdict(int))
-            for pid, kind_opt, cnt in unmatched_groups:
-                unmatched_by_kp[pid][kind_opt] += cnt
+        unmatched_by_kp: dict[int, dict[str | None, int]] = defaultdict(lambda: defaultdict(int))
+        for pid, kind_opt, cnt in unmatched_groups:
+            unmatched_by_kp[pid][kind_opt] += cnt
 
-            for row in goal_rows:
-                pid = int(row["knowledge_point_id"])
-                local_short = int(row["shortage"])
-                typed_short: dict[str, int] = dict(row["by_kind_shortages"])
-                unmatched_for_kp = unmatched_by_kp.get(pid, {})
-                quota_counts: dict[str, int] = {"single": 0, "multiple": 0, "true_false": 0, "fill_blank": 0}
+        for row in goal_rows:
+            pid = int(row["knowledge_point_id"])
+            local_short = int(row["shortage"])
+            typed_short: dict[str, int] = dict(row["by_kind_shortages"])
+            unmatched_for_kp = unmatched_by_kp.get(pid, {})
+            quota_counts: dict[str, int] = {"single": 0, "multiple": 0, "true_false": 0, "fill_blank": 0}
 
-                typed_need_by_studio: dict[str, int] = {}
-                for kind_key, need_cnt in typed_short.items():
-                    studio_key = exercise_store.REBORN_TO_STUDIO.get(kind_key)
+            typed_need_by_studio: dict[str, int] = {}
+            for kind_key, need_cnt in typed_short.items():
+                studio_key = exercise_store.REBORN_TO_STUDIO.get(kind_key)
+                if studio_key is not None:
+                    typed_need_by_studio[studio_key] = max(typed_need_by_studio.get(studio_key, 0), need_cnt)
+            for kind_opt, cnt in unmatched_for_kp.items():
+                if kind_opt is not None:
+                    studio_key = exercise_store.REBORN_TO_STUDIO.get(kind_opt)
                     if studio_key is not None:
-                        typed_need_by_studio[studio_key] = max(typed_need_by_studio.get(studio_key, 0), need_cnt)
-                for kind_opt, cnt in unmatched_for_kp.items():
-                    if kind_opt is not None:
-                        studio_key = exercise_store.REBORN_TO_STUDIO.get(kind_opt)
-                        if studio_key is not None:
-                            typed_need_by_studio[studio_key] = max(typed_need_by_studio.get(studio_key, 0), cnt)
+                        typed_need_by_studio[studio_key] = max(typed_need_by_studio.get(studio_key, 0), cnt)
 
-                for studio_key, cnt in typed_need_by_studio.items():
-                    quota_counts[studio_key] += cnt
+            for studio_key, cnt in typed_need_by_studio.items():
+                quota_counts[studio_key] += cnt
 
-                local_untyped = max(0, local_short - sum(typed_short.values()))
-                unmatched_untyped = unmatched_for_kp.get(None, 0)
-                total_kp_demand = max(local_short, sum(unmatched_for_kp.values()))
-                untyped_short = max(
-                    local_untyped,
-                    unmatched_untyped,
-                    max(0, total_kp_demand - sum(typed_need_by_studio.values())),
-                )
-                if untyped_short > 0:
-                    dist = _distribute_count(
-                        untyped_short,
-                        _UNTYPED_OBJECTIVE_AI_ORDER,
-                        cap_total=exercises_engine.MAX_PER_POINT_TYPE * len(_UNTYPED_OBJECTIVE_AI_ORDER),
-                        cap_each=exercises_engine.MAX_PER_POINT_TYPE,
-                    )
-                    for key, val in dist.items():
-                        quota_counts[key] += val
-
-                clamped = {
-                    key: min(exercises_engine.MAX_PER_POINT_TYPE, val)
-                    for key, val in quota_counts.items()
-                }
-                if sum(clamped.values()) > 0:
-                    ai_point_quotas.append({"knowledge_point_id": pid, **clamped})
-                    if len(ai_point_quotas) >= MAX_AI_POINT_QUOTAS:
-                        break
-            ai_knowledge_point_ids = [item["knowledge_point_id"] for item in ai_point_quotas][:MAX_AI_CODING_KPS]
-        else:
-            short_kp_ids = [int(row["knowledge_point_id"]) for row in goal_rows if int(row["shortage"]) > 0]
-            if not short_kp_ids:
-                short_kp_ids = list(dict.fromkeys(pid for pid, _, _ in unmatched_groups))
-            ai_coding_counts = _distribute_count(
-                total_shortage,
-                CODING_TYPES,
-                cap_total=coding_exercises_engine.MAX_TOTAL_CODING_PER_JOB,
-                cap_each=coding_exercises_engine.MAX_PER_CODING_TYPE,
+            local_untyped = max(0, local_short - sum(typed_short.values()))
+            unmatched_untyped = unmatched_for_kp.get(None, 0)
+            total_kp_demand = max(local_short, sum(unmatched_for_kp.values()))
+            untyped_short = max(
+                local_untyped,
+                unmatched_untyped,
+                max(0, total_kp_demand - sum(typed_need_by_studio.values())),
             )
-            ai_knowledge_point_ids = short_kp_ids[:MAX_AI_CODING_KPS]
+            if untyped_short > 0:
+                dist = _distribute_count(
+                    untyped_short,
+                    _UNTYPED_OBJECTIVE_AI_ORDER,
+                    cap_total=exercises_engine.MAX_PER_POINT_TYPE * len(_UNTYPED_OBJECTIVE_AI_ORDER),
+                    cap_each=exercises_engine.MAX_PER_POINT_TYPE,
+                )
+                for key, val in dist.items():
+                    quota_counts[key] += val
+
+            clamped = {
+                key: min(exercises_engine.MAX_PER_POINT_TYPE, val)
+                for key, val in quota_counts.items()
+            }
+            if sum(clamped.values()) > 0:
+                ai_point_quotas.append({"knowledge_point_id": pid, **clamped})
+                if len(ai_point_quotas) >= MAX_AI_POINT_QUOTAS:
+                    break
+        ai_knowledge_point_ids = [item["knowledge_point_id"] for item in ai_point_quotas][:MAX_AI_CODING_KPS]
 
     covered_goals = len(goal_rows) if ok else sum(1 for row in goal_rows if int(row["shortage"]) == 0)
     return {

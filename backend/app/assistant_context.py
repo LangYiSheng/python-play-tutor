@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, field_validator, model_validator
 from sqlalchemy import select
 
-from .models import Classroom, KnowledgePoint, Material, Submission
-from .course_assistant import activity_npc, default_npc, decorate_context
+from .models import Classroom, Material, Submission
+from .course_assistant import session_npc, decorate_context
 from .de_ai import ASSISTANT_DE_AI_PROMPT
 from .interactive_practice import validate_json_value
 
@@ -52,11 +52,15 @@ class InteractiveState(BaseModel):
 
 class InlineExerciseContext(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    chapter_id: int | None = Field(default=None, ge=1)
     inserted_page_id: int = Field(ge=1)
     question_id: str = Field(min_length=1, max_length=100)
 
 
 class TurnState(BaseModel):
+    round_id: str | None = Field(default=None, max_length=36)
+    chapter_id: int | None = Field(default=None, ge=1)
+    round_item_id: int | None = Field(default=None, ge=1)
     material_id: int | None = Field(default=None, strict=True, ge=1)
     model_config = ConfigDict(extra="forbid")
     page_no: int | None = Field(default=None, ge=1)
@@ -148,17 +152,27 @@ def build_context(db, user, session, activity, body):
     from app.course_content.learning import learning_questions
     from app.course_content.presentation import public_question, progress_payload
     state = body.turn_state()
-    practice = bool(activity and activity.kind == "practice")
+    arena = (getattr(session, "runtime", None) or {}).get("arena_target")
+    practice = bool(arena or (activity and activity.kind == "practice"))
     questions = []
     point_names = {}
-    if practice and activity.content.get("practice_rules"):
-        from .practice_sessions import assigned_questions
-
-        questions = assigned_questions(db, user, session.classroom_id, activity)
-        goal_ids = [goal["knowledge_point_id"] for goal in activity.content["practice_rules"]["goals"]]
-        point_names = dict(db.execute(select(KnowledgePoint.id, KnowledgePoint.title).where(
-            KnowledgePoint.course_instance_id == activity.course_instance_id, KnowledgePoint.id.in_(goal_ids)
-        )).all())
+    item = None
+    if arena:
+        from app.arena_access import arena_question
+        item, question = arena_question(db, user, session.classroom_id, **arena)
+        if (state.round_id not in (None, arena["round_id"]) or state.round_item_id not in (None, item.id)
+                or state.question_id not in (None, question.id)):
+            raise HTTPException(422, "题位与训练场会话不匹配")
+        state.round_id, state.round_item_id, state.question_id = arena["round_id"], item.id, question.id
+        questions = [question]
+    elif practice and activity.content.get("practice_kind", "objective") == "objective":
+        from app.practice_rounds import latest, items, assigned_questions
+        row = latest(db, user.id, session.classroom_id, activity.id)
+        if row and state.round_id in (None, row.id):
+            item = next((i for i in items(db, row.id) if i.id == state.round_item_id and i.question_id == state.question_id), None)
+        if not item:
+            raise HTTPException(422, "请提供当前轮次题位")
+        questions = assigned_questions(db, row, activity.course_instance_id)
     elif practice:
         questions = learning_questions(db, activity, db.get(Classroom, session.classroom_id).teacher_id)
     current = next((q for q in questions if q.id == state.question_id), None)
@@ -170,11 +184,7 @@ def build_context(db, user, session, activity, body):
         raise HTTPException(422, "阅读助教不接收练习作答")
     if practice and (state.page_no is not None or state.video_time is not None):
         raise HTTPException(422, "练习助教不接收阅读位置")
-    if activity and state.material_id is not None:
-        if state.material_id not in {row.material_id for row in activity.resources}:
-            raise HTTPException(422, "当前资料不属于此学习活动")
-        session.material_id = state.material_id
-    elif state.material_id is not None and state.material_id != session.material_id:
+    if state.material_id is not None and state.material_id != session.material_id:
         raise HTTPException(422, "当前资料与助教会话不一致")
     ids = {session.material_id} if session.material_id else set()
     if current and current.source.get("material_id"):
@@ -225,9 +235,12 @@ def build_context(db, user, session, activity, body):
             raise HTTPException(422, "随堂练习题只能用于当前资料的阅读助教")
         from .material_blocks.learner import bound_question
         from .material_blocks.models import MaterialExerciseAttempt as Attempt
-        from .material_blocks.service import Catalog
         ref = state.inline_exercise
-        cat = Catalog(db, material, user)
+        from app.material_blocks.learner import student_catalog
+        chapter_id = ref.chapter_id or state.chapter_id
+        if not chapter_id or (state.chapter_id and state.chapter_id != chapter_id):
+            raise HTTPException(422, "请提供当前随堂练习所属章节")
+        cat = student_catalog(db, user, session.classroom_id, material.id, chapter_id)
         inserted_page, q = bound_question(cat, ref.inserted_page_id, ref.question_id)
         q_page_no = cat.question_page_no(q)
         max_inline_page = max(inserted_page.after_page_no, q_page_no or 0)
@@ -237,7 +250,7 @@ def build_context(db, user, session, activity, body):
         ):
             page = next((p for p in pages if p["material_id"] == material.id and p["page_no"] == q_page_no), page)
         latest = db.scalar(select(Attempt).where(Attempt.classroom_id == session.classroom_id, Attempt.user_id == user.id,
-                           Attempt.material_id == material.id, Attempt.inserted_page_id == inserted_page.id, Attempt.question_id == q.id)
+                           Attempt.chapter_id == chapter_id, Attempt.material_id == material.id, Attempt.inserted_page_id == inserted_page.id, Attempt.question_id == q.id)
                            .order_by(Attempt.attempt_no.desc()).limit(1))
         inline_question = {"question": cat.public_question(q).model_dump(), "inserted_page_id": inserted_page.id,
                            "latest_attempt": {"attempt_no": latest.attempt_no, "is_correct": latest.is_correct} if latest else None}
@@ -245,9 +258,10 @@ def build_context(db, user, session, activity, body):
         raise HTTPException(422, "当前资料不是视频")
     progress = progress_payload(db, user, session.classroom_id, activity) if activity else {"page_no": state.page_no}
     submission = None
-    if current:
+    if current and (not item or item.status != "unanswered"):
         row = db.scalar(select(Submission).where(Submission.user_id == user.id, Submission.classroom_id == session.classroom_id,
-                        Submission.activity_id == activity.id, Submission.question_id == current.id, Submission.mode == "submit")
+                        Submission.activity_id == (activity.id if activity else None), Submission.question_id == current.id, Submission.round_item_id == (item.id if item else None),
+                        Submission.round_id == (item.round_id if item else None), Submission.mode == "submit")
                         .order_by(Submission.created_at.desc(), Submission.id.desc()).limit(1))
         if row:
             submission = {"id": row.id, "status": row.status, "feedback": row.feedback, "code": row.code,
@@ -262,11 +276,11 @@ def build_context(db, user, session, activity, body):
         local["code_changed"] = local["code"] != (state.code or "")
     if submission:
         submission["code_changed"] = bool(current.kind == "python" and submission["code"] != (state.code or ""))
-    npc = activity_npc(db, session.classroom_id, activity) if activity else default_npc(db, session.classroom_id)
+    npc = session_npc(db, session.classroom_id, activity, arena)
     context = decorate_context(db, session.classroom_id, activity, npc, {
         "kind": "practice" if practice else "learning", "pages": pages, "current_page": page,
-        "activity": {"id": activity.id if activity else None, "title": activity.title if activity else material.title,
-                     "kind": activity.kind if activity else "reading", "questions": [public_question(q, include_interactive=False) for q in questions]},
+        "activity": {"id": activity.id if activity else None, "title": activity.title if activity else "无限训练场" if arena else material.title,
+                     "kind": activity.kind if activity else "arena" if arena else "reading", "questions": [public_question(q, include_interactive=False) for q in questions]},
         "current_question": public_question(current, include_interactive=False) if current else None,
         "point_names": point_names,
         "question_no": next((i + 1 for i, q in enumerate(questions) if q.id == state.question_id), None),
@@ -319,16 +333,9 @@ def snapshot(context):
     progress = context["progress"]
     if question:
         result["活动进度"] = f"已通过 {len(progress.get('accepted_question_ids', []))} / {len(context['activity']['questions'])} 题"
-        if practice := progress.get("practice"):
-            item = next(row for row in practice["items"] if row["question_id"] == question["id"])
-            result["完成条件"] = "达到各知识点的目标，并答对个人题单中的全部题目（含追加题和错题）。"
-            result["补题与重试规则"] = "同一题仅首次答错可追加一题，答错后可以立即订正。"
-            result["当前知识点"] = context["point_names"].get(item["knowledge_point_id"], "知识点")
-            result["当前题来源"] = "答错后追加" if item["appended"] else "初始题单"
-            if item["status"] == "wrong":
-                result["当前题订正"] = "可以立即订正"
-            result["待订正题数"] = sum(row["status"] == "wrong" for row in practice["items"])
-            result["知识点目标"] = describe_practice_goals(practice["goals"], context["point_names"])
+        if state.get("round_item_id"):
+            result["轮次题位"] = state["round_item_id"]
+            result["作答规则"] = "训练场每个题位只能提交一次，不计星级。" if context["activity"]["kind"] == "arena" else "本轮每题只能提交一次，整轮结算星级。"
     elif "read_total" in progress:
         result["阅读进度"] = f"已参与阅读 {progress.get('read_count', 0)} / {progress['read_total']} 页"
     local, submission = context["local_run"], context["submission"]

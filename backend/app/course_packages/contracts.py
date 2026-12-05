@@ -8,6 +8,7 @@ from app.course_packages.manifest import PackageLimits
 from app.models import Activity, Chapter, CourseExample, KnowledgePoint, Material, Question
 
 LIMITS = PackageLimits()
+INSERTED_PAGES_FILE = "content/inserted-pages.jsonl"
 
 
 PACKAGE_MODELS = (Chapter, KnowledgePoint, Material, Question, Activity, CourseExample)

@@ -7,13 +7,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.chapter_tasks.rules import reading_task
+from fixture_rounds import recorded_round
 from app.course_content import assistant_analytics
 from app.integration_models import AssistantCall, AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.models import (
     Activity, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, Classroom, CourseInstance, KnowledgePoint,
-    Material, MaterialChapter, MaterialParticipation, Membership, PracticeSession, Question, QuestionChapter, QuestionKnowledgePoint,
+    Material, MaterialChapter, MaterialParticipation, Membership, Question, QuestionChapter, QuestionKnowledgePoint,
     Submission, TownPreviewStudent, User, now,
 )
 
@@ -57,7 +57,7 @@ def course(db: Session, teacher: Account, student: Account) -> Course:
     db.add_all([Membership(classroom_id=active.id, user_id=uid) for uid in (student["id"], second.id, preview.id)])
     db.add(TownPreviewStudent(classroom_id=active.id, teacher_id=teacher["id"], student_user_id=preview.id))
     db.add(ChapterRelease(classroom_id=active.id, chapter_id=first.id, status="published"))
-    db.add(MaterialChapter(material_id=material.id, chapter_id=first.id, required=True, rule={"scope": "all"}))
+    db.add(MaterialChapter(material_id=material.id, chapter_id=first.id, task_role="required", rule={"scope": "all"}))
     points = [KnowledgePoint(course_instance_id=c.id, chapter_id=ch.id, title=f"知识点{i}") for i, ch in enumerate(chapters, 1)]
     for i, ch in enumerate(chapters, 1):
         db.add(Question(course_instance_id=c.id, id=f"detail-q{i}", title=f"题{i}", kind="single_choice", prompt=f"题干{i}",
@@ -80,7 +80,7 @@ def course(db: Session, teacher: Account, student: Account) -> Course:
 
 
 def inline(c: Course, room: int, uid: int, key: str, *, correct: bool = False) -> MaterialExerciseAttempt:
-    return MaterialExerciseAttempt(classroom_id=room, user_id=uid, material_id=c.material, question_id="detail-q1",
+    return MaterialExerciseAttempt(chapter_id=c.chapter, classroom_id=room, user_id=uid, material_id=c.material, question_id="detail-q1",
                                    knowledge_point_id=c.point, idempotency_key=key, after_page_no=4, attempt_no=1,
                                    answer="选项", is_correct=correct, receipt={"review_page_no": 2})
 
@@ -92,11 +92,12 @@ def submission(room: int, uid: int, act: str, qid: str, status: str, key: str, m
 
 def test_final_page_on_exit(client: TestClient, db: Session, course: Course, student: Account, monkeypatch: pytest.MonkeyPatch) -> None:
     c = course
-    url = f"/api/chapters/{c.chapter}/materials/{c.material}/participation?classroom_id={c.active}"
+    url = "/api/chapter-tasks/reading/heartbeat"
+    scope = {"classroom_id": c.active, "chapter_id": c.chapter, "material_id": c.material}
     start = now()
     def beat(sequence: int, seconds: float, page_no: int, visible: bool = True) -> dict[str, Any]:
         monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=seconds))
-        result = client.post(url, headers=student["headers"], json={"session_id": "reader", "sequence": sequence,
+        result = client.post(url, headers=student["headers"], json={**scope, "session_id": "reader", "sequence": sequence,
                              "page_id": 100 + page_no, "visible": visible})
         assert result.status_code == 200, result.text
         return result.json()
@@ -110,21 +111,18 @@ def test_final_page_on_exit(client: TestClient, db: Session, course: Course, stu
     assert last["current"] == 4 and last["completed"] and beat(6, 8, 4, False) == last
     log = client.get(f"/api/chapter-tasks?classroom_id={c.active}", headers=student["headers"]).json()
     assert log["chapters"][0]["tasks"][0]["visited_pages"] == last["visited_pages"]
-    link = db.get(MaterialChapter, (c.material, c.chapter))
-    video = Material(id=500, kind="video", status="ready", content={"duration_seconds": 10})
-    assert reading_task(link, video, {"pages": [1]})["visited_page_ids"] == []
-    assert reading_task(link, video, {"pages": [1]})["visited_pages"] == []
 
 
 def test_continuous_dwell_and_discarded_page(
     client: TestClient, db: Session, course: Course, student: Account, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    url = f"/api/chapters/{course.chapter}/materials/{course.material}/participation?classroom_id={course.active}"
+    url = "/api/chapter-tasks/reading/heartbeat"
+    scope = {"classroom_id": course.active, "chapter_id": course.chapter, "material_id": course.material}
     start = now()
 
     def beat(sequence: int, seconds: float, page: int, *, visible: bool = True, discard: bool = False) -> dict[str, Any]:
         monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=seconds))
-        response = client.post(url, headers=student["headers"], json={
+        response = client.post(url, headers=student["headers"], json={**scope,
             "session_id": "reader", "sequence": sequence, "page_id": 100 + page, "visible": visible, "discard_previous": discard,
         })
         assert response.status_code == 200, response.text
@@ -141,7 +139,7 @@ def test_continuous_dwell_and_discarded_page(
     assert beat(4, 3.5, 2)["visited_pages"] == [1, 3]
     assert beat(5, 4.5, 4)["visited_pages"] == [1, 2, 3]
     pending = beat(6, 5.0, 4)
-    assert pending["visited_pages"] == [1, 2, 3] and not pending["completed"]
+    assert pending["visited_pages"] == [1, 2, 3] and pending["stars"] == 2
     confirmed = beat(7, 5.7, 4)
     assert confirmed["visited_pages"] == [1, 2, 3, 4] and confirmed["completed"]
     assert beat(8, 5.8, 4, visible=False)["visited_pages"] == confirmed["visited_pages"]
@@ -153,18 +151,19 @@ def test_legacy_heartbeat_replay_and_dwell(
     client: TestClient, db: Session, course: Course, student: Account, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     start = now()
-    url = f"/api/chapters/{course.chapter}/materials/{course.material}/participation?classroom_id={course.active}"
+    url = "/api/chapter-tasks/reading/heartbeat"
+    scope = {"classroom_id": course.active, "chapter_id": course.chapter, "material_id": course.material}
     body = {"session_id": "legacy", "sequence": 1, "page_id": 101, "visible": True}
-    signature = {"page_id": 101, "visible": True, "position": None, "playing": False, "playback_rate": 1.0}
+    signature = {"page_id": 101, "visible": True, "discard_previous": False}
     row = MaterialParticipation(user_id=course.student, classroom_id=course.active, chapter_id=course.chapter,
                                 material_id=course.material, evidence={**body, "signature": signature, "received_at": start.isoformat()})
     db.add(row)
     db.commit()
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=1))
-    replay = client.post(url, headers=student["headers"], json=body)
+    replay = client.post(url, headers=student["headers"], json={**scope, **body})
     assert replay.status_code == 200 and replay.json()["visited_pages"] == []
-    assert client.post(url, headers=student["headers"], json={**body, "discard_previous": True}).status_code == 409
-    response = client.post(url, headers=student["headers"], json={**body, "sequence": 2})
+    assert client.post(url, headers=student["headers"], json={**scope, **body, "discard_previous": True}).status_code == 409
+    response = client.post(url, headers=student["headers"], json={**scope, **body, "sequence": 2})
     assert response.status_code == 200 and response.json()["visited_pages"] == [1]
     db.refresh(row)
     assert row.evidence["page_since"] == start.isoformat()
@@ -216,9 +215,12 @@ def test_mistakes_scope_sources_and_pagination(client: TestClient, db: Session, 
         submission(c.archived, c.second, "paper", "q1", "wrong_answer", "s3"),
         submission(c.archived, c.second, "later", "q2", "wrong_answer", "s4"),
         submission(c.active, c.preview, "paper", "q1", "wrong_answer", "s5"),
-        PracticeSession(classroom_id=c.active, user_id=c.student, activity_id="detail-practice",
+        recorded_round(db, classroom_id=c.active, user_id=c.student, activity_id="detail-practice",
                         items=[{"question_id": "detail-q1", "appended": True}]),
     ])
+    for aid, qid, sid in (("paper", "q1", "s3"), ("later", "q2", "s4")):
+        db.add(AssessmentAttempt(user_id=c.second, classroom_id=c.archived, activity_id=f"detail-{aid}",
+                                 state="submitted", question_ids=[f"detail-{qid}"], submission_ids={f"detail-{qid}": sid}))
     db.get(Question, "detail-q1").deleted_at = now()
     db.get(KnowledgePoint, c.point).deleted_at = now()
     db.get(Material, c.material).deleted_at = now()
@@ -262,6 +264,8 @@ def test_ungraded_submissions_are_excluded_from_error_rates(client: TestClient, 
     c = course
     db.add_all([submission(c.active, c.student, "practice", "q1", "wrong_answer", "wrong"),
                 submission(c.active, c.student, "paper", "q1", "ac", "correct")])
+    db.add(AssessmentAttempt(user_id=c.student, classroom_id=c.active, activity_id="detail-paper", state="submitted",
+                             question_ids=["detail-q1"], submission_ids={"detail-q1": "correct"}))
     for status in ("prepared", "dispatching", "queued", "running", "infrastructure_error", "submission_unknown"):
         db.add(submission(c.active, c.second, "practice", "q1", status, f"practice-{status}"))
         db.add(submission(c.active, c.second, "paper", "q2", status, f"paper-{status}"))
@@ -346,7 +350,7 @@ def test_question_links_do_not_multiply_attempts_or_turn_supplements_into_errors
     db.add_all([
         attempt, QuestionKnowledgePoint(question_id="detail-q1", knowledge_point_id=second_point.id),
         submission(c.active, c.student, "practice", "q2", "accepted", "supplement"),
-        PracticeSession(classroom_id=c.active, user_id=c.student, activity_id="detail-practice", items=[
+        recorded_round(db, classroom_id=c.active, user_id=c.student, activity_id="detail-practice", items=[
             {"question_id": "detail-q2", "appended": True}, {"question_id": "never-attempted", "appended": True},
         ]),
     ])

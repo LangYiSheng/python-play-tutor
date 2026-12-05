@@ -30,6 +30,8 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 ## Learning and formal submissions
 
+- 无限训练场的 `GET /training-arena/options?classroom_id=…` 返回本人的可选章节与知识点，含教师体验的演示通行或单章直达授权。`POST /training-arena/sessions` 的 `chapter_ids` 省略或为空时使用全部已解锁章，显式选章时知识点须属于所选章节。抽题、续抽、判题与助教都会重新核对题目及来源课件的可访问范围；旧题单失效时，选项接口返回 `active_session: null` 和空题目列表。
+
 - A practice question with `kind: "interactive"` includes `interactive: {html,css,js}` in the authorized student DTO. Its private target is available in the teacher editor. Submit through `POST /submissions` with `answer: {value,correct,message}` and the normal activity, question, classroom and idempotency fields. The server requires the script's positive result and a typed JSON match with the private target to accept. A script failure leaves the question available for retry. Assessment definitions and assessment submissions exclude this kind. See [交互练习题](content-authoring.md#交互练习题) for authoring and field limits.
 - When the student sends a practice assistant message on an interactive question, `state.question_id` identifies the question and `state.interactive_state` carries either `{"available":true,"value":…}` or `{"available":false}`. A legacy client may omit the field. A successful read can explicitly return a JSON null as its value. The server validates the state against the authorized question and its JSON limits. The assistant sees the frozen public value for that message and may separately read the latest public submission feedback. Authored source and the private target are excluded from assistant context.
 
@@ -169,7 +171,7 @@ Pausing a chapter suspends learner access. Reopening it restores access to the c
 
 学生通过 `GET /chapter-tasks?classroom_id=…` 获取全部已开放章节和本人的 `player_position`（`map_key`、`tile_x`、`tile_y`、`direction`、`chapter_id`）。尚无位置记录时返回默认出生点，`chapter_id` 为 `null`。每章的 `tasks` 包含资料、客观题、编程题和测验的必做标记、`completed`、`locked`、`lock_reason`、进度单位及分页资料的服务端已读页码列表 `visited_pages`/`visited_page_ids`。学生端刷新任务时同步已重置的位置，关闭重新锁定或已移除的活动。正文阅读通过 `POST /chapters/{chapter_id}/materials/{material_id}/participation?classroom_id=…` 上报 `session_id,sequence,visible,page_id?,discard_previous?`，视频另传 `position,playing,playback_rate`。服务端按学生、班级、章节和资料维护同页连续可见起点（`page_since`）并累计不同页面、有效前台时间或有效观看片段，`discard_previous=true` 用于快翻不足 1 秒离页时避免因网络延迟误记上一页。
 
-教师通过 `GET /teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks` 获取 `items`，同路径下 `PUT /{material_id}` 接收 `required,rule,order_index?`。同路径下的 `PUT /order` 接收原顺序 `previous` 与新顺序 `ordered`（本章全部资料 ID），在一个事务中保存排序。列表冲突返回 409。必读资料默认整份。分页资料支持 `scope=all|range|count` 和 `minimum_seconds`，视频支持观看时长和指定片段。学生完成必读资料后解锁两类练习，完成必做练习后解锁测验。追加必读资料会重新校验未完成活动，已有完成记录、已交试卷和成绩保留。
+教师通过 `GET /teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks` 获取 `items`，其中 `inline_question_count` 是本章阅读范围内参与计星的随堂小测题位数。更新单项使用 `PUT /teacher/chapters/{chapter_id}/material-tasks/{material_id}`，提交 `task_role,rule,order_index?`。课件默认必做并要求整份阅读，可设页范围、页数和最低时长；视频与文本作为参考资料。排序使用课程范围内的 `PUT /teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks/order`，提交本章全部资料 ID 的原顺序 `previous` 与新顺序 `ordered`，冲突返回 409。阅读与练习星级共同计入章节测验门槛。
 
 管理员通过 `GET /admin/teaching-roles` 查看全站角色与可用素材。`POST /admin/teaching-roles/{key}` 接收带 `expected_revision` 的 multipart 元数据和可选图片，保存名称、人设、立绘及像素形象。`GET /teaching-roles/{key}/image/{kind}` 为已登录用户提供角色自定义图片。
 

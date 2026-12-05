@@ -10,11 +10,13 @@ def test_reading_evidence_and_tasks_match_student_view(client, db, teacher, stud
     headers = student["headers"]
     manage = teacher["headers"]
     material = db.get(Material, 186)
+    material.kind = "presentation"
+    db.commit()
     page = material.content["pages"][0]
-    requirement = f"/api/teacher/courses/{classroom['course_id']}/chapters/179/material-tasks/186"
-    assert client.put(requirement, headers=manage, json={"required": True, "rule": {"scope": "count", "count": 1}}).status_code == 200
-    beat = {"page_id": page["id"], "sequence": 1, "session_id": "student-reading", "visible": True}
-    path = f"/api/chapters/179/materials/186/participation?classroom_id={cid}"
+    requirement = "/api/teacher/chapters/179/material-tasks/186"
+    assert client.put(requirement, headers=manage, json={"task_role": "required", "rule": {"scope": "count", "count": 1}}).status_code == 200
+    beat = {"classroom_id": cid, "chapter_id": 179, "material_id": 186, "page_id": page["id"], "sequence": 1, "session_id": "student-reading", "visible": True}
+    path = "/api/chapter-tasks/reading/heartbeat"
     start = now()
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start)
     assert client.post(path, headers=headers, json=beat).status_code == 200
@@ -103,7 +105,7 @@ def test_classroom_progress_sql_count_is_constant_from_50_to_200_students(client
     db.flush()
     for ch in chapters:
         db.add(ChapterRelease(classroom_id=room.id, chapter_id=ch.id, status="published"))
-        db.add(MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}))
+        db.add(MaterialChapter(material_id=mat.id, chapter_id=ch.id, task_role="required", rule={"scope": "all"}))
         db.add_all(
             [
                 QuestionChapter(question_id=q_prac.id, chapter_id=ch.id),
@@ -153,6 +155,10 @@ def test_classroom_progress_sql_count_is_constant_from_50_to_200_students(client
         p_id, e_id = f"sp-prac-{ch0.id}", f"sp-exam-{ch0.id}"
         rows = []
         for idx, u in enumerate(users, start=start_idx):
+            from app.models import TaskStarBest
+            rows.extend(TaskStarBest(user_id=u.id, classroom_id=room.id, chapter_id=ch0.id, task_key=key,
+                                     task_kind=kind, best_stars=3)
+                        for key, kind in ((p_id, "objective"), (f"reading:{ch0.id}:{mat.id}", "reading")))
             rows.append(Membership(user_id=u.id, classroom_id=room.id))
             rows.append(
                 MaterialParticipation(
@@ -274,7 +280,7 @@ def test_dual_membership_preview_student_excluded_from_both_progress_and_reports
     db.add_all(
         [
             ChapterRelease(classroom_id=room.id, chapter_id=ch.id, status="published"),
-            MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}),
+            MaterialChapter(material_id=mat.id, chapter_id=ch.id, task_role="required", rule={"scope": "all"}),
             QuestionChapter(question_id=q.id, chapter_id=ch.id),
             exam,
         ]
@@ -460,10 +466,10 @@ def test_student_assessments_matches_grades_report_for_legacy_and_draft_sheets_r
     ).json()
     report_by_aid = {col["id"]: col["results"][str(learner.id)] for col in grades_report["activities"]}
 
-    assert set(by_aid) == {exam_legacy.id, exam_draft_legacy.id, exam_partial.id, exam_empty_draft.id} == set(report_by_aid)
-    assert (by_aid[exam_legacy.id]["status"], by_aid[exam_legacy.id]["score"]) == ("graded", 50)
-    assert (by_aid[exam_draft_legacy.id]["status"], by_aid[exam_draft_legacy.id]["score"]) == ("graded", 100)
-    assert (by_aid[exam_partial.id]["status"], by_aid[exam_partial.id]["score"]) == ("draft", None)
+    assert set(by_aid) == {exam_draft_legacy.id, exam_empty_draft.id}
+    assert len(report_by_aid) == 4
+    assert all(report_by_aid[aid]["score"] is None for aid in (exam_legacy.id, exam_partial.id))
+    assert (by_aid[exam_draft_legacy.id]["status"], by_aid[exam_draft_legacy.id]["score"]) == ("draft", None)
     assert (by_aid[exam_empty_draft.id]["status"], by_aid[exam_empty_draft.id]["total"], by_aid[exam_empty_draft.id]["score"]) == ("draft", 0, None)
 
     for aid, item in by_aid.items():

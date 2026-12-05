@@ -21,11 +21,11 @@ from app.models import (
     Material,
     MaterialChapter,
     PlayerPosition,
-    PracticeSession,
 )
 from app.progress_reset import reset_students_progress
 from app.world_config import load_world_config
-from app.teaching.world.fixed import resolve_chapter_world, set_stage_override, world_payload
+from app.chapter_tasks.override import set_stage_override
+from app.teaching.world.fixed import resolve_chapter_world, world_payload
 
 EDGE_LABELS = {"north": "北门", "south": "南门", "east": "东门", "west": "西门"}
 
@@ -71,9 +71,10 @@ def _question_count(db, user, classroom_id, activity):
     rules = activity.content.get("practice_rules")
     if not rules:
         return len(activity_questions(db, activity))
-    session = db.get(PracticeSession, (user.id, classroom_id, activity.id))
+    from app.practice_rounds import latest
+    session = latest(db, user.id, classroom_id, activity.id)
     if session:
-        return len(session.items)
+        return session.total_count
     return sum(max(goal["total"], sum(goal["by_kind"].values())) for goal in rules["goals"])
 
 
@@ -204,6 +205,8 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
                 "accessible": available,
                 "status": release.status if release else "unpublished",
                 "unlocked": chapter.id in unlocked_set,
+                "earned_stars": ch_state["earned_stars"] if ch_state else 0,
+                "threshold_stars": ch_state["threshold_stars"] if ch_state else None,
                 "required_done": sum(1 for t in required_tasks if t["completed"]),
                 "required_total": len(required_tasks),
                 "completed": bool(ch_state["completed"]) if ch_state else False,
@@ -248,8 +251,7 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
             for row in activity_rows
             if row.content.get("published") is not False
         ]
-    extra = [row for row in activity_rows if row.id not in task_by_aid]
-    extra_questions, _ = bound_activity_questions_batch(db, extra, course_id=room.course_id, teacher_id=room.teacher_id)
+    fixed_questions, _ = bound_activity_questions_batch(db, activity_rows, course_id=room.course_id, teacher_id=room.teacher_id)
     activities = []
     for row in activity_rows:
         task = task_by_aid.get(row.id, {})
@@ -262,7 +264,8 @@ def overview(classroom_id: int, request: Request, db: Db, user: Actor):
                 "kind": row.kind,
                 "published": published,
                 "draft_preview": not published,
-                "questions": task.get("total", len(extra_questions.get(row.id, ()))),
+                "questions": (_question_count(db, user, classroom_id, row) if row.content.get("practice_rules")
+                              else len(fixed_questions.get(row.id, ()))),
                 "locked": bool(task.get("locked")),
                 "demo_bypassed": bool(task.get("demo_bypassed")),
                 "lock_reason": task.get("lock_reason"),
@@ -338,7 +341,7 @@ def open_content(body: OpenInput, request: Request, db: Db, user: Actor):
                 else:
                     target_chapter_id = next((cid for cid in mat_chapters if cid in open_ids), mat_chapters[0])
             _sync_open_chapter(db, user, room, state, target_chapter_id, is_preview=is_preview)
-            material = authorize_material(db, user, body.classroom_id, mat_id)
+            material = authorize_material(db, user, body.classroom_id, mat_id, open_chapter_ids={c.id for c in state.chapters})
             if material.status != "ready":
                 raise HTTPException(409, "资料尚未就绪")
             if body.page_no > max(1, len(material.content.get("pages", []))):

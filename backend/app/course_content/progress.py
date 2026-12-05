@@ -5,7 +5,7 @@ from typing import Any, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session
 
 from app.assessment_grades import evaluate_assessment_summary, resolve_assessment_state
 from app.auth import as_utc
@@ -26,7 +26,7 @@ from app.models import (
     Material,
     MaterialParticipation,
     Membership,
-    PracticeSession,
+    PracticeRound,
     Question,
     Submission,
     TownPreviewStudent,
@@ -88,7 +88,7 @@ def progress(classroom_id: int, db: Session, user: User) -> ClassroomProgress:
             )
             .where(
                 Submission.classroom_id == classroom_id,
-                Submission.mode == "submit",
+                Submission.mode == "submit", Submission.activity_id.is_not(None),
                 Submission.user_id.in_(students_filter),
             )
             .order_by(Submission.created_at.desc(), Submission.id.desc())
@@ -165,17 +165,13 @@ def participation_rows(db, room, student):
             MaterialParticipation.classroom_id == room.id,
             MaterialParticipation.user_id == student.id,
             Chapter.course_instance_id == room.course_id,
-            Material.course_instance_id == room.course_id,
+            Material.course_instance_id == room.course_id, Material.kind.in_(("presentation", "pdf")),
         )
         .execution_options(include_deleted=True)
     )
     for entry, chapter, material in db.execute(readings):
         state = entry.evidence
-        evidence = (
-            {"watched_seconds": int(state.get("video", {}).get("watched_seconds", 0))}
-            if material.kind == "video"
-            else {"read_pages": len(set(state.get("pages", []))), "read_seconds": int(state.get("seconds", 0))}
-        )
+        evidence = {"read_pages": len(set(state.get("pages", []))), "read_seconds": int(state.get("seconds", 0))}
         records.append(
             {
                 "id": f"reading:{entry.chapter_id}:{material.id}",
@@ -195,8 +191,8 @@ def participation_rows(db, room, student):
             prev = last_action.get(key)
             last_action[key] = max(prev, iso) if prev else iso
     for key in db.scalars(
-        select(PracticeSession.activity_id).where(
-            PracticeSession.user_id == student.id, PracticeSession.classroom_id == room.id
+        select(PracticeRound.activity_id).where(
+            PracticeRound.user_id == student.id, PracticeRound.classroom_id == room.id
         )
     ):
         last_action.setdefault(key, None)
@@ -206,7 +202,6 @@ def participation_rows(db, room, student):
             act_rows.extend(
                 db.execute(
                     select(Activity, Chapter.title)
-                    .options(lazyload(Activity.resources))
                     .join(Chapter, Chapter.id == Activity.chapter_id)
                     .where(Activity.id.in_(a_chunk), Activity.course_instance_id == room.course_id)
                     .execution_options(include_deleted=True)
@@ -234,7 +229,7 @@ def record_payload(classroom_id: int, student_id: int, db: Session) -> StudentRe
     subs = list(
         db.scalars(
             select(Submission)
-            .where(Submission.classroom_id == classroom_id, Submission.user_id == student_id)
+            .where(Submission.classroom_id == classroom_id, Submission.user_id == student_id, Submission.activity_id.is_not(None))
             .order_by(Submission.created_at)
         )
     )
@@ -297,7 +292,6 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
                 Activity,
                 Chapter.title.label("chapter_title"),
             )
-            .options(lazyload(Activity.resources))
             .join(Activity, Activity.id == AssessmentAttempt.activity_id)
             .outerjoin(Chapter, Chapter.id == Activity.chapter_id)
             .where(
@@ -326,13 +320,12 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
                 Chapter.title.label("chapter_title"),
                 Chapter.order_index.label("chapter_order"),
             )
-            .options(lazyload(Activity.resources))
             .join(Activity, Activity.id == Submission.activity_id)
             .outerjoin(Chapter, Chapter.id == Activity.chapter_id)
             .where(
                 Submission.classroom_id == classroom_id,
                 Submission.user_id == student_id,
-                Submission.mode == "submit",
+                Submission.mode == "submit", Submission.activity_id.is_not(None),
                 Activity.course_instance_id == room.course_id,
                 Activity.kind == "assessment",
                 Activity.owner_id.is_(None) | (Activity.owner_id == room.teacher_id),
@@ -344,32 +337,19 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
     )
 
     sub_status_by_aid_qid_sid: dict[str, dict[tuple[str, str], str]] = {}
-    legacy_status_by_aid: dict[str, dict[str, str]] = {}
-    legacy_only_activities: dict[str, tuple[Activity, str | None, int]] = {}
-    attempted_aids = {row[5].id for row in attempt_rows}
 
     for sid, aid, qid, status, source, act_obj, ch_title, ch_order in sub_rows:
         if source == "browser_practice":
             continue
         sub_status_by_aid_qid_sid.setdefault(aid, {})[(qid, sid)] = status
-        legacy_status_by_aid.setdefault(aid, {}).setdefault(qid, status)
-        if aid not in attempted_aids and aid not in legacy_only_activities:
-            legacy_only_activities[aid] = (act_obj, ch_title, ch_order if ch_order is not None else 0)
-
     ordered_entries: list[tuple[str, str | None, list | None, dict | None, Any, Activity, str | None]] = [
         (row[0], row[1], row[2], row[3], row[4], row[5], row[6]) for row in attempt_rows
     ]
-    for aid, (act_obj, ch_title, _) in sorted(
-        legacy_only_activities.items(),
-        key=lambda item: (item[1][2], item[1][0].title, item[0]),
-    ):
-        ordered_entries.append((f"legacy:{aid}", None, None, None, None, act_obj, ch_title))
-
     if not ordered_entries:
         return []
 
     need_binding_acts = [
-        entry[5] for entry in ordered_entries if entry[1] not in {"submitted", "legacy"}
+        entry[5] for entry in ordered_entries if entry[1] != "submitted"
     ]
     fixed_qids_by_aid, binding_valid_by_aid = bound_activity_questions_batch(
         db, need_binding_acts, course_id=room.course_id, teacher_id=room.teacher_id
@@ -379,13 +359,12 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
     for row_id, att_state, att_qids, att_sids, submitted_at, act_obj, ch_title in ordered_entries:
         aid = act_obj.id
         fixed_qids = fixed_qids_by_aid.get(aid, [])
-        qids, statuses_by_qid, locked, _ = resolve_assessment_state(
+        qids, statuses_by_qid, locked = resolve_assessment_state(
             att_state,
             att_qids,
             att_sids,
             fixed_qids,
             {},
-            legacy_status_by_aid.get(aid, {}),
             binding_valid=binding_valid_by_aid.get(aid, True),
             submission_status_by_qid_sid=sub_status_by_aid_qid_sid.get(aid, {}),
         )
@@ -397,7 +376,7 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
                 "activity_title": act_obj.title,
                 "chapter_title": ch_title,
                 "submitted_at": as_utc(submitted_at).isoformat() if submitted_at else None,
-                "status": summary["status"],
+                "status": "reopened" if att_state == "reopened" else summary["status"],
                 "score": summary["score"],
                 "max_score": summary["max_score"],
                 "correct_count": summary["correct_count"],

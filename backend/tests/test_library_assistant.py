@@ -16,9 +16,6 @@ def create(client, student, classroom, **fields):
 def test_material_session_authorization_and_revocation(client, db, student, teacher, classroom):
     material = db.get(Material, 186)
     material.content = {**material.content, 'library_available': True, 'source': {'kind': 'course_media_pack', 'course_id': 43}}
-    from app.models import ActivityMaterial
-    from sqlalchemy import delete
-    db.execute(delete(ActivityMaterial).where(ActivityMaterial.material_id == 186))
     db.commit()
     activity_count = db.scalar(select(func.count()).select_from(Activity))
     assert create(client, student, classroom, activity_id='ch1-lesson').status_code == 422

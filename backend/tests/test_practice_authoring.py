@@ -4,12 +4,14 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import select
 
+from fixture_rounds import recorded_round
+from app.content_relations import activity_questions
 from app.course_packages.snapshot import package_snapshot
 from app.course_packages.apply import import_bundle
 from app.course_packages.impact import preview_impact
 from app.course_packages.reader import load_bundle
 from app.course_packages.writer import write_package
-from app.models import Activity, Classroom, CourseInstance, KnowledgePoint, PracticeSession
+from app.models import Activity, Classroom, CourseInstance, KnowledgePoint
 from app.practice_rules import allocate_initial
 
 
@@ -88,16 +90,14 @@ def test_rule_draft_publication_deletion_protection_and_package_roundtrip(client
     assert imported.content["practice_rules"]["goals"][0]["knowledge_point_id"] == mapped.id != point
     db.commit()
 
-    db.add(PracticeSession(user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
+    db.add(recorded_round(db, user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
                            items=[{"question_id": question_id, "kind": "boolean", "knowledge_point_id": point}]))
     db.commit()
-    assert client.put(edit + scope, headers=headers, json={"practice_rules": {**rules, "retry_interval": 2}}).status_code == 200
+    assert client.put(edit + scope, headers=headers, json={"practice_rules": {**rules, "retry_interval": 2}}).status_code == 422
     more = {"goals": [{**rules["goals"][0], "total": 2}]}
     assert client.put(edit + scope, headers=headers, json={"practice_rules": None}).status_code == 409
     assert client.put(edit + scope, headers=headers, json={"practice_rules": more}).status_code == 409
     changed = deepcopy(bundle)
-    next(row for row in changed["data"]["activity"] if row["id"] == "adaptive")["content"]["practice_rules"]["retry_interval"] = 2
-    assert not preview_impact(db, instance, changed)["blockers"]
     next(row for row in changed["data"]["activity"] if row["id"] == "adaptive")["content"]["practice_rules"]["goals"][0]["total"] = 2
     assert any("练习目标" in message for message in preview_impact(db, instance, changed)["blockers"])
 
@@ -106,7 +106,6 @@ def test_hidden_only_python_reserved_for_assessments(client, authored_class, tea
     classroom = authored_class
     from app.course_packages.manifest import PackageError
     from app.course_packages.validation import validate_bundle
-    from app.practice_rules import candidate_pool
 
     scope = f"?classroom_id={classroom['id']}"
     headers = teacher["headers"]
@@ -143,11 +142,13 @@ def test_hidden_only_python_reserved_for_assessments(client, authored_class, tea
     assert client.post(activity_url + scope, headers=headers, json=body).status_code == 422
     assert client.put(edit_practice_py, headers=headers, json={"samples": [case]}).status_code == 200
 
+    body.pop("practice_rules")
+    body["question_ids"] = [practice_py_id]
     created = client.post(activity_url + scope, headers=admin_account["headers"], json=body)
     assert created.status_code == 201, created.text
     activity_id = created.json()["id"]
     assert db.get(Activity, activity_id).owner_id == teacher["id"]
-    assert set(candidate_pool(db, db.get(Activity, activity_id))[point]) == {practice_py_id}
+    assert [row.id for row in activity_questions(db, activity_id)] == [practice_py_id]
     assert client.put(edit_practice_py, headers=headers, json={"samples": []}).status_code == 409
 
     instance = db.get(CourseInstance, db.get(Activity, activity_id).course_instance_id)
@@ -160,14 +161,14 @@ def test_hidden_only_python_reserved_for_assessments(client, authored_class, tea
 
     second = client.post(f"/api/teacher/courses/{classroom['course_id']}/questions" + scope, headers=headers, json={**definition, "id": "second", "samples": [case]})
     assert second.status_code == 201, second.text
-    db.add(PracticeSession(user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
+    db.add(recorded_round(db, user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id,
                            items=[{"question_id": practice_py_id, "kind": "python", "knowledge_point_id": point}]))
     db.commit()
     assert "公开样例" in client.put(edit_practice_py, headers=headers, json={"samples": []}).json()["detail"]
     assert any("公开样例" in message for message in preview_impact(db, instance, changed)["blockers"])
     other = client.put(f"/api/teacher/courses/{classroom['course_id']}/questions/" + second.json()["id"] + scope, headers=headers, json={"samples": []})
     assert other.status_code == 200, other.text
-    assert set(candidate_pool(db, db.get(Activity, activity_id))[point]) == {practice_py_id}
+    assert [row.id for row in activity_questions(db, activity_id)] == [practice_py_id]
 
 
 def test_full_question_usage_bidirectional_enforcement_and_filters(client, authored_class, teacher, db, tmp_path):
@@ -470,7 +471,7 @@ def test_same_chapter_assessment_practice_mutual_exclusion_and_goal_guard(client
         headers=headers,
         json={"id": "ch2-p", "chapter_id": ch2, "title": "二章练习", "kind": "practice", "question_ids": [q_cross]},
     )
-    assert ch2_prac.status_code == 201, ch2_prac.text
+    assert ch2_prac.status_code == 422, ch2_prac.text
     ch2_goal = client.post(
         a_url,
         headers=headers,
@@ -483,17 +484,17 @@ def test_same_chapter_assessment_practice_mutual_exclusion_and_goal_guard(client
             "published": True,
         },
     )
-    assert ch2_goal.status_code == 201, ch2_goal.text
-    assert set(candidate_pool(db, db.get(Activity, ch2_goal.json()["id"]))[kp2]) == {q_cross}
+    assert ch2_goal.status_code == 422, ch2_goal.text
 
-    # chapter_candidates exposes used_in_assessment & used_in_practice per chapter
+    # Chapter candidates report placements throughout the course.
     cands_ch1 = {row["id"]: row for row in client.get(f"/api/teacher/courses/{course_id}/chapters/{ch1}/question-candidates", headers=headers).json()}
     assert cands_ch1[q_p]["used_in_practice"] is True and cands_ch1[q_p]["used_in_assessment"] is False
     assert cands_ch1[q_a]["used_in_assessment"] is True and cands_ch1[q_a]["used_in_practice"] is False
     assert cands_ch1[q_cross]["used_in_assessment"] is True and cands_ch1[q_cross]["used_in_practice"] is False
 
     cands_ch2 = {row["id"]: row for row in client.get(f"/api/teacher/courses/{course_id}/chapters/{ch2}/question-candidates", headers=headers).json()}
-    assert cands_ch2[q_cross]["used_in_assessment"] is False and cands_ch2[q_cross]["used_in_practice"] is True
+    assert cands_ch2[q_cross]["usages"] == cands_ch1[q_cross]["usages"]
+    assert cands_ch2[q_cross]["used_in_assessment"] is True and cands_ch2[q_cross]["used_in_practice"] is False
 
     # Published goal-practice feasibility guard (409 when assessment steals required question)
     # Currently ch1 eligible for kp1 goal-practice = {q_p, q_g1} (q_a and q_cross excluded by assess1) -> 2 questions
@@ -560,7 +561,7 @@ def test_same_chapter_assessment_practice_mutual_exclusion_and_goal_guard(client
     # Active PracticeSession containing q_g2 blocks adding q_g2 to same-chapter assessment even when spare q_g3 exists
     make_bool("q-goal-3", [ch1], [kp1])
     db.add(
-        PracticeSession(
+        recorded_round(db,
             user_id=student["id"],
             classroom_id=classroom["id"],
             activity_id=goal_prac_id,
@@ -574,11 +575,11 @@ def test_same_chapter_assessment_practice_mutual_exclusion_and_goal_guard(client
         json={"question_ids": [q_a, q_cross, q_g1, q_g2]},
     )
     assert blocked_by_session.status_code == 409
-    assert "个人题单" in blocked_by_session.json()["detail"]
+    assert "学生练习题单" in blocked_by_session.json()["detail"]
 
 
 def test_activity_edit_confirm_clear_existing_records(client, authored_class, teacher, student, db):
-    from app.models import AssessmentAttempt, Classroom, LearningRecord, Submission
+    from app.models import AssessmentAttempt
 
     classroom = authored_class
     course_id = classroom["course_id"]
@@ -626,70 +627,9 @@ def test_activity_edit_confirm_clear_existing_records(client, authored_class, te
     db.add(attempt)
     db.commit()
 
-    # Without clear_existing_records -> 409 with structured confirm_clear_records detail
-    conflict = client.put(f"{a_url}/{exam_id}{scope}", headers=headers, json={"question_ids": [q2, q1]})
-    assert conflict.status_code == 409
-    detail = conflict.json()["detail"]
-    assert isinstance(detail, dict) and detail["code"] == "confirm_clear_records"
-    assert detail["student_count"] == 1 and detail["attempt_count"] == 1
-
-    assert detail["classrooms"] == [{"id": classroom["id"], "name": classroom["name"]}]
-    token = detail["clear_records_token"]
-    assert len(token) == 64
-    edit_url = f"{a_url}/{exam_id}/questions{scope}"
-    confirm = {"question_ids": [q2, q1], "clear_existing_records": True}
-    missing = client.put(edit_url, headers=headers, json=confirm)
-    assert missing.status_code == 409 and missing.json()["detail"]["stale"]
-    assert missing.json()["detail"]["clear_records_token"] == token
-
-    # Pending judge submission still blocks clearing with 409
-    pending_sub = Submission(
-        user_id=student["id"],
-        classroom_id=classroom["id"],
-        activity_id=exam_id,
-        question_id=q1,
-        idempotency_key="pending-clear-check",
-        status="queued",
-    )
-    db.add(pending_sub)
-    db.commit()
-    stale = client.put(edit_url, headers=headers, json={**confirm, "clear_records_token": token})
-    assert stale.status_code == 409
-    latest = stale.json()["detail"]
-    assert latest["stale"] and latest["code"] == "confirm_clear_records" and latest["submission_count"] == 1
-    assert latest["clear_records_token"] != token
-    confirm["clear_records_token"] = latest["clear_records_token"]
-    blocked_pending = client.put(edit_url, headers=headers, json=confirm)
-    assert blocked_pending.status_code == 409
-    assert "未完成" in str(blocked_pending.json()["detail"])
-
-    # Once submission is settled, clear_existing_records=True clears attempt + submission and updates question order
-    pending_sub.status = "accepted"
-    db.commit()
-    ok = client.put(
-        f"{a_url}/{exam_id}{scope}",
-        headers=headers,
-        json=confirm,
-    )
-    assert ok.status_code == 200, ok.text
-    assert db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.activity_id == exam_id)) is None
-    assert db.scalar(select(Submission).where(Submission.activity_id == exam_id)) is None
-    from app.content_relations import activity_questions
-
-    assert [q.id for q in activity_questions(db, db.get(Activity, exam_id))] == [q2, q1]
-
-    history_room = Classroom(course_id=course_id, name="往届班", join_code="history-test", status="archived")
-    db.add(history_room)
-    db.flush()
-    history = LearningRecord(user_id=student["id"], classroom_id=history_room.id, activity_id=exam_id)
-    db.add(history)
-    db.commit()
-    for status in ("archived", "deleted"):
-        history_room.status = status
-        db.commit()
-        for flags in ({}, {"clear_existing_records": True, "clear_records_token": token}):
-            protected = client.put(edit_url, headers=headers, json={"question_ids": [q1], **flags})
-            assert protected.status_code == 409
-            assert "为保护历史成绩不可清除" in protected.json()["detail"]
-        assert db.scalar(select(LearningRecord.id).where(LearningRecord.id == history.id)) == history.id
-        assert [q.id for q in activity_questions(db, db.get(Activity, exam_id))] == [q2, q1]
+    changed = client.put(f"{a_url}/{exam_id}{scope}", headers=headers, json={"question_ids": [q2, q1]})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["amendment_summary"] == {"affected_students": 1, "reopened_students": 1, "recalculated_students": 0, "draft_students": 0, "added_count": 1, "removed_count": 0, "modified_count": 0}
+    db.refresh(attempt)
+    assert attempt.state == "reopened" and attempt.question_ids == [q2, q1]
+    assert attempt.answers[q1] is True

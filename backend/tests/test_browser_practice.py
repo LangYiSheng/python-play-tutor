@@ -13,6 +13,8 @@ def body(db, classroom):
 
 
 def test_browser_practice_persists_progress_without_judge_and_retries_once(client, db, student, teacher, classroom, branching_course):
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     payload = body(db, classroom)
     public = client.get(f"/api/activities/ch2-code?classroom_id={classroom['id']}", headers=student["headers"]).json()
     question = next(item for item in public["questions"] if item["id"] == "course-476")
@@ -38,6 +40,8 @@ def test_browser_practice_persists_progress_without_judge_and_retries_once(clien
 
 
 def test_browser_results_are_checked_and_do_not_require_private_cases(client, db, student, classroom, branching_course):
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     payload = body(db, classroom)
     db.delete(db.get(QuestionSecret, payload["question_id"]))
     db.commit()
@@ -53,6 +57,8 @@ def test_browser_results_are_checked_and_do_not_require_private_cases(client, db
 
 
 def test_browser_submission_rejects_missing_partial_stale_and_forged_counts(client, db, student, classroom, branching_course):
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     payload = body(db, classroom)
     for patch in ({"browser_cases": None}, {"browser_cases": payload["browser_cases"][:-1]}, {"passed_count": 3},
                   {"browser_cases": [{**case, "output": "changed"} for case in payload["browser_cases"]]},
@@ -63,9 +69,11 @@ def test_browser_submission_rejects_missing_partial_stale_and_forged_counts(clie
 
 
 def test_browser_receipt_cannot_be_used_for_assessment_or_other_actor(client, db, student, teacher, classroom, branching_course):
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     payload = body(db, classroom)
     assert client.post("/api/submissions", json=payload, headers=teacher["headers"]).status_code == 403
-    assert client.post("/api/submissions", json={**payload, "activity_id": "ch1-practice"}, headers=student["headers"]).status_code == 404
+    assert client.post("/api/submissions", json={**payload, "activity_id": "ch1-practice"}, headers=student["headers"]).status_code == 422
     assert client.post("/api/submissions", json={**payload, "classroom_id": classroom["id"] + 999}, headers=student["headers"]).status_code in {403, 404, 409}
     assert client.post("/api/submissions", json=payload, headers=student["headers"]).status_code == 201
     # A later activity-kind edit must not promote browser practice to exam evidence.

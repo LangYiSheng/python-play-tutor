@@ -6,11 +6,9 @@ from sqlalchemy import select
 
 from app.models import (
     Activity,
-    ActivityProgress,
-    AssessmentAttempt,
+    ChapterProgressState,
     Chapter,
     ChapterRelease,
-    MaterialParticipation,
     Membership,
     PlayerPosition,
     Submission,
@@ -68,9 +66,9 @@ def test_teacher_reset_student_progress_by_chapters_and_all(client, db, classroo
     # Populate progress in BOTH chapters for student 1 and place student 1 in chapter 2
     db.add_all(
         [
-            ActivityProgress(user_id=student["id"], classroom_id=cid, activity_id=act_ch1.id, completed=True, visited_pages=[1]),
-            ActivityProgress(user_id=student["id"], classroom_id=cid, activity_id=act_ch2.id, completed=True, visited_pages=[1]),
-            ActivityProgress(user_id=second["id"], classroom_id=cid, activity_id=act_ch1.id, completed=True, visited_pages=[1]),
+            ChapterProgressState(user_id=student["id"], classroom_id=cid, chapter_id=ch1.id),
+            ChapterProgressState(user_id=student["id"], classroom_id=cid, chapter_id=ch2.id),
+            ChapterProgressState(user_id=second["id"], classroom_id=cid, chapter_id=ch1.id),
             PlayerPosition(user_id=student["id"], classroom_id=cid, chapter_id=ch2.id, map_key="library", tile_x=9, tile_y=11, direction="up"),
         ]
     )
@@ -89,9 +87,9 @@ def test_teacher_reset_student_progress_by_chapters_and_all(client, db, classroo
     )
     assert res.status_code == 200, res.text
     assert res.json()["affected"] == 1
-    assert db.get(ActivityProgress, (student["id"], cid, act_ch1.id)) is None
-    assert db.get(ActivityProgress, (student["id"], cid, act_ch2.id)) is not None
-    assert db.get(ActivityProgress, (second["id"], cid, act_ch1.id)) is not None
+    assert db.get(ChapterProgressState, (student["id"], cid, ch1.id)) is None
+    assert db.get(ChapterProgressState, (student["id"], cid, ch2.id)) is not None
+    assert db.get(ChapterProgressState, (second["id"], cid, ch1.id)) is not None
     pos = db.get(PlayerPosition, (student["id"], cid), populate_existing=True)
     assert pos is not None and pos.chapter_id == ch1.id and pos.map_key == "town_hub"
 
@@ -140,8 +138,8 @@ def test_teacher_reset_student_progress_by_chapters_and_all(client, db, classroo
     )
     assert res_all.status_code == 200, res_all.text
     assert res_all.json()["affected"] == 2
-    assert db.get(ActivityProgress, (student["id"], cid, act_ch2.id)) is None
-    assert db.get(ActivityProgress, (second["id"], cid, act_ch1.id)) is None
+    assert db.get(ChapterProgressState, (student["id"], cid, ch2.id)) is None
+    assert db.get(ChapterProgressState, (second["id"], cid, ch1.id)) is None
     assert db.get(PlayerPosition, (student["id"], cid)) is None
 
 
@@ -246,7 +244,7 @@ def test_later_activity_access_and_previous_gate_respect_override(dev_client, cl
     db.commit()
     activity_url = f"/api/activities/{later.id}?classroom_id={cid}"
     blocked = dev_client.get(activity_url, headers=headers)
-    assert blocked.status_code == 403 and "全部必做任务" in blocked.json()["detail"]
+    assert blocked.status_code == 403 and "章节考核" in blocked.json()["detail"]
     jump = dev_client.post("/api/dev/experience/chapter", headers=headers,
                            json={"classroom_id": cid, "chapter_id": third.id})
     assert jump.status_code == 200

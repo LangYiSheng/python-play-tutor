@@ -1,6 +1,6 @@
 """Class-owned clones preserve source definitions and learner evidence."""
 from course_fixtures import empty_course
-from app.models import ActivityMaterial
+from app.models import MaterialChapter
 
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -15,7 +15,7 @@ from fixture_instances import content_mapping
 from fixture_instances import CourseCloneError, clone_current_course
 from app.integration_models import AssistantSession, SubmissionPayload
 from app.models import (
-    Activity, ActivityProgress, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, Classroom,
+    Activity, MaterialParticipation, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, Classroom,
     CourseInstance, LearningRecord, Material, Membership, Npc, PlayerQuest, Question,
     QuestionSecret, QuestDefinition, StoryDefinition, StorySession, Submission, User, WorldFlag,
 )
@@ -78,8 +78,7 @@ def test_existing_learning_evidence_is_remapped_without_regrading(db):
     db.add(AssessmentAttempt(id="saved-attempt", user_id=student.id, classroom_id=alpha.id,
         activity_id="ch1-assessment", state="submitted", revision=7, question_ids=["ch1-abstraction"],
         answers={"ch1-abstraction": "keep answer"}, submission_ids={"ch1-abstraction": submission.id}, updated_at=stamp))
-    db.add(ActivityProgress(user_id=student.id, classroom_id=alpha.id, activity_id="ch1-lesson", page_no=34,
-        visited_pages=[10715], completed=True))
+    db.add(MaterialParticipation(user_id=student.id, classroom_id=alpha.id, chapter_id=179, material_id=186, evidence={"pages": [10715], "seconds": 34}))
     db.add(LearningRecord(id="saved-reading", user_id=student.id, classroom_id=alpha.id, activity_id="ch1-lesson", data={"page_id": 10715}))
     db.add(PlayerQuest(user_id=student.id, classroom_id=alpha.id, quest_id="arrival", status="complete"))
     db.add(StorySession(id="saved-story", user_id=student.id, classroom_id=alpha.id, story_id="first-steps",
@@ -88,7 +87,7 @@ def test_existing_learning_evidence_is_remapped_without_regrading(db):
     db.add(AssistantSession(id="saved-assistant", user_id=student.id, classroom_id=alpha.id, activity_id="ch1-lesson",
         material_id=186, messages=[{"role": "assistant", "content": "keep prose", "citations": [{"material_id": 186, "page_id": 10715}]}]))
     db.add(WorldFlag(user_id=student.id, classroom_id=alpha.id, key="dialogue:completed:mayor_py:story:first-steps:welcome"))
-    db.add(ActivityProgress(user_id=student.id, classroom_id=beta.id, activity_id="ch1-lesson", page_no=42, visited_pages=[10723]))
+    db.add(MaterialParticipation(user_id=student.id, classroom_id=beta.id, chapter_id=179, material_id=186, evidence={"pages": [10723]}))
     db.commit()
     db.refresh(submission)
     old_updated = submission.updated_at
@@ -105,9 +104,9 @@ def test_existing_learning_evidence_is_remapped_without_regrading(db):
     assert (attempt.state, attempt.revision) == ("submitted", 7)
     assert attempt.answers == {ids["question"]["ch1-abstraction"]: "keep answer"}
     assert attempt.submission_ids == {ids["question"]["ch1-abstraction"]: "saved-submission"}
-    progress = db.get(ActivityProgress, (student.id, alpha.id, ids["activity"]["ch1-lesson"]))
-    assert progress.visited_pages == [10715] and progress.completed
-    assert db.get(ActivityProgress, (student.id, beta.id, "ch1-lesson")).visited_pages == [10723]
+    progress = db.get(MaterialParticipation, (student.id, alpha.id, ids["chapter"]["179"], ids["material"]["186"]))
+    assert progress.evidence == {"pages": [10715], "seconds": 34}
+    assert db.get(MaterialParticipation, (student.id, beta.id, 179, 186)).evidence["pages"] == [10723]
     story = db.get(StorySession, "saved-story")
     assert (story.story_id, story.npc_key, story.pending_activity_id) == (
         ids["story"]["first-steps"], ids["npc"]["librarian_doc"], ids["activity"]["ch1-lesson"])
@@ -199,10 +198,12 @@ def test_invalid_private_material_reference_rolls_back_after_allocation(db):
     other = User(student_id="885005", name="Other", role="teacher", password_hash="test")
     db.add(other)
     db.flush()
-    material = Material(title="Foreign", owner_id=other.id, content={})
+    chapter = Chapter(title="Foreign", owner_id=other.id, order_index=999)
+    db.add(chapter)
+    material = Material(title="Teacher-owned", owner_id=teacher.id, content={})
     db.add(material)
     db.flush()
-    db.add(Activity(id='cross-private', title='Invalid reference', kind='lesson', owner_id=teacher.id, chapter_id=179, npc_key='professor', content={}, resources=[ActivityMaterial(material_id=material.id, required=True, order_index=0, learning={})]))
+    db.add(MaterialChapter(chapter_id=chapter.id, material_id=material.id, task_role='reference'))
     db.commit()
     with pytest.raises(CourseCloneError):
         clone_current_course(db, alpha)

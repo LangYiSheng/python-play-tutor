@@ -1,4 +1,4 @@
-"""Snapshot, export, validate, preview, and restore Course Studio exams in format 4 course packages."""
+"""Snapshot, export, validate, preview, and restore Course Studio exams in format 5 course packages."""
 
 from __future__ import annotations
 

@@ -295,4 +295,4 @@ def run_window(db: Session, material: Material, page_nos: list[int],
     return written, spent
 
 
-_DEFAULT_RUN_WINDOW = run_window
+DEFAULT_RUN_WINDOW = run_window

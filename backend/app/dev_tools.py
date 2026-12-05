@@ -11,7 +11,7 @@ from .auth import current_user, preview_classroom
 from .config import dev_tools_enabled
 from .db import get_db
 from .models import Membership, TownPreviewStudent, User
-from .progress_reset import PENDING_SUBMISSIONS, _delete_rows, reset_students_progress
+from .progress_reset import PENDING_SUBMISSIONS as PENDING_SUBMISSIONS, delete_rows, reset_students_progress
 
 router = APIRouter(prefix="/dev", tags=["development"])
 preview_router = APIRouter(prefix="/teacher-town", tags=["town preview"])
@@ -76,7 +76,7 @@ def reset_classroom_progress(body: ResetProgressInput, user: User, db: Session, 
         from .course_content.access import authorize_classroom
         room = authorize_classroom(db, actor, body.classroom_id)
         user_id, classroom_id = actor.id, body.classroom_id
-        deleted = reset_students_progress(db, room, [user_id], chapter_ids=None, delete_rows=_delete_rows)
+        deleted = reset_students_progress(db, room, [user_id], chapter_ids=None, delete_rows=delete_rows)
         db.commit()
     except Exception:
         db.rollback()

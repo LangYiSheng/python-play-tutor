@@ -10,7 +10,7 @@ from .integration_models import AssistantCall, SubmissionPayload
 from .material_blocks.models import MaterialExerciseAttempt
 from .models import (
     Activity,
-    ActivityProgress,
+    TaskStarBest, ChapterProgressState,
     AssessmentAttempt,
     BuildingUnlock,
     Chapter,
@@ -23,7 +23,8 @@ from .models import (
     NodeState,
     PlayerPosition,
     PlayerQuest,
-    PracticeSession,
+    PracticeRound,
+    PracticeRoundItem,
     QuestDefinition,
     StoryDefinition,
     StorySession,
@@ -35,8 +36,13 @@ from .models import (
 PENDING_SUBMISSIONS = {"prepared", "dispatching", "queued", "running", "submission_unknown"}
 
 
-def _delete_rows(db: Session, model, *conditions) -> int:
-    result = db.execute(delete(model).where(*conditions).execution_options(synchronize_session=False))
+def delete_rows(db: Session, model, *conditions) -> int:
+    if model is PracticeRound:
+        round_ids = select(PracticeRound.id).where(*conditions)
+        db.execute(delete(PracticeRoundItem).where(PracticeRoundItem.round_id.in_(round_ids)))
+    # World serialization in this transaction may still hold a loaded star or unlock row.
+    synchronize = "fetch" if model in (TaskStarBest, ChapterProgressState) else False
+    result = db.execute(delete(model).where(*conditions).execution_options(synchronize_session=synchronize))
     return int(result.rowcount or 0)
 
 
@@ -61,7 +67,7 @@ def reset_students_progress(
     *,
     chapter_ids: Sequence[int] | None = None,
     cleared_scope: dict | None = None,
-    delete_rows=_delete_rows,
+    delete_rows=delete_rows,
 ) -> dict[str, int]:
     """Reset full classroom or selected-chapter progress for locked student rows.
 
@@ -94,10 +100,11 @@ def reset_students_progress(
             (PlayerQuest, (PlayerQuest.user_id.in_(target_uids), PlayerQuest.classroom_id == classroom_id)),
             (StorySession, (StorySession.user_id.in_(target_uids), StorySession.classroom_id == classroom_id)),
             (MaterialParticipation, (MaterialParticipation.user_id.in_(target_uids), MaterialParticipation.classroom_id == classroom_id)),
-            (ActivityProgress, (ActivityProgress.user_id.in_(target_uids), ActivityProgress.classroom_id == classroom_id)),
+            (TaskStarBest, (TaskStarBest.user_id.in_(target_uids), TaskStarBest.classroom_id == classroom_id)),
+            (ChapterProgressState, (ChapterProgressState.user_id.in_(target_uids), ChapterProgressState.classroom_id == classroom_id)),
             (LearningRecord, (LearningRecord.user_id.in_(target_uids), LearningRecord.classroom_id == classroom_id)),
             (SubmissionPayload, (SubmissionPayload.submission_id.in_(submission_ids),)) if submission_ids else None,
-            (PracticeSession, (PracticeSession.user_id.in_(target_uids), PracticeSession.classroom_id == classroom_id)),
+            (PracticeRound, (PracticeRound.user_id.in_(target_uids), PracticeRound.classroom_id == classroom_id)),
             (AssessmentAttempt, (AssessmentAttempt.user_id.in_(target_uids), AssessmentAttempt.classroom_id == classroom_id)),
             (Submission, (Submission.user_id.in_(target_uids), Submission.classroom_id == classroom_id)),
             (WorldFlag, (WorldFlag.user_id.in_(target_uids), WorldFlag.classroom_id == classroom_id)),
@@ -197,18 +204,10 @@ def reset_students_progress(
     _check_active_assistant(db, classroom_id, target_uids)
 
     deleted = {}
-    if exclusive_mat_ids:
-        deleted[MaterialExerciseAttempt.__tablename__] = _delete_rows(
-            db,
-            MaterialExerciseAttempt,
-            MaterialExerciseAttempt.user_id.in_(target_uids),
-            MaterialExerciseAttempt.classroom_id == classroom_id,
-            MaterialExerciseAttempt.material_id.in_(exclusive_mat_ids),
-        )
-    else:
-        deleted[MaterialExerciseAttempt.__tablename__] = 0
-
-    deleted[MaterialParticipation.__tablename__] = _delete_rows(
+    for model in (TaskStarBest, ChapterProgressState, MaterialExerciseAttempt):
+        deleted[model.__tablename__] = delete_rows(db, model, model.user_id.in_(target_uids),
+                                                  model.classroom_id == classroom_id, model.chapter_id.in_(target_chapter_ids))
+    deleted[MaterialParticipation.__tablename__] = delete_rows(
         db,
         MaterialParticipation,
         MaterialParticipation.user_id.in_(target_uids),
@@ -229,9 +228,9 @@ def reset_students_progress(
     else:
         player_quest_ids = []
     if player_quest_ids:
-        deleted[LearningEvent.__tablename__] = _delete_rows(db, LearningEvent, LearningEvent.player_quest_id.in_(player_quest_ids))
-        deleted[NodeState.__tablename__] = _delete_rows(db, NodeState, NodeState.player_quest_id.in_(player_quest_ids))
-        deleted[PlayerQuest.__tablename__] = _delete_rows(db, PlayerQuest, PlayerQuest.id.in_(player_quest_ids))
+        deleted[LearningEvent.__tablename__] = delete_rows(db, LearningEvent, LearningEvent.player_quest_id.in_(player_quest_ids))
+        deleted[NodeState.__tablename__] = delete_rows(db, NodeState, NodeState.player_quest_id.in_(player_quest_ids))
+        deleted[PlayerQuest.__tablename__] = delete_rows(db, PlayerQuest, PlayerQuest.id.in_(player_quest_ids))
     else:
         deleted[LearningEvent.__tablename__] = 0
         deleted[NodeState.__tablename__] = 0
@@ -243,7 +242,7 @@ def reset_students_progress(
     if activity_ids:
         story_filters.append(StorySession.pending_activity_id.in_(activity_ids))
     if story_filters:
-        deleted[StorySession.__tablename__] = _delete_rows(
+        deleted[StorySession.__tablename__] = delete_rows(
             db,
             StorySession,
             StorySession.user_id.in_(target_uids),
@@ -254,14 +253,7 @@ def reset_students_progress(
         deleted[StorySession.__tablename__] = 0
 
     if activity_ids:
-        deleted[ActivityProgress.__tablename__] = _delete_rows(
-            db,
-            ActivityProgress,
-            ActivityProgress.user_id.in_(target_uids),
-            ActivityProgress.classroom_id == classroom_id,
-            ActivityProgress.activity_id.in_(activity_ids),
-        )
-        deleted[LearningRecord.__tablename__] = _delete_rows(
+        deleted[LearningRecord.__tablename__] = delete_rows(
             db,
             LearningRecord,
             LearningRecord.user_id.in_(target_uids),
@@ -269,25 +261,25 @@ def reset_students_progress(
             LearningRecord.activity_id.in_(activity_ids),
         )
         deleted[SubmissionPayload.__tablename__] = (
-            _delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
+            delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
             if submission_ids
             else 0
         )
-        deleted[PracticeSession.__tablename__] = _delete_rows(
+        deleted[PracticeRound.__tablename__] = delete_rows(
             db,
-            PracticeSession,
-            PracticeSession.user_id.in_(target_uids),
-            PracticeSession.classroom_id == classroom_id,
-            PracticeSession.activity_id.in_(activity_ids),
+            PracticeRound,
+            PracticeRound.user_id.in_(target_uids),
+            PracticeRound.classroom_id == classroom_id,
+            PracticeRound.activity_id.in_(activity_ids),
         )
-        deleted[AssessmentAttempt.__tablename__] = _delete_rows(
+        deleted[AssessmentAttempt.__tablename__] = delete_rows(
             db,
             AssessmentAttempt,
             AssessmentAttempt.user_id.in_(target_uids),
             AssessmentAttempt.classroom_id == classroom_id,
             AssessmentAttempt.activity_id.in_(activity_ids),
         )
-        deleted[Submission.__tablename__] = _delete_rows(
+        deleted[Submission.__tablename__] = delete_rows(
             db,
             Submission,
             Submission.user_id.in_(target_uids),
@@ -295,10 +287,11 @@ def reset_students_progress(
             Submission.activity_id.in_(activity_ids),
         )
     else:
-        for model in (ActivityProgress, LearningRecord, SubmissionPayload, PracticeSession, AssessmentAttempt, Submission):
+        for model in (LearningRecord, SubmissionPayload, PracticeRound, AssessmentAttempt, Submission):
             deleted[model.__tablename__] = 0
 
-    deleted[WorldFlag.__tablename__] = _delete_rows(
+    # Clear any developer stage override flags when chapters are reset so progression stays consistent.
+    deleted[WorldFlag.__tablename__] = delete_rows(
         db,
         WorldFlag,
         WorldFlag.user_id.in_(target_uids),
@@ -347,7 +340,7 @@ def reset_student_activity_progress(
     activity_id: str,
     *,
     cleared_scope: dict | None = None,
-    delete_rows=_delete_rows,
+    delete_rows=delete_rows,
 ) -> dict[str, int]:
     """Reset a single practice or assessment activity for one student without touching other chapter data."""
     classroom_id = classroom.id
@@ -393,6 +386,11 @@ def reset_student_activity_progress(
         )
 
     deleted: dict[str, int] = {}
+    deleted[TaskStarBest.__tablename__] = delete_rows(
+        db, TaskStarBest, TaskStarBest.user_id == user_id, TaskStarBest.classroom_id == classroom_id,
+        TaskStarBest.chapter_id == activity.chapter_id, TaskStarBest.task_key == activity.id,
+        TaskStarBest.task_kind.in_(("objective", "programming")),
+    )
     deleted[StorySession.__tablename__] = delete_rows(
         db,
         StorySession,
@@ -400,7 +398,7 @@ def reset_student_activity_progress(
         StorySession.classroom_id == classroom_id,
         StorySession.pending_activity_id == activity_id,
     )
-    for model in (ActivityProgress, LearningRecord, PracticeSession, AssessmentAttempt):
+    for model in (LearningRecord, PracticeRound, AssessmentAttempt):
         deleted[model.__tablename__] = delete_rows(
             db, model, model.user_id == user_id, model.classroom_id == classroom_id, model.activity_id == activity_id,
         )
@@ -416,5 +414,21 @@ def reset_student_activity_progress(
         Submission.classroom_id == classroom_id,
         Submission.activity_id == activity_id,
     )
+    # Only revoke a milestone supported by the evidence being reset. In particular,
+    # replaying a Boss does not revoke a star threshold already earned by other work.
+    state = db.get(ChapterProgressState, (user_id, classroom_id, activity.chapter_id))
+    if state is not None and activity.content.get("published", True):
+        if activity.kind == "assessment" and deleted[AssessmentAttempt.__tablename__]:
+            state.chapter_cleared_at = None
+        elif deleted[TaskStarBest.__tablename__]:
+            from .chapter_tasks.stars import chapter_metrics
+            metrics, _, bosses = chapter_metrics(db, user_id, classroom, db.get(Chapter, activity.chapter_id))
+            if metrics["earned_stars"] < metrics["threshold_stars"]:
+                state.boss_unlocked_at = None
+                if not bosses:
+                    state.chapter_cleared_at = None
+        if state.boss_unlocked_at is None and state.chapter_cleared_at is None:
+            db.delete(state)
+            deleted[ChapterProgressState.__tablename__] = 1
     db.flush()
     return deleted

@@ -48,10 +48,11 @@ def test_postgres_duplicate_reading_heartbeats_under_contention(monkeypatch):
             db.flush()
             db.add_all([Membership(user_id=student.id, classroom_id=classroom.id),
                         ChapterRelease(classroom_id=classroom.id, chapter_id=chapter.id, status="published"),
-                        MaterialChapter(material_id=material.id, chapter_id=chapter.id, required=True, rule={})])
+                        MaterialChapter(material_id=material.id, chapter_id=chapter.id, task_role="required", rule={})])
             db.commit()
             headers = {"Authorization": "Bearer " + issue(db, student)["access_token"]}
-            url = f"/api/chapters/{chapter.id}/materials/{material.id}/participation?classroom_id={classroom.id}"
+            url = "/api/chapter-tasks/reading/heartbeat"
+            target = {"chapter_id": chapter.id, "material_id": material.id, "classroom_id": classroom.id}
 
         def override_db():
             with factory() as db:
@@ -74,7 +75,7 @@ def test_postgres_duplicate_reading_heartbeats_under_contention(monkeypatch):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 return list(pool.map(send, range(4)))
 
-        first = {"visible": True, "session_id": "concurrent", "sequence": 1, "page_id": 20}
+        first = {**target, "visible": True, "session_id": "concurrent", "sequence": 1, "page_id": 20}
         assert all(row["read_count"] == 0 for row in parallel(first))
         instant += timedelta(seconds=5)
         final = parallel({**first, "sequence": 2, "page_id": 21})

@@ -86,7 +86,7 @@ def test_course_onboarding_tracks_seven_step_progress(client, db, teacher, stude
     )
     db.add(material)
     db.flush()
-    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, required=True, order_index=1))
+    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, task_role="required", order_index=1))
 
     script_text = "本页介绍 print 输出语句。"
     page_fp = repository.narration_page_hash(material, 1, "print('hello')", None)

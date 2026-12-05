@@ -1,4 +1,6 @@
 """Two-stage, classroom-scoped retirement with impact review and retained evidence."""
+from app.practice_rounds import report_items
+
 from app.course_scope import course_class_ids
 from datetime import timedelta
 from hashlib import sha256
@@ -17,7 +19,7 @@ from .deletion_models import ContentDeletionPreview
 from .material_blocks.models import MaterialInsertedPage
 from .material_blocks.service import detach_questions, remove_page
 from .models import (
-    Activity, ActivityMaterial, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance,
+    Activity, ActivityQuestion, Chapter, ChapterRelease, Classroom, CourseInstance,
     KnowledgePoint, Material, MaterialChapter, Question, QuestionChapter, QuestionKnowledgePoint,
     User, now,
 )
@@ -125,29 +127,6 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
     for key, selected in questions_by_activity.items():
         if selected and selected <= retiring_question_ids:
             add("activity", key, "删除所选题目后活动将为空")
-    retiring_material_keys = set(retiring["material"])
-    blocked_resource_acts: set[str] = set()
-    if retiring_material_keys:
-        for key, row in rows["activity"].items():
-            if key in retiring["activity"] or not row.resources:
-                continue
-            removed_res = [res for res in row.resources if str(res.material_id) in retiring_material_keys]
-            if not removed_res:
-                continue
-            remaining_res = [res for res in row.resources if str(res.material_id) not in retiring_material_keys]
-            if (
-                row.kind in {"lesson", "reading"}
-                and any(res.required for res in removed_res)
-                and not any(res.required for res in remaining_res)
-            ):
-                blocked_resource_acts.add(key)
-                blockers.append(
-                    {
-                        "message": f"阅读活动「{row.title}」移除该资料后将缺少必读资料，请先调整活动资料",
-                        "kind": "activity",
-                        "id": key,
-                    }
-                )
     retired_material_ids = {str(rows["material"][key].stable_id) for key in retiring["material"] if rows["material"][key].stable_id}
     live_material_ids = {str(row.stable_id) for row in rows["material"].values() if row.stable_id} - retired_material_ids
     retained_sources = {}
@@ -165,12 +144,13 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
             retained_sources[key] = remaining
 
     if retiring["question"]:
-        from .models import PracticeSession
+        from .models import PracticeRound
         from .practice_rules import allocate_initial, candidate_pool
 
-        sessions = db.scalars(select(PracticeSession).where(PracticeSession.classroom_id.in_(course_class_ids(instance.id))))
+        sessions = db.scalars(select(PracticeRound).where(PracticeRound.classroom_id.in_(course_class_ids(instance.id)),
+                                    PracticeRound.activity_id.is_not(None), PracticeRound.status == "in_progress"))
         for session in sessions:
-            if session.activity_id not in retiring["activity"] and any(item["question_id"] in retiring["question"] for item in session.items):
+            if session.activity_id not in retiring["activity"] and any(item["question_id"] in retiring["question"] for item in report_items(db, session.id)):
                 blockers.append({"message": "题目已进入保留练习的学生个人题单", "kind": "activity", "id": session.activity_id})
         for activity in rows["activity"].values():
             rules = activity.content.get("practice_rules")
@@ -199,15 +179,7 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                 unlink(kind, key, f"解除与章节“{title(rows['chapter'][str(link.chapter_id)])}”的关联；内容保留")
     for link in selections:
         if str(link.question_id) in retiring["question"] and str(link.activity_id) not in retiring["activity"]:
-            unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”；已交试卷保持原题集和成绩")
-    if retiring_material_keys:
-        for key, row in rows["activity"].items():
-            if key in retiring["activity"] or key in blocked_resource_acts:
-                continue
-            for res in row.resources:
-                mid_key = str(res.material_id)
-                if mid_key in retiring_material_keys and mid_key in rows["material"]:
-                    unlink("activity", key, f"移除关联资料“{title(rows['material'][mid_key])}”")
+            unlink("activity", link.activity_id, f"移除题目“{title(rows['question'][str(link.question_id)])}”；保留原始提交，已交测验按剩余题计分")
     point_ids = {int(key) for key in retiring["knowledge_point"]}
     if retiring["question"] or point_ids:
         for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)
@@ -222,7 +194,11 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
                     continue
             if page.knowledge_point_id in point_ids:
                 unlink("material", page.material_id, f"解除插页「{page.title}」与已删除知识点的关联")
+    from app.assessment_amendments import amend_sheets
+    from app.content_relations import activity_questions
     for key, row in rows["activity"].items():
+        if key not in retiring["activity"] and row.kind == "assessment" and retiring["question"]:
+            amend_sheets(db, key, [q.id for q in activity_questions(db, row)])
         if key not in retiring["activity"] and point_ids & set(row.content.get("knowledge_point_ids", [])):
             if row.content.get("practice_rules"):
                 blockers.append({"message": f"练习「{row.title}」仍使用待删除的知识点，请先调整练习目标", "kind": "activity", "id": key})
@@ -240,7 +216,7 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
         unlink("knowledge_point", key, "移除已删除课件的页码来源；知识点保留")
     # Retain full rows/files, including records referenced only through JSON snapshots.
     evidence, learners = {}, set()
-    association_tables = {"activity_questions", "activity_materials", "material_chapters", "question_chapters",
+    association_tables = {"activity_questions", "material_chapters", "question_chapters",
                           "question_knowledge_points", "question_secrets", "chapter_releases", "material_inserted_pages"}
     model_tables = {model.__tablename__: kind for kind, model in MODELS.items()}
     for table in Base.metadata.sorted_tables:
@@ -252,6 +228,8 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
             if kind and retiring[kind]:
                 keys = [rows[kind][key].id for key in retiring[kind]]
                 conditions.append(foreign.parent.in_(keys))
+        if table.name == "task_star_bests" and retiring["activity"]:
+            conditions.append(table.c.task_kind.in_(("objective", "programming")) & table.c.task_key.in_(retiring["activity"]))
         if not conditions:
             continue
         from sqlalchemy import or_
@@ -259,9 +237,9 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
         if found:
             evidence[table.name] = sorted([dict(row) for row in found], key=lambda r: json.dumps(r, sort_keys=True, default=str))
             learners.update(row["user_id"] for row in found if "user_id" in row)
-            preserved.append({"kind": "history", "title": {"activity_progress": "活动进度", "learning_records": "学习记录",
+            preserved.append({"kind": "history", "title": {"practice_rounds": "练习轮次", "learning_records": "学习记录",
                 "submissions": "提交与评测记录", "assessment_attempts": "试卷与成绩", "assistant_sessions": "助教会话",
-                "player_quests": "任务进度", "material_exercise_attempts": "随堂练习记录"}.get(table.name, "关联历史记录"), "count": len(found)})
+                "task_star_bests": "任务最高星级", "player_quests": "任务进度", "material_exercise_attempts": "随堂练习记录"}.get(table.name, "关联历史记录"), "count": len(found)})
     retiring_rows = [{"kind": kind, "id": key, "title": title(rows[kind][key]), "reason": reason}
                      for kind, items in retiring.items() for key, reason in sorted(items.items())]
     # Root chapter deletion never expands to independent material/question bank entries.
@@ -270,7 +248,7 @@ def plan_deletion(db, user, instance, targets, *, preloaded_rows=None, preloaded
             preserved.append({"kind": item["kind"], "id": item["id"], "title": item["title"], "count": 1})
     for key in retiring["activity"]:
         activity = rows["activity"][key]
-        for kind, keys in (("material", {str(resource.material_id) for resource in activity.resources}), ("question", questions_by_activity[key])):
+        for kind, keys in (("question", questions_by_activity[key]),):
             for content_id in sorted(keys):
                 if content_id in rows[kind] and content_id not in retiring[kind]:
                     preserved.append({"kind": kind, "id": content_id, "title": title(rows[kind][content_id]), "count": 1})
@@ -408,13 +386,6 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
             rows[kind][key].deleted_at = at
     chapter_ids = [int(k) for k in retiring["chapter"]]
     point_ids = [int(k) for k in retiring["knowledge_point"]]
-    material_ids = [int(k) for k in retiring["material"]]
-    affected_resource_acts = [
-        row
-        for key, row in rows["activity"].items()
-        if key not in retiring["activity"]
-        and any(str(res.material_id) in retiring["material"] for res in row.resources)
-    ]
     if retiring["material"] or retiring["question"] or point_ids:
         for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance_id)):
             if str(page.material_id) in retiring["material"]:
@@ -428,16 +399,14 @@ def confirm_deletion(course_id: int, preview_id: str, body: ConfirmInput, user: 
         (QuestionKnowledgePoint, QuestionKnowledgePoint.knowledge_point_id, point_ids),
         (ActivityQuestion, ActivityQuestion.question_id, list(retiring["question"])),
         (ActivityQuestion, ActivityQuestion.activity_id, list(retiring["activity"])),
-        (ActivityMaterial, ActivityMaterial.material_id, material_ids),
-        (ActivityMaterial, ActivityMaterial.activity_id, list(retiring["activity"])),
     ):
         if keys:
             db.execute(delete(model).where(column.in_(keys)))
-    for act in affected_resource_acts:
-        db.expire(act, ["resources"])
-        for idx, res in enumerate(act.resources):
-            res.order_index = idx
+    from app.assessment_amendments import amend_sheets
+    from app.content_relations import activity_questions
     for key, row in rows["activity"].items():
+        if key not in retiring["activity"] and row.kind == "assessment" and retiring["question"]:
+            amend_sheets(db, key, [q.id for q in activity_questions(db, row)])
         if key not in retiring["activity"] and set(row.content.get("knowledge_point_ids", [])) & set(point_ids):
             row.content = {**row.content, "knowledge_point_ids": [p for p in row.content["knowledge_point_ids"] if p not in point_ids]}
     for key, row in rows["question"].items():

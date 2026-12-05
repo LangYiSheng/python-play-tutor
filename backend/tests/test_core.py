@@ -13,6 +13,8 @@ def test_seed_idempotent(db):
 
 
 def test_answers_private(client, db, student, classroom):
+    from fixture_rounds import open_standard
+    open_standard(client, student["headers"], classroom["id"])
     payload = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=student["headers"]).json()
     assert len(payload["questions"]) == 3
     assert all(not {"answer", "hidden_cases", "reference_solution_code"} & q.keys() for q in payload["questions"])
@@ -46,6 +48,10 @@ def test_release_server_time_and_cross_classroom(client, db, student, teacher, c
         ).status_code
         == 200
     )
+    assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 403
+    from app.models import ChapterProgressState, now
+    db.add(ChapterProgressState(user_id=student["id"], classroom_id=cid, chapter_id=179, chapter_cleared_at=now()))
+    db.commit()
     assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 200
     assert client.put(path, json={"status": "paused"}, headers=teacher["headers"]).status_code == 200
     assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 403

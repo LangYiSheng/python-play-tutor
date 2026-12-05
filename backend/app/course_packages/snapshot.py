@@ -7,7 +7,6 @@ from copy import deepcopy
 from sqlalchemy import select
 
 from app.chapter_maps import MAP_FIELDS, default_chapter_map
-from app.practice_rules import without_legacy_retry_interval
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import CONTENT_MODELS, MODEL_NAMES, remap_references
 from app.models import (
@@ -52,15 +51,17 @@ def _grouped_ids(db, instance, parent, source, target, *, order=None):
 
 
 def chapters_with_maps(rows, course_id):
-    """Expand legacy format-4 chapter records consistently for preview and import."""
+    """Resolve optional chapter settings consistently for preview and import."""
     first = min(rows, key=lambda r: (r["order_index"], r["id"]), default=None)
     has_fixed = any(row.get("map_mode") == "fixed_hub" for row in rows)
     result = []
     for row in rows:
+        is_first = row is first
+        row = {"boss_star_threshold": None, **row}
         if "map_mode" in row:
             result.append({"map_config": None, "map_compiled": None, **row})
             continue
-        if row is first and not has_fixed:
+        if is_first and not has_fixed:
             values = ("fixed_hub", None, None)
         else:
             values = default_chapter_map(course_id, row["order_index"], row["id"], has_fixed_hub=True)
@@ -85,6 +86,8 @@ def package_snapshot(db, instance):
     for model, items in rows.items():
         for row in items:
             values = {field: deepcopy(getattr(row, field)) for field in FIELDS[model]}
+            if model is Chapter:
+                values["boss_star_threshold"] = (row.content or {}).get("boss_star_threshold")
             if model is Chapter and row.map_mode == "procedural" and not row.map_compiled:
                 for field in MAP_FIELDS:
                     values.pop(field)
@@ -106,8 +109,6 @@ def package_snapshot(db, instance):
                 secrets.append({"id": stable_id(row), "answer": deepcopy(secret.answer) if secret else None,
                                 "hidden_cases": deepcopy(secret.hidden_cases) if secret else []})
             elif model is Activity:
-                if "practice_rules" in values["content"]:
-                    values["content"]["practice_rules"] = without_legacy_retry_interval(values["content"]["practice_rules"])
                 values["question_ids"] = activity_questions[row.id]
             converted = remap_references(values, inverse)
             if model in {KnowledgePoint, CourseExample} and "id" in converted["content"]:
@@ -122,7 +123,14 @@ def package_snapshot(db, instance):
                        .where(Material.course_instance_id == instance.id).order_by(MaterialChapter.chapter_id))
     for link, material in links:
         materials[stable_id(material)]["task_points"].append({
-            "chapter_id": chapter_ids[link.chapter_id], "required": link.required,
+            "chapter_id": chapter_ids[link.chapter_id], "task_role": link.task_role,
             "rule": link.rule, "order_index": link.order_index,
         })
+    from app.material_blocks.models import MaterialInsertedPage
+    data["inserted_pages"] = [
+        {"id": page.stable_id or str(page.id), **remap_references(
+            {key: getattr(page, key) for key in ("material_id", "after_page_no", "sort_order", "block_type",
+                                                  "title", "knowledge_point_id", "review_page_no", "config")}, inverse)}
+        for page in db.scalars(select(MaterialInsertedPage).where(MaterialInsertedPage.course_instance_id == instance.id)
+                               .order_by(MaterialInsertedPage.stable_id, MaterialInsertedPage.id))]
     return data, secrets, configuration, rows

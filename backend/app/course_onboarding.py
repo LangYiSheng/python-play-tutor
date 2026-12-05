@@ -221,7 +221,7 @@ def course_onboarding(course_id: int, db: Db, user: Teacher) -> OnboardingSummar
                     select(func.count()).select_from(MaterialChapter).where(
                         MaterialChapter.chapter_id.in_(chapter_ids),
                         MaterialChapter.material_id.in_([mat.id for mat in materials]),
-                        MaterialChapter.required.is_(True),
+                        MaterialChapter.task_role == "required",
                     )
                 )
                 or 0

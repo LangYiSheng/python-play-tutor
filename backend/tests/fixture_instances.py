@@ -10,9 +10,9 @@ from sqlalchemy import select, or_, text
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import (
-    Activity, ActivityMaterial, ActivityProgress, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease,
+    Activity, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease,
     Classroom, CourseExample, KnowledgePoint, LearningEvent, LearningRecord,
-    Material, MaterialChapter, NodeState, Npc, PlayerQuest, Question, QuestionChapter,
+    Material, MaterialChapter, MaterialParticipation, NodeState, Npc, PlayerQuest, Question, QuestionChapter,
     QuestionKnowledgePoint, QuestionSecret, QuestDefinition, StoryDefinition, StorySession,
     Submission, WorldFlag, WORLD_FLAG_KEY_MAX_LENGTH,
 )
@@ -155,16 +155,15 @@ def _relations(db, maps):
         (QuestionChapter, {"question_id": "question", "chapter_id": "chapter"}),
         (QuestionKnowledgePoint, {"question_id": "question", "knowledge_point_id": "knowledge_point"}),
         (ActivityQuestion, {"activity_id": "activity", "question_id": "question"}),
-        (ActivityMaterial, {"activity_id": "activity", "material_id": "material"}),
     ):
         first = next(iter(fields))
         rows = list(db.scalars(select(model).where(getattr(model, first).in_(maps[fields[first]]))))
         for row in rows:
             values = {field: _lookup(maps, kind, getattr(row, field)) for field, kind in fields.items()}
-            if model in {ActivityQuestion, ActivityMaterial}:
+            if model is ActivityQuestion:
                 values["order_index"] = row.order_index
-            if model is ActivityMaterial:
-                values.update(required=row.required, learning=deepcopy(row.learning))
+            if model is MaterialChapter:
+                values.update(task_role=row.task_role, rule=deepcopy(row.rule), order_index=row.order_index)
             db.add(model(**values))
     for secret in db.scalars(select(QuestionSecret).where(QuestionSecret.question_id.in_(maps["question"]))):
         db.add(QuestionSecret(question_id=maps["question"][secret.question_id], answer=deepcopy(secret.answer),
@@ -185,7 +184,7 @@ def _learner_records(db, classroom_id, maps):
     # Scalar PK identities for submissions, records and attempts remain unchanged.
     # Preserve timestamps explicitly where mapped onupdate handlers otherwise fire.
     for model, fields in (
-        (ActivityProgress, {"activity_id": "activity"}),
+        (MaterialParticipation, {"chapter_id": "chapter", "material_id": "material"}),
         (LearningRecord, {"activity_id": "activity"}),
         (Submission, {"activity_id": "activity", "question_id": "question"}),
         (AssessmentAttempt, {"activity_id": "activity"}),

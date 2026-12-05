@@ -1,5 +1,4 @@
 """Independent content authoring, reuse, ownership, and reference protection."""
-from app.models import ActivityMaterial
 
 import app.materials.jobs as materials_jobs
 
@@ -126,8 +125,8 @@ def test_material_upload_without_chapter_then_multichapter_metadata_and_teacher_
     updated = client.put(f"/api/teacher/courses/{classroom['course_id']}/materials/{key}", headers=headers, json={"title": "Shared chapters", "chapter_ids": [179, 180]})
     assert updated.status_code == 200 and updated.json()["chapter_ids"] == [179, 180]
     requirements = f"/api/teacher/courses/{classroom['course_id']}/chapters/180/material-tasks"
-    assert client.put(f"{requirements}/{key}", headers=headers, json={"required": True, "rule": {}}).status_code == 200
-    assert next(row for row in client.get(requirements, headers=headers).json()["items"] if row["material_id"] == key)["required"]
+    assert client.put(f"/api/teacher/chapters/180/material-tasks/{key}", headers=headers, json={"task_role": "reference", "rule": {}}).status_code == 200
+    assert next(row for row in client.get(requirements, headers=headers).json()["items"] if row["material_id"] == key)["task_role"] == "reference"
     changed = client.put(f"/api/teacher/courses/{classroom['course_id']}/materials/{key}", headers=headers, json={"chapter_ids": [179]})
     assert changed.status_code == 200 and changed.json()["chapter_ids"] == [179]
     assert key not in {row["material_id"] for row in client.get(requirements, headers=headers).json()["items"]}
@@ -189,7 +188,7 @@ def test_shared_library_payload_hides_other_teacher_activity_and_chapter_metadat
     question = activity_questions(db, "ch1-practice")[0]
     set_material_chapters(db, 186, [179, chapter.id])
     set_question_chapters(db, question.id, [179, chapter.id])
-    activity = Activity(id='private-reference', chapter_id=179, title='PRIVATE_ACTIVITY_TITLE', kind='practice', owner_id=other.id, content={'published': True}, resources=[ActivityMaterial(material_id=186, required=True, order_index=0, learning={})])
+    activity = Activity(id='private-reference', chapter_id=179, title='PRIVATE_ACTIVITY_TITLE', kind='practice', owner_id=other.id, content={'published': True})
     db.add(activity)
     db.flush()
     set_activity_questions(db, activity, [question.id])
@@ -264,9 +263,9 @@ def test_admin_cannot_assign_dependencies_unavailable_to_activity_owner(client, 
         json={"question_ids": ["admin-private-q"]}).status_code == 403
     assert [q.id for q in activity_questions(db, activity_id)] == [question_id]
     material_tasks = f"/api/teacher/courses/{classroom['course_id']}/chapters/179/material-tasks"
-    permitted = client.put(f"{material_tasks}/{own_material.id}", headers=admin_headers, json={"required": True})
+    permitted = client.put(f"/api/teacher/chapters/179/material-tasks/{own_material.id}", headers=admin_headers, json={"task_role": "reference"})
     assert permitted.status_code == 200, permitted.text
-    denied = client.put(f"{material_tasks}/{admin_material.id}", headers=admin_headers, json={"required": True})
+    denied = client.put(f"/api/teacher/chapters/179/material-tasks/{admin_material.id}", headers=admin_headers, json={"task_role": "reference"})
     assert denied.status_code in {403, 404}
     rows = client.get(material_tasks, headers=headers).json()["items"]
     assert own_material.id in {row["material_id"] for row in rows}

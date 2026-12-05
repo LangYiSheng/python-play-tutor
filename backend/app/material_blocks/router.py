@@ -7,10 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user, require_teacher
 from app.classrooms.access import own_classroom
-from app.course_content.access import authorize_material
 from app.db import get_db
 from app.materials.access import teacher_material
-from app.models import User
+from app.models import MaterialChapter, User
 from app.teacher_scope import commit_content, own_course
 
 from . import authoring, contracts as c, learner, stats
@@ -73,19 +72,6 @@ def reorder(body: c.Reorder, cat: Edit) -> c.InsertedPages:
         return cat.listing()
 
 
-@teacher.patch("/required")
-def required(body: c.Required, cat: Edit) -> c.RequiredResult:
-    with edit(cat):
-        ids = set(body.page_ids or [])
-        pages = cat.pages()
-        if ids.difference(p.id for p in pages):
-            raise HTTPException(404, "所选插页不属于本课件")
-        selected = [p for p in pages if not ids or p.id in ids]
-        for page in selected:
-            page.required = body.required
-        return c.RequiredResult(updated=len(selected), required=body.required, items=cat.items(pages))
-
-
 @teacher.get("/candidate-questions")
 def candidates(
     cat: Read,
@@ -99,7 +85,7 @@ def candidates(
 
 @teacher.post("/recommend")
 def recommend(cat: Read, body: c.Recommend = c.Recommend()) -> c.Recommendations:
-    return cat.recommendations(body.questions_per_page, body.required, randomize=body.randomize)
+    return cat.recommendations(body.questions_per_page, randomize=body.randomize)
 
 
 @teacher.post("/apply-recommendations", status_code=201)
@@ -174,35 +160,30 @@ router.include_router(teacher)
 
 
 @router.get("/teacher/classrooms/{classroom_id}/materials/{material_id}/inserted-page-stats")
-def classroom_stats(classroom_id: PathId, material_id: PathId, user: Teacher, db: Db) -> stats.Report:
+def classroom_stats(classroom_id: PathId, material_id: PathId, chapter_id: QueryId, user: Teacher, db: Db) -> stats.Report:
     classroom = own_classroom(db, user, classroom_id, statuses=("active", "archived"))
     material = teacher_material(db, user, material_id, instance_id=classroom.course_id)
-    return stats.report(Catalog(db, material, user), classroom)
-
-
-def student_catalog(db: Session, user: User, classroom_id: int, material_id: int) -> Catalog:
-    material = authorize_material(db, user, classroom_id, material_id)
-    if material.status != "ready":
-        raise HTTPException(409, "当前资料不可用")
-    return Catalog(db, material, user)
+    if not db.get(MaterialChapter, (material_id, chapter_id)):
+        raise HTTPException(404, "当前章节未关联该资料")
+    return stats.report(Catalog(db, material, user), classroom, chapter_id)
 
 
 @router.get("/materials/{material_id}/inserted-pages")
-def read(material_id: PathId, classroom_id: QueryId, user: Actor, db: Db) -> c.StudentPages:
-    cat = student_catalog(db, user, classroom_id, material_id)
+def read(material_id: PathId, classroom_id: QueryId, chapter_id: QueryId, user: Actor, db: Db) -> c.StudentPages:
+    cat = learner.student_catalog(db, user, classroom_id, material_id, chapter_id)
     pages = [p for p in cat.pages() if p.block_type == "exercise" and p.after_page_no in cat.numbers]
     return c.StudentPages(
         material_id=material_id,
         total_pages=len(cat.numbers),
         knowledge_segments=cat.segments,
-        items=learner.student_pages(cat, user, classroom_id, pages),
+        items=learner.student_pages(cat, user, classroom_id, chapter_id, pages),
     )
 
 
 @router.post("/materials/{material_id}/inserted-pages/{page_id}/submit", status_code=201)
 def submit(material_id: PathId, page_id: PathId, body: c.Submit, user: Actor, db: Db) -> c.SubmitResult:
     try:
-        cat = student_catalog(db, user, body.classroom_id, material_id)
+        cat = learner.student_catalog(db, user, body.classroom_id, material_id, body.chapter_id)
         return learner.submit(cat, user, page_id, body)
     except Exception:
         db.rollback()

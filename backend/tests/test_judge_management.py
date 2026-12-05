@@ -91,6 +91,8 @@ def test_teacher_evidence_private_and_class_scoped(client, db, teacher, student,
     assert data["cases"][1]["result"]["time_ns"] == 12_000_000
     assert data["diagnostic"]["finished_at"]
     assert client.get(path, headers=student["headers"]).status_code == 403
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     receipt = client.get(f"/api/submissions/{submission}?classroom_id={classroom['id']}", headers=student["headers"])
     assert receipt.status_code == 200 and "PRIVATE" not in receipt.text and "diagnostic" not in receipt.text
     other = User(name="其他教师", student_id="9998887776665", role="teacher", password_hash="unused")

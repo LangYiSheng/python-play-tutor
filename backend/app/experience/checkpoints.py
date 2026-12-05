@@ -12,7 +12,7 @@ from app.experience.access import guard
 from app.experience.contracts import Actor, Db, RestoreInput, SaveInput
 from app.experience.state import POSITION_FIELDS, definition_hash, snapshot, state_token
 from app.models import ExperienceCheckpoint, PlayerPosition
-from app.teaching.world.fixed import set_stage_override
+from app.chapter_tasks.override import set_stage_override
 from app.world_config import validate_point
 
 

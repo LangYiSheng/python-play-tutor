@@ -144,18 +144,18 @@ def compute_difficult_questions(
     contexts = collect_contexts(db, course_id, rooms, None, "all")
     appended_rows = collect_appended(db, course_id, rooms)
 
-    pairs: dict[tuple[int, str], PairState] = {}
+    pairs: dict[tuple[int, str, int | None], PairState] = {}
     per_question: dict[str, PairMeasures] = defaultdict(PairMeasures)
     for row in contexts:
         if row.source == "inline" and row.ctx:
             inline_active_by_room[int(row.ctx[0])].add(row.user_id)
         per_question[row.qid].add_raw(row.source, row.user_id, row.attempts, row.wrong)
-        merge_pair(pairs, (row.user_id, row.qid), row)
+        merge_pair(pairs, (row.user_id, row.qid, row.chapter), row)
 
     for _uid, qid, _cid in appended_rows:
         per_question[qid].appended += 1
 
-    for (uid, qid), state in pairs.items():
+    for (uid, qid, _chapter), state in pairs.items():
         per_question[qid].add_pair(uid, qid, state)
 
     candidates = [

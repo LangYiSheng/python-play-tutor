@@ -6,6 +6,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.question_usages import QuestionUsageFields
+
 from ..coding_questions import CODING_TYPES
 from ..practice_rules import PracticeGoal
 from .engine import coding_exercises as coding_exercises_engine
@@ -400,6 +402,12 @@ class ActivityAssemblyPreviewRequest(BaseModel):
     keep_question_ids: list[str] = Field(default_factory=list, max_length=500)
     seed: Annotated[int, Field(strict=True)] | None = None
 
+    @model_validator(mode="after")
+    def coding_uses_fixed_questions(self):
+        if self.category == "programming_practice" and self.mode != "fixed":
+            raise ValueError("编程练习仅支持固定题单")
+        return self
+
     @field_validator("knowledge_point_ids")
     @classmethod
     def check_knowledge_point_ids(cls, value: list[int]) -> list[int]:
@@ -464,7 +472,7 @@ class ActivityPreviewGoalRow(BaseModel):
     draft_by_kind: dict[str, int]
 
 
-class ActivityPreviewQuestion(BaseModel):
+class ActivityPreviewQuestion(QuestionUsageFields):
     model_config = ConfigDict(extra="forbid")
 
     id: str

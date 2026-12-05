@@ -197,7 +197,7 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
     db.commit()
     written: list[int] = []
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0, "cache_miss_tokens": 0}
-    use_parallel = digest.run_window is digest._DEFAULT_RUN_WINDOW and digest.WINDOW_WORKERS > 1 and total > 1
+    use_parallel = digest.run_window is digest.DEFAULT_RUN_WINDOW and digest.WINDOW_WORKERS > 1 and total > 1
     if not use_parallel:
         for index, group in enumerate(groups, start=1):
             repository.check_cancel(db, material.id)

@@ -4,7 +4,8 @@ from fastapi import Request
 from app.experience.access import guard_teacher_preview
 from app.experience.contracts import Actor, Db, DemoPassInput, ResetActivityInput
 from app.progress_reset import reset_student_activity_progress
-from app.teaching.world.fixed import set_demo_pass, set_stage_override, world_payload
+from app.chapter_tasks.override import set_demo_pass, set_stage_override
+from app.teaching.world.fixed import world_payload
 
 
 def set_demo_pass_mode(body: DemoPassInput, request: Request, db: Db, user: Actor):

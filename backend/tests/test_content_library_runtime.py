@@ -1,6 +1,5 @@
 """Student authorization and grading contracts for reusable library content."""
 from course_fixtures import empty_course
-from app.models import ActivityMaterial
 
 
 import pytest
@@ -73,15 +72,20 @@ def library_runtime():
 
 
 def test_shared_question_order_and_success_remain_scoped_to_activity(library_runtime):
-    client, _, _, _, _, classroom, headers = library_runtime
+    from fixture_rounds import open_standard, position
+    client, db, _, _, _, classroom, headers = library_runtime
+    set_activity_questions(db, "runtime-assessment", [])
+    db.commit()
+    opened = {}
     for activity in ("runtime-practice-a", "runtime-practice-b"):
+        opened[activity] = open_standard(client, headers, classroom.id, activity)
         view = client.get(f"/api/activities/{activity}?classroom_id={classroom.id}", headers=headers)
         assert view.status_code == 200, view.text
         assert [question["id"] for question in view.json()["questions"]] == ["runtime-q2", "runtime-q1"]
     for key in ("runtime-q1", "runtime-q2"):
         response = client.post("/api/submissions", headers=headers, json={
             "classroom_id": classroom.id, "activity_id": "runtime-practice-a", "question_id": key,
-            "answer": True, "idempotency_key": f"answer-in-first-{key}"})
+            **position(opened["runtime-practice-a"], key), "answer": True, "idempotency_key": f"answer-in-first-{key}"})
         assert response.status_code == 201 and response.json()["status"] == "accepted"
     first = client.get(f"/api/activities/runtime-practice-a/progress?classroom_id={classroom.id}", headers=headers).json()
     second = client.get(f"/api/activities/runtime-practice-b/progress?classroom_id={classroom.id}", headers=headers).json()
@@ -100,10 +104,8 @@ def test_unavailable_question_blocks_entire_activity_instead_of_shortening_it(li
     else:
         set_question_chapters(db, question.id, [9002])
     db.commit()
-    assert client.get(f"/api/activities/runtime-practice-a?classroom_id={classroom.id}", headers=headers).status_code == expected_status
-    response = client.post("/api/submissions", headers=headers, json={
-        "classroom_id": classroom.id, "activity_id": "runtime-practice-a", "question_id": "runtime-q1",
-        "answer": True, "idempotency_key": "reject-incomplete-paper"})
+    response = client.post("/api/activities/runtime-practice-a/rounds", headers=headers,
+                           json={"classroom_id": classroom.id, "mode": "standard"})
     assert response.status_code == expected_status
     assert client.get(f"/api/activities/runtime-assessment/assessment?classroom_id={classroom.id}", headers=headers).status_code == expected_status
 
@@ -167,16 +169,22 @@ def test_assistant_context_uses_current_authorized_material_questions_and_progre
     set_material_chapters(db, material.id, [9001, 9002])
     set_material_chapters(db, other.id, [9001])
     activity = db.get(Activity, "runtime-practice-a")
-    activity.resources = [ActivityMaterial(material_id=material.id, required=True, order_index=0, learning={"reading": {"scope": "all"}})]
     db.add_all([LearningRecord(user_id=student.id, classroom_id=classroom.id, activity_id=activity.id, kind="participation"),
                 LearningRecord(user_id=student.id, classroom_id=classroom.id, activity_id="runtime-practice-b", kind="participation")])
+    db.commit()
+    from fixture_rounds import open_standard, position
+    set_activity_questions(db, "runtime-assessment", [])
+    db.commit()
+    opened = open_standard(client, headers, classroom.id, activity.id)
+    q = db.get(Question, "runtime-q2")
+    q.source = {"material_id": material.id, "page_no": 1}
     db.commit()
     created = client.post("/api/assistant/sessions", headers=headers,
                           json={"classroom_id": classroom.id, "activity_id": activity.id})
     assert created.status_code == 201, created.text
     session, authorized_activity = assistant.authorized_session(db, student, created.json()["id"])
     context = assistant.build_context(db, student, session, authorized_activity,
-                                      assistant.MessageInput(message="A question", state={"question_id": "runtime-q2"}))
+                                      assistant.MessageInput(message="A question", state={**position(opened, "runtime-q2"), "question_id": "runtime-q2"}))
     assert [page["material_id"] for page in context["pages"]] == [material.id]
     assert [question["id"] for question in context["activity"]["questions"]] == ["runtime-q2", "runtime-q1"]
     assert context["progress"]["accepted_question_ids"] == []
@@ -185,4 +193,8 @@ def test_assistant_context_uses_current_authorized_material_questions_and_progre
     assert client.get("/api/assistant/status", headers=headers).json()["model_calls"] == 0
     material.owner_id = other_teacher.id
     db.commit()
-    assert client.get(f"/api/assistant/sessions/{session.id}", headers=headers).status_code == 403
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as rejected:
+        assistant.build_context(db, student, session, authorized_activity,
+                                assistant.MessageInput(message="verify", state={**position(opened, "runtime-q2"), "question_id": "runtime-q2"}))
+    assert rejected.value.status_code == 403

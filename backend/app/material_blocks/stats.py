@@ -112,12 +112,12 @@ def ratio(n: int, total: int) -> float | None:
     return round(n / total, 4) if total else None
 
 
-def report(cat: Catalog, classroom: Classroom) -> Report:
+def report(cat: Catalog, classroom: Classroom, chapter_id: int) -> Report:
     students = formal_students()
     roster = set(cat.db.scalars(select(Membership.user_id).where(Membership.classroom_id == classroom.id, Membership.user_id.in_(students))))
     rows = cat.db.scalars(
         select(Attempt)
-        .where(Attempt.classroom_id == classroom.id, Attempt.material_id == cat.material.id, Attempt.user_id.in_(students))
+        .where(Attempt.chapter_id == chapter_id, Attempt.classroom_id == classroom.id, Attempt.material_id == cat.material.id, Attempt.user_id.in_(students))
         .options(
             load_only(
                 Attempt.user_id,

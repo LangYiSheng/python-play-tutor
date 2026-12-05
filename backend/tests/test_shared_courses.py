@@ -135,20 +135,21 @@ def test_upgrade_and_competing_enrollment(tmp_path, engine_kind):
             VALUES (14,'讲义','pdf','{}','ready','private/doc.pdf',CURRENT_TIMESTAMP,11,'doc')"""))
         db.execute(sa.text("INSERT INTO material_chapters (material_id,chapter_id) VALUES (14,71)"))
         db.execute(sa.text("INSERT INTO memberships (user_id,classroom_id) VALUES (2,10)"))
-        from app.models import PlayerPosition, Question
+        from app.models import PlayerPosition, now
         db.execute(Activity.__table__.insert(), {"id": "exam", "stable_id": "exam", "course_instance_id": 11,
                                                 "chapter_id": 71, "kind": "assessment", "title": "历史试卷"})
-        from app.models import ActivityMaterial
+        old_links = sa.Table("activity_materials", sa.MetaData(), autoload_with=db)
         db.execute(Activity.__table__.insert(), {"id": "lesson", "stable_id": "lesson", "course_instance_id": 11,
                                                 "chapter_id": 71, "kind": "lesson", "title": "历史讲义"})
-        db.execute(ActivityMaterial.__table__.insert(), {"activity_id": "lesson", "material_id": 14,
+        db.execute(old_links.insert(), {"activity_id": "lesson", "material_id": 14,
                                                        "order_index": 0, "required": True, "learning": {}})
-        db.execute(Question.__table__.insert(), {"id": "q", "stable_id": "q", "course_instance_id": 11,
-                                                "kind": "boolean", "title": "判断题", "prompt": "判断"})
-        db.execute(Submission.__table__.insert(), {"id": "answer", "user_id": 2, "classroom_id": 10, "activity_id": "exam",
-            "question_id": "q", "idempotency_key": "keep", "status": "accepted", "answer": True})
-        db.execute(AssessmentAttempt.__table__.insert(), {"id": "paper", "user_id": 2, "classroom_id": 10,
-            "activity_id": "exam", "state": "submitted", "question_ids": ["q"], "submission_ids": {"q": "answer"}})
+        db.execute(sa.Table("questions", sa.MetaData(), autoload_with=db).insert(), {"id": "q", "stable_id": "q", "course_instance_id": 11,
+                                                "kind": "boolean", "title": "判断题", "prompt": "判断", "options": [], "samples": [], "hints": [],
+                                                "starter_code": "", "source": {}, "source_type": "imported", "status": "ready"})
+        db.execute(sa.Table("submissions", sa.MetaData(), autoload_with=db).insert(), {"id": "answer", "user_id": 2, "classroom_id": 10, "activity_id": "exam",
+            "question_id": "q", "idempotency_key": "keep", "feedback": {}, "mode": "submit", "created_at": now(), "updated_at": now(), "status": "accepted", "answer": True})
+        db.execute(sa.Table("assessment_attempts", sa.MetaData(), autoload_with=db).insert(), {"id": "paper", "user_id": 2, "classroom_id": 10,
+            "activity_id": "exam", "state": "submitted", "answers": {}, "revision": 1, "created_at": now(), "updated_at": now(), "question_ids": ["q"], "submission_ids": {"q": "answer"}})
         db.execute(PlayerPosition.__table__.insert(), {"user_id": 2, "classroom_id": 10, "tile_x": 13, "tile_y": 7})
     migrate(url, "upgrade", "head")
     migrate(url, "upgrade", "head")
@@ -169,7 +170,7 @@ def test_upgrade_and_competing_enrollment(tmp_path, engine_kind):
         assert not db.get(Submission, "answer")
         assert not db.get(AssessmentAttempt, "paper")
         assert not db.get(PlayerPosition, (2, 10))
-        assert db.get(MaterialChapter, (14, 71)).required is False
+        assert db.get(MaterialChapter, (14, 71)).task_role == "optional"
         db.add_all([Classroom(name="晚班", course_id=11, join_code="aaa4"),
                     User(id=3, name="并发学生", role="student", password_hash="unused")])
         db.commit()

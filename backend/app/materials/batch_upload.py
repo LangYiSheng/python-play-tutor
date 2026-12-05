@@ -53,7 +53,7 @@ def _decode_zip_name(info: zipfile.ZipInfo) -> str:
     return raw
 
 
-def _clean_filename(raw: str) -> str:
+def clean_filename(raw: str) -> str:
     normalized = raw.replace("\\", "/").strip()
     parts = [p for p in PurePosixPath(normalized).parts if p not in ("", "/", ".")]
     if not parts or any(p == ".." for p in parts):
@@ -66,7 +66,7 @@ def _clean_filename(raw: str) -> str:
     return name[:200]
 
 
-def _title_from_filename(name: str) -> str:
+def title_from_filename(name: str) -> str:
     stem = Path(name).stem.strip()
     return (stem or name)[:200]
 
@@ -87,7 +87,7 @@ def _store_validated_file(
     validate_upload(path, suffix)
     key = f"materials/{uuid4().hex}{suffix}"
     get_storage().put(key, path)
-    title = _title_from_filename(filename)
+    title = title_from_filename(filename)
     kind = KINDS[suffix]
     material = Material(
         title=title,
@@ -118,7 +118,7 @@ def _store_validated_file(
         if was_created:
             created_chapter = {"id": chapter.id, "title": chapter.title, "order_index": chapter.order_index}
     if target_chapters is not None:
-        set_material_chapters(db, material.id, target_chapters, required_by_default=material.kind == "pdf")
+        set_material_chapters(db, material.id, target_chapters)
     return material, created_chapter
 
 
@@ -126,7 +126,7 @@ def courseware_zip_entries(zipped: zipfile.ZipFile):
     infos = [info for info in zipped.infolist() if not info.is_dir()]
     if len(infos) > MAX_ZIP_ENTRIES:
         return [], f"压缩包内文件过多（超过 {MAX_ZIP_ENTRIES} 个）", False
-    entries = [(info, _clean_filename(_decode_zip_name(info))) for info in infos]
+    entries = [(info, clean_filename(_decode_zip_name(info))) for info in infos]
     if any(name.lower() == "manifest.yaml" for _, name in entries):
         return [], "完整课程包请通过课程包页面导入", True
     return entries, "", False
@@ -282,7 +282,7 @@ def _commit_batch_upload(
         created: list[dict[str, Any]] = []
         created_chapters: list[dict[str, Any]] = []
         for key, cand_name, cand_suffix, cand_size, cand_hash in staged:
-            title = _title_from_filename(cand_name)
+            title = title_from_filename(cand_name)
             kind = KINDS[cand_suffix]
             material = Material(
                 title=title,
@@ -314,7 +314,7 @@ def _commit_batch_upload(
                         {"id": chapter.id, "title": chapter.title, "order_index": chapter.order_index}
                     )
             if target_chapters is not None:
-                set_material_chapters(db, material.id, target_chapters, required_by_default=material.kind == "pdf")
+                set_material_chapters(db, material.id, target_chapters)
             created.append(
                 {
                     "id": material.id,
@@ -399,7 +399,7 @@ async def upload_materials_batch(
             seq = 0
             for idx, upload in enumerate(files):
                 raw_name = upload.filename or ""
-                clean_name = _clean_filename(raw_name)
+                clean_name = clean_filename(raw_name)
                 if not clean_name:
                     skipped.append({"filename": raw_name or f"文件{idx + 1}", "reason": "文件名无效"})
                     continue
@@ -441,7 +441,7 @@ async def upload_materials_batch(
                 # so an unnumbered PPT uploaded earlier in the same batch never steals chapter 1.
                 def _candidate_order(item: tuple[int, Path, str, str, int, str]) -> tuple[int, int, int]:
                     orig_seq, _, cand_name, _, _, _ = item
-                    num = parse_chapter_number(_title_from_filename(cand_name))
+                    num = parse_chapter_number(title_from_filename(cand_name))
                     return (0, num, orig_seq) if num is not None else (1, 0, orig_seq)
 
                 all_candidates.sort(key=_candidate_order)

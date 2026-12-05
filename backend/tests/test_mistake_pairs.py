@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from fixture_rounds import recorded_round
 from app.course_content.analytics_contracts import MIN_SAMPLE
 from app.integration_models import AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
@@ -25,7 +26,6 @@ from app.models import (
     Material,
     MaterialChapter,
     Membership,
-    PracticeSession,
     Question,
     QuestionChapter,
     QuestionKnowledgePoint,
@@ -89,7 +89,7 @@ def fx(db: Session, teacher: Account, student: Account) -> FixtureCourse:
             TownPreviewStudent(classroom_id=active.id, teacher_id=teacher["id"], student_user_id=preview.id),
             ChapterRelease(classroom_id=active.id, chapter_id=ch1.id, status="published"),
             ChapterRelease(classroom_id=archived.id, chapter_id=ch1.id, status="published"),
-            MaterialChapter(material_id=mat.id, chapter_id=ch1.id, required=True, rule={"scope": "all"}),
+            MaterialChapter(material_id=mat.id, chapter_id=ch1.id, task_role="required", rule={"scope": "all"}),
         ]
     )
     kp1 = KnowledgePoint(course_instance_id=course.id, chapter_id=ch1.id, title="变量与类型")
@@ -221,7 +221,7 @@ def test_b_m01_repeated_errors_denoised(client: TestClient, db: Session, fx: Fix
     )
     # B-M09: appended supplement only increments appended_count, never alters pairs/rates
     db.add(
-        PracticeSession(
+        recorded_round(db,
             classroom_id=fx.active,
             user_id=fx.student2,
             activity_id="mp-prac1",
@@ -249,6 +249,7 @@ def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
     db.add_all(
         [
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="in-1",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -265,6 +266,7 @@ def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
                 created_at=same_ts,
             ),
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="in-2",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -282,6 +284,7 @@ def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
             ),
             # B-M05: regressed (first right -> later wrong)
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="reg-1",
                 classroom_id=fx.active,
                 user_id=fx.student2,
@@ -298,6 +301,7 @@ def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
                 created_at=same_ts,
             ),
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="reg-2",
                 classroom_id=fx.active,
                 user_id=fx.student2,
@@ -511,9 +515,9 @@ def test_b_m06_m07_assessment_official_binding_draft_and_browser_receipt(
     db.commit()
     res = client.get(fx.url + "/analytics/mistakes", params={"source": "assessment"}, headers=teacher["headers"]).json()
     rates = res["summary"]["rates"]
-    # Only student1 (bound wrong) and stu3 (legacy normal accepted; browser receipt excluded) count!
-    assert rates["pairs"] == 2
-    assert rates["first_pass_pairs"] == 1
+    # Only the submitted paper with its bound verdict counts.
+    assert rates["pairs"] == 1
+    assert rates["first_pass_pairs"] == 0
     assert rates["unresolved_pairs"] == 1
     assert res["summary"]["total_wrong_attempts"] == 1
 
@@ -940,6 +944,7 @@ def test_p1_1_dual_inserted_pages_same_anchor_and_deleted_receipt_identity(
     db.add_all(
         [
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="dp-a1",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -957,6 +962,7 @@ def test_p1_1_dual_inserted_pages_same_anchor_and_deleted_receipt_identity(
                 created_at=t0,
             ),
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="dp-a2",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -974,6 +980,7 @@ def test_p1_1_dual_inserted_pages_same_anchor_and_deleted_receipt_identity(
                 created_at=t0 + timedelta(minutes=1),
             ),
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="dp-b1",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -1036,6 +1043,7 @@ def test_p1_1_moved_inserted_page_anchor_preserves_attempt_order(
     db.add_all(
         [
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="z-move-1",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -1053,6 +1061,7 @@ def test_p1_1_moved_inserted_page_anchor_preserves_attempt_order(
                 created_at=t0,
             ),
             MaterialExerciseAttempt(
+                chapter_id=fx.chapter1,
                 id="a-move-2",
                 classroom_id=fx.active,
                 user_id=fx.student1,
@@ -1162,7 +1171,7 @@ def test_p2_5_p2_6_b_m14_b_m16_b_i06_sorts_retired_appended_and_exact_top_keys(
             QuestionChapter(question_id="mp-q-app", chapter_id=fx.chapter1),
             QuestionKnowledgePoint(question_id="mp-q-ret", knowledge_point_id=fx.kp1),
             QuestionKnowledgePoint(question_id="mp-q-app", knowledge_point_id=fx.kp1),
-            PracticeSession(
+            recorded_round(db,
                 user_id=fx.student1,
                 classroom_id=fx.active,
                 activity_id=prac.id,

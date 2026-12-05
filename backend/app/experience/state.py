@@ -4,7 +4,6 @@ import hashlib
 import json
 
 from sqlalchemy import select
-from sqlalchemy.orm import lazyload
 
 from app.course_scope import instance_id
 from app.models import (
@@ -27,11 +26,11 @@ def digest(value):
 def _compute_definition_hash(db, classroom_id):
     # Include current definitions, not only authoring revision: imports and media replacements also invalidate saves.
     course_id = instance_id(db, classroom_id)
+    from app.material_blocks.models import MaterialInsertedPage
+    from app.models import MaterialChapter
     result = {"world": load_world_config()}
-    for model in (Chapter, Material, Activity, Question):
+    for model in (Chapter, Material, Activity, Question, MaterialInsertedPage):
         stmt = select(model).where(model.course_instance_id == course_id)
-        if model is Activity:
-            stmt = stmt.options(lazyload(Activity.resources))
         model_rows = list(db.scalars(stmt))
         result[model.__tablename__] = sorted(
             [
@@ -44,6 +43,10 @@ def _compute_definition_hash(db, classroom_id):
             ],
             key=lambda row: str(row.get("id", row.get("key"))),
         )
+    result["material_chapters"] = [list(row) for row in db.execute(
+        select(MaterialChapter.chapter_id, MaterialChapter.material_id, MaterialChapter.task_role,
+               MaterialChapter.rule, MaterialChapter.order_index).join(Material)
+        .where(Material.course_instance_id == course_id).order_by(MaterialChapter.chapter_id, MaterialChapter.material_id))]
     result["releases"] = [
         dict((c.name, getattr(row, c.name)) for c in ChapterRelease.__table__.columns)
         for row in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id == classroom_id).order_by(ChapterRelease.chapter_id))

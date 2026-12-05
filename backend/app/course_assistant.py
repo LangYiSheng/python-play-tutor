@@ -23,6 +23,13 @@ def activity_npc(db, classroom_id, activity):
     return default_npc(db, classroom_id)
 
 
+def session_npc(db, classroom_id, activity, arena_target):
+    if arena_target:
+        from .platform_roles import role
+        return role(db, "professor")
+    return activity_npc(db, classroom_id, activity) if activity else default_npc(db, classroom_id)
+
+
 def ensure_enabled(db, classroom_id):
     if not policy(db, classroom_id)["enabled"]:
         raise HTTPException(403, "平台暂未开放答疑")

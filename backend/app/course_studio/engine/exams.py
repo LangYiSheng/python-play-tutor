@@ -413,10 +413,10 @@ def find_candidates(exam: dict[str, Any], variant: str, uid: str, pool: Sequence
     if target is None:
         raise ValueError("未找到指定题目")
 
-    used_here = {q.get("sourceId") or exercises_mod.stem_key(q.get("question", "")) for q in cur_list}
+    used_here = {key for q in cur_list for key in (q.get("sourceId"), exercises_mod.stem_key(q.get("question", ""))) if key}
     other_var = "B" if variant == "A" else "A"
     other_qs = ((exam.get("variants") or {}).get(other_var) or {}).get("questions") or []
-    used_other = {q.get("sourceId") or exercises_mod.stem_key(q.get("question", "")) for q in other_qs}
+    used_other = {key for q in other_qs for key in (q.get("sourceId"), exercises_mod.stem_key(q.get("question", ""))) if key}
     include_unreviewed = bool(exam.get("includeUnreviewed"))
     ch_set = set(exam.get("chapters") or [])
     target_type = exercises_mod.canonical_type(str(target.get("type") or ""))
@@ -510,6 +510,8 @@ def apply_exam_patch(
                 raise ValueError("未找到所选候选题")
             if exercises_mod.canonical_type(str(hit.get("type") or "")) != exercises_mod.canonical_type(str(qs[idx].get("type") or "")):
                 raise ValueError("只能替换为相同题型的题目")
+            if not find_candidates(exam, variant, uid, [hit]):
+                raise ValueError("所选题目已不符合当前试卷的换题条件")
             qs[idx] = _snapshot_question(hit, qs[idx].get("score", 2))
         elif action == "move":
             direction = str(patch.get("direction") or "").strip().lower()

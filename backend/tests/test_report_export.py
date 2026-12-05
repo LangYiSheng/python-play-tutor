@@ -12,11 +12,12 @@ from httpx import Response
 from openpyxl import load_workbook
 from sqlalchemy.orm import Session
 
+from fixture_rounds import recorded_round
 from app.auth import issue
 from app.course_content.report_export import csv_bytes
 from app.models import (
     Activity, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, Material, MaterialChapter,
-    MaterialParticipation, Membership, PracticeSession, Question, QuestionChapter, Submission, User,
+    MaterialParticipation, Membership, Question, QuestionChapter, Submission, User,
 )
 
 
@@ -33,7 +34,7 @@ def report_room(client: TestClient, db: Session, teacher: dict[str, Any]) -> int
                         content={"pages": [{"id": "p1", "page_no": 1}, {"id": "p2", "page_no": 2}]})
     db.add(material)
     db.flush()
-    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, required=True, rule={"scope": "all"}))
+    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, task_role="required", rule={"scope": "all"}))
     question = Question(id="export-q", course_instance_id=course, stable_id="q", title="判断题",
                         kind="single_choice", prompt="选择合法变量名", status="ready", options=["a_1", "1_a"])
     db.add(question)
@@ -62,15 +63,21 @@ def report_room(client: TestClient, db: Session, teacher: dict[str, Any]) -> int
             db.add(AssessmentAttempt(user_id=student.id, classroom_id=room, activity_id=aid, state="submitted",
                                      question_ids=[question.id], submission_ids={question.id: sid}))
         if i in {1, 2}:
+            from app.models import TaskStarBest
+            db.add(TaskStarBest(classroom_id=room, user_id=student.id, chapter_id=chapter.id,
+                                task_key=f"reading:{chapter.id}:{material.id}", task_kind="reading", best_stars=1 if i == 1 else 3))
+            if i == 1:
+                db.add(TaskStarBest(classroom_id=room, user_id=student.id, chapter_id=chapter.id,
+                                    task_key="p", task_kind="objective", best_stars=3))
             db.add(MaterialParticipation(user_id=student.id, classroom_id=room, chapter_id=chapter.id, material_id=material.id,
                                          evidence={"pages": ["p1"] if i == 1 else ["p1", "p2"], "seconds": 32}))
         if i == 1:
             db.add(Submission(user_id=student.id, classroom_id=room, activity_id="p", question_id=question.id,
                               idempotency_key="export-p", mode="submit", status="accepted"))
-            db.add(PracticeSession(user_id=student.id, classroom_id=room, activity_id="p",
+            db.add(recorded_round(db, user_id=student.id, classroom_id=room, activity_id="p",
                                    items=[{"question_id": question.id, "appended": True}]))
         if i == 2:
-            db.add(PracticeSession(user_id=student.id, classroom_id=room, activity_id="p",
+            db.add(recorded_round(db, user_id=student.id, classroom_id=room, activity_id="p",
                                    items=[{"question_id": question.id, "appended": False}]))
     db.commit()
     return room
@@ -107,9 +114,9 @@ def test_downloads(client: TestClient, report_room: int, teacher: dict[str, Any]
     ]
     summary = {row[0]: row[1:] for row in grades.worksheets[1].values}
     assert summary["班级状态"][0] == ("已归档" if archived else "在教")
-    assert summary["全部测验（个人均分）"] == (None, 5, 6, 83, 2, 50, 50, 100, 0, 1, 50, 1, 1, 1, 1)
-    assert summary["测验一"] == ("第一章", 3, 3, 100, 2, 50, 50, 100, 0, 1, 50, 1, 0, 1, 0)
-    assert summary["测验二"] == ("第一章", 2, 3, 67, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1)
+    assert summary["全部测验（个人均分）"] == (None, 5, 6, 83, 2, 50, 50, 100, 0, 1, 50, 1, 1, 1, 1, 0)
+    assert summary["测验一"] == ("第一章", 3, 3, 100, 2, 50, 50, 100, 0, 1, 50, 1, 0, 1, 0, 0)
+    assert summary["测验二"] == ("第一章", 2, 3, 67, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0)
     grades.close()
 
     details = load_workbook(io.BytesIO(download("details", "xlsx", "matrix", "任务点明细").content))
@@ -118,16 +125,16 @@ def test_downloads(client: TestClient, report_room: int, teacher: dict[str, Any]
     assert matrix.freeze_panes == "C2" and matrix["A2"].number_format == "@"
     table = list(matrix.values)
     row = dict(zip(table[0], table[1], strict=True))
-    assert row["开放必做总数"] == 3 and row["开放必做已完成"] == 1 and row["开放必做完成率(%)"] == 33
-    assert row["全部任务已完成"] == 2
-    assert row["[资料阅读/必做] 第一章 · 讲义"] == "进行中（已读 1/2 页，耗时 32 秒）"
-    assert row["[客观练习/选做] 第一章 · 练习"] == "已完成（补题+1）"
-    assert "进行中（通过 0/1 题）" in table[2] and "已完成" in table[2]
+    assert row["开放必做总数"] == 3 and row["开放必做已完成"] == 2 and row["开放必做完成率(%)"] == 67
+    assert row["全部任务已完成"] == 3
+    assert row["[资料阅读/必做] 第一章 · 讲义"] == "1/3★"
+    assert row["[客观练习/选做] 第一章 · 练习"] == "3/3★"
+    assert "0/3★" in table[2] and "3/3★" in table[2]
     assert "100 分" in table[1] and "待判定" in table[1]
     assert "未开始" in table[3] and "评测异常" in table[3] and "未交" in table[3]
     summary_values = list(details.worksheets[1].values)
-    assert next(r[1] for r in summary_values if r[0] == "开放必做整体完成率(%)") == 44
-    assert next(r for r in summary_values if r[1] == "练习") == ("第一章", "练习", "客观练习", "选做", "已开放", 1, 1, 1, 33, None, 1)
+    assert next(r[1] for r in summary_values if r[0] == "开放必做整体完成率(%)") == 56
+    assert next(r for r in summary_values if r[1] == "练习")[:14] == ("第一章", "练习", "客观练习", "选做", "已开放", 1, 1, 1, 33, None, 2, 0, 0, 1)
     details.close()
 
     for kind, view, title in [("grades", "matrix", "学生成绩"), ("details", "matrix", "学生任务矩阵"), ("details", "summary", "任务点汇总")]:
@@ -137,13 +144,13 @@ def test_downloads(client: TestClient, report_room: int, teacher: dict[str, Any]
         rows = list(csv.reader(io.StringIO(result.content.decode("utf-8-sig"), newline="")))
         if view == "summary":
             assert rows[0][:3] == ["章节", "任务点名称", "类型"]
-            assert next(r for r in rows if r[1] == "测验一")[5:] == ["2", "1", "0", "67", "50.0", "0"]
+            assert next(r for r in rows if r[1] == "测验一")[5:10] == ["2", "1", "0", "67", "50.0"]
         else:
             assert rows[1][:3] == ["00000001", "'=甲,一", "在班"]
             if kind == "grades":
                 assert rows[1][3:] == ["2", "2", "100.0", "100", "待判定"]
             else:
-                assert "已完成（补题+1）" in rows[1]
+                assert "3/3★" in rows[1]
 
 
 def test_export_authorization_and_historical_population(client: TestClient, db: Session, report_room: int,
@@ -227,7 +234,7 @@ def test_activity_and_grades_report_sql_count_constant_from_50_to_200_students(
     )
     db.add(mat)
     db.flush()
-    db.add(MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}))
+    db.add(MaterialChapter(material_id=mat.id, chapter_id=ch.id, task_role="required", rule={"scope": "all"}))
     q = Question(
         id="scale-rep-q",
         course_instance_id=course,
@@ -346,7 +353,7 @@ def test_activity_and_grades_report_sql_count_constant_from_50_to_200_students(
                         mode="submit",
                         status="accepted",
                     ),
-                    PracticeSession(
+                    recorded_round(db,
                         user_id=u.id,
                         classroom_id=room,
                         activity_id="sr-prac",
@@ -379,7 +386,7 @@ def test_activity_and_grades_report_sql_count_constant_from_50_to_200_students(
     assert det_200.status_code == 200 and grd_200.status_code == 200
     assert len(det_200.json()["students"]) == 200
     assert len(grd_200.json()["students"]) == 201
-    assert len(details_sql_200) == len(details_sql_50) <= 16
+    assert len(details_sql_200) == len(details_sql_50) <= 18
     assert len(grades_sql_200) == len(grades_sql_50) <= 14
 
 
@@ -413,7 +420,7 @@ def test_over_thousand_members_and_submissions_do_not_exceed_sqlite_bind_limit(
     db.add_all(
         [
             ChapterRelease(classroom_id=room, chapter_id=ch.id, status="published"),
-            MaterialChapter(material_id=mat.id, chapter_id=ch.id, required=True, rule={"scope": "all"}),
+            MaterialChapter(material_id=mat.id, chapter_id=ch.id, task_role="required", rule={"scope": "all"}),
             QuestionChapter(question_id=q.id, chapter_id=ch.id),
             Activity(id="k1k-exam", course_instance_id=course, chapter_id=ch.id, stable_id="k1ke", title="测验", kind="assessment", content={}),
             Activity(id="k1k-prac", course_instance_id=course, chapter_id=ch.id, stable_id="k1kp", title="练习", kind="practice", content={"practice_kind": "objective", "required": True}),

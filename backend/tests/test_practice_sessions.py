@@ -8,7 +8,7 @@ import sys
 from sqlalchemy import select
 
 from app.content_relations import set_question_knowledge_points
-from app.models import Activity, KnowledgePoint, PracticeSession, QuestionSecret, User
+from app.models import Activity, KnowledgePoint, PracticeRound, PracticeRoundItem, QuestionSecret, User
 from conftest import make_question
 
 
@@ -16,7 +16,7 @@ def create_practice(db, *, count=3, target=1):
     point = KnowledgePoint(title="专用练习知识点", chapter_id=179, content={})
     db.add(point)
     db.flush()
-    rules = {"retry_interval": 99, "goals": [{"knowledge_point_id": point.id, "by_kind": {"fill": target}, "total": target}]}
+    rules = {"goals": [{"knowledge_point_id": point.id, "by_kind": {"fill": target}, "total": target}]}
     activity = Activity(id="kc-practice", kind="practice", chapter_id=179, title="练习",
                         content={"practice_rules": rules, "knowledge_point_ids": [point.id], "published": True})
     db.add(activity)
@@ -36,64 +36,38 @@ def test_assigned_only_retry_once_and_complete_every_added_question(client, db, 
     params = {"classroom_id": cid}
     headers = student["headers"]
 
-    def open_activity():
-        response = client.get(path, params=params, headers=headers)
-        assert response.status_code == 200, response.text
-        return response.json()
-
-    def submit(qid, answer, key):
-        return client.post("/api/submissions", headers=headers, json={**params, "activity_id": activity.id,
-                           "question_id": qid, "answer": answer, "idempotency_key": f"practice-{key}"})
-
-    assert not client.get(path + "/progress", params=params, headers=headers).json()["practice"]["items"]
     assert client.get(path, params=params, headers=teacher["headers"]).json()["questions"] == []
-    assert db.scalar(select(PracticeSession)) is None
+    assert db.scalar(select(PracticeRound)) is None
+    opened = client.post(path + "/rounds", json={**params, "mode": "standard"}, headers=headers)
+    assert opened.status_code == 200, opened.text
+    row = opened.json()["round"]
+    assert len(row["items"]) == 1
+    first = row["items"][0]
 
-    first = open_activity()
-    assert len(first["questions"]) == 1
-    a = first["questions"][0]["id"]
-    other = next(f"kc-fill-{i}" for i in range(3) if f"kc-fill-{i}" != a)
-    assert submit(other, "对", "foreign").status_code == 404
-    assert submit(a, "  ", "empty").status_code == 422
-    assert open_activity()["questions"] == first["questions"]
+    def submit(item, answer, key, **extra):
+        return client.post("/api/submissions", headers=headers, json={
+            **params, "activity_id": activity.id, "round_id": row["id"], "round_item_id": item["id"],
+            "question_id": item["question_id"], "answer": answer, "idempotency_key": f"practice-{key}", **extra})
 
-    receipt = submit(a, "错", "wrong-a")
+    foreign = next(f"kc-fill-{i}" for i in range(3) if f"kc-fill-{i}" != first["question_id"])
+    assert submit(first, "对", "foreign", question_id=foreign).status_code == 422
+    assert submit(first, "  ", "empty").status_code == 422
+    receipt = submit(first, "错", "wrong-a")
     assert receipt.status_code == 201, receipt.text
-    assert submit(a, "错", "wrong-a").json() == receipt.json()
-    assert submit(a, "对", "wrong-a").status_code == 409
-    after_first = open_activity()
-    a_item, b_item = after_first["progress"]["practice"]["items"]
-    b = b_item["question_id"]
-    assert a_item["status"] == "wrong" and b_item["appended"]
-    assert submit(a, "错", "repeat-a").status_code == 201
-    assert len(open_activity()["questions"]) == 2
-    assert submit(a, "对", "right-a").status_code == 201
-    assert not open_activity()["progress"]["completed"]
-    assert submit(b, "错", "wrong-b").status_code == 201
-    after_repeat = open_activity()["progress"]
-    assert len(after_repeat["practice"]["items"]) == 3
-    c = after_repeat["practice"]["items"][2]["question_id"]
-    assert submit(c, "对", "right-c").status_code == 201
-    assert submit(c, "对", "repeat-c").status_code == 409
-
-    partial = open_activity()["progress"]
-    assert partial["practice"]["goals"][0]["accepted"] == 2 and not partial["completed"]
-    def task():
-        chapters = client.get(f"/api/chapter-tasks?classroom_id={cid}", headers=student["headers"]).json()["chapters"]
-        return next(t for chapter in chapters for t in chapter["tasks"] if t["id"] == activity.id)
-
-    assert not task()["completed"]
-    assert submit(b, "对", "right-b").status_code == 201
-    final = open_activity()["progress"]
-    assert final["completed"] and set(final["accepted_question_ids"]) == {a, b, c}
-    assert task()["completed"]
+    assert submit(first, "对", "repeat-a").status_code == 409
+    extra = receipt.json()["appended_item"]
+    assert extra["parent_item_id"] == first["id"]
+    result = submit(extra, "错", "wrong-b").json()
+    assert result["round_settled"] and "appended_item" not in result and result["stars_earned"] == 0
+    finished = client.get(path, params=params, headers=headers).json()["latest_round"]
+    assert finished["total_count"] == finished["answered_count"] == 2
 
 
 def test_practice_session_migration_round_trip(tmp_path):
     path = tmp_path / "isolated-practice.db"
     env = {**os.environ, "REBORN_ENV": "development", "REBORN_DATABASE_URL": "sqlite:///" + path.as_posix()}
     backend = Path(__file__).resolve().parents[1]
-    for command, target, expected in [("upgrade", "f6512e40a77d", True), ("downgrade", "e51b92fa60c3", False), ("upgrade", "head", True)]:
+    for command, target, expected in [("upgrade", "f6512e40a77d", True), ("downgrade", "e51b92fa60c3", False), ("upgrade", "head", False)]:
         result = subprocess.run([sys.executable, "-m", "alembic", command, target], env=env, cwd=backend,
                                 capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stderr
@@ -109,8 +83,9 @@ def test_concurrent_open_and_retried_submission_share_one_draw(db, student, clas
     from sqlalchemy import create_engine, func
     from sqlalchemy.orm import Session
 
-    from app.courses import get_activity
+    from app.practice import NewRound, open_round
     from app.models import Submission
+    from fastapi import HTTPException
     from app.practice import SubmissionInput, create_submission
 
     activity_id = create_practice(db).id
@@ -131,24 +106,28 @@ def test_concurrent_open_and_retried_submission_share_one_draw(db, student, clas
             return action(session, user)
 
     def open_for_student(session, user):
-        page = get_activity(activity_id, cid, session, user)
-        return [q["id"] for q in page["questions"]]
+        return open_round(activity_id, NewRound(classroom_id=cid, mode="standard"), session, user)["round"]
 
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             queues = list(pool.map(concurrently, [open_for_student, open_for_student]))
-            assert len(queues[0]) == 1 and queues[0] == queues[1]
-            body = SubmissionInput(classroom_id=cid, activity_id=activity_id, question_id=queues[0][0],
+            assert len(queues[0]["items"]) == 1 and queues[0] == queues[1]
+            item = queues[0]["items"][0]
+            body = SubmissionInput(classroom_id=cid, activity_id=activity_id, question_id=item["question_id"], round_id=queues[0]["id"], round_item_id=item["id"],
                                    idempotency_key="concurrent-duplicate", answer="错")
 
             def submit_for_student(session, user):
-                return create_submission(body, user, session)["id"]
+                try:
+                    return create_submission(body, user, session)["id"]
+                except HTTPException as exc:
+                    assert exc.status_code == 409
+                    return None
 
             receipts = list(pool.map(concurrently, [submit_for_student, submit_for_student]))
-            assert receipts[0] == receipts[1]
+            assert sum(value is not None for value in receipts) == 1
         with Session(engine) as session:
             assert session.scalar(select(func.count()).select_from(Submission)) == 1
-            assert len(session.get(PracticeSession, (uid, cid, activity_id)).items) == 2
+            assert session.scalar(select(func.count()).select_from(PracticeRoundItem)) == 2
     finally:
         engine.dispose()
 
@@ -156,7 +135,7 @@ def test_concurrent_open_and_retried_submission_share_one_draw(db, student, clas
 def test_goal_candidate_pool_pushdown_and_existing_session_readonly_open(client, db, student, classroom):
     from sqlalchemy import event
     from app.content_relations import set_activity_questions
-    from app.practice_rules import goal_candidate_pool
+    from app.practice_rules import candidate_pool
 
     p1 = KnowledgePoint(title="目标知识点A", chapter_id=179, content={})
     p2 = KnowledgePoint(title="无关知识点B", chapter_id=179, content={})
@@ -192,10 +171,14 @@ def test_goal_candidate_pool_pushdown_and_existing_session_readonly_open(client,
     set_activity_questions(db, exam, ["push-p1-2"])
     db.commit()
 
-    pool_p1 = goal_candidate_pool(db, activity, p1.id, exclude_question_ids={"push-p1-0"})
+    pool_p1 = candidate_pool(db, activity)[p1.id]
+    assert "push-p1-2" not in pool_p1
+    pool_p1.pop("push-p1-0")
     assert pool_p1 == {"push-p1-1": "fill"}
 
     cid = classroom["id"]
+    opened = client.post(f"/api/activities/{activity.id}/rounds", json={"classroom_id": cid, "mode": "standard"}, headers=student["headers"])
+    assert opened.status_code == 200, opened.text
     first_open = client.get(f"/api/activities/{activity.id}", params={"classroom_id": cid}, headers=student["headers"])
     assert first_open.status_code == 200 and len(first_open.json()["questions"]) == 2
 

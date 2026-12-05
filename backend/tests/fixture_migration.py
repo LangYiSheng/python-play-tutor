@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from fixture_instances import classroom_course, content_mapping
 from fixture_instances import CourseCloneError, clone_current_course
 from app.models import (
-    ActivityProgress, AssessmentAttempt, Chapter, ChapterRelease, Classroom, LearningRecord,
+    AssessmentAttempt, Chapter, ChapterRelease, Classroom, LearningRecord,
     PlayerQuest, StorySession, Submission,
 )
 from app.integration_models import AssistantSession
@@ -22,7 +22,7 @@ from app.integration_models import AssistantSession
 
 def _has_course(db, classroom_id):
     # Empty newly-created classrooms must not silently inherit global demo sources.
-    for model in (ChapterRelease, PlayerQuest, ActivityProgress, LearningRecord, Submission,
+    for model in (ChapterRelease, PlayerQuest, LearningRecord, Submission,
                   AssessmentAttempt, StorySession, AssistantSession):
         if db.scalar(select(model.classroom_id).where(model.classroom_id == classroom_id).limit(1)) is not None:
             return True

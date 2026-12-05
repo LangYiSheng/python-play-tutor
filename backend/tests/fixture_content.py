@@ -112,7 +112,6 @@ def load_content(root=None):
 
 
 def validate_sources(root=None):
-    from app.learning_rules import validate_learning
 
     content = load_content(root)
     for quest in content["quests"]:
@@ -121,7 +120,6 @@ def validate_sources(root=None):
     npc_keys = {item["key"] for item in content["npcs"]}
     questions = {item["id"] for item in content["questions"]}
     for item in content["activities"]:
-        validate_learning(item["content"], item["kind"])
         ids = item["content"].get("question_ids")
         if not isinstance(ids, list) or any(not isinstance(key, str) for key in ids) or len(set(ids)) != len(ids):
             raise ValueError("每个活动必须显式固定非重复question_ids")

@@ -18,6 +18,8 @@ def test_shanghai_and_utc_release_inputs_store_the_same_instant_and_preserve_bou
 
     monkeypatch.setattr(access, "datetime", ControlledClock)
     path = f"/api/teacher/classrooms/{classroom['id']}/releases/180"
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     for representation in ("2026-11-03T20:00:00+08:00", "2026-11-03T12:00:00Z"):
         model = ReleaseInput(opens_at=representation)
         assert model.opens_at == instant and model.opens_at.utcoffset() == timedelta(0)
@@ -49,12 +51,16 @@ def test_all_learning_timestamps_remain_explicit_utc_after_sqlite_requery(client
     cid = classroom["id"]
     headers = student["headers"]
     material = db.get(Material, 186)
-    beat = {"session_id": "timed-reading", "sequence": 1, "visible": True, "page_id": material.content["pages"][0]["id"]}
-    reading = client.post(f"/api/chapters/179/materials/186/participation?classroom_id={cid}", json=beat, headers=headers)
+    material.kind = "presentation"
+    db.commit()
+    beat = {"classroom_id": cid, "chapter_id": 179, "material_id": 186, "session_id": "timed-reading", "sequence": 1, "visible": True, "page_id": material.content["pages"][0]["id"]}
+    reading = client.post("/api/chapter-tasks/reading/heartbeat", json=beat, headers=headers)
     assert reading.status_code == 200, reading.text
+    from fixture_rounds import open_standard, position
+    opened = open_standard(client, headers, cid)
     submission = client.post(
         "/api/submissions",
-        json={
+        json={**position(opened, "ch1-computation"),
             "classroom_id": cid,
             "activity_id": "ch1-practice",
             "question_id": "ch1-computation",

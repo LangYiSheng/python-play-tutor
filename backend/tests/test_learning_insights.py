@@ -1,4 +1,5 @@
 """Verify enriched course insights breakdown and student submission question metadata."""
+from fixture_rounds import recorded_round
 from app.integration_models import AssistantSession
 from app.models import (
     Activity,
@@ -9,7 +10,6 @@ from app.models import (
     Material,
     MaterialChapter,
     MaterialParticipation,
-    PracticeSession,
     Question,
     QuestionChapter,
     Submission,
@@ -39,7 +39,7 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     )
     db.add(material)
     db.flush()
-    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, required=True, rule={"scope": "all"}))
+    db.add(MaterialChapter(material_id=material.id, chapter_id=chapter.id, task_role="required", rule={"scope": "all"}))
 
     q1 = Question(
         id="q- analytics-1",
@@ -81,6 +81,9 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     ])
 
     uid = student["id"]
+    from app.models import TaskStarBest
+    db.add(TaskStarBest(user_id=uid, classroom_id=room_id, chapter_id=chapter.id,
+                        task_key=f"reading:{chapter.id}:{material.id}", task_kind="reading", best_stars=3))
     db.add(
         MaterialParticipation(
             user_id=uid,
@@ -117,7 +120,7 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     db.add_all([
         sub_wrong,
         sub_exam,
-        PracticeSession(
+        recorded_round(db,
             user_id=uid,
             classroom_id=room_id,
             activity_id=practice.id,
@@ -149,6 +152,9 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     assert payload["assistant_students"] == 1
     assert payload["totals"]["chapters"] == 1
     assert payload["assessment_summary"]["average_score"] == 100.0
+    chapter_row = payload["chapters"][0]
+    assert chapter_row["threshold_stars"] == 4 and chapter_row["required_max_stars"] == 6
+    assert chapter_row["average_stars"] == 3 and chapter_row["unlocked_boss_count"] == 0
     assert payload["chapters"][0]["stages"]["reading"]["completed"] == 1
     assert payload["chapters"][0]["stages"]["assessment"]["completed"] == 1
     assert payload["classrooms"][0]["name"] == "软件一班"
@@ -163,8 +169,20 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     assert details["open_chapters"] == 1 and details["total_chapters"] == 1
     prac_row = next(a for a in details["activities"] if a["id"] == practice.id)
     assert prac_row["in_progress"] == 1
-    assert prac_row["results"][str(uid)]["appended"] == 1
+    practice_result = prac_row["results"][str(uid)]
+    assert practice_result["rounds_count"] == 1 and practice_result["first_round_accuracy"] is None
+    assert practice_result["stars"] == 0 and prac_row["star_distribution"] == [1, 0, 0, 0]
 
     record = client.get(f"/api/teacher/classrooms/{room_id}/students/{uid}", headers=headers).json()
     assert record["submissions"][0]["question_title"] == "合法标识符判断"
     assert record["submissions"][0]["activity_title"] == "标识符巩固练习"
+
+    release = db.get(ChapterRelease, (room_id, chapter.id))
+    release.status = "paused"
+    db.commit()
+    paused = client.get(f"/api/teacher/classrooms/{room_id}/activity-report", headers=headers).json()
+    chapter_row = paused["chapter_stars"][0]
+    assert not chapter_row["opened"] and chapter_row["boss_count"] == 1
+    assert chapter_row["threshold_stars"] == 4 and chapter_row["required_max_stars"] == 6
+    result = paused["student_chapter_stars"][str(uid)][0]
+    assert result["earned_stars"] == 3 and not result["boss_unlocked"]

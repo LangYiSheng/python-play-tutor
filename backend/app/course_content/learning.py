@@ -147,8 +147,3 @@ def learning_questions(db, activity, teacher_id=None):
         if question.owner_id not in {None, owner_id}:
             raise HTTPException(403, "活动题目不属于当前班级教师")
     return questions
-
-
-def reading_completed(activity, progress, materials):
-    from app.course_content.resources import reading_progress
-    return reading_progress(activity, progress, materials)["completed"]

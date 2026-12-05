@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.chapter_maps import assign_new_map, reconcile_course_first_chapter_map
 from app.content_relations import set_material_chapters
-from app.materials.access import teacher_material, teacher_material_chapters, teacher_material_payload, validate_material_links
+from app.materials.access import teacher_material, teacher_material_chapters, teacher_material_payload
 from app.materials.contracts import MaterialUpdate
 from app.materials.presentation import embeddable_media, material_payload
 from app.materials.storage import get_storage, storage_root
@@ -263,8 +263,6 @@ def _preflight_single_upload(
             require_scope(material, instance_id)
             if material.kind != KINDS[suffix]:
                 raise HTTPException(422, "替换文件必须保留材料类型")
-            if selected_chapters is not None:
-                validate_material_links(db, material.id, selected_chapters)
     finally:
         if db.in_transaction():
             db.commit()
@@ -331,8 +329,6 @@ def _commit_single_upload(
             require_scope(material, instance_id)
             if material.kind != KINDS[suffix]:
                 raise HTTPException(422, "替换文件必须保留材料类型")
-            if target_chapters is not None:
-                validate_material_links(db, material.id, target_chapters)
 
         created_chapter: dict[str, object] | None = None
         is_new_material = material is None
@@ -362,7 +358,7 @@ def _commit_single_upload(
             if was_created:
                 created_chapter = {"id": chapter.id, "title": chapter.title, "order_index": chapter.order_index}
         if target_chapters is not None:
-            set_material_chapters(db, material.id, target_chapters, required_by_default=material.kind == "pdf")
+            set_material_chapters(db, material.id, target_chapters)
         material.title = title.strip()
         material.status = "queued"
         material.error = None
@@ -562,8 +558,7 @@ def update_material(material_id: int, body: MaterialUpdate, user: User, db: Sess
     if "chapter_ids" in body.model_fields_set:
         for chapter_id in body.chapter_ids:
             authoring_chapter(db, user, chapter_id, instance_id)
-        validate_material_links(db, material.id, body.chapter_ids)
-        set_material_chapters(db, material.id, body.chapter_ids, required_by_default=material.kind == "pdf")
+        set_material_chapters(db, material.id, body.chapter_ids)
     if "title" in body.model_fields_set:
         material.title = body.title
     commit_content(db, instance_id)

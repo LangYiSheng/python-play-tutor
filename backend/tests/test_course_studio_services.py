@@ -414,6 +414,17 @@ def test_exam_lifecycle_fill_gaps_patch_export_and_soft_delete(client, db, teach
     assert cands.json()["candidates"]
 
     cand_id = cands.json()["candidates"][0]["id"]
+    from app.material_blocks.models import MaterialInsertedPage
+    candidate = db.scalar(select(Question).where(Question.course_instance_id == instance_id, Question.stable_id == cand_id))
+    assert candidate.id != cand_id
+    material = db.scalar(select(Material).where(Material.course_instance_id == instance_id))
+    page = MaterialInsertedPage(course_instance_id=instance_id, material_id=material.id, after_page_no=1,
+                                config={"question_ids": [candidate.id]})
+    db.add(page)
+    db.commit()
+    refreshed = client.get(cands.request.url, headers=teacher["headers"]).json()["candidates"]
+    item = next(row for row in refreshed if row["id"] == cand_id)
+    assert item["used_in_inserted_page"] and [usage["id"] for usage in item["usages"]] == [str(page.id)]
     patched = client.patch(
         f"/api/teacher/courses/{instance_id}/course-studio/exams/{exam_id}",
         json={"action": "replace", "variant": "A", "uid": first_uid, "candidateId": cand_id, "title": "阶段测评重命名"},
@@ -421,6 +432,14 @@ def test_exam_lifecycle_fill_gaps_patch_export_and_soft_delete(client, db, teach
     )
     assert patched.status_code == 200
     assert patched.json()["title"] == "阶段测评重命名"
+    assert patched.json()["variants"]["A"]["questions"][0]["usages"] == item["usages"]
+    detail = client.get(f"/api/teacher/courses/{instance_id}/course-studio/exams/{exam_id}", headers=teacher["headers"])
+    assert detail.json()["variants"]["A"]["questions"][0]["usages"] == item["usages"]
+    swapped = detail.json()["variants"]["A"]["questions"][0]
+    assert swapped["sourceId"] == cand_id
+    stale = client.patch(f"/api/teacher/courses/{instance_id}/course-studio/exams/{exam_id}", headers=teacher["headers"],
+                         json={"action": "replace", "variant": "A", "uid": swapped["uid"], "candidateId": cand_id})
+    assert stale.status_code == 422
 
     for kind in ("student_docx", "teacher_docx", "blueprint_xlsx", "xuexitong_xlsx", "xuexitong_txt", "zip"):
         exp = client.get(

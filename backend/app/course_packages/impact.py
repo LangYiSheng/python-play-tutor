@@ -1,35 +1,38 @@
 """Compute replacement impact without changing course content or learner history."""
+from app.practice_rounds import report_items
+
 from collections import Counter
 import hashlib
 
 from app.course_scope import course_class_ids
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.course_packages.snapshot import stable_id
 from app.course_packages.snapshot import chapters_with_maps, package_snapshot
 from app.course_instances import MODEL_NAMES, content_mapping
 from app.course_packages.contracts import PACKAGE_MODELS
 from app.integration_models import AssistantSession
-from app.material_blocks.models import MaterialExerciseAttempt
+from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.materials.storage import get_storage
-from app.practice_rules import practice_question_available, without_legacy_retry_interval
-from app.models import ActivityProgress, AssessmentAttempt, Classroom, LearningRecord, Material, MaterialParticipation, PracticeSession, Submission
+from app.practice_rules import practice_question_available
+from app.models import AssessmentAttempt, Classroom, LearningRecord, Material, MaterialParticipation, PracticeRound, Submission
 
 
 def has_learning_history(db, course_id):
-    from app.models import PlayerPosition
+    from app.models import ChapterProgressState, PlayerPosition, TaskStarBest
 
     return any(
         db.scalar(select(model).where(model.classroom_id.in_(course_class_ids(course_id))).limit(1)) is not None
         for model in (
             MaterialExerciseAttempt,
             MaterialParticipation,
-            ActivityProgress,
+            ChapterProgressState,
+            TaskStarBest,
             LearningRecord,
             Submission,
             AssessmentAttempt,
-            PracticeSession,
+            PracticeRound,
             AssistantSession,
             PlayerPosition,
         )
@@ -55,7 +58,7 @@ def preview_impact(db, instance, bundle):
     for kind, incoming in bundle["data"].items():
         if kind == "chapter":
             incoming = chapters_with_maps(incoming, instance.id if instance else None)
-        compare(kind, {row["id"]: row for row in previous[kind]}, {row["id"]: row for row in incoming})
+        compare(kind, {row["id"]: row for row in previous.get(kind, [])}, {row["id"]: row for row in incoming})
     diff["narrations"] = preview_narrations(db, instance, bundle)
     if current_exam_rows(db, instance) or bundle.get("exams_present") or bundle.get("exams"):
         diff["exams"] = preview_exams(db, instance, bundle)
@@ -135,7 +138,7 @@ def preview_impact(db, instance, bundle):
             ):
                 blockers.append("待移除定义仍被历史保留内容引用，请先使用级联删除预览处理，再重新导入")
         attempts = list(db.scalars(select(AssessmentAttempt).where(AssessmentAttempt.classroom_id.in_(course_class_ids(instance.id)))))
-        practices = list(db.scalars(select(PracticeSession).where(PracticeSession.classroom_id.in_(course_class_ids(instance.id)))))
+        practices = list(db.scalars(select(PracticeRound).where(PracticeRound.classroom_id.in_(course_class_ids(instance.id)))))
         submissions = list(db.scalars(select(Submission).where(Submission.classroom_id.in_(course_class_ids(instance.id)))))
         room_names = dict(db.execute(select(Classroom.id, Classroom.name).where(Classroom.course_id == instance.id)).all())
 
@@ -147,6 +150,22 @@ def preview_impact(db, instance, bundle):
             learning_impact.append({"kind": kind, "stable_id": stable_id, "affected_records": sum(counts.values()), "reason": reason})
             blockers.append(reason)
 
+        removed_pages = set(diff["inserted_pages"]["removed"])
+        if removed_pages:
+            attempts_by_page = {}
+            page = MaterialInsertedPage
+            attempt = MaterialExerciseAttempt
+            for stable, page_id, cid, count in db.execute(
+                select(page.stable_id, page.id, attempt.classroom_id, func.count())
+                .join(attempt, attempt.inserted_page_id == page.id)
+                .where(page.course_instance_id == instance.id)
+                .group_by(page.stable_id, page.id, attempt.classroom_id)
+            ):
+                key = stable or str(page_id)
+                if key in removed_pages:
+                    attempts_by_page.setdefault(key, {})[cid] = count
+            for stable, classrooms in attempts_by_page.items():
+                protect("inserted_pages", stable, classrooms, "随堂插页已有作答记录，请保留原插页")
         for stable in diff["question"]["updated"]:
             key = maps["question"][stable]
             if current["question"][stable]["kind"] != incoming["question"][stable]["kind"]:
@@ -162,19 +181,19 @@ def preview_impact(db, instance, bundle):
             )
             available_points = {maps["knowledge_point"].get(point) for point in new_question["knowledge_point_ids"]}
             assigned = [session.classroom_id for session in practices if any(item["question_id"] == key and (
-                    item["kind"] != new_question["kind"] or not available or item["knowledge_point_id"] not in available_points
-                ) for item in session.items)]
+                    item["kind"] != new_question["kind"] or not available or (item["knowledge_point_id"] is not None and item["knowledge_point_id"] not in available_points)
+                ) for item in report_items(db, session.id))]
             protect("question", stable, assigned, "题目已进入学生个人题单，须保留可用状态、已分配的知识点和题型；编程题须保留公开样例")
         for stable in diff["activity"]["updated"]:
             old, new = current["activity"][stable], incoming["activity"][stable]
             key = maps["activity"][stable]
-            changed_rules = old["content"].get("practice_rules") != without_legacy_retry_interval(new["content"].get("practice_rules"))
-            if changed_rules or old["content"].get("practice_kind") != new["content"].get("practice_kind") or old["kind"] != new["kind"] or (old["kind"] == "assessment" and old["question_ids"] != new["question_ids"]):
+            changed_rules = old["content"].get("practice_rules") != new["content"].get("practice_rules")
+            if changed_rules or old["content"].get("practice_kind") != new["content"].get("practice_kind") or old["kind"] != new["kind"]:
                 class_ids = [row.classroom_id for rows in (attempts, submissions, practices) for row in rows if row.activity_id == key]
-                for model in (ActivityProgress, LearningRecord):
+                for model in (LearningRecord,):
                     class_ids.extend(db.scalars(select(model.classroom_id).where(
                         model.classroom_id.in_(course_class_ids(instance.id)), model.activity_id == key)))
-                protect("activity", stable, class_ids, "活动已有学习或测验证据，改变活动类型、练习目标或测验题集需要新的活动ID")
+                protect("activity", stable, class_ids, "活动已有学习或测验证据，改变活动类型或练习目标需要新的活动ID")
     warnings = ["各班的开放时间和暂停状态单独维护。", "同 ID 更新保留学习证据与成绩。"]
     return {
         "narration_revision": narration_revision,

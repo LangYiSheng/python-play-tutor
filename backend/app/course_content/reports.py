@@ -1,16 +1,16 @@
 """Course participation totals and class-specific activity and assessment reports."""
+
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select, union
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session
 
 from app.assessment_grades import ACCEPTED, evaluate_assessment_summary, resolve_assessment_state
 from app.auth import as_utc, require_teacher
 from app.chapter_tasks.rules import reading_task
-from app.chapter_tasks.service import evaluate_activity_task
 from app.classrooms.access import own_classroom
 from app.course_content.analytics_contracts import (
     MistakeInclude,
@@ -38,7 +38,6 @@ from app.db import get_db
 from app.integration_models import AssistantSession
 from app.models import (
     Activity,
-    ActivityProgress,
     AssessmentAttempt,
     Chapter,
     ChapterRelease,
@@ -48,7 +47,7 @@ from app.models import (
     MaterialChapter,
     MaterialParticipation,
     Membership,
-    PracticeSession,
+    PracticeRound,
     Question,
     Submission,
     TownPreviewStudent,
@@ -151,12 +150,12 @@ def assistant_statistics(
 
 def participation(classes):
     queries = []
-    for model in (ActivityProgress, LearningRecord, Submission, PracticeSession, AssessmentAttempt):
+    for model in (LearningRecord, Submission, PracticeRound, AssessmentAttempt):
         query = select(model.classroom_id, model.user_id, model.activity_id).where(
             model.classroom_id.in_(classes), model.user_id.in_(formal_students()))
         if model is Submission:
             query = query.where(Submission.mode == "submit")
-        queries.append(query)
+        queries.append(query.where(model.activity_id.is_not(None)))
     return union(*queries).subquery()
 
 
@@ -259,7 +258,6 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
     )
     activities_query = (
         select(Activity, Chapter.title)
-        .options(lazyload(Activity.resources))
         .join(Chapter, Chapter.id == Activity.chapter_id)
         .where(
             Activity.course_instance_id == room.course_id,
@@ -293,6 +291,9 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         and rel.status == "published"
         and (not rel.opens_at or as_utc(rel.opens_at) <= current_time)
     )
+    from app.models import TaskStarBest, ChapterProgressState
+    bests = {(r.task_key, r.user_id): r.best_stars for r in db.scalars(
+        select(TaskStarBest).where(TaskStarBest.classroom_id == room.id, TaskStarBest.user_id.in_(members)))} if not grades else {}
     columns: list[ReportActivity] = []
     if not grades:
         records = {
@@ -312,6 +313,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             .where(
                 Chapter.course_instance_id == room.course_id,
                 Material.course_instance_id == room.course_id,
+                Material.kind.in_(("pdf", "presentation")), MaterialChapter.task_role != "reference",
                 Chapter.owner_id.is_(None) | (Chapter.owner_id == room.teacher_id),
                 Material.owner_id.is_(None) | (Material.owner_id == room.teacher_id),
             )
@@ -322,11 +324,12 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
             results: dict[int, TaskResult] = {}
             for student in students:
                 evidence_key = (chapter.id, material.id, student.id)
-                if evidence_key not in records:
+                stars = bests.get((f"reading:{chapter.id}:{material.id}", student.id), 0)
+                if evidence_key not in records and not stars:
                     continue
-                state = reading_task(link, material, records[evidence_key])
+                state = reading_task(link, material, records.get(evidence_key, {}))
                 results[student.id] = {
-                    "completed": state["completed"],
+                    "completed": stars >= 1, "stars": stars, "max_stars": 3,
                     "current": state["current"],
                     "total": state["total"],
                     "fraction": state["current"] / state["total"] if state["total"] else 0,
@@ -338,7 +341,6 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                             "read_total": state["read_total"],
                             "seconds": state["seconds"],
                             "required_seconds": state["required_seconds"],
-                            "video": material.kind == "video",
                         }
                     ],
                 }
@@ -353,7 +355,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                     "chapter_order": chapter.order_index,
                     "kind": "reading",
                     "material_kind": material.kind,
-                    "required": link.required,
+                    "task_role": link.task_role, "required": link.task_role == "required",
                     "material_titles": {material.id: material.title},
                     "opened": bool(
                         release and release.status == "published" and (not release.opens_at or as_utc(release.opens_at) <= current_time)
@@ -373,19 +375,12 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         db, activity_objs, course_id=room.course_id, teacher_id=room.teacher_id, include_raw_counts=True
     )
 
-    session_appended: dict[tuple[str, int], int] = {}
-    session_items_by_key: dict[tuple[str, int], list] = {}
-    if not grades and activity_ids:
-        for start in range(0, len(activity_ids), chunk_size):
-            a_chunk = activity_ids[start : start + chunk_size]
-            for aid, uid, items in db.execute(
-                select(PracticeSession.activity_id, PracticeSession.user_id, PracticeSession.items).where(
-                    PracticeSession.classroom_id == room.id,
-                    PracticeSession.activity_id.in_(a_chunk),
-                )
-            ):
-                session_items_by_key[(aid, uid)] = items
-                session_appended[(aid, uid)] = sum(1 for item in items if item.get("appended"))
+    rounds = defaultdict(list)
+    if not grades:
+        for row in db.scalars(select(PracticeRound).where(PracticeRound.classroom_id == room.id,
+                              PracticeRound.activity_id.is_not(None), PracticeRound.grants_stars.is_(True))
+                              .order_by(PracticeRound.round_no, PracticeRound.started_at, PracticeRound.id)):
+            rounds[(row.activity_id, row.user_id)].append(row)
 
     attempt_submitted_at: dict[tuple[str, int], str | None] = {}
     attempt_by_key: dict[tuple[str, int], SimpleNamespace] = {}
@@ -411,7 +406,6 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
 
     sub_status_by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
     sub_status_by_qid_sid_key: dict[tuple[str, int], dict[tuple[str, str], str]] = defaultdict(dict)
-    legacy_status_by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
     accepted_by_key: dict[tuple[str, int], set[str]] = defaultdict(set)
     if activity_ids:
         fb_source = Submission.feedback["source"].as_string()
@@ -439,7 +433,6 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 if source != "browser_practice":
                     sub_status_by_key[key][sid] = status
                     sub_status_by_qid_sid_key[key][(qid, sid)] = status
-                    legacy_status_by_key[key].setdefault(qid, status)
 
     for activity, chapter_title in activity_rows:
         release = releases.get(activity.chapter_id)
@@ -453,18 +446,17 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         binding_valid = binding_valid_by_activity.get(activity.id, True)
         results = {}
         for student in students:
-            if (student.id, activity.id) not in started:
+            if (student.id, activity.id) not in started and (activity.id, student.id) not in bests:
                 continue
             key = (activity.id, student.id)
             att = attempt_by_key.get(key)
             if activity.kind == "assessment":
-                qids, statuses_by_qid, locked, _ = resolve_assessment_state(
+                qids, statuses_by_qid, locked = resolve_assessment_state(
                     att.state if att else None,
                     att.question_ids if att else None,
                     att.submission_ids if att else None,
                     fixed_qids,
                     sub_status_by_key[key],
-                    legacy_status_by_key[key],
                     binding_valid=binding_valid,
                     submission_status_by_qid_sid=sub_status_by_qid_sid_key[key],
                 )
@@ -472,30 +464,25 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 results[student.id] = {
                     "completed": summary["completed"],
                     "score": summary["score"],
-                    "assessment_status": summary["status"],
+                    "assessment_status": "reopened" if att and att.state == "reopened" else summary["status"],
+                    "reopened": bool(att and att.state == "reopened"),
+                    "pending_amendment_count": len(set(att.question_ids) - att.submission_ids.keys()) if att and att.state == "reopened" else 0,
                     "correct_count": summary["correct_count"],
                     "total": summary["total"],
                     "submitted_at": attempt_submitted_at.get(key),
                 }
             else:
-                task = evaluate_activity_task(
-                    activity,
-                    fixed_qids=fixed_qids,
-                    binding_valid=binding_valid,
-                    accepted_qids=accepted_by_key[key],
-                    session_items=session_items_by_key.get(key),
-                    attempt_state=att.state if att else None,
-                    attempt_question_ids=att.question_ids if att else None,
-                    attempt_submission_ids=att.submission_ids if att else None,
-                    submission_status_by_id=sub_status_by_key[key],
-                    submission_status_by_qid_sid=sub_status_by_qid_sid_key[key],
-                    legacy_status_by_qid=legacy_status_by_key[key],
-                )
+                stars = bests.get(key, 0)
+                history = rounds[key]
+                standards = [r for r in history if r.mode == "standard" and r.status == "completed"]
+                first = standards[0] if standards else None
+                last = standards[-1] if standards else None
                 results[student.id] = {
-                    "completed": task["completed"],
-                    "accepted": task["current"],
-                    "assigned": task["total"],
-                    "appended": session_appended.get(key, 0),
+                    "completed": stars >= 1, "stars": stars, "max_stars": 3,
+                    "accepted": len(accepted_by_key[key]), "assigned": history[-1].total_count if history else len(fixed_qids),
+                    "rounds_count": len(history),
+                    "first_round_accuracy": first.correct_count / first.total_count if first and first.total_count else None,
+                    "latest_accuracy": last.correct_count / last.total_count if last and last.total_count else None,
                 }
         completed_count = sum(1 for row in results.values() if row["completed"])
         in_progress_count = sum(1 for row in results.values() if not row["completed"])
@@ -505,18 +492,52 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
                 "chapter_id": activity.chapter_id,
                 "chapter_order": chapter_order.get(activity.chapter_id, 0),
                 "kind": kind,
+                "task_role": "boss" if activity.kind == "assessment" else "required" if activity.content.get("required", True) else "optional",
                 "required": True if activity.kind == "assessment" else activity.content.get("required", True),
                 "material_titles": {},
                 "id": activity.id,
                 "title": activity.title,
                 "chapter": chapter_title,
-                "opened": opened,
+                "opened": opened, "published": activity.content.get("published", True),
                 "initial_total": _initial_practice_total(activity, fixed_counts.get(activity.id, 0)),
                 "results": results,
                 "completed": completed_count,
                 "in_progress": in_progress_count,
             }
         )
+    chapter_stars = []
+    by_student = defaultdict(list)
+    if not grades:
+        unlocked = {(r.user_id, r.chapter_id) for r in db.scalars(select(ChapterProgressState).where(
+            ChapterProgressState.classroom_id == room.id, ChapterProgressState.boss_unlocked_at.is_not(None)))}
+        for col in columns:
+            if col["kind"] != "assessment":
+                distribution = Counter(col["results"].get(st.id, {}).get("stars", 0) for st in students)
+                col["star_distribution"] = [distribution[i] for i in range(4)]
+        for ch in sorted(chapter_rows, key=lambda ch: ch.order_index):
+            release = releases.get(ch.id)
+            opened = bool(release and release.status == "published" and (not release.opens_at or as_utc(release.opens_at) <= current_time))
+            tasks = [col for col in columns if col["chapter_id"] == ch.id and col.get("published", True)]
+            required = [t for t in tasks if t["task_role"] == "required"]
+            optional = [t for t in tasks if t["task_role"] == "optional"]
+            threshold = (ch.content or {}).get("boss_star_threshold")
+            threshold = 2 * len(required) if threshold is None else min(threshold, 3 * len(required))
+            met_count = skipped = 0
+            for st in students:
+                earned = sum(t["results"].get(st.id, {}).get("stars", 0) for t in required + optional)
+                met = earned >= threshold
+                boss_unlocked = (opened and met) or (st.id, ch.id) in unlocked
+                missing = [t["title"] for t in required if not t["results"].get(st.id, {}).get("stars", 0)]
+                by_student[st.id].append({"chapter_id": ch.id, "chapter": ch.title, "opened": opened, "earned_stars": earned,
+                    "threshold_stars": threshold, "required_max_stars": 3 * len(required), "met_threshold": met,
+                    "boss_unlocked": boss_unlocked, "missing_required_titles": missing})
+                met_count += met
+                skipped += bool(boss_unlocked and missing)
+            chapter_stars.append({"chapter_id": ch.id, "chapter": ch.title, "chapter_order": ch.order_index,
+                "opened": opened, "required_count": len(required), "optional_count": len(optional),
+                "required_max_stars": 3 * len(required), "threshold_stars": threshold,
+                "boss_count": sum(t["task_role"] == "boss" for t in tasks), "met_threshold_count": met_count,
+                "below_threshold_count": len(students) - met_count, "skipped_required_count": skipped})
     columns.sort(key=lambda row: chapter_order.get(row["chapter_id"], 0))
     return {
         "classroom_status": room.status,
@@ -524,7 +545,7 @@ def class_report(classroom_id: int, db: Db, user: Teacher, grades: bool = False)
         "course_name": room.course.name,
         "total_chapters": len(chapter_rows),
         "open_chapters": open_chapter_count,
-        "activities": columns,
+        "activities": columns, "chapter_stars": chapter_stars, "student_chapter_stars": dict(by_student),
         "students": [
             {"id": s.id, "name": s.name, "student_id": s.student_id, "enrolled": s.id in roster}
             for s in students

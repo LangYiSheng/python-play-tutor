@@ -116,8 +116,8 @@ def test_coding_subtypes_reference_privacy_and_fill_validation(client, teacher, 
 
 
 def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, classroom, branching_course):
-    from app.content_relations import set_activity_questions, set_question_chapters
-
+    from fixture_rounds import cleared_chapter
+    cleared_chapter(db, student["id"], classroom["id"], 179)
     question = db.get(Question, "course-476")
     question.starter_code = (
         "s = input()\n"
@@ -127,8 +127,6 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         "print(ans)\n"
     )
     question.source = {**(question.source or {}), "coding_type": "fill_code"}
-    set_question_chapters(db, question.id, [179])
-    set_activity_questions(db, "ch1-practice", [question.id])
     db.commit()
 
     cases = [
@@ -145,7 +143,7 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch1-practice",
+            "activity_id": "ch2-code",
             "question_id": question.id,
             "idempotency_key": "fill-tampered-001",
             "code": "print(input())\n",
@@ -167,7 +165,7 @@ def test_fill_code_skeleton_enforced_on_browser_submission(client, db, student, 
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch1-practice",
+            "activity_id": "ch2-code",
             "question_id": question.id,
             "idempotency_key": "fill-valid-001",
             "code": valid_code,
@@ -264,7 +262,7 @@ def test_batch_import_coding_questions_and_assessment_only_exclusion(client, db,
             },
         )
         pool = candidate_pool(db, fake_act)
-        assert result["created_ids"][0] in pool[kp.id]
+        assert result["created_ids"][0] not in pool[kp.id]
         assert result["created_ids"][1] not in pool[kp.id]
 
 
@@ -429,12 +427,12 @@ def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, s
     )
 
     # End-to-end browser practice submission: Chinese diagnostic on failure, explanation only on accepted
-    from app.content_relations import set_activity_questions, set_question_chapters
+    from fixture_rounds import cleared_chapter
+
+    cleared_chapter(db, student["id"], classroom["id"], 179)
 
     question = db.get(Question, "course-476")
     question.source = {**(question.source or {}), "explanation": "解题思路：用无参 input() 读入后直接 print() 输出。"}
-    set_question_chapters(db, question.id, [179])
-    set_activity_questions(db, "ch1-practice", [question.id])
     db.commit()
 
     wrong_cases = [
@@ -451,7 +449,7 @@ def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, s
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch1-practice",
+            "activity_id": "ch2-code",
             "question_id": question.id,
             "idempotency_key": "diag-wrong-prompt-001",
             "code": 'print(input("请输入："))',
@@ -477,7 +475,7 @@ def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, s
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch1-practice",
+            "activity_id": "ch2-code",
             "question_id": question.id,
             "idempotency_key": "diag-eof-001",
             "code": "a = input()\nb = input()\nprint(a, b)",
@@ -502,7 +500,7 @@ def test_diagnose_coding_feedback_and_browser_practice_explanation(client, db, s
         headers=student["headers"],
         json={
             "classroom_id": classroom["id"],
-            "activity_id": "ch1-practice",
+            "activity_id": "ch2-code",
             "question_id": question.id,
             "idempotency_key": "diag-accepted-001",
             "code": "print(input())",

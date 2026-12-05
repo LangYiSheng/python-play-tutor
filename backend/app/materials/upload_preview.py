@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import select
 
 from app.materials.batch_upload import (
-    MAX_BATCH_MATERIALS, MAX_ZIP_TOTAL_BYTES, _clean_filename,
-    _title_from_filename, courseware_zip_entries,
+    MAX_BATCH_MATERIALS, MAX_ZIP_TOTAL_BYTES, clean_filename,
+    title_from_filename, courseware_zip_entries,
 )
 from app.materials.service import AUTO_CHAPTER_KINDS, parse_chapter_number, plan_material_chapter
 from app.materials.uploads import KINDS, MAX_UPLOAD
@@ -47,7 +47,7 @@ def upload_preview(db, user, course_id, manifest, archives, title):
 
     archive_iter = iter(archives)
     for file in files:
-        name = _clean_filename(file.name)
+        name = clean_filename(file.name)
         if not name.lower().endswith(".zip"):
             add(name, file.size)
             continue
@@ -73,10 +73,10 @@ def upload_preview(db, user, course_id, manifest, archives, title):
             skipped.append({"filename": name, "reason": "压缩包已损坏"})
 
     single = len(files) == 1 and not files[0].name.lower().endswith(".zip")
-    candidates.sort(key=lambda item: parse_chapter_number(_title_from_filename(item[0])) or 1000)
+    candidates.sort(key=lambda item: parse_chapter_number(title_from_filename(item[0])) or 1000)
     rows = []
     for name, kind in candidates:
-        material_title = title.strip() if single and title is not None else _title_from_filename(name)
+        material_title = title.strip() if single and title is not None else title_from_filename(name)
         target = None
         if material_title and kind in AUTO_CHAPTER_KINDS:
             clean, order, existing_id = plan_material_chapter(material_title, chapters, course.teacher_id)

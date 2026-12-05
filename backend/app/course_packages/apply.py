@@ -7,19 +7,19 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
+from app.content_relations import set_activity_questions
 from app.chapter_maps import reconcile_course_first_chapter_map
 from app.course_packages.snapshot import FIELDS, chapters_with_maps, content_rows, stable_id
 from app.course_exchange_models import CoursePackageState
 from app.course_instances import MODEL_NAMES, content_mapping, lock_content_tables, remap_references
 from app.course_packages.contracts import PACKAGE_MODELS
 from app.course_packages.manifest import PackageError
-from app.material_blocks.models import MaterialInsertedPage
+from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.material_blocks.service import detach_questions
 from app.materials.storage import get_storage
 from app.models import (
     Activity,
     ActivityQuestion,
-    ActivityMaterial,
     Chapter,
     ChapterRelease,
     CourseExample,
@@ -44,8 +44,6 @@ def _delete_content(db, instance, incoming):
     # All relation removals are explicit; never depend on database cascades for learner rows.
     for relation, field, model in (
         (ActivityQuestion, ActivityQuestion.activity_id, Activity),
-        (ActivityMaterial, ActivityMaterial.activity_id, Activity),
-        (ActivityMaterial, ActivityMaterial.material_id, Material),
         (ActivityQuestion, ActivityQuestion.question_id, Question),
         (QuestionSecret, QuestionSecret.question_id, Question),
         (QuestionKnowledgePoint, QuestionKnowledgePoint.question_id, Question),
@@ -125,15 +123,27 @@ def import_bundle(db, instance, bundle, root):
             if size != asset["size_bytes"] or digest.hexdigest() != asset["sha256"]:
                 raise PackageError("私有资源存储校验失败，未覆盖已有资源")
         assets[asset["id"]] = {**asset, "storage_key": key}
+    secret_sources = {s["id"]: s for s in bundle["secrets"]}
+    modified_questions = set()
     for model, values in pairs.items():
         for source, row in values:
             fields = {field: source[field] for field in FIELDS[model] if field in source}
             converted = remap_references(fields, maps)
+            if model is Question and source["id"] in existing[Question]:
+                secret = db.get(QuestionSecret, row.id)
+                incoming_secret = secret_sources[source["id"]]
+                if any(getattr(row, k) != converted[k] for k in ("prompt", "options", "samples", "starter_code", "interactive")) or (
+                    not secret or secret.answer != incoming_secret["answer"] or secret.hidden_cases != incoming_secret["hidden_cases"]
+                ):
+                    modified_questions.add(row.id)
+                    row.content_revision += 1
             if model is Activity and "practice_rules" in converted["content"]:
                 from app.practice_rules import PracticeRules
                 converted["content"]["practice_rules"] = PracticeRules.model_validate(converted["content"]["practice_rules"]).model_dump()
             if model in {KnowledgePoint, CourseExample} and "id" in converted["content"]:
                 converted["content"]["id"] = row.id
+            if model is Chapter:
+                row.content = {**(row.content or {}), "boss_star_threshold": source.get("boss_star_threshold")}
             if model is Chapter and any(getattr(row, key) != converted.get(key)
                                         for key in ("map_config", "map_compiled", "map_mode")):
                 row.map_revision = (row.map_revision or 1) + 1
@@ -153,16 +163,14 @@ def import_bundle(db, instance, bundle, root):
     relations = (
         (Question, QuestionChapter, "question_id", "chapter_ids", "chapter_id", "chapter"),
         (Question, QuestionKnowledgePoint, "question_id", "knowledge_point_ids", "knowledge_point_id", "knowledge_point"),
-        (Activity, ActivityQuestion, "activity_id", "question_ids", "question_id", "question"),
     )
     for model, relation, field, source_field, target_field, kind in relations:
         for source, row in pairs[model]:
             db.execute(delete(relation).where(getattr(relation, field) == row.id))
-            for index, key in enumerate(source[source_field]):
-                values = {field: row.id, target_field: maps[kind][key]}
-                if relation is ActivityQuestion:
-                    values["order_index"] = index
-                db.add(relation(**values))
+            for key in source[source_field]:
+                db.add(relation(**{field: row.id, target_field: maps[kind][key]}))
+    for source, activity in pairs[Activity]:
+        set_activity_questions(db, activity, [maps["question"][qid] for qid in source["question_ids"]])
     for source, material in pairs[Material]:
         points = {maps["chapter"][p["chapter_id"]]: p for p in source["task_points"]}
         links = {link.chapter_id: link for link in db.scalars(
@@ -175,7 +183,27 @@ def import_bundle(db, instance, bundle, root):
             if link is None:
                 link = MaterialChapter(material_id=material.id, chapter_id=chapter_id)
                 db.add(link)
-            link.required, link.rule, link.order_index = point["required"], deepcopy(point["rule"]), point["order_index"]
+            link.task_role, link.rule, link.order_index = point["task_role"], deepcopy(point["rule"]), point["order_index"]
+    from app.assessment_amendments import amend_sheets
+    for source, activity in pairs[Activity]:
+        if activity.kind == "assessment":
+            qids = [maps["question"][qid] for qid in source["question_ids"]]
+            amend_sheets(db, activity.id, qids, modified=modified_questions.intersection(qids))
+    pages = {p.stable_id or str(p.id): p for p in db.scalars(select(MaterialInsertedPage)
+             .where(MaterialInsertedPage.course_instance_id == instance.id))}
+    for source in data["inserted_pages"]:
+        fields = remap_references({k: v for k, v in source.items() if k != "id"}, maps)
+        page = pages.pop(source["id"], None)
+        if page is None:
+            db.add(MaterialInsertedPage(course_instance_id=instance.id, stable_id=source["id"], created_by=instance.teacher_id, **fields))
+        else:
+            for field, value in fields.items():
+                setattr(page, field, value)
+    if pages and db.scalar(select(MaterialExerciseAttempt.id).where(
+        MaterialExerciseAttempt.inserted_page_id.in_([p.id for p in pages.values()])).limit(1)):
+        raise PackageError("随堂插页已有作答记录，请保留原插页")
+    for removed in pages.values():
+        db.delete(removed)
     for source in bundle["secrets"]:
         key = maps["question"][source["id"]]
         row = db.get(QuestionSecret, key)

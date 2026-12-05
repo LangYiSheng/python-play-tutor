@@ -57,12 +57,18 @@ def test_author_and_submit_interactive_with_private_verification(client, db, tea
     assert activity.status_code == 201, activity.text
     activity_id = activity.json()["id"]
     practice = f"/api/activities/{activity_id}"
+    from fixture_rounds import open_standard, position
+    open_standard(client, student["headers"], scope["classroom_id"], activity_id)
     response = client.get(practice, **learner)
     assert response.json()["questions"][0]["interactive"] == CONTENT and "private-gem" not in response.text
     assert "interactive" not in public_question(db.get(Question, question["id"]), include_interactive=False)
 
+    attempts = {}
     def submit(key, answer):
-        return client.post("/api/submissions", headers=student["headers"], json={**scope, "activity_id": activity_id,
+        if key not in attempts:
+            attempts[key] = position(open_standard(client, student["headers"], scope["classroom_id"], activity_id), question["id"])
+
+        return client.post("/api/submissions", headers=student["headers"], json={**scope, **attempts[key], "activity_id": activity_id,
                            "question_id": question["id"], "idempotency_key": key, "answer": answer})
 
     receipt = {"value": TARGET, "correct": True, "message": "完成了"}
@@ -76,7 +82,7 @@ def test_author_and_submit_interactive_with_private_verification(client, db, tea
     assert local_wrong.json()["feedback"]["detail"] == "顺序不对" and local_wrong.json()["status"] == "wrong_answer"
     first = submit("valid-answer", receipt)
     assert first.status_code == 201 and first.json()["status"] == "accepted", first.text
-    assert submit("valid-answer", receipt).json()["id"] == first.json()["id"]
+    assert submit("valid-answer", receipt).status_code == 409
     assert submit("valid-answer", {**receipt, "value": {**TARGET, "level": True}}).status_code == 409
     assert client.get(practice, **learner).json()["progress"]["completed"]
 
@@ -105,12 +111,12 @@ def test_interactive_excluded_from_assessment_and_course_exchange(client, db, te
         "classroom_id": classroom["id"], "revision": 0, "answers": [{"question_id": existing, "answer": "草稿"}]})
     assert paper.status_code == 200, paper.text
     rejected = client.put(activity_url, **opts, json={"title": "另一个标题", "published": False, "question_ids": []})
-    assert rejected.status_code == 409, rejected.text
+    assert rejected.status_code == 200 and rejected.json()["amendment_summary"]["removed_count"] == 1
     # The fixture shares a session across requests. End it as the production dependency does.
     db.rollback()
-    assert db.get(Activity, exam_id).title == "第一场测验"
+    assert db.get(Activity, exam_id).title == "另一个标题"
     change = client.put(f"/api/teacher/courses/{classroom['course_id']}/questions/" + existing, **opts, json={"kind": "interactive", "interactive": CONTENT, "answer": TARGET})
-    assert change.status_code == 409
+    assert change.status_code == 200
 
     instance = db.scalar(select(CourseInstance).where(CourseInstance.id == classroom["course_id"]))
     write_package(db, instance, tmp_path)
@@ -125,6 +131,7 @@ def test_interactive_excluded_from_assessment_and_course_exchange(client, db, te
     next(a for a in bad["data"]["activity"] if a["id"] == "stack-assessment")["question_ids"] = [DEFINITION["id"]]
     with pytest.raises(PackageError, match="只能用于练习"):
         validate_bundle(bad, tmp_path)
+    db.get(Activity, exam_id).content = {**db.get(Activity, exam_id).content, "published": True}
     set_activity_questions(db, exam_id, [question_id])
     db.commit()
     for route in (f"/api/activities/{exam_id}", f"/api/activities/{exam_id}/assessment"):
@@ -144,8 +151,10 @@ def test_interactive_knowledge_point_goal(client, teacher, student, classroom):
     activity_id = activity.json()["id"]
     page = f"/api/activities/{activity_id}"
     learner = {"params": scope, "headers": student["headers"]}
+    from fixture_rounds import open_standard, position
+    opened = open_standard(client, student["headers"], scope["classroom_id"], activity_id)
     assert [row["id"] for row in client.get(page, **learner).json()["questions"]] == [question]
-    sent = client.post("/api/submissions", headers=student["headers"], json={**scope, "activity_id": activity_id,
+    sent = client.post("/api/submissions", headers=student["headers"], json={**scope, **position(opened, question), "activity_id": activity_id,
                        "question_id": question, "answer": {"correct": True, "value": TARGET, "message": ""}, "code": "",
                        "idempotency_key": "stack-goal-once"})
     assert sent.status_code == 201 and sent.json()["status"] == "accepted", sent.text

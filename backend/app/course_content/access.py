@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload, lazyload, selectinload
+from sqlalchemy.orm import Session, joinedload
 
 from app.auth import as_utc, preview_classroom
 from app.content_relations import material_chapter_ids
@@ -56,18 +56,7 @@ def authorize_classroom(db: Session, user: User, classroom_id: int) -> Classroom
     return _check_classroom_member(db, user, classroom, membership_uid)
 
 
-_UNSET = object()
-
-
-def _is_preview_for_classroom(db: Session, user: User, classroom: Classroom) -> bool:
-    cached = getattr(user, "_preview_classroom_id", _UNSET)
-    if cached is not _UNSET:
-        return cached == classroom.id
-    preview = db.get(TownPreviewStudent, user.id)
-    return preview is not None and preview.classroom_id == classroom.id
-
-
-def accessible_chapter_ids(db: Session, user: User, classroom: Classroom) -> set[int]:
+def accessible_chapter_ids(db: Session, user: User, classroom: Classroom, *, through: int | None = None) -> set[int]:
     from app.chapter_tasks.service import open_chapters
 
     if user.role == "admin":
@@ -89,7 +78,24 @@ def accessible_chapter_ids(db: Session, user: User, classroom: Classroom) -> set
                 )
             )
         )
-    return {chapter.id for chapter in open_chapters(db, classroom)}
+    from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
+    from app.chapter_tasks.stars import chapter_unlock_status
+
+    chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))
+    if through is not None:
+        end = next((index + 1 for index, chapter in enumerate(chapters) if chapter.id == through), 0)
+        chapters = chapters[:end]
+    open_ids = {chapter.id for chapter in chapters}
+    if len(open_ids) <= 1:
+        return open_ids
+    preview = is_preview_student(db, user, classroom.id)
+    if preview and demo_pass_enabled(db, user, classroom.id, is_preview=True):
+        return open_ids
+    unlocked = set(chapter_unlock_status(db, user.id, classroom, chapters)[0])
+    override = dev_override_chapter_id(db, user, classroom.id, open_ids, is_preview=preview)
+    if override is not None:
+        unlocked.add(override)
+    return unlocked
 
 
 def chapter_available(db: Session, user: User, classroom_id: int, chapter_id: int, visiting=None) -> bool:
@@ -145,6 +151,8 @@ def authorize_chapter(db: Session, user: User, classroom_id: int, chapter_id: in
     release = row[1] if row else None
     require_open = user.role != "admin" and classroom.teacher_id != user.id
     _validate_chapter_row(user, classroom, chapter, release, require_open=require_open)
+    if require_open and chapter_id not in accessible_chapter_ids(db, user, classroom, through=chapter_id):
+        raise HTTPException(403, "章节尚未解锁")
     return classroom
 
 
@@ -154,12 +162,10 @@ def authorize_activity_with_attempt(
     classroom_id: int,
     activity_id: str,
     *,
-    load_resources: bool = False,
     narrow_attempt: bool = False,
 ) -> tuple[Activity, Classroom, AssessmentAttempt | SimpleNamespace | None]:
     if db.get_bind().dialect.name == "postgresql":
         lock_course(db, classroom_id)
-    act_opt = selectinload(Activity.resources) if load_resources else lazyload(Activity.resources)
     if narrow_attempt:
         row = db.execute(
             select(
@@ -172,7 +178,7 @@ def authorize_activity_with_attempt(
                 AssessmentAttempt.question_ids,
                 AssessmentAttempt.submission_ids,
             )
-            .options(joinedload(Classroom.course), act_opt)
+            .options(joinedload(Classroom.course))
             .outerjoin(
                 Membership,
                 (Membership.classroom_id == Classroom.id) & (Membership.user_id == user.id),
@@ -204,7 +210,7 @@ def authorize_activity_with_attempt(
     else:
         row = db.execute(
             select(Classroom, Membership.user_id, Activity, AssessmentAttempt)
-            .options(joinedload(Classroom.course), act_opt)
+            .options(joinedload(Classroom.course))
             .outerjoin(
                 Membership,
                 (Membership.classroom_id == Classroom.id) & (Membership.user_id == user.id),
@@ -241,15 +247,11 @@ def authorize_activity_with_attempt(
                 raise HTTPException(403, "此活动不在当前班级发布范围")
         return activity, classroom, attempt
 
-    from app.chapter_tasks.service import (
-        chapters_state_batch,
-        first_incomplete_prerequisite_chapter,
-        open_chapters,
-    )
-    from app.teaching.world.fixed import demo_pass_enabled, dev_override_chapter_id
+    from app.chapter_tasks.service import open_chapters
+    from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
 
     chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))
-    is_preview = _is_preview_for_classroom(db, user, classroom)
+    is_preview = is_preview_student(db, user, classroom.id)
     demo_pass = is_preview and demo_pass_enabled(db, user, classroom.id, is_preview=True)
     is_draft = activity.content.get("published") is False
     target_idx = next((idx for idx, ch in enumerate(chapters) if ch.id == activity.chapter_id), None)
@@ -276,61 +278,23 @@ def authorize_activity_with_attempt(
     if is_draft and not is_preview:
         raise HTTPException(403, "此活动不在当前班级发布范围")
 
-    if activity.kind in {"practice", "assessment"}:
-        if demo_pass or (is_preview and is_draft):
-            return activity, classroom, attempt
-        if (
-            activity.kind == "assessment"
-            and attempt is not None
-            and attempt.state in {"submitted", "legacy"}
-        ):
-            if target_idx > 0:
-                blocker_idx = first_incomplete_prerequisite_chapter(
-                    db, user, classroom, chapters[:target_idx]
-                )
-                if blocker_idx is not None:
-                    override_id = dev_override_chapter_id(
-                        db,
-                        user,
-                        classroom_id,
-                        {chapter.id for chapter in chapters},
-                        is_preview=is_preview,
-                    )
-                    if activity.chapter_id != override_id:
-                        blocker = chapters[blocker_idx]
-                        prerequisite = f"「{blocker.title}」" if blocker else "前置章节"
-                        raise HTTPException(403, f"请先完成{prerequisite}的全部必做任务")
-            return activity, classroom, attempt
-
-        states = chapters_state_batch(
-            db, user, classroom, chapters[: target_idx + 1], include_draft_answers=False
-        )
-        blocker_idx = next(
-            (i for i in range(target_idx) if any(t["required"] and not t["completed"] for t in states[i]["tasks"])),
-            None,
-        )
-        if blocker_idx is not None:
-            override_id = dev_override_chapter_id(
-                db,
-                user,
-                classroom_id,
-                {chapter.id for chapter in chapters},
-                is_preview=is_preview,
-            )
-            if activity.chapter_id != override_id:
-                blocker = chapters[blocker_idx]
-                prerequisite = f"「{blocker.title}」" if blocker else "前置章节"
-                raise HTTPException(403, f"请先完成{prerequisite}的全部必做任务")
-        state = states[target_idx]
-        task = next((t for t in state["tasks"] if t.get("activity_id") == activity.id), None)
-        if not task or task["locked"]:
-            raise HTTPException(403, task["lock_reason"] if task else "此活动尚未发布")
+    if demo_pass or (is_preview and is_draft):
+        return activity, classroom, attempt
+    from app.chapter_tasks.stars import chapter_metrics, chapter_unlock_status
+    prior = chapters[:target_idx + 1]
+    _, blockers = chapter_unlock_status(db, user.id, classroom, prior)
+    blocker = blockers.get(activity.chapter_id)
+    if blocker and activity.chapter_id != dev_override_chapter_id(db, user, classroom_id, {c.id for c in chapters}, is_preview=is_preview):
+        raise HTTPException(403, f"请先完成「{blocker.title}」的章节考核")
+    if activity.kind == "assessment" and not (attempt and attempt.state in {"submitted", "reopened"}):
+        metrics = chapter_metrics(db, user.id, classroom, chapters[target_idx])[0]
+        if not metrics["boss_unlocked"]:
+            raise HTTPException(403, f"本章还差 {metrics['threshold_stars'] - metrics['earned_stars']} 颗星解锁镇长考核")
     return activity, classroom, attempt
 
-
-def authorize_activity(db: Session, user: User, classroom_id: int, activity_id: str, *, load_resources: bool = False) -> Activity:
+def authorize_activity(db: Session, user: User, classroom_id: int, activity_id: str) -> Activity:
     activity, _, _ = authorize_activity_with_attempt(
-        db, user, classroom_id, activity_id, load_resources=load_resources, narrow_attempt=True
+        db, user, classroom_id, activity_id, narrow_attempt=True
     )
     return activity
 
@@ -359,10 +323,10 @@ def authorized_material_chapters(
     return chapters
 
 
-def authorize_material(db: Session, user: User, classroom_id: int, material_id: int) -> Material:
+def authorize_material(db: Session, user: User, classroom_id: int, material_id: int, *, open_chapter_ids: set[int] | None = None) -> Material:
     classroom = authorize_classroom(db, user, classroom_id)
     material = db.get(Material, material_id)
     if not material:
         raise HTTPException(404, "资料不存在")
-    authorized_material_chapters(db, user, classroom_id, material, classroom=classroom)
+    authorized_material_chapters(db, user, classroom_id, material, classroom=classroom, allowed_chapters=open_chapter_ids)
     return material

@@ -25,18 +25,18 @@ from app.materials.storage import get_storage
 
 
 def chapter_task_fixture(db, instance):
-    """Populate format-4 assignments for the isolated exchange test course."""
+    """Populate format-5 assignments for the isolated exchange test course."""
     from sqlalchemy import select
     from app.content_relations import activity_questions, set_activity_questions
     from app.models import Activity, MaterialChapter
 
+    from app.models import Material
+    for link, material in db.execute(select(MaterialChapter, Material).join(Material)
+                                     .where(Material.course_instance_id == instance.id)):
+        if material.kind in {"video", "text"}:
+            link.task_role, link.rule = "reference", {}
     for activity in db.scalars(select(Activity).where(Activity.course_instance_id == instance.id)).all():
         if activity.kind in {"lesson", "reading"}:
-            for resource in activity.resources:
-                link = db.get(MaterialChapter, (resource.material_id, activity.chapter_id))
-                if link:
-                    link.required = resource.required
-                    link.rule = {"scope": "all"} if resource.required else {}
             db.delete(activity)
             continue
         questions = activity_questions(db, activity.id)

@@ -68,8 +68,8 @@ def test_batch_upload_files_and_zip_archive(client, db, teacher, student, classr
     assert payload["skipped"][0]["filename"] == "unsupported.exe"
     for item in payload["created"]:
         link = db.get(MaterialChapter, (item["id"], chapter.id))
-        assert link.required == (item["kind"] == "pdf")
-        if link.required:
+        assert link.task_role == ("required" if item["kind"] == "pdf" else "reference")
+        if link.task_role == "required":
             assert link.rule == {"scope": "all"}
 
     # ZIP archive with UTF-8 PDF, GBK Chinese markdown, ignored __MACOSX, and unsupported jpg

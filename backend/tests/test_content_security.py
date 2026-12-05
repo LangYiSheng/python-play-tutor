@@ -21,7 +21,7 @@ def test_teacher_cannot_read_other_owner_draft_assessment_or_metadata(client, db
     other = new_teacher(db)
     other_class = create_test_class(client, json={"name": "Teacher B private class"}, headers=other["headers"]).json()
     assert client.get(f"/api/teacher/courses/{other_class['course_id']}", headers=other["headers"]).status_code == 200
-    assessment = Activity(id='teacher-a-unpublished-exam', chapter_id=179, title='PRIVATE_DRAFT_TITLE', kind='assessment', owner_id=teacher['id'], content={'published': False, 'question_ids': ['teacher-a-private-question']}, resources=[])
+    assessment = Activity(id='teacher-a-unpublished-exam', chapter_id=179, title='PRIVATE_DRAFT_TITLE', kind='assessment', owner_id=teacher['id'], content={'published': False, 'question_ids': ['teacher-a-private-question']})
     db.add(assessment)
     db.flush()
     db.add(

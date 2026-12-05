@@ -1,5 +1,6 @@
 """Explicit development-only cleanup of unused legacy imports, never learner data."""
 
+
 import os
 
 from sqlalchemy import delete, select
@@ -8,7 +9,7 @@ from . import integration_models  # noqa: F401 — register assistant evidence r
 from .db import Base
 from .material_blocks.models import MaterialInsertedPage
 from .models import (
-    Activity, ActivityQuestion, AssessmentAttempt, Chapter, PracticeSession, Question,
+    Activity, ActivityQuestion, AssessmentAttempt, Chapter, TaskStarBest, Question,
     QuestionChapter, QuestionKnowledgePoint, QuestionSecret, QuestDefinition,
     StoryDefinition, StorySession,
 )
@@ -63,14 +64,13 @@ def cleanup_content(db, *, apply=False, course_id=43):
         activity_refs.update(_strings(definition.definition))
     for story in db.scalars(select(StoryDefinition)):
         activity_refs.update(_strings(story.content))
+    activity_refs.update(db.scalars(select(TaskStarBest.task_key).where(TaskStarBest.task_kind.in_(("objective", "programming")))))
     deletable_activities = archive_ids - activity_refs
     question_refs = _foreign_references(db, "questions", {
         "activity_questions", "question_secrets", "question_chapters", "question_knowledge_points",
     })
     for attempt in db.scalars(select(AssessmentAttempt)):
         question_refs.update(attempt.question_ids)
-    for session in db.scalars(select(PracticeSession)):
-        question_refs.update(item["question_id"] for item in session.items)
     for config in db.scalars(select(MaterialInsertedPage.config).where(MaterialInsertedPage.block_type == "exercise")):
         question_refs.update(config.get("question_ids", []))
     for relation in db.scalars(select(ActivityQuestion)):

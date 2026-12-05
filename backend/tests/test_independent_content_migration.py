@@ -22,7 +22,7 @@ from app.content_relations import (
     set_question_chapters,
     set_question_knowledge_points,
 )
-from app.models import Activity, ActivityQuestion, Chapter, MaterialChapter, Question
+from app.models import Activity, ActivityQuestion, Chapter, MaterialChapter
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -120,11 +120,12 @@ def test_existing_relationships_order_answers_and_submissions_survive(tmp_path):
     with Session(engine) as db:
         assert material_chapter_ids(db, 10) == [1]
         assert question_chapter_ids(db, "q1") == [1]
-        assert [row.id for row in activity_questions(db, "practice")] == ["q2", "q1"]
-        assert [row.id for row in activity_questions(db, "review")] == ["q3"]
-        assert db.get(Question, "q1").owner_id == 1
-        assert (db.get(Question, "q1").source_type, db.get(Question, "q1").status) == ("imported", "ready")
-        assert (db.get(Question, "q2").source_type, db.get(Question, "q2").status) == ("ai_generated", "draft")
+        def assigned(aid):
+            return db.execute(text("SELECT question_id FROM activity_questions WHERE activity_id=:aid ORDER BY order_index"), {"aid": aid}).scalars().all()
+        assert assigned("practice") == ["q2", "q1"]
+        assert assigned("review") == ["q3"]
+        assert db.execute(text("SELECT owner_id, source_type, status FROM questions WHERE id='q1'")).one() == (1, "imported", "ready")
+        assert db.execute(text("SELECT source_type, status FROM questions WHERE id='q2'")).one() == ("ai_generated", "draft")
         assert db.get(Activity, "practice").content == {"published": True}
         assert db.execute(text("SELECT status FROM submissions WHERE id='kept-submission'")).scalar() == "accepted"
         assert db.execute(text("SELECT answer FROM question_secrets WHERE question_id='q1'")).scalar() == "true"
@@ -140,7 +141,7 @@ def test_chapter_tasks_preserve_bank_and_chapter_links_and_clear_old_activity_ev
     engine = engine_for(path)
     with Session(engine) as db:
         link = db.get(MaterialChapter, (10, 1))
-        assert not link.required and link.rule == {}
+        assert link.task_role == "optional" and link.rule == {}
         assert question_chapter_ids(db, "q1") == [1]
         assert db.execute(text("SELECT answer FROM question_secrets WHERE question_id='q1'")).scalar() == "true"
         for table in ("activities", "activity_questions", "submissions", "assessment_attempts"):

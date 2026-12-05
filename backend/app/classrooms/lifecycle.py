@@ -10,16 +10,16 @@ from app.course_instances import CONTENT_MODELS
 from app.integration_models import AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt
 from app.models import (
-    ActivityProgress, AssessmentAttempt, Classroom, CourseInstance, LearningRecord,
-    MaterialParticipation, Membership, PlayerPosition, PracticeSession, Submission, TownPreviewStudent, User,
+    AssessmentAttempt, ChapterProgressState, TaskStarBest, Classroom, CourseInstance, LearningRecord,
+    MaterialParticipation, Membership, PlayerPosition, PracticeRound, Submission, TownPreviewStudent, User,
 )
 
 # A removed membership does not remove the learner's evidence. Teacher experience saves
 # remain intact, but never count as evidence of a formal student's participation.
 HISTORY_MODELS = (
-    MaterialExerciseAttempt,
-    MaterialParticipation, ActivityProgress, LearningRecord, Submission,
-    PracticeSession, AssessmentAttempt, AssistantSession, PlayerPosition,
+    MaterialExerciseAttempt, ChapterProgressState, TaskStarBest,
+    MaterialParticipation, LearningRecord, Submission,
+    PracticeRound, AssessmentAttempt, AssistantSession, PlayerPosition,
 )
 
 

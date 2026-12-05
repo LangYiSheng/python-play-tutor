@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 
 from app import course_media
 from app.course_media import import_media
-from app.models import Activity, ActivityProgress, LearningRecord, Material, NodeState, PlayerQuest, QuestDefinition, Submission
+from app.models import Activity, MaterialParticipation, LearningRecord, Material, NodeState, PlayerQuest, QuestDefinition, Submission
 from fixture_seed import seed
 
 
@@ -101,8 +101,8 @@ def test_import_preserves_page_identity_and_learner_history_and_is_idempotent(db
     db.add(quest)
     db.flush()
     state = NodeState(player_quest_id=quest.id, node_id="study", evidence={"record_id": "unchanged"})
-    progress = ActivityProgress(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-lesson",
-                                page_no=43, visited_pages=[10715, 10723, 10724], completed=True)
+    progress = MaterialParticipation(user_id=student["id"], classroom_id=classroom["id"], chapter_id=179, material_id=186,
+                                evidence={"pages":[10715, 10723, 10724], "page_id":10724})
     record = LearningRecord(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-lesson", data={"page_id": 10724})
     submission = Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-practice", question_id="ch1-abstraction",
                             mode="submit", status="accepted", answer="preserved", idempotency_key=str(uuid4()))
@@ -135,7 +135,7 @@ def test_import_preserves_page_identity_and_learner_history_and_is_idempotent(db
     assert db.get(Activity, "ch1-lesson").content == activity_before
     assert db.get(PlayerQuest, ids[0]).status == "complete"
     assert db.get(NodeState, (ids[0], "study")).evidence == {"record_id": "unchanged"}
-    assert db.get(ActivityProgress, (student["id"], classroom["id"], "ch1-lesson")).visited_pages == [10715, 10723, 10724]
+    assert db.get(MaterialParticipation, (student["id"], classroom["id"], 179, 186)).evidence["pages"] == [10715, 10723, 10724]
     assert db.get(LearningRecord, ids[1]).data == {"page_id": 10724}
     assert db.get(Submission, ids[2]).status == "accepted" and db.get(Submission, ids[2]).answer == "preserved"
     seed(db)

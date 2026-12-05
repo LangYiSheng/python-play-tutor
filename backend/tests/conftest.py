@@ -277,8 +277,6 @@ def branching_course(db, teacher):
                 setattr(item, key, value)
             item.owner_id = teacher["id"]
         db.flush()
-        from app.course_content.resources import set_resources
-        set_resources(db, item, source["resources"])
     db.flush()
     question_specs = {q["id"]: q for q in load_content()["questions"]}
     problems = {"course-" + str(p["id"]): p for p in json.loads((Path(os.environ["REBORN_COURSE_ROOT"]) / "json/course_problem.json").read_text(encoding="utf-8"))}

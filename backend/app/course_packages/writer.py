@@ -12,7 +12,7 @@ from app.auth import as_utc
 from app.course_packages.snapshot import stable_id
 from app.course_packages.snapshot import package_snapshot
 from app.course_instances import MODEL_NAMES
-from app.course_packages.contracts import JSONL_FILES, LIMITS
+from app.course_packages.contracts import INSERTED_PAGES_FILE, JSONL_FILES, LIMITS
 from app.course_packages.manifest import PackageError, validate_package
 from app.materials.storage import get_storage
 from app.models import Material, now
@@ -34,7 +34,7 @@ def write_package(db, instance, root):
         raise PackageError("班级资料仍在转换，请完成后导出课程")
     created = as_utc(instance.created_at).isoformat()
     manifest = {
-        "schema_version": 4,
+        "schema_version": 5,
         "origin": "exported",
         "package_id": instance.package_id,
         "name": instance.name,
@@ -44,14 +44,14 @@ def write_package(db, instance, root):
         "requires": {
             "world_id": "pythontopia-town",
             "world_schema_version": 1,
-            "capabilities": ["reading", "practice", "assessment", "chapter_tasks", "library"],
+            "capabilities": ["reading", "practice", "assessment", "chapter_tasks", "chapter_stars", "library"],
         },
         "entry": "curriculum/course.yaml",
     }
     if any(material.kind == "video" for material in rows[Material]):
         manifest["requires"]["capabilities"].append("video")
     _write_yaml(root / "manifest.yaml", manifest)
-    course = {"schema_version": 4, "title": instance.name}
+    course = {"schema_version": 5, "title": instance.name}
     _write_yaml(root / "curriculum/course.yaml", course)
     chapter_paths = {
         row["id"]: f"curriculum/chapters/{index:04d}" for index, row in enumerate(sorted(data["chapter"], key=lambda r: r["order_index"]))
@@ -60,6 +60,7 @@ def write_package(db, instance, root):
         _write_yaml(root / chapter_paths[row["id"]] / "chapter.yaml", row)
     for model, path in JSONL_FILES.items():
         _write_jsonl(root / path, data[MODEL_NAMES[model]])
+    _write_jsonl(root / INSERTED_PAGES_FILE, data["inserted_pages"])
     _write_jsonl(root / "content/secrets/answers.jsonl", secrets)
     for index, row in enumerate(data["activity"]):
         _write_yaml(root / f"content/activities/{index:06d}.yaml", row)

@@ -1,6 +1,6 @@
 """Chapter catalogues, material authoring and foreground reading participation."""
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,14 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user, require_teacher
 from app.chapter_maps import geometry
-from app.chapter_tasks.rules import reading_task, validate_rule
+from app.chapter_tasks.rules import validate_rule
+from app.chapter_tasks.stars import reading_quiz_slots, refresh_reading, required_count, sync_chapter_progress_state
 from app.chapter_tasks.service import chapter_materials, chapters_state_batch
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.course_scope import lock_course
 from app.db import get_db
-from app.learning_rules import record_video, video_duration
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
-from app.practice_sessions import lock_learner
+from app.db_locks import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
 from app.teaching.world.fixed import is_preview_student, resolve_chapter_world
 
@@ -42,13 +42,19 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
     items = chapters_state_batch(db, user, room, chapters,
                                 include_draft_activities=is_preview_student(db, user, room.id),
                                 bypass_locks=state.demo_pass)
-    return {"chapters": items, "demo_pass": state.demo_pass,
+    if user.role == "student" and not state.demo_pass:
+        lock_learner(db, user.id)
+        for chapter in chapters:
+            if chapter.id in state.unlocked:
+                sync_chapter_progress_state(db, user.id, room, chapter, authorized=True)
+        db.commit()
+    return {"demo_pass": state.demo_pass, "pending_amendment": state.pending, "chapters": items,
             "player_position": player}
 
 
 def material_item(row, material):
     return {"material_id": material.id, "title": material.title, "kind": material.kind,
-            "required": row.required, "rule": row.rule, "order_index": row.order_index}
+            "task_role": row.task_role, "rule": row.rule, "order_index": row.order_index}
 
 
 @router.get(AUTHOR_PATH)
@@ -57,12 +63,15 @@ def material_tasks(course_id: int, chapter_id: int, db: Db, user: Teacher):
     chapter = require_scope(db.get(Chapter, chapter_id), course_id)
     if chapter.owner_id not in (None, course.teacher_id):
         raise HTTPException(403, "只能查看本课程教师的章节")
-    return {"items": [material_item(link, material) for link, material in db.execute(chapter_materials(chapter, course.teacher_id))]}
+    rows = db.execute(chapter_materials(chapter, course.teacher_id)).all()
+    slots = reading_quiz_slots(db, course.id, course.teacher_id, rows)
+    return {"items": [{**material_item(link, material), "inline_question_count": len(slots.get(material.id, ()))}
+                      for link, material in rows]}
 
 
 class MaterialRequirement(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    required: bool
+    task_role: Literal["required", "optional", "reference"]
     rule: dict = Field(default_factory=dict)
     order_index: int | None = Field(default=None, ge=0, le=100000)
 
@@ -93,22 +102,26 @@ def reorder_materials(course_id: int, chapter_id: int, body: MaterialOrder, db: 
     return {"ok": True}
 
 
-@router.put(AUTHOR_PATH + "/{material_id}")
-def save_material_task(course_id: int, chapter_id: int, material_id: int, body: MaterialRequirement, db: Db, user: Teacher):
+@router.put("/teacher/chapters/{chapter_id}/material-tasks/{material_id}")
+def save_material_task(chapter_id: int, material_id: int, body: MaterialRequirement, db: Db, user: Teacher):
+    target = db.get(Chapter, chapter_id)
+    if not target or target.course_instance_id is None:
+        raise HTTPException(404, "章节不存在")
+    course_id = target.course_instance_id
     course = own_course(db, user, course_id, exclusive=True)
     chapter = require_scope(db.get(Chapter, chapter_id), course_id)
     material = require_scope(db.get(Material, material_id), course_id)
     if any(item.owner_id not in (None, course.teacher_id) for item in (chapter, material)):
         raise HTTPException(403, "只能设置本课程教师的章节和资料")
     try:
-        validate_rule(body.rule, material, body.required)
+        validate_rule(body.rule, material, body.task_role)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     row = db.get(MaterialChapter, (material_id, chapter_id))
     if row is None:
         row = MaterialChapter(material_id=material_id, chapter_id=chapter_id)
         db.add(row)
-    row.required, row.rule = body.required, body.rule
+    row.task_role, row.rule = body.task_role, body.rule
     if body.order_index is not None:
         row.order_index = body.order_index
     commit_content(db, course_id)
@@ -122,9 +135,6 @@ class Heartbeat(BaseModel):
     visible: bool
     discard_previous: bool = False
     page_id: int | None = None
-    position: float | None = Field(default=None, ge=0)
-    playing: bool = False
-    playback_rate: float = Field(default=1, gt=0, le=4)
 
 
 def update_evidence(state: dict[str, Any], body: Heartbeat, material: Material) -> dict[str, Any]:
@@ -142,32 +152,40 @@ def update_evidence(state: dict[str, Any], body: Heartbeat, material: Material) 
     if not same and state.get("visible") and elapsed < 15:
         raise ValueError("此资料已有阅读窗口，请稍后继续")
     result = dict(state)
-    if material.kind == "video":
-        if body.position is None or video_duration(material) is None:
-            raise ValueError("视频缺少播放位置或有效时长")
-        result["video"], _ = record_video(state.get("video", {}), body.session_id, body.sequence, body.position,
-                                          body.playing and body.visible, video_duration(material), body.playback_rate)
-    else:
-        valid = {p["id"] for p in material.content.get("pages", [])}
-        if body.page_id not in valid:
-            raise ValueError("此页不属于当前资料")
-        page_since = timestamp.isoformat() if body.visible else None
-        if same and state.get("visible") and 0 < elapsed <= 20:
-            result["seconds"] = round(state.get("seconds", 0) + elapsed, 3)
-            if not body.discard_previous:
-                prev_since = state.get("page_since") or state["received_at"]
-                page_dwell = (timestamp - datetime.fromisoformat(prev_since)).total_seconds()
-                if page_dwell >= 1 and state.get("page_id") in valid:
-                    result["pages"] = sorted(set(state.get("pages", [])) | {state["page_id"]})
-                if body.visible and state.get("page_id") == body.page_id:
-                    page_since = prev_since
-        result["page_since"] = page_since
+    if material.kind not in {"pdf", "presentation"}:
+        raise ValueError("仅课件支持阅读心跳")
+    valid = {p["id"] for p in material.content.get("pages", [])}
+    if body.page_id not in valid:
+        raise ValueError("此页不属于当前资料")
+    page_since = timestamp.isoformat() if body.visible else None
+    if same and state.get("visible") and 0 < elapsed <= 20:
+        result["seconds"] = round(state.get("seconds", 0) + elapsed, 3)
+        if not body.discard_previous:
+            prev_since = state.get("page_since") or state["received_at"]
+            page_dwell = (timestamp - datetime.fromisoformat(prev_since)).total_seconds()
+            if page_dwell >= 1 and state.get("page_id") in valid:
+                result["pages"] = sorted(set(state.get("pages", [])) | {state["page_id"]})
+            if body.visible and state.get("page_id") == body.page_id:
+                page_since = prev_since
+    result["page_since"] = page_since
     result.update(session_id=body.session_id, sequence=body.sequence, signature=signature, visible=body.visible,
                   page_id=body.page_id, received_at=timestamp.isoformat())
     return result
 
 
-@router.post("/chapters/{chapter_id}/materials/{material_id}/participation")
+class ReadingHeartbeat(Heartbeat):
+    classroom_id: int
+    chapter_id: int
+    material_id: int
+
+
+@router.post("/chapter-tasks/reading/heartbeat")
+def reading_heartbeat(body: ReadingHeartbeat, db: Db, user: Viewer):
+    heartbeat = Heartbeat.model_validate(body.model_dump(include=set(Heartbeat.model_fields)))
+    return participate(body.chapter_id, body.material_id, body.classroom_id, heartbeat, db, user)
+
+
+@router.post("/chapters/{chapter_id}/materials/{material_id}/progress")
 def participate(chapter_id: int, material_id: int, classroom_id: int, body: Heartbeat, db: Db, user: Viewer):
     if user.role != "student":
         raise HTTPException(403, "教师预览不可写入阅读进度")
@@ -211,8 +229,9 @@ def participate(chapter_id: int, material_id: int, classroom_id: int, body: Hear
         try:
             updated = update_evidence(current_evidence, body, material)
             if row is not None and updated is row.evidence:
+                result = refresh_reading(db, user, room, link, material, updated)
                 db.commit()
-                return reading_task(link, material, updated)
+                return result
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
     except HTTPException:
@@ -234,8 +253,28 @@ def participate(chapter_id: int, material_id: int, classroom_id: int, body: Hear
         for other in all_rows:
             if (other.chapter_id != chapter_id or other.material_id != material_id) and (other.evidence or {}).get("visible") is True:
                 inactive = {**other.evidence, "visible": False, "page_since": None}
-                if "video" in inactive:
-                    inactive["video"] = {**inactive["video"], "playing": False}
                 other.evidence = inactive
+    result = refresh_reading(db, user, room, link, material, row.evidence)
     db.commit()
-    return reading_task(link, material, row.evidence)
+    return result
+
+class Progression(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    boss_star_threshold: int | None = Field(ge=0)
+
+
+@router.put("/teacher/chapters/{chapter_id}/progression")
+def save_progression(chapter_id: int, body: Progression, db: Db, user: Teacher):
+    chapter = db.get(Chapter, chapter_id)
+    if not chapter or chapter.course_instance_id is None:
+        raise HTTPException(404, "章节不存在")
+    course = own_course(db, user, chapter.course_instance_id, exclusive=True)
+    db.refresh(chapter)
+    if chapter.owner_id not in (None, course.teacher_id):
+        raise HTTPException(403, "无权编辑此章")
+    value = body.boss_star_threshold
+    if value is not None and value > 3 * required_count(db, chapter, course.teacher_id):
+        raise HTTPException(422, "门槛超过本章必做任务满星")
+    chapter.content = {**chapter.content, "boss_star_threshold": value}
+    commit_content(db, course.id)
+    return {"boss_star_threshold": value}

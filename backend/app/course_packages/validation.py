@@ -45,7 +45,7 @@ def _bounded(value, depth=0, budget=None):
 def validate_practice(row, converted, maps):
     from app.practice_rules import PracticeRules, allocate_initial, practice_question_available
 
-    if row["kind"] != "practice" or row["question_ids"]:
+    if row["kind"] != "practice" or row["question_ids"] or row["content"].get("practice_kind") == "programming":
         raise PackageError("知识点规则只能配置在无固定选题的练习中")
     content = row["content"]
     rules = PracticeRules.model_validate(content["practice_rules"]).model_dump()
@@ -63,7 +63,6 @@ def validate_practice(row, converted, maps):
             qid
             for activity in converted["activity"].values()
             if activity["kind"] == "assessment"
-            and activity["chapter_id"] == row["chapter_id"]
             and isinstance(activity.get("question_ids"), list)
             for qid in activity["question_ids"]
         }
@@ -77,7 +76,7 @@ def validate_practice(row, converted, maps):
                 bool(question["samples"]),
                 (question.get("source") or {}).get("usage"),
             )
-            matches_kind = (content["practice_kind"] == "programming") == (question["kind"] == "python")
+            matches_kind = question["kind"] != "python"
             if available and matches_kind and row["chapter_id"] in question["chapter_ids"]:
                 for point in points.intersection(question["knowledge_point_ids"]):
                     pool[point][question["id"]] = question["kind"]
@@ -103,7 +102,7 @@ def validate_bundle(bundle, root):
             indexed[kind] = {}
             for row in items:
                 keys = {"id", *fields, *EXTRAS.get(model, set())}
-                _object(row, keys, keys - set(MAP_FIELDS) if model is Chapter else keys)
+                _object(row, keys | ({"boss_star_threshold"} if model is Chapter else set()), keys - set(MAP_FIELDS) if model is Chapter else keys)
                 if model is Chapter and set(row).intersection(MAP_FIELDS):
                     if row.get("map_mode") == "procedural":
                         validate_chapter_map_submission(row.get("map_config"), row.get("map_compiled"))
@@ -174,11 +173,11 @@ def validate_bundle(bundle, root):
             if not isinstance(points, list) or len(points) != len(row["chapter_ids"]):
                 raise PackageError("每个资料章节关联需要一条任务点配置")
             for point in points:
-                keys = {"chapter_id", "required", "rule", "order_index"}
+                keys = {"chapter_id", "task_role", "rule", "order_index"}
                 _object(point, keys, keys)
-                if type(point["required"]) is not bool or type(point["order_index"]) is not int or point["order_index"] < 0:
+                if point["task_role"] not in {"required","optional","reference"} or type(point["order_index"]) is not int or point["order_index"] < 0:
                     raise PackageError("资料必读设置或顺序无效")
-                validate_rule(point["rule"], SimpleNamespace(**row), point["required"])
+                validate_rule(point["rule"], SimpleNamespace(**row), point["task_role"])
             if {p["chapter_id"] for p in points} != set(row["chapter_ids"]):
                 raise PackageError("资料任务点归属与章节不一致")
             if row["asset_id"]:
@@ -229,6 +228,8 @@ def validate_bundle(bundle, root):
                 question = indexed["question"][question_id]
                 if row["kind"] == "practice" and (content["practice_kind"] == "programming") != (question["kind"] == "python"):
                     raise PackageError("题型与练习类别不一致")
+                if row["kind"] == "practice" and question["kind"] == "python" and not question["samples"]:
+                    raise PackageError("固定编程题须配置至少一个公开样例")
                 if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "assessment":
                     raise PackageError("测验专用题目不能用于练习活动")
                 if question["kind"] == "interactive" and row["kind"] != "practice":
@@ -242,11 +243,41 @@ def validate_bundle(bundle, root):
             elif row["kind"] == "practice":
                 chapter_practice_qids.setdefault(row["chapter_id"], set()).update(row["question_ids"])
         for chapter_id, assessment_qids in chapter_assessment_qids.items():
-            if assessment_qids & chapter_practice_qids.get(chapter_id, set()):
-                raise PackageError("同一章节内测验与练习不能共用相同题目")
+            if assessment_qids & set().union(*chapter_practice_qids.values()):
+                raise PackageError("同一课程内测验与练习不能共用相同题目")
+        from collections import Counter
+        required = Counter(p["chapter_id"] for material in data["material"] for p in material["task_points"]
+                           if p["task_role"] == "required")
+        required.update(a["chapter_id"] for a in data["activity"] if a["kind"] == "practice" and
+                        a["content"].get("required", True) and a["content"].get("published", True))
+        for chapter in data["chapter"]:
+            threshold = chapter.get("boss_star_threshold")
+            if threshold is not None and (type(threshold) is not int or not 0 <= threshold <= 3 * required[chapter["id"]]):
+                raise PackageError("章节星级门槛超出必做任务满星范围")
+        from app.material_blocks.contracts import CreatePage, OBJECTIVE_KINDS
+        used = set()
+        boss_ids = set().union(*chapter_assessment_qids.values())
+        for page in data["inserted_pages"]:
+            key = page["id"]
+            if not _short(key) or key in used:
+                raise PackageError("随堂插页标识无效或重复")
+            used.add(key)
+            material = indexed["material"][page["material_id"]]
+            numbers = {p["page_no"] for p in material["content"].get("pages", [])}
+            fields = remap_references({k: v for k, v in page.items() if k not in {"id", "material_id"}}, maps)
+            item = CreatePage.model_validate(fields)
+            if material["kind"] not in {"presentation", "pdf"} or item.after_page_no not in numbers or (
+                    item.review_page_no is not None and item.review_page_no not in numbers):
+                raise PackageError("随堂插页必须引用有效课件页码")
+            ids = page["config"]["question_ids"]
+            if len(set(ids)) != len(ids) or set(ids) & boss_ids or any(
+                indexed["question"][q]["kind"] not in OBJECTIVE_KINDS or indexed["question"][q]["status"] != "ready"
+                or indexed["question"][q]["source"].get("usage") == "assessment" for q in ids
+            ):
+                raise PackageError("随堂插页须选取就绪的非测验客观题")
         course = bundle["course"]
         _object(course, {"schema_version", "title"}, {"schema_version", "title"})
-        if course["schema_version"] != 4 or not _short(course["title"], 200):
+        if type(course["schema_version"]) is not int or course["schema_version"] != 5 or not _short(course["title"], 200):
             raise PackageError("课程目录格式无效")
         from app.course_packages.exams import validate_exams
         from app.course_packages.narration_contract import validate_narrations

@@ -496,7 +496,7 @@ def reborn_question_to_studio(
 
     source = question.source if isinstance(question.source, dict) else {}
     return {
-        "id": question.stable_id,
+        "id": question.stable_id or question.id,
         "runtime_id": question.id,
         "chapter": chapter_label,
         "type": ltype,

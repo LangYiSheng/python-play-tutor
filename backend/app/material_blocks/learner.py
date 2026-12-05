@@ -5,12 +5,29 @@ from collections.abc import Sequence
 from fastapi import HTTPException
 from sqlalchemy import case, func, select, tuple_, update
 
-from app.models import Question, QuestionSecret, User
+from sqlalchemy.orm import Session
+
+from app.auth import as_utc
+from app.models import Material, MaterialChapter, Question, QuestionSecret, User
 from app.question_types import grade_answer, question_type
 
 from . import contracts as c
 from .models import MaterialExerciseAttempt as Attempt, MaterialInsertedPage
 from .service import Catalog
+
+
+def student_catalog(db: Session, user: User, classroom_id: int, material_id: int, chapter_id: int) -> Catalog:
+    from app.course_content.access import authorize_chapter, authorized_material_chapters
+    room = authorize_chapter(db, user, classroom_id, chapter_id)
+    material = db.get(Material, material_id)
+    if material is None or db.get(MaterialChapter, (material_id, chapter_id)) is None:
+        raise HTTPException(404, "当前章节未关联该资料")
+    authorized_material_chapters(db, user, classroom_id, material, classroom=room, allowed_chapters={chapter_id})
+    if material.kind not in {"pdf", "presentation"}:
+        raise HTTPException(422, "仅课件支持随堂练习")
+    if material.status != "ready":
+        raise HTTPException(409, "当前资料不可用")
+    return Catalog(db, material, user)
 
 
 def progress(questions: list[c.StudentQuestion]) -> c.Progress:
@@ -26,7 +43,7 @@ def progress(questions: list[c.StudentQuestion]) -> c.Progress:
     )
 
 
-def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[MaterialInsertedPage]) -> list[c.StudentPage]:
+def student_pages(cat: Catalog, user: User, classroom_id: int, chapter_id: int, pages: Sequence[MaterialInsertedPage]) -> list[c.StudentPage]:
     if not pages:
         return []
     eligible = cat.questions(qid for p in pages for qid in p.config.get("question_ids", []))
@@ -59,6 +76,7 @@ def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[M
             .where(
                 Attempt.user_id == user.id,
                 Attempt.classroom_id == classroom_id,
+                Attempt.chapter_id == chapter_id,
                 Attempt.material_id == cat.material.id,
                 Attempt.inserted_page_id.in_(page_ids),
                 Attempt.question_id.in_(list(eligible)),
@@ -87,6 +105,7 @@ def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[M
             .where(
                 Attempt.user_id == user.id,
                 Attempt.classroom_id == classroom_id,
+                Attempt.chapter_id == chapter_id,
                 Attempt.material_id == cat.material.id,
                 tuple_(Attempt.inserted_page_id, Attempt.question_id, Attempt.attempt_no).in_(f_chunk),
             )
@@ -105,6 +124,7 @@ def student_pages(cat: Catalog, user: User, classroom_id: int, pages: Sequence[M
             .where(
                 Attempt.user_id == user.id,
                 Attempt.classroom_id == classroom_id,
+                Attempt.chapter_id == chapter_id,
                 Attempt.material_id == cat.material.id,
                 tuple_(Attempt.inserted_page_id, Attempt.question_id, Attempt.attempt_no).in_(l_chunk),
             )
@@ -140,21 +160,23 @@ def _single_page_progress(
     cat: Catalog,
     user_id: int,
     classroom_id: int,
+    chapter_id: int,
     page: MaterialInsertedPage,
-    current_qid: str,
-    current_correct: bool,
+    current_qid: str | None = None,
+    current_correct: bool = False,
 ) -> c.Progress:
     raw_qids = list(page.config.get("question_ids", []))
     other_candidates = [qid for qid in raw_qids if qid != current_qid]
     eligible_others = set(cat.questions(other_candidates)) if other_candidates else set()
     page_qids = [qid for qid in raw_qids if qid == current_qid or qid in eligible_others]
-    latest_correct_by_qid: dict[str, bool] = {current_qid: current_correct}
+    latest_correct_by_qid: dict[str, bool] = {current_qid: current_correct} if current_qid is not None else {}
     if eligible_others:
         max_sub = (
             select(Attempt.question_id, func.max(Attempt.attempt_no).label("max_no"))
             .where(
                 Attempt.user_id == user_id,
                 Attempt.classroom_id == classroom_id,
+                Attempt.chapter_id == chapter_id,
                 Attempt.material_id == cat.material.id,
                 Attempt.inserted_page_id == page.id,
                 Attempt.question_id.in_(list(eligible_others)),
@@ -171,6 +193,7 @@ def _single_page_progress(
             .where(
                 Attempt.user_id == user_id,
                 Attempt.classroom_id == classroom_id,
+                Attempt.chapter_id == chapter_id,
                 Attempt.material_id == cat.material.id,
                 Attempt.inserted_page_id == page.id,
             )
@@ -206,6 +229,21 @@ def bound_question(cat: Catalog, page_id: int, qid: str) -> tuple[MaterialInsert
     return page, q
 
 
+def reading_progress(cat: Catalog, user: User, body: c.Submit, *, record_progress: bool) -> dict:
+    from app.chapter_tasks.stars import refresh_reading
+    from app.models import Classroom, MaterialParticipation
+
+    link = cat.db.get(MaterialChapter, (cat.material.id, body.chapter_id))
+    participation = cat.db.get(MaterialParticipation, (user.id, body.classroom_id, body.chapter_id, cat.material.id))
+    reading = refresh_reading(cat.db, user, cat.db.get(Classroom, body.classroom_id), link, cat.material,
+                              participation.evidence if participation else {}, record_progress=record_progress)
+    return {
+        "reading_stars": reading["stars"], "chapter_stars_earned": reading["chapter_stars_earned"],
+        "boss_unlocked": reading["boss_unlocked"], "reading_next_star_hint": reading["next_star_hint"],
+        **{k: reading[k] for k in ("inline_exercise_total", "inline_exercise_answered", "inline_exercise_correct")},
+    }
+
+
 def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitResult:
     db = cat.db
     if user.role != "student":
@@ -218,18 +256,42 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
     by_actor = select(Attempt).where(Attempt.user_id == user.id, Attempt.classroom_id == body.classroom_id)
     prior = db.scalar(by_actor.where(Attempt.idempotency_key == body.idempotency_key))
     if prior is not None:
+        if prior.chapter_id != body.chapter_id:
+            raise HTTPException(409, "此幂等标识属于其他章节")
         # Receipts written before answer echoing still have the original answer on the attempt row.
-        result = c.SubmitResult.model_validate({**prior.receipt, "attempt": {**prior.receipt["attempt"], "answer": prior.answer}})
-        if (prior.material_id, result.attempt.inserted_page_id, prior.question_id, prior.answer) != (
+        saved = (prior.receipt or {}).get("attempt", {})
+        if (prior.material_id, saved.get("inserted_page_id", prior.inserted_page_id), prior.question_id, prior.answer) != (
             cat.material.id,
             page_id,
             body.question_id,
             body.answer,
         ):
             raise HTTPException(409, "此幂等标识已用于其他作答")
-        if prior.inserted_page_id is not None:
-            check_anchor(cat, cat.page(page_id))
-        return result
+        page = cat.page(page_id) if prior.inserted_page_id is not None else None
+        if page is not None:
+            check_anchor(cat, page)
+        attempt = {key: getattr(prior, key) for key in c.AttemptView.model_fields if key != "status"}
+        attempt.update({"created_at": as_utc(prior.created_at), "status": "accepted" if prior.is_correct else "wrong_answer", **saved})
+        receipt = {**(prior.receipt or {}), "attempt": attempt}
+        if c.SubmitResult.model_fields.keys() - receipt.keys():
+            if "page_progress" not in receipt:
+                if page is None:
+                    raise HTTPException(409, "历史作答缺少插页进度，无法恢复回执")
+                receipt["page_progress"] = _single_page_progress(cat, user.id, body.classroom_id, body.chapter_id, page)
+            if "review_page_no" not in receipt:
+                question = cat.db.get(Question, prior.question_id)
+                review = cat.question_page_no(question) if question is not None else None
+                receipt["review_page_no"] = review if review is not None else (page.review_page_no if page else None)
+            receipt.setdefault("knowledge_point_id", prior.knowledge_point_id)
+            if "knowledge_point_title" not in receipt:
+                point = cat.points.get(prior.knowledge_point_id)
+                receipt["knowledge_point_title"] = point.title if point else None
+            receipt.update(reading_progress(cat, user, body, record_progress=False))
+            result = c.SubmitResult.model_validate(receipt)
+            prior.receipt = result.model_dump(mode="json")
+            db.commit()
+            return result
+        return c.SubmitResult.model_validate(receipt)
     page, q = bound_question(cat, page_id, body.question_id)
     if not question_type(q.kind).complete(q, body.answer, None):
         raise HTTPException(422, "请完整填写本题作答")
@@ -238,10 +300,10 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
         raise HTTPException(422, "本题缺少判题依据")
     correct = grade_answer(body.answer, secret.answer, q.kind)
     feedback = {"status": "accepted" if correct else "wrong_answer", "detail": "回答正确" if correct else "可以回顾课件后再试一次"}
-    if explanation := q.source.get("explanation"):
+    if correct and (explanation := q.source.get("explanation")):
         feedback["explanation"] = str(explanation)
     previous = db.scalar(
-        by_actor.where(Attempt.inserted_page_id == page.id, Attempt.question_id == q.id)
+        by_actor.where(Attempt.chapter_id == body.chapter_id, Attempt.inserted_page_id == page.id, Attempt.question_id == q.id)
         .order_by(Attempt.attempt_no.desc())
         .with_only_columns(Attempt.attempt_no)
         .limit(1)
@@ -250,6 +312,7 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
     attempt = Attempt(
         user_id=user.id,
         classroom_id=body.classroom_id,
+        chapter_id=body.chapter_id,
         material_id=cat.material.id,
         inserted_page_id=page.id,
         after_page_no=page.after_page_no,
@@ -264,10 +327,11 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
     )
     db.add(attempt)
     db.flush()
-    page_prog = _single_page_progress(cat, user.id, body.classroom_id, page, q.id, correct)
+    page_prog = _single_page_progress(cat, user.id, body.classroom_id, body.chapter_id, page, q.id, correct)
     kp = cat.points.get(page.knowledge_point_id) if page.knowledge_point_id is not None else None
     q_review = cat.question_page_no(q)
     result = c.SubmitResult(
+        **reading_progress(cat, user, body, record_progress=True),
         attempt=c.AttemptView.model_validate(attempt),
         review_page_no=q_review if q_review is not None else page.review_page_no,
         knowledge_point_id=page.knowledge_point_id,

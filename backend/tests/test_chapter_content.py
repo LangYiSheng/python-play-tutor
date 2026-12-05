@@ -53,7 +53,7 @@ def test_reimport_revises_question_set_without_removing_grades_or_participation(
     classroom = legacy_classroom
     from uuid import uuid4
     import fixture_seed as seed_module
-    from app.models import ActivityProgress, LearningRecord, Submission
+    from app.models import MaterialParticipation, LearningRecord, Submission
 
     changed = deepcopy(load_content())
     activity = next(a for a in changed["activities"] if a["id"] == "ch1-practice")
@@ -61,8 +61,8 @@ def test_reimport_revises_question_set_without_removing_grades_or_participation(
     submission = Submission(id=str(uuid4()), user_id=student["id"], classroom_id=classroom["id"], activity_id=activity["id"],
                             question_id=original, idempotency_key=str(uuid4()), mode="submit", status="accepted", answer=True)
     record = LearningRecord(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-lesson", data={"page_no": 34})
-    progress = ActivityProgress(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-lesson", page_no=34,
-                                visited_pages=[10715], completed=False)
+    progress = MaterialParticipation(user_id=student["id"], classroom_id=classroom["id"], chapter_id=179,
+                                     material_id=186, evidence={"page_id": 34, "pages": [10715]})
     db.add_all([submission, record, progress])
     db.commit()
     question = deepcopy(next(q for q in changed["questions"] if q["activity_id"] == activity["id"]))
@@ -75,21 +75,21 @@ def test_reimport_revises_question_set_without_removing_grades_or_participation(
     assert [q.id for q in activity_questions(db, activity["id"])] == activity["content"]["question_ids"]
     assert db.get(Submission, submission.id).status == "accepted"
     assert db.get(LearningRecord, record.id).data == {"page_no": 34}
-    saved = db.get(ActivityProgress, (student["id"], classroom["id"], "ch1-lesson"))
-    assert saved.page_no == 34 and saved.visited_pages == [10715]
+    saved = db.get(MaterialParticipation, (student["id"], classroom["id"], 179, 186))
+    assert saved.evidence == {"page_id": 34, "pages": [10715]}
 
 
 def test_removing_ambient_source_ends_only_its_open_session(db, monkeypatch, student, legacy_classroom):
     classroom = legacy_classroom
     from sqlalchemy import func, select
     import fixture_seed as seed_module
-    from app.models import ActivityProgress, LearningRecord, NodeState, PlayerQuest, StoryDefinition, StorySession, Submission, WorldFlag
+    from app.models import MaterialParticipation, LearningRecord, NodeState, PlayerQuest, StoryDefinition, StorySession, Submission, WorldFlag
 
     session = StorySession(user_id=student["id"], classroom_id=classroom["id"], story_id="town-daily", npc_key="mayor_py",
                            node_id="mayor-daily-menu", status="active", revision=3)
     db.add(session)
     db.commit()
-    tracked = (ActivityProgress, LearningRecord, NodeState, PlayerQuest, Submission, WorldFlag)
+    tracked = (MaterialParticipation, LearningRecord, NodeState, PlayerQuest, Submission, WorldFlag)
     before = [db.scalar(select(func.count()).select_from(model)) for model in tracked]
     changed = load_content()
     changed["stories"] = [row for row in changed["stories"] if row["quest"] is not None]

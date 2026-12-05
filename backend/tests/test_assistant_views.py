@@ -81,8 +81,8 @@ def afx(db: Session, teacher: Account, student: Account) -> AssistantCourse:
             Membership(classroom_id=active.id, user_id=preview.id),
             Membership(classroom_id=archived.id, user_id=s2.id),
             TownPreviewStudent(classroom_id=active.id, teacher_id=teacher["id"], student_user_id=preview.id),
-            MaterialChapter(material_id=mat1.id, chapter_id=ch1.id, required=True, rule={"scope": "all"}),
-            MaterialChapter(material_id=mat2.id, chapter_id=ch2.id, required=True, rule={"scope": "all"}),
+            MaterialChapter(material_id=mat1.id, chapter_id=ch1.id, task_role="required", rule={"scope": "all"}),
+            MaterialChapter(material_id=mat2.id, chapter_id=ch2.id, task_role="required", rule={"scope": "all"}),
             Question(id="ast-q1", course_instance_id=course.id, title="循环练习题", kind="single_choice", prompt="p", status="ready"),
             Activity(id="ast-prac1", course_instance_id=course.id, chapter_id=ch1.id, title="第一章练习", kind="practice", content={}),
         ]

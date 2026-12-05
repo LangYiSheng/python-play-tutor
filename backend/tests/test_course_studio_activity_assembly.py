@@ -798,73 +798,7 @@ def test_goals_preview_runtime_parity_cross_kp_contention_and_ai_hints(
         },
         headers=teacher["headers"],
     )
-    assert res_prog_short.status_code == 200, res_prog_short.text
-    ps_data = res_prog_short.json()
-    assert ps_data["ok"] is False
-    assert ps_data["total_shortage"] == 4  # kp1 needs 2, kp2 needs 2
-    assert ps_data["ai_knowledge_point_ids"] == [kp1, kp2]
-    assert sum(ps_data["ai_coding_counts"].values()) == 4
-    CodingExerciseGenerateRequest.model_validate(
-        {"counts": ps_data["ai_coding_counts"], "knowledge_point_ids": ps_data["ai_knowledge_point_ids"]}
-    )
-
-    # 4) Goals mode ignores difficulty filter to match runtime candidate_pool & configure_practice 100%
-    res_goals_ok = client.post(
-        f"{ws['base_url']}/preview",
-        json={
-            "chapter_id": ch1,
-            "category": "programming_practice",
-            "mode": "goals",
-            "difficulty": "难",
-            "goals": [{"knowledge_point_id": kp1, "total": 1, "by_kind": {"python": 1}}],
-        },
-        headers=teacher["headers"],
-    )
-    assert res_goals_ok.status_code == 200, res_goals_ok.text
-    ok_data = res_goals_ok.json()
-    assert ok_data["ok"] is True
-    assert ok_data["total_picked"] == 1
-    assert ok_data["global_error"] == ""
-
-    # Verify Reborn POST /activities accepts these exact rules
-    create_goals = client.post(
-        f"/api/teacher/courses/{cid}/activities",
-        json={
-            "id": "goals-prog-verified",
-            "chapter_id": ch1,
-            "title": "校验通过的目标编程练习",
-            "kind": "practice",
-            "practice_kind": "programming",
-            "practice_rules": {"goals": [{"knowledge_point_id": kp1, "total": 1, "by_kind": {"python": 1}}]},
-            "published": True,
-        },
-        headers=teacher["headers"],
-    )
-    assert create_goals.status_code == 201, create_goals.text
-
-    # 5) Goals mode reserve (补充配额): requires required_total + reserve distinct questions and suggests AI gap-fill
-    res_reserve_short = client.post(
-        f"{ws['base_url']}/preview",
-        json={
-            "chapter_id": ch1,
-            "category": "programming_practice",
-            "mode": "goals",
-            "goals": [{"knowledge_point_id": kp1, "total": 1, "reserve": 2, "by_kind": {"python": 1}}],
-        },
-        headers=teacher["headers"],
-    )
-    assert res_reserve_short.status_code == 200, res_reserve_short.text
-    rev_data = res_reserve_short.json()
-    assert rev_data["ok"] is False
-    assert rev_data["total_requested"] == 3
-    assert rev_data["total_shortage"] == 2
-    assert rev_data["goal_rows"][0]["required_total"] == 1
-    assert rev_data["goal_rows"][0]["reserve"] == 2
-    assert rev_data["goal_rows"][0]["target_pool_total"] == 3
-    assert rev_data["goal_rows"][0]["shortage"] == 2
-    assert sum(rev_data["ai_coding_counts"].values()) == 2
-    # Reserve-only shortage still keeps exact base goal in feasible_goals so teacher can publish directly
-    assert rev_data["feasible_goals"] == [{"knowledge_point_id": kp1, "total": 1, "by_kind": {"python": 1}}]
+    assert res_prog_short.status_code == 422
 
     # 6) Hard shortage (shared KP + 0-question KP + missing by_kind) -> feasible_goals computes maximal valid lowered goals
     kp_empty = client.post(
@@ -1216,7 +1150,7 @@ def test_validation_rules_and_multi_teacher_isolation(
         headers=teacher["headers"],
     )
     assert res_ag.status_code == 422
-    assert "章节测验仅支持固定题单模式" in res_ag.json()["detail"]
+    assert "仅客观题练习支持知识点目标" in res_ag.json()["detail"]
 
     # Fixed mode requires KP or include_untagged
     res_no_scope = client.post(
@@ -1558,10 +1492,10 @@ def test_activity_assembly_mutual_exclusion_and_conflict_counts(
     assert inv_o["total_ready"] == 3  # q_in_prac + q_in_prac_only + q_free
     assert inv_o["excluded_conflict_count"] == 1
 
-    # Cross-chapter: ch2 objective_practice is NOT conflicted by ch1 assessment!
+    # The chapter 1 assessment also protects its questions in chapter 2.
     inv_ch2 = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch2, "category": "objective_practice"}, headers=teacher["headers"]).json()
-    assert inv_ch2["total_ready"] == 1
-    assert inv_ch2["excluded_conflict_count"] == 0
+    assert inv_ch2["total_ready"] == 0
+    assert inv_ch2["excluded_conflict_count"] == 1
 
     # Preview (goals) and replacement candidates in ch1 also respect mutual exclusion
     prev_goals = client.post(
@@ -1578,6 +1512,12 @@ def test_activity_assembly_mutual_exclusion_and_conflict_counts(
         headers=teacher["headers"],
     ).json()
     assert {c["id"] for c in cands_a["candidates"]} == {q_in_exam.id, q_free.id}
+
+    exam_candidate = next(item for item in cands_a["candidates"] if item["id"] == q_in_exam.id)
+    assert exam_candidate["used_in_assessment"] and not exam_candidate["used_in_practice"]
+    assert not exam_candidate["used_in_inserted_page"]
+    assert exam_candidate["usages"] == [{"kind": "assessment", "id": act_a.id, "title": act_a.title,
+                                        "chapter_id": ch1, "material_id": None, "after_page_no": None}]
 
     cands_p = client.post(
         f"{ws['base_url']}/candidates",
@@ -1601,3 +1541,11 @@ def test_activity_assembly_mutual_exclusion_and_conflict_counts(
     )
     assert prev_keep.status_code == 200, prev_keep.text
     assert prev_keep.json()["invalid_keep_question_ids"] == [q_in_prac.id]
+    from test_curriculum import another_teacher
+    act_a.owner_id = another_teacher(db)["id"]
+    db.commit()
+    private = client.get(f"/api/teacher/courses/{cid}/chapters/{ch1}/question-candidates", headers=teacher["headers"]).json()
+    scoped = next(q for q in private if q["id"] == q_in_exam.id)
+    assert scoped["conflicts_with_practice"] and not scoped["used_in_assessment"] and scoped["usages"] == []
+    private_inventory = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch2, "category": "objective_practice"}, headers=teacher["headers"]).json()
+    assert private_inventory["total_ready"] == 0

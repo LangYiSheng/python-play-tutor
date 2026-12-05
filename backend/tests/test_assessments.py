@@ -125,7 +125,7 @@ def test_hand_in_requires_every_current_question_and_rolls_back_if_any_grade_is_
     assert db.scalar(select(func.count()).select_from(Submission)) == 0
 
 
-def test_individual_assessment_submit_cannot_bypass_hand_in_and_legacy_receipt_is_read_only(client, db, student, classroom):
+def test_individual_assessment_submit_cannot_bypass_hand_in_even_with_an_unbound_receipt(client, db, student, classroom):
     question = assessment_questions(db, db.get(Activity, "ch1-assessment"))[0]
     body = {"classroom_id": classroom["id"], "activity_id": "ch1-assessment", "question_id": question.id,
             "idempotency_key": "legacy-receipt-123", "mode": "submit", "answer": db.get(QuestionSecret, question.id).answer}
@@ -135,14 +135,14 @@ def test_individual_assessment_submit_cannot_bypass_hand_in_and_legacy_receipt_i
                      idempotency_key=body["idempotency_key"], mode="submit", answer=body["answer"], status="accepted", feedback={})
     db.add(row)
     db.commit()
-    assert client.post("/api/submissions", headers=student["headers"], json=body).json()["id"] == row.id
+    assert client.post("/api/submissions", headers=student["headers"], json=body).status_code == 409
     assert client.post("/api/submissions", headers=student["headers"], json={**body, "answer": "different"}).status_code == 409
     paper = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"]).json()
-    assert paper["status"] == "draft" and not paper["locked"] and len(paper["answers"]) == 1
+    assert paper["status"] == "draft" and not paper["locked"] and paper["answers"] == []
     assert paper["results"] == []
 
 
-def test_complete_legacy_result_uses_real_latest_records_without_creating_or_regrading(client, db, student, classroom):
+def test_unbound_submissions_do_not_materialize_or_grade_a_paper(client, db, student, classroom):
     questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
     moment = datetime(2026, 1, 1, tzinfo=timezone.utc)
     for index, question in enumerate(questions):
@@ -154,24 +154,10 @@ def test_complete_legacy_result_uses_real_latest_records_without_creating_or_reg
     db.commit()
     before = db.scalar(select(func.count()).select_from(Submission))
     paper = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"]).json()
-    assert paper["legacy"] and paper["locked"] and paper["completed"] and not paper["passed"]
-    assert paper["correct_count"] == 2 and paper["total"] == 3
-    assert paper["score"] == 66 and paper["max_score"] == 100
-    assert paper["answers"][0]["answer"] == "last-response"
-    assert hand_in(client, db, student, classroom).status_code == 409
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 1
-    assert db.scalar(select(func.count()).select_from(Submission)) == before
-    fixed_ids = paper["question_ids"]
-    activity = db.get(Activity, "ch1-assessment")
-    extra = make_question(db, id="test-added-after-legacy", activity_id=activity.id, chapter_ids=[179], title="Later question", kind="boolean",
-                     prompt="Test only", options=[], samples=[])
-    db.add(extra)
-    set_activity_questions(db, activity, [*fixed_ids, extra.id])
-    db.commit()
-    again = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"]).json()
-    assert again["locked"] and again["legacy"] and again["completed"]
-    assert again["question_ids"] == fixed_ids and again["correct_count"] == 2 and again["total"] == 3
-    assert again["score"] == 66 and again["max_score"] == 100
+    assert "legacy" not in paper
+    assert paper["id"] is None and paper["status"] == "draft" and not paper["locked"]
+    assert paper["score"] is None and paper["answers"] == [] and paper["results"] == []
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
     assert db.scalar(select(func.count()).select_from(Submission)) == before
 
 
@@ -184,6 +170,9 @@ def test_python_whole_paper_uses_existing_judge_and_unknown_is_never_resubmitted
                     options=[], starter_code="# Enter your answer", samples=[{"input": "", "output": "public"}]))
     db.flush()
     db.add(QuestionSecret(question_id="test-python-paper-q", hidden_cases=[{"input": "secret-in", "output": "secret-out"}]))
+    db.commit()
+    original = db.get(Activity, "ch1-assessment")
+    original.content = {**original.content, "published": False}
     db.commit()
     run_body = {"classroom_id": classroom["id"], "activity_id": activity.id, "question_id": "test-python-paper-q",
                 "idempotency_key": "old-public-run", "mode": "run", "code": "print('public')"}
@@ -228,6 +217,14 @@ def test_python_whole_paper_uses_existing_judge_and_unknown_is_never_resubmitted
     assert task()["grading_status"] == "attention"
     assert paper["status"] == "attention" and not paper["completed"] and paper["locked"]
     assert paper["score"] is None and paper["max_score"] == 100
+
+
+    from app.models import ChapterProgressState
+    key = (student["id"], classroom["id"], 179)
+    assert not db.get(ChapterProgressState, key).chapter_cleared_at
+    practice._save_dispatch(sid, "wrong_answer", {"detail": "评测完成"})
+    db.expire_all()
+    assert db.get(ChapterProgressState, key).chapter_cleared_at
 
 
 def test_paper_is_private_to_authenticated_student_and_joined_class(client, db, student, teacher, classroom):
@@ -472,12 +469,14 @@ def test_thirty_question_mixed_assessment_sql_budget_fk_batch_and_readonly_statu
     with capture_sql() as paper_sqls:
         full_res = client.get(paper_url, headers=student["headers"])
     assert full_res.status_code == 200, full_res.text
-    assert len(paper_sqls) <= 5, f"Expected <=5 SQLs on /assessment, got {len(paper_sqls)}: {paper_sqls}"
+    point_queries = [s for s in paper_sqls if "question_knowledge_points" in s.lower()]
+    assert len(point_queries) == 1  # One batch for the post-exam knowledge-point review.
+    assert len(paper_sqls) - len(point_queries) <= 5
     assert all("question_secrets" not in s.lower() for s in paper_sqls)
     assert "PRIVATE-HIDDEN-" not in full_res.text and "PRIVATE-OUT-" not in full_res.text
 
 
-def test_assessment_status_never_binds_legacy_paper_and_bound_legacy_skips_for_update(
+def test_assessment_gets_never_materialize_a_paper_from_unbound_submissions(
     client, db, student, classroom
 ):
     from datetime import datetime, timezone
@@ -509,15 +508,12 @@ def test_assessment_status_never_binds_legacy_paper_and_bound_legacy_skips_for_u
     )
     assert status_res.status_code == 200
     st = status_res.json()
-    assert st["id"] is None and st["locked"] is True and st["completed"] is True
-    assert st["status"] == "graded" and st["graded_count"] == len(questions) == st["total"]
-    assert len(st["status_signature"]) == 16
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
-
-    # First full GET binds legacy attempt once; second full GET must not issue FOR UPDATE or write
+    assert st["id"] is None and not st["locked"] and not st["completed"]
+    assert st["status"] == "draft" and st["graded_count"] == 0 and st["total"] == len(questions)
+    assert st["status_signature"] == ""
     first_get = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"])
-    assert first_get.status_code == 200 and first_get.json()["id"] is not None
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 1
+    assert first_get.status_code == 200 and first_get.json()["id"] is None
+    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
 
     db.expire_all()
     executed: list[str] = []
@@ -818,8 +814,8 @@ def test_second_open_chapter_30_question_assessment_status_sql_budget_and_narrow
     db.commit()
     db.expire_all()
     blocked_res = client.get(status_url, headers=student["headers"])
-    assert blocked_res.status_code == 403
-    assert "请先完成" in blocked_res.json()["detail"]
+    assert blocked_res.status_code == 200
+    assert blocked_res.json()["status"] == "grading"
 
 
 def test_assessment_status_in_no_attempt_and_draft_states_never_touches_answers_or_secrets(
@@ -896,7 +892,7 @@ def test_assessment_status_in_no_attempt_and_draft_states_never_touches_answers_
     with capture_sql() as gated_sqls:
         gated = client.get(status_url, headers=student["headers"])
     assert gated.status_code == 403
-    assert "必做练习" in gated.json()["detail"]
+    assert "颗星" in gated.json()["detail"]
     for s in (stmt.lower() for stmt in gated_sqls):
         assert "assessment_attempts.answers" not in s
         assert "question_secrets" not in s

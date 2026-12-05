@@ -198,10 +198,10 @@ def mistake_details(
     per_question: dict[str, PairMeasures] = defaultdict(PairMeasures)
     per_point: dict[int, PairMeasures] = defaultdict(PairMeasures)
 
-    pairs: dict[tuple[int, str], PairState] = {}
-    source_pairs: dict[tuple[int, str, Source], PairState] = {}
-    pair_points: dict[tuple[int, str], set[int]] = defaultdict(set)
-    source_pair_points: dict[tuple[int, str, Source], set[int]] = defaultdict(set)
+    pairs: dict[tuple[int, str, int | None], PairState] = {}
+    source_pairs: dict[tuple[int, str, int | None, Source], PairState] = {}
+    pair_points: dict[tuple[int, str, int | None], set[int]] = defaultdict(set)
+    source_pair_points: dict[tuple[int, str, int | None, Source], set[int]] = defaultdict(set)
 
     question_points: dict[str, set[int]] = defaultdict(set)
     question_chapters: dict[str, set[int]] = defaultdict(set)
@@ -233,11 +233,11 @@ def mistake_details(
         question_chapters[q.id].update(chapter_ids)
         question_locations[q.id].add(mid, anchor, row.source, row.review)
 
-        pair_key = (row.user_id, q.id)
+        pair_key = (row.user_id, q.id, row.chapter)
         merge_pair(pairs, pair_key, row)
         pair_points[pair_key].update(kids)
 
-        sp_key = (row.user_id, q.id, row.source)
+        sp_key = (*pair_key, row.source)
         merge_pair(source_pairs, sp_key, row)
         source_pair_points[sp_key].update(kids)
 
@@ -263,16 +263,16 @@ def mistake_details(
         for kid in q_kids:
             per_point[kid].appended += 1
 
-    for (uid, qid), state in pairs.items():
+    for (uid, qid, cid), state in pairs.items():
         overall.add_pair(uid, qid, state)
         per_question[qid].add_pair(uid, qid, state)
-        for kid in pair_points[(uid, qid)]:
+        for kid in pair_points[(uid, qid, cid)]:
             per_point[kid].add_pair(uid, qid, state)
 
-    for (uid, qid, src), state in source_pairs.items():
+    for (uid, qid, cid, src), state in source_pairs.items():
         overall.add_source_pair(src, state)
         per_question[qid].add_source_pair(src, state)
-        for kid in source_pair_points[(uid, qid, src)]:
+        for kid in source_pair_points[(uid, qid, cid, src)]:
             per_point[kid].add_source_pair(src, state)
 
     all_question_items: list[WrongQuestion] = []

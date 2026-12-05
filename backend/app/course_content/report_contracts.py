@@ -16,11 +16,17 @@ class ReadingResource(TypedDict):
     read_total: int
     seconds: int
     required_seconds: int
-    video: bool
 
 
 class TaskResult(TypedDict):
     completed: bool
+    stars: NotRequired[int]
+    max_stars: NotRequired[int]
+    rounds_count: NotRequired[int]
+    first_round_accuracy: NotRequired[float | None]
+    latest_accuracy: NotRequired[float | None]
+    reopened: NotRequired[bool]
+    pending_amendment_count: NotRequired[int]
     current: NotRequired[int]
     total: NotRequired[int]
     fraction: NotRequired[float]
@@ -42,9 +48,12 @@ class ReportActivity(TypedDict):
     chapter_id: int
     chapter_order: int
     kind: str
+    task_role: NotRequired[str]
+    star_distribution: NotRequired[list[int]]
     material_kind: NotRequired[str]
     required: bool
     material_titles: dict[int, str]
+    published: NotRequired[bool]
     opened: bool
     initial_total: NotRequired[int]
     results: dict[int, TaskResult]
@@ -56,6 +65,8 @@ class ClassroomReport(TypedDict):
     classroom_status: str
     classroom_name: str
     course_name: str
+    chapter_stars: list[dict]
+    student_chapter_stars: dict[int, list[dict]]
     total_chapters: int
     open_chapters: int
     activities: list[ReportActivity]

@@ -106,6 +106,7 @@ class Chapter(RetirableContent, CourseContent, Base):
               sqlite_where=text("course_instance_id IS NULL"), postgresql_where=text("course_instance_id IS NULL")),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
+    content: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     title: Mapped[str] = mapped_column(String(200))
     order_index: Mapped[int] = mapped_column(Integer)
     map_mode: Mapped[str] = mapped_column(String(24), default="procedural", server_default="procedural")
@@ -142,7 +143,8 @@ class Material(RetirableContent, CourseContent, Base):
 
 class MaterialChapter(Base):
     __tablename__ = "material_chapters"
-    required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    __table_args__ = (CheckConstraint("task_role IN ('required', 'optional', 'reference')", name="ck_material_task_role"),)
+    task_role: Mapped[str] = mapped_column(String(16), default="required", server_default="required")
     rule: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     order_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     material_id: Mapped[int] = mapped_column(ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True)
@@ -165,21 +167,10 @@ class Activity(RetirableContent, CourseContent, Base):
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"), index=True)
     title: Mapped[str] = mapped_column(String(200))
     kind: Mapped[str] = mapped_column(String(24))
-    resources: Mapped[list["ActivityMaterial"]] = relationship(
-        cascade="all, delete-orphan", order_by="ActivityMaterial.order_index", lazy="selectin")
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     assistant_allowed: Mapped[bool] = mapped_column(Boolean, default=True)
     npc_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     content: Mapped[dict] = mapped_column(JSON, default=dict)
-
-
-class ActivityMaterial(Base):
-    __tablename__ = "activity_materials"
-    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True)
-    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"), primary_key=True, index=True)
-    order_index: Mapped[int] = mapped_column(Integer)
-    required: Mapped[bool] = mapped_column(Boolean, default=True)
-    learning: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class ChapterRelease(Base):
@@ -329,19 +320,9 @@ class StorySession(Base):
     receipts: Mapped[list] = mapped_column(JSON, default=list)
 
 
-class ActivityProgress(Base):
-    __tablename__ = "activity_progress"
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), primary_key=True)
-    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id"), primary_key=True)
-    page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    visited_pages: Mapped[list] = mapped_column(JSON, default=list)
-    completed: Mapped[bool] = mapped_column(Boolean, default=False)
-    media_progress: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"))
-
-
 class Question(RetirableContent, CourseContent, Base):
     __tablename__ = "questions"
+    content_revision: Mapped[int] = mapped_column(default=1, server_default="1")
     __table_args__ = (
         UniqueConstraint("course_instance_id", "stable_id", name="uq_questions_instance_stable"),
         CheckConstraint("source_type IN ('ai_generated', 'imported')", name="ck_questions_source_type"),
@@ -405,7 +386,11 @@ class Submission(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), index=True)
-    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id"), index=True)
+    round_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    round_item_id: Mapped[int | None]
+    practice_mode: Mapped[str | None] = mapped_column(String(16))
+    practice_receipt: Mapped[dict | None] = mapped_column(JSON)
+    activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id"), index=True)
     question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     mode: Mapped[str] = mapped_column(String(16), default="submit")
@@ -418,17 +403,11 @@ class Submission(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
-class PracticeSession(Base):
-    __tablename__ = "practice_sessions"
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), primary_key=True)
-    activity_id: Mapped[str] = mapped_column(ForeignKey("activities.id"), primary_key=True, index=True)
-    items: Mapped[list] = mapped_column(JSON)
-
-
 class AssessmentAttempt(Base):
     __tablename__ = "assessment_attempts"
-    __table_args__ = (UniqueConstraint("user_id", "classroom_id", "activity_id"),)
+    __table_args__ = (UniqueConstraint("user_id", "classroom_id", "activity_id"),
+                      CheckConstraint("state IN ('draft', 'submitted', 'reopened')", name="ck_assessment_attempt_state"))
+    question_revisions: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id"), index=True)
@@ -448,3 +427,87 @@ class CourseExample(CourseContent, Base):
     __tablename__ = "course_examples"
     id: Mapped[int] = mapped_column(primary_key=True)
     content: Mapped[dict] = mapped_column(JSON)
+
+class ChapterProgressState(Base):
+    __tablename__ = "chapter_progress_states"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), primary_key=True)
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    boss_unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    chapter_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class TaskStarBest(Base):
+    __tablename__ = "task_star_bests"
+    __table_args__ = (CheckConstraint("best_stars BETWEEN 1 AND 3", name="ck_task_star_best"),)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), primary_key=True)
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    task_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    task_kind: Mapped[str] = mapped_column(String(24))
+    best_stars: Mapped[int]
+    best_accuracy: Mapped[int | None]
+    best_evidence_id: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class PracticeRound(Base):
+    __tablename__ = "practice_rounds"
+    __table_args__ = (
+        CheckConstraint("mode IN ('standard','weak_recovery','arena')", name="ck_practice_round_mode"),
+        CheckConstraint("status IN ('in_progress','completed','abandoned')", name="ck_practice_round_status"),
+        Index("uq_practice_rounds_active_activity", "user_id", "classroom_id", "activity_id", unique=True,
+              sqlite_where=text("activity_id IS NOT NULL AND status = 'in_progress'"),
+              postgresql_where=text("activity_id IS NOT NULL AND status = 'in_progress'")),
+        Index("uq_practice_rounds_active_arena", "user_id", "classroom_id", unique=True,
+              sqlite_where=text("mode = 'arena' AND status = 'in_progress'"),
+              postgresql_where=text("mode = 'arena' AND status = 'in_progress'")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    classroom_id: Mapped[int] = mapped_column(ForeignKey("classrooms.id", ondelete="CASCADE"), index=True)
+    activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), index=True)
+    chapter_id: Mapped[int | None] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"))
+    mode: Mapped[str] = mapped_column(String(24))
+    round_no: Mapped[int] = mapped_column(default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(24), default="in_progress")
+    grants_stars: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    base_round_id: Mapped[str | None] = mapped_column(ForeignKey("practice_rounds.id", ondelete="SET NULL"))
+    filters: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    correct_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    total_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    stars_earned: Mapped[int] = mapped_column(default=0, server_default="0")
+    revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PracticeRoundItem(Base):
+    __tablename__ = "practice_round_items"
+    __table_args__ = (
+        UniqueConstraint("round_id", "position", name="uq_practice_round_position"),
+        CheckConstraint("depth IN (0,1)", name="ck_practice_item_depth"),
+        CheckConstraint("status IN ('unanswered','accepted','wrong')", name="ck_practice_item_status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    round_id: Mapped[str] = mapped_column(ForeignKey("practice_rounds.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    slot_index: Mapped[int]
+    depth: Mapped[int] = mapped_column(default=0, server_default="0")
+    parent_item_id: Mapped[int | None] = mapped_column(ForeignKey("practice_round_items.id", ondelete="SET NULL"))
+    question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"), index=True)
+    knowledge_point_id: Mapped[int | None] = mapped_column(ForeignKey("knowledge_points.id", ondelete="SET NULL"))
+    source_material_id: Mapped[int | None]
+    source_page_no: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(16), default="unanswered", server_default="unanswered")
+    submission_id: Mapped[str | None] = mapped_column(ForeignKey("submissions.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class QuestionExposure(Base):
+    __tablename__ = "question_exposures"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    course_instance_id: Mapped[int] = mapped_column(ForeignKey("course_instances.id", ondelete="CASCADE"), primary_key=True)
+    question_id: Mapped[str] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

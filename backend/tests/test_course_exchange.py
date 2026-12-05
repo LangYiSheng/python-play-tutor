@@ -14,7 +14,7 @@ from app.course_instances import content_mapping
 
 from fixture_instances import clone_current_course
 from app.course_packages.manifest import PackageError
-from app.models import (ActivityProgress, Classroom, CourseInstance, Material, Question, QuestionSecret)
+from app.models import (LearningRecord, Classroom, CourseInstance, Material, Question, QuestionSecret)
 
 
 def test_directory_package_rejects_world_definitions(client, teacher, exchange, tmp_path):
@@ -102,13 +102,23 @@ def test_complete_roundtrip_draft_private_answers_and_repeated_apply(client, db,
     assert chapter_point is not None
     point_stable_id = chapter_point.stable_id or str(chapter_point.id)
     source_activity.content = {**source_activity.content, "knowledge_point_ids": [chapter_point.id]}
-    extra = Material(stable_id="optional-notes", course_instance_id=source.id, owner_id=teacher["id"], title="可选补充", kind="text",
+    extra = Material(stable_id="optional-notes", course_instance_id=source.id, owner_id=teacher["id"], title="可选补充", kind="pdf",
                      status="ready", content={"pages": [{"id": 42, "page_no": 1, "title": "补充", "text": "保留可选要求"}]})
+    from app.materials.storage import get_storage
+    extra.storage_key = "private/optional.pdf"
+    pdf = tmp_path / "optional.pdf"
+    pdf.write_bytes(b"%PDF-1.4\nexample\n%%EOF")
+    get_storage().put(extra.storage_key, pdf)
     db.add(extra)
     db.flush()
     set_material_chapters(db, extra.id, [source_activity.chapter_id])
     link = db.get(MaterialChapter, (extra.id, source_activity.chapter_id))
-    link.required, link.rule, link.order_index = True, {"scope": "count", "count": 1, "minimum_seconds": 4}, 1
+    link.task_role, link.rule, link.order_index = "required", {"scope": "count", "count": 1, "minimum_seconds": 4}, 1
+    from app.material_blocks.models import MaterialInsertedPage
+    from app.content_relations import activity_questions
+    inline = activity_questions(db, source_activity)[0]
+    db.add(MaterialInsertedPage(course_instance_id=source.id, material_id=extra.id, after_page_no=1, title="随堂小测",
+        knowledge_point_id=chapter_point.id, review_page_no=1, config={"question_ids": [inline.id]}))
     db.commit()
     payload = export(client, teacher, source)
     item = preview(client, teacher, target.course_id, payload)
@@ -123,7 +133,7 @@ def test_complete_roundtrip_draft_private_answers_and_repeated_apply(client, db,
     assert imported_activity.content["knowledge_point_ids"] == [maps["knowledge_point"][point_stable_id]]
     assert imported_activity.content["practice_kind"] in {"objective", "programming"}
     link = db.get(MaterialChapter, (maps["material"]["optional-notes"], imported_activity.chapter_id))
-    assert link.required and link.order_index == 1 and link.rule == {"scope":"count","count":1,"minimum_seconds":4}
+    assert link.task_role == "required" and link.order_index == 1 and link.rule == {"scope":"count","count":1,"minimum_seconds":4}
     assert "unassigned-draft" in maps["question"]
     question = db.get(Question, maps["question"]["unassigned-draft"])
     assert question.status == "draft" and question.source_type == "ai_generated"
@@ -141,7 +151,7 @@ def test_complete_roundtrip_draft_private_answers_and_repeated_apply(client, db,
     for kind in bundles[0]["data"]:
         assert sorted(bundles[0]["data"][kind], key=lambda row: row["id"]) == sorted(bundles[1]["data"][kind], key=lambda row: row["id"]), kind
     assert bundles[0]["secrets"] == bundles[1]["secrets"]
-    assert not db.scalars(select(ActivityProgress).where(ActivityProgress.classroom_id == target.id)).all()
+    assert not db.scalars(select(LearningRecord).where(LearningRecord.classroom_id == target.id)).all()
 
 
 def test_revision_conflict_and_wrong_class_preview_rejected(client, db, teacher, exchange):
@@ -321,8 +331,8 @@ def test_history_blocks_course_replacement_and_removal(client, db, teacher, stud
     import yaml
     source, _ = exchange
     maps = content_mapping(db, source)
-    db.add(ActivityProgress(user_id=student["id"], classroom_id=db.scalar(select(Classroom.id).where(Classroom.course_id == source.id)),
-                            activity_id=maps["activity"]["ch1-practice"], visited_pages=[10715]))
+    db.add(LearningRecord(user_id=student["id"], classroom_id=db.scalar(select(Classroom.id).where(Classroom.course_id == source.id)),
+                            activity_id=maps["activity"]["ch1-practice"], data={"visited_pages":[10715]}))
     db.commit()
     original = export(client, teacher, source)
     def replace(entries):
@@ -389,7 +399,7 @@ def test_request_id_deduplicates_across_new_previews(client, db, teacher, exchan
     assert duplicate.json()["revision"] == result.json()["revision"]
 
 
-def test_assessment_question_order_locked_by_formal_attempt(client, db, teacher, student, exchange):
+def test_assessment_question_order_can_change_with_existing_draft(client, db, teacher, student, exchange):
     import yaml
     from app.models import AssessmentAttempt
     source, _ = exchange
@@ -405,8 +415,12 @@ def test_assessment_question_order_locked_by_formal_attempt(client, db, teacher,
                     row["question_ids"] = list(reversed(row["question_ids"]))
                     entries[name] = yaml.safe_dump(row).encode()
     item = preview(client, teacher, source.id, rewrite_archive(export(client, teacher, source), edit))
-    assert not item["can_apply"]
-    assert any(row["kind"] == "activity" and row["affected_records"] == 1 for row in item["learning_impact"])
+    assert item["can_apply"]
+    saved = apply(client, teacher, source.id, item)
+    assert saved.status_code == 200, saved.text
+    db.expire_all()
+    attempt = db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.activity_id == maps["activity"]["ch1-assessment"]))
+    assert attempt.state == "draft" and len(attempt.question_ids) > 0
 
 
 def test_preview_resource_is_portable_and_storage_keys_are_private(client, db, teacher, exchange, tmp_path):
@@ -420,6 +434,9 @@ def test_preview_resource_is_portable_and_storage_keys_are_private(client, db, t
     rendered.write_bytes(b"%PDF-1.7\nprivate conversion test")
     get_storage().put("private/original.ppt", original)
     get_storage().put("private/preview.pdf", rendered)
+    from app.models import MaterialChapter
+    for link in db.scalars(select(MaterialChapter).where(MaterialChapter.material_id == material.id)):
+        link.task_role = "optional"
     material.kind, material.storage_key = "presentation", "private/original.ppt"
     material.content = {**material.content, "preview_key": "private/preview.pdf"}
     db.commit()
@@ -948,3 +965,136 @@ def test_personal_package_create_retry_delete_and_access(client, db, teacher, ex
     assert client.delete(base + "/" + package["key"], headers=auth).status_code == 200
     assert client.get(base, headers=auth).json()["items"] == []
     assert db.scalar(select(Question).where(Question.course_instance_id == result["id"])) is not None
+
+
+@pytest.mark.parametrize(("zip_input", "zip_output"), [(False, True), (True, False)])
+def test_offline_format_upgrade(client, teacher, exchange, tmp_path, zip_input, zip_output):
+    import io
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+    import yaml
+
+    source = tmp_path / "format4"
+    with zipfile.ZipFile(io.BytesIO(export(client, teacher, exchange[0]))) as pack:
+        pack.extractall(source)
+    def update_yaml(path, edit):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        edit(data)
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    update_yaml(source / "manifest.yaml", lambda d: (d.update(schema_version=4), d["requires"]["capabilities"].remove("chapter_stars")))
+    update_yaml(source / "curriculum/course.yaml", lambda d: d.update(schema_version=4))
+    (source / "content/inserted-pages.jsonl").unlink()
+    path = source / "content/materials.jsonl"
+    materials = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for m in materials:
+        for task in m["task_points"]:
+            task["required"] = task.pop("task_role") == "required"
+            if m["kind"] in {"video", "text"}:
+                task["rule"] = {"minimum_seconds": 23}
+    path.write_text("".join(json.dumps(m) + chr(10) for m in materials), encoding="utf-8")
+    extra = source / "content/activities/retired.yaml"
+    extra.write_text(yaml.safe_dump({"id": "old-dynamic-code", "kind": "practice", "content": {
+        "practice_kind": "programming", "practice_rules": {"goals": []}}}), encoding="utf-8")
+    with pytest.raises(PackageError, match="格式 5"):
+        load_bundle(source)
+    input_path = source
+    if zip_input:
+        import shutil
+        input_path = Path(shutil.make_archive(str(tmp_path / "legacy"), "zip", source))
+    dest = tmp_path / ("result.zip" if zip_output else "result")
+    script = Path(__file__).resolve().parents[2] / "scripts/upgrade-course-package-v4-to-v5.py"
+    run = subprocess.run([sys.executable, str(script), str(input_path), str(dest)], capture_output=True, check=True)
+    assert json.loads(run.stdout)["removed_programming_activities"] == ["old-dynamic-code"]
+    if zip_output:
+        with zipfile.ZipFile(dest) as pack:
+            dest = tmp_path / "unpacked-result"
+            pack.extractall(dest)
+    assert load_bundle(dest)["manifest"]["schema_version"] == 5 and extra.exists()
+
+
+def test_inserted_page_removal_rechecks_new_attempt_since_preview(client, db, teacher, student, exchange, tmp_path):
+    from app.material_blocks.models import MaterialInsertedPage, MaterialExerciseAttempt
+    from app.content_relations import activity_questions
+    from app.models import Activity
+
+    source, _ = exchange
+    maps = content_mapping(db, source)
+    practice = db.get(Activity, maps["activity"]["ch1-practice"])
+    q = activity_questions(db, practice)[0]
+    from pypdf import PdfWriter
+    from app.materials.storage import get_storage
+    from app.models import MaterialChapter
+    document = tmp_path / "inline-page.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(document)
+    get_storage().put("inline-test/page.pdf", document)
+    material = Material(course_instance_id=source.id, stable_id="inline-material", kind="pdf", title="随堂课件",
+                        status="ready", storage_key="inline-test/page.pdf",
+                        content={"filename": "page.pdf", "pages": [{"id": 1, "page_no": 1}]})
+    db.add(material)
+    db.flush()
+    db.add(MaterialChapter(material_id=material.id, chapter_id=practice.chapter_id, task_role="required", rule={}))
+    room = db.scalar(select(Classroom).where(Classroom.course_id == source.id))
+    page = MaterialInsertedPage(course_instance_id=source.id, material_id=material.id, after_page_no=1,
+                                stable_id="inline-history", title="随堂题", config={"question_ids": [q.id]})
+    db.add(page)
+    db.commit()
+    def remove(entries):
+        entries["content/inserted-pages.jsonl"] = b""
+    bundle = rewrite_archive(export(client, teacher, source), remove)
+    before = preview(client, teacher, source.id, bundle)
+    assert before["can_apply"] and before["diff"]["inserted_pages"]["removed"] == ["inline-history"]
+    attempt = MaterialExerciseAttempt(user_id=student["id"], classroom_id=room.id, chapter_id=practice.chapter_id,
+                                      material_id=material.id, inserted_page_id=page.id, question_id=q.id,
+                                      after_page_no=1, attempt_no=1, answer="A", is_correct=True, idempotency_key="inline-history")
+    db.add(attempt)
+    db.commit()
+    assert apply(client, teacher, source.id, before).status_code == 409
+    after = preview(client, teacher, source.id, bundle)
+    impact = next(item for item in after["learning_impact"] if item["stable_id"] == "inline-history")
+    assert not after["can_apply"] and impact["affected_records"] == 1 and room.name in impact["reason"]
+    db.refresh(attempt)
+    assert attempt.inserted_page_id == page.id and db.get(MaterialInsertedPage, page.id)
+
+
+def test_fixed_round_without_assigned_point_allows_package_update(client, db, teacher, student, exchange):
+    import json
+    import yaml
+    from app.content_relations import activity_questions
+    from app.models import Activity
+    from fixture_rounds import recorded_round
+
+    source, _ = exchange
+    maps = content_mapping(db, source)
+    practice = db.get(Activity, maps["activity"]["ch1-practice"])
+    q = activity_questions(db, practice)[0]
+    room = db.scalar(select(Classroom).where(Classroom.course_id == source.id))
+    round_row = recorded_round(db, user_id=student["id"], classroom_id=room.id, activity_id=practice.id, items=[{"question_id": q.id}])
+    db.commit()
+    def edit(entries):
+        path = "content/questions/questions-001.jsonl"
+        questions = [json.loads(line) for line in entries[path].splitlines()]
+        next(row for row in questions if row["id"] == q.stable_id)["title"] = "更新固定题标题"
+        entries[path] = ("\n".join(json.dumps(row) for row in questions) + "\n").encode()
+    proposal = preview(client, teacher, source.id, rewrite_archive(export(client, teacher, source), edit))
+    assert proposal["can_apply"], proposal["blockers"]
+    assert apply(client, teacher, source.id, proposal).status_code == 200
+    db.refresh(round_row)
+    assert round_row.status == "in_progress"
+
+    def reorder(entries):
+        for path in entries:
+            if path.startswith("content/activities/"):
+                row = yaml.safe_load(entries[path])
+                if row["id"] == practice.stable_id:
+                    assert len(row["question_ids"]) > 1
+                    row["question_ids"].reverse()
+                    entries[path] = yaml.safe_dump(row).encode()
+
+    reordered = preview(client, teacher, source.id, rewrite_archive(export(client, teacher, source), reorder))
+    assert reordered["can_apply"] and apply(client, teacher, source.id, reordered).status_code == 200
+    db.refresh(round_row)
+    assert round_row.status == "abandoned"

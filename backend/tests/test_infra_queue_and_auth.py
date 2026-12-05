@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -56,7 +57,7 @@ def test_alembic_high_concurrency_indexes_and_check(tmp_path):
             ).scalar_one()
             assert "status = 'prepared'" in ddl
 
-        migrate(url, "downgrade", "fa261202aa01")
+        assert "请从迁移前备份恢复旧版章节数据" in migrate(url, "downgrade", "fa261202aa01", check=False).stderr
         migrate(url, "upgrade", "head")
         migrate(url, "check")
     finally:
@@ -636,7 +637,7 @@ def test_login_and_roster_scrypt_run_outside_locks_and_guard_stale_password(tmp_
             return ok
 
         monkeypatch.setattr(auth, "verify_password", racing_verify)
-        with TestClient(app_main.app) as local_client:
+        with closing(TestClient(app_main.app)) as local_client:
             res = local_client.post("/api/auth/login", json={"student_id": "20269901", "password": "old-password-123"})
             assert res.status_code == 401
         monkeypatch.setattr(auth, "verify_password", real_verify)
@@ -654,7 +655,7 @@ def test_login_and_roster_scrypt_run_outside_locks_and_guard_stale_password(tmp_
 
         event.listen(engine, "before_cursor_execute", count_selects)
         try:
-            with TestClient(app_main.app) as local_client:
+            with closing(TestClient(app_main.app)) as local_client:
                 me_res = local_client.get("/api/auth/me", headers={"Authorization": f"Bearer {student_token}"})
                 assert me_res.status_code == 200
                 # 1 SELECT for session+user join, 1 SELECT for TownPreviewStudent in /me endpoint.
@@ -682,7 +683,7 @@ def test_login_and_roster_scrypt_run_outside_locks_and_guard_stale_password(tmp_
 
         monkeypatch.setattr(student_accounts, "hash_password", unlocked_hash)
         batch_50 = [{"student_id": f"20261{i:03d}", "name": f"学生{i}"} for i in range(50)]
-        with TestClient(app_main.app) as local_client:
+        with closing(TestClient(app_main.app)) as local_client:
             created_res = local_client.post(
                 f"/api/teacher/classrooms/{classroom_id}/students",
                 headers={"Authorization": f"Bearer {teacher_token}"},
@@ -748,7 +749,7 @@ def test_join_classroom_uses_shared_course_lock_and_enforces_single_active_class
 
         def join_code(code: str, bar: Barrier) -> int:
             bar.wait()
-            with TestClient(app_main.app) as c:
+            with closing(TestClient(app_main.app)) as c:
                 return c.post("/api/classrooms/join", json={"join_code": code}, headers=headers).status_code
 
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1298,7 +1299,7 @@ def test_roster_50_conflict_atomic_rollback_no_in_lock_scrypt_and_bind_recheck(t
         students_50 = [{"student_id": f"20265{i:03d}", "name": f"新生{i}"} for i in range(49)] + [
             {"student_id": "20265099", "name": "待绑定生"}
         ]
-        with TestClient(app_main.app) as local_client:
+        with closing(TestClient(app_main.app)) as local_client:
             res = local_client.post(f"/api/teacher/classrooms/{c1_id}/students", headers=headers, json={"students": students_50})
             assert res.status_code in {409, 422}
         with factory() as check_db:
@@ -1337,7 +1338,7 @@ def test_roster_50_conflict_atomic_rollback_no_in_lock_scrypt_and_bind_recheck(t
         monkeypatch.setattr(student_accounts, "own_classroom", track_exclusive_own)
         monkeypatch.setattr(student_accounts, "hash_password", forbid_in_lock_hash)
         try:
-            with TestClient(app_main.app) as local_client:
+            with closing(TestClient(app_main.app)) as local_client:
                 res2 = local_client.post(
                     f"/api/teacher/classrooms/{c1_id}/students",
                     headers=headers,
@@ -1388,13 +1389,13 @@ def test_change_password_and_concurrent_logout_mutex(tmp_path, monkeypatch):
             digest = real_hash(password)
             if not logged_out_mid_hash:
                 logged_out_mid_hash = True
-                with TestClient(app_main.app) as logout_client:
+                with closing(TestClient(app_main.app)) as logout_client:
                     out_res = logout_client.post("/api/auth/logout", headers=headers)
                     assert out_res.status_code == 200
             return digest
 
         monkeypatch.setattr(auth, "hash_password", logout_during_new_hash)
-        with TestClient(app_main.app) as local_client:
+        with closing(TestClient(app_main.app)) as local_client:
             pwd_res = local_client.post(
                 "/api/auth/password",
                 headers=headers,
@@ -1790,7 +1791,7 @@ def test_roster_short_legacy_student_disappearing_after_preview_returns_409_not_
             return digest
 
         monkeypatch.setattr(student_accounts, "hash_password", delete_short_during_phase2)
-        with TestClient(app_main.app) as local_client:
+        with closing(TestClient(app_main.app)) as local_client:
             res = local_client.post(
                 f"/api/teacher/classrooms/{room_id}/students",
                 headers=headers,

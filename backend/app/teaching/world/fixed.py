@@ -2,103 +2,25 @@
 from dataclasses import dataclass
 from functools import cached_property
 
-from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.chapter_maps import geometry, land, map_summary, outdoor_reachable
-from app.practice_sessions import lock_learner
-from app.chapter_tasks.service import chapters_state_batch, open_chapters
+from app.db_locks import lock_learner
+from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
+from app.chapter_tasks.override import set_stage_override as set_stage_override
+from app.chapter_tasks.service import open_chapters, pending_amendment
 from app.characters import presentation, world_character
-from app.config import dev_tools_enabled
 from app.course_content.access import authorize_classroom
-from app.models import Chapter, Classroom, PlayerPosition, TownPreviewStudent, User, WorldFlag
+from app.models import Chapter, Classroom, PlayerPosition, User
 from app.platform_roles import roles
 from app.world_config import load_world_config
-
-UNLOCK_BATCH_SIZE = 4
-
-
-def preview_session_hash(user):
-    return getattr(user, "_preview_teacher_token_hash", None)
-
-
-def is_preview_student(db, user, classroom_id):
-    if hasattr(user, "_preview_classroom_id"):
-        return user._preview_classroom_id == classroom_id
-    preview = db.get(TownPreviewStudent, user.id)
-    return preview is not None and preview.classroom_id == classroom_id
-
-
-def demo_pass_enabled(db, user, classroom_id, *, is_preview=None):
-    teacher_hash = preview_session_hash(user)
-    if is_preview is None:
-        is_preview = is_preview_student(db, user, classroom_id)
-    if not teacher_hash or not is_preview:
-        return False
-    return db.get(WorldFlag, (user.id, classroom_id, f"dev_demo_pass:{teacher_hash[:32]}")) is not None
-
-
-def set_demo_pass(db, user, classroom_id, enabled):
-    key = f"dev_demo_pass:{preview_session_hash(user)[:32]}"
-    row = db.get(WorldFlag, (user.id, classroom_id, key))
-    if enabled and row is None:
-        db.add(WorldFlag(user_id=user.id, classroom_id=classroom_id, key=key))
-    elif not enabled and row is not None:
-        db.delete(row)
-
-
-def set_stage_override(db, user_id, classroom_id, chapter_id):
-    db.execute(delete(WorldFlag).where(WorldFlag.user_id == user_id, WorldFlag.classroom_id == classroom_id,
-                                       WorldFlag.key.like("dev_stage_override:%")))
-    if chapter_id is not None:
-        db.add(WorldFlag(user_id=user_id, classroom_id=classroom_id, key=f"dev_stage_override:{chapter_id}"))
-
-
-def dev_override_chapter_id(db, user, classroom_id, open_ids: set[int] | None, *, is_preview: bool | None = None) -> int | None:
-    if is_preview is None:
-        is_preview = is_preview_student(db, user, classroom_id)
-    if not dev_tools_enabled() and not is_preview:
-        return None
-    keys = list(
-        db.scalars(
-            select(WorldFlag.key).where(
-                WorldFlag.user_id == user.id,
-                WorldFlag.classroom_id == classroom_id,
-                WorldFlag.key.like("dev_stage_override:%"),
-            )
-        )
-    )
-    for key in keys:
-        raw = key.split(":", 1)[1]
-        if raw.isdigit() and (open_ids is None or int(raw) in open_ids):
-            return int(raw)
-    return None
-
 
 _dev_override_chapter_id = dev_override_chapter_id
 
 
 def chapter_unlock_status(db, user, room, chapters):
-    """Return unlocked chapter IDs in order and the first incomplete prerequisite per locked chapter."""
-    unlocked_ids: list[int] = []
-    blockers = {}
-    blocker = None
-    chapters_list = list(chapters)
-    for start in range(0, len(chapters_list), UNLOCK_BATCH_SIZE):
-        chunk = chapters_list[start : start + UNLOCK_BATCH_SIZE]
-        if blocker is not None:
-            for chapter in chunk:
-                blockers[chapter.id] = blocker
-            continue
-        states = chapters_state_batch(db, user, room, chunk)
-        for chapter, state in zip(chunk, states, strict=True):
-            if blocker is None:
-                unlocked_ids.append(chapter.id)
-                if any(task["required"] and not task["completed"] for task in state["tasks"]):
-                    blocker = chapter
-            else:
-                blockers[chapter.id] = blocker
-    return unlocked_ids, blockers
+    from app.chapter_tasks.stars import chapter_unlock_status as unlock
+    return unlock(db, user.id, room, chapters)
 
 
 def resolve_player_chapter(chapters, position, unlocked_ids=None):
@@ -133,6 +55,10 @@ class ChapterWorld:
     @property
     def unlocked(self):
         return self.progression[0]
+
+    @cached_property
+    def pending(self):
+        return pending_amendment(self.db, self.user.id, self.room, self.unlocked)
 
     @property
     def blockers(self):
@@ -222,7 +148,12 @@ def resolve_chapter_world(db, user, room, position):
 def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, commit=True):
     if state is None:
         state = load_chapter_world(db, user, classroom_id)
-        relocated_reason = state.outdoor_change()
+        pending = state.pending
+        if pending and not state.demo_pass and (not state.position or state.position.chapter_id != pending["chapter_id"]):
+            state.chapter = next(c for c in state.released if c.id == pending["chapter_id"])
+            relocated_reason = "assessment_amended"
+        else:
+            relocated_reason = state.outdoor_change()
         if relocated_reason:
             state.relocate()
         elif state.position and state.position.map_key == "town_hub":
@@ -234,7 +165,7 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
     fixed = roles(db)
     buildings = {p["building_id"]: {"enabled": True, "unlocked": True, "can_enter": True, "blocked_message": ""}
                  for p in config["portals"] if p.get("building_id")}
-    result = {"demo_pass": state.demo_pass, "story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
+    result = {"demo_pass": state.demo_pass, "pending_amendment": state.pending, "relocated_reason": relocated_reason, "story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
               "unlocked_chapter_ids": state.unlocked,
               "chapter_map": {"chapter_id": current_chapter_id, **map_summary(chapter),
                               "map_compiled": chapter.map_compiled if chapter else None, "relocated_reason": relocated_reason},
@@ -243,6 +174,11 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
               "quests": [], "flags": [], "building_access": buildings, "building_unlock": list(buildings),
               "interactions": [], "chapters": [{"id": c.id, "title": c.title, "available": True, "order_index": c.order_index,
                                                 **map_summary(c)} for c in state.chapters]}
+    if user.role == "student" and not state.demo_pass:
+        from app.chapter_tasks.stars import sync_chapter_progress_state
+        for unlocked in state.released:
+            if unlocked.id in state.unlocked:
+                sync_chapter_progress_state(db, user.id, state.room, unlocked, authorized=True)
     if commit:
         db.commit()
     return result

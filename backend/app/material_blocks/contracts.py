@@ -5,6 +5,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.question_usages import QuestionUsageFields
+
 Kind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
 OBJECTIVE_KINDS = frozenset({"single_choice", "multiple_choice", "boolean", "fill"})
 Answer = str | bool | list[str]
@@ -34,7 +36,6 @@ class PageFields(Request):
     title: str = Field(default="", max_length=200)
     knowledge_point_id: PositiveInteger | None = None
     review_page_no: PositiveInteger | None = None
-    required: bool = False
 
 
 class CreatePage(PageFields):
@@ -59,7 +60,6 @@ class UpdatePage(Request):
     title: str | None = Field(default=None, max_length=200)
     knowledge_point_id: PositiveInteger | None = None
     review_page_no: PositiveInteger | None = None
-    required: bool | None = None
     config: ExerciseConfig | None = None
 
 
@@ -73,14 +73,8 @@ class Reorder(Request):
     items: list[Position]
 
 
-class Required(Request):
-    required: bool
-    page_ids: list[PositiveInteger] | None = None
-
-
 class Recommend(Request):
     questions_per_page: int = Field(default=2, ge=1, le=5)
-    required: bool = False
     randomize: bool = False
 
 
@@ -150,6 +144,7 @@ class BatchApproveRequest(Request):
 
 
 class Submit(Request):
+    chapter_id: PositiveInteger
     classroom_id: PositiveInteger
     question_id: str
     answer: Answer
@@ -166,7 +161,7 @@ class PublicQuestion(BaseModel):
     source_page_no: int | None = None
 
 
-class TeacherQuestion(PublicQuestion):
+class TeacherQuestion(PublicQuestion, QuestionUsageFields):
     status: str
     difficulty: str
     explanation: str
@@ -192,7 +187,6 @@ class PageInfo(BaseModel):
     knowledge_point_id: int | None
     knowledge_point_title: str | None = None
     review_page_no: int | None
-    required: bool
 
 
 class InsertedPageItem(PageInfo):
@@ -204,12 +198,6 @@ class InsertedPageItem(PageInfo):
 class InsertedPages(BaseModel):
     material_id: int
     total_pages: int
-    items: list[InsertedPageItem]
-
-
-class RequiredResult(BaseModel):
-    updated: int
-    required: bool
     items: list[InsertedPageItem]
 
 
@@ -236,13 +224,11 @@ class Recommendation(BaseModel):
     after_page_no: int
     review_page_no: int
     title: str
-    required: bool
     already_exists: bool
     available_ready_count: int
     recommended_questions: list[TeacherQuestion]
     needs_ai_generation: bool
     existing_page_id: int | None = None
-    existing_required: bool | None = None
     existing_title: str | None = None
     existing_after_page_no: int | None = None
     existing_review_page_no: int | None = None
@@ -339,6 +325,13 @@ class StudentPages(BaseModel):
 
 
 class SubmitResult(BaseModel):
+    inline_exercise_total: int
+    inline_exercise_answered: int
+    inline_exercise_correct: int
+    reading_next_star_hint: str | None
+    reading_stars: int
+    chapter_stars_earned: int
+    boss_unlocked: bool
     attempt: AttemptView
     review_page_no: int | None
     knowledge_point_id: int | None

@@ -19,7 +19,9 @@ def launch(client, classroom_id, teacher_headers):
 
 def finish_practice(client, classroom_id, headers):
     move_player(client, headers, classroom_id, "town_hub", 22, 36)
-    result = client.post("/api/submissions", headers=headers, json={
+    from fixture_rounds import open_standard, position
+    opened = open_standard(client, headers, classroom_id)
+    result = client.post("/api/submissions", headers=headers, json={**position(opened, "ch1-computation"),
         "classroom_id": classroom_id, "activity_id": "ch1-practice", "question_id": "ch1-computation",
         "answer": True, "idempotency_key": str(uuid4())})
     assert result.status_code == 201 and result.json()["status"] == "accepted", result.text
@@ -56,7 +58,8 @@ def test_town_preview_persists_real_progress_without_adding_a_roster_member(db, 
     assert saved["player"]["tile_x"] == 22 and "library" in saved["building_unlock"]
     def practice_progress(auth):
         response = client.get(f"/api/chapter-tasks?classroom_id={cid}", headers=auth)
-        return next(t for c in response.json()["chapters"] for t in c["tasks"] if t["id"] == "ch1-practice")["current"]
+        task = next(t for c in response.json()["chapters"] for t in c["tasks"] if t["id"] == "ch1-practice")
+        return (task["round_summary"] or {}).get("correct_count", 0)
     assert practice_progress(reopened_headers) == 1
     roster = client.get(f"/api/teacher/classrooms/{cid}/students", headers=teacher_headers).json()
     assert [row["id"] for row in roster] == [student["id"]]

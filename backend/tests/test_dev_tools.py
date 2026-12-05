@@ -20,7 +20,7 @@ from app.integration_models import AssistantCall, AssistantSession, SubmissionPa
 from app.main import create_app
 from app.models import (
     Activity,
-    ActivityProgress,
+    ChapterProgressState,
     AssessmentAttempt,
     AuthSession,
     BuildingUnlock,
@@ -34,7 +34,7 @@ from app.models import (
     NodeState,
     PlayerPosition,
     PlayerQuest,
-    PracticeSession,
+    PracticeRound,
     StorySession,
     Submission,
     User,
@@ -43,8 +43,8 @@ from app.models import (
 from app.world_config import load_world_config
 
 RESET_PATH = "/api/dev/progress/reset"
-RESET_MODELS = (LearningEvent, NodeState, PlayerQuest, StorySession, MaterialParticipation, MaterialExerciseAttempt, ActivityProgress, LearningRecord,
-                SubmissionPayload, Submission, WorldFlag, PlayerPosition, AssessmentAttempt, BuildingUnlock, PracticeSession)
+RESET_MODELS = (LearningEvent, NodeState, PlayerQuest, StorySession, MaterialParticipation, MaterialExerciseAttempt, ChapterProgressState, LearningRecord,
+                SubmissionPayload, Submission, WorldFlag, PlayerPosition, AssessmentAttempt, BuildingUnlock, PracticeRound)
 
 
 @pytest.fixture
@@ -85,13 +85,13 @@ def add_progress(db, user_id, classroom_id):
         StorySession(user_id=user_id, classroom_id=classroom_id, story_id="first-steps", npc_key="mayor_py",
                      node_id="end", status="ended"),
         MaterialParticipation(user_id=user_id, classroom_id=classroom_id, chapter_id=179, material_id=186, evidence={"pages": [10723]}),
-        MaterialExerciseAttempt(user_id=user_id, classroom_id=classroom_id, material_id=186, after_page_no=1,
+        MaterialExerciseAttempt(user_id=user_id, classroom_id=classroom_id, chapter_id=179, material_id=186, after_page_no=1,
                                 question_id="ch1-abstraction", idempotency_key=str(uuid4()), attempt_no=1, answer="test", is_correct=False),
-        ActivityProgress(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-lesson", visited_pages=[10723], completed=True),
+        ChapterProgressState(user_id=user_id, classroom_id=classroom_id, chapter_id=179),
         LearningRecord(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-lesson", data={"test": True}),
         SubmissionPayload(submission_id=submission.id, cases=[], public_count=0),
         AssessmentAttempt(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-assessment", state="draft"),
-        PracticeSession(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-practice", items=[]),
+        PracticeRound(user_id=user_id, classroom_id=classroom_id, activity_id="ch1-practice", chapter_id=179, mode="standard"),
         WorldFlag(user_id=user_id, classroom_id=classroom_id, key="library_unlocked"),
         BuildingUnlock(user_id=user_id, classroom_id=classroom_id, course_instance_id=course.id, building_id="library"),
         PlayerPosition(user_id=user_id, classroom_id=classroom_id, map_key="library", tile_x=9, tile_y=5, direction="up"),
@@ -152,8 +152,10 @@ def test_reset_is_atomic_scoped_and_repeatable(dev_client, db, student, teacher,
 
     response = dev_client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=student["headers"])
     assert response.status_code == 200, response.text
-    assert response.json() == {"ok": True, "user_id": student["id"], "classroom_id": cid,
-                               "deleted": {model.__tablename__: 1 for model in RESET_MODELS}}
+    outcome = response.json()
+    assert (outcome["ok"], outcome["user_id"], outcome["classroom_id"]) == (True, student["id"], cid)
+    assert all(outcome["deleted"][model.__tablename__] == 1 for model in RESET_MODELS)
+    assert all(value == 0 for table, value in outcome["deleted"].items() if table not in {model.__tablename__ for model in RESET_MODELS})
     db.expire_all()
     assert counts(db) == {model.__tablename__: 2 for model in RESET_MODELS}
     assert counts(db, preserved) == preserved_counts
@@ -167,7 +169,7 @@ def test_reset_is_atomic_scoped_and_repeatable(dev_client, db, student, teacher,
     world = dev_client.get(f"/api/world?classroom_id={cid}", headers=student["headers"]).json()
     assert world["player"] == {**load_world_config()["default_spawn"], "map_revision": 1} and world["flags"] == []
     assert {npc["key"] for npc in world["npcs"]} == {"librarian", "professor", "coach", "mayor"}
-    assert counts(db) == {model.__tablename__: 2 for model in RESET_MODELS}
+    assert counts(db) == {model.__tablename__: 3 if model is ChapterProgressState else 2 for model in RESET_MODELS}
     assert dev_client.get("/api/auth/me", headers=student["headers"]).status_code == 200
 
 
@@ -197,14 +199,14 @@ def test_active_assistant_refuses_reset_and_preserves_audit(dev_client, db, stud
 def test_deletion_failure_rolls_back_every_table(dev_client, db, student, classroom, monkeypatch):
     add_progress(db, student["id"], classroom["id"])
     before = counts(db)
-    original_delete = dev_tools._delete_rows
+    original_delete = dev_tools.delete_rows
 
     def fail_late(session, model, *conditions):
         if model is WorldFlag:
             raise RuntimeError("test-only forced rollback")
         return original_delete(session, model, *conditions)
 
-    monkeypatch.setattr(dev_tools, "_delete_rows", fail_late)
+    monkeypatch.setattr(dev_tools, "delete_rows", fail_late)
     with pytest.raises(RuntimeError, match="test-only forced rollback"):
         dev_client.post(RESET_PATH, json={"classroom_id": classroom["id"], "confirmed": True}, headers=student["headers"])
     assert counts(db) == before

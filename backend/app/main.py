@@ -21,6 +21,7 @@ from app import (
     curriculum,
     dev_tools,
     practice,
+    training_arena,
     student_accounts,
 )
 from app.classrooms import router as classrooms
@@ -106,6 +107,7 @@ def create_app() -> FastAPI:
         world,
         chapter_tasks,
         practice,
+        training_arena,
         assistant,
         storage,
         platform_roles,

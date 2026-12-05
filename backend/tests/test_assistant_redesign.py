@@ -86,6 +86,11 @@ def test_delta_and_prompt_have_stable_prefix():
 def test_current_question_only_and_client_run_is_not_evidence(client, db, student, classroom):
     q = make_question(db, chapter_ids=[179], activity_id="ch1-practice", id="python-helper", title="测试代码", kind="python",
                       prompt="输出名字", samples=[{"input": "小林", "output": "小林"}], source={})
+    from app.models import Activity
+    from app.content_relations import set_activity_questions
+    activity = db.get(Activity, "ch1-practice")
+    activity.content = {**activity.content, "practice_kind": "programming"}
+    set_activity_questions(db, activity.id, [q.id])
     db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-practice", question_id=q.id,
                       idempotency_key="helper-current", status="wrong_answer", code="print('old')", feedback={"passed_count": 0}))
     db.commit()
@@ -127,11 +132,13 @@ def test_practice_assistant_sees_only_personal_goals_and_assigned_questions(clie
     db.commit()
 
     cid = classroom["id"]
+    from fixture_rounds import open_standard, position
+    round_payload = open_standard(client, student["headers"], cid, activity.id)
     opened = client.get(f"/api/activities/{activity.id}?classroom_id={cid}", headers=student["headers"])
     assert opened.status_code == 200, opened.text
     [assigned] = opened.json()["questions"]
     submitted = client.post("/api/submissions", headers=student["headers"], json={
-        "classroom_id": cid, "activity_id": activity.id, "question_id": assigned["id"],
+        "classroom_id": cid, "activity_id": activity.id, "question_id": assigned["id"], **position(round_payload, assigned["id"]),
         "mode": "submit", "idempotency_key": "personal-help", "answer": "wrong"})
     assert submitted.status_code == 201, submitted.text
 
@@ -140,20 +147,15 @@ def test_practice_assistant_sees_only_personal_goals_and_assigned_questions(clie
     session, activity = assistant.authorized_session(db, user, sid)
     def ask(key):
         return assistant.build_context(db, user, session, activity,
-                                       MessageInput(message="怎样继续？", state={"question_id": key}))
+                                       MessageInput(message="怎样继续？", state={"question_id": key, **position(round_payload, assigned["id"])}))
     data = ask(assigned["id"])
-    snapshot = data["snapshot"]
-    assert snapshot["活动进度"] == "已通过 0 / 2 题"
-    assert snapshot["当前知识点"] == "整数运算" and "填空" in snapshot["知识点目标"]
-    assert snapshot["待订正题数"] == 1 and snapshot["当前题订正"] == "可以立即订正"
-    tools = {tool.name: tool for tool in build_tools(data, {})}
-    directory = tools["list_activity_questions"].invoke({})
-    assert directory["total"] == 2 and directory["items"][1]["appended"]
-    assert "error" in tools["read_activity_question"].invoke({"question_no": 3})
+    assert data["current_question"]["id"] == assigned["id"]
+    assert len(data["activity"]["questions"]) == 2
+    assert data["submission"]["status"] == "wrong_answer"
     [unassigned] = pool - {q["id"] for q in data["activity"]["questions"]}
     assert unassigned not in json.dumps(data, ensure_ascii=False)
-    assert "private-answer" not in json.dumps(data)
-    with pytest.raises(Exception, match="当前活动"):
+    assert all("answer" not in question for question in data["activity"]["questions"])
+    with pytest.raises(Exception, match="题位"):
         ask(unassigned)
 
 
@@ -303,7 +305,9 @@ def test_student_material_exposes_digest_titles_and_practice_assistant_links_sou
     sid = create_session(client, student, classroom, "ch1-practice").json()["id"]
     user = db.get(User, student["id"])
     session, activity = assistant.authorized_session(db, user, sid)
-    ctx = assistant.build_context(db, user, session, activity, MessageInput(message="给点提示", state={"question_id": q.id}))
+    from fixture_rounds import open_standard, position
+    opened = open_standard(client, student["headers"], classroom["id"])
+    ctx = assistant.build_context(db, user, session, activity, MessageInput(message="给点提示", state={"question_id": q.id, **position(opened, q.id)}))
     assert ctx["current_page"]["page_no"] == 6
     assert "手动式计算工具：中国算盘" in ctx["snapshot"]["关联课件页"]
     assert "上二珠下五珠" in ctx["snapshot"]["关联课件内容"]

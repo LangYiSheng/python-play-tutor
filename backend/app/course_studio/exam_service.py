@@ -5,13 +5,16 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from copy import deepcopy
+from itertools import batched
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..question_usages import empty_usage, question_usages
 from ..auth import as_utc
 from ..models import Chapter, KnowledgePoint, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
 from ..teacher_scope import new_stable_id
@@ -58,24 +61,24 @@ def _objective_pool(
     if not ch_ids:
         return [], 0, label_map
 
+    chapter_links = select(QuestionChapter.question_id).where(QuestionChapter.chapter_id.in_(ch_ids))
     q_stmt = select(Question).where(
+        Question.id.in_(chapter_links),
         Question.course_instance_id == instance_id,
         Question.status != "disabled",
         Question.kind.in_(list(exercise_store.REBORN_TO_STUDIO)),
     )
-    if user is not None and user.role != "admin":
-        q_stmt = q_stmt.where(Question.owner_id.is_(None) | (Question.owner_id == user.id))
-    elif owner_filter_id is not None:
-        q_stmt = q_stmt.where(Question.owner_id.is_(None) | (Question.owner_id == owner_filter_id))
-
+    kp_stmt = select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id.in_(ch_ids))
+    owner = user.id if user is not None and user.role != "admin" else owner_filter_id
+    if owner is not None:
+        q_stmt = q_stmt.where(Question.owner_id.is_(None) | (Question.owner_id == owner))
+        kp_stmt = kp_stmt.where(KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == owner))
     questions = list(db.scalars(q_stmt.order_by(Question.id)))
-    kp_rows = list(
-        db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id.in_(ch_ids)))
-    )
-    qids = [q.id for q in questions]
-    if not qids:
+    kp_rows = list(db.scalars(kp_stmt))
+    if not questions:
         return [], len(kp_rows), label_map
 
+    qids = q_stmt.with_only_columns(Question.id).correlate(None)
     secrets = {s.question_id: s for s in db.scalars(select(QuestionSecret).where(QuestionSecret.question_id.in_(qids)))}
     q_ch_map: dict[str, list[int]] = defaultdict(list)
     for qid, cid in db.execute(
@@ -131,6 +134,26 @@ def _exam_to_engine_dict(row: CourseStudioExam) -> dict[str, Any]:
         "createdAt": as_utc(row.created_at).isoformat(),
         "updatedAt": as_utc(row.updated_at).isoformat(),
     }
+
+
+def _exam_responses(db: Session, user: User, instance_id: int, rows: Iterable[CourseStudioExam]) -> list[dict[str, Any]]:
+    exams = [_exam_to_engine_dict(row) for row in rows]
+    source_ids = {q["sourceId"] for exam in exams for variant in exam["variants"].values()
+                  for q in variant.get("questions", []) if q.get("sourceId")}
+    key = func.coalesce(Question.stable_id, Question.id)
+    visible = adapter.visible_query(Question, instance_id, user).with_only_columns(key, Question.id)
+    runtime_ids = {}
+    for batch in batched(source_ids, 500):
+        runtime_ids.update(db.execute(visible.where(key.in_(batch))).all())
+    usage = question_usages(db, instance_id, user, runtime_ids.values())
+    missing = empty_usage()
+    for exam in exams:
+        exam["variants"] = {
+            name: {**variant, "questions": [
+                {**q, **usage.get(runtime_ids.get(q.get("sourceId")), missing)} for q in variant.get("questions", [])
+            ]} for name, variant in exam["variants"].items()
+        }
+    return exams
 
 
 def _normalize_blueprint_sections(sections: Sequence[Any]) -> list[dict[str, Any]]:
@@ -213,7 +236,7 @@ def create_exam(db: Session, user: User, course_id: int, body: ExamGenerateReque
     db.add(row)
     adapter.commit_course_content(db, instance_id)
     db.refresh(row)
-    return _exam_to_engine_dict(row)
+    return _exam_responses(db, user, instance_id, [row])[0]
 
 
 def enqueue_fill_gaps(db: Session, user: User, course_id: int, body: ExamFillGapsRequest) -> CourseStudioJob:
@@ -364,7 +387,7 @@ def list_exams(db: Session, user: User, course_id: int) -> list[dict[str, Any]]:
     rows = db.scalars(
         select(CourseStudioExam).where(CourseStudioExam.course_instance_id == instance_id).order_by(CourseStudioExam.created_at.desc(), CourseStudioExam.id.desc())
     )
-    return [_exam_to_engine_dict(r) for r in rows]
+    return _exam_responses(db, user, instance_id, rows)
 
 
 def _load_exam_row(db: Session, instance_id: int, exam_id: str) -> CourseStudioExam:
@@ -376,7 +399,7 @@ def _load_exam_row(db: Session, instance_id: int, exam_id: str) -> CourseStudioE
 
 def get_exam(db: Session, user: User, course_id: int, exam_id: str) -> dict[str, Any]:
     instance_id = teacher_instance_id(db, user, course_id)
-    return _exam_to_engine_dict(_load_exam_row(db, instance_id, exam_id))
+    return _exam_responses(db, user, instance_id, [_load_exam_row(db, instance_id, exam_id)])[0]
 
 
 def _live_pool_for_exam(db: Session, user: User, instance_id: int, row: CourseStudioExam) -> tuple[list[dict[str, Any]], int]:
@@ -406,7 +429,7 @@ def patch_exam(db: Session, user: User, course_id: int, exam_id: str, body: Exam
     row = _load_exam_row(db, instance_id, exam_id)
     pool, total_kps = _live_pool_for_exam(db, user, instance_id, row)
     try:
-        updated = exams_engine.apply_exam_patch(_exam_to_engine_dict(row), body.model_dump(exclude_unset=True), pool, total_course_kps=total_kps)
+        updated = exams_engine.apply_exam_patch(deepcopy(_exam_to_engine_dict(row)), body.model_dump(exclude_unset=True), pool, total_course_kps=total_kps)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -421,7 +444,7 @@ def patch_exam(db: Session, user: User, course_id: int, exam_id: str, body: Exam
     row.variants, row.stats = updated["variants"], updated["stats"]
     adapter.commit_course_content(db, instance_id)
     db.refresh(row)
-    return _exam_to_engine_dict(row)
+    return _exam_responses(db, user, instance_id, [row])[0]
 
 
 def delete_exam(db: Session, user: User, course_id: int, exam_id: str) -> dict[str, bool]:
@@ -437,9 +460,12 @@ def list_exam_candidates(db: Session, user: User, course_id: int, exam_id: str, 
     row = _load_exam_row(db, instance_id, exam_id)
     pool, _ = _live_pool_for_exam(db, user, instance_id, row)
     try:
-        return exams_engine.find_candidates(_exam_to_engine_dict(row), variant, uid, pool)
+        candidates = exams_engine.find_candidates(_exam_to_engine_dict(row), variant, uid, pool)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    runtime_ids = {item["id"]: item["runtime_id"] for item in pool}
+    usage = question_usages(db, instance_id, user, (runtime_ids[item["id"]] for item in candidates))
+    return [{**item, **usage[runtime_ids[item["id"]]]} for item in candidates]
 
 
 def export_exam(

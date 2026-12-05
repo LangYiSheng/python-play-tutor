@@ -23,7 +23,7 @@ from sqlalchemy import select, text
 
 from .content_relations import material_in_chapter, set_material_chapters
 from .db import SessionLocal
-from .models import Chapter, Material
+from .models import Chapter, Material, MaterialChapter
 from app.materials.storage import get_storage, storage_root
 
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
@@ -273,6 +273,8 @@ def import_media(db, archive, *, source_root, storage=None):
                 content.pop("preview_key", None)
                 material.kind, material.storage_key, material.status, material.error = "pdf", item.key, "ready", None
                 material.content = content
+                for link in db.scalars(select(MaterialChapter).filter_by(material_id=material.id, task_role="reference")):
+                    link.task_role, link.rule = "required", {"scope": "all"}
             for video_id, video in videos.items():
                 item = staged[f"course-pack-43/videos/{video['file']}"]
                 material = video_targets[video_id]

@@ -1,12 +1,10 @@
 """Read teacher chapter and knowledge-point catalogues."""
 
 from app.chapter_maps import map_summary
-from app.course_content.resources import resource_payload
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.practice_rules import without_legacy_retry_interval
 from app.models import Activity, ActivityQuestion, Chapter, KnowledgePoint, Npc, Question, User
 from app.teacher_scope import teacher_instance_id
 
@@ -57,7 +55,7 @@ def point_page(db, user, course_id, page, size, search, chapter_id):
 def teacher_courses(db: Session, user: User, course_id: int | None = None, view="full"):
     instance_id = teacher_instance_id(db, user, course_id)
     chapters = [
-        {"id": c.id, "title": c.title, "order_index": c.order_index, "owner_id": c.owner_id, **map_summary(c)}
+        {"id": c.id, "title": c.title, "order_index": c.order_index, "boss_star_threshold": c.content.get("boss_star_threshold"), "owner_id": c.owner_id, **map_summary(c)}
         for c in db.scalars(
             select(Chapter)
             .where(Chapter.course_instance_id == instance_id)
@@ -88,10 +86,9 @@ def teacher_courses(db: Session, user: User, course_id: int | None = None, view=
                 "practice_kind": a.content.get("practice_kind", "objective") if a.kind == "practice" else None,
                 "required": a.kind == "assessment" or a.content.get("required", True),
                 "order_index": a.content.get("order_index", 0),
-                "resources": [resource_payload(row) for row in a.resources],
                 "owner_id": a.owner_id,
                 "knowledge_point_ids": a.content.get("knowledge_point_ids", []),
-                "practice_rules": without_legacy_retry_interval(a.content.get("practice_rules")),
+                "practice_rules": a.content.get("practice_rules"),
                 "published": a.content.get("published", True),
                 "question_ids": by_activity.get(a.id, []),
             }

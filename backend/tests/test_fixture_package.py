@@ -31,10 +31,11 @@ def test_fixture_package_isolated_and_paused(tmp_path, monkeypatch):
     unpack_archive(destination, directory)
     bundle = load_bundle(directory)
     assert bundle["manifest"]["package_id"] == "offline-test"
-    assert bundle["manifest"]["schema_version"] == 4
+    assert bundle["manifest"]["schema_version"] == 5
     assert not {"releases", "prerequisites"} & bundle["course"].keys()
     assert not {"npc", "story", "quest"} & bundle["data"].keys()
-    assert any(task["required"] for row in bundle["data"]["material"] for task in row["task_points"])
+    assert bundle["data"]["material"]
+    assert all(task["task_role"] == "reference" and not task["rule"] for row in bundle["data"]["material"] for task in row["task_points"])
     practices = [a for a in bundle["data"]["activity"] if a["kind"] == "practice"]
     assert practices and all(a["content"]["practice_kind"] in {"objective", "programming"} for a in practices)
     assert "users" not in bundle and "student" not in bundle

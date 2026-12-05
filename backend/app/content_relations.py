@@ -1,6 +1,6 @@
 """One source for current content associations; callers own authorization and commits."""
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from .models import (
     Activity,
@@ -9,6 +9,7 @@ from .models import (
     KnowledgePoint,
     Material,
     MaterialChapter,
+    PracticeRound,
     Question,
     QuestionChapter,
     QuestionKnowledgePoint,
@@ -57,12 +58,13 @@ def _validate_ids(db, parent, parent_id, model, ids):
         raise ValueError("引用的内容不存在或不属于同一班级课程")
 
 
-def set_material_chapters(db, material_id, ids, *, required_by_default=False):
+def set_material_chapters(db, material_id, ids):
     _validate_ids(db, Material, material_id, Chapter, ids)
+    reading = db.get(Material, material_id).kind in {"pdf", "presentation"}
     existing = set(material_chapter_ids(db, material_id))
     db.execute(delete(MaterialChapter).where(MaterialChapter.material_id == material_id, MaterialChapter.chapter_id.not_in(ids)))
-    db.add_all(MaterialChapter(material_id=material_id, chapter_id=key, required=required_by_default,
-                               rule={"scope": "all"} if required_by_default else {})
+    db.add_all(MaterialChapter(material_id=material_id, chapter_id=key, task_role="required" if reading else "reference",
+                               rule={"scope": "all"} if reading else {})
                for key in ids if key not in existing)
     db.flush()
 
@@ -84,6 +86,14 @@ def set_question_knowledge_points(db, question_id, ids):
 def set_activity_questions(db, activity, ids):
     activity_id = activity.id if isinstance(activity, Activity) else activity
     _validate_ids(db, Activity, activity_id, Question, ids)
+    current_ids = list(db.scalars(select(ActivityQuestion.question_id).filter_by(activity_id=activity_id)
+                                  .order_by(ActivityQuestion.order_index, ActivityQuestion.question_id)))
+    if list(ids) == current_ids:
+        return
+    definition = activity if isinstance(activity, Activity) else db.get(Activity, activity_id)
+    if definition.kind == "practice" and not definition.content.get("practice_rules"):
+        db.execute(update(PracticeRound).where(PracticeRound.activity_id == activity_id, PracticeRound.status == "in_progress")
+                   .values(status="abandoned", revision=PracticeRound.revision + 1))
     db.execute(delete(ActivityQuestion).where(ActivityQuestion.activity_id == activity_id))
     db.add_all(ActivityQuestion(activity_id=activity_id, question_id=key, order_index=index) for index, key in enumerate(ids))
     db.flush()

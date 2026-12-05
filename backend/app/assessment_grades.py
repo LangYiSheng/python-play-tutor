@@ -39,17 +39,6 @@ def status_signature(
     return sha256(joined.encode("utf-8")).hexdigest()[:16]
 
 
-def legacy_assessment_locked(
-    question_ids: Sequence[str],
-    statuses_by_qid: Mapping[str, str | None],
-) -> bool:
-    matched = [st for qid in question_ids if (st := statuses_by_qid.get(qid)) is not None]
-    if not matched:
-        return False
-    pending = any(st not in GRADED for st in matched)
-    return pending or len(matched) == len(question_ids)
-
-
 def evaluate_assessment_summary(
     question_ids: Sequence[str],
     statuses_by_qid: Mapping[str, str | None],
@@ -97,26 +86,20 @@ def resolve_assessment_state(
     attempt_submission_ids: Mapping[str, str] | None,
     fixed_question_ids: Sequence[str],
     submission_status_by_id: Mapping[str, str | None],
-    legacy_status_by_qid: Mapping[str, str | None],
     *,
     binding_valid: bool = True,
     submission_status_by_qid_sid: Mapping[tuple[str, str], str | None] | None = None,
-) -> tuple[list[str], dict[str, str | None], bool, bool]:
-    """Resolve question order, per-question status map, locked flag, and legacy flag."""
-    if attempt_state in {"submitted", "legacy"}:
+) -> tuple[list[str], dict[str, str | None], bool]:
+    """Resolve a paper using only its bound submissions."""
+    if attempt_state == "submitted":
         qids = list(attempt_question_ids or ())
         sub_map = attempt_submission_ids or {}
         if submission_status_by_qid_sid is not None:
             statuses = {qid: submission_status_by_qid_sid.get((qid, sid)) for qid, sid in sub_map.items()}
         else:
             statuses = {qid: submission_status_by_id.get(sid) for qid, sid in sub_map.items()}
-        return qids, statuses, True, attempt_state == "legacy"
-    qids = list(fixed_question_ids)
-    if not binding_valid:
-        return qids, {}, False, False
-    statuses = {qid: st for qid in qids if (st := legacy_status_by_qid.get(qid)) is not None}
-    locked = legacy_assessment_locked(qids, statuses)
-    return qids, statuses, locked, locked
+        return qids, statuses, True
+    return list(fixed_question_ids), {}, False
 
 
 def practice_completed(

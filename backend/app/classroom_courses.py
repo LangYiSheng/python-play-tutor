@@ -18,7 +18,7 @@ from .integration_models import AssistantCall
 from .course_studio.jobs import has_active_course_jobs
 from .course_studio.models import CourseStudioExam
 from .models import (
-    Activity, ActivityMaterial, ActivityQuestion, AssessmentAttempt, Chapter, Classroom, CourseInstance, KnowledgePoint, Material,
+    Activity, ActivityQuestion, AssessmentAttempt, Chapter, Classroom, CourseInstance, KnowledgePoint, Material,
     MaterialChapter, MaterialParticipation, Membership, Question, QuestionChapter, QuestionKnowledgePoint, Submission,
     TownPreviewStudent, User, now,
 )
@@ -66,22 +66,27 @@ def create_course(body: Name, db: Db, user: Teacher):
     return instance_payload(course)
 
 
+def detail_payload(db, user, course):
+    from app.course_content.catalog import teacher_courses
+    return {**instance_payload(course), **teacher_courses(db, user, course.id, view="chapters")}
+
+
 @router.get("/{course_id}")
 def get_course(course_id: int, db: Db, user: Teacher):
-    return instance_payload(own_course(db, user, course_id))
+    return detail_payload(db, user, own_course(db, user, course_id))
 
 
 @router.patch("/{course_id}")
 def rename_course(course_id: int, body: Rename, db: Db, user: Teacher):
     course = own_course(db, user, course_id, exclusive=True)
     if course.name == body.name:
-        return instance_payload(course)
+        return detail_payload(db, user, course)
     if course.revision != body.expected_revision:
         raise HTTPException(409, "课程已更新，请刷新后重新修改名称")
     course.name = body.name
     course.revision += 1
     db.commit()
-    return instance_payload(course)
+    return detail_payload(db, user, course)
 
 
 def _course_rows(model, course_id):
@@ -169,9 +174,6 @@ def _deletion_blocker(db, course_id, classroom_ids):
         select(QuestionKnowledgePoint.question_id).where(
             or_(QuestionKnowledgePoint.knowledge_point_id.in_(points) & QuestionKnowledgePoint.question_id.not_in(questions),
                 QuestionKnowledgePoint.question_id.in_(questions) & QuestionKnowledgePoint.knowledge_point_id.not_in(points))),
-        select(ActivityMaterial.activity_id).where(
-            or_(ActivityMaterial.activity_id.in_(activities) & ActivityMaterial.material_id.not_in(materials),
-                ActivityMaterial.material_id.in_(materials) & ActivityMaterial.activity_id.not_in(activities))),
         select(ActivityQuestion.activity_id).where(
             or_(ActivityQuestion.activity_id.in_(activities) & ActivityQuestion.question_id.not_in(questions),
                 ActivityQuestion.question_id.in_(questions) & ActivityQuestion.activity_id.not_in(activities))),

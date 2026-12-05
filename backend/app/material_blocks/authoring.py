@@ -284,31 +284,37 @@ def generate_batch(cat: Catalog, body: c.BatchDraftRequest) -> c.BatchDrafts:
 
 
 def approve_batch(cat: Catalog, user: User, body: c.BatchApproveRequest) -> c.BatchApproval:
-    created_questions: list[c.TeacherQuestion] = []
-    saved_pages: list[c.InsertedPageItem] = []
+    created_ids: list[str] = []
+    saved_ids: list[int] = []
     seen_page_ids: set[int] = set()
     for item_idx, item in enumerate(body.items):
         target = cat.resolve_batch_target(item, seen_page_ids)
-        approval = _approve_page(cat, user, item, target, request_id=body.request_id, item_idx=item_idx)
-        created_questions.extend(approval.created_questions)
-        saved_pages.append(approval.inserted_page)
-        seen_page_ids.add(approval.inserted_page.id)
+        saved, ids = _approve_page(cat, user, item, target, request_id=body.request_id, item_idx=item_idx)
+        created_ids.extend(ids)
+        saved_ids.append(saved.id)
+        seen_page_ids.add(saved.id)
+    items = cat.listing().items
+    pages = {p.id: p for p in items}
+    questions = {q.id: q for pid in saved_ids for q in pages[pid].questions}
     return c.BatchApproval(
-        created_questions=created_questions,
-        created_pages=saved_pages,
-        items=cat.listing().items,
+        created_questions=[questions[qid] for qid in created_ids],
+        created_pages=[pages[pid] for pid in saved_ids],
+        items=items,
     )
 
 
 def approve(cat: Catalog, user: User, body: c.Approve) -> c.Approval:
     page = cat.page(body.inserted_page_id) if body.inserted_page_id is not None else None
-    return _approve_page(cat, user, body, page)
+    saved, ids = _approve_page(cat, user, body, page)
+    item = cat.items([saved])[0]
+    by_id = {q.id: q for q in item.questions}
+    return c.Approval(created_questions=[by_id[qid] for qid in ids], inserted_page=item)
 
 
 def _approve_page(
     cat: Catalog, user: User, body: c.Approve, page: MaterialInsertedPage | None,
     *, request_id: str | None = None, item_idx: int = 0,
-) -> c.Approval:
+) -> tuple[MaterialInsertedPage, list[str]]:
     point = cat.point(body.knowledge_point_id)
     chapters = chapter_ids(cat) if point or body.approved_questions else []
     if point and point.chapter_id not in chapters:
@@ -381,4 +387,4 @@ def _approve_page(
         config=c.ExerciseConfig(question_ids=existing + [q.id for q in created]),
     )
     saved = cat.save(data, user, page)
-    return c.Approval(created_questions=list(cat.describe(created).values()), inserted_page=cat.items([saved])[0])
+    return saved, [q.id for q in created]

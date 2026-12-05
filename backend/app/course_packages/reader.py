@@ -6,7 +6,7 @@ import yaml
 from yaml.tokens import AliasToken, AnchorToken
 
 from app.course_instances import MODEL_NAMES
-from app.course_packages.contracts import PACKAGE_MODELS, JSONL_FILES, LIMITS
+from app.course_packages.contracts import INSERTED_PAGES_FILE, PACKAGE_MODELS, JSONL_FILES, LIMITS
 from app.course_packages.manifest import ManifestLoader, PackageError, unique_json_pairs, validate_package
 from app.course_packages.validation import validate_bundle
 from app.models import Question
@@ -42,6 +42,7 @@ def load_bundle(root):
         "assets/index.jsonl",
         "content/secrets/answers.jsonl",
         *JSONL_FILES.values(),
+        INSERTED_PAGES_FILE,
     }
     from app.course_packages.exams import EXAMS_FILE
 
@@ -67,6 +68,7 @@ def load_bundle(root):
             data["question"] = [row for file in sorted((root / "content/questions").glob("*.jsonl")) for row in _load(file, json_lines=True)]
         else:
             data[MODEL_NAMES[model]] = _load(root / path, json_lines=True)
+    data["inserted_pages"] = _load(root / INSERTED_PAGES_FILE, json_lines=True)
     secrets = _load(root / "content/secrets/answers.jsonl", json_lines=True)
     assets = asset_rows
     course = _load(root / "curriculum/course.yaml")

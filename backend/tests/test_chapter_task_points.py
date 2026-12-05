@@ -28,7 +28,7 @@ def test_page_and_time_evidence(monkeypatch):
     material = SimpleNamespace(id=1, title="课件", kind="pdf", status="ready", content={"pages": [
         {"id": 33, "page_no": 1}, {"id": 19, "page_no": 2}, {"id": 47, "page_no": 3}]})
     rule = {"scope": "count", "count": 2, "minimum_seconds": 10}
-    link = SimpleNamespace(chapter_id=1, required=True, rule=rule)
+    link = SimpleNamespace(chapter_id=1, task_role="required", rule=rule)
     validate_rule(rule, material)
     start = now()
     state = {}
@@ -77,7 +77,7 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     student_h, teacher_h = student["headers"], teacher["headers"]
     query = f"?classroom_id={room.id}"
     course_path = f"/api/teacher/courses/{course.id}"
-    material_path = f"{course_path}/chapters/{chapter.id}/material-tasks/{pdf.id}"
+    material_path = f"/api/teacher/chapters/{chapter.id}/material-tasks/{pdf.id}"
 
     def publish(key, kind, required=True, coding=False):
         selected = exam_question if kind == "assessment" else python if coding else question
@@ -101,11 +101,12 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     exercise = {"classroom_id": room.id, "activity_id": objective, "question_id": question.id,
                 "idempotency_key": "attempt-0001", "answer": True}
     assert not chapter_tasks()[objective]["locked"]
-    assert client.put(material_path, headers=teacher_h, json={"required": True, "rule": {}}).status_code == 200
-    assert client.post("/api/submissions", headers=student_h, json=exercise).status_code == 403
+    assert client.put(material_path, headers=teacher_h, json={"task_role": "required", "rule": {}}).status_code == 200
+    from fixture_rounds import open_standard, position
+    exercise.update(position(open_standard(client, student_h, room.id, objective), question.id))
     assert client.get(f"/api/activities/{exam}/assessment" + query, headers=student_h).status_code == 403
-    beat_url = f"/api/chapters/{chapter.id}/materials/{pdf.id}/participation" + query
-    beat = {"page_id": 999, "session_id": "pdf", "visible": True, "sequence": 1}
+    beat_url = "/api/chapter-tasks/reading/heartbeat"
+    beat = {"classroom_id": room.id, "chapter_id": chapter.id, "material_id": pdf.id, "page_id": 999, "session_id": "pdf", "visible": True, "sequence": 1}
     start = now()
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start)
     assert client.post(beat_url, headers=student_h, json=beat).status_code == 200
@@ -115,7 +116,7 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
     assert not chapter_tasks()[optional]["locked"]
     response = client.post("/api/submissions", headers=student_h, json=exercise)
     assert response.status_code == 201, response.text
-    assert chapter_tasks()[exam]["locked"]
+    assert not chapter_tasks()[exam]["locked"]
     coding = {"classroom_id": room.id, "activity_id": programming, "question_id": python.id, "code": "print(1)",
               "idempotency_key": "code-attempt-0001", "browser_cases": [{"input": "", "output": "1", "stdout": "1", "stderr": ""}]}
     result = client.post("/api/submissions", headers=student_h, json=coding)
@@ -136,18 +137,16 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
                           content={"pages": [{"id": 891, "page_no": 1}]})
     db.add(supplement)
     db.commit()
-    addition = f"{course_path}/chapters/{chapter.id}/material-tasks/{supplement.id}"
-    assert client.put(addition, headers=teacher_h, json={"required": True}).status_code == 200
+    addition = f"/api/teacher/chapters/{chapter.id}/material-tasks/{supplement.id}"
+    assert client.put(addition, headers=teacher_h, json={"task_role": "required"}).status_code == 200
     states = chapter_tasks()
-    assert states[objective]["completed"] and states[exam]["completed"] and states[exam2]["locked"] and states[optional]["locked"]
+    assert states[objective]["completed"] and states[exam]["completed"] and not states[exam2]["locked"] and not states[optional]["locked"]
     assert client.get(paper_url + query, headers=student_h).json()["score"] == 0
-    assert client.put(second_paper_url, headers=student_h, json=draft).status_code == 403
     resubmission = {**paper, "idempotency_key": "second-exam-attempt"}
-    assert client.post(second_paper_url + "/submit", headers=student_h, json=resubmission).status_code == 403
-    extra_path = f"/api/chapters/{chapter.id}/materials/{supplement.id}/participation" + query
-    assert client.post(extra_path, headers=student_h, json={**beat, "page_id": 891}).status_code == 200
+    extra_path = "/api/chapter-tasks/reading/heartbeat"
+    assert client.post(extra_path, headers=student_h, json={**beat, "material_id": supplement.id, "page_id": 891}).status_code == 200
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=4))
-    assert client.post(extra_path, headers=student_h, json={**beat, "page_id": 891, "sequence": 2, "visible": False}).json()["completed"]
+    assert client.post(extra_path, headers=student_h, json={**beat, "material_id": supplement.id, "page_id": 891, "sequence": 2, "visible": False}).json()["completed"]
     restored = client.get(second_paper_url + query, headers=student_h)
     assert restored.json()["revision"] == saved.json()["revision"]
     assert restored.json()["answers"] == saved.json()["answers"]
@@ -157,21 +156,21 @@ def test_chapter_changes_gate_saved_pages_and_existing_attempts(client, db, teac
 
     # A second chapter may use this same document with an independent rule and evidence.
     second = chapters[1]
-    other_material_path = f"{course_path}/chapters/{second.id}/material-tasks/{pdf.id}"
-    assert client.put(other_material_path, headers=teacher_h, json={"required": True}).status_code == 200
+    other_material_path = f"/api/teacher/chapters/{second.id}/material-tasks/{pdf.id}"
+    assert client.put(other_material_path, headers=teacher_h, json={"task_role": "required"}).status_code == 200
     second_state = client.get("/api/chapter-tasks" + query, headers=student_h).json()["chapters"][1]
-    assert len(second_state["tasks"]) == 1 and not second_state["completed"]
-    second_beat = f"/api/chapters/{second.id}/materials/{pdf.id}/participation" + query
-    assert client.post(second_beat, headers=student_h, json=beat).status_code == 200
+    assert second_state["completed"] and second_state["earned_stars"] == 0
+    assert not second_state["tasks"][0]["completed"]
+    second_beat = "/api/chapter-tasks/reading/heartbeat"
+    assert client.post(second_beat, headers=student_h, json={**beat, "chapter_id":second.id}).status_code == 200
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=6))
-    assert client.post(second_beat, headers=student_h, json={**beat, "visible": False, "sequence": 2}).json()["completed"]
+    assert client.post(second_beat, headers=student_h, json={**beat, "chapter_id":second.id, "visible": False, "sequence": 2}).json()["completed"]
     assert client.get("/api/chapter-tasks" + query, headers=student_h).json()["chapters"][1]["completed"]
     sibling = Classroom(course_id=course.id, name="另一个班", join_code="test-sibling")
     db.add(sibling)
     db.commit()
     assert client.get(f"/api/chapter-tasks?classroom_id={sibling.id}", headers=student_h).status_code == 403
-    assert client.post(f"/api/chapters/{second.id}/materials/{pdf.id}/participation?classroom_id={sibling.id}",
-                       headers=student_h, json=beat).status_code == 403
+    assert client.post(second_beat, json={**beat, "chapter_id": second.id, "classroom_id": sibling.id}, headers=student_h).status_code == 403
 
 
 def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
@@ -188,7 +187,7 @@ def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
     ids = [m.id for m in materials]
     for path in paths:
         for mid in ids:
-            assert client.put(f"{path}/{mid}", headers=headers, json={"required": True, "rule": {"scope": "all"}}).is_success
+            assert client.put(f"/api/teacher/chapters/{path.split('/')[-2]}/material-tasks/{mid}", headers=headers, json={"task_role": "required", "rule": {"scope": "all"}}).is_success
 
     def reorder(previous, ordered):
         return client.put(paths[0] + "/order", headers=headers, json={"previous": previous, "ordered": ordered})
@@ -201,10 +200,10 @@ def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
     for path, expected in zip(paths, [reverse, ids]):
         rows = client.get(path, headers=headers).json()["items"]
         assert [r["material_id"] for r in rows] == expected
-        assert all(r["required"] and r["rule"] == {"scope": "all"} for r in rows)
+        assert all(r["task_role"] == "required" and r["rule"] == {"scope": "all"} for r in rows)
 
 
-def test_legacy_unattempted_assessment_unlocks_chapters_consistently_with_insights(
+def test_unbound_submissions_do_not_unlock_chapters_or_count_in_insights(
     client, db, teacher, student
 ):
     from datetime import datetime, timedelta, timezone
@@ -325,47 +324,18 @@ def test_legacy_unattempted_assessment_unlocks_chapters_consistently_with_insigh
     db.add(pending_sub)
     db.commit()
 
-    tasks_pending = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
-    exam_task_pending = tasks_pending["chapters"][0]["tasks"][0]
-    assert exam_task_pending["handed_in"] is True
-    assert exam_task_pending["grading_status"] == "grading"
-    assert exam_task_pending["completed"] is False
-    assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
-    insights_pending = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
-    assert insights_pending["assessment_summary"]["grading"] == 1
-    assert insights_pending["assessment_summary"]["graded"] == 0
-
-    # 3) Once graded, BEFORE opening /assessment (0 AssessmentAttempt rows!), chapter-tasks, world & insights all agree!
-    pending_sub.status = "wrong_answer"
-    db.commit()
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 0
-
-    tasks_before_open = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
-    world_before_open = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
-    insights_graded = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
-
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 0
-    assert tasks_before_open["chapters"][0]["completed"] is True
-    exam_task_before = tasks_before_open["chapters"][0]["tasks"][0]
-    assert (exam_task_before["completed"], exam_task_before["handed_in"], exam_task_before["grading_status"]) == (
-        True,
-        True,
-        "graded",
-    )
-    assert (exam_task_before["current"], exam_task_before["total"]) == (2, 2)
-    assert world_before_open["unlocked_chapter_ids"] == [ch1.id, ch2.id]
-    assert insights_graded["assessment_summary"]["graded"] == 1
-    assert insights_graded["completion"]["required_completed"] == 1
-
-    # 4) Opening /assessment binds the legacy attempt; chapter-tasks and world stay 100% identical!
-    opened = client.get(f"/api/activities/{exam.id}/assessment?classroom_id={room.id}", headers=student_h)
-    assert opened.status_code == 200 and opened.json()["legacy"] is True and opened.json()["score"] == 50
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 1
-
-    tasks_after_open = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
-    world_after_open = client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()
-    assert tasks_after_open["chapters"] == tasks_before_open["chapters"]
-    assert world_after_open["unlocked_chapter_ids"] == world_before_open["unlocked_chapter_ids"]
+    for status in ("prepared", "wrong_answer"):
+        pending_sub.status = status
+        db.commit()
+        tasks = client.get(f"/api/chapter-tasks?classroom_id={room.id}", headers=student_h).json()
+        assert not tasks["chapters"][0]["tasks"][0]["handed_in"]
+        assert not tasks["chapters"][0]["completed"]
+        assert client.get(f"/api/world?classroom_id={room.id}", headers=student_h).json()["unlocked_chapter_ids"] == [ch1.id]
+        insights = client.get(f"/api/teacher/courses/{course.id}/insights", headers=teacher_h).json()
+        assert insights["assessment_summary"]["graded"] == 0
+        paper = client.get(f"/api/activities/{exam.id}/assessment?classroom_id={room.id}", headers=student_h).json()
+        assert paper["score"] is None and paper["status"] == "draft"
+        assert db.scalar(select(func.count()).select_from(AssessmentAttempt).where(AssessmentAttempt.classroom_id == room.id)) == 0
 
 
 def test_invalid_bound_question_never_shrinks_legacy_denominator_or_unlocks_next_chapter(
@@ -494,8 +464,10 @@ def test_participation_heartbeat_acquires_sqlite_learner_lock_and_rechecks_state
 
     cid = classroom["id"]
     material = db.get(Material, 186)
+    material.kind = "presentation"
+    db.commit()
     page = material.content["pages"][0]
-    path = f"/api/chapters/179/materials/186/participation?classroom_id={cid}"
+    path = "/api/chapter-tasks/reading/heartbeat"
 
     # 1) Verify SQLite write reservation (`UPDATE users`) occurs BEFORE `SELECT ... FROM material_participations`
     executed: list[str] = []
@@ -510,7 +482,7 @@ def test_participation_heartbeat_acquires_sqlite_learner_lock_and_rechecks_state
         ok_res = client.post(
             path,
             headers=student["headers"],
-            json={"page_id": page["id"], "sequence": 1, "session_id": "lock-order-sess", "visible": True},
+            json={"classroom_id": cid, "chapter_id": 179, "material_id": 186, "page_id": page["id"], "sequence": 1, "session_id": "lock-order-sess", "visible": True},
         )
     finally:
         event.remove(db.bind, "before_cursor_execute", listener)
@@ -532,7 +504,7 @@ def test_participation_heartbeat_acquires_sqlite_learner_lock_and_rechecks_state
     blocked = client.post(
         path,
         headers=student["headers"],
-        json={"page_id": page["id"], "sequence": 2, "session_id": "lock-order-sess", "visible": False},
+        json={"classroom_id": cid, "chapter_id": 179, "material_id": 186, "page_id": page["id"], "sequence": 2, "session_id": "lock-order-sess", "visible": False},
     )
     assert blocked.status_code == 403
     assert "尚未开放" in blocked.json()["detail"]

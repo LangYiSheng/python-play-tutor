@@ -1,12 +1,12 @@
 """Batch course-level analytics for the teacher insights dashboard without N+1 queries."""
+
 from collections import defaultdict
 from types import SimpleNamespace
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, lazyload
+from sqlalchemy.orm import Session
 
-from app.assessment_grades import ACCEPTED, GRADED
 from app.auth import as_utc
 from app.course_content.analytics_scope import RoomScope, formal_students
 from app.course_content.insights_hotspots import (
@@ -27,7 +27,6 @@ from app.course_content.insights_progress import (
 from app.course_content.learning import bound_activity_questions_batch
 from app.models import (
     Activity,
-    ActivityProgress,
     AssessmentAttempt,
     Chapter,
     ChapterRelease,
@@ -38,7 +37,7 @@ from app.models import (
     MaterialChapter,
     MaterialParticipation,
     Membership,
-    PracticeSession,
+    PracticeRound,
     Submission,
     now,
 )
@@ -88,7 +87,7 @@ def _empty_extras() -> CourseInsightsExtras:
             "submitted": 0,
             "graded": 0,
             "grading": 0,
-            "attention": 0,
+            "attention": 0, "reopened": 0,
             "average_score": None,
             "pass_count": 0,
         },
@@ -173,7 +172,6 @@ def build_course_insights_extras(
     activities = list(
         db.scalars(
             select(Activity)
-            .options(lazyload(Activity.resources))
             .where(
                 Activity.course_instance_id == course_id,
                 Activity.owner_id.is_(None) | (Activity.owner_id == teacher_id),
@@ -198,40 +196,29 @@ def build_course_insights_extras(
     )
 
     active_learners_by_room: dict[int, set[int]] = defaultdict(set)
-    reading_evidence: dict[tuple[int, int, int, int], dict[str, Any]] = {}
     for mp in db.scalars(
         select(MaterialParticipation).where(
             MaterialParticipation.classroom_id.in_(room_subq),
             MaterialParticipation.user_id.in_(students),
         )
     ):
-        reading_evidence[(mp.classroom_id, mp.chapter_id, mp.material_id, mp.user_id)] = mp.evidence
         if mp.user_id in roster_by_room[mp.classroom_id]:
             active_learners_by_room[mp.classroom_id].add(mp.user_id)
 
-    for model in (ActivityProgress, LearningRecord, PracticeSession, AssessmentAttempt):
+    for model in (LearningRecord, PracticeRound, AssessmentAttempt):
         for room_id, uid in db.execute(
             select(model.classroom_id, model.user_id).where(
-                model.classroom_id.in_(room_subq),
+                model.activity_id.is_not(None), model.classroom_id.in_(room_subq),
                 model.user_id.in_(students),
             )
         ):
             if uid in roster_by_room[room_id]:
                 active_learners_by_room[room_id].add(uid)
 
-    practice_sessions: dict[tuple[int, str, int], list] = {}
-    for room_id, act_id, uid, items in db.execute(
-        select(
-            PracticeSession.classroom_id,
-            PracticeSession.activity_id,
-            PracticeSession.user_id,
-            PracticeSession.items,
-        ).where(
-            PracticeSession.classroom_id.in_(room_subq),
-            PracticeSession.user_id.in_(students),
-        )
-    ):
-        practice_sessions[(room_id, act_id, uid)] = items
+    from app.models import ChapterProgressState, TaskStarBest
+    bests = {(room, key, uid): stars for room, key, uid, stars in db.execute(
+        select(TaskStarBest.classroom_id, TaskStarBest.task_key, TaskStarBest.user_id, TaskStarBest.best_stars)
+        .where(TaskStarBest.classroom_id.in_(room_subq), TaskStarBest.user_id.in_(students)))}
 
     attempts_by_key: dict[tuple[int, str, int], SimpleNamespace] = {}
     for room_id, act_id, uid, state, qids, sub_ids in db.execute(
@@ -252,8 +239,6 @@ def build_course_insights_extras(
         )
 
     assessment_sub_status: dict[tuple[int, int, str, str, str], str] = {}
-    accepted_qids_by_key: dict[tuple[int, str, int], set[str]] = defaultdict(set)
-    legacy_paper_rows: dict[tuple[int, str, int], dict[str, str]] = defaultdict(dict)
     fb_source = Submission.feedback["source"].as_string()
     for sub_id, room_id, act_id, uid, qid, mode, status, source in db.execute(
         select(
@@ -267,7 +252,7 @@ def build_course_insights_extras(
             fb_source,
         )
         .where(
-            Submission.classroom_id.in_(room_subq),
+            Submission.activity_id.is_not(None), Submission.classroom_id.in_(room_subq),
             Submission.user_id.in_(students),
         )
         .order_by(Submission.created_at.desc(), Submission.id.desc())
@@ -276,12 +261,8 @@ def build_course_insights_extras(
             continue
         if uid in roster_by_room[room_id]:
             active_learners_by_room[room_id].add(uid)
-        key = (room_id, act_id, uid)
         if source != "browser_practice" and act_id in assessment_activity_ids:
             assessment_sub_status[(room_id, uid, act_id, qid, sub_id)] = status
-            legacy_paper_rows[key].setdefault(qid, status)
-        if status in GRADED and status in ACCEPTED:
-            accepted_qids_by_key[key].add(qid)
 
     progress = compute_chapter_and_assessment_progress(
         scoped_rooms=scoped_rooms,
@@ -292,12 +273,12 @@ def build_course_insights_extras(
         published_by_chapter=published_by_chapter,
         ready_qids_by_activity=ready_qids_by_activity,
         binding_valid_by_activity=binding_valid_by_activity,
-        reading_evidence=reading_evidence,
-        practice_sessions=practice_sessions,
-        accepted_qids_by_key=accepted_qids_by_key,
+        unlocked=set(db.execute(select(ChapterProgressState.classroom_id, ChapterProgressState.chapter_id,
+                                       ChapterProgressState.user_id).where(ChapterProgressState.classroom_id.in_(room_subq),
+                                       ChapterProgressState.boss_unlocked_at.is_not(None))).all()),
+        bests=bests,
         attempts_by_key=attempts_by_key,
         assessment_sub_status=assessment_sub_status,
-        legacy_paper_rows=legacy_paper_rows,
     )
 
     assistant_learners, room_assistant_msgs, assistant_hotspots = compute_assistant_hotspots(

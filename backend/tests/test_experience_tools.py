@@ -3,7 +3,7 @@
 
 from sqlalchemy import select
 
-from app.models import ActivityProgress, CourseInstance, ExperienceCheckpoint, MaterialChapter
+from app.models import CourseInstance, ExperienceCheckpoint, MaterialChapter, TaskStarBest
 from test_dev_tools import dev_client  # noqa: F401
 
 BASE = "/api/dev/experience"
@@ -25,7 +25,7 @@ def test_content_jump_does_not_change_completion(dev_client, db, classroom, stud
     response = dev_client.post(BASE + "/open", json=body, headers=student["headers"])
     assert response.status_code == 200, response.text
     assert response.json()["workspace"]["question_no"] == 1
-    assert not db.get(ActivityProgress, (student["id"], classroom["id"], "ch1-practice"))
+    assert not db.get(TaskStarBest, (student["id"], classroom["id"], 179, "ch1-practice"))
     assert dev_client.post(BASE + "/open", json={**body, "question_no": 999}, headers=student["headers"]).status_code == 422
 
 
@@ -41,14 +41,16 @@ def test_open_material_in_locked_chapter_preserves_player_position(dev_client, d
     assert response.json()["workspace"]["chapter_id"] == 180
     assert response.json()["world"]["player"] == before["player"]
     assert response.json()["world"]["current_chapter_id"] == before["current_chapter_id"]
+    assert dev_client.get(f"/api/materials/{material_id}", params=scope, headers=headers).status_code == 403
 
 
 def test_goal_practice_locator_tracks_personal_queue_without_drawing(dev_client, db, classroom, student):
-    from app.models import Activity, PracticeSession
+    from app.models import Activity, PracticeRound, Question
+    from fixture_rounds import recorded_round
 
     activity = db.get(Activity, "ch1-practice")
-    activity.content = {**activity.content, "practice_rules": {"retry_interval": 1, "goals": [
-        {"knowledge_point_id": 11, "total": 1, "by_kind": {"python": 2}},
+    activity.content = {**activity.content, "practice_rules": {"goals": [
+        {"knowledge_point_id": 11, "total": 1, "by_kind": {"fill": 2}},
         {"knowledge_point_id": 12, "total": 2, "by_kind": {}},
     ]}}
     db.commit()
@@ -57,11 +59,10 @@ def test_goal_practice_locator_tracks_personal_queue_without_drawing(dev_client,
     headers = student["headers"]
     assert dev_client.post(BASE + "/open", json={**request, "question_no": 4}, headers=headers).status_code == 200
     assert dev_client.post(BASE + "/open", json={**request, "question_no": 5}, headers=headers).status_code == 422
-    assert db.get(PracticeSession, (student["id"], classroom["id"], activity.id)) is None
+    assert db.scalar(select(PracticeRound).filter_by(user_id=student["id"], classroom_id=classroom["id"], activity_id=activity.id)) is None
 
-    db.add(PracticeSession(**scope, user_id=student["id"], activity_id=activity.id,
-                           items=[{"question_id": str(i), "status": "unanswered", "kind": "boolean",
-                                   "knowledge_point_id": 11, "appended": False} for i in range(5)]))
+    db.add(recorded_round(db, **scope, user_id=student["id"], activity_id=activity.id,
+                           items=[{"question_id": q.id} for q in db.scalars(select(Question).limit(5))]))
     db.commit()
     listed = dev_client.get(BASE, params=scope, headers=headers).json()["activities"]
     assert next(row["questions"] for row in listed if row["id"] == activity.id) == 5
@@ -214,4 +215,4 @@ def test_checkpoint_preview_and_restore_compute_definition_hash_once_and_library
     assert lib.status_code == 200 and len(lib.json()) >= 1
     assert set(lib.json()[0].keys()) == {"id", "title", "chapter_id", "chapter_ids", "kind", "status", "duration_seconds"}
     assert all("page_contents" not in s.lower() for s in lib_sqls)
-    assert len(lib_sqls) <= 5, f"Expected <=5 SQLs on GET /library, got {len(lib_sqls)}"
+    assert len(lib_sqls) <= 6, f"Expected <=6 SQLs on GET /library, got {len(lib_sqls)}"

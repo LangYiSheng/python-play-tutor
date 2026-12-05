@@ -37,7 +37,7 @@ MAX_STUDIO_META_BYTES = 4000
 MAX_KP_CONTENT_BYTES = 30000
 
 
-def _resolved_point_sources(
+def resolved_point_sources(
     db: Session,
     instance_id: int,
     user: User,
@@ -50,7 +50,7 @@ def _resolved_point_sources(
     evidence: dict[int, set[int]] = defaultdict(set)
     raw_refs = (point.content or {}).get("page_refs")
     if isinstance(raw_refs, list) and raw_refs:
-        from ..course_content.knowledge_graph import page_refs, source_pages
+        from ..course_content.page_references import page_refs, source_pages
 
         refs = page_refs(raw_refs)
         if refs:
@@ -133,7 +133,7 @@ def list_knowledge(db: Session, user: User, course_id: int) -> dict[str, Any]:
                 "section": sec,
                 "brief": brief,
                 "question_count": q_counts.get(pt.id, 0),
-                "sources": _resolved_point_sources(db, instance_id, user, pt, mat_by_stable, mat_by_id),
+                "sources": resolved_point_sources(db, instance_id, user, pt, mat_by_stable, mat_by_id),
             }
         )
 

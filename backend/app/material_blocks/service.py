@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from functools import cached_property
+from itertools import batched
 import random
 import re
 from typing import AbstractSet, Iterable, TypeVar
@@ -11,8 +12,9 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from app.course_content.presentation import public_question
-from app.course_studio.knowledge_service import _resolved_point_sources
+from app.course_studio.knowledge_service import resolved_point_sources
 from app.models import Chapter, CourseInstance, KnowledgePoint, Material, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
+from app.question_usages import question_usages
 from app.narration.repository import page_map
 
 from . import contracts as c
@@ -53,6 +55,7 @@ class Catalog:
         if course is None:
             raise HTTPException(404, "课程不存在")
         self.owner_id = course.teacher_id
+        self.actor = viewer
         if viewer.id != self.owner_id:
             teacher = db.get(User, course.teacher_id)
             if teacher is None:
@@ -108,7 +111,7 @@ class Catalog:
 
     @cached_property
     def segments(self) -> list[c.Segment]:
-        from app.course_content.knowledge_graph import page_refs, source_pages
+        from app.course_content.page_references import page_refs, source_pages
 
         mat = self.material
         by_stable = {mat.stable_id: mat} if mat.stable_id else {}
@@ -117,7 +120,7 @@ class Catalog:
         resolved_refs = source_pages(self.db, self.course_id, self.viewer, local_refs)
         sections = []
         for point in self.points.values():
-            sources = _resolved_point_sources(self.db, self.course_id, self.viewer, point, by_stable, {mat.id: mat}, resolved_refs=resolved_refs)
+            sources = resolved_point_sources(self.db, self.course_id, self.viewer, point, by_stable, {mat.id: mat}, resolved_refs=resolved_refs)
             pages = sorted({no for src in sources for no in src["pages"] if no in self.numbers})
             if pages:
                 meta = (point.content or {}).get("course_studio") or {}
@@ -134,38 +137,32 @@ class Catalog:
         return sorted(sections, key=lambda s: (s.start_page, s.knowledge_point_id))
 
     def question_query(self) -> Select[Question]:
-        stmt = (
-            select(Question)
-            .join(QuestionSecret)
-            .where(
-                Question.course_instance_id == self.course_id,
-                Question.status == "ready",
-                Question.kind.in_(c.OBJECTIVE_KINDS),
-                Question.deleted_at.is_(None),
-            )
-        )
+        from app.practice_rules import eligible_questions
+
+        stmt = eligible_questions(self.course_id).join(QuestionSecret).where(Question.kind.in_(c.OBJECTIVE_KINDS))
         return stmt.where(Question.owner_id.is_(None) | (Question.owner_id == self.owner_id))
 
     def questions(self, ids: Iterable[str]) -> dict[str, Question]:
-        return {q.id: q for q in self.db.scalars(self.question_query().where(Question.id.in_(set(ids))))}
+        stmt = self.question_query()
+        return {q.id: q for chunk in batched(set(ids), 500) for q in self.db.scalars(stmt.where(Question.id.in_(chunk)))}
 
     def question_point_ids(self, question_ids: Iterable[str]) -> dict[str, list[int]]:
         links: dict[str, list[int]] = defaultdict(list)
-        for qid, kid in self.db.execute(
-            select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
-            .where(QuestionKnowledgePoint.question_id.in_(question_ids))
-            .order_by(QuestionKnowledgePoint.knowledge_point_id)
-        ):
-            links[qid].append(kid)
+        stmt = select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id).order_by(QuestionKnowledgePoint.knowledge_point_id)
+        for chunk in batched(question_ids, 500):
+            for qid, kid in self.db.execute(stmt.where(QuestionKnowledgePoint.question_id.in_(chunk))):
+                links[qid].append(kid)
         return links
 
     def describe(self, questions: Iterable[Question], links: dict[str, list[int]] | None = None) -> dict[str, c.TeacherQuestion]:
         rows = list(questions)
+        usage = question_usages(self.db, self.course_id, self.actor, (q.id for q in rows))
         if links is None:
             links = self.question_point_ids([q.id for q in rows])
         return {
             q.id: c.TeacherQuestion(
                 **self.public_question(q).model_dump(),
+                **usage[q.id],
                 status=q.status,
                 difficulty=str(q.source.get("difficulty") or ""),
                 explanation=str(q.source.get("explanation") or ""),
@@ -288,24 +285,12 @@ class Catalog:
         page.title = self.page_title(data)
         page.knowledge_point_id = data.knowledge_point_id
         page.review_page_no = review
-        page.required = data.required
         page.config = {"question_ids": ids}
         self.db.flush()
         return page
 
-    def recommendations(self, size: int, required: bool, *, randomize: bool = False) -> c.Recommendations:
+    def recommendations(self, size: int, *, randomize: bool = False) -> c.Recommendations:
         pages = [p for p in self.pages() if p.block_type == "exercise"]
-        configs = self.db.scalars(
-            select(MaterialInsertedPage.config)
-            .join(Material)
-            .where(
-                MaterialInsertedPage.course_instance_id == self.course_id,
-                MaterialInsertedPage.block_type == "exercise",
-                Material.course_instance_id == self.course_id,
-                Material.deleted_at.is_(None),
-            )
-        )
-        used = {qid for config in configs for qid in config.get("question_ids", [])}
         point_ids = {s.knowledge_point_id for s in self.segments}
         kp_pages: dict[int, list[MaterialInsertedPage]] = defaultdict(list)
         unassigned: dict[int, list[MaterialInsertedPage]] = defaultdict(list)
@@ -315,21 +300,24 @@ class Catalog:
             else:
                 kp_pages[page.knowledge_point_id].append(page)
         bound_ids = {qid for p in pages for qid in p.config.get("question_ids", [])}
-        linked = select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(point_ids))
-        query = self.question_query().where(Question.id.in_(linked) | Question.id.in_(bound_ids)).order_by(Question.id)
-        rows = list(self.db.scalars(query))
+        wanted = set(bound_ids)
+        for chunk in batched(point_ids, 500):
+            wanted.update(self.db.scalars(select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(chunk))))
+        rows = sorted(self.questions(wanted).values(), key=lambda q: q.id)
         links = self.question_point_ids([q.id for q in rows])
         eligible = self.describe(rows, links)
+        used = {qid for qid, question in eligible.items() if question.used_in_inserted_page}
         point_order = dict(self.db.execute(
             select(KnowledgePoint.id, Chapter.order_index).join(Chapter, Chapter.id == KnowledgePoint.chapter_id)
             .where(KnowledgePoint.course_instance_id == self.course_id, Chapter.course_instance_id == self.course_id)
         ).all())
         foreign_source_ids = [q.id for q in rows if q.source.get("material_id") not in (None, self.material.id)]
-        latest_source_chapter = dict(self.db.execute(
-            select(QuestionChapter.question_id, func.max(Chapter.order_index)).join(Chapter, Chapter.id == QuestionChapter.chapter_id)
-            .where(QuestionChapter.question_id.in_(foreign_source_ids), Chapter.course_instance_id == self.course_id)
-            .group_by(QuestionChapter.question_id)
-        ).all())
+        source_chapters = (select(QuestionChapter.question_id, func.max(Chapter.order_index))
+                           .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+                           .where(Chapter.course_instance_id == self.course_id).group_by(QuestionChapter.question_id))
+        latest_source_chapter = {}
+        for chunk in batched(foreign_source_ids, 500):
+            latest_source_chapter.update(self.db.execute(source_chapters.where(QuestionChapter.question_id.in_(chunk))).all())
         by_point: dict[int, list[c.TeacherQuestion]] = defaultdict(list)
         for q in eligible.values():
             for kid in q.knowledge_point_ids:
@@ -380,11 +368,9 @@ class Catalog:
                     after_page_no=s.end_page,
                     review_page_no=s.start_page,
                     title=f"{s.title} · 随堂练习",
-                    required=required,
                     already_exists=existing is not None or ambiguous,
                     ambiguous_existing_pages=ambiguous,
                     existing_page_id=existing.id if existing else None,
-                    existing_required=existing.required if existing else None,
                     existing_title=existing.title if existing else None,
                     existing_after_page_no=existing.after_page_no if existing else None,
                     existing_review_page_no=existing.review_page_no if existing else None,
@@ -438,7 +424,6 @@ class Catalog:
                     seg is not None and item.knowledge_point_id == seg.knowledge_point_id,
                     seg is not None and item.after_page_no == seg.end_page,
                     len(qids),
-                    bool(item.required),
                     item.id,
                 )
 
@@ -457,8 +442,6 @@ class Catalog:
                 ):
                     keeper.review_page_no = seg.start_page
                     aligned_this = True
-            if any(dup.required for dup in group_pages) and not keeper.required:
-                keeper.required = True
             if aligned_this:
                 realigned += 1
             for dup in group_pages:

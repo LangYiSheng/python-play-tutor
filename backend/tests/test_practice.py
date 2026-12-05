@@ -1,3 +1,4 @@
+from fixture_rounds import open_standard, position
 from conftest import stage_server_submission
 import asyncio
 import pytest
@@ -18,38 +19,37 @@ def submit(client, student, classroom, **overrides):
         "answer": "抽象与自动化",
         "mode": "submit",
         **overrides}
+    opened = open_standard(client, student["headers"], classroom["id"])
+    if any(item["question_id"] == body["question_id"] for item in opened["round"]["items"]):
+        body.update(position(opened, body["question_id"]))
     return client.post("/api/submissions", json=body, headers=student["headers"])
 
 
-def test_concept_grades_are_real_persistent_and_idempotent(client, db, student, classroom):
+def test_concept_grades_are_persisted_once_and_locked(client, db, student, classroom):
     a = submit(client, student, classroom)
     b = submit(client, student, classroom)
-    assert a.status_code == b.status_code == 201
-    assert a.json()["id"] == b.json()["id"]
+    assert a.status_code == 201 and b.status_code == 409
     assert a.json()["status"] == "accepted"
     assert db.scalar(select(func.count()).select_from(Submission)) == 1
-    assert submit(client, student, classroom, answer="wrong").status_code == 409
-    wrong = submit(client, student, classroom, answer="wrong", idempotency_key="concept-unique-0002")
-    assert wrong.json()["status"] == "wrong_answer"
-    assert "抽象与自动化" not in str(wrong.json()["feedback"])
+    assert submit(client, student, classroom, answer="计算机和网络").status_code == 409
+    wrong = submit(client, student, classroom, answer="计算机和网络", idempotency_key="concept-unique-0002")
+    assert wrong.status_code == 409
 
 
-def test_objective_practice_reveals_explanation_only_when_accepted(client, db, student, classroom):
+def test_objective_practice_reveals_explanation_and_locks_after_verdict(client, db, student, classroom):
     from app.models import Question
 
     q = db.get(Question, "ch1-abstraction")
     q.source = {**(q.source or {}), "explanation": "计算思维的两大核心本质是抽象与自动化。"}
     db.commit()
 
-    wrong = submit(client, student, classroom, answer="wrong", idempotency_key="explain-wrong-0001")
+    wrong = submit(client, student, classroom, answer=next(value for value in q.options if value != "抽象与自动化"), idempotency_key="explain-wrong-0001")
     assert wrong.status_code == 201
     assert wrong.json()["status"] == "wrong_answer"
-    assert "explanation" not in wrong.json()["feedback"]
+    assert wrong.json()["feedback"]["explanation"] == q.source["explanation"]
 
     ok = submit(client, student, classroom, answer="抽象与自动化", idempotency_key="explain-ok-0002")
-    assert ok.status_code == 201
-    assert ok.json()["status"] == "accepted"
-    assert ok.json()["feedback"]["explanation"] == "计算思维的两大核心本质是抽象与自动化。"
+    assert ok.status_code == 409
 
 
 def test_cross_activity_and_other_user_submission_denied(client, student, teacher, classroom, branching_course):
@@ -59,7 +59,7 @@ def test_cross_activity_and_other_user_submission_denied(client, student, teache
 
 
 def test_boolean_requires_boolean_and_fill_handles_whitelist(client, student, classroom):
-    assert submit(client, student, classroom, question_id="ch1-computation", answer="True").json()["status"] == "wrong_answer"
+    assert submit(client, student, classroom, question_id="ch1-computation", answer="True").status_code == 422
     assert (
         submit(client, student, classroom, question_id="ch1-computation", answer=True, idempotency_key="concept-bool-0001").json()["status"]
         == "accepted"

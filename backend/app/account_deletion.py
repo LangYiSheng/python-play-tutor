@@ -8,9 +8,9 @@ from .deletion_models import ContentDeletionPreview
 from .integration_models import AssistantCall, AssistantSession
 from .material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from .models import (
-    Activity, ActivityProgress, AssessmentAttempt, AuthSession, BuildingUnlock, Chapter, ChapterRelease,
+    Activity, ChapterProgressState, TaskStarBest, AssessmentAttempt, AuthSession, BuildingUnlock, Chapter, ChapterRelease,
     Classroom, CourseInstance, ExperienceCheckpoint, LearningEvent, LearningRecord, Material, MaterialParticipation,
-    Membership, Npc, PlayerPosition, PlayerQuest, PracticeSession, QuestDefinition, Question, QuestionSecret,
+    Membership, Npc, PlayerPosition, PlayerQuest, PracticeRound, QuestDefinition, Question, QuestionSecret,
     StoryDefinition, StorySession, Submission, TownPreviewStudent, User, WorldFlag,
 )
 from .narration.models import NarrationJob, NarrationQuestion, NarrationRun, PageNarration
@@ -19,8 +19,8 @@ from .narration.models import NarrationJob, NarrationQuestion, NarrationRun, Pag
 # The database cascades node states, submission payloads, narration questions and checkpoints.
 LEARNER_ROWS = (
     MaterialExerciseAttempt,
-    AssistantCall, AssistantSession, LearningEvent, PlayerQuest, StorySession, ActivityProgress,
-    LearningRecord, MaterialParticipation, Submission, AssessmentAttempt, PracticeSession, BuildingUnlock, PlayerPosition,
+    AssistantCall, AssistantSession, LearningEvent, PlayerQuest, StorySession, ChapterProgressState, TaskStarBest,
+    LearningRecord, MaterialParticipation, Submission, AssessmentAttempt, PracticeRound, BuildingUnlock, PlayerPosition,
     WorldFlag, Membership, ExperienceCheckpoint,
 )
 COURSE_MODELS = (*CONTENT_MODELS, QuestDefinition, StoryDefinition, Npc)

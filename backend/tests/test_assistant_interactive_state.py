@@ -26,7 +26,13 @@ def test_interactive_turn_freezes_student_state_and_keeps_feedback_separate(clie
                              interactive={"html": "private-html-marker", "css": "private-css-marker", "js": "private-js-marker"})
     db.add(QuestionSecret(question_id=question.id, answer="private-target-marker", hidden_cases=[]))
     ordinary = make_question(db, chapter_ids=[179], activity_id=activity_id, id="plain-fill", title="填空", kind="fill", prompt="作答", source={})
-    db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id, question_id=question.id,
+    from fixture_rounds import open_standard, position
+    from app.models import PracticeRoundItem
+    db.commit()
+    opened = open_standard(client, student["headers"], classroom["id"], activity_id)
+    ref = position(opened, question.id)
+    db.get(PracticeRoundItem, ref["round_item_id"]).status = "wrong"
+    db.add(Submission(**ref, user_id=student["id"], classroom_id=classroom["id"], activity_id=activity_id, question_id=question.id,
                       idempotency_key="panel-current", status="wrong_answer", mode="submit",
                       answer={"value": 7, "correct": False, "message": "上次选择了七"},
                       feedback={"source": "interactive_practice", "detail": "上次选择了七"}))
@@ -35,7 +41,8 @@ def test_interactive_turn_freezes_student_state_and_keeps_feedback_separate(clie
     user = db.get(User, student["id"])
     session, activity = assistant.authorized_session(db, user, sid)
     def ask(question_id, **state):
-        return assistant.build_context(db, user, session, activity, MessageInput(message="现在该怎么操作？", state={"question_id": question_id, **state}))
+        ref = position(opened, question_id) if question_id in {question.id, ordinary.id} else {}
+        return assistant.build_context(db, user, session, activity, MessageInput(message="现在该怎么操作？", state={"question_id": question_id, **ref, **state}))
 
     panel = {"available": True, "value": {"当前位置": 2, "开关": False}}
     first = ask(question.id, interactive_state=panel)
@@ -65,7 +72,7 @@ def test_interactive_turn_freezes_student_state_and_keeps_feedback_separate(clie
     assert lookup.invoke({"offset": 3000, "limit": 10})["text"] == "x" * 10
     with pytest.raises(HTTPException, match="交互状态"):
         ask(ordinary.id, interactive_state=panel)
-    with pytest.raises(HTTPException, match="当前活动"):
+    with pytest.raises(HTTPException, match="题位"):
         ask("not-my-question", interactive_state=panel)
 
 

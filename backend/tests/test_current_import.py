@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 import fixture_seed as importer
-from app.models import Activity, ActivityProgress, Classroom, LearningRecord, Material, NodeState, PlayerQuest, Question, QuestionSecret, StoryDefinition, Submission
+from app.models import Activity, MaterialParticipation, Classroom, LearningRecord, Material, NodeState, PlayerQuest, Question, QuestionSecret, StoryDefinition, Submission
 
 
 def test_reimport_updates_current_sources_without_erasing_legacy_progress(db, student, teacher, monkeypatch):
@@ -19,8 +19,8 @@ def test_reimport_updates_current_sources_without_erasing_legacy_progress(db, st
     db.add(quest)
     db.flush()
     state = NodeState(player_quest_id=quest.id, node_id="welcome", evidence={"npc_key": "mayor_py"})
-    progress = ActivityProgress(user_id=student["id"], classroom_id=cid, activity_id="ch1-lesson", page_no=34,
-                                visited_pages=[10715], completed=False)
+    progress = MaterialParticipation(user_id=student["id"], classroom_id=cid, chapter_id=179, material_id=186,
+                                     evidence={"pages": [10715], "seconds": 34})
     record = LearningRecord(user_id=student["id"], classroom_id=cid, activity_id="ch1-lesson", data={"page_id": 10715})
     submission = Submission(user_id=student["id"], classroom_id=cid, activity_id="ch1-practice", question_id="ch1-abstraction",
                             idempotency_key=str(uuid4()), status="accepted", mode="submit", answer="historic answer")
@@ -55,8 +55,8 @@ def test_reimport_updates_current_sources_without_erasing_legacy_progress(db, st
     assert [item.quest_id for item in definitions if item.quest_id is not None] == ["arrival"]
     assert db.get(PlayerQuest, quest_id).status == "complete"
     assert db.get(NodeState, (quest_id, "welcome")).evidence == {"npc_key": "mayor_py"}
-    assert db.get(ActivityProgress, (student["id"], cid, "ch1-lesson")).visited_pages == [10715]
-    assert db.get(ActivityProgress, (student["id"], cid, "ch1-lesson")).page_no == 34
+    assert db.get(MaterialParticipation, (student["id"], cid, 179, 186)).evidence["pages"] == [10715]
+    assert db.get(MaterialParticipation, (student["id"], cid, 179, 186)).evidence["seconds"] == 34
     assert db.get(LearningRecord, record_id).data == {"page_id": 10715}
     assert db.get(Submission, submission_id).answer == "historic answer"
     assert db.get(Submission, submission_id).status == "accepted"

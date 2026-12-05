@@ -2,10 +2,9 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any, TypedDict
+from typing import TypedDict
 
-from app.assessment_grades import evaluate_assessment_summary, practice_completed, resolve_assessment_state
-from app.chapter_tasks.rules import reading_task
+from app.assessment_grades import evaluate_assessment_summary, resolve_assessment_state
 from app.models import Activity, Chapter, Classroom, Material, MaterialChapter
 
 STAGES: tuple[str, ...] = ("reading", "objective", "programming", "assessment")
@@ -26,6 +25,10 @@ class ChapterFunnelItem(TypedDict):
     id: int
     title: str
     order_index: int
+    threshold_stars: int
+    required_max_stars: int
+    average_stars: float | None
+    unlocked_boss_count: int
     open_classrooms: int
     target_students: int
     stages: dict[str, ChapterStageCounts]
@@ -60,6 +63,7 @@ class AssessmentSummary(TypedDict):
     graded: int
     grading: int
     attention: int
+    reopened: int
     average_score: float | None
     pass_count: int
 
@@ -85,23 +89,6 @@ class ProgressComputation:
     room_scores: dict[int, list[int]]
 
 
-def _practice_completed(
-    activity: Activity,
-    session_items: list | None,
-    accepted_qids: set[str],
-    fixed_qids: list[str],
-    *,
-    binding_valid: bool = True,
-) -> bool:
-    return practice_completed(
-        activity.content.get("practice_rules"),
-        session_items,
-        accepted_qids,
-        fixed_qids,
-        binding_valid=binding_valid,
-    )
-
-
 def _evaluate_paper(
     attempt: SimpleNamespace | None,
     fixed_qids: list[str],
@@ -110,20 +97,20 @@ def _evaluate_paper(
     uid: int,
     act_id: str,
     assessment_sub_status: dict[tuple[int, int, str, str, str], str],
-    legacy_status_by_qid: dict[str, str],
 ) -> tuple[str, int | None]:
+    if attempt and attempt.state == "reopened":
+        return "reopened", None
     sub_by_qid_sid: dict[tuple[str, str], str | None] = {}
-    if attempt and attempt.state in {"submitted", "legacy"}:
+    if attempt and attempt.state == "submitted":
         for qid, sid in (attempt.submission_ids or {}).items():
             if sid:
                 sub_by_qid_sid[(qid, sid)] = assessment_sub_status.get((room_id, uid, act_id, qid, sid))
-    qids, statuses_by_qid, locked, _ = resolve_assessment_state(
+    qids, statuses_by_qid, locked = resolve_assessment_state(
         attempt.state if attempt else None,
         attempt.question_ids if attempt else None,
         attempt.submission_ids if attempt else None,
         fixed_qids,
         {},
-        legacy_status_by_qid,
         binding_valid=binding_valid,
         submission_status_by_qid_sid=sub_by_qid_sid,
     )
@@ -141,12 +128,10 @@ def compute_chapter_and_assessment_progress(
     published_by_chapter: dict[int, list[Activity]],
     ready_qids_by_activity: dict[str, list[str]],
     binding_valid_by_activity: dict[str, bool],
-    reading_evidence: dict[tuple[int, int, int, int], dict[str, Any]],
-    practice_sessions: dict[tuple[int, str, int], list],
-    accepted_qids_by_key: dict[tuple[int, str, int], set[str]],
+    unlocked: set[tuple[int, int, int]],
+    bests: dict[tuple[int, str, int], int],
     attempts_by_key: dict[tuple[int, str, int], SimpleNamespace],
     assessment_sub_status: dict[tuple[int, int, str, str, str], str],
-    legacy_paper_rows: dict[tuple[int, str, int], dict[str, str]],
 ) -> ProgressComputation:
     stage_totals: dict[str, StageCounts] = {stage: {"completed": 0, "total": 0} for stage in STAGES}
     chapter_items: list[ChapterFunnelItem] = []
@@ -158,7 +143,7 @@ def compute_chapter_and_assessment_progress(
     room_exam_expected: Counter[int] = Counter()
     room_scores: dict[int, list[int]] = defaultdict(list)
 
-    exam_expected = exam_submitted = exam_graded = exam_grading = exam_attention = exam_pass = 0
+    exam_expected = exam_submitted = exam_graded = exam_grading = exam_attention = exam_reopened = exam_pass = 0
     all_scores: list[int] = []
 
     for chapter in chapters:
@@ -166,7 +151,7 @@ def compute_chapter_and_assessment_progress(
         open_rooms = [room for room in scoped_rooms if cid in open_chapter_ids_by_room[room.id]]
         target_students = sum(len(roster_by_room[room.id]) for room in open_rooms)
 
-        req_readings = [(link, mat) for link, mat in chapter_materials[cid] if link.required]
+        req_readings = [(link, mat) for link, mat in chapter_materials[cid] if link.task_role == "required"]
         req_objective = [
             act
             for act in published_by_chapter[cid]
@@ -199,8 +184,18 @@ def compute_chapter_and_assessment_progress(
             "assessment": {"task_count": len(assessments), "completed": 0, "total": len(assessments) * target_students},
         }
 
+        required_count = len(req_readings) + len(req_objective) + len(req_programming)
+        override = (chapter.content or {}).get("boss_star_threshold")
+        threshold = 2 * required_count if override is None else min(override, 3 * required_count)
+        task_keys = [f"reading:{cid}:{m.id}" for link, m in chapter_materials[cid] if link.task_role in {"required", "optional"}]
+        task_keys.extend(a.id for a in published_by_chapter[cid] if a.kind == "practice")
+        total_stars = unlocked_count = 0
         for room in open_rooms:
             roster = roster_by_room[room.id]
+            for uid in roster:
+                earned = sum(bests.get((room.id, task, uid), 0) for task in task_keys)
+                total_stars += earned
+                unlocked_count += (room.id, cid, uid) in unlocked or earned >= threshold
             n_students = len(roster)
             room_stages: dict[str, ChapterStageCounts] = {
                 stage: {
@@ -219,26 +214,13 @@ def compute_chapter_and_assessment_progress(
             for link, mat in req_readings:
                 done = 0
                 for uid in roster:
-                    ev = reading_evidence.get((room.id, cid, mat.id, uid))
-                    if ev is not None and reading_task(link, mat, ev)["completed"]:
+                    if bests.get((room.id, f"reading:{cid}:{mat.id}", uid), 0) >= 1:
                         done += 1
                 room_stages["reading"]["completed"] += done
 
             for stage_key, group in (("objective", req_objective), ("programming", req_programming)):
                 for act in group:
-                    fixed = ready_qids_by_activity[act.id]
-                    b_valid = binding_valid_by_activity.get(act.id, True)
-                    done = 0
-                    for uid in roster:
-                        key = (room.id, act.id, uid)
-                        if _practice_completed(
-                            act,
-                            practice_sessions.get(key),
-                            accepted_qids_by_key[key],
-                            fixed,
-                            binding_valid=b_valid,
-                        ):
-                            done += 1
+                    done = sum(bests.get((room.id, act.id, uid), 0) >= 1 for uid in roster)
                     room_stages[stage_key]["completed"] += done
 
             for act in assessments:
@@ -255,7 +237,6 @@ def compute_chapter_and_assessment_progress(
                         uid,
                         act.id,
                         assessment_sub_status,
-                        legacy_paper_rows[key],
                     )
                     if status != "draft":
                         tested[act.id] += 1
@@ -271,6 +252,8 @@ def compute_chapter_and_assessment_progress(
                             exam_pass += 1
                     elif status == "grading":
                         exam_grading += 1
+                    elif status == "reopened":
+                        exam_reopened += 1
                     elif status == "attention":
                         exam_attention += 1
                 room_stages["assessment"]["completed"] += done
@@ -317,6 +300,10 @@ def compute_chapter_and_assessment_progress(
                 "id": cid,
                 "title": chapter.title,
                 "order_index": chapter.order_index,
+                "threshold_stars": threshold,
+                "required_max_stars": 3 * required_count,
+                "average_stars": round(total_stars / target_students, 1) if target_students else None,
+                "unlocked_boss_count": unlocked_count,
                 "open_classrooms": len(open_rooms),
                 "target_students": target_students,
                 "stages": ch_stages,
@@ -328,7 +315,7 @@ def compute_chapter_and_assessment_progress(
         "submitted": exam_submitted,
         "graded": exam_graded,
         "grading": exam_grading,
-        "attention": exam_attention,
+        "attention": exam_attention, "reopened": exam_reopened,
         "average_score": round(sum(all_scores) / len(all_scores), 1) if all_scores else None,
         "pass_count": exam_pass,
     }

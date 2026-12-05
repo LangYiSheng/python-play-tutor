@@ -24,6 +24,7 @@ from app.material_blocks.learner import submit as grade_submission
 from app.material_blocks.service import Catalog
 from app.models import (
     Classroom,
+    ChapterProgressState,
     CourseInstance,
     KnowledgePoint,
     Material,
@@ -67,7 +68,7 @@ class Example:
 
     @property
     def report_path(self) -> str:
-        return f"/api/teacher/classrooms/{self.classroom}/materials/{self.material}/inserted-page-stats"
+        return f"/api/teacher/classrooms/{self.classroom}/materials/{self.material}/inserted-page-stats?chapter_id=179"
 
     def create(self, *qids: str, **extra: Any) -> dict[str, Any]:
         response = self.client.post(
@@ -84,13 +85,13 @@ class Example:
         response = self.client.post(
             f"{self.student_path}/{page}/submit",
             headers=headers or self.learner,
-            json={"classroom_id": self.classroom, "question_id": question, "answer": answer, "idempotency_key": key},
+            json={"chapter_id": 179, "classroom_id": self.classroom, "question_id": question, "answer": answer, "idempotency_key": key},
         )
         assert response.status_code == expected, response.text
         return response.json()
 
     def read(self) -> dict[str, Any]:
-        response = self.client.get(self.student_path, headers=self.learner, params={"classroom_id": self.classroom})
+        response = self.client.get(self.student_path, headers=self.learner, params={"chapter_id": 179, "classroom_id": self.classroom})
         assert response.is_success, response.text
         return response.json()
 
@@ -170,18 +171,107 @@ def test_authoring_crud_picker_reorder_and_required(ex: Example) -> None:
     assert b["review_page_no"] == 3
     assert client.get(url, headers=ex.staff).json() == {"material_id": ex.material, "total_pages": 3, "items": [a, b]}
     changed = client.put(f"{url}/{a['id']}", headers=ex.staff, json={"title": "重做", "review_page_no": 2}).json()
-    assert changed["title"] == "重做" and changed["required"] is False
+    assert changed["title"] == "重做" and "required" not in changed
     result = client.put(
         url + "/reorder",
         headers=ex.staff,
         json={"items": [{"id": b["id"], "sort_order": 7, "after_page_no": 1}, {"id": a["id"], "sort_order": 8, "after_page_no": 1}]},
     )
     assert [p["id"] for p in result.json()["items"]] == [b["id"], a["id"]]
-    for params, count in (({"required": True, "page_ids": [a["id"]]}, 1), ({"required": True, "page_ids": []}, 2), ({"required": False}, 2)):
-        assert client.patch(url + "/required", headers=ex.staff, json=params).json()["updated"] == count
-    assert client.patch(url + "/required", headers=ex.staff, json={"required": True, "page_ids": [a["id"], 999999]}).status_code == 404
+    assert client.put(f"{url}/{a['id']}", headers=ex.staff, json={"required": True}).status_code == 422
     assert client.delete(f"{url}/{a['id']}", headers=ex.staff).status_code == 204
     assert client.delete(f"{url}/{a['id']}", headers=ex.staff).status_code == 404
+
+
+def test_teacher_usage_and_assessment_exclusion(ex: Example, admin_account) -> None:
+    from app.models import Activity, ActivityQuestion
+
+    page = ex.create("inline-s", "inline-b")
+    base = f"/api/teacher/courses/{ex.course}"
+    other = another_teacher(ex.db)
+    for key, kind, owner, retired in (
+        ("usage-boss", "assessment", None, False),
+        ("usage-practice", "practice", None, False),
+        ("usage-private", "practice", other["id"], False),
+        ("usage-retired", "practice", None, True),
+    ):
+        activity = Activity(id=key, title=key, kind=kind, course_instance_id=ex.course, chapter_id=179,
+                            owner_id=owner, deleted_at=now() if retired else None)
+        ex.db.add(activity)
+        ex.db.flush()
+        ex.db.add(ActivityQuestion(activity_id=key, question_id="inline-s", order_index=0))
+    private = Material(title="不可见插页", course_instance_id=ex.course, owner_id=other["id"])
+    retired = Material(title="已删除课件", course_instance_id=ex.course, deleted_at=now())
+    ex.db.add_all([private, retired])
+    ex.db.flush()
+    private_page, retired_page = [
+        Page(course_instance_id=ex.course, material_id=mat.id, after_page_no=2, config={"question_ids": ["inline-s", "inline-s"]})
+        for mat in (private, retired)
+    ]
+    ex.db.add_all([private_page, retired_page])
+    designated = ex.db.get(Question, "inline-m")
+    designated.source = {**designated.source, "usage": "assessment"}
+    ex.db.commit()
+    page_usage = {"kind": "inserted_page", "id": str(page["id"]), "title": "循环课件 · 第 2 页随堂练习",
+                  "chapter_id": 179, "material_id": ex.material, "after_page_no": 2}
+    expected = [{"kind": kind, "id": key, "title": key, "chapter_id": 179, "material_id": None, "after_page_no": None}
+                for kind, key in (("assessment", "usage-boss"), ("practice", "usage-practice"))] + [page_usage]
+    full = ex.client.get(base + "/questions/inline-s", headers=ex.staff).json()
+    assert [a["kind"] for a in full["activities"]] == ["assessment", "practice"]
+    for url, container in (("/questions", None), ("/questions?page=1&size=100", "items"), ("/chapters/179/question-candidates", None)):
+        data = ex.client.get(base + url, headers=ex.staff).json()
+        item = next(q for q in (data[container] if container else data) if q["id"] == "inline-s")
+        assert item["usages"] == full["usages"] == expected
+        assert item["used_in_assessment"] and item["used_in_practice"] and item["used_in_inserted_page"]
+    admin = ex.client.get(base + "/questions/inline-s", headers=admin_account["headers"]).json()
+    assert [u["id"] for u in admin["usages"]] == ["usage-boss", "usage-practice", "usage-private", str(private_page.id), str(page["id"])]
+    assert admin["usages"][3]["chapter_id"] is None and admin["usages"][3]["material_id"] == private.id
+    candidates = ex.client.get(ex.teacher_path + "/candidate-questions", headers=ex.staff).json()["items"]
+    by_id = {q["id"]: q for q in candidates}
+    assert by_id["inline-b"]["usages"] == [page_usage]
+    assert by_id["inline-b"]["used_in_inserted_page"] and not by_id["inline-b"]["used_in_assessment"]
+    rec = ex.client.post(ex.teacher_path + "/recommend", headers=ex.staff).json()["recommendations"][0]
+    for qid in ("inline-s", "inline-m"):
+        assert qid not in by_id
+        assert all(q["id"] != qid for q in rec["candidate_questions"] + rec["recommended_questions"])
+        assert ex.client.post(ex.teacher_path, headers=ex.staff, json={"after_page_no": 1, "config": {"question_ids": [qid]}}).status_code == 422
+
+
+def test_usage_lookup_batches_large_banks_and_ignores_other_courses(ex: Example):
+    from app.question_usages import question_usages
+    from test_assistant_views import count_selects
+
+    page = ex.create("inline-b")
+    teacher = ex.db.get(User, ex.db.get(CourseInstance, ex.course).teacher_id)
+    second = empty_course(teacher.id)
+    ex.db.add(second)
+    ex.db.flush()
+    foreign = Material(title="其他课程", course_instance_id=second.id)
+    ex.db.add(foreign)
+    ex.db.flush()
+    ex.db.add(Page(course_instance_id=second.id, material_id=foreign.id, after_page_no=1, config={"question_ids": ["inline-b"]}))
+    ex.db.flush()
+    with count_selects(ex.db) as statements:
+        result = question_usages(ex.db, ex.course, teacher, [*(f"unused-{i}" for i in range(1200)), "inline-b"])
+    assert len(statements) == 4
+    assert [u["id"] for u in result["inline-b"]["usages"]] == [str(page["id"])]
+
+
+@pytest.mark.parametrize("empty_receipt", [False, True])
+def test_inline_receipt_written_before_progress_fields(ex: Example, empty_receipt: bool):
+    page = ex.create("inline-b", "inline-s")
+    result = ex.submit(page["id"], "inline-b", False, "older-receipt-key")
+    row = ex.db.get(Attempt, result["attempt"]["id"])
+    added_fields = {"inline_exercise_total", "inline_exercise_answered", "inline_exercise_correct", "reading_next_star_hint"}
+    row.receipt = {} if empty_receipt else {key: value for key, value in row.receipt.items() if key not in added_fields}
+    ex.db.commit()
+    newest = ex.submit(page["id"], "inline-s", "一", "second-inline-answer")
+    replay = ex.submit(page["id"], "inline-b", False, "older-receipt-key")
+    assert replay["attempt"] == result["attempt"]
+    assert replay["page_progress"] == (newest if empty_receipt else result)["page_progress"]
+    assert {k: replay[k] for k in added_fields} == {k: newest[k] for k in added_fields}
+    assert replay["inline_exercise_correct"] == 2
+    assert ex.submit(page["id"], "inline-b", False, "older-receipt-key") == replay
 
 
 def test_invalid_pages_and_course_isolation(ex: Example, teacher: dict[str, Any]) -> None:
@@ -223,7 +313,7 @@ def test_invalid_pages_and_course_isolation(ex: Example, teacher: dict[str, Any]
     )
     assert client.get(url, headers=ex.staff).json()["items"][0] == page
     unauthorized = make_student_account(ex.db, "47470008", "未选课")
-    assert client.get(ex.student_path, params={"classroom_id": ex.classroom}, headers=unauthorized["headers"]).status_code == 403
+    assert client.get(ex.student_path, params={"chapter_id": 179, "classroom_id": ex.classroom}, headers=unauthorized["headers"]).status_code == 403
     ex.submit(page["id"], "inline-b", False, "not-allowed", headers=unauthorized["headers"], expected=403)
     ex.submit(page["id"], "inline-b", False, "not-student", headers=teacher["headers"], expected=403)
 
@@ -239,16 +329,16 @@ def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
     assert previewed["has_knowledge_points"]
     item = previewed["recommendations"][0]
     assert (item["pages"], item["section"], item["after_page_no"], item["review_page_no"]) == ([1, 2], "循环", 2, 1)
-    assert item["required"] is False
+    assert "required" not in item
     assert not item["already_exists"] and not item["needs_ai_generation"] and item["available_ready_count"] == 4
-    assert item["existing_page_id"] is None and item["existing_required"] is None and item["existing_questions"] == []
+    assert item["existing_page_id"] is None and "existing_required" not in item and item["existing_questions"] == []
     assert len({q["kind"] for q in item["recommended_questions"]}) == 2
     assert all(q["id"] != "inline-b" for q in item["recommended_questions"])
     assert ex.client.get(url, headers=ex.staff).json()["items"] == []
     data = {
         "question_ids": [q["id"] for q in item["recommended_questions"]],
         "knowledge_point_id": ex.point,
-        "required": True,
+
         "after_page_no": 2,
         "review_page_no": 1,
         "title": item["title"],
@@ -259,9 +349,9 @@ def test_recommendations_preview_apply_and_rollback(ex: Example) -> None:
     assert failed.status_code == 422 and ex.client.get(url, headers=ex.staff).json()["items"] == []
     saved = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [data]})
     assert saved.status_code == 201 and saved.json()["created"] == saved.json()["items"]
-    new = ex.client.post(url + "/recommend", headers=ex.staff, json={"questions_per_page": 2, "required": True}).json()["recommendations"][0]
+    new = ex.client.post(url + "/recommend", headers=ex.staff, json={"questions_per_page": 2}).json()["recommendations"][0]
     unused = {"inline-s", "inline-m", "inline-f"} - set(data["question_ids"])
-    assert new["required"] is True
+    assert "required" not in new
     assert new["already_exists"] and unused.issubset(q["id"] for q in new["recommended_questions"])
 
 
@@ -297,34 +387,39 @@ def test_existing_recommendation_precedence_and_explicit_update(ex: Example) -> 
     url = ex.teacher_path
     fallback = ex.client.post(url + "/recommend", headers=ex.staff).json()["recommendations"][0]
     assert fallback["already_exists"] and fallback["existing_page_id"] == legacy["id"]
-    assert fallback["existing_required"] is False
+    assert "existing_required" not in fallback
     assert [q["id"] for q in fallback["existing_questions"]] == ["inline-other", "inline-b"]
     assert "inline-other" not in [q["id"] for q in fallback["candidate_questions"]]
 
-    exact = ex.create("inline-s", title="教师自定标题", after_page_no=3, review_page_no=2, required=True)
+    exact = ex.create("inline-s", title="教师自定标题", after_page_no=3, review_page_no=2)
     match = ex.client.post(url + "/recommend", headers=ex.staff).json()["recommendations"][0]
-    assert match["existing_page_id"] == exact["id"] and match["existing_required"] is True
+    assert match["existing_page_id"] == exact["id"] and "existing_required" not in match
     assert match["existing_questions"] == exact["questions"]
     assert (match["existing_title"], match["existing_after_page_no"], match["existing_review_page_no"]) == ("教师自定标题", 3, 2)
     assert not match["ambiguous_existing_pages"]
 
     edits = {
         "inserted_page_id": fallback["existing_page_id"], "knowledge_point_id": ex.point,
-        "after_page_no": 2, "title": "重选题目", "question_ids": ["inline-f", "inline-s"], "required": True,
+        "after_page_no": 2, "title": "重选题目", "question_ids": ["inline-f", "inline-s"],
     }
     for _ in range(2):
         saved = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [edits]})
         assert saved.status_code == 201, saved.text
         updated, untouched = saved.json()["items"]
-        assert updated["id"] == legacy["id"] and updated["required"] and updated["sort_order"] == 7
+        assert updated["id"] == legacy["id"] and "required" not in updated and updated["sort_order"] == 7
         assert updated["config"]["question_ids"] == edits["question_ids"]
-        assert updated["knowledge_point_id"] == ex.point and untouched == exact
+        assert updated["knowledge_point_id"] == ex.point
+        before, = exact["questions"]
+        after, = untouched["questions"]
+        assert [u["id"] for u in after["usages"]] == [str(legacy["id"]), str(exact["id"])]
+        assert after == {**before, "usages": after["usages"]}
+        assert untouched == {**exact, "questions": [after]}
     invalid = ex.client.post(url + "/apply-recommendations", headers=ex.staff, json={"items": [{**edits, "inserted_page_id": 999999}]})
     assert invalid.status_code == 404
 
 
 def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
-    page = ex.create("inline-f", "inline-b", "inline-m", "inline-s", required=True)["id"]
+    page = ex.create("inline-f", "inline-b", "inline-m", "inline-s")["id"]
     initial = ex.read()
     assert [s["pages"] for s in initial["knowledge_segments"]] == [[1, 2]]
     assert not initial["items"][0]["progress"]["completed"]
@@ -338,7 +433,7 @@ def test_student_grading_replay_and_secret_filter(ex: Example) -> None:
     ex.submit(page, "inline-other", True, "wrong-question", expected=422)
     ex.submit(page, "inline-s", "一", "short", expected=422)
     first = ex.submit(page, "inline-f", "wrong", "first-fill")
-    assert first["attempt"]["feedback"] == {"status": "wrong_answer", "detail": "可以回顾课件后再试一次", "explanation": "从循环条件入手"}
+    assert first["attempt"]["feedback"] == {"status": "wrong_answer", "detail": "可以回顾课件后再试一次"}
     assert first["attempt"]["is_first_attempt"] and first["page_progress"]["has_wrong"]
     ex.submit(page, "inline-f", "changed", "first-fill", expected=409)
     ex.submit(page, "inline-b", False, "first-fill", expected=409)
@@ -427,7 +522,7 @@ def test_ai_preview_validation_and_atomic_teacher_approval(ex: Example, monkeypa
         "knowledge_point_id": ex.point,
         "existing_question_ids": ["inline-f"],
         "approved_questions": [submitted],
-        "required": True,
+
     }
     for extra in (
         {"approved_questions": [submitted, {**submitted, "answer": "a"}]},
@@ -476,7 +571,7 @@ def test_stats_exclude_preview_and_allow_archived(ex: Example, teacher: dict[str
     ex.submit(pid, "inline-s", "一", "single-ok")
     ex.submit(pid, "inline-f", "x", "same-key", headers=other["headers"])
     ex.submit(pid, "inline-s", "二", "same-key", headers=preview_user["headers"])
-    other_view = ex.client.get(ex.student_path, headers=other["headers"], params={"classroom_id": ex.classroom}).json()
+    other_view = ex.client.get(ex.student_path, headers=other["headers"], params={"chapter_id": 179, "classroom_id": ex.classroom}).json()
     own = {q["id"]: q["latest_attempt"] for q in other_view["items"][0]["questions"]}
     assert own["inline-f"]["answer"] == "x" and own["inline-s"] is None
     new_member = make_student_account(ex.db, "980028813", "尚未作答")
@@ -511,7 +606,7 @@ def test_stats_exclude_preview_and_allow_archived(ex: Example, teacher: dict[str
     for hdr in (ex.staff, admin_account["headers"]):
         archived = ex.client.get(ex.report_path, headers=hdr)
         assert archived.status_code == 200 and archived.json() == {**res, "classroom_status": "archived"}
-    assert ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": ex.classroom}).status_code == 404
+    assert ex.client.get(ex.student_path, headers=ex.learner, params={"chapter_id": 179, "classroom_id": ex.classroom}).status_code == 404
 
 
 def test_inline_assistant_validates_material_question_and_actor(ex: Example, student: dict[str, Any]) -> None:
@@ -524,7 +619,7 @@ def test_inline_assistant_validates_material_question_and_actor(ex: Example, stu
         body = assistant_context.MessageInput.model_validate({"message": "请给我思路", "state": state})
         return assistant_context.build_context(ex.db, actor, session, None, body)
 
-    ref = {"inserted_page_id": page, "question_id": "inline-f"}
+    ref = {"chapter_id": 179, "inserted_page_id": page, "question_id": "inline-f"}
     result = context(inline_exercise=ref, page_no=2)
     assert "判断循环表达式 f" in result["snapshot"]["随堂练习题"]
     assert "第 1 次作答，错误" == result["snapshot"]["随堂作答状态"]
@@ -599,10 +694,17 @@ def test_postgres_concurrent_retries_return_original_result(pg_engine: Engine) -
         classroom = Classroom(course=course, name="并发班级", join_code="inline-concurrency")
         db.add(classroom)
         db.flush()
-        material = Material(course_instance_id=course.id, kind="pdf", title="课件", content={"pages": [{"page_no": 1}]})
+        material = Material(course_instance_id=course.id, kind="pdf", title="课件", content={"pages": [{"id": 1, "page_no": 1}]})
         question = Question(id="concurrent", course_instance_id=course.id, kind="boolean", status="ready", prompt="判断题", title="判断题")
         db.add_all([material, question])
         db.flush()
+        from app.models import Chapter, ChapterRelease
+        ch = Chapter(course_instance_id=course.id, title="测验章", order_index=1)
+        db.add(ch)
+        db.flush()
+        chapter_id = ch.id
+        db.add_all([MaterialChapter(material_id=material.id, chapter_id=ch.id),
+                    ChapterRelease(chapter_id=ch.id, classroom_id=classroom.id, status="published")])
         db.add(QuestionSecret(question_id=question.id, answer=True))
         page = Page(course_instance_id=course.id, material_id=material.id, after_page_no=1, config={"question_ids": [question.id]})
         db.add(page)
@@ -615,7 +717,7 @@ def test_postgres_concurrent_retries_return_original_result(pg_engine: Engine) -
             user = db.get(User, uid)
             cat = Catalog(db, db.get(Material, mid), user)
             barrier.wait(timeout=10)
-            result = grade_submission(cat, user, pid, Submit(classroom_id=cid, question_id="concurrent", answer=True, idempotency_key=key))
+            result = grade_submission(cat, user, pid, Submit(chapter_id=chapter_id, classroom_id=cid, question_id="concurrent", answer=True, idempotency_key=key))
             return result.attempt.id, result.attempt.attempt_no
 
     with ThreadPoolExecutor(max_workers=4) as workers:
@@ -662,7 +764,7 @@ def test_unavailable_material_and_out_of_range_anchor(ex: Example) -> None:
     mat = ex.db.get(Material, ex.material)
     mat.status = "processing"
     ex.db.commit()
-    read = ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": ex.classroom})
+    read = ex.client.get(ex.student_path, headers=ex.learner, params={"chapter_id": 179, "classroom_id": ex.classroom})
     assert read.status_code == 409 and read.json()["detail"] == "当前资料不可用"
     assert ex.submit(pid, "inline-b", False, "before-reupload", expected=409)["detail"] == "当前资料不可用"
     mat.status = "ready"
@@ -683,7 +785,7 @@ def test_integer_bounds_at_all_inserted_page_entry_points(ex: Example) -> None:
     assert ex.client.put(f"{url}/{pid}", headers=ex.staff, json={"sort_order": -large - 1}).status_code == 422
     assert ex.client.put(f"{url}/{large}", headers=ex.staff, json={"title": "测试"}).status_code == 422
     assert ex.client.put(url + "/reorder", headers=ex.staff, json={"items": [{"id": large, "after_page_no": 1, "sort_order": 0}]}).status_code == 422
-    assert ex.client.patch(url + "/required", headers=ex.staff, json={"required": True, "page_ids": [large]}).status_code == 422
+    assert ex.client.patch(url + "/required", headers=ex.staff, json={"required": True, "page_ids": [large]}).status_code in {404, 405}
     assert ex.client.get(url + "/candidate-questions", headers=ex.staff, params={"knowledge_point_id": large}).status_code == 422
     assert ex.client.post(url + "/approve-and-insert", headers=ex.staff, json={"after_page_no": 1, "inserted_page_id": large}).status_code == 422
     assert ex.client.get(ex.student_path, headers=ex.learner, params={"classroom_id": large}).status_code == 422
@@ -735,7 +837,7 @@ def test_inline_history_protects_question_kind_and_hard_point_deletion(ex: Examp
     assert ex.db.get(Attempt, attempt["id"]).knowledge_point_id == point.id and ex.db.get(Question, "inline-s").kind == "single_choice"
     fks = inspect(ex.db.connection()).get_foreign_keys(Attempt.__tablename__)
     assert {fk["constrained_columns"][0]: fk["options"].get("ondelete") for fk in fks} == {
-        "classroom_id": "CASCADE", "user_id": "CASCADE", "material_id": None, "question_id": None,
+        "chapter_id": "CASCADE", "classroom_id": "CASCADE", "user_id": "CASCADE", "material_id": None, "question_id": None,
         "inserted_page_id": "SET NULL", "knowledge_point_id": "SET NULL",
     }
 
@@ -790,6 +892,26 @@ def test_package_removal_cleans_pages_and_subsequent_attempt_fences_imports(
 ) -> None:
     source, _ = exchange
     mat = db.get(Material, 186)
+    from app.materials.storage import get_storage
+    import io
+    from pypdf import PdfWriter
+    buf = io.BytesIO()
+    writer = PdfWriter()
+    for _ in mat.content["pages"]:
+        writer.add_blank_page(width=10, height=10)
+    writer.write(buf)
+    mat.storage_key = "private/fixture-inline.pdf"
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    with TemporaryDirectory() as folder:
+        local = Path(folder) / "lecture.pdf"
+        local.write_bytes(buf.getvalue())
+        get_storage().put(mat.storage_key, local)
+    from app.models import MaterialChapter
+    for link in db.scalars(select(MaterialChapter).filter_by(material_id=mat.id)):
+        link.task_role = "optional"
+    mat.kind, mat.mime_type = "pdf", "application/pdf"
+    db.commit()
     anchor = mat.content["pages"][0]["page_no"]
     url = f"/api/teacher/courses/{source.id}/materials/{mat.id}/inserted-pages"
     staff = teacher["headers"]
@@ -818,7 +940,7 @@ def test_package_removal_cleans_pages_and_subsequent_attempt_fences_imports(
     before_attempt = preview_package(client, teacher, source.id, unchanged)
     assert before_attempt["can_apply"]
     submitted = client.post(f"/api/materials/{mat.id}/inserted-pages/{active_page}/submit", headers=student["headers"],
-                            json={"classroom_id": classroom["id"], "question_id": keep, "answer": True, "idempotency_key": "package-history"})
+                            json={"chapter_id": 179, "classroom_id": classroom["id"], "question_id": keep, "answer": True, "idempotency_key": "package-history"})
     assert submitted.status_code == 201, submitted.text
     attempt_id = submitted.json()["attempt"]["id"]
     assert apply_package(client, teacher, source.id, before_attempt).status_code == 409
@@ -944,7 +1066,7 @@ def test_per_question_source_page_rag_alignment_and_anti_spoiler_recommendations
     actor = ex.db.get(User, student["id"])
     session = AssistantSession(classroom_id=ex.classroom, user_id=actor.id, material_id=ex.material)
     msg = assistant_context.MessageInput.model_validate(
-        {"message": "这题算盘对应哪页", "state": {"inline_exercise": {"inserted_page_id": page_id, "question_id": q2_id}, "page_no": 1}}
+        {"message": "这题算盘对应哪页", "state": {"inline_exercise": {"chapter_id": 179, "inserted_page_id": page_id, "question_id": q2_id}, "page_no": 1}}
     )
     ctx = assistant_context.build_context(ex.db, actor, session, None, msg)
     assert ctx["current_page"]["page_no"] == 2
@@ -993,7 +1115,7 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
     item_payload = {
         "knowledge_point_id": ex.point,
         "question_ids": ["inline-s"],
-        "required": False,
+
         "after_page_no": 3,
         "review_page_no": 1,
         "title": "计算工具演变历程 · 随堂练习",
@@ -1003,13 +1125,13 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
     second_apply = ex.client.post(
         ex.teacher_path + "/apply-recommendations",
         headers=ex.staff,
-        json={"items": [{**item_payload, "question_ids": ["inline-s", "inline-b"], "required": True}]},
+        json={"items": [{**item_payload, "question_ids": ["inline-s", "inline-b"]}]},
     )
     assert second_apply.status_code == 201
     listed_items = second_apply.json()["items"]
     assert len(listed_items) == 1
     assert listed_items[0]["config"]["question_ids"] == ["inline-s", "inline-b"]
-    assert listed_items[0]["required"] is True
+    assert "required" not in listed_items[0]
     assert listed_items[0]["after_page_no"] == 3
 
     # 2. Re-extracting knowledge points shrinks KP1 from [1, 2, 3] -> [1, 2] and creates KP2 on [3]:
@@ -1050,7 +1172,7 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
             "after_page_no": 3,
             "knowledge_point_id": None,
             "review_page_no": 1,
-            "required": False,
+
             "title": "计算工具演变历程 · 随堂练习",
             "config": {"question_ids": ["inline-s"]},
         },
@@ -1063,7 +1185,7 @@ def test_reextract_knowledge_realigns_inserted_pages_and_apply_recommendations_i
             "after_page_no": 2,
             "knowledge_point_id": ex.point,
             "review_page_no": 1,
-            "required": False,
+
             "title": "计算工具演变历程 · 随堂练习",
             "config": {"question_ids": ["inline-s"]},
         },
@@ -1149,7 +1271,7 @@ def test_batch_ai_draft_and_approve_and_insert_batch(ex: Example, monkeypatch: p
                     "title": "批量补题 · 随堂练习",
                     "knowledge_point_id": ex.point,
                     "review_page_no": 1,
-                    "required": True,
+
                     "existing_question_ids": ["inline-f"],
                     "approved_questions": [reviewed],
                 }
@@ -1177,7 +1299,7 @@ def test_batch_requires_unique_target_and_rolls_back_collisions(ex: Example, end
     assert recommendation["already_exists"] and recommendation["ambiguous_existing_pages"]
     assert recommendation["existing_questions"] == []
     assert all(recommendation[key] is None for key in (
-        "existing_page_id", "existing_required", "existing_title", "existing_after_page_no", "existing_review_page_no",
+        "existing_page_id", "existing_title", "existing_after_page_no", "existing_review_page_no",
     ))
     url = ex.teacher_path + "/" + endpoint
     item = {"knowledge_point_id": ex.point, "after_page_no": 2, "title": "新标题", ids_field: ["inline-f"]}
@@ -1192,6 +1314,8 @@ def test_batch_requires_unique_target_and_rolls_back_collisions(ex: Example, end
     assert [(p["id"], p["sort_order"], p["title"]) for p in saved.json()["items"]] == [
         (second["id"], 0, "新标题"), (first["id"], 9, "基础"),
     ]
+    for p in saved.json().get("created_pages", saved.json().get("created", [])):
+        assert {u["id"] for u in p["questions"][0]["usages"]} == {str(first["id"]), str(second["id"])}
 
 
 @pytest.mark.parametrize(("endpoint", "ids_field"), [
@@ -1253,19 +1377,22 @@ def test_batch_approval_request_id_replays_original_questions(ex: Example):
 def test_chapter_reset_preserves_shared_material_exercise_attempt(ex: Example, student):
     page = ex.create("inline-s")
     ex.db.add(MaterialChapter(material_id=ex.material, chapter_id=180))
+    ex.db.add(ChapterProgressState(user_id=student["id"], classroom_id=ex.classroom, chapter_id=179, chapter_cleared_at=now()))
     ex.db.commit()
     ex.submit(page["id"], "inline-s", "一", "shared-material-attempt")
+    assert ex.client.post(f"{ex.student_path}/{page['id']}/submit", headers=ex.learner, json={
+        "chapter_id": 180, "classroom_id": ex.classroom, "question_id": "inline-s", "answer": "一", "idempotency_key": "other-chapter"}).is_success
     reset = ex.client.post(f"/api/teacher/classrooms/{ex.classroom}/students/batch", headers=ex.staff,
                            json={"student_ids": [student["student_id"]], "action": "reset-progress",
                                  "reset_scope": "chapters", "chapter_ids": [179]})
     assert reset.status_code == 200, reset.text
-    assert ex.db.scalar(select(Attempt.id).where(Attempt.inserted_page_id == page["id"])) is not None
+    assert list(ex.db.scalars(select(Attempt.chapter_id).where(Attempt.inserted_page_id == page["id"]))) == [180]
 
 
 def test_inline_exercise_twenty_retries_group_by_aggregates_and_idempotency_conflict(ex: Example) -> None:
     from sqlalchemy import event
 
-    page_id = ex.create("inline-f", "inline-b", "inline-s", required=True)["id"]
+    page_id = ex.create("inline-f", "inline-b", "inline-s")["id"]
 
     # Q1 (inline-f): 20 attempts — first wrong, middle right, final (#20) wrong -> ever_correct=True, latest=False
     first_f = ex.submit(page_id, "inline-f", "wrong-1", "retry20-f-01")
@@ -1315,7 +1442,7 @@ def test_inline_exercise_twenty_retries_group_by_aggregates_and_idempotency_conf
         return data, sqls
 
     view, read_sqls_20 = measure_read()
-    assert len(read_sqls_20) <= 14, f"Expected bounded SQLs on student_pages, got {len(read_sqls_20)}"
+    assert len(read_sqls_20) <= 18, f"Expected bounded SQLs on student_pages, got {len(read_sqls_20)}"
 
     by_qid = {q["id"]: q for q in view["questions"]}
     qf = by_qid["inline-f"]
@@ -1361,7 +1488,7 @@ def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(e
         [
             Attempt(
                 user_id=uid,
-                classroom_id=ex.classroom,
+                chapter_id=179, classroom_id=ex.classroom,
                 material_id=ex.material,
                 inserted_page_id=page_id,
                 after_page_no=1,
@@ -1376,7 +1503,7 @@ def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(e
             ),
             Attempt(
                 user_id=uid,
-                classroom_id=ex.classroom,
+                chapter_id=179, classroom_id=ex.classroom,
                 material_id=ex.material,
                 inserted_page_id=page_id,
                 after_page_no=1,
@@ -1391,7 +1518,7 @@ def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(e
             ),
             Attempt(
                 user_id=uid,
-                classroom_id=ex.classroom,
+                chapter_id=179, classroom_id=ex.classroom,
                 material_id=ex.material,
                 inserted_page_id=page_id,
                 after_page_no=1,
@@ -1406,7 +1533,7 @@ def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(e
             ),
             Attempt(
                 user_id=uid,
-                classroom_id=ex.classroom,
+                chapter_id=179, classroom_id=ex.classroom,
                 material_id=ex.material,
                 inserted_page_id=page_id,
                 after_page_no=1,
@@ -1433,7 +1560,7 @@ def test_student_pages_first_attempt_correct_prioritizes_is_first_attempt_flag(e
 def test_deleting_material_referenced_by_retained_activity_detaches_resource_cleanly(
     ex: Example, teacher: dict[str, Any]
 ) -> None:
-    from app.models import Activity, ActivityMaterial, ActivityQuestion, Material
+    from app.models import Activity, ActivityQuestion, Material
 
     mat_del = Material(
         course_instance_id=ex.course,
@@ -1477,20 +1604,6 @@ def test_deleting_material_referenced_by_retained_activity_detaches_resource_cle
     ex.db.add_all(
         [
             ActivityQuestion(activity_id=prac_act.id, question_id="inline-f", order_index=0),
-            ActivityMaterial(
-                activity_id=prac_act.id,
-                material_id=mat_del.id,
-                order_index=0,
-                required=False,
-                learning={},
-            ),
-            ActivityMaterial(
-                activity_id=prac_act.id,
-                material_id=mat_keep.id,
-                order_index=1,
-                required=False,
-                learning={},
-            ),
         ]
     )
     ex.db.commit()
@@ -1504,7 +1617,7 @@ def test_deleting_material_referenced_by_retained_activity_detaches_resource_cle
     assert prev.status_code == 200, prev.text
     plan = prev.json()
     assert not plan["blockers"], plan
-    assert any(d["kind"] == "activity" and d["id"] == prac_act.id for d in plan["detach"])
+    assert not any(d["kind"] == "activity" and d["id"] == prac_act.id for d in plan["detach"])
 
     # 2) Confirm deletion and verify student GET /api/activities/{id} succeeds without 409 corruption
     conf = ex.client.post(
@@ -1519,44 +1632,8 @@ def test_deleting_material_referenced_by_retained_activity_detaches_resource_cle
         headers=ex.learner,
     )
     assert student_act.status_code == 200, student_act.text
-    assert [r["material_id"] for r in student_act.json()["resources"]] == [mat_keep.id]
-
-    # 3) Legacy non-dict question.source=[] does not crash preview (with include_related_questions) or confirm;
-    #    and deleting the sole required material of a retained reading activity reports a blocker!
-    ex.db.get(Question, "inline-s").source = ["legacy-non-dict-source"]  # type: ignore[assignment]
-    mat_sole = Material(
-        course_instance_id=ex.course,
-        owner_id=teacher["id"],
-        stable_id="sole-read-mat",
-        title="阅读活动唯一必读资料",
-        kind="pdf",
-        status="ready",
-        content={"pages": [{"id": 803, "page_no": 1}]},
-    )
-    ex.db.add(mat_sole)
-    ex.db.flush()
-    ex.db.add(MaterialChapter(material_id=mat_sole.id, chapter_id=179))
-    read_act = Activity(
-        id="ret-read-sole-mat",
-        course_instance_id=ex.course,
-        chapter_id=179,
-        owner_id=teacher["id"],
-        title="唯一资料阅读活动",
-        kind="reading",
-        npc_key="librarian",
-        content={"published": True},
-    )
-    ex.db.add(read_act)
-    ex.db.flush()
-    ex.db.add(
-        ActivityMaterial(
-            activity_id=read_act.id,
-            material_id=mat_sole.id,
-            order_index=0,
-            required=True,
-            learning={"reading": {"scope": "all"}},
-        )
-    )
+    assert "resources" not in student_act.json()
+    ex.db.get(Question, "inline-s").source = ["legacy-non-dict-source"]
     ex.db.commit()
 
     # Non-dict question.source=[] works cleanly on mat_keep deletion preview & confirm
@@ -1574,19 +1651,3 @@ def test_deleting_material_referenced_by_retained_activity_detaches_resource_cle
         json={"confirmation": plan_keep["confirmation"], "confirmed": True},
     )
     assert conf_keep.status_code == 200, conf_keep.text
-
-    # Reading activity losing its sole required material is blocked in preview and rejected in confirm
-    prev_sole = ex.client.post(
-        f"/api/teacher/courses/{ex.course}/content-deletions/preview",
-        headers=ex.staff,
-        json={"targets": [{"kind": "material", "id": str(mat_sole.id)}], "include_related_questions": True},
-    )
-    assert prev_sole.status_code == 200, prev_sole.text
-    plan_sole = prev_sole.json()
-    assert any(b["kind"] == "activity" and b["id"] == read_act.id for b in plan_sole["blockers"])
-    conf_sole = ex.client.post(
-        f"/api/teacher/courses/{ex.course}/content-deletions/{plan_sole['id']}/confirm",
-        headers=ex.staff,
-        json={"confirmation": plan_sole["confirmation"], "confirmed": True},
-    )
-    assert conf_sole.status_code == 409

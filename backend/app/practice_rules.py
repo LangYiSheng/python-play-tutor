@@ -1,17 +1,32 @@
 """Knowledge-point practice quotas shared by authoring, package import and learner draws."""
 from collections import deque
-from collections.abc import Collection
 from random import SystemRandom
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.models import Activity, ActivityQuestion, Question, QuestionChapter, QuestionKnowledgePoint
-from app.question_types import QuestionKind
 
 Count = Annotated[int, Field(strict=True, ge=0, le=500)]
-KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "python": "编程", "interactive": "交互练习"}
+KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "interactive": "交互练习"}
+
+
+def eligible_questions(course_id):
+    bound = (
+        select(ActivityQuestion.question_id)
+        .join(Activity, Activity.id == ActivityQuestion.activity_id)
+        .where(Activity.course_instance_id == course_id, Activity.kind == "assessment", Activity.deleted_at.is_(None))
+    )
+    usage = Question.source["usage"].as_string()
+    return select(Question).where(
+        Question.course_instance_id == course_id,
+        Question.deleted_at.is_(None),
+        Question.status == "ready",
+        Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "interactive")),
+        usage.is_(None) | (usage != "assessment"),
+        Question.id.not_in(bound),
+    )
 
 
 class QuestionShortages(ValueError):
@@ -24,7 +39,7 @@ class PracticeGoal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     knowledge_point_id: int = Field(strict=True, gt=0)
     total: Count = 0
-    by_kind: dict[QuestionKind, Count] = Field(default_factory=dict)
+    by_kind: dict[Literal["single_choice", "multiple_choice", "boolean", "fill", "interactive"], Count] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def positive_quota(self):
@@ -33,17 +48,9 @@ class PracticeGoal(BaseModel):
         return self
 
 
-def without_legacy_retry_interval(rules):
-    """Earlier course packages and saved activities may still carry this retired field."""
-    if isinstance(rules, dict) and "retry_interval" in rules:
-        return {key: value for key, value in rules.items() if key != "retry_interval"}
-    return rules
-
-
 class PracticeRules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goals: list[PracticeGoal] = Field(min_length=1, max_length=65)
-    _read_legacy_rules = model_validator(mode="before")(without_legacy_retry_interval)
 
     @model_validator(mode="after")
     def unique_points(self):
@@ -54,121 +61,29 @@ class PracticeRules(BaseModel):
 
 def practice_question_available(kind, status, has_public_samples, usage=None):
     """Formal browser Python submissions require a nonempty public sample set and cannot be assessment-only."""
-    return status == "ready" and usage != "assessment" and (kind != "python" or has_public_samples)
-
-
-def chapter_activity_question_ids(
-    db,
-    instance_id: int,
-    chapter_id: int,
-    kind: str,
-    *,
-    owner_id: int | None = None,
-    exclude_activity_id: str | None = None,
-) -> set[str]:
-    """Return question IDs assigned to non-deleted activities of a given kind within one chapter."""
-    stmt = (
-        select(ActivityQuestion.question_id)
-        .join(Activity, Activity.id == ActivityQuestion.activity_id)
-        .where(
-            Activity.course_instance_id == instance_id,
-            Activity.chapter_id == chapter_id,
-            Activity.kind == kind,
-            Activity.deleted_at.is_(None),
-        )
-    )
-    if owner_id is not None:
-        stmt = stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == owner_id))
-    if exclude_activity_id is not None:
-        stmt = stmt.where(Activity.id != exclude_activity_id)
-    return set(db.scalars(stmt))
+    return status == "ready" and usage != "assessment" and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
 
 
 def candidate_pool(db, activity, *, rules=None):
     """Return only approved, visible questions linked to both chapter and goal."""
     rules = rules if rules is not None else activity.content["practice_rules"]
     pool = {goal["knowledge_point_id"]: {} for goal in rules["goals"]}
-    usage_col = Question.source["usage"].as_string()
-    assessment_qids = chapter_activity_question_ids(
-        db,
-        activity.course_instance_id,
-        activity.chapter_id,
-        "assessment",
-        owner_id=activity.owner_id,
-    )
     rows = db.execute(
-        select(QuestionKnowledgePoint.knowledge_point_id, Question.id, Question.kind, Question.samples[0].as_string().is_not(None))
+        eligible_questions(activity.course_instance_id)
+        .with_only_columns(QuestionKnowledgePoint.knowledge_point_id, Question.id, Question.kind)
         .select_from(Question)
         .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == Question.id)
         .join(QuestionChapter, QuestionChapter.question_id == Question.id)
         .where(
-            Question.course_instance_id == activity.course_instance_id,
             Question.owner_id.is_(None) | (Question.owner_id == activity.owner_id),
-            Question.status == "ready",
-            (Question.kind == "python") if activity.content.get("practice_kind") == "programming" else (Question.kind != "python"),
-            usage_col.is_(None) | (usage_col != "assessment"),
-            Question.deleted_at.is_(None),
             QuestionChapter.chapter_id == activity.chapter_id,
             QuestionKnowledgePoint.knowledge_point_id.in_(pool),
         )
         .order_by(Question.id)
     )
-    for point_id, question_id, kind, has_samples in rows:
-        if question_id in assessment_qids:
-            continue
-        if practice_question_available(kind, "ready", has_samples):
-            pool[point_id][question_id] = kind
+    for point_id, question_id, kind in rows:
+        pool[point_id][question_id] = kind
     return pool
-
-
-def goal_candidate_pool(
-    db,
-    activity,
-    point_id: int,
-    *,
-    exclude_question_ids: Collection[str] = (),
-) -> dict[str, str]:
-    """Return available practice candidates for a single knowledge point, pushing down exclusions."""
-    usage_col = Question.source["usage"].as_string()
-    assessment_stmt = (
-        select(ActivityQuestion.question_id)
-        .join(Activity, Activity.id == ActivityQuestion.activity_id)
-        .where(
-            Activity.course_instance_id == activity.course_instance_id,
-            Activity.chapter_id == activity.chapter_id,
-            Activity.kind == "assessment",
-            Activity.deleted_at.is_(None),
-        )
-    )
-    if activity.owner_id is not None:
-        assessment_stmt = assessment_stmt.where(Activity.owner_id.is_(None) | (Activity.owner_id == activity.owner_id))
-
-    stmt = (
-        select(Question.id, Question.kind, Question.samples[0].as_string().is_not(None))
-        .select_from(Question)
-        .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == Question.id)
-        .join(QuestionChapter, QuestionChapter.question_id == Question.id)
-        .where(
-            Question.course_instance_id == activity.course_instance_id,
-            Question.owner_id.is_(None) | (Question.owner_id == activity.owner_id),
-            Question.status == "ready",
-            (Question.kind == "python")
-            if activity.content.get("practice_kind") == "programming"
-            else (Question.kind != "python"),
-            usage_col.is_(None) | (usage_col != "assessment"),
-            Question.deleted_at.is_(None),
-            QuestionChapter.chapter_id == activity.chapter_id,
-            QuestionKnowledgePoint.knowledge_point_id == point_id,
-            Question.id.not_in(assessment_stmt),
-        )
-    )
-    if exclude_question_ids:
-        stmt = stmt.where(Question.id.not_in(tuple(exclude_question_ids)))
-    choices: dict[str, str] = {}
-    for question_id, kind, has_samples in db.execute(stmt.order_by(Question.id)):
-        if practice_question_available(kind, "ready", has_samples):
-            choices[question_id] = kind
-    return choices
 
 
 def _augment(group, candidates, assigned):

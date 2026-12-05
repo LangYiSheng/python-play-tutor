@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.coding_questions import CODING_TYPES
-from app.content_relations import question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
+from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
 from app.course_content.question_contracts import CodingBatchImportInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import question_scope
 from app.material_blocks.models import MaterialExerciseAttempt
@@ -27,6 +27,7 @@ from app.models import (
     User,
     now,
 )
+from app.question_usages import chapter_question_bindings, question_usages
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
 
 
@@ -72,7 +73,7 @@ def _teacher_questions_payload_batch(db: Session, questions: list[Question], use
     secrets_by_qid: dict[str, QuestionSecret] = {}
     chapters_by_qid: dict[str, list[int]] = defaultdict(list)
     points_by_qid: dict[str, list[int]] = defaultdict(list)
-    activities_by_qid: dict[str, list[dict]] = defaultdict(list)
+    usage_by_id = question_usages(db, questions[0].course_instance_id, user, qids, include_activities=True)
 
     for start in range(0, len(qids), 500):
         chunk = qids[start : start + 500]
@@ -92,11 +93,6 @@ def _teacher_questions_payload_batch(db: Session, questions: list[Question], use
                 .order_by(QuestionKnowledgePoint.knowledge_point_id)
             ):
                 points_by_qid[qid].append(pid)
-            act_stmt = (
-                select(ActivityQuestion.question_id, Activity.id, Activity.title, Activity.chapter_id)
-                .join(Activity, Activity.id == ActivityQuestion.activity_id)
-                .where(ActivityQuestion.question_id.in_(chunk), Activity.deleted_at.is_(None))
-            )
         else:
             for qid, cid in db.execute(
                 select(QuestionChapter.question_id, Chapter.id)
@@ -122,17 +118,6 @@ def _teacher_questions_payload_batch(db: Session, questions: list[Question], use
             ):
                 if kp_cid in chapter_sets.get(qid, ()):
                     points_by_qid[qid].append(pid)
-            act_stmt = (
-                select(ActivityQuestion.question_id, Activity.id, Activity.title, Activity.chapter_id)
-                .join(Activity, Activity.id == ActivityQuestion.activity_id)
-                .where(
-                    ActivityQuestion.question_id.in_(chunk),
-                    Activity.owner_id.is_(None) | (Activity.owner_id == user.id),
-                    Activity.deleted_at.is_(None),
-                )
-            )
-        for qid, aid, atitle, ach_id in db.execute(act_stmt):
-            activities_by_qid[qid].append({"id": aid, "title": atitle, "chapter_id": ach_id})
 
     out: list[dict] = []
     for question in questions:
@@ -146,7 +131,7 @@ def _teacher_questions_payload_batch(db: Session, questions: list[Question], use
                 "status": question.status,
                 "source": question.source,
                 "owner_id": question.owner_id,
-                "activities": activities_by_qid[question.id],
+                **usage_by_id[question.id],
                 "answer": secret.answer if secret else None,
                 "hidden_cases": secret.hidden_cases if secret else [],
             }
@@ -158,10 +143,10 @@ def teacher_question_payload(db, question, user):
     return _teacher_questions_payload_batch(db, [question], user)[0]
 
 
-def validate_practice_question_edit(db, question, body):
+def validate_practice_question_edit(db, question, body, *, used_in_assessment: bool):
     """Check assigned work and the prospective bank before mutating a question."""
-    from app.models import PracticeSession
-    from app.practice_rules import allocate_initial, candidate_pool, chapter_activity_question_ids, practice_question_available
+    from app.models import PracticeRound, PracticeRoundItem
+    from app.practice_rules import allocate_initial, candidate_pool, practice_question_available
 
     if question.kind is None:
         return
@@ -169,43 +154,28 @@ def validate_practice_question_edit(db, question, body):
     old_usage = (question.source or {}).get("usage")
     new_usage = (body.source or {}).get("usage")
     available = practice_question_available(body.kind, body.status, bool(body.samples)) and new_usage != "assessment"
-    if (
-        not old_points
-        or (
-            body.kind == question.kind
-            and available
-            and old_usage == new_usage
+    if (body.kind == question.kind and available and old_usage == new_usage
             and old_points.issubset(body.knowledge_point_ids)
-        )
-    ):
+            and set(question_chapter_ids(db, question.id)).issubset(body.chapter_ids)):
         return
-    sessions = db.scalars(
-        select(PracticeSession).join(Activity, Activity.id == PracticeSession.activity_id)
-        .where(Activity.course_instance_id == question.course_instance_id)
-    )
-    for session in sessions:
-        for item in session.items:
-            if item["question_id"] == question.id and (
-                item["kind"] != body.kind or not available or item["knowledge_point_id"] not in body.knowledge_point_ids
-            ):
-                raise HTTPException(409, "题目已进入学生个人题单，须保留可用状态、已分配的知识点和题型；编程题须保留公开样例")
-
+    assigned = db.scalars(select(PracticeRoundItem).join(PracticeRound).where(
+        PracticeRoundItem.question_id == question.id, PracticeRound.status == "in_progress"))
+    for item in assigned:
+        if body.kind != question.kind or not available or (item.knowledge_point_id and item.knowledge_point_id not in body.knowledge_point_ids):
+            raise HTTPException(409, "题目已进入学生个人题单，请保留题型与已分配的知识点")
     activities = db.scalars(select(Activity).where(Activity.course_instance_id == question.course_instance_id, Activity.kind == "practice"))
     for activity in activities:
         rules = activity.content.get("practice_rules")
-        if not rules or activity.content.get("published") is False or not old_points.intersection(activity.content["knowledge_point_ids"]):
+        if not rules or activity.content.get("published") is False or not old_points.intersection(g["knowledge_point_id"] for g in rules["goals"]):
             continue
         pool = candidate_pool(db, activity)
-        category_matches = (body.kind == "python") == (activity.content.get("practice_kind") == "programming")
-        assessment_qids = chapter_activity_question_ids(
-            db, activity.course_instance_id, activity.chapter_id, "assessment", owner_id=activity.owner_id
-        )
+        category_matches = body.kind != "python"
         eligible = (
             available
             and category_matches
             and activity.chapter_id in body.chapter_ids
             and question.owner_id in {None, activity.owner_id}
-            and question.id not in assessment_qids
+            and not used_in_assessment
         )
         for point, choices in pool.items():
             if eligible and point in body.knowledge_point_ids:
@@ -257,7 +227,15 @@ def stage_question(db, user, question, body):
             raise HTTPException(409, "题目仍被测验引用，不能设为练习专用")
     if any(activity.chapter_id not in body.chapter_ids for activity in bound):
         raise HTTPException(409, "题目仍被活动引用，不能移除所用章节")
-    validate_practice_question_edit(db, question, body)
+    validate_practice_question_edit(db, question, body, used_in_assessment=any(a.kind == "assessment" for a in bound))
+    modified = False
+    if question.content_revision is not None:
+        previous = db.get(QuestionSecret, question.id)
+        changed = any(getattr(question, field) != getattr(body, field) for field in
+                      ("prompt", "options", "samples", "starter_code", "interactive"))
+        if changed or not previous or previous.answer != body.answer or previous.hidden_cases != body.hidden_cases:
+            modified = True
+            question.content_revision += 1
     for key, value in body.model_dump(exclude={"id", "answer", "hidden_cases", "chapter_ids", "knowledge_point_ids"}).items():
         setattr(question, key, value)
     db.add(question)
@@ -270,12 +248,21 @@ def stage_question(db, user, question, body):
     set_question_chapters(db, question.id, body.chapter_ids)
     set_question_knowledge_points(db, question.id, body.knowledge_point_ids)
 
+    from app.assessment_amendments import amend_sheets, amendment_summary
+    from app.content_relations import activity_questions
+    affected = set()
+    bosses = [a for a in bound if a.kind == "assessment"]
+    if modified:
+        for activity in bosses:
+            affected.update(amend_sheets(db, activity.id, [q.id for q in activity_questions(db, activity)], modified=[question.id]))
+    return amendment_summary(affected, modified=[question.id] if bosses and modified else [])
+
 
 def save_question(db, user, question, body):
     try:
-        stage_question(db, user, question, body)
+        summary = stage_question(db, user, question, body)
         commit_content(db, question.course_instance_id)
-        return teacher_question_payload(db, question, user)
+        return {**teacher_question_payload(db, question, user), "amendment_summary": summary}
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "题目标识冲突或内容同时更新，请刷新后重试") from exc
@@ -393,6 +380,9 @@ def question_page(
     ]
     by_id = {item["id"]: item for item in items}
     if by_id:
+        usage_by_id = question_usages(db, course_id, user, by_id)
+        for qid, item in by_id.items():
+            item.update(usage_by_id[qid])
         chapters = select(QuestionChapter.question_id, Chapter.id).join(Chapter, Chapter.id == QuestionChapter.chapter_id).where(
             QuestionChapter.question_id.in_(by_id))
         if user.role != "admin":
@@ -411,13 +401,10 @@ def question_detail(db, user, course_id, question_id):
 
 def chapter_candidates(db, user, course_id, chapter_id):
     from app.course_content.catalog import visible_points
-    from app.practice_rules import chapter_activity_question_ids
 
     course = own_course(db, user, course_id)
     instance_id = course.id
     owner_id = course.teacher_id
-    assessment_qids = chapter_activity_question_ids(db, instance_id, chapter_id, "assessment", owner_id=owner_id)
-    practice_qids = chapter_activity_question_ids(db, instance_id, chapter_id, "practice", owner_id=owner_id)
     query = select(Question).join(QuestionChapter, QuestionChapter.question_id == Question.id).join(
         Chapter, Chapter.id == QuestionChapter.chapter_id).where(
         Question.course_instance_id == instance_id,
@@ -445,19 +432,19 @@ def chapter_candidates(db, user, course_id, chapter_id):
             by_id[row.id] = dict(
                 candidate,
                 knowledge_point_ids=[],
-                used_in_assessment=row.id in assessment_qids,
-                used_in_practice=row.id in practice_qids,
             )
         if row.knowledge_point_id is not None:
             by_id[row.id]["knowledge_point_ids"].append(row.knowledge_point_id)
-    return list(by_id.values())
+    usage_by_id = question_usages(db, instance_id, user, by_id)
+    occupied = chapter_question_bindings(db, instance_id, chapter_id)
+    return [{**row, **usage_by_id[qid], "conflicts_with_practice": qid in occupied["assessment"],
+             "conflicts_with_assessment": qid in occupied["practice"]} for qid, row in by_id.items()]
 
 
 def updated_question_input(db, question, user, body):
     from pydantic import ValidationError
     fields = teacher_question_payload(db, question, user)
-    for key in ("activities", "owner_id"):
-        fields.pop(key, None)
+    fields = {key: value for key, value in fields.items() if key in QuestionInput.model_fields}
     patch = body.model_dump(exclude_unset=True)
     patch.pop("expected_status", None)
     fields.update(patch)

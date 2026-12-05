@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import issue
 from app.models import (
     Activity, AssessmentAttempt, Chapter, Classroom, MaterialParticipation, Membership,
-    PracticeSession, Question, Submission, User,
+    PracticeRound, Question, Submission, User,
 )
 from test_curriculum_migration import migrate, sqlite_engine
 
@@ -35,6 +35,8 @@ def test_archive_delete_retains_evidence_and_account(client: TestClient, db: Ses
     attempt = AssessmentAttempt(user_id=student["id"], classroom_id=class_id, activity_id=activity.id,
                                 state="submitted", question_ids=[question.id], submission_ids={question.id: submission.id})
     record_key = (student["id"], class_id, 179, 186)
+    from app.models import Material
+    db.get(Material, 186).kind = "presentation"
     record = MaterialParticipation(user_id=student["id"], classroom_id=class_id, chapter_id=179, material_id=186,
                                    evidence={"pages": [10723], "seconds": 4})
     db.add_all([record, attempt])
@@ -181,8 +183,8 @@ def test_assigned_practice_without_submission_protects_class(client, db, classro
     class_id = classroom["id"]
     path = f"/api/teacher/classrooms/{class_id}"
     activity = db.scalar(select(Activity).where(Activity.kind == "practice").limit(1))
-    db.add(PracticeSession(user_id=student["id"], classroom_id=class_id, activity_id=activity.id,
-                           items=[{"question_id": "assigned", "status": "unanswered"}]))
+    db.add(PracticeRound(user_id=student["id"], classroom_id=class_id, activity_id=activity.id,
+                           mode="standard", chapter_id=activity.chapter_id))
     db.commit()
     headers = teacher["headers"]
     students = client.get(path + "/history", headers=headers).json()["students"]
@@ -208,7 +210,8 @@ def test_previous_schema_upgrade_preserves_class(tmp_path, previous_head):
         migrate(url, "upgrade", previous_head)
         migrate(url, "upgrade", "head")
         with engine.connect() as conn:
-            assert inspect(conn).has_table("practice_sessions")
+            assert inspect(conn).has_table("practice_rounds")
+            assert not inspect(conn).has_table("practice_sessions")
             assert conn.execute(text("SELECT COUNT(*) FROM alembic_version")).scalar_one() == 1
             assert conn.execute(text("SELECT r.status, c.teacher_id FROM classrooms r JOIN course_instances c ON c.id=r.course_id WHERE r.id=42")).one() == ("active", 71)
             assert conn.execute(text("SELECT id,owner_id FROM chapters ORDER BY id")).all() == [(90, 71), (91, 72)]

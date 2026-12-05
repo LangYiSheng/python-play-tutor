@@ -15,20 +15,14 @@ from .assessment_grades import (
     GRADED_WRONG,
     assessment_answered,
     evaluate_assessment_summary,
-    legacy_assessment_locked,
 )
 from .auth import current_user
 from .coding_questions import check_fill_submission_for_question
 from .db import get_db
 from .models import AssessmentAttempt, Classroom, Question, QuestionSecret, Submission, User, now, uid
-from .practice import (
-    format_objective_answer,
-    notify_judge_queue,
-    public_submission,
-    question_explanation,
-    stage_submissions_batch,
-)
-from .practice_sessions import lock_learner
+from .practice import notify_judge_queue
+from .submission_grading import format_objective_answer, public_submission, question_explanation, stage_submissions_batch
+from .db_locks import lock_learner
 from .question_types import question_type
 
 router = APIRouter(tags=["assessments"])
@@ -61,85 +55,22 @@ def _attempt(db, user_id, classroom_id, activity_id):
     )
 
 
-def _latest_legacy(db, user_id, classroom_id, activity_id, question_ids):
-    if not question_ids:
-        return {}
-    qset = set(question_ids)
-    latest = {}
-    for q_chunk in _chunks(qset):
-        for row in db.scalars(
-            select(Submission)
-            .where(
-                Submission.user_id == user_id,
-                Submission.classroom_id == classroom_id,
-                Submission.activity_id == activity_id,
-                Submission.question_id.in_(q_chunk),
-                Submission.mode == "submit",
-            )
-            .order_by(Submission.created_at.desc(), Submission.id.desc())
-            .execution_options(populate_existing=True)
-        ):
-            if (row.feedback or {}).get("source") == "browser_practice":
-                continue
-            if row.question_id not in latest:
-                latest[row.question_id] = row
-                if len(latest) == len(qset):
-                    break
-    return latest
-
-
-def _latest_legacy_statuses(db, user_id, classroom_id, activity_id, question_ids) -> dict[str, str]:
-    if not question_ids:
-        return {}
-    qset = set(question_ids)
-    latest: dict[str, str] = {}
-    fb_source = Submission.feedback["source"].as_string()
-    for q_chunk in _chunks(qset):
-        for qid, status, source in db.execute(
-            select(Submission.question_id, Submission.status, fb_source)
-            .where(
-                Submission.user_id == user_id,
-                Submission.classroom_id == classroom_id,
-                Submission.activity_id == activity_id,
-                Submission.question_id.in_(q_chunk),
-                Submission.mode == "submit",
-            )
-            .order_by(Submission.created_at.desc(), Submission.id.desc())
-        ):
-            if source == "browser_practice":
-                continue
-            if qid not in latest:
-                latest[qid] = status
-                if len(latest) == len(qset):
-                    break
-    return latest
-
-
-def _answers_from_rows(rows):
-    return {key: {"answer": row.answer, "code": row.code} for key, row in rows.items()}
-
-
-def _batch_bound_submissions(db: Session, user_id: int, classroom_id: int, activity_id: str, sub_ids_map: dict) -> dict[str, Submission | None]:
-    sids = [sid for sid in sub_ids_map.values() if sid]
-    if not sids:
-        return {key: None for key in sub_ids_map}
-    by_qid_sid: dict[tuple[str, str], Submission] = {}
-    for s_chunk in _chunks(sids):
-        for row in db.scalars(
-            select(Submission)
-            .where(
-                Submission.id.in_(s_chunk),
-                Submission.user_id == user_id,
-                Submission.classroom_id == classroom_id,
-                Submission.activity_id == activity_id,
-                Submission.mode == "submit",
-            )
-            .execution_options(populate_existing=True)
-        ):
-            if (row.feedback or {}).get("source") == "browser_practice":
-                continue
-            by_qid_sid[(row.question_id, row.id)] = row
-    return {key: by_qid_sid.get((key, sid)) if sid else None for key, sid in sub_ids_map.items()}
+def _sheet_evidence(db, user_id, classroom_id, activity_id, ids, submission_ids):
+    rows, revisions = {}, {}
+    for qids in _chunks(ids):
+        sids = [submission_ids[q] for q in qids if q in submission_ids]
+        records = db.execute(
+            select(Question.id, Question.content_revision, Submission)
+            .outerjoin(Submission, (Submission.question_id == Question.id) & Submission.id.in_(sids)
+                       & (Submission.user_id == user_id) & (Submission.classroom_id == classroom_id)
+                       & (Submission.activity_id == activity_id) & (Submission.mode == "submit"))
+            .where(Question.id.in_(qids)).execution_options(include_deleted=True, populate_existing=True)
+        )
+        for qid, revision, submission in records:
+            revisions[qid] = revision
+            if submission and submission.id == submission_ids.get(qid) and (submission.feedback or {}).get("source") != "browser_practice":
+                rows[qid] = submission
+    return rows, revisions
 
 
 def _batch_bound_statuses(db: Session, user_id: int, classroom_id: int, activity_id: str, sub_ids_map: dict) -> dict[str, str | None]:
@@ -169,26 +100,20 @@ def assessment_payload(db, user, classroom_id, activity, *, attempt=_UNSET, teac
 
     if attempt is _UNSET:
         attempt = _attempt(db, user.id, classroom_id, activity.id)
-    # A handed-in paper owns its question snapshot and grading evidence forever.
-    # Later bank status or activity edits must not recalculate an existing grade.
-    ids: list[str] = []
-    legacy, rows = False, {}
-    if attempt and attempt.state in {"submitted", "legacy"}:
+    locked = bool(attempt and attempt.state == "submitted")
+    reopened = bool(attempt and attempt.state == "reopened")
+    answers = attempt.answers if attempt else {}
+    if locked or reopened:
         ids = list(attempt.question_ids)
-        rows = _batch_bound_submissions(db, user.id, classroom_id, activity.id, attempt.submission_ids or {})
-        locked, answers = True, attempt.answers
-        legacy = attempt.state == "legacy"
+        rows, revisions = _sheet_evidence(db, user.id, classroom_id, activity.id, ids, attempt.submission_ids or {})
     else:
-        qs = (
-            learning_questions(db, activity, teacher_id)
-            if teacher_id is not _UNSET
-            else assessment_questions(db, activity, classroom_id)
-        )
-        ids = [question.id for question in qs]
-        rows = _latest_legacy(db, user.id, classroom_id, activity.id, ids)
-        locked = legacy_assessment_locked(ids, {qid: row.status for qid, row in rows.items() if row is not None})
-        legacy = locked
-        answers = _answers_from_rows(rows) if locked else (attempt.answers if attempt else _answers_from_rows(rows))
+        qs = (learning_questions(db, activity, teacher_id) if teacher_id is not _UNSET
+              else assessment_questions(db, activity, classroom_id))
+        ids = [q.id for q in qs]
+        revisions = {q.id: q.content_revision for q in qs}
+        rows = {}
+    bound_ids = set(attempt.submission_ids) if (locked or reopened) else set()
+    editable = [qid for qid in ids if qid not in bound_ids and not locked]
     if not locked:
         summary = evaluate_assessment_summary(ids, {}, locked=False)
         results = []
@@ -250,12 +175,30 @@ def assessment_payload(db, user, classroom_id, activity, *, attempt=_UNSET, teac
                     if correct_text:
                         extra["correct_answer"] = correct_text
             results.append(public_submission(row, extra_feedback=extra or None))
+    from app.chapter_tasks.service import chapter_state
+    from app.models import Chapter, KnowledgePoint, QuestionKnowledgePoint
+    checklist = None
+    if not locked:
+        state = chapter_state(db, user, db.get(Classroom, classroom_id), db.get(Chapter, activity.chapter_id))
+        checklist = {"earned_stars": state["earned_stars"], "threshold_stars": state["threshold_stars"],
+                     "weak_tasks": [{k: t.get(k) for k in ("id", "title", "kind", "stars", "max_stars", "next_star_hint")}
+                                    for t in state["tasks"] if t["stars"] is not None and t["stars"] < 3]}
+    wrong = [qid for qid in ids if rows.get(qid) and rows[qid].status in GRADED_WRONG] if locked else []
+    from sqlalchemy import func
+    weak = db.execute(select(KnowledgePoint.id, KnowledgePoint.title, func.count().label("wrong_count"))
+                      .join(QuestionKnowledgePoint).where(QuestionKnowledgePoint.question_id.in_(wrong))
+                      .group_by(KnowledgePoint.id, KnowledgePoint.title).order_by(KnowledgePoint.id)).mappings().all() if wrong else []
     return {
         "id": attempt.id if attempt else None,
-        "status": summary["status"],
+        "status": "reopened" if reopened else summary["status"],
+        "editable_question_ids": editable,
+        "expected_question_revisions": revisions,
+        "locked_question_ids": [qid for qid in ids if locked or qid in bound_ids],
+        "amended_reasons": {qid: "modified" if qid in attempt.question_revisions else "added" for qid in editable} if reopened else {},
+        "preparation_checklist": checklist,
+        "weak_knowledge_points": [dict(point) for point in weak],
         "revision": attempt.revision if attempt else 0,
         "locked": summary["locked"],
-        "legacy": legacy,
         "question_ids": ids,
         "answers": [{"question_id": key, **answers[key]} for key in ids if key in answers],
         "results": results,
@@ -273,7 +216,7 @@ def _status_and_progress(db: Session, user: User, classroom_id: int, activity, *
 
     if attempt is _UNSET:
         attempt = _attempt(db, user.id, classroom_id, activity.id)
-    if attempt and attempt.state in {"submitted", "legacy"}:
+    if attempt and attempt.state == "submitted":
         ids = list(attempt.question_ids)
         statuses_by_qid = _batch_bound_statuses(db, user.id, classroom_id, activity.id, attempt.submission_ids or {})
         summary = evaluate_assessment_summary(ids, statuses_by_qid, locked=True)
@@ -284,10 +227,10 @@ def _status_and_progress(db: Session, user: User, classroom_id: int, activity, *
         else assessment_questions(db, activity, classroom_id)
     )
     ids = [question.id for question in qs]
-    statuses_by_qid = _latest_legacy_statuses(db, user.id, classroom_id, activity.id, ids)
-    locked = legacy_assessment_locked(ids, statuses_by_qid)
-    summary = evaluate_assessment_summary(ids, statuses_by_qid, locked=locked)
-    return attempt, ids, (statuses_by_qid if locked else {}), summary
+    summary = evaluate_assessment_summary(ids, {}, locked=False)
+    if attempt and attempt.state == "reopened":
+        summary["status"] = "reopened"
+    return attempt, ids, {}, summary
 
 
 def assessment_progress_payload(db: Session, user: User, classroom_id: int, activity, *, attempt=_UNSET, teacher_id=_UNSET) -> dict:
@@ -321,13 +264,16 @@ class DraftInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     classroom_id: int
     revision: int = Field(strict=True, ge=0)
+    expected_question_revisions: dict[str, int] | None = None
     answers: list[AnswerInput] = Field(max_length=100)
 
 
 class HandInInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     classroom_id: int
+    revision: int | None = Field(default=None, strict=True, ge=0)
     idempotency_key: str = Field(min_length=8, max_length=100)
+    expected_question_revisions: dict[str, int] | None = None
     answers: list[AnswerInput] = Field(max_length=100)
 
 
@@ -374,8 +320,24 @@ def _normalize(entries, questions, *, complete=False):
     return answers
 
 
-def _signature(answers):
-    return json.dumps(answers, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def _editable(questions, attempt, entries):
+    locked = set(attempt.submission_ids) if attempt and attempt.state == "reopened" else set()
+    if any(entry.question_id in locked for entry in entries):
+        raise HTTPException(409, "未变更的试题已经锁定")
+    return [q for q in questions if q.id not in locked], {q: attempt.answers[q] for q in locked if q in attempt.answers}
+
+
+def _check_question_revisions(questions, expected):
+    current = {q.id: q.content_revision for q in questions}
+    if expected is not None and expected != current:
+        raise HTTPException(409, "试卷题目已更新，请刷新后重新作答")
+    return current
+
+
+def _receipt_key(key, answers, revisions=None, revision=None):
+    fields = [key, answers] if revisions is None else [key, answers, revisions, revision]
+    encoded = json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256(encoded.encode()).hexdigest()
 
 
 @router.get("/activities/{activity_id}/assessment/status")
@@ -414,39 +376,6 @@ def get_assessment(
     payload = assessment_payload(
         db, user, classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id
     )
-    if (
-        user.role == "student"
-        and (attempt is None or attempt.state == "draft")
-        and payload["legacy"]
-        and payload["completed"]
-    ):
-        # Bind an existing complete historical sheet once; never recreate grades.
-        # Other progress/world callers keep assessment_payload strictly read-only.
-        lock_learner(db, user.id)
-        attempt = _attempt(db, user.id, classroom_id, activity_id)
-        payload = assessment_payload(
-            db, user, classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id
-        )
-        if payload["legacy"] and payload["completed"] and (not attempt or attempt.state == "draft"):
-            rows = _latest_legacy(db, user.id, classroom_id, activity_id, payload["question_ids"])
-            if not attempt:
-                attempt = AssessmentAttempt(
-                    user_id=user.id, classroom_id=classroom_id, activity_id=activity_id, revision=0
-                )
-                db.add(attempt)
-            attempt.state, attempt.question_ids = "legacy", payload["question_ids"]
-            attempt.answers = _answers_from_rows(rows)
-            attempt.submission_ids = {key: row.id for key, row in rows.items()}
-            attempt.idempotency_key = None
-            attempt.revision += 1
-            try:
-                db.commit()
-            except IntegrityError:
-                db.rollback()
-            attempt = _attempt(db, user.id, classroom_id, activity_id)
-            return assessment_payload(
-                db, user, classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id
-            )
     return payload
 
 
@@ -460,17 +389,16 @@ def save_assessment(
     from app.course_content.learning import learning_questions
 
     activity, classroom, attempt = _authorize_context(db, user, body.classroom_id, activity_id, write=True)
-    if attempt and attempt.state in {"submitted", "legacy"}:
-        raise HTTPException(409, "试卷已提交，不能修改答案")
     questions = learning_questions(db, activity, classroom.teacher_id)
-    qids = [question.id for question in questions]
-    legacy_statuses = _latest_legacy_statuses(db, user.id, body.classroom_id, activity.id, qids)
-    if legacy_assessment_locked(qids, legacy_statuses):
+    _check_question_revisions(questions, body.expected_question_revisions)
+    if attempt and attempt.state == "submitted":
         raise HTTPException(409, "试卷已提交，不能修改答案")
+    qids = [question.id for question in questions]
     current_revision = attempt.revision if attempt else 0
     if body.revision != current_revision:
         raise HTTPException(409, "试卷草稿已在其他页面更新，请重新读取")
-    answers = _normalize(body.answers, questions)
+    editable, saved = _editable(questions, attempt, body.answers)
+    answers = {**saved, **_normalize(body.answers, editable)}
     if not attempt:
         attempt = AssessmentAttempt(
             id=uid(), user_id=user.id, classroom_id=body.classroom_id, activity_id=activity_id, revision=0
@@ -498,23 +426,31 @@ def submit_assessment(
     from app.course_content.learning import learning_questions
 
     activity, classroom, attempt = _authorize_context(db, user, body.classroom_id, activity_id, write=True)
-    if attempt and attempt.state in {"submitted", "legacy"}:
+    if attempt and attempt.state == "submitted":
+        # A receipt belongs to this immutable paper, including retired questions.
+        revisions = dict(db.execute(select(Question.id, Question.content_revision).where(
+            Question.id.in_(attempt.question_ids)).execution_options(include_deleted=True)).all())
+        if body.expected_question_revisions is not None and revisions != body.expected_question_revisions:
+            raise HTTPException(409, "试卷题目已更新，请刷新后重新作答")
         retried = {entry.question_id: {"answer": entry.answer, "code": entry.code} for entry in body.answers}
         if (
             len(retried) == len(body.answers)
-            and attempt.idempotency_key == body.idempotency_key
-            and _signature(attempt.answers) == _signature(retried)
+            and (attempt.idempotency_key == _receipt_key(body.idempotency_key, retried, revisions, body.revision)
+                 or (body.revision is None and attempt.question_revisions == revisions
+                     and attempt.idempotency_key == _receipt_key(body.idempotency_key, retried)))
         ):
             return assessment_payload(
                 db, user, body.classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id
             )
         raise HTTPException(409, "试卷已提交，不能再次交卷或修改答案")
     questions = learning_questions(db, activity, classroom.teacher_id)
-    answers = _normalize(body.answers, questions, complete=True)
+    revisions = _check_question_revisions(questions, body.expected_question_revisions)
+    if body.revision is not None and body.revision != (attempt.revision if attempt else 0):
+        raise HTTPException(409, "试卷草稿已在其他页面更新，请重新读取")
     qids = [question.id for question in questions]
-    legacy_statuses = _latest_legacy_statuses(db, user.id, body.classroom_id, activity.id, qids)
-    if legacy_assessment_locked(qids, legacy_statuses):
-        raise HTTPException(409, "此测验已有正式记录，不能重复交卷")
+    questions, saved = _editable(questions, attempt, body.answers)
+    submitted = _normalize(body.answers, questions, complete=True)
+    answers = {**saved, **submitted}
     if not attempt:
         attempt = AssessmentAttempt(
             id=uid(), user_id=user.id, classroom_id=body.classroom_id, activity_id=activity_id, revision=0
@@ -522,7 +458,7 @@ def submit_assessment(
         db.add(attempt)
     attempt.state, attempt.answers = "submitted", answers
     attempt.question_ids = qids
-    attempt.idempotency_key, attempt.submitted_at = body.idempotency_key, now()
+    attempt.idempotency_key, attempt.submitted_at = _receipt_key(body.idempotency_key, submitted, revisions, body.revision), now()
     attempt.revision += 1
     try:
         secrets_by_qid = {}
@@ -534,7 +470,7 @@ def submit_assessment(
                 question,
                 answers[question.id]["answer"],
                 answers[question.id]["code"],
-                f"paper:{attempt.id}:{sha256(question.id.encode()).hexdigest()[:32]}",
+                f"paper:{attempt.id}:{sha256(question.id.encode()).hexdigest()[:24]}:v{question.content_revision}:{attempt.revision}",
             )
             for question in questions
         ]
@@ -547,7 +483,12 @@ def submit_assessment(
             "submit",
             secrets_by_qid=secrets_by_qid,
         )
-        attempt.submission_ids = {row.question_id: row.id for row in staged}
+        attempt.question_revisions = {**(attempt.question_revisions or {}), **{q.id: q.content_revision for q in questions}}
+        attempt.submission_ids = {**(attempt.submission_ids or {}), **{row.question_id: row.id for row in staged}}
+        from app.chapter_tasks.stars import sync_chapter_progress_state
+        from app.models import Chapter
+        db.flush()
+        sync_chapter_progress_state(db, user.id, classroom, db.get(Chapter, activity.chapter_id))
         has_prepared = any(row.status == "prepared" for row in staged)
         db.commit()
     except IntegrityError as exc:
@@ -556,8 +497,7 @@ def submit_assessment(
         if (
             attempt
             and attempt.state == "submitted"
-            and attempt.idempotency_key == body.idempotency_key
-            and _signature(attempt.answers) == _signature(answers)
+            and attempt.idempotency_key == _receipt_key(body.idempotency_key, submitted, revisions, body.revision)
         ):
             return assessment_payload(
                 db, user, body.classroom_id, activity, attempt=attempt, teacher_id=classroom.teacher_id

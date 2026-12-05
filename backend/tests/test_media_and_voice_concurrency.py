@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import io
 from pathlib import Path
 import threading
@@ -105,7 +105,7 @@ def _seed_pooled_classroom(factory: sessionmaker[Session]) -> tuple[dict[str, An
         }
         student = make_student_account(session, "880002", "池测学生")
 
-    with TestClient(app) as tc:
+    with closing(TestClient(app)) as tc:
         course = tc.post("/api/teacher/courses", json={"name": "并发池测课程"}, headers=teacher["headers"]).json()
         cls_res = tc.post(
             f"/api/teacher/courses/{course['id']}/classrooms",
@@ -195,7 +195,7 @@ def test_private_file_and_audio_streams_release_pool_before_transfer_and_support
 
         monkeypatch.setattr(LocalStorage, "open_range", spy_open_range)
 
-        with TestClient(app) as tc:
+        with closing(TestClient(app)) as tc:
             file_url = f"/api/materials/{mat_id}/file?classroom_id={classroom['id']}"
             r_full = tc.get(file_url, headers=student["headers"])
             assert r_full.status_code == 200
@@ -327,7 +327,7 @@ def test_concurrent_same_course_uploads_do_not_deadlock_and_clean_orphans_on_con
         monkeypatch.setattr(materials_service, "commit_content", fail_commit)
         monkeypatch.setattr(materials_batch_upload, "commit_content", fail_commit)
 
-        with TestClient(app) as tc:
+        with closing(TestClient(app)) as tc:
             s_conflict = tc.post(
                 f"/api/teacher/courses/{course_id}/materials/upload",
                 headers=teacher["headers"],
@@ -417,7 +417,7 @@ def test_voice_operations_do_not_block_event_loop_or_hold_db_and_clean_sample_on
         created_voice = asyncio.run(_verify_non_blocking_enroll())
         vid = created_voice["id"]
 
-        with TestClient(app) as tc:
+        with closing(TestClient(app)) as tc:
             ref = tc.post(f"/api/teacher/voices/{vid}/refresh", headers=teacher["headers"])
             assert ref.status_code == 200 and ref.json()["status"] == "ready"
 
@@ -445,7 +445,7 @@ def test_voice_operations_do_not_block_event_loop_or_hold_db_and_clean_sample_on
             orig_quota(db, user_id)
 
         monkeypatch.setattr(voices, "_check_teacher_voice_quota", fail_second_quota_check)
-        with TestClient(app) as tc:
+        with closing(TestClient(app)) as tc:
             failed = tc.post(
                 "/api/teacher/voices/enroll",
                 headers=teacher["headers"],
@@ -674,7 +674,7 @@ def test_page_image_singleflight_deduplicates_pdftoppm_and_avoids_local_pdf_copy
         monkeypatch.setattr(render.subprocess, "run", fake_subprocess_run)
 
         def _fetch_student_image(_idx: int) -> tuple[int, bytes]:
-            with TestClient(app) as tc:
+            with closing(TestClient(app)) as tc:
                 resp = tc.get(
                     f"/api/materials/{mat_id}/narrations/1/page-image?classroom_id={classroom['id']}",
                     headers=student["headers"],
@@ -691,7 +691,7 @@ def test_page_image_singleflight_deduplicates_pdftoppm_and_avoids_local_pdf_copy
         assert pool_during_render == [0]
 
         # Also verify single-page PDF avoids LocalStorage.copy_to and releases DB before slicing
-        with TestClient(app) as tc:
+        with closing(TestClient(app)) as tc:
             pdf_res = tc.get(
                 f"/api/teacher/courses/{classroom['course_id']}/materials/{mat_id}/narrations/2/page-pdf",
                 headers=teacher["headers"],
@@ -1656,7 +1656,7 @@ def test_upload_staging_cancel_cleans_owned_resources_and_uncertain_commit_prese
         monkeypatch.setattr(materials_service, "commit_content", commit_then_lose_ack)
         monkeypatch.setattr(materials_batch_upload, "commit_content", commit_then_lose_ack)
 
-        with TestClient(app, raise_server_exceptions=True) as tc:
+        with closing(TestClient(app, raise_server_exceptions=True)) as tc:
             with pytest.raises(RuntimeError, match="commit receipt lost"):
                 tc.post(
                     f"/api/teacher/courses/{course_id}/materials/upload",
@@ -1692,7 +1692,7 @@ def test_upload_staging_cancel_cleans_owned_resources_and_uncertain_commit_prese
 
         monkeypatch.setattr(materials_service, "commit_content", raise_before_visibility)
         monkeypatch.setattr(materials_batch_upload, "commit_content", raise_before_visibility)
-        with TestClient(app, raise_server_exceptions=True) as tc:
+        with closing(TestClient(app, raise_server_exceptions=True)) as tc:
             with pytest.raises(RuntimeError, match="transport dropped mid-commit"):
                 tc.post(
                     f"/api/teacher/courses/{course_id}/materials/upload",

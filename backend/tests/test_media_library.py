@@ -7,14 +7,14 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import (
-    Activity, ActivityProgress, ChapterRelease, Classroom, LearningEvent, LearningRecord,
+    Activity, MaterialParticipation, ChapterRelease, Classroom, LearningEvent, LearningRecord,
     Material, Membership, NodeState, PlayerQuest, QuestDefinition, Submission, User,
 )
 from fixture_seed import seed
 from conftest import make_material
 
 
-def add_media(db, *, chapter_id=180, owner_id=None, kind="video", **metadata):
+def add_media(db, *, chapter_id=179, owner_id=None, kind="video", **metadata):
     material = make_material(db,
         chapter_ids=[chapter_id], owner_id=owner_id, title="自制补充资料", kind=kind,
         status="ready", storage_key="materials/test-video.mp4",
@@ -34,7 +34,8 @@ def library_ids(client, student, classroom):
 
 def test_imported_library_media_needs_no_activity_or_task(client, db, student, classroom):
     media = add_media(db)
-    assert db.scalar(select(func.count()).select_from(Activity).where(Activity.resources.any(material_id=media.id))) == 0
+    tasks = client.get(f"/api/chapter-tasks?classroom_id={classroom['id']}", headers=student["headers"]).json()
+    assert not any(t.get("material_id") == media.id for ch in tasks["chapters"] for t in ch["tasks"])
     assert media.id in library_ids(client, student, classroom)
     detail = client.get(f"/api/materials/{media.id}?classroom_id={classroom['id']}", headers=student["headers"])
     assert detail.status_code == 200, detail.text
@@ -49,7 +50,7 @@ def test_supplemental_file_stream_is_private_and_read_only(client, db, student, 
     path = tmp_path / media.storage_key
     path.parent.mkdir()
     path.write_bytes(b"0000ftyp" + b"self-authored test media bytes")
-    models = (Activity, ActivityProgress, PlayerQuest, NodeState, LearningEvent, LearningRecord, Submission)
+    models = (Activity, MaterialParticipation, PlayerQuest, NodeState, LearningEvent, LearningRecord, Submission)
     before = {model: db.scalar(select(func.count()).select_from(model)) for model in models}
     url = f"/api/materials/{media.id}/file?classroom_id={classroom['id']}"
     assert client.get(url).status_code == 401
@@ -67,7 +68,7 @@ def test_library_media_obeys_chapter_schedule(client, db, student, classroom, st
     from datetime import datetime, timedelta, timezone
 
     media = add_media(db)
-    release = db.get(ChapterRelease, (classroom["id"], 180))
+    release = db.get(ChapterRelease, (classroom["id"], 179))
     release.status = status
     release.opens_at = datetime.now(timezone.utc) + timedelta(days=1) if scheduled else None
     db.commit()

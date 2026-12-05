@@ -3,7 +3,7 @@ import pytest
 from copy import deepcopy
 from datetime import timedelta
 from app.models import (
-    ActivityProgress, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, KnowledgePoint,
+    PracticeRound, ActivityQuestion, AssessmentAttempt, Chapter, ChapterRelease, KnowledgePoint,
     LearningRecord, Material, MaterialChapter, Question, QuestionChapter,
     QuestionKnowledgePoint, Submission, now,
 )
@@ -68,7 +68,7 @@ def authored(db, teacher, classroom):
 def test_chapter_cascade_preserves_shared_bank_and_history(client, db, teacher, student, classroom, authored):
     chapter, material, point, questions, activity = authored
     fields = {'user_id': student['id'], 'classroom_id': classroom['id'], 'activity_id': activity.id}
-    records = [ActivityProgress(**fields, completed=True, visited_pages=[1, 2]), LearningRecord(**fields, data={'grade': 100}),
+    records = [PracticeRound(**fields, mode="standard", status="completed"), LearningRecord(**fields, data={'grade': 100}),
                AssessmentAttempt(**fields, state='submitted', question_ids=[q.id for q in questions], answers={questions[0].id: True}),
                Submission(**fields, question_id=questions[0].id, idempotency_key='historic', status='accepted', feedback={'passed': True}),
                AssistantSession(**fields)]
@@ -105,6 +105,21 @@ def test_chapter_cascade_preserves_shared_bank_and_history(client, db, teacher, 
     receipt = client.get(f'/api/submissions/{records[3].id}', params={'classroom_id': classroom['id']}, headers=student['headers'])
     assert receipt.status_code == 200, receipt.text
     assert client.get(f'/api/activities/{activity.id}', params={'classroom_id': classroom['id']}, headers=student['headers']).status_code in {403, 404}
+
+
+def test_activity_deletion_detects_stars_without_round_or_submission(client, db, teacher, student, classroom, authored):
+    from app.models import TaskStarBest
+    activity = authored[-1]
+    best = TaskStarBest(user_id=student["id"], classroom_id=classroom["id"], chapter_id=activity.chapter_id,
+                        task_key=activity.id, task_kind="objective", best_stars=3)
+    db.add(best)
+    db.commit()
+    plan = preview(client, teacher, classroom, "activity", activity.id)
+    assert plan["affected_students"] == 1
+    assert any(row["title"] == "任务最高星级" and row["count"] == 1 for row in plan["preserve"])
+    assert confirm(client, teacher, classroom, plan).status_code == 200
+    db.refresh(best)
+    assert best.best_stars == 3
 
 
 def test_material_removal_preserves_chapter_practice_question_and_source_file(client, db, teacher, classroom, authored):
@@ -190,7 +205,7 @@ def test_batch_dependency_closure_and_old_delete_cannot_bypass(client, db, teach
     assert db.scalar(select(Activity).where(Activity.id == activity.id)) is None
 
 
-def test_retired_question_does_not_change_locked_paper(client, db, teacher, student, classroom):
+def test_retired_question_regrades_paper_and_keeps_submission_audit(client, db, teacher, student, classroom):
     from app.models import User
     from test_assessments import hand_in
     paper = hand_in(client, db, student, classroom)
@@ -203,10 +218,13 @@ def test_retired_question_does_not_change_locked_paper(client, db, teacher, stud
     assert confirm(client, teacher, classroom, plan).status_code == 200
     view = client.get('/api/activities/ch1-assessment', params={'classroom_id': classroom['id']}, headers=student['headers'])
     assert view.status_code == 200, view.text
-    assert [q['id'] for q in view.json()['questions']] == saved['question_ids']
+    assert [q['id'] for q in view.json()['questions']] == saved['question_ids'][1:]
     receipt = client.get('/api/activities/ch1-assessment/assessment', params={'classroom_id': classroom['id']}, headers=student['headers'])
     assert receipt.status_code == 200, receipt.text
-    assert receipt.json() == saved
+    assert receipt.json()["status"] == "graded"
+    assert receipt.json()["question_ids"] == saved["question_ids"][1:]
+    from app.models import Submission
+    assert db.scalar(select(Submission.id).where(Submission.question_id == saved["question_ids"][0]))
 
 
 def test_package_import_cannot_hard_delete_parent_of_retired_content(client, db, teacher, classroom, authored):
@@ -329,41 +347,18 @@ def test_knowledge_point_deletion_can_opt_in_to_delete_sole_related_questions(cl
     assert db.scalar(select(Question).where(Question.id == 'opt-del-shared')) is not None
 
 
-def test_reading_activity_material_deletion_blocks_only_last_required_not_optional(client, db, teacher, classroom):
-    from app.models import ActivityMaterial
-
-    owner = teacher['id']
-    chapter = Chapter(id=9301, title='阅读资料删检章', order_index=103, owner_id=owner)
-    mat_req = Material(id=9301, title='唯一必读资料', owner_id=owner, content={'pages': []})
-    mat_opt_a = Material(id=9302, title='选读资料A', owner_id=owner, content={'pages': []})
-    mat_opt_b = Material(id=9303, title='选读资料B', owner_id=owner, content={'pages': []})
-    act_req = Activity(id='reading-req-only', chapter_id=9301, title='必读活动', kind='reading', owner_id=owner)
-    act_opt = Activity(id='reading-opt-only', chapter_id=9301, title='纯选读活动', kind='reading', owner_id=owner)
-    db.add_all([chapter, mat_req, mat_opt_a, mat_opt_b, act_req, act_opt])
+def test_removing_material_preserves_sibling_chapter_tasks(client, db, teacher, classroom):
+    owner = teacher["id"]
+    chapter = Chapter(id=9301, title="阅读资料删检章", order_index=103, owner_id=owner)
+    required = Material(id=9301, title="必读资料", kind="pdf", owner_id=owner)
+    optional = Material(id=9302, title="选读资料", kind="pdf", owner_id=owner)
+    db.add_all([chapter, required, optional])
     db.flush()
-    db.add_all([
-        MaterialChapter(material_id=9301, chapter_id=9301),
-        MaterialChapter(material_id=9302, chapter_id=9301),
-        MaterialChapter(material_id=9303, chapter_id=9301),
-        ActivityMaterial(activity_id=act_req.id, material_id=9301, required=True, order_index=0),
-        ActivityMaterial(activity_id=act_opt.id, material_id=9302, required=False, order_index=0),
-        ActivityMaterial(activity_id=act_opt.id, material_id=9303, required=False, order_index=1),
-    ])
+    db.add_all([MaterialChapter(material_id=required.id, chapter_id=chapter.id, task_role="required"),
+                MaterialChapter(material_id=optional.id, chapter_id=chapter.id, task_role="optional")])
     db.commit()
-
-    # Removing the sole required material is blocked (preview reports blocker; confirm rejects 409)
-    req_plan = preview(client, teacher, classroom, 'material', mat_req.id)
-    assert any(b['kind'] == 'activity' and b['id'] == act_req.id for b in req_plan['blockers']), req_plan
-    assert confirm(client, teacher, classroom, req_plan).status_code == 409
-
-    # Removing one optional material when the reading activity already has 0 required materials is allowed
-    opt_plan = preview(client, teacher, classroom, 'material', mat_opt_a.id)
-    assert not opt_plan['blockers'], opt_plan
-    assert any(d['kind'] == 'activity' and d['id'] == act_opt.id for d in opt_plan['detach'])
-    res = confirm(client, teacher, classroom, opt_plan)
-    assert res.status_code == 200, res.text
-    assert db.scalar(select(Material).where(Material.id == mat_opt_a.id)) is None
-    remaining = db.scalars(
-        select(ActivityMaterial).where(ActivityMaterial.activity_id == act_opt.id).order_by(ActivityMaterial.order_index)
-    ).all()
-    assert [(r.material_id, r.order_index) for r in remaining] == [(mat_opt_b.id, 0)]
+    plan = preview(client, teacher, classroom, "material", required.id)
+    assert not plan["blockers"]
+    assert confirm(client, teacher, classroom, plan).status_code == 200
+    assert db.scalar(select(Material).where(Material.id == required.id)) is None
+    assert db.get(MaterialChapter, (optional.id, chapter.id)).task_role == "optional"

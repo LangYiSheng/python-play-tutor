@@ -162,10 +162,14 @@ def test_scoped_global_monitoring(client, db, admin_account, teacher, student, c
     preview_id = client.post(f"/api/teacher/classrooms/{cid}/town-session", headers=teacher["headers"]).json()["user"]["id"]
     assert db.get(TownPreviewStudent, preview_id)
     material = db.scalar(select(Material).where(Material.course_instance_id == db.info["fixture_course_instance_id"]))
+    material.kind = "presentation"
     from app.models import MaterialChapter, MaterialParticipation
     link = db.scalar(select(MaterialChapter).where(MaterialChapter.material_id == material.id))
-    link.required, link.rule = True, {"scope": "count", "count": 1}
+    link.task_role, link.rule = "required", {"scope": "count", "count": 1}
+    from app.models import TaskStarBest
     for uid in (preview_id, student["id"]):
+        db.add(TaskStarBest(user_id=uid, classroom_id=cid, chapter_id=link.chapter_id, task_kind="reading",
+                            task_key=f"reading:{link.chapter_id}:{material.id}", best_stars=3))
         db.add(MaterialParticipation(user_id=uid, classroom_id=cid, chapter_id=link.chapter_id, material_id=material.id,
                                      evidence={"pages": [material.content["pages"][0]["id"]]}))
     db.add(NarrationRun(material_id=material.id, kind="generate", status="done", started_at=now()))

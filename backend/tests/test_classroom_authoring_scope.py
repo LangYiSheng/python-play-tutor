@@ -27,6 +27,7 @@ def test_rename_course_scopes_edits_and_checks_revision(client, teacher, admin_a
     headers = teacher["headers"]
     before = client.get(first, headers=headers).json()
     sibling = client.get(second, headers=headers).json()
+    assert "revision" in before, before
     payload = {"name": "  新课程名  ", "expected_revision": before["revision"]}
     saved = client.patch(first, headers=headers, json=payload)
     assert saved.status_code == 200

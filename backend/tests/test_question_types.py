@@ -67,32 +67,34 @@ def test_ready_definition_validation(change):
     assert QuestionInput(**{**definition(), **change, "status": "draft"})
 
 
-def create_multi(client, db, teacher, classroom):
+def create_multi(client, db, teacher, classroom, activity_id="ch1-assessment"):
     response = client.post(f"/api/teacher/courses/{classroom['course_id']}/questions",
                            headers=teacher["headers"], json=definition())
     assert response.status_code == 201, response.text
     question_id = response.json()["id"]
-    for activity_id in ("ch1-practice", "ch1-assessment"):
-        set_activity_questions(db, activity_id, [question_id])
+    set_activity_questions(db, activity_id, [question_id])
     db.commit()
     return question_id
 
 
 def test_multiple_choice_practice_private_idempotent_and_retryable(client, db, teacher, student, classroom):
-    question_id = create_multi(client, db, teacher, classroom)
+    from fixture_rounds import open_standard, position
+    question_id = create_multi(client, db, teacher, classroom, "ch1-practice")
+    opened = open_standard(client, student["headers"], classroom["id"])
     public = client.get(f"/api/activities/ch1-practice?classroom_id={classroom['id']}", headers=student["headers"])
     assert public.status_code == 200, public.text
     question = public.json()["questions"][0]
     assert question["kind"] == "multiple_choice"
     assert "answer" not in question and "hidden_cases" not in question
     body = dict(classroom_id=classroom["id"], activity_id="ch1-practice", question_id=question_id,
-                idempotency_key="multiple-wrong-0001", answer=["int"])
+                idempotency_key="multiple-wrong-0001", answer=["int"], **position(opened, question_id))
     assert client.post("/api/submissions", json=body, headers=student["headers"]).json()["status"] == "wrong_answer"
+    body.update(position(open_standard(client, student["headers"], classroom["id"]), question_id))
     body.update(answer=["float", "int"], idempotency_key="multiple-correct-0001")
     first = client.post("/api/submissions", json=body, headers=student["headers"])
     retry = client.post("/api/submissions", json=body, headers=student["headers"])
-    assert first.status_code == retry.status_code == 201
-    assert first.json()["status"] == "accepted" and first.json()["id"] == retry.json()["id"]
+    assert first.status_code == 201 and retry.status_code == 409
+    assert first.json()["status"] == "accepted"
     assert db.scalar(select(func.count()).select_from(Submission)) == 2
 
 

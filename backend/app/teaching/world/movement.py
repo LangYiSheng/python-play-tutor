@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from app.chapter_maps import geometry, land, outdoor_reachable
 from app.models import PlayerPosition, User
 from app.teaching.world.contracts import ChapterTravelInput, PositionInput, TransitionInput
-from app.teaching.world.fixed import is_preview_student, load_chapter_world, set_stage_override, world_payload
+from app.chapter_tasks.override import is_preview_student, set_stage_override
+from app.teaching.world.fixed import load_chapter_world, world_payload
 from app.world_config import load_world_config
 
 
@@ -143,6 +144,8 @@ def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
         if requested is None:
             raise HTTPException(422, "请选择要传送的目标章节")
         target = requested
+    if not state.demo_pass and state.pending and target.id != state.pending["chapter_id"]:
+        raise HTTPException(409, "请先完成待补答的章节测验")
     if target.id not in state.unlocked and target.id != state.override:
         if mode == "prev_chapter":
             raise HTTPException(422, "请先完成前置章节必做任务，或使用开发工具切换章节")

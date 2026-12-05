@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.content_relations import material_chapter_ids
-from app.models import Activity, Chapter, Material
+from app.models import Chapter, Material
 from app.teacher_scope import require_scope
 
 
@@ -29,9 +29,6 @@ def teacher_material_chapters(db, material, user):
 
 
 def teacher_material_payload(db, material, user):
-    activities = select(Activity).where(Activity.resources.any(material_id=material.id))
-    if user.role != "admin":
-        activities = activities.where(Activity.owner_id.is_(None) | (Activity.owner_id == user.id))
     return {
         "id": material.id,
         "title": material.title,
@@ -41,10 +38,4 @@ def teacher_material_payload(db, material, user):
         "error": material.error,
         "owner_id": material.owner_id,
         "pages": len(material.content.get("pages", [])),
-        "activities": [{"id": a.id, "title": a.title, "chapter_id": a.chapter_id} for a in db.scalars(activities)],
     }
-
-
-def validate_material_links(db, material_id, chapter_ids):
-    if db.scalar(select(Activity).where(Activity.resources.any(material_id=material_id), Activity.chapter_id.not_in(chapter_ids)).limit(1)):
-        raise HTTPException(409, "资料仍被活动引用，不能移除所用章节")

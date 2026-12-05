@@ -15,6 +15,7 @@ from app.models import (
     AssessmentAttempt,
     Chapter,
     ChapterRelease,
+    ChapterProgressState,
     Material,
     MaterialChapter,
     MaterialParticipation,
@@ -89,8 +90,8 @@ def test_closed_chapter_is_status_only_even_with_demo_pass(db, classroom, teache
         ]:
             denied = client.post(path, headers=headers, json={**scope, **payload})
             assert denied.status_code == 403, (path, denied.text)
-        heartbeat = client.post(f"/api/chapters/{chapter.id}/materials/{material.id}/participation",
-                                headers=headers, params=scope, json={"session_id": "closed", "sequence": 1, "visible": True})
+        heartbeat = client.post("/api/chapter-tasks/reading/heartbeat",
+                                headers=headers, json={**scope, "chapter_id": chapter.id, "material_id": material.id, "page_id": 1, "session_id": "closed", "sequence": 1, "visible": True})
         assert heartbeat.status_code == 403, heartbeat.text
         for path in [f"/api/activities/{activity.id}", f"/api/materials/{material.id}"]:
             assert client.get(path, params=scope, headers=headers).status_code == 403
@@ -141,16 +142,22 @@ def test_preview_reset_and_checkpoint_restore_with_a_closed_chapter_position(db,
     assert world["current_chapter_id"] is None and world["chapters"] == [] and world["unlocked_chapter_ids"] == []
 
 
-def test_open_chapter_draft_preview_and_demo_pass_activity_locks(db, classroom, teacher, student, monkeypatch):
+@pytest.mark.parametrize("draft_kind", ["practice", "assessment"])
+def test_open_chapter_draft_preview_and_demo_pass_activity_locks(db, classroom, teacher, student, monkeypatch, draft_kind):
     client = _client(db, monkeypatch, dev_tools=True)
     cid = classroom["id"]
     scope = {"classroom_id": cid}
     course_id = classroom["course_id"]
     quiz = db.scalar(select(Activity).where(Activity.course_instance_id == course_id, Activity.kind == "assessment"))
-    link = db.scalar(select(MaterialChapter).where(MaterialChapter.chapter_id == quiz.chapter_id))
-    link.required = True
-    draft = Activity(id="draft-demo-practice", course_instance_id=course_id, chapter_id=quiz.chapter_id,
-                     title="草稿练习", kind="practice",
+    material = Material(course_instance_id=course_id, title="必读讲义", kind="pdf", status="ready",
+                        content={"pages": [{"id": 1, "page_no": 1}]})
+    db.add(material)
+    db.flush()
+    db.add(MaterialChapter(chapter_id=quiz.chapter_id, material_id=material.id, task_role="required"))
+    chapter = db.get(Chapter, quiz.chapter_id)
+    chapter.content = {**chapter.content, "boss_star_threshold": 2}
+    draft = Activity(id="draft-demo-activity", course_instance_id=course_id, chapter_id=quiz.chapter_id,
+                     title="演示草稿", kind=draft_kind,
                      content={"published": False, "required": True, "practice_kind": "objective"})
     db.add(draft)
     db.add(ActivityQuestion(activity_id=draft.id, question_id="ch1-computation", order_index=0))
@@ -164,7 +171,8 @@ def test_open_chapter_draft_preview_and_demo_pass_activity_locks(db, classroom, 
     tasks = client.get("/api/chapter-tasks", params=scope, headers=headers).json()
     draft_task = next(t for ch in tasks["chapters"] for t in ch["tasks"] if t.get("activity_id") == draft.id)
     assert draft_task["draft_preview"] and not draft_task["required"] and not draft_task["locked"]
-    assert draft_task["lock_reason"] and "demo_bypassed" not in draft_task
+    assert bool(draft_task["lock_reason"]) == (draft_kind == "assessment")
+    assert "demo_bypassed" not in draft_task
     for enabled in (False, True, False):
         response = client.post("/api/teacher-town/experience/demo-pass", headers=headers, json={**scope, "enabled": enabled})
         assert response.status_code == 200 and response.json()["world"]["demo_pass"] is enabled
@@ -192,8 +200,12 @@ def test_single_activity_reset_preserves_reading_and_other_activities(db, classr
     ).status_code == 200
 
     # Create reading participation + practice submission + locked quiz attempt
-    db.add(MaterialParticipation(user_id=preview_uid, classroom_id=cid, chapter_id=ch1_quiz.chapter_id, material_id=1, evidence={"pages": [1]}))
+    material_id = db.scalar(select(MaterialChapter.material_id).where(MaterialChapter.chapter_id == ch1_quiz.chapter_id))
+    db.add(MaterialParticipation(user_id=preview_uid, classroom_id=cid, chapter_id=ch1_quiz.chapter_id,
+                                 material_id=material_id, evidence={"pages": [1]}))
     db.commit()
+    from fixture_rounds import open_standard, position
+    round_payload = open_standard(client, preview_headers, cid)
     sub_practice = client.post(
         "/api/submissions",
         headers=preview_headers,
@@ -202,6 +214,7 @@ def test_single_activity_reset_preserves_reading_and_other_activities(db, classr
             "activity_id": "ch1-practice",
             "question_id": "ch1-computation",
             "answer": True,
+            **position(round_payload, "ch1-computation"),
             "idempotency_key": str(uuid4()),
         },
     )
@@ -218,6 +231,8 @@ def test_single_activity_reset_preserves_reading_and_other_activities(db, classr
         submission_ids={},
     )
     db.add(attempt)
+    db.merge(ChapterProgressState(user_id=preview_uid, classroom_id=cid, chapter_id=ch1_quiz.chapter_id,
+                                 boss_unlocked_at=now(), chapter_cleared_at=now()))
     db.commit()
 
     # Reset ONLY the quiz activity
@@ -241,7 +256,9 @@ def test_single_activity_reset_preserves_reading_and_other_activities(db, classr
         )
         is None
     )
-    assert db.get(MaterialParticipation, (preview_uid, cid, ch1_quiz.chapter_id, 1)) is not None
+    state = db.get(ChapterProgressState, (preview_uid, cid, ch1_quiz.chapter_id), populate_existing=True)
+    assert state.boss_unlocked_at is not None and state.chapter_cleared_at is None
+    assert db.get(MaterialParticipation, (preview_uid, cid, ch1_quiz.chapter_id, material_id)) is not None
     assert db.scalar(select(Submission).where(Submission.user_id == preview_uid, Submission.activity_id == "ch1-practice")) is not None
     assert (
         db.scalar(
@@ -253,6 +270,45 @@ def test_single_activity_reset_preserves_reading_and_other_activities(db, classr
         )
         is not None
     )
+
+
+def test_reset_practice_clears_only_preview_round_and_recalculates_boss_lock(db, classroom, teacher, student, monkeypatch):
+    from app.content_relations import set_activity_questions
+    from app.models import PracticeRound, PracticeRoundItem, TaskStarBest
+    from fixture_rounds import open_standard, position
+
+    client = _client(db, monkeypatch)
+    cid = classroom["id"]
+    activity = db.get(Activity, "ch1-practice")
+    activity.content = {**activity.content, "required": True}
+    chapter = db.get(Chapter, activity.chapter_id)
+    chapter.content = {**chapter.content, "boss_star_threshold": 2}
+    set_activity_questions(db, activity, ["ch1-computation"])
+    db.commit()
+    launched, headers = _launch_preview(client, cid, teacher["headers"])
+    preview_id = launched["user"]["id"]
+    receipts = {}
+    for uid, auth in [(student["id"], student["headers"]), (preview_id, headers)]:
+        item = position(open_standard(client, auth, cid, activity.id), "ch1-computation")
+        response = client.post("/api/submissions", headers=auth, json={
+            **item, "classroom_id": cid, "activity_id": activity.id, "question_id": "ch1-computation",
+            "answer": True, "idempotency_key": str(uuid4()),
+        })
+        assert response.status_code == 201 and response.json()["best_stars"] == 3, response.text
+        receipts[uid] = {**item, "submission_id": response.json()["id"]}
+        assert db.get(ChapterProgressState, (uid, cid, chapter.id)).boss_unlocked_at
+
+    reset = client.post("/api/teacher-town/experience/reset-activity", headers=headers,
+                        json={"classroom_id": cid, "activity_id": activity.id})
+    assert reset.status_code == 200, reset.text
+    tasks = client.get("/api/chapter-tasks", headers=headers, params={"classroom_id": cid}).json()
+    state = next(ch for ch in tasks["chapters"] if ch["id"] == chapter.id)
+    assert state["earned_stars"] == 0 and not state["boss_unlocked"]
+    assert db.get(ChapterProgressState, (student["id"], cid, chapter.id)).boss_unlocked_at
+    for uid, receipt in receipts.items():
+        for model, key in [(PracticeRound, receipt["round_id"]), (PracticeRoundItem, receipt["round_item_id"]),
+                           (Submission, receipt["submission_id"]), (TaskStarBest, (uid, cid, chapter.id, activity.id))]:
+            assert (db.get(model, key, populate_existing=True) is None) == (uid == preview_id)
 
 
 def test_preview_judge_and_ai_budget_isolation(db, classroom, teacher, student, monkeypatch):
@@ -376,7 +432,33 @@ def test_demo_pass_bound_to_teacher_login_session(db, classroom, teacher, monkey
     assert w2.json()["demo_pass"] is False
 
 
-def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapter(db, classroom, teacher, monkeypatch):
+def test_pending_amendment_survives_demo_travel(db, classroom, teacher, monkeypatch):
+    client = _client(db, monkeypatch)
+    cid = classroom["id"]
+    launched, headers = _launch_preview(client, cid, teacher["headers"])
+    uid = launched["user"]["id"]
+    boss = db.scalar(select(Activity).where(Activity.chapter_id == 179, Activity.kind == "assessment"))
+    db.add(AssessmentAttempt(user_id=uid, classroom_id=cid, activity_id=boss.id, state="reopened",
+                             question_ids=["ch1-computation"], answers={}, submission_ids={}))
+    db.merge(ChapterProgressState(user_id=uid, classroom_id=cid, chapter_id=179,
+                                 boss_unlocked_at=now(), chapter_cleared_at=now()))
+    db.commit()
+    travel = {"classroom_id": cid, "mode": "map_teleport", "target_chapter_id": 180}
+    assert client.post("/api/world/chapter-travel", headers=headers, json=travel).status_code == 409
+    toggle = "/api/teacher-town/experience/demo-pass"
+    assert client.post(toggle, headers=headers, json={"classroom_id": cid, "enabled": True}).status_code == 200
+    traveled = client.post("/api/world/chapter-travel", headers=headers, json=travel)
+    assert traveled.status_code == 200 and traveled.json()["current_chapter_id"] == 180
+    world = client.get("/api/world", headers=headers, params={"classroom_id": cid}).json()
+    assert world["pending_amendment"]["activity_ids"] == [boss.id] and world["current_chapter_id"] == 180
+    off = client.post(toggle, headers=headers, json={"classroom_id": cid, "enabled": False})
+    assert off.status_code == 200, off.text
+    world = off.json()["world"]
+    assert world["current_chapter_id"] == 179 and world["relocated_reason"] == "assessment_amended"
+    assert world["pending_amendment"]["pending_question_count"] == 1
+
+
+def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapter(db, classroom, teacher, student, monkeypatch):
     client = _client(db, monkeypatch)
     cid = classroom["id"]
     course_id = classroom["course_id"]
@@ -391,6 +473,34 @@ def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapt
     launched, preview_headers = _launch_preview(client, cid, teacher["headers"])
     preview_uid = launched["user"]["id"]
 
+    shared = Material(title="两章共用", course_instance_id=course_id)
+    later = Material(title="第二章专用", course_instance_id=course_id)
+    db.add_all([shared, later])
+    db.flush()
+    for mat, chapter in ((shared, ch1), (shared, second), (later, second)):
+        db.add(MaterialChapter(material_id=mat.id, chapter_id=chapter.id))
+    db.commit()
+
+    def library(headers):
+        response = client.get("/api/library", params={"classroom_id": cid}, headers=headers)
+        assert response.status_code == 200
+        return {item["id"]: item for item in response.json()}
+
+    def first_chapter_only(headers):
+        materials = library(headers)
+        assert later.id not in materials
+        assert materials[shared.id]["chapter_ids"] == [ch1.id]
+        assert materials[shared.id]["chapter_id"] == ch1.id
+        assert arena_chapter_ids(headers) == [ch1.id]
+
+    def arena_chapter_ids(headers):
+        response = client.get("/api/training-arena/options", params={"classroom_id": cid}, headers=headers)
+        assert response.status_code == 200, response.text
+        return [chapter["id"] for chapter in response.json()["chapters"]]
+
+    first_chapter_only(student["headers"])
+    first_chapter_only(preview_headers)
+    assert library(teacher["headers"])[later.id]["chapter_ids"] == [second.id]
     travel = {"classroom_id": cid, "mode": "map_teleport", "target_chapter_id": second.id}
     assert client.post("/api/world/chapter-travel", headers=preview_headers, json=travel).status_code == 422
     assert client.post(
@@ -398,6 +508,8 @@ def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapt
         headers=preview_headers,
         json={"classroom_id": cid, "enabled": True},
     ).status_code == 200
+    assert library(preview_headers)[shared.id]["chapter_ids"] == [ch1.id, second.id]
+    assert arena_chapter_ids(preview_headers) == [ch1.id, second.id]
     traveled = client.post(
         "/api/world/chapter-travel",
         headers=preview_headers,
@@ -438,6 +550,7 @@ def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapt
         json={"classroom_id": cid, "enabled": False},
     )
     assert off.status_code == 200, off.text
+    first_chapter_only(preview_headers)
     off_world = off.json()["world"]
     assert off_world["current_chapter_id"] == ch1.id
     assert off_world["player"]["map_key"] == "town_hub"
@@ -450,6 +563,10 @@ def test_demo_pass_off_from_locked_open_chapter_indoors_relocates_to_first_chapt
     ) is None
     pos = db.get(PlayerPosition, (preview_uid, cid), populate_existing=True)
     assert pos is not None and pos.chapter_id == ch1.id and pos.map_key == "town_hub"
+    db.add(WorldFlag(user_id=preview_uid, classroom_id=cid, key=f"dev_stage_override:{second.id}"))
+    db.commit()
+    assert library(preview_headers)[later.id]["chapter_id"] == second.id
+    assert arena_chapter_ids(preview_headers) == [ch1.id, second.id]
 
 
 def test_dev_overview_hides_unpublished_catalog_and_skips_definition_hash_without_checkpoints(
@@ -479,7 +596,7 @@ def test_dev_overview_hides_unpublished_catalog_and_skips_definition_hash_withou
     )
     db.add(secret_mat)
     db.flush()
-    db.add(MaterialChapter(material_id=secret_mat.id, chapter_id=unpub.id, order_index=0, required=False))
+    db.add(MaterialChapter(material_id=secret_mat.id, chapter_id=unpub.id, order_index=0, task_role="optional"))
     draft_in_ch1 = Activity(
         id="m3-draft-ch1",
         course_instance_id=course_id,
@@ -523,7 +640,8 @@ def test_dev_overview_hides_unpublished_catalog_and_skips_definition_hash_withou
 
 
 def test_teacher_preview_records_isolated_from_activity_editing_and_archiving(db, classroom, teacher, monkeypatch):
-    from app.models import Classroom, KnowledgePoint, PracticeSession
+    from app.models import Classroom, KnowledgePoint, PracticeRound
+    from fixture_rounds import recorded_round
 
     client = _client(db, monkeypatch)
     cid = classroom["id"]
@@ -608,13 +726,12 @@ def test_teacher_preview_records_isolated_from_activity_editing_and_archiving(db
             answer=True,
             feedback={},
         ),
-        PracticeSession(
-            user_id=preview_uid,
-            classroom_id=cid,
-            activity_id=kp_practice.id,
-            items=[{"question_id": q2.id, "knowledge_point_id": kp.id, "kind": "boolean", "status": "unanswered", "appended": False}],
-        ),
     ])
+    round_row = recorded_round(
+        db, user_id=preview_uid, classroom_id=cid, activity_id=kp_practice.id,
+        items=[{"question_id": q2.id, "knowledge_point_id": kp.id}],
+    )
+    round_id = round_row.id
     db.commit()
 
     preview_submission = db.scalar(select(Submission).where(Submission.activity_id == teacher_quiz.id))
@@ -632,6 +749,6 @@ def test_teacher_preview_records_isolated_from_activity_editing_and_archiving(db
     assert edit_res.status_code == 200, edit_res.text
     assert edit_res.json()["question_ids"] == [q2.id]
 
-    # Stale preview AssessmentAttempt and overlapping preview PracticeSession were cleaned up automatically
+    # Stale preview AssessmentAttempt and overlapping preview round were cleaned up automatically
     assert db.scalar(select(AssessmentAttempt).where(AssessmentAttempt.activity_id == teacher_quiz.id)) is None
-    assert db.get(PracticeSession, (preview_uid, cid, kp_practice.id)) is None
+    assert db.get(PracticeRound, round_id, populate_existing=True) is None

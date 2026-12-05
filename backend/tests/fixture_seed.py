@@ -182,8 +182,6 @@ def _import_course(db, source=None, *, content_root=None):
             item.content = {**item.content, "required": False}
         item.chapter_id, item.owner_id = spec["chapter_id"], None
         db.flush()
-        from app.course_content.resources import set_resources
-        set_resources(db, item, spec["resources"])
         assignments[item.id] = question_ids
         for key in question_ids:
             question_chapters.setdefault(key, set()).add(spec["chapter_id"])

@@ -1,4 +1,5 @@
 """Collect context-level evidence and merge into denoised (user, question) pairs."""
+
 from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.assessment_grades import ACCEPTED, GRADED
 from app.auth import as_utc
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
-from app.models import Activity, AssessmentAttempt, Material, PracticeSession, Submission
+from app.models import Activity, AssessmentAttempt, Material, PracticeRound, Submission
 
 from .analytics_contracts import Source, SourceFilter
 from .analytics_scope import RoomScope, formal_students
@@ -124,12 +125,13 @@ def _collect_inline(
         ),
         else_=literal("a:") + sa_cast(a.material_id, String) + literal(":") + sa_cast(a.after_page_no, String),
     ).label("page_key")
-    part = (a.classroom_id, a.user_id, a.material_id, page_key, a.question_id)
+    part = (a.classroom_id, a.user_id, a.chapter_id, a.material_id, page_key, a.question_id)
     review_raw = a.receipt["review_page_no"].as_string()
     ranked = (
         select(
             a.classroom_id,
             a.user_id,
+            a.chapter_id,
             a.material_id,
             a.after_page_no,
             page_key,
@@ -161,6 +163,7 @@ def _collect_inline(
         select(
             r.classroom_id,
             r.user_id,
+            r.chapter_id,
             r.material_id,
             r.page_key,
             r.question_id,
@@ -187,13 +190,14 @@ def _collect_inline(
                 func.max(case((r.rn_first == 1, r.page_review))),
             ).label("page_review"),
         )
-        .group_by(r.classroom_id, r.user_id, r.material_id, r.page_key, r.question_id)
+        .group_by(r.classroom_id, r.user_id, r.chapter_id, r.material_id, r.page_key, r.question_id)
         .execution_options(include_deleted=True)
     )
     rows: list[ContextRow] = []
     for (
         room_id,
         uid,
+        chapter_id,
         mid,
         pkey,
         qid,
@@ -217,8 +221,8 @@ def _collect_inline(
                 source="inline",
                 user_id=int(uid),
                 qid=str(qid),
-                ctx=(int(room_id), int(mid), str(pkey)),
-                chapter=None,
+                ctx=(int(room_id), int(chapter_id), int(mid), str(pkey)),
+                chapter=int(chapter_id),
                 point=int(point) if point is not None else None,
                 material=valid_mid,
                 anchor=positive_page(page_after_page) or positive_page(last_after_page),
@@ -257,7 +261,7 @@ def _collect_practice(
         )
         .join(Activity, Activity.id == s.activity_id)
         .where(
-            s.mode == "submit",
+            s.mode == "submit", s.practice_mode.is_distinct_from("arena"),
             s.status.in_(GRADED),
             s.classroom_id.in_(room_subq),
             s.user_id.in_(formal_students()),
@@ -370,23 +374,15 @@ def _collect_assessment(
     rows: list[ContextRow] = []
     for (room_id, uid, act_id, qid), entries in grouped.items():
         paper = papers.get((room_id, uid, act_id))
-        official: tuple[str, str, datetime, int | None] | None
-        if paper is not None:
-            paper_state, sub_ids = paper
-            if paper_state not in {"submitted", "legacy"}:
-                continue
-            raw_bound = sub_ids.get(qid)
-            if isinstance(raw_bound, str) and raw_bound:
-                official = next((entry for entry in entries if entry[0] == raw_bound), None)
-                if official is None:
-                    continue
-            else:
-                official = entries[-1]
-        else:
-            official = entries[-1]
+        if not paper or paper[0] not in {"submitted", "reopened"}:
+            continue
+        sid = paper[1].get(qid)
+        official = next((entry for entry in entries if entry[0] == sid), None)
+        if not official:
+            continue
         _, official_status, official_dt, official_cid = official
         ok = official_status in ACCEPTED
-        wrong_count = sum(1 for _, st, _, _ in entries if st not in ACCEPTED)
+        wrong_count = int(not ok)
         rows.append(
             ContextRow(
                 source="assessment",
@@ -398,7 +394,7 @@ def _collect_assessment(
                 material=None,
                 anchor=None,
                 review=None,
-                attempts=len(entries),
+                attempts=1,
                 wrong=wrong_count,
                 first_at=official_dt,
                 first_ok=ok,
@@ -436,22 +432,13 @@ def collect_appended(
 ) -> list[tuple[int, str, int | None]]:
     if not room_scope.ids:
         return []
-    result: list[tuple[int, str, int | None]] = []
-    for uid, cid, items in db.execute(
-        select(PracticeSession.user_id, Activity.chapter_id, PracticeSession.items)
-        .join(Activity, Activity.id == PracticeSession.activity_id)
-        .where(
-            PracticeSession.classroom_id.in_(room_scope.id_subquery()),
-            PracticeSession.user_id.in_(formal_students()),
-            Activity.course_instance_id == course_id,
-            Activity.kind == "practice",
-        )
+    from app.models import PracticeRoundItem
+    return list(db.execute(
+        select(PracticeRound.user_id, PracticeRoundItem.question_id, Activity.chapter_id)
+        .select_from(PracticeRoundItem).join(PracticeRound, PracticeRound.id == PracticeRoundItem.round_id)
+        .join(Activity, Activity.id == PracticeRound.activity_id)
+        .where(PracticeRound.classroom_id.in_(room_scope.id_subquery()), PracticeRound.user_id.in_(formal_students()),
+               PracticeRound.mode == "standard", PracticeRound.grants_stars.is_(True), PracticeRoundItem.depth == 1,
+               Activity.course_instance_id == course_id, Activity.kind == "practice")
         .execution_options(include_deleted=True)
-    ):
-        if not isinstance(items, list):
-            continue
-        chapter = int(cid) if cid is not None else None
-        for item in items:
-            if isinstance(item, dict) and item.get("appended") and item.get("question_id"):
-                result.append((int(uid), str(item["question_id"]), chapter))
-    return result
+    ).all())
