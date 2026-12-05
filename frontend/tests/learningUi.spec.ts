@@ -5,6 +5,7 @@ import LessonWorkspace from "../src/features/learning/LessonWorkspace.vue";
 import PracticeWorkspace from "../src/features/practice/PracticeWorkspace.vue";
 import { api } from "../src/shared/api";
 import { useSession } from "../src/shared/session";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 function setup(compact = false) {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -52,30 +53,129 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 describe("learning workspace usability", () => {
-  it("refreshes server-verified learning goals after a normal practice submission", async () => {
+  it("updates objective round progress and refreshes chapter tasks when a round settles", async () => {
     const { pinia, session } = setup();
-    vi.spyOn(session, "activity").mockResolvedValue({id: "practice",
-chapter_id: 179,
-title: "练习",
-kind: "practice",
-npc_key: "arena_guard",
-assistant_allowed: false,
-progress: { page_no: null, visited_pages: [], accepted_question_ids: [], completed: false },
-questions: [{ id: "q1", title: "判断题", kind: "boolean", prompt: "请选择", options: [], samples: [] }],
-resources: []});
-    vi.spyOn(api, "post").mockResolvedValue({ id: "s1", question_id: "q1", mode: "submit", status: "accepted", feedback: {} });
-    const get = vi.spyOn(api, "get").mockResolvedValue({ page_no: null, visited_pages: [], accepted_question_ids: ["q1"], completed: true });
-    vi.spyOn(session, "refresh").mockResolvedValue();
-    const wrapper = mount(PracticeWorkspace, { props: { activityId: "practice" }, global: { plugins: [pinia], stubs: { AssistantPanel: true } } });
+    session.taskChapters = [
+      makeTaskChapter({
+        id: 179,
+        title: "第一章",
+        order_index: 1,
+        completed: false,
+        tasks: [
+          makeChapterTask({
+            id: "practice",
+            activity_id: "practice",
+            title: "练习",
+            kind: "objective",
+            task_role: "required",
+            stars: 0,
+            max_stars: 3,
+            required: true,
+            completed: false,
+            locked: false,
+            lock_reason: null,
+            current: 0,
+            total: 1,
+            unit: "题",
+          }),
+        ],
+      }),
+    ];
+    const initialActivity = {
+      id: "practice",
+      chapter_id: 179,
+      title: "练习",
+      kind: "practice",
+      npc_key: "professor",
+      role: null,
+      assistant_allowed: false,
+      practice_mode: "fixed" as const,
+      best_stars: 0,
+      active_round: {
+        id: "round-1",
+        mode: "standard" as const,
+        round_no: 1,
+        status: "in_progress" as const,
+        grants_stars: true,
+        base_round_id: null,
+        correct_count: 0,
+        total_count: 1,
+        answered_count: 0,
+        stars_earned: 0,
+        items: [
+          {
+            id: 101,
+            position: 0,
+            slot_index: 0,
+            depth: 0 as const,
+            parent_item_id: null,
+            question_id: "q1",
+            knowledge_point_id: null,
+            source_material_id: null,
+            source_page_no: null,
+            status: "unanswered" as const,
+            submission_id: null,
+          },
+        ],
+      },
+      latest_round: null,
+      can_restart: false,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      questions: [
+        { id: "q1", title: "判断题", kind: "boolean" as const, prompt: "请选择", options: [], samples: [] },
+      ],
+    };
+    vi.spyOn(session, "activity")
+      .mockResolvedValueOnce(initialActivity)
+      .mockResolvedValueOnce({
+        ...initialActivity,
+        best_stars: 3,
+        active_round: null,
+        latest_round: {
+          ...initialActivity.active_round,
+          status: "completed",
+          correct_count: 1,
+          answered_count: 1,
+          stars_earned: 3,
+          items: [{ ...initialActivity.active_round.items[0]!, status: "accepted", submission_id: "s1" }],
+        },
+        can_restart: true,
+      });
+    const post = vi.spyOn(api, "post").mockResolvedValue({
+      id: "s1",
+      activity_id: "practice",
+      question_id: "q1",
+      mode: "submit",
+      status: "accepted",
+      feedback: {},
+      created_at: "2026-11-08T00:00:00Z",
+      round_settled: true,
+      stars_earned: 3,
+      best_stars: 3,
+    });
+    const refreshTasks = vi.spyOn(session, "refreshTasks").mockResolvedValue();
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "practice" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
     await flushPromises();
-    const progress = wrapper.get('progress[aria-label="活动总进度"]');
+    const progress = wrapper.get('progress[aria-label="本轮进度"]');
     expect(progress.attributes("value")).toBe("0");
     expect(progress.attributes("max")).toBe("1");
     await wrapper.get('input[value="true"]').setValue();
-    await wrapper.findAll("button").find(button => button.text() === "提交本题")!.trigger("click");
+    await wrapper.findAll("button").find((button) => button.text() === "提交本题")!.trigger("click");
     await flushPromises();
-    expect(get).toHaveBeenCalledWith("/activities/practice/progress?classroom_id=2");
-    expect(progress.attributes("value")).toBe("1");
+    expect(post).toHaveBeenCalledWith(
+      "/submissions",
+      expect.objectContaining({
+        question_id: "q1",
+        round_id: "round-1",
+        round_item_id: 101,
+      }),
+    );
+    expect(refreshTasks).toHaveBeenCalledWith({ force: true });
+    expect(wrapper.get(".round-settlement-card").text()).toContain("100%");
     wrapper.unmount();
   });
 
@@ -133,9 +233,12 @@ resources: []});
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".lesson-text").text()).toContain("区分文本和数字");
-    expect(record.mock.calls.map(([path, body]) => [path, (body as {page_id: number}).page_id])).toEqual([
-      ["/chapters/179/materials/186/participation?classroom_id=2", 101],
-      ["/chapters/179/materials/186/participation?classroom_id=2", 102],
+    expect(record.mock.calls.map(([path, body]) => {
+      const b = body as { classroom_id: number; chapter_id: number; material_id: number; page_id: number };
+      return [path, b.classroom_id, b.chapter_id, b.material_id, b.page_id];
+    })).toEqual([
+      ["/chapter-tasks/reading/heartbeat", 2, 179, 186, 101],
+      ["/chapter-tasks/reading/heartbeat", 2, 179, 186, 102],
     ]);
     wrapper.unmount();
   });

@@ -1,8 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
 import MapWorkspace from "../src/features/MapWorkspace.vue";
+import {
+  computeFittedMapSize,
+  computeFittedMapWidth,
+  computeMarkerEdgeClasses,
+} from "../src/features/mapTargets";
 import OverlayHost from "../src/features/OverlayHost.vue";
 import GameHUD from "../src/features/GameHUD.vue";
 import { useSession } from "../src/shared/session";
@@ -83,22 +90,32 @@ describe("the map previews places and navigates only on request", () => {
     expect(wrapper.get(".map-teleport-action").attributes("disabled")).toBeDefined();
     await wrapper.get('[aria-label="选择小镇图书馆"]').trigger("click");
     expect(wrapper.get('[aria-label="前往所选目标"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("请先完成第 1 章「章节1」的全部必做任务");
+    expect(wrapper.get('[aria-label="所选地图目标"]').text()).toContain("请先通关第 1 章「章节1」，再进入此章。");
     expect(session.navigationTarget).toBeNull();
   });
-  it("fits the full desktop map into both the available width and height", async () => {
+  it("fits the full desktop map into integer pixels without desktop scrollbars and switches to scrollable compact mode", async () => {
     let stageWidth = 900;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("map-stage") ? stageWidth : 0; });
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("map-stage") ? 300 : 0; });
     const wrapper = await map();
     const bounds = worldConfig.maps.town_hub!;
-    expect(wrapper.get(".map-sheet").attributes("style")).toContain(`width: ${Math.min(900, 300 * bounds.width / bounds.height)}px`);
+    const expectedWidth = Math.floor(Math.min(900, (300 * bounds.width) / bounds.height));
+    const expectedHeight = Math.floor((expectedWidth * bounds.height) / bounds.width);
+    expect(wrapper.get(".map-stage").classes()).not.toContain("is-compact");
+    const desktopStyle = wrapper.get(".map-sheet").attributes("style") ?? "";
+    expect(desktopStyle).toContain(`width: ${expectedWidth}px`);
+    expect(desktopStyle).toContain(`height: ${expectedHeight}px`);
     const playerStyle = wrapper.get('[aria-label="玩家当前位置"]').attributes("style");
     stageWidth = 340;
     vi.stubGlobal("innerWidth", 390);
     window.dispatchEvent(new Event("resize"));
-    await nextTick();
-    expect(wrapper.get(".map-sheet").attributes("style")).toContain("width: 560px");
+    await vi.waitFor(() => {
+      expect(wrapper.get(".map-stage").classes()).toContain("is-compact");
+      expect(wrapper.get(".map-sheet").attributes("style")).toContain("width: 560px");
+    });
+    expect(wrapper.get(".map-sheet").attributes("style")).toContain(
+      `height: ${Math.floor((560 * bounds.height) / bounds.width)}px`,
+    );
     expect(wrapper.get('[aria-label="玩家当前位置"]').attributes("style")).toBe(playerStyle);
     const stage = wrapper.get(".map-stage").element as HTMLElement;
     expect(stage.scrollLeft).toBeGreaterThan(0);
@@ -108,6 +125,113 @@ describe("the map previews places and navigates only on request", () => {
     expect(playerX - stage.scrollLeft).toBeLessThan(stage.clientWidth);
     expect(playerY - stage.scrollTop).toBeGreaterThan(0);
     expect(playerY - stage.scrollTop).toBeLessThan(stage.clientHeight);
+    stageWidth = 900;
+    vi.stubGlobal("innerWidth", 1024);
+    window.dispatchEvent(new Event("resize"));
+    await vi.waitFor(() => expect(wrapper.get(".map-sheet").attributes("style")).toBe(desktopStyle));
+    expect(wrapper.get(".map-stage").classes()).not.toContain("is-compact");
+    expect(paintMapPreview).toHaveBeenCalledTimes(1);
+  });
+  it("floors fitted map dimensions to integers, disables desktop stage overflow, and aligns edge markers inside the canvas", async () => {
+    const bounds = { x: 0, y: 0, width: 56, height: 44 };
+    expect(computeFittedMapWidth(false, 976.406, 767.8, bounds)).toBe(976);
+    expect(Number.isInteger(computeFittedMapWidth(false, 900, 300, bounds))).toBe(true);
+    expect(computeFittedMapWidth(false, 900, 300, bounds)).toBe(381);
+    expect(computeFittedMapWidth(true, 340.7, 300, bounds)).toBe(560);
+    expect(computeFittedMapWidth(true, 620.9, 300, bounds)).toBe(620);
+    expect(computeFittedMapSize(false, 976.406, 767.8, bounds)).toEqual({ width: 976, height: 766 });
+    expect(computeFittedMapSize(false, 900, 300, bounds)).toEqual({ width: 381, height: 299 });
+
+    expect(computeMarkerEdgeClasses(54, 27, bounds)).toEqual(["edge-right"]);
+    expect(computeMarkerEdgeClasses(1, 20, bounds)).toEqual(["edge-left"]);
+    expect(computeMarkerEdgeClasses(28, 42, bounds)).toEqual(["edge-bottom"]);
+    expect(computeMarkerEdgeClasses(28, 1, bounds)).toEqual(["edge-top"]);
+    expect(computeMarkerEdgeClasses(54, 42, bounds)).toEqual(["edge-right", "edge-bottom"]);
+    expect(computeMarkerEdgeClasses(28, 22, bounds)).toEqual([]);
+
+    const sfcSource = readFileSync(resolve(process.cwd(), "src/features/MapWorkspace.vue"), "utf8");
+    expect(sfcSource).toMatch(/\.map-stage\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(sfcSource).toMatch(/\.map-stage\.is-compact\s*\{[^}]*overflow:\s*auto;/s);
+
+    const session = useSession();
+    session.world!.current_chapter_id = 2;
+    session.world!.unlocked_chapter_ids = [1, 2];
+    session.world!.chapters = [1, 2, 3].map(id => ({ id, order_index: id, title: "章节" + id, available: true }));
+    const wrapper = await map();
+    expect(wrapper.get('[data-target="chapter_exit"].map-marker').classes()).toContain("edge-right");
+    expect(wrapper.get('[data-target="chapter_entry"].map-marker').classes()).toContain("edge-bottom");
+    expect(wrapper.get('[data-target="teleport_shrine"].map-marker').classes()).not.toContain("edge-right");
+  });
+  it("coalesces ResizeObserver notifications with rAF, skips unchanged integer dimensions, and cancels pending frames on unmount", async () => {
+    let stageWidth = 900;
+    let stageHeight = 700;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("map-stage") ? stageWidth : 0; });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("map-stage") ? stageHeight : 0; });
+
+    let resizeCallback: ResizeObserverCallback | null = null;
+    const disconnect = vi.fn();
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb; }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    const queuedFrames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextFrameId++;
+      queuedFrames.set(id, cb);
+      return id;
+    });
+    const cafSpy = vi.fn((id: number) => {
+      queuedFrames.delete(id);
+    });
+    vi.stubGlobal("requestAnimationFrame", rafSpy);
+    vi.stubGlobal("cancelAnimationFrame", cafSpy);
+
+    const wrapper = await map();
+    expect(paintMapPreview).toHaveBeenCalledTimes(1);
+    const initialStyle = wrapper.get(".map-sheet").attributes("style");
+    expect(initialStyle).toContain("width: 890px");
+    expect(initialStyle).toContain("height: 699px");
+
+    // Multiple ResizeObserver notifications with identical dimensions coalesce into 1 rAF and do not change layout or redraw canvas
+    resizeCallback!([], {} as ResizeObserver);
+    resizeCallback!([], {} as ResizeObserver);
+    resizeCallback!([], {} as ResizeObserver);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    const firstFrame = [...queuedFrames.entries()][0]!;
+    queuedFrames.delete(firstFrame[0]);
+    firstFrame[1](16);
+    await nextTick();
+    expect(wrapper.get(".map-sheet").attributes("style")).toBe(initialStyle);
+    expect(paintMapPreview).toHaveBeenCalledTimes(1);
+
+    // Real dimension change updates to new floored integer dimensions in a single coalesced frame without re-painting canvas
+    stageWidth = 820.9;
+    stageHeight = 640.7;
+    resizeCallback!([], {} as ResizeObserver);
+    resizeCallback!([], {} as ResizeObserver);
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+    const secondFrame = [...queuedFrames.entries()][0]!;
+    queuedFrames.delete(secondFrame[0]);
+    secondFrame[1](32);
+    await nextTick();
+    const resizedStyle = wrapper.get(".map-sheet").attributes("style") ?? "";
+    expect(resizedStyle).toContain("width: 814px");
+    expect(resizedStyle).toContain("height: 639px");
+    expect(paintMapPreview).toHaveBeenCalledTimes(1);
+
+    // Unmounting while a measurement frame is pending cancels rAF and disconnects observer
+    resizeCallback!([], {} as ResizeObserver);
+    expect(rafSpy).toHaveBeenCalledTimes(3);
+    const pendingId = [...queuedFrames.keys()][0]!;
+    wrapper.unmount();
+    mounted.pop();
+    expect(cafSpy).toHaveBeenCalledWith(pendingId);
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
   it("crops the town preview to its logical map and keeps marker placement aligned", async () => {
     const wrapper = await map();
@@ -119,7 +243,7 @@ describe("the map previews places and navigates only on request", () => {
     expect(wrapper.text()).not.toMatch(/南侧广场|东侧练习场/);
     expect(wrapper.findAll('.map-marker.building')).toHaveLength(8);
     const marker = wrapper.get('[aria-label="地图标记：镇长 Py"]');
-    expect(marker.attributes("style")).toContain(`left: ${(22.5 - bounds.x) / bounds.width * 100}%`);
+    expect(marker.attributes("style")).toContain(`--tile-x: ${(22.5 - bounds.x) / bounds.width * 100}%`);
     await wrapper.get('[aria-label="筛选人物"]').trigger("click");
     expect(wrapper.findAll(".map-marker")).toHaveLength(1);
     expect(wrapper.get('[aria-label="地图标记：镇长 Py"]').attributes("style")).toBe(marker.attributes("style"));

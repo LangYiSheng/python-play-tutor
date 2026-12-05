@@ -98,3 +98,20 @@ it("keeps current password verification in ordinary account settings", async () 
   expect(post).toHaveBeenCalledWith("/auth/password", { current_password: "old-password", new_password: "new-password" });
   expect(wrapper.get('[role="alert"]').text()).toBe("当前密码不正确");
 });
+
+it("ignores a password rotation response after sign-out", async () => {
+  const session = useSession();
+  session.user = { ...user };
+  api.setToken("original");
+  let finish!: (result: unknown) => void;
+  vi.spyOn(api, "post").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  wrapper = mount(PasswordForm, { props: { initialSetup: true } });
+  for (const input of wrapper.findAll("input")) await input.setValue("private-password");
+  await wrapper.get("form").trigger("submit");
+  session.reset();
+  finish({ access_token: "rotated", user });
+  await flushPromises();
+  expect(api.token()).toBeNull();
+  expect(session.user).toBeNull();
+  expect(wrapper.emitted("changed")).toBeUndefined();
+});

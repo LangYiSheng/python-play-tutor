@@ -24,7 +24,7 @@ export function clearClassroomCaches(userId: number, classroomId: number, stores
     } catch { failedStorage = true; }
   }
   clear(() => stores?.session ?? sessionStorage,
-    [`read:${owner}:`, `draft:${owner}:`, `assistant:${owner}:`, `library-view:${owner}:chapter:`, `library-scroll:${owner}:chapter:`], [`library-view:${owner}`, `library-scroll:${owner}`]);
+    [`read:${owner}:`, `draft:${owner}:`, `assistant:${owner}:`, `boss-ack:${owner}:`, `library-view:${owner}:chapter:`, `library-scroll:${owner}:chapter:`], [`library-view:${owner}`, `library-scroll:${owner}`]);
   clear(() => stores?.local ?? localStorage, [`draft:${owner}:`]);
   return { failedStorage };
 }
@@ -41,7 +41,11 @@ export function clearChapterCaches(userId: number, classroomId: number, scope: C
   const legacyQuestions = new Set(scope.legacy_question_ids);
   const draft = `draft:${userId}:${classroomId}:`;
   const read = `read:${userId}:${classroomId}:`;
+  const bossAck = `boss-ack:${userId}:${classroomId}:`;
   function matches(storage: Storage, key: string) {
+    if (key.startsWith(bossAck)) {
+      return activities.has(key.slice(bossAck.length));
+    }
     if (key.startsWith(draft)) {
       const suffix = key.slice(draft.length);
       if (legacyQuestions.has(suffix)) return true;

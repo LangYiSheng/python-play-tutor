@@ -115,20 +115,6 @@
   user-select: none;
 }
 
-.toast-layer {
-  position: fixed;
-  z-index: 90;
-  pointer-events: none;
-}
-
-.toast-layer p {
-  border: 1px solid #8a9e72;
-  color: #fff9e4;
-  box-shadow: 0 5px 35px #132b1b30;
-  border-radius: 7px;
-  line-height: 1.5;
-}
-
 @media (pointer: coarse) {
   .touch-controls {
     display: flex;
@@ -169,19 +155,57 @@
 }
 
 .toast-layer {
-  max-width: min(380px, 32vw, calc(100% - var(--safe-left) - var(--safe-right)));
-  top: var(--safe-top);
-  left: 50%;
-  right: auto;
+  position: fixed;
+  z-index: 90;
+  top: max(60px, calc(env(safe-area-inset-top, 0px) + 60px));
+  right: max(16px, var(--safe-right, 16px));
+  left: auto;
   bottom: auto;
-  transform: translateX(-50%);
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
 }
 
 .toast-layer p {
-  font-size: 0.875rem;
+  margin: 0;
+  padding: 0.65rem 0.95rem;
+  border: 1px solid #b7c397;
+  border-radius: 8px;
   background: #203e31f5;
-  border-color: #b7c397;
-  padding: 0.8rem 1rem;
+  color: #fff9e4;
+  box-shadow: 0 6px 20px rgba(13, 33, 23, 0.28);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.toast-layer p.is-star-notice {
+  border-color: var(--game-gold, #e6be76);
+  background: linear-gradient(
+    180deg,
+    rgba(28, 59, 47, 0.96) 0%,
+    rgba(20, 44, 35, 0.98) 100%
+  );
+  color: #fff6dc;
+  box-shadow:
+    0 8px 22px rgba(13, 33, 23, 0.34),
+    inset 0 1px 0 rgba(246, 224, 168, 0.22);
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .toast-layer {
+    top: auto;
+    bottom: max(16px, var(--safe-bottom, 16px));
+    right: max(12px, var(--safe-right, 12px));
+    left: max(12px, var(--safe-left, 12px));
+    align-items: center;
+    max-width: none;
+  }
 }
 
 @media (pointer: coarse) {

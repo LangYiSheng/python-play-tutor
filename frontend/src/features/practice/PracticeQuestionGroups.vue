@@ -1,43 +1,57 @@
 <template>
   <section class="practice-skills" aria-label="知识点进度">
-    <p class="skill-count">已达标 {{ skills.filter(skill => skill.total > 0 && skill.passed === skill.total).length }} / {{ skills.length }} 个知识点</p>
-    <section v-for="skill in skills" :key="skill.id" class="practice-skill">
+    <p class="skill-count">
+      共 {{ groups.length }} 个知识点 · 本轮答对 {{ totalCorrect }} / {{ totalItems }} 题
+    </p>
+    <section v-for="group in groups" :key="group.key" class="practice-skill">
       <header class="skill-heading">
-        <h3>{{ skill.name }}</h3>
-        <progress class="support-progress-bar" :value="skill.passed" :max="Math.max(1, skill.total)" :aria-label="skill.name + '达标进度'" />
-        <span>{{ skill.passed }} / {{ skill.total }}</span>
-        <small v-if="skill.detail">{{ skill.detail }}</small>
+        <h3>{{ group.name }}</h3>
+        <progress
+          class="support-progress-bar"
+          :value="group.correctCount"
+          :max="Math.max(1, group.totalCount)"
+          :aria-label="group.name + '正确进度'"
+        />
+        <span>{{ group.correctCount }} / {{ group.totalCount }}</span>
       </header>
-      <QuestionOutlineList :questions="skill.questions" :label="skill.name + '题目列表'" @select-question="$emit('selectQuestion', $event)" />
+      <QuestionOutlineList
+        :questions="group.questions"
+        :current-question-id="currentQuestionId"
+        :label="group.name + '题目列表'"
+        @select-question="$emit('selectQuestion', $event)"
+      />
     </section>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { questionKindLabels, type QuestionKind } from "../../../../shared/questions";
-import type { PracticeGoalProgress } from "../../shared/types";
 import QuestionOutlineList from "../support/QuestionOutlineList.vue";
 import type { QuestionOutlineItem } from "../support/questionOutline";
 
+export interface PracticeRoundGroup {
+  key: string;
+  id: number | null;
+  name: string;
+  correctCount: number;
+  answeredCount: number;
+  totalCount: number;
+  questions: QuestionOutlineItem[];
+}
+
 const props = defineProps<{
-  goals: PracticeGoalProgress[];
-  names: Map<number, string>;
-  questions: (QuestionOutlineItem & { pointId?: number; kind: QuestionKind })[];
+  groups: PracticeRoundGroup[];
+  currentQuestionId?: string;
 }>();
+
 defineEmits<{ selectQuestion: [id: string] }>();
-const skills = computed(() => props.goals.map(goal => {
-  const questions = props.questions.filter(question => question.pointId === goal.knowledge_point_id);
-  const totalsByKind = new Map<QuestionKind, number>();
-  for (const { kind } of questions) totalsByKind.set(kind, (totalsByKind.get(kind) ?? 0) + 1);
-  const detail = Object.keys(goal.by_kind).length
-    ? Array.from(totalsByKind, ([kind, total]) => `${questionKindLabels[kind]} ${goal.accepted_by_kind[kind] ?? 0}/${total}`).join(' · ')
-    : '';
-  return {
-    id: goal.knowledge_point_id, name: props.names.get(goal.knowledge_point_id) ?? '知识点',
-    passed: goal.accepted, total: questions.length, questions, detail,
-  };
-}));
+
+const totalCorrect = computed(() =>
+  props.groups.reduce((sum, g) => sum + g.correctCount, 0),
+);
+const totalItems = computed(() =>
+  props.groups.reduce((sum, g) => sum + g.totalCount, 0),
+);
 </script>
 
 <style scoped>
@@ -47,6 +61,5 @@ const skills = computed(() => props.goals.map(goal => {
 .skill-heading h3 { margin: 0; font: inherit; font-weight: 600; overflow-wrap: anywhere; }
 .skill-heading progress { --support-bar-height: 5px; }
 .skill-heading span { color: var(--game-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.skill-heading small { grid-column: 1 / -1; color: var(--game-muted); }
 .practice-skill .support-detailed-questions { margin-top: .3rem; }
 </style>

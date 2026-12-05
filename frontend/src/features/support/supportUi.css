@@ -317,6 +317,53 @@
   text-align: left;
 }
 
+.game-workspace .support-detailed-questions > button:has(.question-list-badge) {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+}
+
+.game-workspace .support-detailed-questions > button.is-indented {
+  padding-left: 24px;
+  background: #fdf8ec;
+}
+
+.game-workspace .question-list-badge {
+  align-self: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  background: #eee4d1;
+  color: var(--game-ink);
+}
+
+.game-workspace .question-list-badge[data-tone="consolidation"] {
+  background: #f5e2b5;
+  color: #774f12;
+}
+
+.game-workspace .question-list-badge[data-tone="added"] {
+  background: #fdf0d5;
+  color: #7c4d0d;
+}
+
+.game-workspace .question-list-badge[data-tone="modified"] {
+  background: #fdeae5;
+  color: #8f3425;
+}
+
+.game-workspace .question-list-badge[data-tone="locked"] {
+  background: #ebe4d5;
+  color: var(--game-muted);
+}
+
+.game-workspace .question-list-badge[data-tone="ratio"] {
+  background: #e6efe8;
+  color: var(--game-forest);
+  font-variant-numeric: tabular-nums;
+}
+
 .game-workspace .support-detailed-questions > button:last-child {
   border-bottom: 0;
 }

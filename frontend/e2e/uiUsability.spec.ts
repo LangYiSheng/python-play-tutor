@@ -276,15 +276,15 @@ test("usable world HUD, modal focus, history, text scaling and keyboard controls
   await expectFocusInside(workspace);
   await expectTabRoundTrip(page, workspace);
 
-  await workspace.getByRole("tab", { name: "界面", exact: true }).click();
-  const textSize = workspace.getByLabel(/^文字大小/);
-  await expect(textSize).toHaveValue("1");
+  await workspace.getByRole("tab", { name: "画面与氛围", exact: true }).click();
+  const textSize = workspace.getByRole("radiogroup", { name: "文字大小" });
+  await expect(textSize.getByRole("radio", { checked: true })).toHaveAttribute("data-value", "1");
   const settingsProse = workspace.locator(".setting-description").first();
   const normalFont = await settingsProse.evaluate((element) =>
     Number.parseFloat(getComputedStyle(element).fontSize),
   );
-  await textSize.selectOption("2");
-  await expect(textSize).toHaveValue("2");
+  await textSize.locator('[data-value="2"]').click();
+  await expect(textSize.getByRole("radio", { checked: true })).toHaveAttribute("data-value", "2");
   await expect
     .poll(() =>
       settingsProse.evaluate((element) =>
@@ -315,8 +315,8 @@ test("usable world HUD, modal focus, history, text scaling and keyboard controls
   await page.screenshot({
     path: testInfo.outputPath("settings-200-percent.png"),
   });
-  await textSize.selectOption("1");
-  await expect(textSize).toHaveValue("1");
+  await textSize.locator('[data-value="1"]').click();
+  await expect(textSize.getByRole("radio", { checked: true })).toHaveAttribute("data-value", "1");
 
   await page.keyboard.press("Escape");
   await expect(workspace).toBeHidden();

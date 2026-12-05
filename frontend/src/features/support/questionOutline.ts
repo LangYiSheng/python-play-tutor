@@ -8,6 +8,9 @@ export interface QuestionOutlineItem {
   kind?: QuestionKind;
   state?: QuestionOutlineState;
   current?: boolean;
+  badge?: string;
+  badgeTone?: "consolidation" | "added" | "modified" | "locked" | "samples";
+  indented?: boolean;
 }
 
 export const questionStateLabel = { unanswered: "未作答", answered: "已作答", accepted: "正确", wrong: "错误", pending: "判定中" };

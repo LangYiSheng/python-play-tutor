@@ -416,7 +416,6 @@
                         class="lpb-kp-chapter-meta"
                         :class="{
                           'is-done': ex.progress.completed && ex.progress.all_correct,
-                          'is-req': !ex.progress.completed && ex.required,
                         }"
                       >
                         {{ exerciseShortStatus(ex) }}
@@ -645,8 +644,8 @@ interface TrackSegment {
 interface TrackCapsule {
   id: string;
   kind: "exercise" | "summary";
-  statusClass: "is-done" | "is-required" | "is-pending" | "is-summary";
-  stateTag: "done" | "required" | "pending" | "summary";
+  statusClass: "is-done" | "is-pending" | "is-summary";
+  stateTag: "done" | "pending" | "summary";
   isCurrent: boolean;
   afterPageNo: number;
   stackShiftPx: number;
@@ -1252,14 +1251,10 @@ const capsules = computed<TrackCapsule[]>(() => {
 
     const statusClass: TrackCapsule["statusClass"] = ex.progress.completed
       ? "is-done"
-      : ex.required
-        ? "is-required"
-        : "is-pending";
+      : "is-pending";
     const stateTag: TrackCapsule["stateTag"] = ex.progress.completed
       ? "done"
-      : ex.required
-        ? "required"
-        : "pending";
+      : "pending";
     const px =
       pos.px !== null ? Math.max(4, pos.px - 2 - stackShiftPx) : null;
     const pct = Math.max(0, Math.min(100, pos.pct));
@@ -1388,7 +1383,7 @@ function exerciseShortStatus(ex: LessonFlowExerciseItem): string {
   if (ex.progress.completed) {
     return ex.progress.all_correct ? "已掌握" : "待重做";
   }
-  return ex.required ? "必答" : "选做";
+  return "随堂练";
 }
 
 function exercisePreviewBanner(ex: LessonFlowExerciseItem): string {
@@ -1397,7 +1392,7 @@ function exercisePreviewBanner(ex: LessonFlowExerciseItem): string {
       ? "✓ 已掌握 · 轨道已消噪"
       : "已提交 · 含错题待重做";
   }
-  return ex.required ? "必答随堂练习" : "选做随堂练习";
+  return "随堂巩固练习";
 }
 
 const previewStatusText = computed(() => {

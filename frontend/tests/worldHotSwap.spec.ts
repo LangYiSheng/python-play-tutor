@@ -89,6 +89,7 @@ import townHubMapRaw from "../public/assets/maps/town_hub.json";
 import townHubMetaRaw from "../public/assets/maps/town_hub_meta.json";
 import srwManifestRaw from "../public/assets/pixel/tilesets/super-retro-world/town_tiles.json";
 import type { SrwAtlasManifest, TownMeta } from "../src/game/world/townMeta";
+import { makeTaskChapter } from "./chapterTaskFixtures";
 
 function makeWorld(chapterId: number, x: number, y: number, extraChapters: World["chapters"] = []): World {
   return {
@@ -98,7 +99,7 @@ function makeWorld(chapterId: number, x: number, y: number, extraChapters: World
     npcs: [],
     flags: [],
     chapters: [
-      { id: 1, title: "第一章", order_index: 1, available: true, map_mode: "fixed", map_revision: 1 },
+      { id: 1, title: "第一章", order_index: 1, available: true, map_mode: "fixed_hub", map_revision: 1 },
       ...extraChapters,
     ],
   };
@@ -134,7 +135,7 @@ beforeEach(() => {
   session.classes = [{ id: 2, name: "演示班", teacher_id: 10 }];
   session.classroomId = 2;
   session.taskChapters = [
-    { id: 1, title: "第一章", order_index: 1, completed: false, tasks: [] },
+    makeTaskChapter({ id: 1, title: "第一章", order_index: 1, completed: false, tasks: [] }),
   ];
   session.tasksLoaded = true;
   session.world = makeWorld(1, 28, 38);
@@ -156,9 +157,9 @@ describe("WorldCanvas hot-swap relocation", () => {
     gameMockState.relocateWorld.mockClear();
 
     // Switch to the second open chapter using demo pass.
-    session.taskChapters.push({ id: 2, title: "第二章", order_index: 2, completed: false, tasks: [] });
+    session.taskChapters.push(makeTaskChapter({ id: 2, title: "第二章", order_index: 2, completed: false, tasks: [] }));
     const ch2World = makeWorld(2, 20, 30, [
-      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed", map_revision: 1 },
+      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed_hub", map_revision: 1 },
     ]);
     ch2World.demo_pass = true;
     session.world = ch2World;
@@ -183,7 +184,7 @@ describe("WorldCanvas hot-swap relocation", () => {
     gameMockState.relocateWorld.mockClear();
     gameMockState.currentMapPos = { map_key: "town_hub", tile_x: 20, tile_y: 30, direction: "down" };
     session.world = makeWorld(2, 21, 30, [
-      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed", map_revision: 1 },
+      { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed_hub", map_revision: 1 },
     ]);
     await flushPromises();
     expect(gameMockState.relocateWorld).toHaveBeenCalledTimes(1);
@@ -192,7 +193,7 @@ describe("WorldCanvas hot-swap relocation", () => {
 
   it("does not trigger duplicate relocateWorld on east-gate, south-gate, or building portal transitions", async () => {
     const session = useSession();
-    const ch2Meta = { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed" as const, map_revision: 1 };
+    const ch2Meta = { id: 2, title: "第二章", order_index: 2, available: true, map_mode: "fixed_hub" as const, map_revision: 1 };
     session.world = {
       ...makeWorld(1, 28, 38, [ch2Meta]),
 

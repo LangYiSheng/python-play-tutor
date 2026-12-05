@@ -29,69 +29,115 @@
         </div>
       </div>
     </header>
-    <aside v-if="tracked" class="quest-tracker" aria-label="当前目标">
-      <div class="quest-header">
-        <h2 class="quest-heading">
-          <ChapterNumber :number="tracked.chapter.order_index" />
-          <span class="quest-chapter-title" :title="tracked.chapter.title">{{ tracked.chapter.title }}</span>
-        </h2>
-      </div>
-      <p class="quest-next" aria-live="polite">{{ tracked.title }}</p>
-      <div class="quest-actions">
-        <button type="button" class="quest-go" @click="$emit('guide', { target: tracked.target, chapterId: tracked.chapter.id })">
-          <GameIcon name="compass" /><span>立即前往</span>
+    <aside
+      v-if="showTracker"
+      ref="tracker"
+      class="quest-tracker hud-b-wrap"
+      :class="[
+        `st-${hudState}`,
+        {
+          'is-open': drawerOpen && hasDrawer,
+          'is-boss-ready': hudState === 'boss_ready',
+          'is-amendment': hudState === 'amendment',
+          'is-cleared': hudState === 'cleared',
+          'quest-tracker--status': !primaryAction,
+        },
+      ]"
+      aria-label="当前目标"
+    >
+      <div class="hud-b">
+        <button
+          type="button"
+          class="hud-b-ring-box"
+          :disabled="!hasDrawer"
+          :aria-expanded="hasDrawer ? drawerOpen : undefined"
+          :aria-controls="hasDrawer ? 'hud-chapter-drawer' : undefined"
+          :aria-label="ringAriaLabel"
+          :title="hasDrawer ? (drawerOpen ? '收起本章任务清单' : '展开本章任务清单') : eyebrowFullTitle"
+          @click="toggleDrawer"
+        >
+          <svg class="hud-b-svg" viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="hud-b-track" cx="22" cy="22" r="18" />
+            <circle
+              class="hud-b-progress"
+              cx="22"
+              cy="22"
+              r="18"
+              :stroke-dasharray="RING_CIRCUMFERENCE"
+              :stroke-dashoffset="ringDashOffset"
+            />
+          </svg>
+          <span class="hud-b-ring-center" aria-hidden="true">
+            <GameIcon
+              :name="ringIconName"
+              class="hud-b-ring-icon"
+              :class="{ 'is-filled-star': ringIconName === 'star' }"
+            />
+            <span class="hud-b-ring-num">{{ ringLabel }}</span>
+          </span>
         </button>
-        <div v-if="goals.length > 1" class="quest-pager" role="group" aria-label="追踪目标">
-          <button type="button" aria-label="上一个追踪目标" title="上一个目标" @click="cycle(-1)">
-            <GameIcon name="chevron" class="previous" />
+
+        <div class="hud-b-strip">
+          <button
+            type="button"
+            class="hud-b-copy-btn"
+            :disabled="!hasDrawer"
+            :aria-expanded="hasDrawer ? drawerOpen : undefined"
+            :aria-controls="hasDrawer ? 'hud-chapter-drawer' : undefined"
+            :title="hasDrawer ? (drawerOpen ? '收起本章任务清单' : '展开本章任务清单') : goalText"
+            @click="toggleDrawer"
+          >
+            <span class="hud-b-eyebrow-row">
+              <span class="hud-b-eyebrow" :title="eyebrowFullTitle">{{ eyebrowText }}</span>
+              <GameIcon v-if="hasDrawer" name="chevronDown" class="hud-b-chevron" />
+            </span>
+            <span class="hud-b-goal quest-next" aria-live="polite" :title="goalText">
+              {{ goalText }}
+            </span>
           </button>
-          <span>{{ goals.indexOf(tracked) + 1 }} / {{ goals.length }}</span>
-          <button type="button" aria-label="切换追踪目标" title="下一个目标" @click="cycle(1)">
-            <GameIcon name="chevron" />
+
+          <button
+            v-if="primaryAction"
+            type="button"
+            class="hud-b-nav-btn quest-go"
+            :title="primaryAction.label"
+            :aria-label="primaryAction.label"
+            @click="triggerPrimaryAction"
+          >
+            <GameIcon name="compass" />
           </button>
         </div>
       </div>
-    </aside>
-    <aside v-else-if="nextChapterGuidance" class="quest-tracker" aria-label="当前目标">
-      <div class="quest-header">
-        <h2 class="quest-heading">
-          <ChapterNumber v-if="nextChapterGuidance.badgeNumber != null" :number="nextChapterGuidance.badgeNumber" />
-          <GameIcon v-else name="check" />
-          <span class="quest-chapter-title">{{ nextChapterGuidance.heading }}</span>
-        </h2>
+
+      <div
+        v-if="hasDrawer && drawerOpen"
+        id="hud-chapter-drawer"
+        class="hud-b-pop"
+        role="region"
+        aria-label="本章任务清单"
+      >
+        <ul v-if="checklistItems.length" class="mini-task-list">
+          <li v-for="item in checklistItems" :key="item.kind">
+            <button
+              type="button"
+              class="mini-task-item"
+              :title="item.tooltip"
+              @click="selectChecklistItem(item)"
+            >
+              <span class="mini-task-dot" :class="item.dotClass" aria-hidden="true" />
+              <span class="mini-task-name">{{ item.name }}</span>
+              <span class="mini-task-meta" :class="{ 'is-muted': item.muted }">{{ item.meta }}</span>
+            </button>
+          </li>
+        </ul>
+        <p v-else class="mini-task-empty">本章暂无具体任务项</p>
+        <div class="drawer-footer-link">
+          <span>点击任意项可寻路</span>
+          <button type="button" class="hud-b-journal-btn" @click="openFullJournal">
+            查看完整任务志 →
+          </button>
+        </div>
       </div>
-      <p class="quest-next" aria-live="polite">{{ nextChapterGuidance.text }}</p>
-      <div class="quest-actions">
-        <button type="button" class="quest-go" @click="$emit('guide', nextChapterGuidance.request)">
-          <GameIcon name="compass" /><span>{{ nextChapterGuidance.buttonLabel }}</span>
-        </button>
-      </div>
-    </aside>
-    <aside v-else-if="finished || pendingPaper || noRequired" class="quest-tracker quest-tracker--status" aria-label="当前目标">
-      <h2 class="quest-heading">
-        <GameIcon :name="finished ? 'check' : 'journal'" />
-        <span>{{ pendingPaper ? '测验已交卷' : noRequired ? '本章暂未布置必做任务' : '任务已全部完成' }}</span>
-      </h2>
-      <p class="quest-next" aria-live="polite">
-        {{
-          finished || noRequired
-            ? hasIncompleteOptional
-              ? '可继续完成选做任务，或逛逛小镇。'
-              : '可以逛逛小镇，等老师发布新任务。'
-            : pendingPaper?.grading_status === 'attention'
-              ? '等待老师核查测验结果。'
-              : '正在批改，可以先逛逛小镇。'
-        }}
-      </p>
-    </aside>
-    <aside v-else-if="noOpenChapters" class="quest-tracker quest-tracker--status" aria-label="当前目标">
-      <h2 class="quest-heading">
-        <GameIcon name="clock" />
-        <span>暂未开放章节</span>
-      </h2>
-      <p class="quest-next" aria-live="polite">
-        老师尚未开放课程章节，可以先逛逛青松学镇，等开放后再开始学习。
-      </p>
     </aside>
     <nav class="hud-dock" aria-label="小镇菜单">
       <button data-world-focus @click="session.open({ kind: 'journal' })">
@@ -116,77 +162,130 @@
   </div>
 </template>
 <script setup lang="ts">
-import ChapterNumber from "../shared/ChapterNumber.vue";
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
-import { chapterGoals, chapterRequirements } from "../shared/chapterTasks";
+import {
+  chapterGoals,
+  chapterRequirements,
+  chapterStarSummary,
+  companionChapterClearedText,
+  companionGoalText,
+  companionRoleName,
+  formatStarsText,
+  isBossTask,
+  taskRoles,
+  taskStars,
+  type TaskKind,
+} from "../shared/chapterTasks";
 import { canUseDevTools } from "../shared/devTools";
 import type { NavigationRequest } from "../shared/types";
+
+type HudVisualState =
+  | "collecting"
+  | "boss_ready"
+  | "pending_grading"
+  | "cleared"
+  | "amendment"
+  | "no_chapters";
+
+interface ChecklistItem {
+  kind: TaskKind;
+  name: string;
+  meta: string;
+  dotClass: "" | "is-done" | "is-next" | "is-warn";
+  muted: boolean;
+  target: string;
+  chapterId: number;
+  tooltip: string;
+}
+
+const RING_RADIUS = 18;
+const RING_CIRCUMFERENCE = Number((2 * Math.PI * RING_RADIUS).toFixed(1));
+
 const props = defineProps<{ blocked?: boolean }>();
 const session = useSession();
 
-defineEmits<{ guide: [key: NavigationRequest] }>();
+const emit = defineEmits<{ guide: [key: NavigationRequest] }>();
+
+const drawerOpen = ref(false);
+const tracker = ref<HTMLElement>();
+let drawerTrigger: HTMLElement | null = null;
+
 const currentTaskChapter = computed(
   () => session.currentTaskChapter ?? (!session.world ? session.taskChapters[0] : undefined),
+);
+const starSlot = computed(() => {
+  const summary = chapterStarSummary(currentTaskChapter.value);
+  if (!summary) return null;
+  if (summary.threshold === 0 && summary.totalMax === 0 && summary.bossTotal === 0) return null;
+  return summary;
+});
+const bossReadyHighlight = computed(() =>
+  Boolean(
+    starSlot.value &&
+      starSlot.value.bossUnlocked &&
+      starSlot.value.bossTotal > 0 &&
+      !starSlot.value.bossCompleted &&
+      starSlot.value.bossReopened === 0 &&
+      !pendingPaper.value,
+  ),
 );
 const goals = computed(() =>
   chapterGoals(currentTaskChapter.value ? [currentTaskChapter.value] : [], session.world?.npcs),
 );
-const tracked = computed(() => goals.value.find(g => g.id === session.trackedQuest) ?? goals.value[0]);
-const allRequired = computed(() =>
-  session.taskChapters.flatMap(chapter => chapter.tasks.filter(task => task.required)),
+const tracked = computed(
+  () => goals.value.find((g) => g.id === session.trackedQuest) ?? goals.value[0],
 );
-const currentRequired = computed(() =>
-  currentTaskChapter.value?.tasks.filter(task => task.required) ?? [],
+const allBossTasks = computed(() =>
+  session.taskChapters.flatMap((chapter) => chapter.tasks.filter(isBossTask)),
 );
-const hasIncompleteOptional = computed(() =>
-  (currentTaskChapter.value?.tasks ?? []).some(task => !task.required && !task.completed),
+const currentBossTasks = computed(() =>
+  currentTaskChapter.value?.tasks.filter(isBossTask) ?? [],
 );
-const pendingPaper = computed(() => currentRequired.value.find(task => task.handed_in && !task.completed));
+const pendingPaper = computed(() =>
+  currentBossTasks.value.find((task) => task.handed_in && !task.completed && !task.reopened),
+);
 const allOpenComplete = computed(
-  () => session.taskChapters.length > 0 && session.taskChapters.every(chapter => chapterRequirements(chapter).completed),
+  () =>
+    session.taskChapters.length > 0 &&
+    session.taskChapters.every((chapter) => chapterRequirements(chapter).completed),
 );
 const currentChapterDone = computed(() => chapterRequirements(currentTaskChapter.value).completed);
-const noRequired = computed(() => Boolean(currentTaskChapter.value && !currentRequired.value.length));
+const noRequired = computed(() => {
+  const summary = starSlot.value;
+  return Boolean(
+    currentTaskChapter.value && (!summary || (summary.threshold === 0 && summary.bossTotal === 0)),
+  );
+});
 const nextChapterGuidance = computed(() => {
   if (tracked.value || pendingPaper.value || !currentChapterDone.value) return null;
   const currentId = currentTaskChapter.value?.id;
   const currentOrder = currentTaskChapter.value?.order_index ?? 0;
   const latest = session.latestUnlockedIncompleteChapter;
   const next = session.nextChapter;
-  const heading = noRequired.value ? "本章暂未布置必做任务" : "本章必做已完成";
-  const status = noRequired.value ? "本章暂无必做任务" : "本章已完成";
-  const optionalPrefix = hasIncompleteOptional.value
-    ? `${status}，可完成选做任务，或前往`
-    : `${status}，可探索小镇，或前往`;
   if (latest && latest.id !== currentId) {
     if (next && latest.id === next.id && session.isChapterUnlocked(next.id)) {
       return {
-        badgeNumber: currentTaskChapter.value?.order_index,
-        heading,
-        text: `${optionalPrefix}第 ${next.order_index} 章「${next.title}」`,
-        buttonLabel: "前往下一章",
+        text: companionChapterClearedText({ nextChapterOrder: next.order_index }),
+        buttonLabel: `前往第 ${next.order_index} 章`,
         request: "chapter_exit" as NavigationRequest,
       };
     }
     const isAhead = latest.order_index > currentOrder;
     return {
-      badgeNumber: currentTaskChapter.value?.order_index,
-      heading,
-      text: hasIncompleteOptional.value
-        ? `${status}，可完成选做任务，或前往第 ${latest.order_index} 章「${latest.title}」`
-        : `${status}，${isAhead ? "可前往最新进度" : "还有未完成章节"}：第 ${latest.order_index} 章「${latest.title}」`,
-      buttonLabel: isAhead ? "前往最新章节" : "前往该章",
+      text: companionChapterClearedText({
+        nextChapterOrder: latest.order_index,
+        isEarlierChapter: !isAhead,
+      }),
+      buttonLabel: `前往第 ${latest.order_index} 章`,
       request: { target: "", chapterId: latest.id, travelMode: "map_teleport" } as NavigationRequest,
     };
   }
   if (next && session.isChapterUnlocked(next.id) && !allOpenComplete.value) {
     return {
-      badgeNumber: currentTaskChapter.value?.order_index,
-      heading,
-      text: `${optionalPrefix}第 ${next.order_index} 章「${next.title}」`,
-      buttonLabel: "前往下一章",
+      text: companionChapterClearedText({ nextChapterOrder: next.order_index }),
+      buttonLabel: `前往第 ${next.order_index} 章`,
       request: "chapter_exit" as NavigationRequest,
     };
   }
@@ -195,27 +294,338 @@ const nextChapterGuidance = computed(() => {
 const finished = computed(
   () => !tracked.value && !pendingPaper.value && !nextChapterGuidance.value && allOpenComplete.value,
 );
-const noOpenChapters = computed(
-  () => Boolean(session.world && session.tasksLoaded && !session.orderedChapters.length),
+const noOpenChapters = computed(() =>
+  Boolean(session.world && session.tasksLoaded && !session.orderedChapters.length),
 );
-watch(() => !props.blocked && allRequired.value.some(task => task.grading_status === 'grading'), (pending, _, onCleanup) => {
-  if (!pending) return;
-  let stopped = false;
-  let timer = setTimeout(refresh, 3000);
-  async function refresh() {
-    try { await session.refreshTasks(); }
-    catch { /* The next refresh can recover a temporary connection failure. */ }
-    if (!stopped) timer = setTimeout(refresh, 5000);
+
+const showTracker = computed(() =>
+  Boolean(
+    tracked.value ||
+      nextChapterGuidance.value ||
+      finished.value ||
+      pendingPaper.value ||
+      noRequired.value ||
+      noOpenChapters.value,
+  ),
+);
+
+const hudState = computed<HudVisualState>(() => {
+  if (noOpenChapters.value) return "no_chapters";
+  if (tracked.value?.priority === "amendment" || (starSlot.value?.bossReopened ?? 0) > 0) {
+    return "amendment";
   }
-  onCleanup(() => { stopped = true; clearTimeout(timer); });
-}, { immediate: true });
-function cycle(step: number) {
-  if (tracked.value) session.trackedQuest = goals.value[(goals.value.indexOf(tracked.value) + step + goals.value.length) % goals.value.length]!.id;
+  if (tracked.value?.priority === "boss" || bossReadyHighlight.value) return "boss_ready";
+  if (pendingPaper.value) return "pending_grading";
+  if (nextChapterGuidance.value || finished.value || noRequired.value) return "cleared";
+  return "collecting";
+});
+
+const ringRatio = computed(() => {
+  if (hudState.value === "no_chapters") return 0;
+  if (
+    hudState.value === "amendment" ||
+    (hudState.value === "boss_ready" && starSlot.value?.bossUnlocked) ||
+    hudState.value === "pending_grading" ||
+    hudState.value === "cleared"
+  ) {
+    return 1;
+  }
+  const slot = starSlot.value;
+  if (!slot || slot.threshold === 0) return 1;
+  return Math.max(0, Math.min(1, slot.earned / slot.threshold));
+});
+
+const ringDashOffset = computed(() =>
+  Number((RING_CIRCUMFERENCE * (1 - ringRatio.value)).toFixed(1)),
+);
+
+const ringIconName = computed<"star" | "shield" | "check" | "alertCircle" | "clock">(() => {
+  if (hudState.value === "amendment") return "alertCircle";
+  if (hudState.value === "cleared") return "check";
+  if (hudState.value === "pending_grading" || hudState.value === "no_chapters") return "clock";
+  if (hudState.value === "boss_ready" && (!starSlot.value || starSlot.value.threshold === 0)) {
+    return "shield";
+  }
+  return "star";
+});
+
+const ringLabel = computed(() => {
+  if (hudState.value === "no_chapters") return "待开";
+  const slot = starSlot.value;
+  if (slot && slot.threshold > 0) return `${slot.earned}/${slot.threshold}`;
+  if (slot && slot.totalMax > 0) return `${slot.earned}/${slot.totalMax}`;
+  if (hudState.value === "amendment") return "补答";
+  if (hudState.value === "boss_ready") return "可考";
+  if (hudState.value === "pending_grading") return "批阅";
+  return noRequired.value ? "自由" : "通关";
+});
+
+const activeChapterOrder = computed(
+  () => currentTaskChapter.value?.order_index ?? tracked.value?.chapter.order_index ?? null,
+);
+
+const activeChapterTitle = computed(
+  () => currentTaskChapter.value?.title ?? tracked.value?.chapter.title ?? "",
+);
+
+const eyebrowStatusText = computed(() => {
+  if (hudState.value === "no_chapters") return "暂未开放章节";
+  if (hudState.value === "amendment") return "测验有更新";
+  if (hudState.value === "boss_ready") return starSlot.value?.bossUnlocked ? "考核已开启" : "演示通行";
+  if (hudState.value === "pending_grading") {
+    return pendingPaper.value?.grading_status === "attention" ? "测验待核查" : "考核批阅中";
+  }
+  if (hudState.value === "cleared") return noRequired.value ? "自由探索" : "已通关";
+  return "收集星星";
+});
+
+const eyebrowText = computed(() => {
+  if (hudState.value === "no_chapters") return "暂未开放章节";
+  const prefix = activeChapterOrder.value != null ? `第 ${activeChapterOrder.value} 章` : "当前章";
+  return `${prefix} · ${eyebrowStatusText.value}`;
+});
+
+const eyebrowFullTitle = computed(() => {
+  if (hudState.value === "no_chapters") return "当前班级暂未开放章节";
+  const prefix = activeChapterOrder.value != null ? `第 ${activeChapterOrder.value} 章` : "当前章";
+  return activeChapterTitle.value
+    ? `${prefix} · ${activeChapterTitle.value}`
+    : eyebrowText.value;
+});
+
+const goalText = computed(() => {
+  if (noOpenChapters.value) {
+    return companionChapterClearedText({ noOpenChapters: true });
+  }
+  if (tracked.value) return tracked.value.title;
+  if (pendingPaper.value) {
+    return companionGoalText("assessment", {
+      npcs: session.world?.npcs,
+      pendingGrading: true,
+    });
+  }
+  if (nextChapterGuidance.value) return nextChapterGuidance.value.text;
+  return companionChapterClearedText({ noRequired: noRequired.value });
+});
+
+const primaryAction = computed<{ request: NavigationRequest; label: string } | null>(() => {
+  if (tracked.value) {
+    const label =
+      tracked.value.priority === "amendment"
+        ? "前往补答更新题"
+        : tracked.value.priority === "boss"
+          ? "前往镇长办公室参加考核"
+          : "立即寻路前往";
+    return {
+      request: { target: tracked.value.target, chapterId: tracked.value.chapter.id },
+      label,
+    };
+  }
+  if (nextChapterGuidance.value) {
+    return {
+      request: nextChapterGuidance.value.request,
+      label: nextChapterGuidance.value.buttonLabel,
+    };
+  }
+  return null;
+});
+
+const hasDrawer = computed(() => Boolean(currentTaskChapter.value && !noOpenChapters.value));
+
+const ringAriaLabel = computed(() => {
+  if (hudState.value === "no_chapters") return "暂未开放章节";
+  const orderText = activeChapterOrder.value != null ? `第 ${activeChapterOrder.value} 章` : "当前章";
+  const slot = starSlot.value;
+  const starText =
+    slot && slot.threshold > 0
+      ? `已获 ${slot.earned} / ${slot.threshold} 颗星`
+      : eyebrowStatusText.value;
+  const actionHint = drawerOpen.value ? "收起任务清单" : "展开任务清单";
+  return `${orderText}，${starText}，${actionHint}`;
+});
+
+const CHECKLIST_LABELS: Record<TaskKind, string> = {
+  reading: "课件阅读",
+  objective: "客观题练习",
+  programming: "编程题练习",
+  assessment: "镇长考核",
+};
+
+const checklistItems = computed<ChecklistItem[]>(() => {
+  const chapter = currentTaskChapter.value;
+  if (!chapter) return [];
+  const npcs = session.world?.npcs;
+  const summary = starSlot.value;
+  const order: TaskKind[] =
+    hudState.value === "amendment"
+      ? ["assessment", "reading", "objective", "programming"]
+      : ["reading", "objective", "programming", "assessment"];
+
+  const items: ChecklistItem[] = [];
+  for (const kind of order) {
+    const tasks = chapter.tasks.filter((task) => task.kind === kind);
+    if (!tasks.length) continue;
+    const roleShort = companionRoleName(kind, npcs);
+    const target = taskRoles[kind].key;
+
+    if (kind === "assessment") {
+      const reopenedTasks = tasks.filter((t) => t.reopened);
+      const pendingCount = reopenedTasks.reduce(
+        (sum, t) => sum + Math.max(0, t.pending_amendment_count ?? 0),
+        0,
+      );
+      const allCompleted = tasks.every((t) => t.completed && !t.reopened);
+      const anyHandedIn = tasks.some((t) => t.handed_in && !t.completed && !t.reopened);
+      const unlocked = Boolean(summary?.bossUnlocked || tasks.some((t) => !t.locked));
+
+      let name = `${CHECKLIST_LABELS.assessment} · ${roleShort}`;
+      let meta = "";
+      let dotClass: ChecklistItem["dotClass"] = "";
+      let muted = false;
+
+      if (reopenedTasks.length > 0) {
+        name = `${CHECKLIST_LABELS.assessment} · 补答更新`;
+        meta = pendingCount > 0 ? `待补 ${pendingCount} 题` : "待补答";
+        dotClass = "is-warn";
+      } else if (allCompleted) {
+        meta = "已通过";
+        dotClass = "is-done";
+      } else if (anyHandedIn) {
+        meta = "批阅中";
+        dotClass = "is-next";
+      } else if (unlocked) {
+        meta = "可开始";
+        dotClass = "is-next";
+      } else {
+        meta = summary && summary.threshold > 0 ? `${summary.threshold}★开启` : "未解锁";
+        muted = true;
+      }
+
+      items.push({
+        kind,
+        name,
+        meta,
+        dotClass,
+        muted,
+        target,
+        chapterId: chapter.id,
+        tooltip: `前往${roleShort}处查看${CHECKLIST_LABELS.assessment}`,
+      });
+      continue;
+    }
+
+    const earnedSum = tasks.reduce((sum, t) => sum + taskStars(t), 0);
+    const maxSum = tasks.reduce((sum, t) => sum + (t.max_stars ?? 3), 0);
+    const meta =
+      tasks.length === 1
+        ? formatStarsText(taskStars(tasks[0]!), tasks[0]!.max_stars ?? 3)
+        : `${earnedSum}/${maxSum}★`;
+    const isCurrentNext = tracked.value?.kind === kind && tracked.value.priority === "star";
+    const isMaxed = maxSum > 0 && earnedSum >= maxSum;
+    const dotClass: ChecklistItem["dotClass"] = isCurrentNext
+      ? "is-next"
+      : isMaxed || (summary?.bossUnlocked && earnedSum > 0)
+        ? "is-done"
+        : "";
+
+    items.push({
+      kind,
+      name: `${CHECKLIST_LABELS[kind]} · ${roleShort}`,
+      meta,
+      dotClass,
+      muted: false,
+      target,
+      chapterId: chapter.id,
+      tooltip: `寻路前往${roleShort}处（${CHECKLIST_LABELS[kind]}）`,
+    });
+  }
+  return items;
+});
+
+function toggleDrawer(event: MouseEvent) {
+  if (!hasDrawer.value) return;
+  drawerTrigger = event.currentTarget as HTMLElement;
+  drawerOpen.value = !drawerOpen.value;
 }
+
+watch(drawerOpen, (open, _, onCleanup) => {
+  if (!open) return;
+  const outside = (event: PointerEvent) => {
+    if (tracker.value && !event.composedPath().includes(tracker.value)) drawerOpen.value = false;
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    drawerOpen.value = false;
+    drawerTrigger?.focus({ preventScroll: true });
+  };
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", escape, true);
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape, true);
+  });
+});
+
+function triggerPrimaryAction() {
+  if (!primaryAction.value) return;
+  drawerOpen.value = false;
+  emit("guide", primaryAction.value.request);
+}
+
+function selectChecklistItem(item: ChecklistItem) {
+  const matchingGoal = goals.value.find((g) => g.kind === item.kind);
+  if (matchingGoal) {
+    session.trackedQuest = matchingGoal.id;
+  }
+  drawerOpen.value = false;
+  emit("guide", { target: item.target, chapterId: item.chapterId });
+}
+
+function openFullJournal() {
+  drawerOpen.value = false;
+  session.open({ kind: "journal" });
+}
+
+watch(
+  [
+    () => props.blocked,
+    () => session.workspace,
+    () => hasDrawer.value,
+    () => session.currentChapterId,
+    () => session.classroomId,
+    () => session.user?.id,
+  ],
+  () => {
+    drawerOpen.value = false;
+  },
+);
+
+watch(
+  () => !props.blocked && allBossTasks.value.some((task) => task.grading_status === "grading"),
+  (pending, _, onCleanup) => {
+    if (!pending) return;
+    let stopped = false;
+    let timer = setTimeout(refresh, 3000);
+    async function refresh() {
+      try {
+        await session.refreshTasks();
+      } catch {
+        /* The next refresh can recover a temporary connection failure. */
+      }
+      if (!stopped) timer = setTimeout(refresh, 5000);
+    }
+    onCleanup(() => {
+      stopped = true;
+      clearTimeout(timer);
+    });
+  },
+  { immediate: true },
+);
+
 const classroomName = computed(
-  () =>
-    session.classes.find((c) => c.id === session.classroomId)?.name ??
-    "我的班级",
+  () => session.classes.find((c) => c.id === session.classroomId)?.name ?? "我的班级",
 );
 </script>
 
@@ -228,7 +638,9 @@ html[data-reduced-motion="true"] .world-ui.is-entering .resident-badge {
   animation: none;
 }
 html[data-reduced-motion="true"] .world-ui .hud-dock button,
-html[data-reduced-motion="true"] .world-ui .hud-dock button > .game-icon {
+html[data-reduced-motion="true"] .world-ui .hud-dock button > .game-icon,
+html[data-reduced-motion="true"] .world-ui .hud-b-progress,
+html[data-reduced-motion="true"] .world-ui .hud-b-chevron {
   transition: none;
 }
 html[data-reduced-motion="true"] .world-ui .hud-dock button:hover > .game-icon,

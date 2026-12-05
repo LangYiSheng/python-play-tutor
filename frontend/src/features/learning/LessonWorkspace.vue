@@ -167,14 +167,13 @@
             v-if="lessonFlow.activeExercise.value"
             :material-id="material.id"
             :classroom-id="session.classroomId"
+            :chapter-id="insertedPagesChapterId ?? null"
             :page="lessonFlow.activeExercise.value"
             :knowledge-point-title="
               lessonFlow.activeItem.value?.kind === 'exercise'
                 ? lessonFlow.activeItem.value.knowledgePointTitle
                 : null
             "
-            :gate-blocked="lessonFlow.gateBlocked.value"
-            :allow-demo-skip="session.demoPass"
             :has-next="!insertedPagesBlocked && lessonFlow.hasNext.value"
             :draft-cache="inlineDraftCache"
             :storage-key-prefix="readingKey"
@@ -270,6 +269,8 @@ import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 import { isAbortError, notify } from "../../shared/api";
+import { isBossTask, taskStars } from "../../shared/chapterTasks";
+import { celebrateStarUp } from "../../shared/starCelebration";
 import GameIcon from "../../shared/GameIcon.vue";
 import { learningContext } from "../../shared/learningContext";
 import LearningSupportPanel from "../support/LearningSupportPanel.vue";
@@ -484,11 +485,22 @@ const pdfTotalPages = ref(0);
 const renderedPage = ref<number | null>(null);
 const inlineDraftCache = new Map<string, InlineDraftRecord>();
 const linkedExerciseContext = ref<{
+  chapterId: number | undefined;
   insertedPageId: number;
   questionId: string;
   pageNo: number;
   label: string;
 } | null>(null);
+
+function materialSupportsInsertedPages(
+  item: { kind?: string; status?: string } | null | undefined,
+): boolean {
+  return Boolean(
+    item &&
+      (item.kind === "pdf" || item.kind === "presentation") &&
+      item.status === "ready",
+  );
+}
 
 const {
   material,
@@ -519,8 +531,7 @@ const {
     session.classroomId === contextClassroomId,
   materialId: () => props.materialId,
   initialPage: () => props.initialPage,
-  shouldDeferRestore: (loaded) =>
-    loaded.kind !== "video" && loaded.status === "ready",
+  shouldDeferRestore: (loaded) => materialSupportsInsertedPages(loaded),
   beforeLoad: () => {
     insertedController?.abort();
     insertedController = undefined;
@@ -539,13 +550,8 @@ const {
   },
 });
 
-const supportsInsertedPages = computed(
-  () =>
-    Boolean(
-      material.value &&
-        material.value.kind !== "video" &&
-        material.value.status === "ready",
-    ),
+const supportsInsertedPages = computed(() =>
+  materialSupportsInsertedPages(material.value),
 );
 
 const insertedPagesReady = computed(
@@ -558,7 +564,7 @@ const insertedPagesReady = computed(
 
 const insertedPagesBlocked = computed(
   () =>
-    material.value?.kind !== "video" &&
+    supportsInsertedPages.value &&
     (insertedPagesLoading.value || Boolean(insertedPagesError.value)),
 );
 
@@ -577,6 +583,15 @@ const resolvedChapterId = computed(() =>
     props.chapterId,
     session.taskChapters,
   ),
+);
+
+const insertedPagesChapterId = computed(
+  () =>
+    resolvedChapterId.value ??
+    material.value?.chapter_id ??
+    material.value?.chapter_ids?.[0] ??
+    session.currentChapterId ??
+    undefined,
 );
 
 watch(
@@ -638,7 +653,6 @@ const lessonFlow = useLessonFlow({
   insertedPages,
   visitedPages: outlineVisitedPages,
   gatePendingOrFailed: insertedPagesBlocked,
-  bypassRequiredGate: computed(() => session.demoPass),
   onSelectSlidePage: (pageNo) => selectPage(pageNo),
 });
 
@@ -711,7 +725,7 @@ watch(
       lectureSegments.value = [];
       resumeNarrationExerciseId.value = null;
     }
-    if (loaded && loaded.kind !== "video" && loaded.status === "ready") {
+    if (materialSupportsInsertedPages(loaded)) {
       pendingSavedInsertedPageRaw = props.initialPage
         ? null
         : sessionStorage.getItem(`${readingKey.value}:insertedPage`);
@@ -719,7 +733,7 @@ watch(
       insertedPagesHydrated.value = false;
       insertedPagesError.value = "";
       insertedPagesLoading.value = true;
-      void loadInsertedPages(loaded.id);
+      void loadInsertedPages(loaded!.id);
     } else {
       insertedController?.abort();
       insertedController = undefined;
@@ -732,6 +746,18 @@ watch(
   { flush: "sync" },
 );
 
+watch(insertedPagesChapterId, (nextChapterId, prevChapterId) => {
+  if (nextChapterId === prevChapterId) return;
+  linkedExerciseContext.value = null;
+  resumeNarrationExerciseId.value = null;
+  if (materialSupportsInsertedPages(material.value)) {
+    insertedPagesHydrated.value = false;
+    insertedPagesError.value = "";
+    insertedPagesLoading.value = true;
+    void loadInsertedPages(material.value!.id);
+  }
+});
+
 async function loadInsertedPages(targetMaterialId: number) {
   insertedController?.abort();
   const controller = new AbortController();
@@ -743,6 +769,7 @@ async function loadInsertedPages(targetMaterialId: number) {
     const payload = await fetchInsertedPages(
       targetMaterialId,
       contextClassroomId,
+      insertedPagesChapterId.value,
       controller.signal,
     );
     if (
@@ -781,8 +808,6 @@ async function loadInsertedPages(targetMaterialId: number) {
       const targetSlide = deferredRestorePage.value;
       deferredRestorePage.value = null;
       lessonFlow.goToSlide(targetSlide);
-    } else {
-      lessonFlow.enforceCurrentPositionGate();
     }
 
     insertedPagesHydrated.value = true;
@@ -815,8 +840,8 @@ async function loadInsertedPages(targetMaterialId: number) {
 }
 
 function retryInsertedPages() {
-  if (!material.value || material.value.kind === "video") return;
-  void loadInsertedPages(material.value.id);
+  if (!materialSupportsInsertedPages(material.value)) return;
+  void loadInsertedPages(material.value!.id);
 }
 
 watch(
@@ -828,7 +853,7 @@ watch(
 
 const hasStructuredFlow = computed(
   () =>
-    material.value?.kind !== "video" &&
+    supportsInsertedPages.value &&
     (knowledgeSegments.value.length > 0 || insertedPages.value.length > 0),
 );
 
@@ -880,52 +905,18 @@ function onPdfPageReady(sourceMaterialId: number, page: number | null) {
   renderedPage.value = page;
 }
 
-const playing = ref(false),
-  playbackRate = ref(1);
-watch(video.videoElement, (el, _, cleanup) => {
-  if (!el) {
-    playing.value = false;
-    return;
-  }
-  const state = () => {
-    playing.value = !el.paused && !el.seeking && el.readyState >= 3;
-    playbackRate.value = el.playbackRate;
-  };
-  const events = [
-    "play",
-    "playing",
-    "pause",
-    "ended",
-    "waiting",
-    "seeking",
-    "seeked",
-    "ratechange",
-  ];
-  events.forEach((name) => el.addEventListener(name, state));
-  cleanup(() => events.forEach((name) => el.removeEventListener(name, state)));
-  state();
-});
-
 const sample = computed<ParticipationSample | null>(() => {
   const item = material.value;
   if (
     loading.value ||
     item?.status !== "ready" ||
     item.id !== activeMaterialId.value ||
+    (item.kind !== "pdf" && item.kind !== "presentation") ||
     (compact.value && showAssistant.value) ||
     stageOverlayActive.value ||
     !insertedPagesReady.value
   )
     return null;
-  if (item.kind === "video")
-    return video.videoElement.value
-      ? {
-          visible: true,
-          position: video.videoTime.value,
-          playing: playing.value,
-          playback_rate: playbackRate.value,
-        }
-      : null;
   const page = usesPdfReader.value
     ? renderedPage.value !== null && renderedPage.value === pdfPage.value
       ? item.pages.find((p) => p.page_no === renderedPage.value)
@@ -936,12 +927,18 @@ const sample = computed<ParticipationSample | null>(() => {
     : null;
 });
 
+const participationChapterId = computed(() =>
+  material.value?.kind === "pdf" || material.value?.kind === "presentation"
+    ? resolvedChapterId.value
+    : undefined,
+);
+
 const {
   error: chapterError,
   retry: retryChapter,
   latestTask: latestParticipationTask,
 } = useChapterParticipation(
-  resolvedChapterId,
+  participationChapterId,
   activeMaterialId,
   sample,
 );
@@ -952,6 +949,14 @@ watch(
     latestParticipationTaskRef.value = task;
   },
   { immediate: true },
+);
+
+watch(
+  () => session.taskChapters,
+  () => {
+    latestParticipationTaskRef.value = null;
+  },
+  { flush: "sync" },
 );
 
 const materialKnowledgeGoals = computed<KnowledgePointGoalItem[]>(() =>
@@ -1004,13 +1009,22 @@ watch(
 
 const assistantState = computed<AssistantState>(() => {
   if (linkedExerciseContext.value) {
+    const chapterId =
+      linkedExerciseContext.value.chapterId ?? insertedPagesChapterId.value;
     return {
       material_id: material.value?.id,
       page_no: linkedExerciseContext.value.pageNo,
-      inline_exercise: {
-        inserted_page_id: linkedExerciseContext.value.insertedPageId,
-        question_id: linkedExerciseContext.value.questionId,
-      },
+      ...(typeof chapterId === "number" &&
+      Number.isInteger(chapterId) &&
+      chapterId > 0
+        ? {
+            inline_exercise: {
+              chapter_id: chapterId,
+              inserted_page_id: linkedExerciseContext.value.insertedPageId,
+              question_id: linkedExerciseContext.value.questionId,
+            },
+          }
+        : {}),
     };
   }
   if (lessonFlow.activeExercise.value) {
@@ -1070,11 +1084,132 @@ function onExerciseSubmitted(
   submittedPageId: number,
   questionId: string,
   result: SubmitInsertedPageResult,
+  submittedChapterId?: number | null,
 ) {
-  if (!currentOwner()) return;
+  if (session.user?.id !== contextUserId || session.classroomId !== contextClassroomId) return;
+  if (
+    !currentOwner() ||
+    (submittedChapterId != null && submittedChapterId !== insertedPagesChapterId.value)
+  ) {
+    void session.refreshTasks({ force: true }).catch(() => undefined);
+    return;
+  }
   const receiptPageId = result.attempt.inserted_page_id ?? submittedPageId;
-  if (receiptPageId !== submittedPageId) return;
+  if (receiptPageId !== submittedPageId || (result.attempt.question_id ?? questionId) !== questionId) return;
+  const exercises = lessonFlow.sortedExercises.value;
+  const question = exercises.find((page) => page.id === receiptPageId)?.questions.find((q) => q.id === questionId);
+  if (!question) {
+    void session.refreshTasks({ force: true }).catch(() => undefined);
+    return;
+  }
+  const previousAttemptNo = question.latest_attempt?.attempt_no ?? 0;
+  if (result.attempt.attempt_no <= previousAttemptNo) {
+    if (result.attempt.attempt_no < previousAttemptNo) {
+      lessonFlow.applySubmitResult(receiptPageId, questionId, result);
+    }
+    return;
+  }
+
+  // Other questions can settle while this response is in flight. Their more
+  // recent receipts already include this attempt in the material-wide totals.
+  const receivedAt = Date.parse(result.attempt.created_at);
+  const newerSnapshot = exercises.some((page) => page.questions.some((q) =>
+    q.latest_attempt && Date.parse(q.latest_attempt.created_at) >= receivedAt,
+  ));
+  const prevTask = effectiveChapterTask.value;
+  const prevStars = prevTask ? taskStars(prevTask) : 0;
   lessonFlow.applySubmitResult(receiptPageId, questionId, result);
+
+  const updatedExercises = lessonFlow.sortedExercises.value;
+  const fallbackTotal = updatedExercises.reduce(
+    (sum, page) => sum + page.progress.total_questions,
+    0,
+  );
+  const fallbackAnswered = updatedExercises.reduce(
+    (sum, page) => sum + page.progress.answered_questions,
+    0,
+  );
+  const fallbackCorrect = updatedExercises.reduce(
+    (sum, page) => sum + page.progress.correct_questions,
+    0,
+  );
+  const inlineTotal = newerSnapshot ? fallbackTotal : result.inline_exercise_total ?? fallbackTotal;
+  const inlineAnswered = newerSnapshot ? fallbackAnswered : result.inline_exercise_answered ?? fallbackAnswered;
+  const inlineCorrect = newerSnapshot ? fallbackCorrect : result.inline_exercise_correct ?? fallbackCorrect;
+
+  const maxStars = prevTask?.max_stars ?? 3;
+  const nextStars =
+    typeof result.reading_stars === "number"
+      ? Math.max(prevStars, Math.min(maxStars, result.reading_stars))
+      : prevStars;
+  const nextStarHint =
+    nextStars >= maxStars
+      ? null
+      : !newerSnapshot && "reading_next_star_hint" in result
+        ? (result.reading_next_star_hint ?? null)
+        : prevTask?.next_star_hint;
+
+  const targetChapterId =
+    resolvedChapterId.value ?? submittedChapterId ?? insertedPagesChapterId.value;
+  const prevChapter = session.taskChapters.find((c) => c.id === targetChapterId);
+  const prevBossUnlocked = Boolean(prevChapter?.boss_unlocked);
+  const chapterThreshold = prevChapter?.threshold_stars ?? 0;
+  const hasBoss = Boolean(
+    prevChapter &&
+      ((prevChapter.boss_summary?.total ?? 0) > 0 ||
+        prevChapter.tasks.some(isBossTask)),
+  );
+  const patchedTask = session.patchReadingTask({
+    chapterId: targetChapterId,
+    materialId: activeMaterialId.value,
+    inline_exercise_total: inlineTotal,
+    inline_exercise_answered: inlineAnswered,
+    inline_exercise_correct: inlineCorrect,
+    stars: nextStars,
+    completed: nextStars >= 1,
+    next_star_hint: nextStarHint,
+    chapter_stars_earned: result.chapter_stars_earned,
+    boss_unlocked: result.boss_unlocked,
+  });
+
+  if (patchedTask) {
+    latestParticipationTaskRef.value = patchedTask;
+  } else if (prevTask) {
+    latestParticipationTaskRef.value = {
+      ...prevTask,
+      inline_exercise_total: inlineTotal,
+      inline_exercise_answered: inlineAnswered,
+      inline_exercise_correct: inlineCorrect,
+      stars: nextStars,
+      completed: prevTask.completed || nextStars >= 1,
+      next_star_hint: nextStarHint,
+    };
+  }
+
+  const nextChapter = session.taskChapters.find((c) => c.id === targetChapterId);
+  const bossNewlyUnlocked = hasBoss && !prevBossUnlocked && Boolean(nextChapter?.boss_unlocked);
+
+  if ((prevTask && typeof result.reading_stars === "number" && nextStars > prevStars) || bossNewlyUnlocked) {
+    celebrateStarUp({
+      source: "reading",
+      stars: nextStars,
+      prevStars,
+      maxStars,
+      bossUnlocked: bossNewlyUnlocked,
+      chapterEarned: nextChapter?.earned_stars ?? result.chapter_stars_earned,
+      chapterThreshold: chapterThreshold > 0 ? chapterThreshold : undefined,
+      hasBoss,
+    });
+  }
+
+  const shouldRefreshTasks =
+    typeof result.reading_stars === "number" ||
+    typeof result.inline_exercise_correct === "number" ||
+    typeof result.chapter_stars_earned === "number" ||
+    typeof result.boss_unlocked === "boolean";
+  if (shouldRefreshTasks) {
+    void session.refreshTasks({ force: true }).catch(() => undefined);
+  }
 }
 
 function onReviewSlide(payload: {
@@ -1117,6 +1252,7 @@ async function onAskAssistant(payload: {
   const topicName = payload.knowledgePointTitle || payload.questionTitle;
   const draft = `我对「${topicName}」的随堂练习题有疑问，能结合第 ${payload.targetPageNo} 页课件帮我分析一下思路吗？`;
   linkedExerciseContext.value = {
+    chapterId: insertedPagesChapterId.value,
     insertedPageId: payload.pageId,
     questionId: payload.questionId,
     pageNo: payload.targetPageNo,

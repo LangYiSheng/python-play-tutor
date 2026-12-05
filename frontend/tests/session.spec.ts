@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
 import { useSession } from "../src/shared/session";
 import { api, notices } from "../src/shared/api";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 describe("one workspace and account isolation", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -9,7 +10,7 @@ describe("one workspace and account isolation", () => {
   });
   it("replaces the principal workspace instead of stacking it", () => {
     const store = useSession();
-    store.open({ kind: "lesson", activity_id: "ch1-lesson" });
+    store.open({ kind: "material", material_id: 10 });
     store.open({ kind: "practice", activity_id: "ch1-practice" });
     expect(store.workspace).toEqual({
       kind: "practice",
@@ -99,13 +100,30 @@ describe("classroom switching", () => {
     expect(store.prevChapter?.id).toBe(11);
     expect(store.nextChapter?.id).toBe(14);
     expect(store.currentChapterCompleted).toBe(false);
-    store.taskChapters = [{ id: 13, title: "循环", order_index: 13, completed: false, tasks: [{
-      id: "paper", title: "卷一", kind: "assessment", required: true, completed: false, locked: false,
-      lock_reason: null, current: 0, total: 1, unit: "份",
-    }] }];
-    expect(store.currentChapterRemainingSummary).toBe("章节测验");
+    store.taskChapters = [
+      makeTaskChapter({
+        id: 13,
+        title: "循环",
+        order_index: 13,
+        completed: false,
+        tasks: [
+          makeChapterTask({
+            id: "paper",
+            title: "卷一",
+            kind: "assessment",
+            required: true,
+            completed: false,
+            current: 0,
+            total: 1,
+            unit: "份",
+          }),
+        ],
+      }),
+    ];
+    expect(store.currentChapterRemainingSummary).toBe("镇长考核");
     expect(store.canUseChapterExit).toBe(false);
-    store.taskChapters[0]!.tasks[0]!.required = false;
+    store.taskChapters[0]!.tasks[0]!.completed = true;
+    store.taskChapters[0]!.chapter_cleared = true;
     expect(store.canUseChapterExit).toBe(true);
     store.teleportToChapter(14, "statue");
     expect(store.navigationTarget).toEqual({ target: "", chapterId: 14, travelMode: "statue" });
@@ -173,8 +191,10 @@ describe("classroom switching", () => {
     Object.assign(store.world!, { current_chapter_id: 2, unlocked_chapter_ids: [1, 2], chapters });
     store.open({ kind: "library", scope, ...(scope === "chapter" && { chapter_id: 2 }) });
     const get = vi.spyOn(api, "get").mockImplementation(async path =>
-      path.startsWith("/chapter-tasks") ? { chapters: chapters.map(ch => ({
-        ...ch, tasks: ch.id === 1 ? [{ kind: "reading", required: true, completed: false }] : [],
+      path.startsWith("/chapter-tasks") ? { chapters: chapters.map(ch => makeTaskChapter({
+        ...ch,
+        chapter_cleared: false,
+        tasks: ch.id === 1 ? [makeChapterTask({ id: "read-1", title: "阅读", kind: "reading", required: true, completed: false })] : [],
       })) } : { ...store.world, current_chapter_id: 1, unlocked_chapter_ids: [1],
         player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "up" } });
     await store.refreshTasks();
@@ -193,7 +213,11 @@ describe("classroom switching", () => {
     store.open({ kind: "practice", activity_id: "first-quiz" });
     notices.value = [];
     const get = vi.spyOn(api, "get").mockImplementation(async path => path.startsWith("/chapter-tasks") ? {
-      chapters: [{ ...chapter, tasks: [{ activity_id: "first-quiz", kind: "assessment", required: true, locked: true }] }],
+      chapters: [makeTaskChapter({
+        ...chapter,
+        boss_unlocked: false,
+        tasks: [makeChapterTask({ id: "first-quiz", title: "考核", activity_id: "first-quiz", kind: "assessment", required: true, locked: true })],
+      })],
       player_position: { ...spawn, chapter_id: 1 },
     } : { ...store.world, player: spawn });
     await store.refreshTasks();
@@ -202,15 +226,15 @@ describe("classroom switching", () => {
     expect(store.world?.player).toEqual(spawn);
     expect(store.mapPosition).toEqual(spawn);
     expect(store.workspace).toBeNull();
-    expect(notices.value.map(n => n.text)).toContain("当前活动因章节进度调整已重新锁定，请先完成前置任务。");
+    expect(notices.value.map(n => n.text)).toContain("当前活动暂不可进入，请先达到本章星数门槛。");
   });
-  it.each(["lesson", "practice"] as const)("closes an unpublished %s even when the player has not moved", async kind => {
+  it("closes an unpublished practice even when the player has not moved", async () => {
     const store = context();
     const chapter = { id: 1, title: "第一章", order_index: 1, available: true };
     Object.assign(store.world!, { current_chapter_id: 1, chapters: [chapter] });
-    store.open({ kind, activity_id: "removed" });
+    store.open({ kind: "practice", activity_id: "removed" });
     const get = vi.spyOn(api, "get").mockResolvedValue({
-      chapters: [{ ...chapter, tasks: [] }], player_position: { ...store.world!.player, chapter_id: 1 },
+      chapters: [makeTaskChapter({ ...chapter, tasks: [] })], player_position: { ...store.world!.player, chapter_id: 1 },
     });
     await store.refreshTasks();
     expect(store.workspace).toBeNull();
@@ -228,7 +252,7 @@ describe("classroom switching", () => {
     const get = vi.spyOn(api, "get").mockImplementation((path) => {
       if (path.startsWith("/chapter-tasks")) {
         return Promise.resolve({
-          chapters: [{ id: 1, title: "第一章", order_index: 1, completed: true, tasks: [] }],
+          chapters: [makeTaskChapter({ id: 1, title: "第一章", order_index: 1, completed: true, chapter_cleared: true, tasks: [] })],
         }) as Promise<never>;
       }
       return Promise.resolve({

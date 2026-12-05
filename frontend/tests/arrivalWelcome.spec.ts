@@ -91,6 +91,20 @@ describe("arrival input gate and town loading progress bar", () => {
     }
   });
 
+  it("does not offer the join form to a preview student with no classroom", async () => {
+    const session = useSession();
+    session.user = { id: 1, role: "student", town_preview: true, student_id: "9001", name: "体验学生" };
+    vi.spyOn(session, "load").mockResolvedValue(undefined);
+    const wrapper = mount(WorldPage);
+    try {
+      await flushPromises();
+      expect(wrapper.text()).toContain("暂无可用班级");
+      expect(wrapper.find('form').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("shows town connection progress bar during WorldPage initial loading without a pitch-black blackout, then transitions via WorldCanvas loadProgress to ready", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);

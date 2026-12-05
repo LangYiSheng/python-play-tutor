@@ -300,8 +300,8 @@ async function suspendActivity(page: Page) {
 
 async function setScale(page: Page, value: "1" | "2") {
   await page.locator(".hud-dock").getByRole("button", { name: "打开设置", exact: true }).click();
-  await panel(page).getByRole("tab", { name: "界面", exact: true }).click();
-  await panel(page).getByLabel(/^文字大小/).selectOption(value);
+  await panel(page).getByRole("tab", { name: "画面与氛围", exact: true }).click();
+  await panel(page).getByRole("radiogroup", { name: "文字大小" }).locator(`[data-value="${value}"]`).click();
   await expect.poll(() => page.locator("html").evaluate(element => getComputedStyle(element).getPropertyValue("--text-scale").trim())).toBe(value);
   await expect(closeButton(page)).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
@@ -396,6 +396,15 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await dock.getByRole("button", { name: "地图", exact: true }).click();
   await expect(panel(page).locator(".map-stage")).toHaveAttribute("aria-busy", "false");
   await shell(page, "小镇地图", { layout: ".map-layout", surfaces: [".map-main", ".map-sidebar"] }, baseline);
+  const outsideMap = await panel(page).locator(".map-sheet").evaluate(sheet => {
+    const bounds = sheet.getBoundingClientRect();
+    return [...sheet.querySelectorAll(".map-marker .game-icon, .map-marker span")].filter(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+        rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
+    }).map(element => element.parentElement?.getAttribute("aria-label"));
+  });
+  expect(outsideMap).toEqual([]);
   expect(await panel(page).locator(".map-marker:focus,.map-target-list button:focus").count()).toBe(0);
   const selectedMapTargets = () => panel(page).locator('.map-target-list button[aria-pressed="true"]').evaluateAll(elements => elements.map(element => element.getAttribute("aria-label")));
   const beforeMapKeys = await selectedMapTargets();
@@ -416,13 +425,10 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await dock.getByRole("button", { name: "打开设置", exact: true }).click();
   await shell(page, "设置", town, baseline);
   await shot(page, info, "06-settings-account");
-  await panel(page).getByRole("tab", { name: "界面", exact: true }).click();
-  const scale = panel(page).getByLabel(/^文字大小/), motion = panel(page).getByRole("switch", { name: /^减少界面动效/ });
-  expect(await scale.evaluate(element => ({ appearance: getComputedStyle(element).appearance, radius: getComputedStyle(element).borderRadius, image: getComputedStyle(element).backgroundImage })))
-    .toMatchObject({ appearance: "none", radius: "8px" });
-  expect(await scale.evaluate(element => getComputedStyle(element).backgroundImage)).toContain("data:image/svg+xml");
-  const selectPadding = await scale.evaluate(element => ({ right: Number.parseFloat(getComputedStyle(element).paddingRight), root: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) }));
-  expect(selectPadding.right).toBeCloseTo(selectPadding.root * 2.6, 1);
+  await panel(page).getByRole("tab", { name: "画面与氛围", exact: true }).click();
+  const scale = panel(page).getByRole("radiogroup", { name: "文字大小" }), motion = panel(page).getByRole("switch", { name: /^减少界面动效/ });
+  await expect(scale.getByRole("radio")).toHaveCount(4);
+  await expect(scale.getByRole("radio", { checked: true })).toHaveAttribute("data-value", "1");
   await motion.focus();
   await page.keyboard.press("Space");
   await expect(motion).not.toBeChecked();
@@ -457,7 +463,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await expect(panel(page).locator(".game-switch-track")).toBeHidden();
   await shot(page, info, "06-forced-colors-switch-style-only");
   await page.emulateMedia({ forcedColors: "none", reducedMotion: "reduce" });
-  await panel(page).getByRole("tab", { name: "音乐", exact: true }).click();
+  await panel(page).getByRole("tab", { name: "学习与声音", exact: true }).click();
   await panel(page).getByRole("switch", { name: /^播放小镇环境音乐/ }).check();
   const volume = panel(page).getByRole("slider", { name: /^音乐音量/ });
   await expect(volume).toBeEnabled();
@@ -467,12 +473,12 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await expect(panel(page).locator("output")).toHaveText("16%");
   await shot(page, info, "06-settings-music");
   await panel(page).getByRole("switch", { name: /^播放小镇环境音乐/ }).uncheck();
-  await panel(page).getByRole("tab", { name: "界面", exact: true }).click();
-  await scale.selectOption("2");
+  await panel(page).getByRole("tab", { name: "画面与氛围", exact: true }).click();
+  await scale.locator('[data-value="2"]').click();
   await shell(page, "设置", town, baseline);
-  await reachable(scale);
+  await reachable(scale.getByRole("radio", { checked: true }));
   await shot(page, info, "06-settings-200-percent");
-  await scale.selectOption("1");
+  await scale.locator('[data-value="1"]').click();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();
   await sameCanvas(page, canvas);

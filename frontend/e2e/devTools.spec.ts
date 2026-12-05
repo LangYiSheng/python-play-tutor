@@ -129,8 +129,8 @@ async function inspectCache(page: Page, saved: Cache) {
 
 async function setTextScale(page: Page, value: "1" | "2") {
   await page.locator(".hud-dock").getByRole("button", { name: "打开设置", exact: true }).click();
-  await panel(page).getByRole("tab", { name: "界面", exact: true }).click();
-  await panel(page).getByLabel(/^文字大小/).selectOption(value);
+  await panel(page).getByRole("tab", { name: "画面与氛围", exact: true }).click();
+  await panel(page).getByRole("radiogroup", { name: "文字大小" }).locator(`[data-value="${value}"]`).click();
   await expect.poll(() => page.locator("html").evaluate(element => getComputedStyle(element).getPropertyValue("--text-scale").trim())).toBe(value);
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();

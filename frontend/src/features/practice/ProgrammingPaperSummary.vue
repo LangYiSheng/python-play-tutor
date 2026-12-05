@@ -1,7 +1,12 @@
 <template>
   <article class="practice-question-card programming-paper-summary" :data-question-id="question.id" :aria-labelledby="headingId">
     <header class="practice-question-heading">
-      <span class="question-kind">{{ codingKindBadge }}</span>
+      <div class="question-heading-badges">
+        <span class="question-kind">{{ codingKindBadge }}</span>
+        <span v-if="amendmentTag" class="amendment-tag" :data-amendment="amendmentTag">
+          {{ amendmentTag === 'added' ? '新增' : amendmentTag === 'modified' ? '已更新' : '已锁定保留' }}
+        </span>
+      </div>
       <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
     </header>
     <p class="question-prompt">{{ question.prompt }}</p>
@@ -23,7 +28,7 @@ import type { Question, Submission } from '../../shared/types';
 import type { AssistantFeedback } from '../../shared/assistantState';
 import { pendingSubmissionStates, submissionStatusName } from './practicePresentation';
 
-const props = defineProps<{ question: Question; index: number; code: string; readOnly?: boolean; result?: Submission; feedback?: AssistantFeedback }>();
+const props = defineProps<{ question: Question; index: number; code: string; readOnly?: boolean; amendmentTag?: "added" | "modified" | "locked" | null; result?: Submission; feedback?: AssistantFeedback }>();
 defineEmits<{ open: [] }>();
 const headingId = computed(() => `practice-question-${props.question.id}`);
 const codingKindBadge = computed(() => {

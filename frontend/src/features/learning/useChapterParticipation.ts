@@ -10,23 +10,23 @@ import {
 import { api } from "../../shared/api";
 import { randomUUID } from "../../shared/uuid";
 import { useSession } from "../../shared/session";
-import type { ChapterTask } from "../../shared/chapterTasks";
+import { isBossTask, taskStars, type ChapterTask } from "../../shared/chapterTasks";
+import { celebrateStarUp } from "../../shared/starCelebration";
+
+interface ReadingHeartbeatResponse extends ChapterTask {
+  chapter_stars_earned?: number;
+  boss_unlocked?: boolean;
+}
 
 export interface ParticipationSample {
   page_id?: number;
   page_no?: number;
-  position?: number;
-  playing?: boolean;
-  playback_rate?: number;
   visible: boolean;
   discard_previous?: boolean;
 }
 
 interface WireParticipationSample {
   page_id?: number;
-  position?: number;
-  playing?: boolean;
-  playback_rate?: number;
   visible: boolean;
   discard_previous?: boolean;
 }
@@ -70,9 +70,6 @@ function toWireSample(
     visible: value.visible,
   };
   if (value.page_id !== undefined) wire.page_id = value.page_id;
-  if (value.position !== undefined) wire.position = value.position;
-  if (value.playing !== undefined) wire.playing = value.playing;
-  if (value.playback_rate !== undefined) wire.playback_rate = value.playback_rate;
   if (discardPrevious) wire.discard_previous = true;
   return wire;
 }
@@ -237,42 +234,137 @@ export function useChapterParticipation(
 
   function pumpSessionQueue(target: ParticipationSessionState): Promise<void> {
     if (target.pumping) return target.drainPromise;
-    if (!current() || target.queue.length === 0) {
+    if (!current() || classroom == null || target.queue.length === 0) {
       return Promise.resolve();
     }
     if (activeSession === target) clearPeriodicTimer();
     target.pumping = true;
-    const url = `/chapters/${target.chapterId}/materials/${target.materialId}/participation?classroom_id=${classroom}`;
+    const url = "/chapter-tasks/reading/heartbeat";
 
     const run = (async () => {
       try {
         await Promise.resolve();
         while (target.queue.length > 0 && current()) {
           const head = target.queue[0]!;
-          const task = await api.post<ChapterTask>(url, head.packet);
+          const settleHeartbeat = session.beginReadingHeartbeat(target.chapterId, target.materialId);
+          const task = await api.post<ReadingHeartbeatResponse>(url, {
+            classroom_id: classroom,
+            chapter_id: target.chapterId,
+            material_id: target.materialId,
+            ...head.packet,
+          });
           if (target.queue[0] === head) {
             target.queue.shift();
           }
           target.failures = 0;
-          session.invalidateTasks?.();
           if (!current()) return;
+          const freshness = settleHeartbeat();
+          if (freshness === "superseded") continue;
+          const staleAgainstInline = freshness === "preserve-inline";
+          const interruptedRefresh = !staleAgainstInline && session.invalidateTasks();
           const normalizedTask: ChapterTask =
             task.material_id === undefined
               ? { ...task, material_id: target.materialId }
               : task;
-          const rows = session.taskChapters.find(
+          const chapter = session.taskChapters.find(
             (c) => c.id === target.chapterId,
-          )?.tasks;
+          );
+          const rows = chapter?.tasks;
           const idx = rows?.findIndex((t) => t.id === normalizedTask.id) ?? -1;
+          const existingTask = rows && idx >= 0 ? rows[idx]! : undefined;
+          const previousLocalTask = activeSession === target ? latestTask.value : null;
+          if (staleAgainstInline && !existingTask) continue;
+          const prevStars = existingTask
+            ? taskStars(existingTask)
+            : previousLocalTask
+              ? taskStars(previousLocalTask)
+              : 0;
+          const prevBossUnlocked = Boolean(chapter?.boss_unlocked);
+          const prevChapterEarned = chapter?.earned_stars ?? 0;
+          const chapterThreshold = chapter?.threshold_stars ?? 0;
+          const hasBoss = Boolean(
+            chapter &&
+              ((chapter.boss_summary?.total ?? 0) > 0 ||
+                chapter.tasks.some(isBossTask)),
+          );
+          const mergedTask: ChapterTask = existingTask
+            ? staleAgainstInline
+              ? {
+                  ...existingTask,
+                  ...normalizedTask,
+                  stars: Math.max(taskStars(existingTask), taskStars(normalizedTask)),
+                  completed: existingTask.completed || normalizedTask.completed,
+                  inline_exercise_total:
+                    existingTask.inline_exercise_total ??
+                    normalizedTask.inline_exercise_total,
+                  inline_exercise_answered:
+                    existingTask.inline_exercise_answered ??
+                    normalizedTask.inline_exercise_answered,
+                  inline_exercise_correct:
+                    existingTask.inline_exercise_correct ??
+                    normalizedTask.inline_exercise_correct,
+                  next_star_hint:
+                    Math.max(taskStars(existingTask), taskStars(normalizedTask)) >=
+                    (existingTask.max_stars ?? 3)
+                      ? null
+                      : existingTask.next_star_hint,
+                }
+              : { ...existingTask, ...normalizedTask }
+            : normalizedTask;
           if (rows && idx >= 0) {
-            rows[idx] = { ...rows[idx]!, ...normalizedTask };
+            rows[idx] = mergedTask;
+          }
+          const nextStars =
+            typeof mergedTask.stars === "number" ? mergedTask.stars : prevStars;
+          const starDelta = Math.max(0, nextStars - prevStars);
+          const nextChapterEarned =
+            typeof task.chapter_stars_earned === "number"
+              ? Math.max(prevChapterEarned, task.chapter_stars_earned)
+              : chapter
+                ? prevChapterEarned + starDelta
+                : undefined;
+          const nextBossUnlocked =
+            typeof task.boss_unlocked === "boolean"
+              ? Boolean(prevBossUnlocked || task.boss_unlocked)
+              : Boolean(
+                  prevBossUnlocked ||
+                    (chapterThreshold > 0 &&
+                      nextChapterEarned !== undefined &&
+                      nextChapterEarned >= chapterThreshold),
+                );
+          const bossNewlyUnlocked =
+            !prevBossUnlocked &&
+            nextBossUnlocked &&
+            hasBoss;
+          if (chapter) {
+            if (nextChapterEarned !== undefined) {
+              chapter.earned_stars = Math.max(chapter.earned_stars, nextChapterEarned);
+            }
+            if (nextBossUnlocked) {
+              chapter.boss_unlocked = true;
+            }
           }
           if (active && activeSession === target) {
-            latestTask.value = normalizedTask;
+            latestTask.value = mergedTask;
             error.value = "";
+            if (((existingTask || previousLocalTask) && nextStars > prevStars) || bossNewlyUnlocked) {
+              celebrateStarUp({
+                source: "reading",
+                stars: nextStars,
+                prevStars,
+                maxStars: mergedTask.max_stars ?? 3,
+                bossUnlocked: bossNewlyUnlocked,
+                chapterEarned: nextChapterEarned,
+                chapterThreshold: chapterThreshold > 0 ? chapterThreshold : undefined,
+                hasBoss,
+              });
+            }
+          }
+          if (interruptedRefresh || starDelta > 0 || bossNewlyUnlocked) {
+            void session.refreshTasks({ force: true }).catch(() => undefined);
           }
           if (target.queue.length === 0) {
-            evaluateDwellAfterSettle(target, head, normalizedTask);
+            evaluateDwellAfterSettle(target, head, mergedTask);
           }
         }
       } catch (e) {
@@ -395,12 +487,6 @@ export function useChapterParticipation(
       : {
           ...target.last,
           visible: false,
-          ...(target.last?.position !== undefined
-            ? {
-                position: next?.position ?? target.last.position,
-                playing: false,
-              }
-            : {}),
         };
     delete cleanValue.discard_previous;
     target.last = cleanValue;
@@ -510,8 +596,6 @@ export function useChapterParticipation(
     [
       () => sample.value?.visible,
       () => sample.value?.page_id,
-      () => sample.value?.playing,
-      () => sample.value?.playback_rate,
     ],
     observeBoundary,
     { flush: "post" },

@@ -10,7 +10,6 @@
           <GameIcon name="book" />
           <span>{{ resolvedKpTitle }}</span>
         </span>
-        <span v-if="page.required" class="inline-exercise-required-badge">必答</span>
         <span class="inline-exercise-progress-pill" aria-live="polite">
           <span>{{ page.progress.answered_questions }} / {{ page.progress.total_questions }} 题已完成</span>
           <span
@@ -86,18 +85,9 @@
       </nav>
     </header>
 
-    <div
-      v-if="gateBlocked && page.required && !page.progress.completed"
-      class="inline-exercise-gate-notice"
-      role="alert"
-    >
-      <GameIcon name="alertCircle" />
-      <span>本页为必答随堂练习，请完成所有题目提交后继续学习下一页</span>
-    </div>
-
     <div v-if="activeQuestion" class="inline-question-stage">
       <article
-        :key="activeQuestion.id"
+        :key="`${chapterKeyPart()}:${activeQuestion.id}`"
         ref="activeQuestionEl"
         class="inline-question-item"
         :class="{ 'is-focused-target': highlightedQuestionId === activeQuestion.id }"
@@ -269,19 +259,16 @@
           <span>已完成本节随堂练习</span>
         </span>
       </template>
-      <template v-else-if="!page.required || allowDemoSkip">
+      <template v-else>
         <button
           v-if="hasNext !== false"
           type="button"
           class="town-secondary inline-skip-next"
           @click="emit('skipNext')"
         >
-          {{ page.required ? "演示通行 · 跳过继续下一页" : "暂不作答，继续下一页" }}
+          暂不作答，继续下一页
         </button>
       </template>
-      <span v-else class="inline-required-footer-hint">
-        请先完成本页全部必答题提交，随后继续下一页
-      </span>
     </footer>
   </section>
 </template>
@@ -318,10 +305,9 @@ const props = withDefaults(
   defineProps<{
     materialId: number;
     classroomId: number | null;
+    chapterId?: number | null;
     page: StudentInsertedPage;
     knowledgePointTitle?: string | null;
-    gateBlocked?: boolean;
-    allowDemoSkip?: boolean;
     hasNext?: boolean;
     draftCache?: Map<string, InlineDraftRecord>;
     storageKeyPrefix?: string;
@@ -332,12 +318,12 @@ const props = withDefaults(
       pageId: number,
       questionId: string,
       result: SubmitInsertedPageResult,
+      chapterId?: number | null,
     ) => void;
   }>(),
   {
+    chapterId: null,
     knowledgePointTitle: null,
-    gateBlocked: false,
-    allowDemoSkip: false,
     hasNext: true,
     draftCache: undefined,
     storageKeyPrefix: undefined,
@@ -353,6 +339,7 @@ const emit = defineEmits<{
     pageId: number,
     questionId: string,
     result: SubmitInsertedPageResult,
+    chapterId?: number | null,
   ];
   continueNext: [];
   skipNext: [];
@@ -503,20 +490,34 @@ function questionPillStateLabel(question: StudentInlineQuestion): string {
   return "未作答";
 }
 
-function stateKey(pageId: number, questionId: string) {
-  return `${pageId}:${questionId}`;
+function chapterKeyPart(chapterId: number | null | undefined = props.chapterId) {
+  return typeof chapterId === "number" && Number.isInteger(chapterId) && chapterId > 0
+    ? String(chapterId)
+    : "none";
 }
 
-function draftStorageKey(pageId: number) {
+function stateKey(
+  pageId: number,
+  questionId: string,
+  chapterId: number | null | undefined = props.chapterId,
+) {
+  return `${chapterKeyPart(chapterId)}:${pageId}:${questionId}`;
+}
+
+function draftStorageKey(
+  pageId: number,
+  chapterId: number | null | undefined = props.chapterId,
+) {
   return props.storageKeyPrefix
-    ? `${props.storageKeyPrefix}:draft:${pageId}`
+    ? `${props.storageKeyPrefix}:draft:${chapterKeyPart(chapterId)}:${pageId}`
     : "";
 }
 
 function readPersistedPageDrafts(
   pageId: number,
+  chapterId: number | null | undefined = props.chapterId,
 ): Record<string, { answer: unknown; idempotencyKey?: string }> {
-  const storageKey = draftStorageKey(pageId);
+  const storageKey = draftStorageKey(pageId, chapterId);
   if (!storageKey) return {};
   try {
     const raw = sessionStorage.getItem(storageKey);
@@ -538,13 +539,14 @@ function writePersistedQuestionDraft(
   pageId: number,
   questionId: string,
   record: InlineDraftRecord,
+  chapterId: number | null | undefined = props.chapterId,
 ) {
-  const storageKey = draftStorageKey(pageId);
+  const storageKey = draftStorageKey(pageId, chapterId);
   if (!storageKey || (props.canPersistDraft && !props.canPersistDraft())) {
     return;
   }
   try {
-    const existing = readPersistedPageDrafts(pageId);
+    const existing = readPersistedPageDrafts(pageId, chapterId);
     existing[questionId] = {
       answer: record.answer,
       idempotencyKey: record.idempotencyKey,
@@ -559,13 +561,14 @@ function clearPersistedQuestionDraft(
   pageId: number,
   questionId: string,
   expectedIdempotencyKey: string,
+  chapterId: number | null | undefined = props.chapterId,
 ) {
-  const storageKey = draftStorageKey(pageId);
+  const storageKey = draftStorageKey(pageId, chapterId);
   if (!storageKey || (props.canPersistDraft && !props.canPersistDraft())) {
     return;
   }
   try {
-    const existing = readPersistedPageDrafts(pageId);
+    const existing = readPersistedPageDrafts(pageId, chapterId);
     const saved = existing[questionId];
     if (!saved || saved.idempotencyKey !== expectedIdempotencyKey) return;
     delete existing[questionId];
@@ -579,10 +582,13 @@ function clearPersistedQuestionDraft(
   }
 }
 
-function syncDraftsFromPage(page: StudentInsertedPage) {
-  const persisted = readPersistedPageDrafts(page.id);
+function syncDraftsFromPage(
+  page: StudentInsertedPage,
+  chapterId: number | null | undefined = props.chapterId,
+) {
+  const persisted = readPersistedPageDrafts(page.id, chapterId);
   for (const q of page.questions) {
-    const key = stateKey(page.id, q.id);
+    const key = stateKey(page.id, q.id, chapterId);
     const cached = props.draftCache?.get(key);
     if (cached) {
       localDrafts.value[key] = cached.answer;
@@ -639,9 +645,12 @@ watch(
 );
 
 watch(
-  () => props.page,
-  (nextPage, prevPage) => {
-    if (prevPage && prevPage.id !== nextPage.id) {
+  [() => props.page, () => props.chapterId],
+  ([nextPage, nextChapterId], [prevPage, prevChapterId] = [undefined, undefined]) => {
+    const pageChanged = Boolean(prevPage && prevPage.id !== nextPage.id);
+    const chapterChanged =
+      prevChapterId !== undefined && prevChapterId !== nextChapterId;
+    if (pageChanged || chapterChanged) {
       navigationSeq += 1;
       clearAutoAdvanceTimer();
       if (!props.focusQuestionId) {
@@ -651,7 +660,7 @@ watch(
     } else if (activeQuestionIndex.value >= nextPage.questions.length) {
       activeQuestionIndex.value = Math.max(0, nextPage.questions.length - 1);
     }
-    syncDraftsFromPage(nextPage);
+    syncDraftsFromPage(nextPage, nextChapterId);
   },
   { immediate: true },
 );
@@ -695,7 +704,7 @@ watch(
 );
 
 function headingId(questionId: string) {
-  return `inline-exercise-${props.page.id}-q-${questionId}`;
+  return `inline-exercise-${chapterKeyPart()}-${props.page.id}-q-${questionId}`;
 }
 
 function isSubmitting(question: StudentInlineQuestion): boolean {
@@ -708,7 +717,7 @@ function questionError(question: StudentInlineQuestion): string {
 
 function toQuestionShape(question: StudentInlineQuestion): Question {
   return {
-    id: `inline-${props.page.id}-${question.id}`,
+    id: `inline-${chapterKeyPart()}-${props.page.id}-${question.id}`,
     title: question.title,
     kind: question.kind,
     prompt: question.prompt,
@@ -742,7 +751,8 @@ function draftAnswer(question: StudentInlineQuestion): AnswerValue {
 function updateAnswer(question: StudentInlineQuestion, value: AnswerValue) {
   clearAutoAdvanceTimer();
   const pageId = props.page.id;
-  const key = stateKey(pageId, question.id);
+  const chapterId = props.chapterId;
+  const key = stateKey(pageId, question.id, chapterId);
   localDrafts.value[key] = value;
   const freshKey = randomUUID();
   localKeys.value[key] = freshKey;
@@ -752,7 +762,7 @@ function updateAnswer(question: StudentInlineQuestion, value: AnswerValue) {
     idempotencyKey: freshKey,
   };
   props.draftCache?.set(key, record);
-  writePersistedQuestionDraft(pageId, question.id, record);
+  writePersistedQuestionDraft(pageId, question.id, record, chapterId);
 }
 
 function canSubmit(question: StudentInlineQuestion): boolean {
@@ -777,14 +787,17 @@ function attemptDetail(question: StudentInlineQuestion): string {
 
 async function submitQuestion(question: StudentInlineQuestion) {
   const targetMaterialId = props.materialId;
+  const targetChapterId = props.chapterId;
   const targetPageId = props.page.id;
   const targetQuestionId = question.id;
-  const key = stateKey(targetPageId, targetQuestionId);
+  const key = stateKey(targetPageId, targetQuestionId, targetChapterId);
 
   if (
     submitting.value[key] ||
     !canSubmit(question) ||
-    props.classroomId === null
+    props.classroomId === null ||
+    targetChapterId === null ||
+    targetChapterId === undefined
   ) {
     return;
   }
@@ -814,12 +827,26 @@ async function submitQuestion(question: StudentInlineQuestion) {
       targetPageId,
       {
         classroom_id: props.classroomId,
+        chapter_id: targetChapterId,
         question_id: targetQuestionId,
         answer: serialized,
         idempotency_key: idempotencyKey,
       },
     );
-    if (props.materialId !== targetMaterialId && !unmounted) return;
+    if (
+      (props.materialId !== targetMaterialId || props.chapterId !== targetChapterId) &&
+      !unmounted
+    ) {
+      if (result.attempt.is_correct) {
+        clearPersistedQuestionDraft(
+          targetPageId,
+          targetQuestionId,
+          idempotencyKey,
+          targetChapterId,
+        );
+      }
+      return;
+    }
     const receiptPageId = result.attempt.inserted_page_id ?? targetPageId;
     if (receiptPageId !== targetPageId) {
       errors.value[key] = "提交回执与当前练习页不一致，请重试";
@@ -830,6 +857,7 @@ async function submitQuestion(question: StudentInlineQuestion) {
         targetPageId,
         targetQuestionId,
         idempotencyKey,
+        targetChapterId,
       );
     }
     const normalizedResult: SubmitInsertedPageResult = {
@@ -841,11 +869,18 @@ async function submitQuestion(question: StudentInlineQuestion) {
       },
     };
     if (!unmounted) {
-      emit("submitted", targetPageId, targetQuestionId, normalizedResult);
+      emit(
+        "submitted",
+        targetPageId,
+        targetQuestionId,
+        normalizedResult,
+        targetChapterId,
+      );
       if (
         normalizedResult.attempt.is_correct === true &&
         preferences.autoAdvancePractice &&
         navigationSeq === submittedNavSeq &&
+        props.chapterId === targetChapterId &&
         props.page.id === targetPageId &&
         activeQuestion.value?.id === targetQuestionId
       ) {
@@ -860,6 +895,7 @@ async function submitQuestion(question: StudentInlineQuestion) {
               unmounted ||
               !preferences.autoAdvancePractice ||
               navigationSeq !== submittedNavSeq ||
+              props.chapterId !== targetChapterId ||
               props.page.id !== targetPageId ||
               activeQuestion.value?.id !== targetQuestionId
             ) {
@@ -875,7 +911,12 @@ async function submitQuestion(question: StudentInlineQuestion) {
         }
       }
     } else {
-      props.commitResult?.(targetPageId, targetQuestionId, normalizedResult);
+      props.commitResult?.(
+        targetPageId,
+        targetQuestionId,
+        normalizedResult,
+        targetChapterId,
+      );
     }
   } catch (cause) {
     if (!unmounted && props.materialId === targetMaterialId) {

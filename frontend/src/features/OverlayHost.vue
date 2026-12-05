@@ -9,7 +9,7 @@
     <section
       ref="panel"
       class="workspace-shell"
-      :class="[`workspace-${session.workspace.kind}`, { 'workspace-compact': !['material', 'practice'].includes(session.workspace.kind) }]"
+      :class="[`workspace-${session.workspace.kind}`, { 'workspace-compact': !['material', 'practice', 'arena'].includes(session.workspace.kind) }]"
       tabindex="-1"
     >
       <header class="workspace-topbar">
@@ -57,8 +57,16 @@
         :initial-question="session.workspace.question_no"
         @activity-kind="practiceKind = $event"
         @complete="$emit('complete')"
+      /><TrainingArenaWorkspace
+        v-else-if="session.workspace.kind === 'arena'"
+        :key="`arena-${session.classroomId ?? ''}-${session.workspace.chapter_id ?? session.currentChapterId ?? ''}-${(session.workspace.knowledge_point_ids ?? []).join(',')}-${session.workspace.difficulty ?? ''}`"
+        :default-chapter-id="session.workspace.chapter_id ?? session.currentChapterId ?? undefined"
+        :initial-chapter-id="session.workspace.chapter_id ?? session.currentChapterId ?? undefined"
+        :initial-knowledge-point-ids="session.workspace.knowledge_point_ids"
+        :initial-difficulty="session.workspace.difficulty"
       /><QuestJournal
         v-else-if="session.workspace.kind === 'journal'"
+        :initial-chapter-id="session.workspace.chapter_id"
       /><LibraryWorkspace
         v-else-if="session.workspace.kind === 'library'" :scope="session.workspace.scope" :chapter-id="session.workspace.chapter_id"
       /><ChapterActivityList v-else-if="session.workspace.kind === 'taskList'" :category="session.workspace.category" :chapter-id="session.workspace.chapter_id" />
@@ -96,6 +104,7 @@ function lazyWorkspace(loader: () => Promise<{ default: Component }>) {
 }
 const LessonWorkspace = lazyWorkspace(() => import("./learning/LessonWorkspace.vue"));
 const PracticeWorkspace = lazyWorkspace(() => import("./practice/PracticeWorkspace.vue"));
+const TrainingArenaWorkspace = lazyWorkspace(() => import("./practice/TrainingArenaWorkspace.vue"));
 const MapWorkspace = lazyWorkspace(() => import("./MapWorkspace.vue"));
 const DeveloperWorkspace = lazyWorkspace(() => import("./developer/DeveloperWorkspace.vue"));
 const session = useSession(),
@@ -121,6 +130,7 @@ watch(() => session.workspace?.kind, () => { sidebarCollapsed.value = false; });
 const titles = {
     material: "资料阅读",
     practice: "练习",
+    arena: "无限训练场",
     journal: "任务日志", taskList:"章节活动",
     library: "资料总览", teleport: "章节传送",
     map: "小镇地图",
@@ -135,8 +145,8 @@ function workspaceTitle(workspace?: Workspace) {
   return titles[workspace.kind];
 }
 const title = computed(() => session.workspace?.kind === "practice" && practiceKind.value === "assessment"
-  ? "单元测验" : workspaceTitle(session.workspace));
-const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
+  ? "镇长考核" : workspaceTitle(session.workspace));
+const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
 const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
   workspaceTitle(session.previousWorkspace),

@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { greeting, farewell, taskKinds, type TaskChapter, type TaskKind } from "../src/shared/chapterTasks";
+import {
+  chapterGoals,
+  companionChapterClearedText,
+  companionGoalText,
+  greeting,
+  farewell,
+  taskKinds,
+  type TaskChapter,
+  type TaskKind,
+} from "../src/shared/chapterTasks";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 import {
   formatStudentAddress,
   pickRoleAllDoneGreeting,
@@ -27,7 +37,7 @@ function samplePool(count: number, draw: (rng: () => number) => string): string[
 }
 
 it.each(taskKinds)("directs %s visitors to the next chapter only after completion", kind => {
-  const chapter: TaskChapter = { id: 1, title: "变量", order_index: 1, completed: true, tasks: [] };
+  const chapter: TaskChapter = makeTaskChapter({ id: 1, title: "变量", order_index: 1, completed: true, chapter_cleared: true, tasks: [] });
   const stage = { hasNext: true, nextChapterTitle: "循环", chapterCompleted: true, remainingRequiredKinds: [] as TaskKind[] };
   for (const text of [greeting([chapter], kind, {stage}).text, farewell([], [chapter], kind, [], {stage})]) {
     expect(text).toContain("听涛小屋门前往东走");
@@ -256,6 +266,87 @@ describe("NPC main-quest copy vs deep smallTalk copy", () => {
         expect(line).not.toContain("同学");
         expect(line).not.toMatch(/，，|，。|，？|，！|^，|\n\n，/u);
       }
+    }
+  });
+});
+
+describe("HUD Style 4 companion guidance copy", () => {
+  it("produces natural companion lines for every learning state without mechanical拼接 sentences", () => {
+    expect(companionGoalText("reading")).toBe("馆长在图书馆等你，读课件可拿星");
+    expect(
+      companionGoalText("reading", {
+        task: makeChapterTask({
+          id: "read-retry",
+          title: "变量课件",
+          kind: "reading",
+          stars: 2,
+          inline_exercise_total: 2,
+          inline_exercise_answered: 2,
+          inline_exercise_correct: 1,
+        }),
+      }),
+    ).toBe("馆长留了随堂小测，改对就能满星");
+    expect(companionGoalText("reading", { task: makeChapterTask({
+      id: "reading", kind: "reading", title: "课件", stars: 1, inline_exercise_total: 4,
+      inline_exercise_answered: 1, inline_exercise_correct: 0,
+    }) })).toContain("继续阅读并订正随堂小测");
+    expect(companionGoalText("objective")).toBe("教授在工坊等你，做练习拿星星");
+    expect(companionGoalText("programming")).toBe("教练在编程屋等你，写代码拿星星");
+    expect(companionGoalText("assessment")).toBe("镇长备好了章节测验，随时可考");
+    expect(companionGoalText("assessment", { pendingGrading: true })).toBe(
+      "镇长正在批阅测验，稍候查看结果",
+    );
+    expect(companionGoalText("assessment", { pendingAmendmentCount: 3 })).toBe(
+      "镇长更新了 3 道题，回来补完吧",
+    );
+    expect(companionGoalText("assessment", { pendingAmendmentCount: 0 })).toBe(
+      "镇长更新了测验，回来补完吧",
+    );
+    expect(companionChapterClearedText({ nextChapterOrder: 2 })).toBe(
+      "第 2 章已开放，去广场出发吧",
+    );
+    expect(companionChapterClearedText()).toBe("本章已通关，随时可去训练场巩固");
+    expect(companionChapterClearedText({ noOpenChapters: true })).toBe(
+      "老师还没开放章节，先在镇里逛逛吧",
+    );
+
+    const chapter = makeTaskChapter({
+      id: 1,
+      title: "初识变量",
+      order_index: 1,
+      earned_stars: 1,
+      threshold_stars: 6,
+      boss_unlocked: false,
+      next_star_recommendation: {
+        task_id: "obj-1",
+        npc_key: "professor",
+        text: "开启新一轮练习，按本轮正确率计星",
+      },
+      tasks: [
+        makeChapterTask({
+          id: "obj-1",
+          title: "客观题",
+          kind: "objective",
+          stars: 0,
+          next_star_hint: "开启新一轮练习，按本轮正确率计星",
+        }),
+        makeChapterTask({
+          id: "prog-1",
+          title: "编程题",
+          kind: "programming",
+          stars: 0,
+          next_star_hint: "提交通过更多公开样例的程序",
+        }),
+      ],
+    });
+    const goals = chapterGoals([chapter]);
+    expect(goals.map((g) => g.title)).toEqual([
+      "教授在工坊等你，做练习拿星星",
+      "教练在编程屋等你，写代码拿星星",
+    ]);
+    for (const g of goals) {
+      expect(g.title).not.toContain("拜访教授");
+      expect(g.title).not.toContain("开启新一轮练习");
     }
   });
 });

@@ -37,7 +37,6 @@ export interface LessonFlowExerciseItem {
   title: string;
   knowledgePointId: number | null;
   knowledgePointTitle: string | null;
-  required: boolean;
   progress: StudentInsertedPageProgress;
   skippedIncomplete: boolean;
 }
@@ -85,7 +84,6 @@ export interface StructuredOutlineExerciseRow {
   insertedPageId: number;
   afterPageNo: number;
   title: string;
-  required: boolean;
   completed: boolean;
   skippedIncomplete: boolean;
   state: ExerciseOutlineState;
@@ -125,7 +123,6 @@ export interface UseLessonFlowOptions {
   insertedPages: Ref<StudentInsertedPage[]>;
   visitedPages?: Ref<ReadonlySet<number> | number[] | undefined>;
   gatePendingOrFailed?: Ref<boolean>;
-  bypassRequiredGate?: Ref<boolean>;
   onSelectSlidePage: (pageNo: number) => void;
 }
 
@@ -210,7 +207,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   const activeExerciseId = ref<number | null>(null);
   const activeSummary = ref(false);
   const skippedExerciseIds = ref<Set<number>>(new Set());
-  const gateBlockedExerciseId = ref<number | null>(null);
   const reviewBacktrack = ref<ReviewBacktrackState | null>(null);
   const focusQuestionRequest = ref<{
     pageId: number;
@@ -333,7 +329,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
         title: insertedPage.title || "随堂练习",
         knowledgePointId: kpId,
         knowledgePointTitle: kpTitle,
-        required: Boolean(insertedPage.required),
         progress: insertedPage.progress,
         skippedIncomplete: false,
       };
@@ -435,17 +430,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
   const isSummaryActive = computed(
     () => activeItem.value?.kind === "summary",
   );
-
-  const gateBlocked = computed(() => {
-    if (options.bypassRequiredGate?.value) return false;
-    const ex = activeExercise.value;
-    if (!ex) return false;
-    return (
-      gateBlockedExerciseId.value === ex.id &&
-      ex.required &&
-      !ex.progress.completed
-    );
-  });
 
   const flowGroups = computed<LessonFlowGroup[]>(() => {
     const contentItems = flowItems.value.filter(
@@ -588,7 +572,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
           insertedPageId: item.pageId,
           afterPageNo: item.afterPageNo,
           title: item.title,
-          required: item.required,
           completed: item.progress.completed,
           skippedIncomplete: item.skippedIncomplete,
           state: resolveExerciseState(item.progress),
@@ -654,34 +637,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     }
   }
 
-  function findBlockingRequiredExercise(
-    items: LessonFlowItem[],
-    beforeIndex: number,
-  ): LessonFlowExerciseItem | null {
-    if (options.bypassRequiredGate?.value) return null;
-    const limit = Math.min(Math.max(0, beforeIndex), items.length);
-    for (let i = 0; i < limit; i++) {
-      const candidate = items[i];
-      if (
-        candidate?.kind === "exercise" &&
-        candidate.required &&
-        !candidate.progress.completed
-      ) {
-        return candidate;
-      }
-    }
-    return null;
-  }
-
-  function blockAtRequiredExercise(blocker: LessonFlowExerciseItem) {
-    activeSummary.value = false;
-    activeExerciseId.value = blocker.pageId;
-    syncUnderlyingSlide(blocker.afterPageNo);
-    gateBlockedExerciseId.value = blocker.pageId;
-    reviewBacktrack.value = null;
-    focusQuestionRequest.value = null;
-  }
-
   function navigateToIndex(targetIndex: number): boolean {
     const items = flowItems.value;
     if (targetIndex < 0 || targetIndex >= items.length) return false;
@@ -691,28 +646,17 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       return false;
     }
 
-    const blocker = findBlockingRequiredExercise(items, targetIndex);
-    if (blocker) {
-      blockAtRequiredExercise(blocker);
-      return false;
-    }
-
     if (targetIndex > curIdx) {
       const nextSkipped = new Set(skippedExerciseIds.value);
       for (let i = 0; i < targetIndex; i++) {
         const candidate = items[i];
-        if (
-          candidate?.kind === "exercise" &&
-          !candidate.required &&
-          !candidate.progress.completed
-        ) {
+        if (candidate?.kind === "exercise" && !candidate.progress.completed) {
           nextSkipped.add(candidate.pageId);
         }
       }
       skippedExerciseIds.value = nextSkipped;
     }
 
-    gateBlockedExerciseId.value = null;
     const target = items[targetIndex]!;
     if (target.kind === "slide") {
       if (
@@ -773,22 +717,8 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       (item) => item.kind === "slide" && item.pageNo === pageNo,
     );
     if (idx < 0) {
-      const blocker = options.bypassRequiredGate?.value
-        ? null
-        : items.find(
-            (item): item is LessonFlowExerciseItem =>
-              item.kind === "exercise" &&
-              item.required &&
-              !item.progress.completed &&
-              item.afterPageNo < pageNo,
-          );
-      if (blocker) {
-        blockAtRequiredExercise(blocker);
-        return false;
-      }
       activeSummary.value = false;
       activeExerciseId.value = null;
-      gateBlockedExerciseId.value = null;
       reviewBacktrack.value = null;
       focusQuestionRequest.value = null;
       options.onSelectSlidePage(pageNo);
@@ -822,80 +752,16 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     return navigateToIndex(idx);
   }
 
-  function enforceCurrentPositionGate(): boolean {
-    const items = flowItems.value;
-    if (!items.length) return true;
-    if (
-      reviewBacktrack.value &&
-      activeExerciseId.value === null &&
-      !activeSummary.value &&
-      activeSlidePageNo.value === reviewBacktrack.value.targetPageNo &&
-      items.some(
-        (item) =>
-          item.kind === "exercise" &&
-          item.pageId === reviewBacktrack.value?.fromExercisePageId,
-      )
-    ) {
-      return true;
-    }
-
-    const curIdx = activeFlowIndex.value;
-    const blockerByIndex = findBlockingRequiredExercise(items, curIdx);
-    if (blockerByIndex) {
-      blockAtRequiredExercise(blockerByIndex);
-      return false;
-    }
-
-    if (
-      !options.bypassRequiredGate?.value &&
-      activeExerciseId.value === null &&
-      !activeSummary.value
-    ) {
-      const curPageNo = activeSlidePageNo.value;
-      const blockerByPage = items.find(
-        (item): item is LessonFlowExerciseItem =>
-          item.kind === "exercise" &&
-          item.required &&
-          !item.progress.completed &&
-          item.afterPageNo < curPageNo,
-      );
-      if (blockerByPage) {
-        blockAtRequiredExercise(blockerByPage);
-        return false;
-      }
-    }
-    return true;
-  }
-
-  if (options.bypassRequiredGate) {
-    watch(
-      () => options.bypassRequiredGate?.value,
-      (bypass) => {
-        if (bypass) {
-          gateBlockedExerciseId.value = null;
-        } else {
-          enforceCurrentPositionGate();
-        }
-      },
-    );
-  }
-
   function restoreToExercise(pageId: number): boolean {
     const idx = flowItems.value.findIndex(
       (item) => item.kind === "exercise" && item.pageId === pageId,
     );
-    if (idx < 0) {
-      enforceCurrentPositionGate();
-      return false;
-    }
+    if (idx < 0) return false;
     return navigateToIndex(idx);
   }
 
   function restoreToSummary(): boolean {
-    if (!hasSummary.value) {
-      enforceCurrentPositionGate();
-      return false;
-    }
+    if (!hasSummary.value) return false;
     return goToSummary();
   }
 
@@ -993,7 +859,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
       knowledgePointTitle: payload.knowledgePointTitle,
     };
     focusQuestionRequest.value = null;
-    gateBlockedExerciseId.value = null;
     activeSummary.value = false;
     activeExerciseId.value = null;
     options.onSelectSlidePage(payload.targetPageNo);
@@ -1008,7 +873,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
 
   function dismissReviewBacktrack() {
     reviewBacktrack.value = null;
-    enforceCurrentPositionGate();
   }
 
   function clearFocusQuestion() {
@@ -1042,7 +906,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
         let firstAttemptCorrect = q.first_attempt_correct;
         if (typeof firstAttemptCorrect !== "boolean") {
           if (
-            !hadPriorAttempts ||
             result.attempt.attempt_no === 1 ||
             result.attempt.is_first_attempt === true
           ) {
@@ -1056,9 +919,9 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
             ? true
             : q.had_wrong_attempt === false && result.attempt.is_correct
               ? false
-              : hadPriorAttempts
-                ? q.had_wrong_attempt
-                : false;
+              : !hadPriorAttempts && result.attempt.attempt_no === 1
+                ? false
+                : q.had_wrong_attempt;
         const prevAttemptNo = q.latest_attempt?.attempt_no ?? -1;
         if (result.attempt.attempt_no < prevAttemptNo) {
           return {
@@ -1110,9 +973,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
         nextSkipped.delete(targetPageId);
         skippedExerciseIds.value = nextSkipped;
       }
-      if (gateBlockedExerciseId.value === targetPageId) {
-        gateBlockedExerciseId.value = null;
-      }
     }
   }
 
@@ -1120,7 +980,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     activeExerciseId.value = null;
     activeSummary.value = false;
     skippedExerciseIds.value = new Set();
-    gateBlockedExerciseId.value = null;
     reviewBacktrack.value = null;
     focusQuestionRequest.value = null;
   }
@@ -1148,7 +1007,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     activeSlidePageNo,
     totalSlideCount,
     skippedExerciseIds,
-    gateBlocked,
     reviewBacktrack,
     focusQuestionId,
     focusQuestionSeq,
@@ -1162,7 +1020,6 @@ export function useLessonFlow(options: UseLessonFlowOptions) {
     goToSlide,
     goToExercise,
     goToSummary,
-    enforceCurrentPositionGate,
     restoreToExercise,
     restoreToSummary,
     shouldBlockLectureAdvance,

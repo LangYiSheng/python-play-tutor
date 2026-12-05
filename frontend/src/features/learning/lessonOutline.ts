@@ -31,6 +31,7 @@ export function resolveMaterialChapterId(
   propMaterialId: number,
   propChapterId: number | undefined,
   taskChapters: readonly TaskChapter[],
+  fallbackChapterId?: number | null,
 ): number | undefined {
   if (activeMaterialId === propMaterialId && propChapterId !== undefined) {
     return propChapterId;
@@ -43,9 +44,14 @@ export function resolveMaterialChapterId(
   ) {
     return propChapterId;
   }
-  return taskChapters.find((c) =>
+  const fromTasks = taskChapters.find((c) =>
     c.tasks.some((t) => t.kind === "reading" && t.material_id === activeMaterialId),
   )?.id;
+  if (fromTasks !== undefined) return fromTasks;
+  if (typeof fallbackChapterId === "number" && fallbackChapterId > 0) {
+    return fallbackChapterId;
+  }
+  return undefined;
 }
 
 export function findReadingChapterTask(

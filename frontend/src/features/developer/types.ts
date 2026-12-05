@@ -26,6 +26,8 @@ export interface ExperienceChapter {
   accessible?: boolean;
   status: string;
   unlocked?: boolean;
+  earned_stars?: number;
+  threshold_stars?: number | null;
   required_done?: number;
   required_total?: number;
   completed?: boolean;

@@ -129,7 +129,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   background: linear-gradient(
     0deg,
     rgba(12, 29, 23, 0.9) 0%,
-    rgba(15, 35, 28, 0.54) 58%,
+    rgba(15, 35, 28, 0.82) calc(100% - 48px),
     transparent 100%
   );
   color: #fff6e2;
@@ -175,75 +175,53 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  margin-top: 10px;
-  padding: 8px 18px;
-  border: 1px solid rgba(226, 188, 114, 0.52);
-  border-radius: 8px;
-  background: linear-gradient(
-    180deg,
-    rgba(21, 47, 37, 0.86) 0%,
-    rgba(13, 31, 24, 0.92) 100%
-  );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow:
-    0 6px 18px rgba(6, 18, 13, 0.34),
-    inset 0 1px 0 rgba(255, 246, 224, 0.14);
+  margin-top: 4px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
   color: #f6db9a;
   font-size: 0.9375rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.08em;
   text-decoration: none;
-  transition:
-    background 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease;
+  text-shadow:
+    0 2px 8px rgba(6, 18, 13, 0.84),
+    0 1px 2px rgba(6, 18, 13, 0.72);
+  animation: welcome-prompt-pulse 2.4s ease-in-out infinite;
+  transition: color 0.16s ease;
 }
 .welcome-panel > button:hover,
 .welcome-panel > button:focus-visible {
-  background:
-    linear-gradient(
-      180deg,
-      rgba(230, 190, 118, 0.22) 0%,
-      rgba(230, 190, 118, 0.08) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(24, 54, 43, 0.9) 0%,
-      rgba(15, 36, 28, 0.94) 100%
-    );
-  border-color: rgba(244, 213, 145, 0.8);
-  color: #fff6dc;
+  background: transparent;
+  border-color: transparent;
+  color: #fff8e4;
   text-decoration: none;
-  outline: none;
-  box-shadow:
-    0 8px 20px rgba(6, 18, 13, 0.4),
-    inset 0 0 0 1px rgba(244, 213, 145, 0.42);
+  box-shadow: none;
+  animation: none;
+}
+.welcome-panel > button:focus-visible {
+  outline: 2px solid rgba(244, 213, 145, 0.85);
+  outline-offset: 4px;
 }
 .welcome-panel > button:active:not(:disabled) {
-  background: linear-gradient(
-    180deg,
-    rgba(17, 39, 31, 0.94) 0%,
-    rgba(11, 27, 21, 0.96) 100%
-  );
-  box-shadow: inset 0 1px 2px rgba(6, 18, 13, 0.3);
+  background: transparent;
+  box-shadow: none;
+  color: #ecd08c;
 }
 .welcome-loading {
   width: min(368px, 44vw);
-  margin: 0 0 4px auto;
-  padding: 11px 14px;
-  border: 1px solid rgba(214, 177, 102, 0.36);
-  border-radius: 10px;
-  background: linear-gradient(
-    180deg,
-    rgba(20, 44, 35, 0.84) 0%,
-    rgba(13, 31, 24, 0.9) 100%
-  );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow:
-    0 8px 22px rgba(6, 18, 13, 0.34),
-    inset 0 1px 0 rgba(255, 245, 222, 0.1);
+  margin: 0 0 6px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -329,7 +307,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   font-size: clamp(0.84rem, 1.05vw, 0.9rem);
   line-height: 1.4;
   color: #fff6e2;
-  text-shadow: none;
+  text-shadow:
+    0 2px 6px rgba(6, 18, 13, 0.82),
+    0 1px 2px rgba(6, 18, 13, 0.68);
 }
 .welcome-loading-stage {
   min-width: 0;
@@ -368,12 +348,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
     transform: translateY(0);
   }
 }
+@keyframes welcome-prompt-pulse {
+  0%,
+  100% {
+    opacity: 0.96;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
 @media (max-width: 560px) {
   .welcome-footer {
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
-    padding-inline: var(--safe-left) var(--safe-right);
+    padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
   }
   .welcome-footer .arrival-brand {
     max-width: 100%;
@@ -410,7 +399,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .welcome-footer {
+  .welcome-footer,
+  .welcome-panel > button {
     animation: none;
   }
   .welcome-progress-fill,
@@ -420,7 +410,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", keydown, true));
 }
 </style>
 <style>
-html[data-reduced-motion="true"] .arrival-welcome .welcome-footer {
+html[data-reduced-motion="true"] .arrival-welcome .welcome-footer,
+html[data-reduced-motion="true"] .arrival-welcome .welcome-panel > button {
   animation: none;
 }
 html[data-reduced-motion="true"] .arrival-welcome .welcome-progress-fill,

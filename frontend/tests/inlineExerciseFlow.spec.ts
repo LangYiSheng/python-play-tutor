@@ -3,8 +3,10 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { getDocument, type PDFDocumentLoadingTask } from "pdfjs-dist";
 import LessonWorkspace from "../src/features/learning/LessonWorkspace.vue";
+import ChapterGoals from "../src/features/ChapterGoals.vue";
 import { api, ApiError } from "../src/shared/api";
 import { mediaCache } from "../src/shared/mediaCache";
+import { activeCelebration } from "../src/shared/starCelebration";
 import { pdfCache } from "../src/shared/pdfCache";
 import { useSession } from "../src/shared/session";
 import { useUiPreferences } from "../src/shared/uiPreferences";
@@ -13,6 +15,7 @@ import type {
   StudentInsertedPagesPayload,
   SubmitInsertedPageResult,
 } from "../src/features/learning/insertedPagesApi";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 
 vi.mock("pdfjs-dist", () => ({
   getDocument: vi.fn(),
@@ -44,6 +47,7 @@ const pdfDocMock = {
 function createMaterial(id = 201) {
   return {
     id,
+    chapter_id: 30,
     title: "Python 变量与分支课件",
     kind: "presentation",
     status: "ready",
@@ -69,7 +73,6 @@ function createInsertedPage(
     knowledge_point_id: 11,
     knowledge_point_title: "变量与赋值",
     review_page_no: 2,
-    required: false,
     questions: [
       {
         id: "q-var-1",
@@ -322,7 +325,7 @@ describe("inline exercise living textbook flow", () => {
 
     // Participation reports only valid real slide page_ids (1001, 1002), never exercise IDs
     const participationPageIds = postSpy.mock.calls
-      .filter(([path]) => String(path).includes("/participation"))
+      .filter(([path]) => String(path) === "/chapter-tasks/reading/heartbeat")
       .map(([, body]) => (body as { page_id?: number; visible: boolean }).page_id);
     expect(participationPageIds.every((id) => id === 1001 || id === 1002)).toBe(
       true,
@@ -471,16 +474,17 @@ describe("inline exercise living textbook flow", () => {
     expect(playSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("lets a teacher with demo pass continue past an unanswered required page", async () => {
+  it("lets a teacher with demo pass continue past an unanswered inline exercise without submitting attempts", async () => {
     setupDefaultFetch();
     const session = useSession();
     session.user = { ...session.user!, town_preview: true };
     session.world = { ...session.world!, demo_pass: true };
-    vi.spyOn(api, "get").mockImplementation(async path => {
-      if (path.startsWith("/materials/201?")) return createMaterial();
-      if (path.includes("/inserted-pages")) return createInsertedPayload([createInsertedPage({ required: true, after_page_no: 1 })]);
-      if (path.includes("/narrations")) return { pages: [] };
-      return { available: true };
+    vi.spyOn(api, "get").mockImplementation(async (path) => {
+      if (path.startsWith("/materials/201?")) return createMaterial() as never;
+      if (path.includes("/inserted-pages"))
+        return createInsertedPayload([createInsertedPage({ after_page_no: 1 })]) as never;
+      if (path.includes("/narrations")) return { pages: [] } as never;
+      return { available: true } as never;
     });
     const post = vi.spyOn(api, "post");
     const wrapper = await mountWorkspace({ materialId: 201 });
@@ -490,28 +494,26 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
-    expect(post.mock.calls.some(([path]) => path.includes("/attempt"))).toBe(false);
+    expect(post.mock.calls.some(([path]) => path.includes("/submit") || path.includes("/attempt"))).toBe(false);
   });
 
-  it("blocks forward navigation on incomplete required exercises while allowing backward review, and marks skipped optional exercises as incomplete", async () => {
+  it("allows free forward navigation past incomplete inline exercises without required badges or gates, and marks skipped exercises as incomplete", async () => {
     setupDefaultFetch();
-    const requiredEx = createInsertedPage({
+    const firstEx = createInsertedPage({
       id: 601,
       after_page_no: 1,
-      title: "必答导言检测",
-      required: true,
+      title: "导言随堂检测",
     });
-    const optionalEx = createInsertedPage({
+    const secondEx = createInsertedPage({
       id: 602,
       after_page_no: 3,
       title: "选答巩固练习",
-      required: false,
     });
 
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
       if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
       if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([requiredEx, optionalEx]) as never;
+        return createInsertedPayload([firstEx, secondEx]) as never;
       if (path.startsWith("/materials/201/narrations"))
         return { pages: [] } as never;
       if (path.startsWith("/assistant/status"))
@@ -521,22 +523,21 @@ describe("inline exercise living textbook flow", () => {
 
     const wrapper = await mountWorkspace({ materialId: 201 });
 
-    // Advance from Slide 1 -> Required Exercise 601
+    // Advance from Slide 1 -> Exercise 601: no required badge, no gate notice, skip button available
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
-    expect(wrapper.get(".inline-exercise-required-badge").text()).toBe("必答");
-    expect(wrapper.find(".inline-skip-next").exists()).toBe(false);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("导言随堂检测");
+    expect(wrapper.find(".inline-exercise-required-badge").exists()).toBe(false);
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
+    expect(wrapper.find(".inline-skip-next").exists()).toBe(true);
 
-    // Attempt to click "下一页 PDF" without completing -> blocked with warm guidance
+    // Clicking Next advances freely to Slide 2 without gate blocking
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
-    expect(wrapper.get(".inline-exercise-gate-notice").text()).toContain(
-      "本页为必答随堂练习，请完成所有题目提交后继续学习下一页",
-    );
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
 
-    // Attempt to bypass via Quick Jump outline to Slide 3 -> still blocked on Exercise 601!
+    // Quick Jump outline jumps freely to Slide 3
     const outlineTab = wrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("快速跳转"))!;
@@ -546,56 +547,21 @@ describe("inline exercise living textbook flow", () => {
       .find((b) => b.text().includes("赋值语句"))!;
     await slide3Btn.trigger("click");
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言检测");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
 
-    // Backward navigation to Slide 1 IS allowed
-    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    // Advance Slide 3 -> Exercise 602 and skip to Slide 4
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("选答巩固练习");
+    await wrapper.get(".inline-skip-next").trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
 
-    // Now simulate starting at Slide 3 and skipping Optional Exercise 602
-    wrapper.unmount();
-    mounted.pop();
-
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-      if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([optionalEx]) as never;
-      if (path.startsWith("/materials/201/narrations"))
-        return { pages: [] } as never;
-      if (path.startsWith("/assistant/status"))
-        return { available: true, reason: "" } as never;
-      throw new Error(`Unexpected api.get: ${path}`);
-    });
-    const optionalOnlyWrapper = await mountWorkspace({
-      materialId: 201,
-      initialPage: 3,
-    });
-
-    // Advance Slide 3 -> Optional Exercise 602
-    await optionalOnlyWrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(optionalOnlyWrapper.get(".inline-exercise-card").text()).toContain(
-      "选答巩固练习",
-    );
-
-    // Skip via secondary button "暂不作答，继续下一页" -> enters Slide 4
-    await optionalOnlyWrapper.get(".inline-skip-next").trigger("click");
-    await flushPromises();
-    expect(optionalOnlyWrapper.find(".inline-exercise-card").exists()).toBe(
-      false,
-    );
-    expect(optionalOnlyWrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
-
-    // Outline marks skipped optional exercise as incomplete ("未完成"), while bottom pagination stays free of LessonProgressBar
-    expect(optionalOnlyWrapper.find(".lesson-progress-bar").exists()).toBe(false);
-    await optionalOnlyWrapper
-      .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
-      .trigger("click");
+    // Outline marks skipped exercises as incomplete ("未完成"), while bottom pagination stays free of LessonProgressBar
+    expect(wrapper.find(".lesson-progress-bar").exists()).toBe(false);
     expect(
-      optionalOnlyWrapper.get(".support-outline-exercise-btn").text(),
+      wrapper.findAll(".support-outline-exercise-btn")[1]!.text(),
     ).toContain("未完成");
   });
 
@@ -862,6 +828,7 @@ describe("inline exercise living textbook flow", () => {
       material_id: 201,
       page_no: 2,
       inline_exercise: {
+        chapter_id: 30,
         inserted_page_id: 501,
         question_id: "q-ask-1",
       },
@@ -1140,20 +1107,14 @@ describe("inline exercise living textbook flow", () => {
     });
     await flushPromises();
 
-    // Required Exercise 502 MUST remain incomplete & locked!
+    // Exercise 502 MUST remain incomplete!
     expect(wrapper.get(".inline-exercise-card").text()).toContain("必答核心门禁");
     expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain(
       "0 / 1 题已完成",
     );
     expect(wrapper.find(".inline-continue-next").exists()).toBe(false);
 
-    // Clicking Next is still blocked by Required Exercise 502's gate
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答核心门禁");
-    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(true);
-
-    // Meanwhile Optional Exercise 501 WAS accurately updated to "correct"
+    // Meanwhile Exercise 501 WAS accurately updated to "correct"
     const updatedBadges = wrapper.findAll(".support-outline-state-badge");
     expect(updatedBadges[0]!.attributes("data-state")).toBe("correct");
     expect(updatedBadges[1]!.attributes("data-state")).toBe("unanswered");
@@ -1213,48 +1174,44 @@ describe("inline exercise living textbook flow", () => {
     await flushPromises();
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
 
-    // Retry succeeds -> error banner clears and target Slide 3 is intercepted by Required Exercise 601!
+    // Retry succeeds -> error banner clears and target Slide 3 restores cleanly (no gate block!)
     fail503 = false;
     await retryBtn.trigger("click");
     await flushPromises();
 
     expect(wrapper.find(".inserted-pages-error-banner").exists()).toBe(false);
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").text()).toContain(
-      "本页为必答随堂练习",
-    );
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
 
     wrapper.unmount();
     mounted.pop();
 
-    // Part B: Late-arriving /inserted-pages response defers restored position and pauses participation sampling until gate confirmation
+    // Part B: Late-arriving /inserted-pages response defers restored position and pauses participation sampling until hydrated
     vi.useFakeTimers();
     try {
       const session = useSession();
       session.taskChapters = [
-        {
+        makeTaskChapter({
           id: 30,
           title: "第一章",
           order_index: 1,
           completed: false,
           tasks: [
-            {
+            makeChapterTask({
               id: "reading:30:201",
               material_id: 201,
               title: "Python 变量与分支课件",
               kind: "reading",
               required: true,
               completed: false,
-              locked: false,
-              lock_reason: null,
               current: 0,
               total: 4,
               unit: "页",
               visited_pages: [],
               visited_page_ids: [],
-            },
+            }),
           ],
-        },
+        }),
       ];
       sessionStorage.clear();
       sessionStorage.setItem("read:9:4:material-201", "2");
@@ -1289,87 +1246,38 @@ describe("inline exercise living textbook flow", () => {
       await flushPromises();
 
       // While /inserted-pages is still loading:
-      // 1) Restored post-gate Slide 3 is NOT shown prematurely (held safely at Slide 1)
-      // 2) Forward navigation is disabled
-      // 3) ZERO participation heartbeats are emitted (never marks post-gate Slide 3 as read!)
+      // 1) Restored Slide 3 is deferred safely at Slide 1
+      // 2) Forward navigation is disabled until hydrated
+      // 3) ZERO participation heartbeats are emitted prematurely
       expect(lateWrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
       expect(
         lateWrapper.get('[aria-label="下一页"]').attributes("disabled"),
       ).toBeDefined();
       const participationCallsBeforeGate = postSpy.mock.calls.filter(([path]) =>
-        String(path).includes("/participation"),
+        String(path) === "/chapter-tasks/reading/heartbeat",
       );
       expect(participationCallsBeforeGate).toHaveLength(0);
 
-      // Late response arrives with incomplete required exercise after Slide 1
+      // Late response arrives -> deferred Slide 3 is restored and sampled!
       resolveLateInserted(createInsertedPayload([requiredEx]));
       await flushPromises();
       await vi.advanceTimersByTimeAsync(2000);
       await flushPromises();
 
-      expect(lateWrapper.get(".inline-exercise-card").text()).toContain(
-        "必答导言门禁",
-      );
-      expect(lateWrapper.get(".inline-exercise-gate-notice").text()).toContain(
-        "本页为必答随堂练习",
-      );
-      const postGatePageHeartbeats = postSpy.mock.calls
-        .filter(([path]) => String(path).includes("/participation"))
+      expect(lateWrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+      const restoredHeartbeats = postSpy.mock.calls
+        .filter(([path]) => String(path) === "/chapter-tasks/reading/heartbeat")
         .map(([, body]) => (body as { page_id?: number }).page_id);
-      expect(postGatePageHeartbeats).not.toContain(1003);
+      expect(restoredHeartbeats).toContain(1003);
 
       lateWrapper.unmount();
       mounted.pop();
-
-      // Part C: When /inserted-pages resolves WITHOUT a blocking required exercise, deferred Slide 3 IS restored and then sampled
-      postSpy.mockClear();
-      sessionStorage.clear();
-      sessionStorage.setItem("read:9:4:material-201", "2");
-      sessionStorage.setItem("read:9:4:material-201:pdf", "3");
-      let resolveUnblockedInserted!: (payload: StudentInsertedPagesPayload) => void;
-      vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-        if (path.startsWith("/materials/201/inserted-pages")) {
-          return new Promise<StudentInsertedPagesPayload>((resolve) => {
-            resolveUnblockedInserted = resolve;
-          }) as never;
-        }
-        if (path.startsWith("/materials/201/narrations"))
-          return { pages: [] } as never;
-        if (path.startsWith("/assistant/status"))
-          return { available: true, reason: "" } as never;
-        throw new Error(`Unexpected api.get: ${path}`);
-      });
-
-      const unblockedWrapper = mount(LessonWorkspace, {
-        attachTo: document.body,
-        props: { materialId: 201, chapterId: 30 },
-        global: { plugins: [pinia] },
-      });
-      mounted.push(unblockedWrapper);
-      await flushPromises();
-      await vi.advanceTimersByTimeAsync(1500);
-      await flushPromises();
-      expect(unblockedWrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
-      expect(
-        postSpy.mock.calls.filter(([path]) => String(path).includes("/participation")),
-      ).toHaveLength(0);
-
-      resolveUnblockedInserted(createInsertedPayload([]));
-      await flushPromises();
-      await vi.advanceTimersByTimeAsync(1500);
-      await flushPromises();
-      expect(unblockedWrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-      const restoredHeartbeats = postSpy.mock.calls
-        .filter(([path]) => String(path).includes("/participation"))
-        .map(([, body]) => (body as { page_id?: number }).page_id);
-      expect(restoredHeartbeats).toContain(1003);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("enforces required exercise gates across citations, restored positions, and forward review_page_no backtracks", async () => {
+  it("supports saved position restore, citations, and review_page_no backtracks freely without gate blocking", async () => {
     const encoder = new TextEncoder();
     vi.stubGlobal(
       "fetch",
@@ -1400,16 +1308,15 @@ describe("inline exercise living textbook flow", () => {
       }),
     );
 
-    const requiredEx = createInsertedPage({
+    const inlineEx = createInsertedPage({
       id: 601,
       after_page_no: 1,
-      review_page_no: 3, // Forward review_page_no AFTER after_page_no (1)!
-      title: "必答导言门禁",
-      required: true,
+      review_page_no: 3,
+      title: "导言随堂练习",
       questions: [
         {
           id: "q-gate-1",
-          title: "导言必答题",
+          title: "导言第一题",
           kind: "single_choice",
           prompt: "请选择正确项",
           options: ["A", "B"],
@@ -1426,22 +1333,12 @@ describe("inline exercise living textbook flow", () => {
           attempt_count: 1,
           ever_correct: false,
         },
-        {
-          id: "q-gate-2",
-          title: "导言第二题",
-          kind: "boolean",
-          prompt: "请判断",
-          options: [],
-          latest_attempt: null,
-          attempt_count: 0,
-          ever_correct: false,
-        },
       ],
       progress: {
-        total_questions: 2,
+        total_questions: 1,
         answered_questions: 1,
         correct_questions: 0,
-        completed: false,
+        completed: true,
         all_correct: false,
         has_wrong: true,
       },
@@ -1450,7 +1347,7 @@ describe("inline exercise living textbook flow", () => {
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
       if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
       if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([requiredEx]) as never;
+        return createInsertedPayload([inlineEx]) as never;
       if (path.startsWith("/materials/201/narrations"))
         return { pages: [] } as never;
       if (path === "/assistant/status")
@@ -1462,15 +1359,21 @@ describe("inline exercise living textbook flow", () => {
       return { id: "ok" } as never;
     });
 
-    // 1) Saved local position at Slide 4 cannot bypass incomplete Required Exercise 601
+    // 1) Saved local position at Slide 4 restores directly
     sessionStorage.setItem("read:9:4:material-201", "3");
     sessionStorage.setItem("read:9:4:material-201:pdf", "4");
 
     const wrapper = await mountWorkspace({ materialId: 201 });
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
 
-    // 2) Forward review_page_no (Slide 3 > Exercise 601 after Slide 1) allows single-page temporary review ONLY
+    // 2) Entering Exercise 601 and clicking review_page_no jumps to Slide 3 with backtrack banner
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((t) => t.text().includes("快速跳转"))!
+      .trigger("click");
+    await wrapper.get(".support-outline-exercise-btn").trigger("click");
+    await flushPromises();
     await wrapper.get(".inline-action-review").trigger("click");
     await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
@@ -1479,26 +1382,7 @@ describe("inline exercise living textbook flow", () => {
       "返回刚才的练习页重做",
     );
 
-    // Clicking "下一页 PDF" (toward Slide 4) from temporary forward review is intercepted back to Required Exercise 601!
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
-
-    // Re-enter forward review on Slide 3 and dismiss banner -> also calibrated back to Required Exercise 601!
-    await wrapper.get(".inline-action-review").trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    await wrapper.get(".review-backtrack-close").trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
-
-    // 3) Go back to Slide 1 and click same-material assistant citation to Slide 4 -> intercepted by Required Exercise 601!
-    await wrapper.get('[aria-label="上一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
-
+    // 3) Clicking assistant citation to Slide 4 jumps directly to Slide 4
     await wrapper
       .findAll('[role="tab"]')
       .find((t) => t.text().includes("图书管理员"))!
@@ -1511,12 +1395,17 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".citation").trigger("click");
     await flushPromises();
 
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("必答导言门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
   });
 
   it("deterministically recomputes page progress on idempotent replay or out-of-order receipts without regressing 2/2 or inflating attempt_count", async () => {
     setupDefaultFetch();
+    const session = useSession();
+    session.taskChapters = [makeTaskChapter({ id: 30, title: "第一章", order_index: 1, tasks: [
+      makeChapterTask({ id: "reading:30:201", title: "课件", material_id: 201, kind: "reading", stars: 0 }),
+    ] })];
+    vi.spyOn(session, "refreshTasks").mockResolvedValue(undefined);
     const exercise = createInsertedPage({
       id: 501,
       after_page_no: 2,
@@ -1542,6 +1431,10 @@ describe("inline exercise living textbook flow", () => {
           q1Submits += 1;
           // Both initial submit and idempotent replay return the cached 1/2 snapshot!
           return {
+            inline_exercise_answered: 1,
+            inline_exercise_correct: 1,
+            chapter_stars_earned: 1,
+            reading_stars: 1,
             attempt: {
               id: "att-q1-1",
               attempt_no: 1,
@@ -1568,6 +1461,10 @@ describe("inline exercise living textbook flow", () => {
           } satisfies SubmitInsertedPageResult as never;
         }
         return {
+          inline_exercise_answered: 2,
+          inline_exercise_correct: 2,
+          chapter_stars_earned: 3,
+          reading_stars: 3,
           attempt: {
             id: "att-q2-1",
             attempt_no: 1,
@@ -1626,6 +1523,8 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-question-submit-bar button").trigger("click");
     await flushPromises();
     expect(q1Submits).toBe(2);
+    expect(session.taskChapters[0]!.tasks[0]).toMatchObject({ stars: 3, inline_exercise_answered: 2, inline_exercise_correct: 2 });
+    expect(session.taskChapters[0]!.earned_stars).toBe(3);
 
     // Must NOT regress from 2/2 to 1/2, must keep continue button unlocked, and attempt_count must remain 1!
     expect(wrapper.get(".inline-exercise-progress-pill").text()).toContain(
@@ -1676,7 +1575,7 @@ describe("inline exercise living textbook flow", () => {
     expect(sessionStorage.getItem("read:9:4:material-201:insertedPage")).toBe(
       "501",
     );
-    expect(sessionStorage.getItem("read:9:4:material-201:draft:501")).toContain(
+    expect(sessionStorage.getItem("read:9:4:material-201:draft:30:501")).toContain(
       "2fast",
     );
 
@@ -1909,6 +1808,7 @@ describe("inline exercise living textbook flow", () => {
       "我自己写了一半的问题：为什么 9val 不合法？",
     );
     expect(sentPayloads[0]!.state.inline_exercise).toEqual({
+      chapter_id: 30,
       inserted_page_id: 501,
       question_id: "q-keep-draft",
     });
@@ -2103,7 +2003,7 @@ describe("inline exercise living textbook flow", () => {
       const postSpy = vi
         .spyOn(api, "post")
         .mockImplementation(async (path: string, body: unknown) => {
-          if (path.includes("/participation")) {
+          if (path === "/chapter-tasks/reading/heartbeat") {
             const now = Date.now();
             const hb = body as { page_id?: number; visible: boolean };
             const elapsed = (now - lastServerTimestamp) / 1000;
@@ -2149,18 +2049,18 @@ describe("inline exercise living textbook flow", () => {
 
       // Before taskChapters loads, no participation call yet
       expect(
-        postSpy.mock.calls.filter(([p]) => String(p).includes("/participation")),
+        postSpy.mock.calls.filter(([p]) => String(p) === "/chapter-tasks/reading/heartbeat"),
       ).toHaveLength(0);
 
       // Async taskChapters arrives with pages [1, 2] already visited!
       session.taskChapters = [
-        {
+        makeTaskChapter({
           id: 30,
           title: "第一章 变量与分支",
           order_index: 1,
           completed: false,
           tasks: [
-            {
+            makeChapterTask({
               id: "reading:30:201",
               material_id: 201,
               title: "Python 变量与分支课件",
@@ -2168,31 +2068,34 @@ describe("inline exercise living textbook flow", () => {
               required: true,
               rule: { scope: "all" },
               completed: false,
-              locked: false,
-              lock_reason: null,
               current: 2,
               total: 4,
               unit: "页",
               visited_pages: [1, 2],
               visited_page_ids: [1001, 1002],
-            },
+            }),
           ],
-        },
+        }),
       ];
       await flushPromises();
 
       // Immediately activated participation for chapter 30, material 201!
       expect(
-        postSpy.mock.calls.filter(([p]) =>
-          String(p).includes("/chapters/30/materials/201/participation"),
-        ).length,
+        postSpy.mock.calls.filter(([p, body]) => {
+          const b = body as { chapter_id?: number; material_id?: number };
+          return (
+            String(p) === "/chapter-tasks/reading/heartbeat" &&
+            b.chapter_id === 30 &&
+            b.material_id === 201
+          );
+        }).length,
       ).toBeGreaterThanOrEqual(1);
 
-      // Refactored ChapterGoals shows concise header, inline requirement (no details > 完成要求), and KP read statuses!
+      // Refactored ChapterGoals shows concise header, star rating, inline requirement, and KP read statuses!
       const goalsNav = wrapper.get(".activity-reading-goals");
       expect(goalsNav.find("details").exists()).toBe(false);
-      expect(goalsNav.text()).toContain("必读 0 / 1 份");
-      expect(goalsNav.text()).toContain("要求：整份阅读");
+      expect(goalsNav.text()).toContain("主线课件");
+      expect(goalsNav.text()).toContain("范围：整份阅读");
       const kpItems = goalsNav.findAll(".chapter-goal-kp-item");
       expect(kpItems).toHaveLength(2);
       // KP 11 covers pages [2, 3]; visited_pages is [1, 2] -> "已看 1/2 页"
@@ -2256,7 +2159,7 @@ describe("inline exercise living textbook flow", () => {
         .find((t) => t.text().includes("学习目标"))!
         .trigger("click");
       expect(wrapper.get(".activity-reading-goals").text()).toContain(
-        "必读 1 / 1 份 · 已完成",
+        "主线课件",
       );
       expect(
         wrapper.findAll(".chapter-goal-kp-read-badge").map((b) => b.text()),
@@ -2418,28 +2321,26 @@ describe("inline exercise living textbook flow", () => {
     setupDefaultFetch();
     const session = useSession();
     session.taskChapters = [
-      {
+      makeTaskChapter({
         id: 30,
         title: "第一章",
         order_index: 1,
         completed: false,
         tasks: [
-          {
+          makeChapterTask({
             id: "reading:30:201",
             material_id: 201,
             title: "Python 变量与分支课件",
             kind: "reading",
             required: true,
             completed: false,
-            locked: false,
-            lock_reason: null,
             current: 3,
             total: 4,
             unit: "页",
             visited_pages: [1, 2, 3],
-          },
+          }),
         ],
-      },
+      }),
     ];
 
     // Ex 801 (KP 11): Question 1 corrected on 2nd attempt (first attempt wrong!), Question 2 currently wrong!
@@ -2575,7 +2476,7 @@ describe("inline exercise living textbook flow", () => {
 
     // Participation calls only ever carried valid slide page_id (1001)
     const reportedIds = postSpy.mock.calls
-      .filter(([p]) => String(p).includes("/participation"))
+      .filter(([p]) => String(p) === "/chapter-tasks/reading/heartbeat")
       .map(([, b]) => (b as { page_id?: number }).page_id);
     expect(reportedIds.every((id) => id === 1001)).toBe(true);
 
@@ -2669,13 +2570,13 @@ describe("inline exercise living textbook flow", () => {
       setupDefaultFetch();
       const session = useSession();
       session.taskChapters = [
-        {
+        makeTaskChapter({
           id: 30,
           title: "第一章",
           order_index: 1,
           completed: false,
           tasks: [
-            {
+            makeChapterTask({
               id: "reading:30:201",
               material_id: 201,
               title: "Python 变量与分支课件",
@@ -2683,16 +2584,14 @@ describe("inline exercise living textbook flow", () => {
               required: true,
               rule: { scope: "all" },
               completed: false,
-              locked: false,
-              lock_reason: null,
               current: 3,
               total: 4,
               unit: "页",
               visited_pages: [1, 2, 3],
               visited_page_ids: [1001, 1002, 1003],
-            },
+            }),
           ],
-        },
+        }),
       ];
 
       vi.spyOn(api, "get").mockImplementation(async (path: string) => {
@@ -2728,7 +2627,7 @@ describe("inline exercise living textbook flow", () => {
       }[] = [];
 
       vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
-        if (path.includes("/participation")) {
+        if (path === "/chapter-tasks/reading/heartbeat") {
           const now = Date.now();
           const hb = body as {
             page_id?: number;
@@ -2834,7 +2733,7 @@ describe("inline exercise living textbook flow", () => {
 
       let delayNextLeaveMs = 0;
       vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
-        if (path.includes("/participation")) {
+        if (path === "/chapter-tasks/reading/heartbeat") {
           const hb = body as {
             page_id?: number;
             visible: boolean;
@@ -3011,10 +2910,14 @@ describe("inline exercise living textbook flow", () => {
 
       const postSpy = vi
         .spyOn(api, "post")
-        .mockImplementation(async (path: string) => {
+        .mockImplementation(async (path: string, body: unknown) => {
           if (path === "/assistant/sessions")
             return { id: "sess-cite-b" } as never;
-          if (path.includes("/chapters/30/materials/201/participation")) {
+          if (
+            path === "/chapter-tasks/reading/heartbeat" &&
+            (body as { chapter_id?: number; material_id?: number }).chapter_id === 30 &&
+            (body as { chapter_id?: number; material_id?: number }).material_id === 201
+          ) {
             return {
               id: "reading:30:201",
               material_id: 201,
@@ -3060,29 +2963,27 @@ describe("inline exercise living textbook flow", () => {
       await wrapper.get(".lesson-summary-jump-unread").trigger("click");
       await flushPromises();
       session.taskChapters = [
-        {
+        makeTaskChapter({
           id: 30,
           title: "第一章",
           order_index: 1,
           completed: false,
           tasks: [
-            {
+            makeChapterTask({
               id: "reading:30:201",
               material_id: 201,
               title: "Python 变量与分支课件",
               kind: "reading",
               required: true,
               completed: false,
-              locked: false,
-              lock_reason: null,
               current: 2,
               total: 4,
               unit: "页",
               visited_pages: [1, 2],
               visited_page_ids: [1001, 1002],
-            },
+            }),
           ],
-        },
+        }),
       ];
       await flushPromises();
 
@@ -3113,8 +3014,9 @@ describe("inline exercise living textbook flow", () => {
         .trigger("click");
       expect(wrapper.findAll(".support-outline-read-state")).toHaveLength(0);
       expect(
-        postSpy.mock.calls.some(([p]) =>
-          String(p).includes("/materials/202/participation"),
+        postSpy.mock.calls.some(([p, body]) =>
+          String(p) === "/chapter-tasks/reading/heartbeat" &&
+          (body as { material_id?: number }).material_id === 202,
         ),
       ).toBe(false);
 
@@ -3363,7 +3265,7 @@ describe("inline exercise living textbook flow", () => {
     await flushPromises();
 
     const savedBeforeReceipt = JSON.parse(
-      sessionStorage.getItem("read:9:4:material-201:draft:501") ?? "{}",
+      sessionStorage.getItem("read:9:4:material-201:draft:30:501") ?? "{}",
     ) as Record<string, { answer: string; idempotencyKey: string }>;
     const keyB = savedBeforeReceipt["q-race-1"]?.idempotencyKey;
     expect(savedBeforeReceipt["q-race-1"]?.answer).toBe("2fast");
@@ -3400,7 +3302,7 @@ describe("inline exercise living textbook flow", () => {
 
     // Persisted draft B in sessionStorage AND active radio selection MUST remain intact!
     const savedAfterReceipt = JSON.parse(
-      sessionStorage.getItem("read:9:4:material-201:draft:501") ?? "{}",
+      sessionStorage.getItem("read:9:4:material-201:draft:30:501") ?? "{}",
     ) as Record<string, { answer: string; idempotencyKey: string }>;
     expect(savedAfterReceipt["q-race-1"]).toEqual({
       answer: "2fast",
@@ -3418,29 +3320,27 @@ describe("inline exercise living textbook flow", () => {
 
     const session = useSession();
     session.taskChapters = [
-      {
+      makeTaskChapter({
         id: 30,
         title: "第一章",
         order_index: 1,
         completed: false,
         tasks: [
-          {
+          makeChapterTask({
             id: "reading:30:201",
             material_id: 201,
             title: "Python 变量与分支课件",
             kind: "reading",
             required: true,
             completed: false,
-            locked: false,
-            lock_reason: null,
             current: 2,
             total: 4,
             unit: "页",
             visited_pages: [1, 2],
             visited_page_ids: [1001, 1002],
-          },
+          }),
         ],
-      },
+      }),
     ];
 
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
@@ -4222,5 +4122,463 @@ describe("inline exercise living textbook flow", () => {
     await wrapper.get(".inline-action-review").trigger("click");
     await flushPromises();
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+  });
+
+  it("forwards explicit chapterId prop in inline_exercise.chapter_id when asking assistant on a multi-chapter material", async () => {
+    const encoder = new TextEncoder();
+    const sentMessages: Array<{ message: string; state: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/assistant/sessions/sess-ch42/messages")) {
+          sentMessages.push(JSON.parse(String(init?.body ?? "{}")));
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    'event: meta\ndata: {"request_id":"req-ch42","revision":1}\n\nevent: token\ndata: {"text":"先看首字符规则。"}\n\n',
+                  ),
+                );
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    const exercise = createInsertedPage({
+      questions: [
+        {
+          id: "q-ch42",
+          title: "标识符规则",
+          kind: "single_choice",
+          prompt: "选出合法变量名",
+          options: ["user_name", "2fast"],
+          latest_attempt: {
+            id: "att-42",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: "2fast",
+            is_correct: false,
+            status: "wrong_answer",
+            feedback: { status: "wrong_answer", detail: "请再检查首字符" },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          attempt_count: 1,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 1,
+        correct_questions: 0,
+        completed: true,
+        all_correct: false,
+        has_wrong: true,
+      },
+    });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages")) {
+        expect(path).toContain("chapter_id=42");
+        return createInsertedPayload([exercise]) as never;
+      }
+      if (path.startsWith("/materials/201/narrations")) return { pages: [] } as never;
+      if (path === "/assistant/status") return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected GET ${path}`);
+    });
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path === "/assistant/sessions") return { id: "sess-ch42" } as never;
+      return { id: "ok" } as never;
+    });
+
+    // Material's own chapter_id is 30, but opened under explicit chapterId 42
+    const wrapper = await mountWorkspace({ materialId: 201, chapterId: 42, initialPage: 2 });
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get(".inline-action-ask").trigger("click");
+    await flushPromises();
+    await wrapper.get("form.assistant-composer").trigger("submit");
+    await flushPromises();
+
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]!.state.inline_exercise).toEqual({
+      chapter_id: 42,
+      inserted_page_id: 501,
+      question_id: "q-ch42",
+    });
+  });
+
+  it("never calls /inserted-pages or blocks page turning for text reference materials", async () => {
+    const getSpy = vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/305/inserted-pages")) {
+        throw new ApiError(422, "仅支持 PDF 或课件插入随堂测");
+      }
+      if (path.startsWith("/materials/305/narrations")) {
+        return { pages: [] } as never;
+      }
+      if (path.startsWith("/materials/305")) {
+        return {
+          id: 305,
+          chapter_id: 30,
+          title: "Python 语法速查文本",
+          kind: "text",
+          status: "ready",
+          media_url: null,
+          pages: [
+            { id: 3001, page_no: 1, title: "第一页：变量", text: "变量用于绑定对象。" },
+            { id: 3002, page_no: 2, title: "第二页：分支", text: "if 语句按条件分流。" },
+            { id: 3003, page_no: 3, title: "第三页：循环", text: "for 循环遍历序列。" },
+          ],
+        } as never;
+      }
+      if (path === "/assistant/status") return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected GET ${path}`);
+    });
+    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
+
+    const wrapper = mount(LessonWorkspace, {
+      props: { materialId: 305, chapterId: 30 },
+      global: { plugins: [pinia] },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    expect(getSpy.mock.calls.some(([p]) => p.includes("/inserted-pages"))).toBe(false);
+    expect(wrapper.find(".inserted-pages-error-banner").exists()).toBe(false);
+    expect(wrapper.text()).toContain("变量用于绑定对象。");
+
+    const nextBtn = wrapper.get('[aria-label="下一页"]');
+    expect((nextBtn.element as HTMLButtonElement).disabled).toBe(false);
+    await nextBtn.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("if 语句按条件分流。");
+
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("for 循环遍历序列。");
+
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("if 语句按条件分流。");
+  });
+
+  it("isolates inline exercise drafts, retry idempotency keys, and errors across chapters sharing the same material", async () => {
+    setupDefaultFetch();
+    const freshExercise = () =>
+      createInsertedPage({
+        id: 501,
+        after_page_no: 2,
+        questions: [
+          {
+            id: "q-shared-1",
+            title: "共享课件随堂题",
+            kind: "single_choice",
+            prompt: "下列哪一项是合法变量名？",
+            options: ["user_name", "2fast"],
+            latest_attempt: null,
+            attempt_count: 0,
+            ever_correct: false,
+          },
+        ],
+        progress: {
+          total_questions: 1,
+          answered_questions: 0,
+          correct_questions: 0,
+          completed: false,
+          all_correct: false,
+          has_wrong: false,
+        },
+      });
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages")) {
+        return createInsertedPayload([freshExercise()]) as never;
+      }
+      if (path.startsWith("/materials/201/narrations")) return { pages: [] } as never;
+      if (path === "/assistant/status") return { available: true, reason: "" } as never;
+      throw new Error(`Unexpected GET ${path}`);
+    });
+
+    const submitPayloads: Array<{ chapter_id?: number; answer: unknown; idempotency_key: string }> = [];
+    let failFirstCh30 = true;
+    vi.spyOn(api, "post").mockImplementation(async (path: string, body?: unknown) => {
+      if (path === "/materials/201/inserted-pages/501/submit") {
+        const payload = body as { chapter_id?: number; answer: unknown; idempotency_key: string };
+        submitPayloads.push(payload);
+        if (payload.chapter_id === 30 && failFirstCh30) {
+          failFirstCh30 = false;
+          throw new Error("网络抖动，提交失败");
+        }
+        return {
+          attempt: {
+            id: `att-${payload.chapter_id}`,
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: payload.answer,
+            is_correct: payload.answer === "user_name",
+            status: payload.answer === "user_name" ? "accepted" : "wrong_answer",
+            feedback: {
+              status: payload.answer === "user_name" ? "accepted" : "wrong_answer",
+              detail: payload.answer === "user_name" ? "回答正确" : "回答错误",
+            },
+            created_at: "2026-12-01T00:00:00Z",
+            inserted_page_id: 501,
+            question_id: "q-shared-1",
+          },
+          review_page_no: 2,
+          knowledge_point_id: 11,
+          knowledge_point_title: "变量与赋值",
+          page_progress: {
+            total_questions: 1,
+            answered_questions: 1,
+            correct_questions: payload.answer === "user_name" ? 1 : 0,
+            completed: true,
+            all_correct: payload.answer === "user_name",
+            has_wrong: payload.answer !== "user_name",
+          },
+        } as never;
+      }
+      return { id: "ok" } as never;
+    });
+
+    // Open material 201 under Chapter 30, navigate to Exercise 501
+    const wrapper = await mountWorkspace({ materialId: 201, chapterId: 30, initialPage: 2 });
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+
+    // Select "2fast" in Ch 30 and hit network failure -> draft & retry key stored under draft:30:501
+    await wrapper.get('input[value="2fast"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("网络抖动，提交失败");
+    const ch30Key = submitPayloads[0]!.idempotency_key;
+    expect(sessionStorage.getItem("read:9:4:material-201:draft:30:501")).toContain("2fast");
+
+    // Switch same material to Chapter 31 -> must NOT leak Ch 30's draft or error!
+    await wrapper.setProps({ chapterId: 31 });
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect((wrapper.get('input[value="2fast"]').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.text()).not.toContain("网络抖动，提交失败");
+
+    // Answer & submit in Ch 31 -> separate idempotency key & chapter_id: 31, Ch 30 draft untouched
+    await wrapper.get('input[value="user_name"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    expect(submitPayloads[1]!.chapter_id).toBe(31);
+    expect(submitPayloads[1]!.idempotency_key).not.toBe(ch30Key);
+    expect(sessionStorage.getItem("read:9:4:material-201:draft:30:501")).toContain("2fast");
+
+    // Switch back to Chapter 30 -> Ch 30's unsubmitted draft & retry key are still intact!
+    await wrapper.setProps({ chapterId: 30 });
+    await flushPromises();
+    expect((wrapper.get('input[value="2fast"]').element as HTMLInputElement).checked).toBe(true);
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+    expect(submitPayloads[2]!.chapter_id).toBe(30);
+    expect(submitPayloads[2]!.idempotency_key).toBe(ch30Key);
+  });
+
+  it("updates ChapterGoals inline quiz count immediately on submit, resists stale in-flight heartbeats, and displays clear 3-star criteria with maxed badge", async () => {
+    setupDefaultFetch();
+    const session = useSession();
+    session.taskChapters = [
+      makeTaskChapter({
+        id: 30,
+        title: "第一章 变量与分支",
+        order_index: 1,
+        earned_stars: 1,
+        threshold_stars: 3,
+        boss_unlocked: false,
+        tasks: [
+          makeChapterTask({
+            id: "reading:30:201",
+            material_id: 201,
+            title: "Python 变量与分支课件",
+            kind: "reading",
+            stars: 1,
+            max_stars: 3,
+            current: 4,
+            total: 4,
+            unit: "页",
+            visited_pages: [1, 2, 3, 4],
+            visited_page_ids: [1001, 1002, 1003, 1004],
+            inline_exercise_total: 1,
+            inline_exercise_answered: 0,
+            inline_exercise_correct: 0,
+            next_star_hint: "再答对 1 道随堂小测升至 3★",
+          }),
+        ],
+      }),
+    ];
+
+    const page501 = createInsertedPage({
+      id: 501,
+      after_page_no: 2,
+      title: "随堂小测",
+      questions: [
+        {
+          id: "q-instant-1",
+          title: "变量命名",
+          kind: "single_choice",
+          prompt: "合法变量名是？",
+          options: ["user_name", "2fast"],
+          latest_attempt: null,
+          attempt_count: 0,
+          ever_correct: false,
+        },
+      ],
+      progress: {
+        total_questions: 1,
+        answered_questions: 0,
+        correct_questions: 0,
+        completed: false,
+        all_correct: false,
+        has_wrong: false,
+      },
+    });
+
+    let resolveSlowHeartbeat: ((value: unknown) => void) | undefined;
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+      if (path.startsWith("/materials/201/inserted-pages"))
+        return createInsertedPayload([page501]) as never;
+      if (path.startsWith("/materials/201/narrations")) return { pages: [] } as never;
+      if (path.startsWith("/assistant/status")) return { available: true, reason: "" } as never;
+      if (path.startsWith("/chapter-tasks")) return { chapters: session.taskChapters } as never;
+      throw new Error(`Unexpected api.get: ${path}`);
+    });
+    vi.spyOn(api, "post").mockImplementation((path: string) => {
+      if (path === "/chapter-tasks/reading/heartbeat") {
+        // Hold the initial heartbeat in-flight so it resolves AFTER inline submit with stale 0/1 count!
+        return new Promise((resolve) => {
+          resolveSlowHeartbeat = resolve;
+        }) as never;
+      }
+      if (path === "/materials/201/inserted-pages/501/submit") {
+        const result: SubmitInsertedPageResult = {
+          attempt: {
+            id: "att-instant-1",
+            attempt_no: 2,
+            is_first_attempt: false,
+            answer: "user_name",
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-05T00:00:00Z",
+            inserted_page_id: 501,
+            question_id: "q-instant-1",
+          },
+          review_page_no: 2,
+          knowledge_point_id: 11,
+          knowledge_point_title: "变量与赋值",
+          page_progress: {
+            total_questions: 1,
+            answered_questions: 1,
+            correct_questions: 1,
+            completed: true,
+            all_correct: true,
+            has_wrong: false,
+          },
+          reading_stars: 3,
+          chapter_stars_earned: 3,
+          boss_unlocked: true,
+          inline_exercise_total: 1,
+          inline_exercise_answered: 1,
+          inline_exercise_correct: 1,
+          reading_next_star_hint: null,
+        };
+        return Promise.resolve(result) as never;
+      }
+      return Promise.resolve({ id: "ok" }) as never;
+    });
+
+    const wrapper = await mountWorkspace({ materialId: 201, chapterId: 30, initialPage: 2 });
+    // Before submit: shows 0 / 1 题答对, next_star_hint, and explicit 3-star criteria list
+    const goalsNav = wrapper.get(".activity-reading-goals");
+    expect(goalsNav.text()).toContain("随堂小测 0 / 1 题答对");
+    expect(goalsNav.find(".chapter-goal-star-criteria").exists()).toBe(true);
+    expect(goalsNav.get(".chapter-goal-star-criteria").text()).toContain("★★★");
+    expect(goalsNav.get(".chapter-goal-star-criteria").text()).toContain("随堂小测全部答对");
+    expect(goalsNav.text()).toContain("再答对 1 道随堂小测升至 3★");
+
+    // Go to inline exercise and submit correct answer
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('input[value="user_name"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+
+    // Immediately reflects 1 / 1 题答对, 3★, "已满星" badge, and NO stale next_star_hint
+    expect(wrapper.get(".activity-reading-goals").text()).toContain("随堂小测 1 / 1 题答对");
+    expect(wrapper.get(".chapter-goal-star-hint.is-maxed").text()).toContain("已满星");
+    expect(wrapper.find(".chapter-goal-star-hint:not(.is-maxed)").exists()).toBe(false);
+    expect(wrapper.get(".activity-reading-goals").text()).not.toContain("继续阅读");
+    expect(session.taskChapters[0]!.earned_stars).toBe(3);
+    expect(session.taskChapters[0]!.boss_unlocked).toBe(true);
+    const celebrationId = activeCelebration.value!.id;
+    const card = wrapper.getComponent({ name: "InlineExerciseCard" });
+    const accepted = (card.props("page") as StudentInsertedPage).questions[0]!.latest_attempt!;
+    card.vm.$emit("submitted", 501, "q-instant-1", {
+      attempt: { ...accepted, id: "older", attempt_no: 1, is_first_attempt: true, is_correct: false, status: "wrong_answer" },
+      reading_stars: 1, chapter_stars_earned: 1, boss_unlocked: false, inline_exercise_correct: 0,
+    }, 30);
+    await flushPromises();
+    expect((card.props("page") as StudentInsertedPage).questions[0]).toMatchObject({
+      latest_attempt: { attempt_no: 2, is_correct: true }, first_attempt_correct: false, had_wrong_attempt: true,
+    });
+    expect(session.taskChapters[0]!.earned_stars).toBe(3);
+
+    // Even when the earlier in-flight heartbeat resolves late with stale 0/1 & hint, UI MUST stay at 1/1 & 3★!
+    resolveSlowHeartbeat?.({
+      ...session.taskChapters[0]!.tasks[0]!,
+      stars: 1,
+      inline_exercise_total: 1,
+      inline_exercise_answered: 0,
+      inline_exercise_correct: 0,
+      next_star_hint: "继续阅读并完成剩余随堂小测可升至 3★",
+    });
+    await flushPromises();
+    expect(wrapper.get(".activity-reading-goals").text()).toContain("随堂小测 1 / 1 题答对");
+    expect(activeCelebration.value!.id).toBe(celebrationId);
+    expect(wrapper.get(".chapter-goal-star-hint.is-maxed").text()).toContain("已满星");
+    expect(wrapper.find(".chapter-goal-star-hint:not(.is-maxed)").exists()).toBe(false);
+
+    // Standalone ChapterGoals check when material has 0 inline exercises -> direct 3★ wording & maxed state
+    const noQuizTask = makeChapterTask({
+      id: "reading:30:202",
+      material_id: 202,
+      title: "纯阅读讲义",
+      kind: "reading",
+      stars: 3,
+      max_stars: 3,
+      current: 5,
+      total: 5,
+      unit: "页",
+      inline_exercise_total: 0,
+      next_star_hint: "不应显示的残留提示",
+    });
+    const standalone = mount(ChapterGoals, {
+      props: {
+        chapterId: 30,
+        current: "reading:30:202",
+        currentTaskOverride: noQuizTask,
+      },
+      global: { plugins: [pinia] },
+    });
+    mounted.push(standalone);
+    expect(standalone.get(".chapter-goal-star-criteria").text()).toContain("完成全部阅读要求");
+    expect(standalone.get(".chapter-goal-star-hint.is-maxed").text()).toContain("已满星");
+    expect(standalone.find(".chapter-goal-star-hint:not(.is-maxed)").exists()).toBe(false);
+    expect(standalone.text()).not.toContain("不应显示的残留提示");
   });
 });

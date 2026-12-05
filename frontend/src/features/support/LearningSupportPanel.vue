@@ -1,11 +1,11 @@
 <template>
-  <aside v-bind="attrs" v-show="!sidebarCollapsed" :hidden="sidebarCollapsed || attributeEnabled(attrs.hidden)" :inert="sidebarCollapsed || attributeEnabled(attrs.inert)" class="learning-support" aria-label="学习目标与助教">
+  <aside v-bind="attrs" v-show="!sidebarCollapsed" :hidden="sidebarCollapsed || attributeEnabled(attrs.hidden)" :inert="sidebarCollapsed || attributeEnabled(attrs.inert)" class="learning-support" :aria-label="assistantVisible ? '学习目标与助教' : '学习目标与导航'">
     <GamePanelHeader class="support-heading" tabs>
     <div class="support-tabs" :style="{ '--support-tab-count': tabs.length }" role="tablist" aria-label="学习支持" @keydown="moveTab">
       <button :id="`${panelId}-goals-tab`" ref="goalsTab" role="tab" :aria-selected="tab === 'goals'" :tabindex="tab === 'goals' ? 0 : -1" :aria-controls="`${panelId}-goals`" @click="tab = 'goals'"><GameIcon name="target" /><span class="game-panel-header-tab-label">{{ goalsLabel ?? (questionOutline?.length ? "题目列表" : "学习目标") }}</span></button>
       <button v-if="hasOutline" :id="`${panelId}-outline-tab`" ref="outlineTab" role="tab" :aria-selected="tab === 'outline'" :tabindex="tab === 'outline' ? 0 : -1" :aria-controls="`${panelId}-outline`" @click="tab = 'outline'"><GameIcon name="list" /><span class="game-panel-header-tab-label">快速跳转</span></button>
       <button v-if="questionOutline?.length" :id="`${panelId}-questions-tab`" ref="questionsTab" role="tab" :aria-selected="tab === 'questions'" :tabindex="tab === 'questions' ? 0 : -1" :aria-controls="`${panelId}-questions`" @click="tab = 'questions'"><GameIcon name="list" /><span class="game-panel-header-tab-label">快速跳转</span></button>
-      <button :id="`${panelId}-assistant-tab`" ref="assistantTab" role="tab" :aria-selected="tab === 'assistant'" :tabindex="tab === 'assistant' ? 0 : -1" :aria-controls="`${panelId}-assistant`" @click="tab = 'assistant'"><GameIcon name="message" /><span class="game-panel-header-tab-label" :title="roleName">{{ roleName }}</span></button>
+      <button v-if="assistantVisible" :id="`${panelId}-assistant-tab`" ref="assistantTab" role="tab" :aria-selected="tab === 'assistant'" :tabindex="tab === 'assistant' ? 0 : -1" :aria-controls="`${panelId}-assistant`" @click="tab = 'assistant'"><GameIcon name="message" /><span class="game-panel-header-tab-label" :title="roleName">{{ roleName }}</span></button>
     </div>
     <template #actions><SidebarToggle /></template>
     </GamePanelHeader>
@@ -115,7 +115,6 @@
                 </span>
                 <span class="support-outline-title">{{ row.title }}</span>
                 <span class="support-outline-exercise-tags">
-                  <span v-if="row.required" class="support-outline-required-tag">必答</span>
                   <span
                     v-if="row.skippedIncomplete && !row.completed"
                     class="support-outline-incomplete-tag"
@@ -182,7 +181,7 @@
         </section>
       </nav>
     </section>
-    <section :id="`${panelId}-assistant`" class="support-chat" role="tabpanel" :aria-labelledby="`${panelId}-assistant-tab`" :hidden="tab !== 'assistant'" :inert="tab !== 'assistant'">
+    <section v-if="assistantVisible" :id="`${panelId}-assistant`" class="support-chat" role="tabpanel" :aria-labelledby="`${panelId}-assistant-tab`" :hidden="tab !== 'assistant'" :inert="tab !== 'assistant'">
       <AssistantPanel
         v-if="activityId || materialId"
         ref="assistantPanel"
@@ -251,36 +250,40 @@ const exerciseStateText: Record<ExerciseOutlineState, string> = {
   unanswered: "未作答",
 };
 
-const props = defineProps<{
-  goalsLabel?: string;
-  activityId?: string;
-  materialId?: number;
-  allowed: boolean;
-  roleName: string;
-  portraitUrl?: string;
-  sprite?: Npc["sprite"];
-  goals: {
-    title: string;
-    detail?: string;
+const props = withDefaults(
+  defineProps<{
+    goalsLabel?: string;
+    activityId?: string;
+    materialId?: number;
+    allowed: boolean;
+    showAssistant?: boolean;
+    roleName: string;
+    portraitUrl?: string;
+    sprite?: Npc["sprite"];
+    goals: {
+      title: string;
+      detail?: string;
+      pageNo?: number;
+      completed?: boolean;
+      progress?: { value: number; max: number; label: string };
+      items?: { title: string; pageNo?: number; timeSeconds?: number; completed?: boolean }[];
+    }[];
+    outline?: { pageNo: number; title: string; important?: boolean; highlightLabel?: string; timeSeconds?: number; visited?: boolean }[];
+    structuredOutline?: StructuredOutlineGroup[];
+    hasSummaryOutline?: boolean;
+    activeFlowKey?: string;
+    timeOutline?: { timeSeconds: number; title: string }[];
+    questionOutline?: QuestionOutlineItem[];
+    currentQuestionId?: string;
     pageNo?: number;
-    completed?: boolean;
-    progress?: { value: number; max: number; label: string };
-    items?: { title: string; pageNo?: number; timeSeconds?: number; completed?: boolean }[];
-  }[];
-  outline?: { pageNo: number; title: string; important?: boolean; highlightLabel?: string; timeSeconds?: number; visited?: boolean }[];
-  structuredOutline?: StructuredOutlineGroup[];
-  hasSummaryOutline?: boolean;
-  activeFlowKey?: string;
-  timeOutline?: { timeSeconds: number; title: string }[];
-  questionOutline?: QuestionOutlineItem[];
-  currentQuestionId?: string;
-  pageNo?: number;
-  videoTime?: number;
-  code?: string;
-  assistantState?: AssistantState;
-  assistantContextLabel?: string;
-  readInteractiveState?: ReadInteractiveState;
-}>();
+    videoTime?: number;
+    code?: string;
+    assistantState?: AssistantState;
+    assistantContextLabel?: string;
+    readInteractiveState?: ReadInteractiveState;
+  }>(),
+  { showAssistant: true },
+);
 defineEmits<{
   cite: [materialId: number, page: number];
   selectPage: [page: number];
@@ -321,22 +324,33 @@ function scheduleOutlineHighlightClear() {
   }, 1800);
 }
 
+const assistantVisible = computed(() => Boolean(props.showAssistant && props.allowed));
+
 watch(
   () => `${props.activityId ?? ""}:${props.materialId ?? ""}`,
   () => {
     clearOutlineHighlight();
-    assistantActivated.value = tab.value === "assistant";
+    assistantActivated.value = assistantVisible.value && tab.value === "assistant";
   },
 );
 
 watch(
   tab,
   (nextTab) => {
-    if (nextTab === "assistant") assistantActivated.value = true;
+    if (nextTab === "assistant" && assistantVisible.value) {
+      assistantActivated.value = true;
+    }
     if (nextTab !== "outline") clearOutlineHighlight();
   },
   { immediate: true, flush: "sync" },
 );
+
+watch(assistantVisible, (visible) => {
+  if (!visible) {
+    if (tab.value === "assistant") tab.value = "goals";
+    assistantActivated.value = false;
+  }
+});
 
 onBeforeUnmount(() => {
   if (highlightClearTimer !== undefined) clearTimeout(highlightClearTimer);
@@ -353,7 +367,12 @@ const questionGroups = computed(() => {
 });
 const hasOutline = computed(() => Boolean(props.structuredOutline?.length || props.outline?.length || props.timeOutline?.length));
 const panelId = computed(() => `learning-support-${props.activityId || 'material'}`);
-const tabs = computed(() => ["goals", ...(hasOutline.value ? ["outline"] : []), ...(props.questionOutline?.length ? ["questions"] : []), "assistant"]);
+const tabs = computed(() => [
+  "goals",
+  ...(hasOutline.value ? ["outline"] : []),
+  ...(props.questionOutline?.length ? ["questions"] : []),
+  ...(assistantVisible.value ? ["assistant"] : []),
+]);
 watch(hasOutline, value => { if (!value && tab.value === "outline") tab.value = "goals"; });
 watch(() => props.questionOutline?.length, length => { if (!length && tab.value === "questions") tab.value = "goals"; });
 async function moveTab(event: KeyboardEvent) {
@@ -484,6 +503,7 @@ defineExpose({
     contextLabel?: string;
     preserveExistingDraft?: boolean;
   }) => {
+    if (!assistantVisible.value) return;
     sidebarCollapsed.value = false;
     assistantActivated.value = true;
     tab.value = "assistant";

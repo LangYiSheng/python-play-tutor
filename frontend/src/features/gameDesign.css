@@ -458,11 +458,23 @@
 }
 
 .game-workspace .town-primary, .game-workspace .town-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: var(--game-control-height);
-  padding: 6px 12px;
+  padding: 6px 14px;
   border-radius: var(--game-control-radius);
   font-size: var(--game-label-size);
   font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.game-workspace :is(.town-primary, .town-secondary) > :is(.game-icon, svg) {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
 
 .game-workspace .town-primary, .game-workspace .primary {

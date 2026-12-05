@@ -105,6 +105,7 @@ import type {
   Player,
   World,
 } from "../src/shared/types";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 
 function makeWorld(playerOverrides: Partial<Player> = {}): World {
   return {
@@ -593,28 +594,28 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       (id) => ({
         id,
         title: `题目 ${id}`,
-        kind: "boolean",
+        kind: "python",
         prompt: `${id}?`,
         options: [],
-        samples: [],
+        samples: [{ input: "", output: "ok" }],
+        starter_code: "print('ok')",
       }),
     );
     vi.spyOn(session, "activity").mockResolvedValue({
       id: "prac-5",
       role: null,
       chapter_id: 1,
-      title: "五题练习",
-      kind: "objective",
-      npc_key: "professor",
+      title: "五题编程练习",
+      kind: "practice",
+      npc_key: "coach",
       assistant_allowed: false,
-      resources: [],
       questions,
     });
 
     for (const q of questions) {
       localStorage.setItem(
         `draft:1:2:practice:prac-5:${q.id}`,
-        JSON.stringify({ answer: true, submission_id: `sub-${q.id}` }),
+        JSON.stringify({ answer: "", code: "print('ok')", submission_id: `sub-${q.id}` }),
       );
     }
 
@@ -656,7 +657,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
 
     const wrapper = mount(PracticeWorkspace, {
       props: { activityId: "prac-5", initialQuestion: 3 },
-      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
     });
     await flushPromises();
 
@@ -674,7 +675,8 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
 
     // FE-10: Editing q3 in practice mode writes ONLY draft:1:2:practice:prac-5:q3 in localStorage
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
-    await wrapper.get('input[value="false"]').setValue();
+    wrapper.getComponent({ name: "ProgrammingQuestion" }).vm.$emit("update:code", "print('edited')");
+    await flushPromises();
     const draftWrites = setItemSpy.mock.calls.filter(([k]) =>
       k.startsWith("draft:1:2:"),
     );
@@ -800,7 +802,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     await nextTick();
     if (resolveTasks) {
       resolveTasks({
-        chapters: [{ id: 1, title: "第一章", order_index: 1, completed: false, tasks: [] }],
+        chapters: [makeTaskChapter({ id: 1, title: "第一章", order_index: 1, completed: false, tasks: [] })],
       });
     }
     await flushPromises();
@@ -819,7 +821,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     const p3 = session.refreshTasks();
     expect(chapterTasksCount).toBe(1);
     resolveTasks!({
-      chapters: [{ id: 1, title: "第一章", order_index: 1, completed: true, tasks: [] }],
+      chapters: [makeTaskChapter({ id: 1, title: "第一章", order_index: 1, completed: true, chapter_cleared: true, tasks: [] })],
     });
     await Promise.all([p1, p2, p3]);
     expect(chapterTasksCount).toBe(1);
@@ -835,10 +837,10 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     expect(chapterTasksCount).toBe(3);
 
     resolveFresh({
-      chapters: [{ id: 1, title: "新状态", order_index: 1, completed: true, tasks: [] }],
+      chapters: [makeTaskChapter({ id: 1, title: "新状态", order_index: 1, completed: true, chapter_cleared: true, tasks: [] })],
     });
     resolveStale({
-      chapters: [{ id: 1, title: "旧状态", order_index: 1, completed: false, tasks: [] }],
+      chapters: [makeTaskChapter({ id: 1, title: "旧状态", order_index: 1, completed: false, tasks: [] })],
     });
     await Promise.all([staleRead, freshRead]);
     expect(session.taskChapters[0]?.title).toBe("新状态");
@@ -1124,12 +1126,12 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     expect(
       buildChapterMapOptions(
         [{ id: 1, order_index: 1, title: "初识 Python", available: true }],
-        [{ id: 1, order_index: 1, title: "初识 Python", completed: false, tasks: [] }],
+        [makeTaskChapter({ id: 1, order_index: 1, title: "初识 Python", completed: true, chapter_cleared: true, tasks: [] })],
         1,
         () => true,
       ),
     ).toEqual([
-      { value: 1, label: "第 1 章 · 初识 Python · 无必做任务 · 当前所在" },
+      { value: 1, label: "第 1 章 · 初识 Python · 已通关 · 当前所在" },
     ]);
     expect(
       filterMapChoices(
@@ -1148,28 +1150,26 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
 
     // Pure lessonOutline helpers
     const chapters = [
-      {
+      makeTaskChapter({
         id: 10,
         order_index: 1,
         title: "第一章",
         completed: false,
         tasks: [
-          {
+          makeChapterTask({
             id: "r-10",
             material_id: 201,
             title: "讲义",
-            kind: "reading" as const,
+            kind: "reading",
             required: true,
             completed: false,
-            locked: false,
-            lock_reason: null,
             current: 1,
             total: 3,
             unit: "页",
             visited_pages: [1],
-          },
+          }),
         ],
-      },
+      }),
     ];
     expect(resolveMaterialChapterId(201, 201, undefined, chapters)).toBe(10);
     const mergedTask = mergeReadingChapterTask(10, chapters[0]!.tasks[0], {
@@ -1262,11 +1262,11 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     ).toBe(true);
 
     const insertedAbort = new AbortController();
-    const pendingInserted = fetchInsertedPages(501, 2, insertedAbort.signal);
+    const pendingInserted = fetchInsertedPages(501, 2, 10, insertedAbort.signal);
     insertedAbort.abort();
     await expect(pendingInserted).rejects.toThrow();
     expect(
-      capturedSignals.find((s) => s.url.includes("/inserted-pages"))?.signal?.aborted,
+      capturedSignals.find((s) => s.url.includes("/inserted-pages") && s.url.includes("chapter_id=10"))?.signal?.aborted,
     ).toBe(true);
   });
 });
@@ -1372,7 +1372,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     const sentPackets: Record<string, unknown>[] = [];
     let failNetwork = true;
     vi.spyOn(api, "post").mockImplementation(async (path, body) => {
-      if (path.includes("/participation")) {
+      if (path === "/chapter-tasks/reading/heartbeat") {
         if (failNetwork) {
           throw new ApiError(503, "Temporary outage");
         }
@@ -1528,10 +1528,10 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     await nextTick();
     session.invalidateTasks();
     session.taskChapters = [
-      { id: 88, title: "本地最新状态", order_index: 1, completed: true, tasks: [] },
+      makeTaskChapter({ id: 88, title: "本地最新状态", order_index: 1, completed: true, chapter_cleared: true, tasks: [] }),
     ];
     resolveStaleTasks({
-      chapters: [{ id: 88, title: "过期GET状态", order_index: 1, completed: false, tasks: [] }],
+      chapters: [makeTaskChapter({ id: 88, title: "过期GET状态", order_index: 1, completed: false, tasks: [] })],
     });
     await staleRefresh;
     expect(session.taskChapters[0]?.title).toBe("本地最新状态");
@@ -1634,15 +1634,16 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     const questions = [1, 2, 3, 4, 5].map((n) => ({
       id: `q${n}`,
       title: `第${n}题`,
-      kind: "boolean" as const,
+      kind: "python" as const,
       prompt: `Prompt ${n}`,
       options: [],
-      samples: [],
+      samples: [{ input: "", output: "ok" }],
+      starter_code: "print('ok')",
     }));
     for (let n = 1; n <= 5; n += 1) {
       localStorage.setItem(
         `draft:1:2:practice:prac-cap:q${n}`,
-        JSON.stringify({ answer: true, submission_id: `sub-${n}` }),
+        JSON.stringify({ answer: "", code: "print('ok')", submission_id: `sub-${n}` }),
       );
     }
     vi.spyOn(session, "activity").mockResolvedValue({
@@ -1650,10 +1651,9 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       role: null,
       chapter_id: 1,
       title: "并发限流练习",
-      kind: "objective",
+      kind: "practice",
       npc_key: "coach",
       assistant_allowed: false,
-      resources: [],
       questions,
     });
 
@@ -1698,7 +1698,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
 
     const wrapper = mount(PracticeWorkspace, {
       props: { activityId: "prac-cap" },
-      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
     });
     await flushPromises();
 
@@ -1915,7 +1915,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
         return {
           id: 201,
           title: "结构校验讲义",
-          kind: "text",
+          kind: "presentation",
           status: "ready",
           media_url: null,
           pages: [
@@ -2365,7 +2365,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
         return {
           id: 201,
           title: "严检讲义",
-          kind: "text",
+          kind: "presentation",
           status: "ready",
           media_url: null,
           pages: [
@@ -2411,28 +2411,26 @@ describe("Astra Round 3 boundary & regression suite", () => {
     session.user = { id: 1, student_id: "202601", name: "小松", role: "student" };
     session.classroomId = 2;
     session.taskChapters = [
-      {
+      makeTaskChapter({
         id: 10,
         title: "第一章",
         order_index: 1,
         completed: false,
         tasks: [
-          {
+          makeChapterTask({
             id: "reading:10:201",
             material_id: 201,
             title: "引用跳页讲义",
             kind: "reading",
             required: true,
             completed: false,
-            locked: false,
-            lock_reason: null,
             current: 0,
             total: 3,
             unit: "页",
             visited_pages: [],
-          },
+          }),
         ],
-      },
+      }),
     ];
 
     const participationPayloads: Record<string, unknown>[] = [];
@@ -2447,7 +2445,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
         return {
           id: 201,
           title: "引用跳页讲义",
-          kind: "text",
+          kind: "presentation",
           status: "ready",
           media_url: null,
           pages: [
@@ -2463,7 +2461,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
       return { chapters: session.taskChapters } as never;
     });
     vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
-      if (path.includes("/participation")) {
+      if (path === "/chapter-tasks/reading/heartbeat") {
         participationPayloads.push(structuredClone(body as Record<string, unknown>));
         return {
           id: "reading:10:201",
@@ -2623,9 +2621,13 @@ describe("Astra Round 3 boundary & regression suite", () => {
     expect(postSpy).not.toHaveBeenCalled();
     expect(localStorage.getItem("draft:1:2:assessment-assess-fail-init")).toBeNull();
 
-    // 3) Clicking Retry once backend recovers hydrates the paper and renders editable question cards!
+    // 3) Clicking Retry once backend recovers hydrates the paper; acknowledging Boss briefing shows editable cards!
     shouldFailAssessmentGet = false;
     await wrapper.get('[role="alert"] button').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+    await wrapper.get(".boss-ack-checkbox input").setValue(true);
+    await wrapper.get(".boss-briefing-actions button.primary").trigger("click");
     await flushPromises();
     expect(wrapper.find(".practice-question-card").exists()).toBe(true);
 

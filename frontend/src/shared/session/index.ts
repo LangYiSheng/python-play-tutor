@@ -8,17 +8,26 @@ import type {
   Chapter,
   ChapterTasksResponse,
   NavigationRequest,
+  PendingAmendment,
   TeleportMode,
   User,
   World,
 } from "../types";
 import { createWorkspaceNavigation } from "./navigation";
 import { createWorldPosition } from "./position";
-import { chapterRequirements, type TaskChapter } from "../chapterTasks";
+import {
+  chapterRequirements,
+  chapterStarSummary,
+  isBossTask,
+  taskStars,
+  type ChapterTask,
+  type TaskChapter,
+} from "../chapterTasks";
 import { clearChapterCaches, type ClearedChapterScope } from "../devTools";
 import { createExperienceCoordinator } from "./experience";
 import { mediaCache } from "../mediaCache";
 import { pdfCache } from "../pdfCache";
+import { clearStarCelebration } from "../starCelebration";
 
 // The session owns identity and classroom. Feature coordinators receive these
 // refs explicitly; they never create competing stores or initialize each other.
@@ -30,6 +39,16 @@ export const useSession = defineStore("session", () => {
     trackedQuest = ref("");
   const drafts = ref<Record<string, string>>({}),
     audioEnabled = ref(false);
+  const canJoinClassroom = computed(() => user.value?.role === "student" && !user.value.town_preview);
+  const audioOwnerKey = "pythontopia-reborn-audio-owner";
+  watch(() => user.value?.id, id => {
+    audioEnabled.value = id != null && sessionStorage.getItem(audioOwnerKey) === String(id);
+    if (!audioEnabled.value) sessionStorage.removeItem(audioOwnerKey);
+  }, { flush: "sync" });
+  watch(audioEnabled, enabled => {
+    if (enabled && user.value) sessionStorage.setItem(audioOwnerKey, String(user.value.id));
+    else sessionStorage.removeItem(audioOwnerKey);
+  }, { flush: "sync" });
   const navigationTarget = ref<NavigationRequest | null>(null);
   let loadGeneration = 0,
     classroomSwitchGeneration = 0;
@@ -88,9 +107,11 @@ export const useSession = defineStore("session", () => {
     return null;
   }
   function invalidateTasks() {
+    const interruptedRefresh = inFlightTasks !== null;
     taskInvalidationEpoch++;
     taskGeneration++;
     inFlightTasks = null;
+    return interruptedRefresh;
   }
   function registerParticipation(save: (stop?: boolean) => Promise<void>) {
     participation = save;
@@ -104,6 +125,115 @@ export const useSession = defineStore("session", () => {
   }
   const taskChapters = ref<TaskChapter[]>([]);
   const tasksLoaded = ref(false);
+  const readingUpdates = new Map<string, { inlineEpoch: number; sent: number; applied: number }>();
+  function readingUpdateState(key: string) {
+    let state = readingUpdates.get(key);
+    if (!state) {
+      state = { inlineEpoch: 0, sent: 0, applied: 0 };
+      readingUpdates.set(key, state);
+    }
+    return state;
+  }
+  function beginReadingHeartbeat(chapterId: number, materialId: number) {
+    const key = `${chapterId}:${materialId}`;
+    const state = readingUpdateState(key);
+    const sent = ++state.sent;
+    const inlineEpoch = state.inlineEpoch;
+    return () => {
+      if (readingUpdates.get(key) !== state || sent <= state.applied) return "superseded";
+      state.applied = sent;
+      return state.inlineEpoch === inlineEpoch ? "current" : "preserve-inline";
+    };
+  }
+  const tasksPendingAmendment = ref<PendingAmendment | null>(null);
+  function patchReadingTask(update: {
+    chapterId?: number | null;
+    materialId: number;
+    inline_exercise_total?: number;
+    inline_exercise_answered?: number;
+    inline_exercise_correct?: number;
+    stars?: number;
+    completed?: boolean;
+    next_star_hint?: string | null;
+    chapter_stars_earned?: number;
+    boss_unlocked?: boolean;
+  }): ChapterTask | null {
+    if (update.chapterId == null) return null;
+    readingUpdateState(`${update.chapterId}:${update.materialId}`).inlineEpoch++;
+    invalidateTasks();
+    const chIdx = taskChapters.value.findIndex((chapter) => {
+      if (update.chapterId != null && chapter.id !== update.chapterId) return false;
+      return chapter.tasks.some(
+        (task) => task.kind === "reading" && task.material_id === update.materialId,
+      );
+    });
+    if (chIdx < 0) return null;
+    const chapter = taskChapters.value[chIdx]!;
+    const taskIdx = chapter.tasks.findIndex(
+      (task) => task.kind === "reading" && task.material_id === update.materialId,
+    );
+    if (taskIdx < 0) return null;
+    const prevTask = chapter.tasks[taskIdx]!;
+    const prevStars = taskStars(prevTask);
+    const maxStars = prevTask.max_stars ?? 3;
+    const nextStars =
+      typeof update.stars === "number"
+        ? Math.max(prevStars, Math.min(maxStars, update.stars))
+        : prevStars;
+    const nextStarHint =
+      nextStars >= maxStars
+        ? null
+        : update.next_star_hint !== undefined
+          ? update.next_star_hint
+          : prevTask.next_star_hint;
+    const patchedTask: ChapterTask = {
+      ...prevTask,
+      ...(typeof update.inline_exercise_total === "number"
+        ? { inline_exercise_total: update.inline_exercise_total }
+        : {}),
+      ...(typeof update.inline_exercise_answered === "number"
+        ? { inline_exercise_answered: update.inline_exercise_answered }
+        : {}),
+      ...(typeof update.inline_exercise_correct === "number"
+        ? { inline_exercise_correct: update.inline_exercise_correct }
+        : {}),
+      stars: nextStars,
+      completed: Boolean(prevTask.completed || update.completed || nextStars >= 1),
+      next_star_hint: nextStarHint,
+    };
+    const nextEarnedStars =
+      typeof update.chapter_stars_earned === "number"
+        ? Math.max(chapter.earned_stars, update.chapter_stars_earned)
+        : chapter.earned_stars + Math.max(0, nextStars - prevStars);
+    const nextBossUnlocked =
+      typeof update.boss_unlocked === "boolean"
+        ? Boolean(chapter.boss_unlocked || update.boss_unlocked)
+        : Boolean(
+            chapter.boss_unlocked ||
+              (chapter.threshold_stars > 0 && nextEarnedStars >= chapter.threshold_stars),
+          );
+    const nextTasks = chapter.tasks.map((task, idx) => {
+      if (idx === taskIdx) return patchedTask;
+      if (nextBossUnlocked && isBossTask(task) && task.locked) {
+        return { ...task, locked: false, lock_reason: null };
+      }
+      return task;
+    });
+    const nextChapter: TaskChapter = {
+      ...chapter,
+      earned_stars: nextEarnedStars,
+      boss_unlocked: nextBossUnlocked,
+      tasks: nextTasks,
+    };
+    taskChapters.value.splice(chIdx, 1, nextChapter);
+    return patchedTask;
+  }
+  const tasksAmendmentKnown = ref(false);
+  const amendmentRelocated = ref(false);
+  const pendingAmendment = computed<PendingAmendment | null>(() => {
+    if (tasksAmendmentKnown.value) return tasksPendingAmendment.value;
+    return world.value?.pending_amendment ?? null;
+  });
   const demoPass = computed(() => Boolean(user.value?.town_preview && world.value?.demo_pass));
   const orderedChapters = computed(() => {
     const worldChapterMeta = new Map(
@@ -158,8 +288,8 @@ export const useSession = defineStore("session", () => {
         }
         unlocked.add(chapter.id);
         const cleared = taskChapter
-          ? chapterRequirements(taskChapter).completed
-          : serverCurrentIdx > idx || Boolean(serverUnlocked && serverUnlocked.has(chapter.id));
+          ? Boolean(taskChapter.chapter_cleared || chapterRequirements(taskChapter).completed)
+          : serverCurrentIdx > idx;
         if (!cleared) blocker = chapter;
       }
     } else if (serverUnlocked && serverUnlocked.size > 0) {
@@ -198,13 +328,13 @@ export const useSession = defineStore("session", () => {
     if (chapterId == null || isChapterUnlocked(chapterId)) return "";
     const blocker = chapterUnlockInfo.value.blockers.get(chapterId);
     return blocker
-      ? `请先完成第 ${blocker.order_index} 章「${blocker.title}」的全部必做任务，再进入此章。`
-      : "请先完成前置章节的全部必做任务，再进入此章。";
+      ? `请先通关第 ${blocker.order_index} 章「${blocker.title}」，再进入此章。`
+      : "请先通关前置章节，再进入此章。";
   }
   const latestUnlockedIncompleteChapter = computed(() => {
     let latest: Chapter | undefined;
     for (const chapter of orderedChapters.value) {
-      if (!chapterUnlockInfo.value.unlocked.has(chapter.id)) break;
+      if (!chapterUnlockInfo.value.unlocked.has(chapter.id)) continue;
       const taskChapter = taskChapters.value.find((item) => item.id === chapter.id);
       if (taskChapter && !chapterRequirements(taskChapter).completed) latest = chapter;
     }
@@ -225,6 +355,7 @@ export const useSession = defineStore("session", () => {
   const prevChapter = computed(() => orderedChapters.value[chapterIndex.value - 1]);
   const nextChapter = computed(() => chapterIndex.value >= 0 ? orderedChapters.value[chapterIndex.value + 1] : undefined);
   const currentTaskChapter = computed(() => taskChapters.value.find(ch => ch.id === currentChapterId.value));
+  const currentChapterStars = computed(() => chapterStarSummary(currentTaskChapter.value));
   const requirements = computed(() => chapterRequirements(currentTaskChapter.value));
   const currentChapterCompleted = computed(() => requirements.value.completed);
   const remainingRequiredKinds = computed(() => requirements.value.kinds);
@@ -256,20 +387,32 @@ export const useSession = defineStore("session", () => {
         .join(",");
       taskChapters.value = data.chapters;
       tasksLoaded.value = true;
+      if ("pending_amendment" in data) {
+        tasksPendingAmendment.value = data.pending_amendment ?? null;
+        tasksAmendmentKnown.value = true;
+        if (world.value) {
+          world.value.pending_amendment = data.pending_amendment ?? null;
+        }
+      }
       const ws = navigation.workspace.value;
-      // Historical lesson destinations also carry an activity_id.
-      if (ws && "activity_id" in ws && ["practice", "lesson"].includes(ws.kind)) {
-        const available = data.chapters.some(ch => ch.tasks.some(task => task.activity_id === ws.activity_id && !task.locked));
+      if (ws && "activity_id" in ws && ws.kind === "practice") {
+        const available = data.chapters.some(ch => ch.tasks.some(task => task.activity_id === ws.activity_id && (!task.locked || task.reopened)));
         if (!available) {
           navigation.open(null);
-          notify("当前活动因章节进度调整已重新锁定，请先完成前置任务。");
+          notify("当前活动暂不可进入，请先达到本章星数门槛。");
         }
       }
       const nextOpenSet = new Set(data.chapters.map((ch) => ch.id));
       const nextOpenIds = [...nextOpenSet].sort((a, b) => a - b).join(",");
       const currentPaused = previousChapterId !== null && !nextOpenSet.has(previousChapterId);
       const currentInvalid = previousChapterId !== null && !isChapterUnlocked(previousChapterId);
-      const chaptersChanged = Boolean(world.value) && (currentInvalid || previousOpenIds !== nextOpenIds);
+      const amendmentNeedsRelocate = Boolean(
+        !demoPass.value &&
+          data.pending_amendment &&
+          world.value &&
+          world.value.current_chapter_id !== data.pending_amendment.chapter_id,
+      );
+      const chaptersChanged = Boolean(world.value) && (currentInvalid || previousOpenIds !== nextOpenIds || amendmentNeedsRelocate);
       const saved = world.value?.player, server = data.player_position;
       const positionChanged = saved && server && (
         saved.map_key !== server.map_key || saved.tile_x !== server.tile_x || saved.tile_y !== server.tile_y
@@ -320,11 +463,14 @@ export const useSession = defineStore("session", () => {
     world,
     invalidateRequests,
     resetClientState() {
+      readingUpdates.clear();
+      clearStarCelebration();
       mediaCache.clear();
       pdfCache.clear();
       clearNavigationAuth();
       invalidateTasks();
       taskGeneration++; taskChapters.value = []; tasksLoaded.value = false;
+      tasksPendingAmendment.value = null; tasksAmendmentKnown.value = false; amendmentRelocated.value = false;
       navigationTarget.value = null;
       trackedQuest.value = "";
       drafts.value = {};
@@ -341,7 +487,12 @@ export const useSession = defineStore("session", () => {
     taskGeneration++;
   }
   function notifyWorldRelocation(loaded: World | null | undefined) {
-    if (loaded?.chapter_map?.relocated_reason === "map_regenerated") {
+    const reason = loaded?.relocated_reason ?? loaded?.chapter_map?.relocated_reason;
+    if (reason === "assessment_amended") {
+      amendmentRelocated.value = true;
+      return;
+    }
+    if (reason === "map_regenerated") {
       notify("本章学镇地图已更新，已为你定位至中心广场。");
     }
   }
@@ -460,14 +611,17 @@ export const useSession = defineStore("session", () => {
       if (prevUserId !== undefined && nextUserId !== prevUserId) {
         authEpoch++;
       }
+      readingUpdates.clear();
+      clearStarCelebration();
       mediaCache.clear();
       pdfCache.clear();
       clearNavigationAuth();
       invalidateTasks();
       experience.invalidate();
       taskGeneration++; taskChapters.value = []; tasksLoaded.value = false;
+      tasksPendingAmendment.value = null; tasksAmendmentKnown.value = false; amendmentRelocated.value = false;
       navigationTarget.value = null;
-      if (navigation.workspace.value && ["teleport", "library", "taskList", "map"].includes(navigation.workspace.value.kind))
+      if (navigation.workspace.value && ["teleport", "library", "taskList", "map", "arena"].includes(navigation.workspace.value.kind))
         navigation.reset();
     },
     { flush: "sync" },
@@ -502,6 +656,8 @@ export const useSession = defineStore("session", () => {
   }
 
   function reset() {
+    readingUpdates.clear();
+    clearStarCelebration();
     mediaCache.clear();
     pdfCache.clear();
     invalidateRequests();
@@ -515,7 +671,9 @@ export const useSession = defineStore("session", () => {
     drafts.value = {};
     trackedQuest.value = "";
     audioEnabled.value = false;
+    sessionStorage.removeItem(audioOwnerKey);
     taskGeneration++; taskChapters.value = []; tasksLoaded.value = false;
+    tasksPendingAmendment.value = null; tasksAmendmentKnown.value = false; amendmentRelocated.value = false;
     navigationTarget.value = null;
     api.setToken(null);
   }
@@ -537,10 +695,11 @@ export const useSession = defineStore("session", () => {
     back: navigation.back,
     canGoBack: navigation.canGoBack,
     previousWorkspace: navigation.previousWorkspace,
-    orderedChapters, currentChapterId, currentChapter, currentTaskChapter, prevChapter, nextChapter,
+    orderedChapters, currentChapterId, currentChapter, currentTaskChapter, currentChapterStars, prevChapter, nextChapter,
     unlockedChapterIds, isChapterUnlocked, chapterLockReason, latestUnlockedIncompleteChapter,
     currentChapterCompleted, currentChapterRemainingSummary, remainingRequiredKinds, canUseChapterExit, teleportToChapter,
-    taskChapters, tasksLoaded, refreshTasks, invalidateTasks, registerParticipation, flushParticipation,
+    pendingAmendment, amendmentRelocated,
+    taskChapters, tasksLoaded, beginReadingHeartbeat, patchReadingTask, refreshTasks, invalidateTasks, registerParticipation, flushParticipation,
     getAuthEpoch, acceptNavigationAuth, consumeNavigationAuth,
     replace: navigation.replace,
     resetBusy: experience.resetBusy,
@@ -551,6 +710,7 @@ export const useSession = defineStore("session", () => {
     applyWorldMutation, demoPass,
     load,
     refresh,
+    canJoinClassroom,
     switchClassroom,
     activity,
     guideTo,

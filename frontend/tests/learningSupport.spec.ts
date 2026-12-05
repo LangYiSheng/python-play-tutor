@@ -41,7 +41,9 @@ describe("learning goals and character assistant", () => {
       { id: "q1", title: "第一题", state: "answered" }, { id: "q2", title: "第二题", state: "unanswered" },
     ] }, slots: { "question-actions": '<button>提交试卷</button>' }, global: { plugins: [pinia] } });
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(tab => tab.text())).toEqual(["题目列表", "快速跳转", "练习场教练"]);
+    expect(tabs.map(tab => tab.text())).toEqual(["题目列表", "快速跳转"]);
+    expect(wrapper.find('[id$="-assistant-tab"]').exists()).toBe(false);
+    expect(wrapper.find('[id$="-assistant"]').exists()).toBe(false);
     await tabs[1]!.trigger("click");
     const directory = wrapper.get('[aria-label="题目快速跳转"]');
     expect(wrapper.get('.support-questions .support-question-actions').text()).toContain("提交试卷");
@@ -59,7 +61,7 @@ describe("learning goals and character assistant", () => {
     const { pinia } = setup();
     const get = vi.spyOn(api, "get"), post = vi.spyOn(api, "post");
     const wrapper = mount(LearningSupportPanel, { attachTo: document.body, props: {
-      allowed: false, roleName: "图书管理员", pageNo: 34,
+      allowed: true, roleName: "图书管理员", pageNo: 34,
       goals: [{ title: "阅读课件", progress: { value: 1, max: 2, label: "已阅读 1 / 2 页" }, items: [{ title: "计算思维", pageNo: 34, completed: true }, { title: "问题求解", pageNo: 42 }] }],
       outline: [{ pageNo: 34, title: "计算思维" }, { pageNo: 42, title: "问题求解", important: true, highlightLabel: "课堂重点" }],
     }, global: { plugins: [pinia] } });
@@ -123,6 +125,29 @@ describe("learning goals and character assistant", () => {
     expect(wrapper.find('textarea').exists()).toBe(true);
     expect(get).toHaveBeenCalledWith('/assistant/status');
     expect(post).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("completely hides the assistant tab and panel when disallowed or showAssistant is false", async () => {
+    const { pinia } = setup();
+    const wrapper = mount(LearningSupportPanel, {
+      props: {
+        activityId: "boss-exam-1",
+        allowed: true,
+        showAssistant: false,
+        roleName: "镇长",
+        goals: [],
+        questionOutline: [{ id: "q1", title: "第一题" }],
+      },
+      global: { plugins: [pinia] },
+    });
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(["题目列表", "快速跳转"]);
+    expect(wrapper.find("#learning-support-boss-exam-1-assistant-tab").exists()).toBe(false);
+    expect(wrapper.find("#learning-support-boss-exam-1-assistant").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("镇长");
+    await wrapper.vm.openAssistant({ draft: "不应该打开" });
+    await nextTick();
+    expect(wrapper.find("#learning-support-boss-exam-1-assistant").exists()).toBe(false);
     wrapper.unmount();
   });
 });

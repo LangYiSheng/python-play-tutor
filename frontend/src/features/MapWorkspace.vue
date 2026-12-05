@@ -18,18 +18,17 @@
             </span>
           </div>
         </div>
-        <div ref="stage" class="map-stage" :aria-busy="loading">
-          <div
-            class="map-sheet"
-            :style="{
-              aspectRatio: `${bounds.width} / ${bounds.height}`,
-              width: fittedWidth ? `${fittedWidth}px` : '100%',
-            }"
-          >
+        <div
+          ref="stage"
+          class="map-stage"
+          :class="{ 'is-compact': compact }"
+          :aria-busy="loading"
+        >
+          <div class="map-sheet" :style="sheetStyle" :class="{ 'is-loading': loading || error }">
             <canvas
               ref="canvas"
-              :width="bounds.width * 16"
-              :height="bounds.height * 16"
+              :width="canvasPixelWidth"
+              :height="canvasPixelHeight"
               aria-label="地图预览"
               role="img"
             />
@@ -46,8 +45,12 @@
                     : 'locked'
                   : undefined
               "
-              :class="[target.category, { selected: selectedKey === target.key }]"
-              :style="markerPosition(target.x, target.y)"
+              :class="[
+                target.category,
+                markerEdgeClasses(target.x, target.y),
+                { selected: selectedKey === target.key },
+              ]"
+              :style="markerStyle(target.x, target.y)"
               :aria-label="`地图标记：${target.label}`"
               :aria-pressed="selectedKey === target.key"
               @click="selectedKey = target.key"
@@ -193,7 +196,8 @@ import { getOrBuildChapterMapBundle } from "../game/world/chapterMapRuntime";
 import {
   buildChapterMapOptions,
   buildMapChoices,
-  computeFittedMapWidth,
+  computeFittedMapSize,
+  computeMarkerEdgeClasses,
   computeMarkerPercentPosition,
   filterMapChoices,
   resolveMapNavigationBlock,
@@ -323,24 +327,39 @@ const previewRegionLabel = computed(() => {
     ? `${selectedChapterUnlocked.value ? "跨章预览" : "未解锁预览"} · ${baseLabel}`
     : baseLabel;
 });
+const boundsWidth = computed(() => currentMap.value.width);
+const boundsHeight = computed(() => currentMap.value.height);
 const bounds = computed(() => ({
   x: 0,
   y: 0,
-  width: currentMap.value.width,
-  height: currentMap.value.height,
+  width: boundsWidth.value,
+  height: boundsHeight.value,
 }));
+const canvasPixelWidth = computed(() => boundsWidth.value * 16);
+const canvasPixelHeight = computed(() => boundsHeight.value * 16);
 const playerPosition = computed(() =>
   !otherChapter.value && session.mapPosition?.map_key === previewMap.value
     ? session.mapPosition
     : null,
 );
-const fittedWidth = computed(() =>
-  computeFittedMapWidth(
+const fittedSize = computed(() =>
+  computeFittedMapSize(
     compact.value,
     stageSize.value.width,
     stageSize.value.height,
     bounds.value,
   ),
+);
+const sheetStyle = computed(() =>
+  fittedSize.value
+    ? {
+        width: `${fittedSize.value.width}px`,
+        height: `${fittedSize.value.height}px`,
+      }
+    : {
+        aspectRatio: `${boundsWidth.value} / ${boundsHeight.value}`,
+        width: "100%",
+      },
 );
 const proceduralPending = computed(() =>
   Boolean(previewProceduralSpec.value && !effectiveCompiledMap.value),
@@ -373,6 +392,13 @@ const navigationBlock = computed(() =>
 function markerPosition(x: number, y: number) {
   return computeMarkerPercentPosition(x, y, bounds.value);
 }
+function markerStyle(x: number, y: number) {
+  const { left, top } = markerPosition(x, y);
+  return { "--tile-x": left, "--tile-y": top };
+}
+function markerEdgeClasses(x: number, y: number) {
+  return computeMarkerEdgeClasses(x, y, bounds.value);
+}
 function go() {
   if (loading.value || !selected.value || navigationBlock.value) return;
   session.guideTo(
@@ -384,18 +410,45 @@ function go() {
 let controller: AbortController | undefined,
   generation = 0;
 let observer: ResizeObserver | undefined;
+let measureFrame: number | null = null;
+function cancelScheduledMeasure() {
+  if (measureFrame !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(measureFrame);
+  }
+  measureFrame = null;
+}
 function measurePreview() {
-  compact.value = window.innerWidth <= 800;
-  if (stage.value)
-    stageSize.value = { width: stage.value.clientWidth, height: stage.value.clientHeight };
-  void nextTick(revealPlayer);
+  const nextCompact = window.innerWidth <= 800;
+  const panel = stage.value;
+  const nextWidth = panel ? Math.floor(panel.clientWidth) : stageSize.value.width;
+  const nextHeight = panel ? Math.floor(panel.clientHeight) : stageSize.value.height;
+  const compactChanged = compact.value !== nextCompact;
+  const sizeChanged =
+    panel != null && (stageSize.value.width !== nextWidth || stageSize.value.height !== nextHeight);
+  if (!compactChanged && !sizeChanged) return;
+  if (compactChanged) compact.value = nextCompact;
+  if (sizeChanged) stageSize.value = { width: nextWidth, height: nextHeight };
+  if (nextCompact) void nextTick(revealPlayer);
+}
+function scheduleMeasurePreview() {
+  if (measureFrame !== null) return;
+  if (typeof requestAnimationFrame !== "function") {
+    measurePreview();
+    return;
+  }
+  measureFrame = requestAnimationFrame(() => {
+    measureFrame = null;
+    measurePreview();
+  });
 }
 function revealPlayer() {
   const panel = stage.value,
     player = playerPosition.value;
   if (!compact.value || !panel || !player) return;
-  const width = fittedWidth.value || panel.clientWidth,
-    height = (width * bounds.value.height) / bounds.value.width;
+  const width = fittedSize.value?.width || Math.floor(panel.clientWidth),
+    height =
+      fittedSize.value?.height ||
+      Math.floor((width * bounds.value.height) / bounds.value.width);
   const x = ((player.tile_x + 0.5 - bounds.value.x) / bounds.value.width) * width;
   const y = ((player.tile_y + 0.5 - bounds.value.y) / bounds.value.height) * height;
   panel.scrollLeft = Math.max(0, Math.min(x - panel.clientWidth / 2, width - panel.clientWidth));
@@ -443,7 +496,7 @@ async function loadPreview() {
         timeOfDay,
         signal,
       });
-      void nextTick(revealPlayer);
+
     } else {
       previewCompiledMap.value = null;
       await nextTick();
@@ -454,10 +507,14 @@ async function loadPreview() {
     if (current === generation && !signal.aborted)
       error.value = failure instanceof Error ? failure.message : "地图暂时无法展开，请重试。";
   } finally {
-    if (current === generation) loading.value = false;
+    if (current === generation) {
+      loading.value = false;
+      if (!error.value) void nextTick(revealPlayer);
+    }
   }
 }
-watch([previewMap, previewSpecKey], () => {
+watch([previewMap, previewSpecKey], ([nextMap, nextKey], [prevMap, prevKey]) => {
+  if (nextMap === prevMap && nextKey === prevKey) return;
   void loadPreview();
 });
 watch([filter, selectedChapterId], () => {
@@ -467,16 +524,17 @@ onMounted(() => {
   measurePreview();
   void loadPreview();
   if (typeof ResizeObserver !== "undefined" && stage.value) {
-    observer = new ResizeObserver(measurePreview);
+    observer = new ResizeObserver(scheduleMeasurePreview);
     observer.observe(stage.value);
   }
-  window.addEventListener("resize", measurePreview);
+  window.addEventListener("resize", scheduleMeasurePreview);
 });
 onBeforeUnmount(() => {
   generation++;
   controller?.abort();
+  cancelScheduledMeasure();
   observer?.disconnect();
-  window.removeEventListener("resize", measurePreview);
+  window.removeEventListener("resize", scheduleMeasurePreview);
 });
 </script>
 
@@ -586,17 +644,28 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   min-height: 0;
   flex: 1;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   background: #2f4936;
+}
+
+.map-stage.is-compact {
+  display: block;
+  overflow: auto;
 }
 
 .map-sheet {
   position: relative;
   flex-shrink: 0;
   width: 100%;
+  container-type: inline-size;
+}
+
+.map-sheet.is-loading {
+  visibility: hidden;
 }
 
 .map-sheet canvas {
@@ -667,15 +736,15 @@ onBeforeUnmount(() => {
 /* Map stage markers */
 .map-marker {
   position: absolute;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 34px;
-  min-width: 34px;
-  padding: 2px;
-  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  left: clamp(0px, var(--tile-x) - 17px, 100% - 34px);
+  top: clamp(0px, var(--tile-y) - 17px, 100% - 34px);
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -684,6 +753,8 @@ onBeforeUnmount(() => {
 }
 
 .map-marker .game-icon {
+  position: relative;
+  z-index: 2;
   width: 23px;
   height: 23px;
   padding: 3px;
@@ -699,6 +770,14 @@ onBeforeUnmount(() => {
 }
 
 .map-marker span {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(28cqw, 12rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px 5px;
   border: 1px solid rgba(216, 191, 120, 0.24);
   border-radius: 4px;
@@ -708,6 +787,10 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   background: #1b3128ee;
 }
+
+.map-marker.edge-right span { left: auto; right: 0; transform: none; }
+.map-marker.edge-left span { left: 0; transform: none; }
+.map-marker.edge-bottom span { top: auto; bottom: 100%; }
 
 .map-marker:hover .game-icon {
   border-color: #f3d78d;
@@ -721,10 +804,6 @@ onBeforeUnmount(() => {
 }
 
 /* Teleport Shrine: star-pine teal-gold emblem */
-.map-marker[data-target="teleport_shrine"] {
-  z-index: 3;
-}
-
 .map-marker[data-target="teleport_shrine"] .game-icon {
   border-radius: 999px;
   border-color: #84e4d5;
@@ -742,10 +821,6 @@ onBeforeUnmount(() => {
 }
 
 /* South Gate Entry: warm sage-gold return signpost */
-.map-marker[data-target="chapter_entry"] {
-  z-index: 3;
-}
-
 .map-marker[data-target="chapter_entry"] .game-icon {
   border-color: #e6be76;
   background: linear-gradient(180deg, #2d5843 0%, #1f3f30 100%);
@@ -759,10 +834,6 @@ onBeforeUnmount(() => {
 }
 
 /* East Gate Exit: unlocked bright emerald-gold vs locked muted bark */
-.map-marker[data-target="chapter_exit"] {
-  z-index: 3;
-}
-
 .map-marker[data-target="chapter_exit"][data-exit-state="unlocked"] .game-icon {
   border-color: #f4d382;
   background: linear-gradient(180deg, #2f6c4d 0%, #204d37 100%);
@@ -792,8 +863,9 @@ onBeforeUnmount(() => {
 }
 
 /* Selected marker overrides */
-.map-marker.selected {
-  z-index: 4;
+.map-marker.selected .game-icon,
+.map-marker:focus-visible .game-icon {
+  z-index: 3;
 }
 
 .map-marker.selected .game-icon {
@@ -1062,12 +1134,8 @@ onBeforeUnmount(() => {
     min-height: 360px;
   }
   .map-stage {
-    display: block;
     min-height: 300px;
     max-height: 50dvh;
-  }
-  .map-sheet {
-    min-width: 560px;
   }
   .map-teleport-dock {
     right: 14px;

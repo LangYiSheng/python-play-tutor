@@ -91,7 +91,7 @@ export function stageContextFor(
     chapterId: id, orderIndex: current?.order_index ?? 0, title: current?.title ?? "",
     hasPrev: !!previous, prevLabel: previous?.title ?? "", hasNext: !!next, nextLabel: next?.title ?? "",
     exitUnlocked: !!next && (demoPass || completed),
-    exitBlockedMessage: summary ? `${gate}还没开。本章还需完成：${summary}。` : `完成本章全部必做任务后，${gate}才会开放。`,
+    exitBlockedMessage: summary ? `${gate}还没开。本章还需：${summary}。` : `通关本章后，${gate}才会开放。`,
   };
 }
 export type WorldRuntime = Pick<World, "building_access"> & {

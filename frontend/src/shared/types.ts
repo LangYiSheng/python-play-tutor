@@ -5,6 +5,7 @@ import type {
   ChapterMapMode,
   ChapterMapWorldPayload,
 } from "../../../shared/world/chapterMap";
+
 export interface User {
   id: number;
   student_id: string;
@@ -14,6 +15,7 @@ export interface User {
   town_preview?: boolean;
   must_change_password?: boolean;
 }
+
 export interface Classroom {
   id: number;
   name: string;
@@ -22,6 +24,7 @@ export interface Classroom {
   teacher_name?: string;
   join_code?: string;
 }
+
 export interface Player {
   map_key: string;
   tile_x: number;
@@ -30,27 +33,40 @@ export interface Player {
   map_revision?: number;
   relocated?: boolean;
 }
+
+export interface PendingAmendment {
+  chapter_id: number;
+  chapter_title: string;
+  activity_ids: string[];
+  pending_question_count: number;
+}
+
 export interface WorldPositionResponse extends Player {
   relocated?: boolean;
   relocated_reason?: string | null;
   world?: World;
 }
+
 export interface WorldTransitionResponse {
   player: Player;
   world: World;
   relocated?: boolean;
 }
+
 export interface WorldChapterTravelResponse {
   player: Player;
   world: World;
   current_chapter_id: number | null;
   relocated?: boolean;
 }
+
 export interface ChapterTasksResponse {
   demo_pass?: boolean;
+  pending_amendment?: PendingAmendment | null;
   chapters: import("./chapterTasks").TaskChapter[];
   player_position?: Player & { chapter_id: number | null };
 }
+
 export interface StoryDialogue {
   id: string;
   text: string;
@@ -58,6 +74,7 @@ export interface StoryDialogue {
   portrait?: string;
   choices?: { id: string; label: string }[];
 }
+
 export interface Npc {
   key: string;
   stable_id?: string;
@@ -69,6 +86,7 @@ export interface Npc {
   direction: string;
   sprite: { id: string; url: string; frame_width: number; frame_height: number };
 }
+
 export interface Chapter {
   id: number;
   title: string;
@@ -78,10 +96,19 @@ export interface Chapter {
   map_config?: ChapterMapConfig | null;
   map_revision?: number;
 }
-export interface CharacterIdentity { key: string; name: string; portrait: string; sprite: Npc["sprite"] }
+
+export interface CharacterIdentity {
+  key: string;
+  name: string;
+  portrait: string;
+  sprite: Npc["sprite"];
+}
+
 export interface World {
   demo_pass?: boolean;
   relocated?: boolean;
+  relocated_reason?: string | null;
+  pending_amendment?: PendingAmendment | null;
   current_chapter_id?: number | null;
   unlocked_chapter_ids?: number[];
   default_role: CharacterIdentity | null;
@@ -93,18 +120,21 @@ export interface World {
   building_unlock?: string[];
   chapter_map?: ChapterMapWorldPayload | null;
 }
+
 export interface BuildingAccess {
   enabled: boolean;
   unlocked: boolean;
   can_enter: boolean;
   blocked_message: string;
 }
+
 export interface Page {
   id: string | number;
   page_no: number;
   title: string;
   text: string;
 }
+
 export interface Material {
   id: number;
   title: string;
@@ -116,7 +146,9 @@ export interface Material {
   chapter_id?: number;
   chapter_ids?: number[];
   duration_seconds?: number | null;
+  task_role?: "required" | "optional" | "reference";
 }
+
 export interface Question {
   interactive?: InteractiveSource;
   hints?: string[];
@@ -129,6 +161,116 @@ export interface Question {
   options: string[];
   samples: { input: string; output: string }[];
 }
+
+export type QuestionOutlineState =
+  | "unanswered"
+  | "answered"
+  | "accepted"
+  | "wrong"
+  | "pending";
+
+export interface WeakKnowledgePoint {
+  id: number;
+  title: string;
+  wrong_count: number;
+}
+
+export interface PracticeRoundItemFeedback {
+  status?: SubmissionStatus;
+  detail?: string;
+  correct_answer?: string;
+  explanation?: string;
+  source_material_id?: number | null;
+  source_page_no?: number | null;
+}
+
+export interface PracticeRoundItemPayload {
+  id: number;
+  position: number;
+  slot_index: number;
+  depth: 0 | 1;
+  parent_item_id: number | null;
+  question_id: string;
+  knowledge_point_id: number | null;
+  source_material_id: number | null;
+  source_page_no: number | null;
+  status: "unanswered" | "accepted" | "wrong";
+  submission_id: string | null;
+  feedback?: PracticeRoundItemFeedback | null;
+  repaired?: boolean;
+}
+
+export interface PracticeRoundPayload {
+  id: string;
+  mode: "standard" | "weak_recovery" | "arena";
+  round_no: number;
+  status: "in_progress" | "completed" | "abandoned";
+  grants_stars: boolean;
+  base_round_id: string | null;
+  correct_count: number;
+  total_count: number;
+  answered_count: number;
+  stars_earned: number;
+  items: PracticeRoundItemPayload[];
+  filters?: ArenaFilters;
+}
+
+export interface StartPracticeRoundResponse {
+  round: PracticeRoundPayload;
+  questions: Question[];
+  best_stars: number;
+}
+
+export interface CodingQuestionProgress {
+  passed_count: number;
+  total_count: number;
+  accepted: boolean;
+}
+
+export interface CodingProgress {
+  passed_ratio: number;
+  accepted_count: number;
+  total_count: number;
+  by_question: Record<string, CodingQuestionProgress>;
+}
+
+export type ArenaDifficulty = "易" | "中" | "难";
+
+export interface ArenaFilters {
+  chapter_ids?: number[];
+  knowledge_point_ids?: number[];
+  difficulty?: ArenaDifficulty | null;
+  kinds?: QuestionKind[];
+}
+
+export interface ArenaSessionPayload extends PracticeRoundPayload {
+  mode: "arena";
+  grants_stars: false;
+  filters?: ArenaFilters;
+}
+
+export interface ArenaOptionsResponse {
+  chapters: { id: number; title: string; order_index?: number }[];
+  knowledge_points: { id: number; chapter_id: number; title: string }[];
+  difficulties: ArenaDifficulty[];
+  kinds: QuestionKind[];
+  active_session: ArenaSessionPayload | null;
+  active_questions?: Question[];
+}
+
+export interface ArenaBatchResponse {
+  session: ArenaSessionPayload;
+  questions: Question[];
+  exhausted: boolean;
+}
+
+export interface ArenaSubmitResponse extends Submission {
+  grants_stars: false;
+  submission?: Submission;
+  item?: PracticeRoundItemPayload;
+  session?: ArenaSessionPayload;
+}
+
 export interface Activity {
   knowledge_points?: { id: number; title: string }[];
   role: CharacterIdentity | null;
@@ -138,62 +280,18 @@ export interface Activity {
   kind: string;
   npc_key: string | null;
   assistant_allowed: boolean;
-  resources: ActivityResource[];
   questions: Question[];
-  progress?: ActivityProgress;
+  practice_mode?: "fixed" | "knowledge";
+  best_stars?: number;
+  active_round?: PracticeRoundPayload | null;
+  latest_round?: PracticeRoundPayload | null;
+  can_restart?: boolean;
+  can_weak_recovery?: boolean;
+  repairable_count?: number;
+  weak_knowledge_points?: WeakKnowledgePoint[];
+  coding_progress?: CodingProgress | null;
 }
-export interface LearningConfiguration {
-  reading?: { scope: "all" | "range" | "pages"; start_page?: number; end_page?: number; page_ids?: number[] };
-  video?: { minimum_seconds?: number; segments?: { start_seconds: number; end_seconds: number; label: string }[] };
-  highlights?: {
-    pages?: { start_page: number; end_page: number; label: string }[];
-    video?: { start_seconds: number; end_seconds: number; label: string }[];
-  };
-}
-export interface ActivityResource {
-  material_id: number;
-  material: Material;
-  required: boolean;
-  learning: LearningConfiguration;
-}
-export interface ResourceProgress {
-  material_id: number; completed: boolean; fraction: number; page_no: number | null;
-  visited_pages: number[]; required_page_ids: number[]; read_count: number; read_total: number;
-  watched_seconds: number; required_seconds: number; completed_segments: number[];
-}
-export type QuestionOutlineState = "unanswered" | "answered" | "accepted" | "wrong" | "pending";
-export interface PracticeGoalProgress {
-  knowledge_point_id: number;
-  total: number;
-  by_kind: Partial<Record<QuestionKind, number>>;
-  accepted: number;
-  accepted_by_kind: Partial<Record<QuestionKind, number>>;
-}
-export interface PracticeItem {
-  question_id: string;
-  knowledge_point_id: number;
-  status: 'unanswered' | 'wrong' | 'accepted';
-  appended: boolean;
-}
-export interface ActivityProgress {
-  practice?: { goals: PracticeGoalProgress[]; items: PracticeItem[] };
-  resources?: ResourceProgress[];
-  material_id?: number | null;
-  fraction?: number;
-  required_count?: number;
-  completed_count?: number;
-  page_no: number | null;
-  visited_pages: number[];
-  completed: boolean;
-  accepted_question_ids?: string[];
-  required_page_ids?: number[];
-  read_count?: number;
-  read_total?: number;
-  watched_seconds?: number;
-  required_seconds?: number;
-  score?: number | null;
-  max_score?: 100;
-}
+
 export type SubmissionStatus =
   | "prepared"
   | "dispatching"
@@ -207,6 +305,7 @@ export type SubmissionStatus =
   | "compile_error"
   | "runtime_error"
   | "infrastructure_error";
+
 export interface PublicSampleResult {
   status: Exclude<
     SubmissionStatus,
@@ -216,16 +315,26 @@ export interface PublicSampleResult {
   stderr: string;
   compile_output: string;
 }
+
 export interface SubmissionFeedback {
-  source?: 'browser_practice';
+  source?: "browser_practice";
   passed_count?: number;
   total_count?: number;
   detail?: string;
   explanation?: string;
   correct_answer?: string;
+  source_material_id?: number | null;
+  source_page_no?: number | null;
   status?: SubmissionStatus;
   samples?: PublicSampleResult[];
 }
+
+export interface ChapterStarsReceipt {
+  earned_stars: number;
+  threshold_stars: number;
+  boss_unlocked: boolean;
+}
+
 export interface Submission {
   id: string;
   activity_id: string;
@@ -234,18 +343,57 @@ export interface Submission {
   status: SubmissionStatus;
   feedback: SubmissionFeedback;
   created_at: string;
+  round_id?: string | null;
+  round_item_id?: number | null;
+  practice_mode?: "standard" | "weak_recovery" | "arena" | null;
+  appended_item?: PracticeRoundItemPayload | null;
+  appended_question?: Question | null;
+  round_settled?: boolean;
+  stars_earned?: number;
+  best_stars?: number;
+  chapter_stars?: number | ChapterStarsReceipt | null;
+  coding_progress?: CodingProgress | null;
+  round?: PracticeRoundPayload | null;
 }
+
 export interface AssessmentAnswer {
   question_id: string;
   answer?: AnswerValue;
   code?: string | null;
 }
+
+export interface AssessmentWeakTask {
+  id: string;
+  title: string;
+  kind: import("./chapterTasks").TaskKind;
+  stars: number;
+  max_stars: number;
+  next_star_hint?: string | null;
+}
+
+export interface AssessmentPreparationChecklist {
+  earned_stars: number;
+  threshold_stars: number;
+  weak_tasks: AssessmentWeakTask[];
+}
+
+export interface AssessmentKnowledgeScore {
+  id: number;
+  title: string;
+  correct_count: number;
+  total_count: number;
+}
+
 export interface AssessmentAttempt {
   id: string | null;
-  status: "draft" | "grading" | "graded" | "attention";
+  status: "draft" | "reopened" | "grading" | "graded" | "attention";
   revision: number;
+  expected_question_revisions?: Record<string, number>;
   locked: boolean;
   question_ids: string[];
+  locked_question_ids?: string[];
+  editable_question_ids?: string[];
+  amended_reasons?: Record<string, "added" | "modified">;
   answers: AssessmentAnswer[];
   results: Submission[];
   correct_count: number;
@@ -254,19 +402,56 @@ export interface AssessmentAttempt {
   max_score: 100;
   completed: boolean;
   passed: boolean;
-  legacy: boolean;
+  preparation_checklist?: AssessmentPreparationChecklist | null;
+  weak_knowledge_points?: WeakKnowledgePoint[];
+  knowledge_point_scores?: AssessmentKnowledgeScore[];
 }
+
 export type TeleportMode = "map_teleport" | "statue";
-export type NavigationRequest = string | { target: string; chapterId?: number; travelMode?: TeleportMode };
+export type NavigationRequest =
+  | string
+  | { target: string; chapterId?: number; travelMode?: TeleportMode };
+
 export interface ChapterTravel {
   mode: TeleportMode | "next_chapter" | "prev_chapter";
   chapterId?: number;
   followUpTarget?: string;
 }
+
 export type Workspace =
-  | { kind: "taskList"; category: Exclude<import("./chapterTasks").TaskKind, "reading">; chapter_id?: number }
-  | { kind: "practice"; activity_id: string; page_no?: number; question_no?: number; video_time?: number }
-  | { kind: "material"; material_id: number; chapter_id?: number; page_no?: number; video_time?: number }
+  | {
+      kind: "taskList";
+      category: Exclude<import("./chapterTasks").TaskKind, "reading">;
+      chapter_id?: number;
+    }
+  | {
+      kind: "practice";
+      activity_id: string;
+      page_no?: number;
+      question_no?: number;
+      video_time?: number;
+    }
+  | {
+      kind: "arena";
+      chapter_id?: number;
+      knowledge_point_ids?: number[];
+      difficulty?: ArenaDifficulty | null;
+    }
+  | {
+      kind: "material";
+      material_id: number;
+      chapter_id?: number;
+      page_no?: number;
+      video_time?: number;
+    }
   | { kind: "library"; scope?: "all" | "chapter"; chapter_id?: number }
-  | { kind: "journal" | "teleport" | "classroom" | "settings" | "map" | "developer" }
+  | { kind: "journal"; chapter_id?: number }
+  | {
+      kind:
+        | "teleport"
+        | "classroom"
+        | "settings"
+        | "map"
+        | "developer";
+    }
   | null;

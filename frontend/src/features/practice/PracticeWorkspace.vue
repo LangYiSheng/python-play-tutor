@@ -1,88 +1,574 @@
 <template>
   <Teleport defer :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
-    <nav v-if="questions.length && viewMode === 'single' && (!isAssessment || paperHydrated)" class="practice-navigation" aria-label="答题翻页">
-      <button :disabled="questionIndex <= 0 || requestBusy" aria-label="上一题" title="上一题" @click="selectQuestion(questions[questionIndex - 1]!.id)"><GameIcon name="arrowLeft" /><span class="navigation-label">上一题</span></button>
+    <nav
+      v-if="displayEntries.length && viewMode === 'single' && !showBossBriefing && !showRoundSummary && (!isAssessment || paperHydrated)"
+      class="practice-navigation"
+      aria-label="答题翻页"
+    >
+      <button :disabled="questionIndex <= 0 || requestBusy" aria-label="上一题" title="上一题" @click="selectEntryByIndex(questionIndex - 1)">
+        <GameIcon name="arrowLeft" /><span class="navigation-label">上一题</span>
+      </button>
       <div id="practice-question-actions" class="practice-question-actions">
-        <span v-if="!isCodeQuestion" class="practice-question-location" :title="`${questionIndex + 1}/${questions.length} ${current?.title ?? ''}`"><span>{{ questionIndex + 1 }}/{{ questions.length }}</span><span class="practice-question-name">{{ current?.title }}</span></span>
+        <span v-if="!isCodeQuestion" class="practice-question-location" :title="`${questionIndex + 1}/${displayEntries.length} ${current?.title ?? ''}`">
+          <span>{{ questionIndex + 1 }}/{{ displayEntries.length }}</span>
+          <span class="practice-question-name">{{ current?.title }}</span>
+        </span>
       </div>
-      <button :disabled="questionIndex >= questions.length - 1 || requestBusy" aria-label="下一题" title="下一题" @click="selectQuestion(questions[questionIndex + 1]!.id)"><span class="navigation-label">下一题</span><GameIcon name="arrowRight" /></button>
+      <button :disabled="questionIndex >= displayEntries.length - 1 || requestBusy" aria-label="下一题" title="下一题" @click="selectEntryByIndex(questionIndex + 1)">
+        <span class="navigation-label">下一题</span><GameIcon name="arrowRight" />
+      </button>
     </nav>
   </Teleport>
   <LearningSplitLayout class="practice-workspace" :has-support="Boolean(activity)" :compact="compact">
-    <nav v-if="activity && compact" class="workspace-view-switch game-segmented" aria-label="练习与助教视图">
+    <nav v-if="activity && compact" class="workspace-view-switch game-segmented" :aria-label="activity.assistant_allowed && !isAssessment ? '练习与助教视图' : '题目与目录视图'">
       <button :aria-pressed="!showAssistant" aria-controls="practice-content-region" @click="switchView(false)">题目与代码</button>
       <button :aria-pressed="showAssistant" aria-controls="practice-assistant-region" @click="switchView(true)">目标与目录</button>
     </nav>
-    <section id="practice-content-region" class="practice-content" :class="{ 'coding-content': isCodeQuestion && viewMode === 'single' }" tabindex="-1" aria-label="题目与代码" :hidden="compact && showAssistant" :inert="compact && showAssistant" :aria-busy="loading">
-      <GamePanelHeader class="practice-heading" :class="{ 'assessment-heading': isAssessment && !modeTarget }" :title="activity?.title ?? '正在读取题目'" icon="practice" heading>
+    <section
+      id="practice-content-region"
+      class="practice-content"
+      :class="{ 'coding-content': isCodeQuestion && viewMode === 'single' && !showBossBriefing }"
+      tabindex="-1"
+      aria-label="题目与代码"
+      :hidden="compact && showAssistant"
+      :inert="compact && showAssistant"
+      :aria-busy="loading"
+    >
+      <GamePanelHeader class="practice-heading" :class="{ 'assessment-heading': isAssessment && !modeTarget }" :title="activity?.title ?? '正在读取题目'" :icon="isAssessment ? 'shield' : isProgrammingPractice ? 'code' : 'practice'" heading>
         <Teleport defer :to="modeTarget || 'body'" :disabled="!modeTarget">
-          <button v-if="isAssessment && paperHydrated" class="assessment-mode-toggle" type="button" :title="viewMode === 'single' ? '切换到试卷模式' : '切换到单题模式'" @click="setViewMode(viewMode === 'single' ? 'paper' : 'single')">
-            <GameIcon :name="viewMode === 'single' ? 'list' : 'practice'" /><span>{{ viewMode === 'single' ? '试卷模式' : '单题模式' }}</span>
+          <button
+            v-if="isAssessment && paperHydrated && !showBossBriefing"
+            class="assessment-mode-toggle"
+            type="button"
+            :title="viewMode === 'single' ? '切换到试卷模式' : '切换到单题模式'"
+            @click="setViewMode(viewMode === 'single' ? 'paper' : 'single')"
+          >
+            <GameIcon :name="viewMode === 'single' ? 'list' : 'practice'" />
+            <span>{{ viewMode === 'single' ? '试卷模式' : '单题模式' }}</span>
           </button>
         </Teleport>
       </GamePanelHeader>
-      <p v-if="error" class="error" role="alert">{{ error }}
-        <button v-if="practiceRefreshFailed" type="button" :disabled="requestBusy" @click="refreshPractice(generation)">刷新题单</button>
-        <button v-else-if="isAssessment && !paperHydrated && !loading" type="button" :disabled="requestBusy" @click="load">重试</button>
+
+      <p v-if="error" class="error" role="alert">
+        {{ error }}
+        <button v-if="isAssessment && !paperHydrated && !loading" type="button" :disabled="requestBusy" @click="load">重试</button>
       </p>
-      <p v-if="draftError" class="error" role="alert">{{ draftError }} <button v-if="draftConflict" @click="load">重新载入试卷</button><button v-else-if="!paper?.locked" @click="retryDraft">重试保存</button></p>
-      <p v-if="loading" class="learning-empty" role="status">正在读取题目…</p>
-      <div v-else-if="questions.length && (!isAssessment || paperHydrated)" ref="questionRegion" class="question-body" :data-coding="current?.kind === 'python' && viewMode === 'single'" :class="{ 'question-paper': isAssessment && viewMode === 'paper' }" @scroll.passive="syncPaperSelection">
-        <PracticeQuestionCard ref="questionCards" v-for="question in visibleQuestions" :key="question.id" :question="question" :paper-mode="isAssessment && viewMode === 'paper'" @open-single="openSingleQuestion(question.id)" :toolbar-target="actionTarget" :index="questions.findIndex(item => item.id === question.id)" :answer="drafts[question.id]?.answer ?? ''" :code="drafts[question.id]?.code ?? ''" :read-only="Boolean(isAssessment && (paper?.locked || paperSubmissionPending))" :busy="questionBusy(question.id)" :show-submit="!isAssessment && !submissionBlocked(question.id)" :pending-mode="drafts[question.id]?.pending?.mode" :interactive-reset-key="interactiveResetKey" :can-reset-interactive="canResetInteractive" @reset-interactive="resetInteractive(question.id)" :result="questionResult(question.id)" :assistant-feedback="assistantFeedback[question.id]" @assistant-feedback="assistantFeedback[question.id] = $event" @running-change="localRunning[question.id] = $event" @update:answer="updateAnswer(question.id, $event)" @update:code="updateCode(question.id, $event)" @submit="(mode, runSample, checkInteractive) => submitQuestion(question.id, mode, runSample, checkInteractive)">
-          <template v-if="showObjectiveFooter" #footer-prev>
-            <button class="town-secondary question-nav-button" type="button" :disabled="!prevQuestion || requestBusy" @click="prevQuestion && selectQuestion(prevQuestion.id)">
-              <GameIcon name="arrowLeft" /><span>上一题</span>
-            </button>
-          </template>
-          <template v-if="showObjectiveFooter" #footer-next>
-            <button v-if="isAssessment && isLastQuestion" class="primary question-nav-button question-nav-submit" type="button" :disabled="!allAnswered || requestBusy || publicRunBusy || loading" @click="submitPaper">
-              <GameIcon name="check" /><span>{{ requestBusy ? '正在交卷…' : paperSubmissionPending ? '重试交卷' : '提交试卷' }}</span>
-            </button>
-            <button v-else class="town-secondary question-nav-button" type="button" :disabled="!nextQuestion || requestBusy" @click="nextQuestion && selectQuestion(nextQuestion.id)">
-              <span>下一题</span><GameIcon name="arrowRight" />
-            </button>
-          </template>
-          <template v-if="showObjectiveFooter && isAssessment && isLastQuestion && !allAnswered" #footer-note>
-            <p class="question-unanswered-hint" role="status">
-              <GameIcon name="alertCircle" />
-              <span>还有 {{ unansweredQuestions.length }} 题未作答，完成全部题目后可提交试卷。</span>
-              <button v-if="unansweredQuestions[0]" class="question-jump-unanswered" type="button" :disabled="requestBusy" @click="selectQuestion(unansweredQuestions[0]!.question.id)">
-                前往第 {{ unansweredQuestions[0]!.index + 1 }} 题
-              </button>
-            </p>
-          </template>
-          <template v-if="!isAssessment && nextQuestion" #next>
-            <button class="town-secondary" type="button" :disabled="requestBusy" @click="selectQuestion(nextQuestion.id)">下一题 <GameIcon name="arrowRight"/></button>
-          </template>
-          <template v-if="currentItem?.status === 'accepted'" #metadata>
-            <span class="practice-passed">已通过</span>
-          </template>
-        </PracticeQuestionCard>
+      <p v-if="draftError" class="error" role="alert">
+        {{ draftError }}
+        <button v-if="draftConflict" @click="load">重新载入试卷</button>
+        <button v-else-if="!paper?.locked" @click="retryDraft">重试保存</button>
+      </p>
+
+      <div
+        v-if="isAssessment && paperHydrated && paper?.status === 'reopened'"
+        class="reopened-assessment-banner"
+        role="status"
+      >
+        <GameIcon name="alertCircle" class="reopened-banner-icon" />
+        <span>
+          教师更新了本卷部分题目，仅需作答标注「新增/已更新」的题目（共 {{ editableQuestionIds.length }} 题），其余已作答题目已保留锁定。
+        </span>
       </div>
+
+      <div
+        v-if="isObjectivePractice && roundRestartNotice && activeRound && activeRound.status === 'in_progress'"
+        class="round-restart-banner"
+        role="status"
+      >
+        <GameIcon name="sparkles" />
+        <span>{{ roundRestartNotice }}</span>
+      </div>
+
+      <div
+        v-if="isObjectivePractice && activeRound && activeRound.mode === 'weak_recovery' && activeRound.status === 'in_progress'"
+        class="weak-recovery-banner"
+        role="status"
+      >
+        <GameIcon name="sparkles" />
+        <span>薄弱点补星轮 · 每答对 1 道新题即可修复 1 处错题缺口，刷新本题历史最高星级。</span>
+      </div>
+
+      <div
+        v-if="isObjectivePractice && !showRoundSummary && isRoundSettled"
+        class="round-review-bar"
+        role="status"
+      >
+        <div class="round-review-bar-copy">
+          <StarRating :stars="bestStars" :max="3" />
+          <span>本轮已结算（本轮 {{ settledRound?.stars_earned ?? 0 }}★ · 历史最高 {{ bestStars }}★）</span>
+        </div>
+        <button type="button" class="town-secondary" @click="showRoundSummary = true">
+          查看结算 / 开启新一轮
+        </button>
+      </div>
+
+      <p v-if="loading" class="learning-empty" role="status">正在读取题目…</p>
+
+      <!-- Boss Pre-Exam Confirmation & Readiness Checklist -->
+      <section
+        v-else-if="isAssessment && paperHydrated && showBossBriefing"
+        class="boss-briefing-card"
+        aria-label="正式考核须知与备战检查"
+      >
+        <header class="boss-briefing-head">
+          <GameIcon name="shield" class="boss-briefing-icon" />
+          <div>
+            <h3>正式考核须知与备战检查</h3>
+            <p>即将进入「{{ activity?.title }}」镇长考核，请先核对规则与备战状态。</p>
+          </div>
+        </header>
+
+        <ul class="boss-rules-list">
+          <li><GameIcon name="award" /><span><strong>成绩计入课程正式记录</strong>：按整数百分制（向下取整）评定，考核本身不计星。</span></li>
+          <li><GameIcon name="lock" /><span><strong>仅有一次交卷机会</strong>：全部题目答完统一交卷锁卷，不支持学生主动重考。</span></li>
+          <li><GameIcon name="alertCircle" /><span><strong>考场禁用 AI 助教</strong>：请独立审题与作答，代码题由服务器隔离判题。</span></li>
+        </ul>
+
+        <section class="boss-checklist-box" aria-label="备战检查">
+          <div class="boss-checklist-head">
+            <h4>备战检查</h4>
+            <span class="boss-checklist-stars">
+              本章已获 {{ bossChecklist.earned_stars }} / 门槛 {{ bossChecklist.threshold_stars }} ★
+            </span>
+          </div>
+          <template v-if="bossChecklist.weak_tasks.length > 0">
+            <p class="boss-checklist-warn">以下主线任务当前低于 2★，建议先练稳再开考（也可以直接开始考核）：</p>
+            <ul class="boss-weak-tasks">
+              <li v-for="task in bossChecklist.weak_tasks" :key="task.id">
+                <span class="boss-weak-title">{{ task.title }}</span>
+                <StarRating :stars="task.stars" :max="task.max_stars" />
+                <small v-if="task.next_star_hint">{{ task.next_star_hint }}</small>
+              </li>
+            </ul>
+          </template>
+          <p v-else class="boss-checklist-ready">
+            <GameIcon name="check" />
+            <span>本章主线任务均已达到 2★ 及以上，备战状态稳健！</span>
+          </p>
+        </section>
+
+        <label class="boss-ack-checkbox">
+          <input v-model="bossAckChecked" type="checkbox" />
+          <span>我已了解正式考核规则（成绩计入课程、一次机会、禁用助教）</span>
+        </label>
+
+        <div class="boss-briefing-actions">
+          <button
+            type="button"
+            class="primary"
+            :disabled="!bossAckChecked"
+            @click="confirmBossBriefing"
+          >
+            <GameIcon name="shield" /><span>确认并进入正式考核</span>
+          </button>
+          <button type="button" class="town-secondary" @click="returnToPrepare">
+            先回去巩固
+          </button>
+        </div>
+      </section>
+
+      <!-- Objective Practice Round Settlement Card -->
+      <section
+        v-else-if="isObjectivePractice && showRoundSummary && settledRound"
+        class="round-settlement-card"
+        aria-label="本轮结算"
+      >
+        <header class="round-settlement-head">
+          <div class="round-settlement-title">
+            <span class="round-settlement-badge">
+              {{ settledRound.mode === "weak_recovery" ? "薄弱点补星结算" : `第 ${settledRound.round_no} 轮结算` }}
+            </span>
+            <h3>{{ activity?.title }}</h3>
+          </div>
+          <div class="round-settlement-stars">
+            <div class="round-star-block">
+              <small>本轮得星</small>
+              <StarRating :stars="settledRound.stars_earned" :max="3" size="lg" />
+            </div>
+            <div class="round-star-block is-best">
+              <small>历史最高星</small>
+              <StarRating :stars="bestStars" :max="3" size="lg" />
+            </div>
+          </div>
+        </header>
+
+        <div class="round-settlement-stats">
+          <div class="round-stat-item">
+            <span class="round-stat-label">本轮正确率</span>
+            <strong class="round-stat-value">{{ roundAccuracyPercent }}%</strong>
+          </div>
+          <div class="round-stat-item">
+            <span class="round-stat-label">答对题数</span>
+            <strong class="round-stat-value">{{ settledRound.correct_count }} / {{ settledRound.total_count }} 题</strong>
+          </div>
+          <div class="round-stat-item">
+            <span class="round-stat-label">历史最佳</span>
+            <strong class="round-stat-value">{{ bestStars }} / 3 ★</strong>
+          </div>
+        </div>
+
+        <section v-if="weakKnowledgePoints.length > 0" class="round-weak-kps" aria-label="薄弱知识点清单">
+          <h4>薄弱知识点清单</h4>
+          <ul>
+            <li v-for="kp in weakKnowledgePoints" :key="kp.id">
+              <span class="round-weak-kp-name">{{ kp.title }}</span>
+              <span class="round-weak-kp-count">错 {{ kp.wrong_count }} 题</span>
+              <button
+                type="button"
+                class="town-secondary round-weak-arena-btn"
+                @click="openArenaForKnowledgePoints([kp.id])"
+              >
+                去训练场强化
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <p
+          v-if="activity?.practice_mode === 'knowledge' && bestStars < 3 && !canWeakRecovery && settledRound.correct_count < settledRound.total_count"
+          class="round-recovery-exhausted-note"
+          role="status"
+        >
+          <GameIcon name="alertCircle" />
+          <span>当前错题缺口已无未见过的新题可抽，可点击「重新挑战一轮」继续冲更高星级。</span>
+        </p>
+
+        <div class="round-settlement-actions">
+          <template v-if="activity?.practice_mode === 'knowledge'">
+            <button
+              v-if="canWeakRecovery && repairableCount > 0"
+              type="button"
+              class="primary"
+              :disabled="startingRound"
+              @click="startRound('weak_recovery')"
+            >
+              <GameIcon :name="startingRound ? 'spinner' : 'sparkles'" :class="{ 'is-spinning': startingRound }" />
+              <span>薄弱点补星（修复 {{ repairableCount }} 道错题 → 冲更高星）</span>
+            </button>
+            <button
+              type="button"
+              :class="canWeakRecovery && repairableCount > 0 ? 'town-secondary' : 'primary'"
+              :disabled="startingRound || !canRestart"
+              @click="startRound('standard')"
+            >
+              <GameIcon :name="startingRound ? 'spinner' : 'refresh'" :class="{ 'is-spinning': startingRound }" />
+              <span>重新挑战一轮</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              class="primary"
+              :disabled="startingRound || !canRestart"
+              @click="startRound('standard')"
+            >
+              <GameIcon :name="startingRound ? 'spinner' : 'refresh'" :class="{ 'is-spinning': startingRound }" />
+              <span>重新挑战一轮（选项乱序取最高星）</span>
+            </button>
+          </template>
+          <button
+            v-if="displayEntries.length > 0"
+            type="button"
+            class="town-secondary"
+            @click="showRoundSummary = false"
+          >
+            查看本轮逐题解析
+          </button>
+        </div>
+      </section>
+
+      <!-- Main Question Stage -->
+      <div
+        v-else-if="displayEntries.length && (!isAssessment || paperHydrated)"
+        ref="questionRegion"
+        class="question-body"
+        :data-coding="current?.kind === 'python' && viewMode === 'single'"
+        :class="{ 'question-paper': isAssessment && viewMode === 'paper' }"
+        @scroll.passive="syncPaperSelection"
+      >
+        <section
+          v-if="isAssessment && paper?.status === 'graded'"
+          class="assessment-graded-summary"
+          aria-label="考核成绩与知识点复盘"
+        >
+          <div class="assessment-graded-head">
+            <div>
+              <span class="assessment-graded-label">正式考核成绩</span>
+              <strong class="assessment-graded-score">{{ paper.score ?? 0 }} / {{ paper.max_score }} 分</strong>
+              <span class="assessment-graded-sub">答对 {{ paper.correct_count }} / {{ paper.total }} 题</span>
+            </div>
+            <button
+              type="button"
+              class="primary assessment-review-arena-btn"
+              @click="openArenaForKnowledgePoints(weakAssessmentKnowledgePointIds)"
+            >
+              <GameIcon name="infinity" />
+              <span>考后复盘：去训练场练薄弱知识点</span>
+            </button>
+          </div>
+          <div v-if="assessmentKnowledgeScores.length" class="assessment-kp-scores">
+            <h4>各知识点得分</h4>
+            <ul class="assessment-kp-score-list">
+              <li v-for="kp in assessmentKnowledgeScores" :key="kp.id">
+                <span class="assessment-kp-name">{{ kp.title }}</span>
+                <progress
+                  class="support-progress-bar"
+                  :value="kp.correct_count"
+                  :max="Math.max(1, kp.total_count)"
+                  :aria-label="`${kp.title}得分`"
+                />
+                <span class="assessment-kp-ratio">{{ kp.correct_count }} / {{ kp.total_count }}</span>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <template v-for="entry in visibleEntries" :key="entry.key">
+          <PracticeQuestionCard
+            ref="questionCards"
+            :question="entry.question"
+            :paper-mode="isAssessment && viewMode === 'paper'"
+            :toolbar-target="actionTarget"
+            :index="entry.index"
+            :answer="drafts[entry.draftKey]?.answer ?? ''"
+            :code="drafts[entry.draftKey]?.code ?? ''"
+            :read-only="isEntryReadOnly(entry)"
+            :busy="entryBusy(entry)"
+            :show-submit="!isAssessment && !isEntrySubmissionBlocked(entry)"
+            :pending-mode="drafts[entry.draftKey]?.pending?.mode"
+            :interactive-reset-key="interactiveResetKey"
+            :can-reset-interactive="canResetInteractiveFor(entry)"
+            :result="entryResult(entry)"
+            :assistant-feedback="assistantFeedback[entry.draftKey]"
+            :is-assessment="isAssessment"
+            :show-trial-star-hint="isProgrammingPractice"
+            :amendment-tag="entryAmendmentTag(entry)"
+            :source-material-id="entry.roundItem?.source_material_id ?? null"
+            :source-page-no="entry.roundItem?.source_page_no ?? null"
+            @open-single="openSingleEntry(entry.key)"
+            @reset-interactive="resetInteractive(entry.draftKey)"
+            @assistant-feedback="assistantFeedback[entry.draftKey] = $event"
+            @running-change="localRunning[entry.draftKey] = $event"
+            @update:answer="updateAnswer(entry.draftKey, $event)"
+            @update:code="updateCode(entry.draftKey, $event)"
+            @review-material="cite"
+            @submit="(mode, runSample, checkInteractive) => submitEntry(entry, mode, runSample, checkInteractive)"
+          >
+            <template v-if="entry.roundItem?.depth === 1" #metadata>
+              <span class="consolidation-inline-badge">
+                <GameIcon name="sparkles" />
+                <span>{{ entry.roundItem.source_page_no ? `第 ${entry.roundItem.source_page_no} 页同页巩固` : "同页巩固题" }}</span>
+              </span>
+            </template>
+            <template v-else-if="entryResult(entry)?.status === 'accepted' && !isAssessment" #metadata>
+              <span class="practice-passed">已通过</span>
+            </template>
+
+            <template v-if="showObjectiveFooter" #footer-prev>
+              <button class="town-secondary question-nav-button" type="button" :disabled="questionIndex <= 0 || requestBusy" @click="selectEntryByIndex(questionIndex - 1)">
+                <GameIcon name="arrowLeft" /><span>上一题</span>
+              </button>
+            </template>
+            <template v-if="showObjectiveFooter" #footer-next>
+              <button
+                v-if="isAssessment && isLastQuestion"
+                class="primary question-nav-button question-nav-submit"
+                type="button"
+                :disabled="!allAnswered || requestBusy || publicRunBusy || loading"
+                @click="submitPaper"
+              >
+                <GameIcon name="check" />
+                <span>{{ requestBusy ? '正在交卷…' : paperSubmissionPending ? '重试交卷' : paper?.status === 'reopened' ? '提交补答试卷' : '提交试卷' }}</span>
+              </button>
+              <button
+                v-else
+                class="town-secondary question-nav-button"
+                type="button"
+                :disabled="!nextEntry || requestBusy"
+                @click="nextEntry && selectEntryByIndex(questionIndex + 1)"
+              >
+                <span>下一题</span><GameIcon name="arrowRight" />
+              </button>
+            </template>
+            <template v-if="showObjectiveFooter && isAssessment && isLastQuestion && !allAnswered" #footer-note>
+              <p class="question-unanswered-hint" role="status">
+                <GameIcon name="alertCircle" />
+                <span>
+                  {{ paper?.status === 'reopened' ? `还有 ${unansweredEditableEntries.length} 道更新题未作答，完成补答后可提交试卷。` : `还有 ${unansweredEditableEntries.length} 题未作答，完成全部题目后可提交试卷。` }}
+                </span>
+                <button
+                  v-if="unansweredEditableEntries[0]"
+                  class="question-jump-unanswered"
+                  type="button"
+                  :disabled="requestBusy"
+                  @click="selectEntryByKey(unansweredEditableEntries[0]!.entry.key)"
+                >
+                  前往第 {{ unansweredEditableEntries[0]!.entry.index + 1 }} 题
+                </button>
+              </p>
+            </template>
+            <template v-if="!isAssessment && nextEntry" #next>
+              <button class="town-secondary" type="button" :disabled="requestBusy" @click="selectEntryByIndex(questionIndex + 1)">
+                <span>下一题</span><GameIcon name="arrowRight" />
+              </button>
+            </template>
+          </PracticeQuestionCard>
+
+          <!-- Smooth inline Depth-1 Same-Page Consolidation Follow-Up right below wrong Depth-0 parent -->
+          <section
+            v-if="inlineConsolidationEntry && viewMode === 'single' && entry.key === currentEntry?.key"
+            ref="consolidationCardEl"
+            class="consolidation-followup-card"
+            data-consolidation="true"
+            aria-label="同页巩固题"
+          >
+            <header class="consolidation-followup-head">
+              <span class="consolidation-followup-badge">
+                <GameIcon name="sparkles" />
+                <span>
+                  {{
+                    inlineConsolidationEntry.roundItem?.source_page_no
+                      ? `第 ${inlineConsolidationEntry.roundItem.source_page_no} 页同页巩固`
+                      : "同页巩固"
+                  }}
+                </span>
+              </span>
+              <span class="consolidation-followup-prompt">
+                刚才那道题答偏了，趁热打铁做一道同页巩固题吧！
+              </span>
+              <button
+                v-if="inlineConsolidationEntry.roundItem?.status === 'unanswered'"
+                type="button"
+                class="town-secondary consolidation-focus-btn"
+                @click="focusConsolidationCard"
+              >
+                继续做巩固题
+              </button>
+            </header>
+            <PracticeQuestionCard
+              ref="questionCards"
+              :question="inlineConsolidationEntry.question"
+              :index="inlineConsolidationEntry.index"
+              :answer="drafts[inlineConsolidationEntry.draftKey]?.answer ?? ''"
+              :code="drafts[inlineConsolidationEntry.draftKey]?.code ?? ''"
+              :read-only="isEntryReadOnly(inlineConsolidationEntry)"
+              :busy="entryBusy(inlineConsolidationEntry)"
+              :show-submit="!isEntrySubmissionBlocked(inlineConsolidationEntry)"
+              :pending-mode="drafts[inlineConsolidationEntry.draftKey]?.pending?.mode"
+              :interactive-reset-key="interactiveResetKey"
+              :can-reset-interactive="canResetInteractiveFor(inlineConsolidationEntry)"
+              :result="entryResult(inlineConsolidationEntry)"
+              :source-material-id="inlineConsolidationEntry.roundItem?.source_material_id ?? null"
+              :source-page-no="inlineConsolidationEntry.roundItem?.source_page_no ?? null"
+              @reset-interactive="resetInteractive(inlineConsolidationEntry.draftKey)"
+              @update:answer="updateAnswer(inlineConsolidationEntry.draftKey, $event)"
+              @update:code="updateCode(inlineConsolidationEntry.draftKey, $event)"
+              @review-material="cite"
+              @submit="(mode, runSample, checkInteractive) => submitEntry(inlineConsolidationEntry!, mode, runSample, checkInteractive)"
+            >
+              <template v-if="nextAfterConsolidationEntry" #next>
+                <button
+                  class="town-secondary"
+                  type="button"
+                  :disabled="requestBusy"
+                  @click="selectEntryByKey(nextAfterConsolidationEntry.key)"
+                >
+                  <span>下一题</span><GameIcon name="arrowRight" />
+                </button>
+              </template>
+            </PracticeQuestionCard>
+          </section>
+        </template>
+      </div>
+
       <p v-else-if="isAssessment && !paperHydrated && !loading" class="learning-empty assessment-load-failed" role="status">
         试卷尚未加载成功，请点击重试重新获取试卷。
         <button v-if="!error" type="button" :disabled="requestBusy" @click="load">重试</button>
       </p>
+      <div v-else-if="isObjectivePractice && !loading && activity && !displayEntries.length" class="learning-empty">
+        <p>
+          {{
+            latestRound?.status === "abandoned"
+              ? "本题单已更新，原未完成轮次已关闭，请开启新一轮按最新题单作答。"
+              : "准备开始本轮客观题挑战。"
+          }}
+        </p>
+        <button v-if="canRestart" type="button" class="primary" :disabled="startingRound" @click="startRound('standard')">
+          {{
+            startingRound
+              ? "正在出题…"
+              : latestRound?.status === "abandoned"
+                ? "按最新题单开始新一轮"
+                : "开始挑战"
+          }}
+        </button>
+      </div>
       <p v-else-if="!loading && activity" class="learning-empty">这个活动还没有可作答的题目，请联系老师。</p>
-
     </section>
-    <LearningSupportPanel v-if="activity" :key="activity.id" id="practice-assistant-region" tabindex="-1" :hidden="compact && !showAssistant" :inert="compact && !showAssistant" :aria-hidden="compact && !showAssistant" :activity-id="activity.id" :allowed="activity.assistant_allowed" :code="assistantState.code ?? ''" :assistant-state="assistantState" :read-interactive-state="current?.kind === 'interactive' ? readInteractiveState : undefined" :role-name="roleName" :portrait-url="rolePortrait" :sprite="role?.sprite" :goals="learningGoals" :goals-label="personalPractice ? '知识点目标' : undefined" :question-outline="questionOutline" @cite="cite" @select-question="selectQuestion">
+
+    <LearningSupportPanel
+      v-if="activity"
+      :key="activity.id"
+      id="practice-assistant-region"
+      tabindex="-1"
+      :hidden="compact && !showAssistant"
+      :inert="compact && !showAssistant"
+      :aria-hidden="compact && !showAssistant"
+      :activity-id="activity.id"
+      :allowed="activity.assistant_allowed && !isAssessment"
+      :show-assistant="activity.assistant_allowed && !isAssessment"
+      :code="assistantState.code ?? ''"
+      :assistant-state="assistantState"
+      :read-interactive-state="current?.kind === 'interactive' ? readInteractiveState : undefined"
+      :role-name="roleName"
+      :portrait-url="rolePortrait"
+      :sprite="role?.sprite"
+      :goals="learningGoals"
+      :goals-label="isKnowledgeObjective ? '知识点进度' : undefined"
+      :question-outline="questionOutline"
+      :current-question-id="currentEntry?.key"
+      @cite="cite"
+      @select-question="selectEntryByKey"
+    >
       <template #goals>
-        <section v-if="!isAssessment" class="practice-goal-summary" aria-label="活动进度">
+        <section v-if="!isAssessment" class="practice-goal-summary" aria-label="活动星级与进度">
           <div class="practice-goal-heading">
             <strong>{{ activity.title }}</strong>
+            <StarRating :stars="bestStars" :max="3" size="md" show-label />
           </div>
-          <div class="support-goal-progress">
-            <span>已通过 {{ passedCount }} / {{ questions.length }} 题</span>
-            <progress class="support-progress-bar" :value="passedCount" :max="Math.max(1, questions.length)" aria-label="活动总进度" />
-          </div>
+          <template v-if="isProgrammingPractice && codingProgress">
+            <div class="support-goal-progress">
+              <span>已通过 {{ codingProgress.accepted_count }} / {{ codingProgress.total_count }} 题 · 公开样例综合通过率 {{ Math.round(codingProgress.passed_ratio * 100) }}%</span>
+              <progress class="support-progress-bar" :value="Math.round(codingProgress.passed_ratio * 100)" max="100" aria-label="公开样例通过进度" />
+            </div>
+          </template>
+          <template v-else-if="activeDisplayRound">
+            <div class="support-goal-progress">
+              <span>
+                {{ activeDisplayRound.mode === "weak_recovery" ? "补星轮" : `第 ${activeDisplayRound.round_no} 轮` }} ·
+                已答 {{ activeDisplayRound.answered_count }} / {{ activeDisplayRound.total_count }} 题（答对 {{ activeDisplayRound.correct_count }} 题）
+              </span>
+              <progress
+                class="support-progress-bar"
+                :value="activeDisplayRound.answered_count"
+                :max="Math.max(1, activeDisplayRound.total_count)"
+                aria-label="本轮进度"
+              />
+            </div>
+          </template>
         </section>
       </template>
-      <template v-if="personalPractice" #question-list>
-        <PracticeQuestionGroups :goals="personalPractice.goals" :names="pointNames" :questions="questionOutline" @select-question="selectQuestion" />
+
+      <template v-if="isKnowledgeObjective && knowledgeGroups.length" #question-list>
+        <PracticeQuestionGroups
+          :groups="knowledgeGroups"
+          :current-question-id="currentEntry?.key"
+          @select-question="selectEntryByKey"
+        />
       </template>
+
       <template #question-actions>
-        <div v-if="isAssessment && paperHydrated && (paper?.locked || allAnswered)" class="assessment-actions">
+        <div v-if="isAssessment && paperHydrated && !showBossBriefing && (paper?.locked || allAnswered)" class="assessment-actions">
           <template v-if="paper?.locked">
             <template v-if="paper.status === 'graded' && paper.score !== null">
               <strong class="assessment-score" role="status">{{ paper.score }} / {{ paper.max_score }} 分</strong>
@@ -90,41 +576,114 @@
             </template>
             <p v-else class="assessment-status" role="status">{{ paper.status === 'attention' ? '试卷需要老师核查' : '正在批改试卷…' }}</p>
             <p class="assessment-lock-state"><GameIcon name="check" /> 已交卷，答案已锁定</p>
+            <button
+              v-if="paper.status === 'graded'"
+              type="button"
+              class="town-secondary"
+              @click="openArenaForKnowledgePoints(weakAssessmentKnowledgePointIds)"
+            >
+              <GameIcon name="infinity" /><span>考后去训练场复盘</span>
+            </button>
           </template>
           <template v-else>
-              <button class="primary" :disabled="requestBusy || publicRunBusy || loading" @click="submitPaper">{{ requestBusy ? '正在交卷…' : paperSubmissionPending ? '重试交卷' : '提交试卷' }}</button>
-              <p class="assessment-submit-note">交卷后不可修改</p>
+            <button class="primary" :disabled="requestBusy || publicRunBusy || loading" @click="submitPaper">
+              {{ requestBusy ? '正在交卷…' : paperSubmissionPending ? '重试交卷' : paper?.status === 'reopened' ? '提交补答试卷' : '提交试卷' }}
+            </button>
+            <p class="assessment-submit-note">
+              {{ paper?.status === 'reopened' ? '仅提交标注新增/已更新的题目，其余已锁定保留' : '交卷后不可修改' }}
+            </p>
           </template>
         </div>
       </template>
     </LearningSupportPanel>
   </LearningSplitLayout>
 </template>
+
 <script setup lang="ts">
-import { questionType, restoreDraft, submissionAnswer, type AnswerValue, type QuestionDraft } from "../../../../shared/questions";
-import { parseFillTemplate, readCodingType, validateFillSubmission } from "../../../../shared/codingQuestions";
-import type { InteractiveResult } from '../../../../shared/interactivePractice';
+import {
+  questionType,
+  restoreDraft,
+  submissionAnswer,
+  type AnswerValue,
+  type QuestionDraft,
+} from "../../../../shared/questions";
+import {
+  parseFillTemplate,
+  readCodingType,
+  validateFillSubmission,
+} from "../../../../shared/codingQuestions";
+import type { InteractiveResult } from "../../../../shared/interactivePractice";
 import { randomUUID } from "../../shared/uuid";
-import type { AssistantFeedback, AssistantState } from '../../shared/assistantState';
+import type { AssistantFeedback, AssistantState } from "../../shared/assistantState";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, isAbortError, withGetSignal } from "../../shared/api";
-import { useUiPreferences } from '../../shared/uiPreferences';
+import { api, ApiError, isAbortError, notify, withGetSignal } from "../../shared/api";
+import { useUiPreferences } from "../../shared/uiPreferences";
 import { useSession } from "../../shared/session";
-import type { Activity, ActivityProgress, AssessmentAnswer, AssessmentAttempt, Question, QuestionOutlineState, Submission } from "../../shared/types";
+import {
+  chapterStarSummary,
+  formatStarsText,
+  isBossTask,
+  isMainlineTask,
+  taskStars,
+  type TaskChapter,
+} from "../../shared/chapterTasks";
+import { celebrateStarUp } from "../../shared/starCelebration";
+import type {
+  Activity,
+  AssessmentAnswer,
+  AssessmentAttempt,
+  AssessmentKnowledgeScore,
+  AssessmentPreparationChecklist,
+  CodingProgress,
+  PracticeRoundItemPayload,
+  PracticeRoundPayload,
+  Question,
+  QuestionOutlineState,
+  StartPracticeRoundResponse,
+  Submission,
+  WeakKnowledgePoint,
+} from "../../shared/types";
 import { pendingSubmissionStates } from "./practicePresentation";
 import { createAssessmentDraftQueue } from "./assessmentDraft";
-import { evaluateBrowserSubmission, type BrowserCase, type RunPythonSample } from './browserSubmission';
+import {
+  evaluateBrowserSubmission,
+  type BrowserCase,
+  type RunPythonSample,
+} from "./browserSubmission";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import StarRating from "../../shared/StarRating.vue";
 import LearningSupportPanel from "../support/LearningSupportPanel.vue";
 import LearningSplitLayout from "../support/LearningSplitLayout.vue";
-import PracticeQuestionGroups from "./PracticeQuestionGroups.vue";
+import PracticeQuestionGroups, {
+  type PracticeRoundGroup,
+} from "./PracticeQuestionGroups.vue";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
+import type { QuestionOutlineItem } from "../support/questionOutline";
 import "../support/learningUi.css";
 import "./practiceUi.css";
 import "./programmingUi.css";
-interface Draft extends QuestionDraft { submission_id?: string; pending?: { key: string; mode: 'submit'; answer: AnswerValue | InteractiveResult; code: string; browser_cases?: BrowserCase[] } }
+
+interface Draft extends QuestionDraft {
+  submission_id?: string;
+  pending?: {
+    key: string;
+    mode: "submit";
+    answer: AnswerValue | InteractiveResult;
+    code: string;
+    browser_cases?: BrowserCase[];
+  };
+}
+
+interface DisplayEntry {
+  key: string;
+  draftKey: string;
+  index: number;
+  question: Question;
+  roundItem?: PracticeRoundItemPayload;
+}
+
 interface AssessmentStatusResponse {
   id: string | null;
   status: AssessmentAttempt["status"];
@@ -135,159 +694,815 @@ interface AssessmentStatusResponse {
   total: number;
   status_signature: string;
 }
-const props = defineProps<{ activityId: string; toolbarTarget?: string; modeTarget?: string; initialQuestion?: number }>();
+
+const props = defineProps<{
+  activityId: string;
+  toolbarTarget?: string;
+  modeTarget?: string;
+  initialQuestion?: number;
+}>();
 const emit = defineEmits<{ complete: []; activityKind: [kind: string] }>();
-const session = useSession(), { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
+
+const session = useSession();
+const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const preferences = useUiPreferences();
-const activity = shallowRef<Activity>(), activityProgress = ref<ActivityProgress>(), paper = shallowRef<AssessmentAttempt>();
-const drafts = ref<Record<string, Draft>>({}), results = ref<Record<string, Submission>>({});
+
+const activity = shallowRef<Activity>();
+const paper = shallowRef<AssessmentAttempt>();
+const questionCatalog = ref<Record<string, Question>>({});
+
+// Objective round & star states
+const bestStars = ref(0);
+const activeRound = ref<PracticeRoundPayload | null>(null);
+const latestRound = ref<PracticeRoundPayload | null>(null);
+const canRestart = ref(true);
+const canWeakRecovery = ref(false);
+const repairableCount = ref(0);
+const weakKnowledgePoints = ref<WeakKnowledgePoint[]>([]);
+const codingProgress = ref<CodingProgress | null>(null);
+const showRoundSummary = ref(false);
+const startingRound = ref(false);
+const roundRestartNotice = ref("");
+const ROUND_UPDATED_MESSAGE = "题单已更新，已为你开启新一轮";
+
+// Boss pre-exam briefing state
+const bossAckConfirmed = ref(false);
+const bossAckChecked = ref(false);
+
+const drafts = ref<Record<string, Draft>>({});
+const results = ref<Record<string, Submission>>({});
 const assistantFeedback = ref<Record<string, AssistantFeedback>>({});
-const chapterTask = computed(() => session.taskChapters.find(c => c.id === activity.value?.chapter_id)?.tasks.find(t => t.activity_id === props.activityId));
-const questionIndex = ref(0), viewMode = ref<'single' | 'paper'>('single'), questionRegion = ref<HTMLElement>();
-const loading = ref(true), error = ref(''), draftError = ref(''), draftConflict = ref(false), requestBusy = ref(false), busyQuestionId = ref('');
-const compact = ref(false), showAssistant = ref(false), paperSubmissionPending = ref(false);
-const contextUserId = session.user?.id, contextClassroomId = session.classroomId, contextToken = api.token(), contextRestartGen = session.restartCompleted;
+const chapterTask = computed(() =>
+  session.taskChapters
+    .find((c) => c.id === activity.value?.chapter_id)
+    ?.tasks.find((t) => t.activity_id === props.activityId),
+);
+
+const questionIndex = ref(0);
+const viewMode = ref<"single" | "paper">("single");
+const questionRegion = ref<HTMLElement>();
+const consolidationCardEl = ref<HTMLElement | HTMLElement[]>();
+const loading = ref(true);
+const error = ref("");
+const draftError = ref("");
+const draftConflict = ref(false);
+const requestBusy = ref(false);
+const busyEntryKey = ref("");
+const compact = ref(false);
+const showAssistant = ref(false);
+const paperSubmissionPending = ref(false);
+const paperHydrated = ref(false);
+const localRunning = ref<Record<string, boolean>>({});
+const interactiveResetKey = ref(0);
+
+const contextUserId = session.user?.id;
+const contextClassroomId = session.classroomId;
+const contextToken = api.token();
+const contextRestartGen = session.restartCompleted;
+
 const polls = new Map<string, ReturnType<typeof setTimeout>>();
-interface QueuedQuestionPoll { id: string; submissionId: string; ticket: number; restoring: boolean }
+interface QueuedQuestionPoll {
+  draftKey: string;
+  questionId: string;
+  submissionId: string;
+  ticket: number;
+  restoring: boolean;
+}
 const MAX_QUESTION_POLL_CONCURRENCY = 2;
 const questionPollQueue: QueuedQuestionPoll[] = [];
 const queuedQuestionPollIds = new Set<string>();
 const inFlightQuestionPollIds = new Set<string>();
 let activeQuestionPollWorkers = 0;
-const paperHydrated = ref(false);
-let closed = false, generation = 0, saveTimer: ReturnType<typeof setTimeout> | undefined, localSaveTimer: ReturnType<typeof setTimeout> | undefined, paperPoll: ReturnType<typeof setTimeout> | undefined;
-let lastStatusSignature = '', pendingStatusSignature = '', pendingFullPaperRefresh = false, paperPollFailures = 0, lastPaperPollError = '', statusEndpointUnsupported = false, paperPollInFlight = false, paperPollQueued = false;
+
+let closed = false;
+let generation = 0;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let localSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let paperPoll: ReturnType<typeof setTimeout> | undefined;
+let lastStatusSignature = "";
+let pendingStatusSignature = "";
+let pendingFullPaperRefresh = false;
+let paperPollFailures = 0;
+let lastPaperPollError = "";
+let statusEndpointUnsupported = false;
+let paperPollInFlight = false;
+let paperPollQueued = false;
 let readController: AbortController | undefined;
-let compactMedia: MediaQueryList | undefined, draftQueue: ReturnType<typeof createAssessmentDraftQueue> | undefined;
+let compactMedia: MediaQueryList | undefined;
+let draftQueue: ReturnType<typeof createAssessmentDraftQueue> | undefined;
 const draftTasks = new Set<Promise<void>>();
 const mutationTasks = new Set<Promise<unknown>>();
-function trackMutation<T>(task: Promise<T>) { mutationTasks.add(task); void task.then(() => mutationTasks.delete(task), () => mutationTasks.delete(task)); return task; }
 let unregisterPreparation: (() => void) | undefined;
 let browserSubmission: AbortController | undefined;
+
+function trackMutation<T>(task: Promise<T>) {
+  mutationTasks.add(task);
+  void task.then(
+    () => mutationTasks.delete(task),
+    () => mutationTasks.delete(task),
+  );
+  return task;
+}
+
 const resetInvalidated = () => session.restartCompleted !== contextRestartGen;
-const ownerActive = () => !resetInvalidated() && session.user?.id === contextUserId && session.classroomId === contextClassroomId && api.token() === contextToken;
+const ownerActive = () =>
+  !resetInvalidated() &&
+  session.user?.id === contextUserId &&
+  session.classroomId === contextClassroomId &&
+  api.token() === contextToken;
 const currentOwner = () => !closed && ownerActive();
-const isAssessment = computed(() => activity.value?.kind === 'assessment');
-const questions = computed(() => {
-  if (!isAssessment.value || !paper.value) return activity.value?.questions ?? [];
-  const available = activity.value?.questions ?? [];
-  if (!paper.value.locked) return paper.value.question_ids.map(id => available.find(question => question.id === id)).filter((question): question is Question => Boolean(question));
-  return paper.value.question_ids.map(id => {
-    const known = available.find(question => question.id === id);
-    if (known) return known;
-    const submitted = paper.value?.answers.find(answer => answer.question_id === id);
-    return { id, title: '题目已调整', kind: submitted?.code ? 'python' : typeof submitted?.answer === 'boolean' ? 'boolean' : Array.isArray(submitted?.answer) ? 'multiple_choice' : 'fill', prompt: '题目已更改。你仍可查看交卷时的答案和批改结果。', options: Array.isArray(submitted?.answer) ? submitted.answer : [], samples: [] } as Question;
-  });
+
+const isAssessment = computed(() => activity.value?.kind === "assessment");
+const isProgrammingPractice = computed(() => {
+  if (isAssessment.value || !activity.value) return false;
+  if (activity.value.coding_progress) return true;
+  return (
+    activity.value.questions.length > 0 &&
+    activity.value.questions.every((q) => q.kind === "python")
+  );
 });
-const actionTarget = computed(() => viewMode.value === 'single' && props.toolbarTarget ? '#practice-question-actions' : undefined);
-const localRunning = ref<Record<string, boolean>>({});
+const isObjectivePractice = computed(
+  () => Boolean(activity.value) && !isAssessment.value && !isProgrammingPractice.value,
+);
+const isKnowledgeObjective = computed(
+  () => isObjectivePractice.value && activity.value?.practice_mode === "knowledge",
+);
+
+const activeDisplayRound = computed<PracticeRoundPayload | null>(() => {
+  if (activeRound.value) return activeRound.value;
+  if (latestRound.value?.status === "completed") return latestRound.value;
+  return null;
+});
+const settledRound = computed<PracticeRoundPayload | null>(() => {
+  if (activeRound.value?.status === "completed") return activeRound.value;
+  if (latestRound.value?.status === "completed") return latestRound.value;
+  return null;
+});
+const isRoundSettled = computed(() => Boolean(settledRound.value && !activeRound.value));
+
+// Deterministic option shuffling for fixed objective re-challenges (round_no > 1)
+function deterministicShuffle<T>(items: readonly T[], seedText: string): T[] {
+  const result = [...items];
+  let hash = 2166136261;
+  for (let i = 0; i < seedText.length; i++) {
+    hash ^= seedText.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let state = hash >>> 0 || 1;
+  for (let i = result.length - 1; i > 0; i--) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const j = state % (i + 1);
+    const tmp = result[i]!;
+    result[i] = result[j]!;
+    result[j] = tmp;
+  }
+  if (result.length > 1 && result.every((item, index) => item === items[index])) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const shift = 1 + (state % (result.length - 1));
+    return [...result.slice(shift), ...result.slice(0, shift)];
+  }
+  return result;
+}
+
+function presentObjectiveQuestion(q: Question, round: PracticeRoundPayload | null): Question {
+  if (
+    activity.value?.practice_mode === "fixed" &&
+    round &&
+    round.round_no > 1 &&
+    (q.kind === "single_choice" || q.kind === "multiple_choice") &&
+    q.options.length > 1
+  ) {
+    return {
+      ...q,
+      options: deterministicShuffle(q.options, `${round.id}:${q.id}`),
+    };
+  }
+  return q;
+}
+
+const displayEntries = computed<DisplayEntry[]>(() => {
+  if (!activity.value) return [];
+  if (isAssessment.value) {
+    if (!paper.value) return [];
+    const available = activity.value.questions ?? [];
+    return paper.value.question_ids
+      .map((id, idx): DisplayEntry | null => {
+        const known = available.find((q) => q.id === id);
+        if (known) {
+          return { key: id, draftKey: id, index: idx, question: known };
+        }
+        if (!paper.value?.locked && paper.value?.status !== "reopened") return null;
+        const submitted = paper.value?.answers.find((a) => a.question_id === id);
+        const fallback: Question = {
+          id,
+          title: "题目已调整",
+          kind: submitted?.code
+            ? "python"
+            : typeof submitted?.answer === "boolean"
+              ? "boolean"
+              : Array.isArray(submitted?.answer)
+                ? "multiple_choice"
+                : "fill",
+          prompt: "题目已更改。你仍可查看交卷时的答案和批改结果。",
+          options: Array.isArray(submitted?.answer) ? submitted.answer : [],
+          samples: [],
+        };
+        return { key: id, draftKey: id, index: idx, question: fallback };
+      })
+      .filter((e): e is DisplayEntry => Boolean(e));
+  }
+
+  if (isProgrammingPractice.value) {
+    return (activity.value.questions ?? []).map((q, idx) => ({
+      key: q.id,
+      draftKey: q.id,
+      index: idx,
+      question: q,
+    }));
+  }
+
+  const round = activeDisplayRound.value;
+  if (round && round.items.length > 0) {
+    const sortedItems = [...round.items].sort((a, b) => a.position - b.position);
+    return sortedItems
+      .map((item, idx): DisplayEntry | null => {
+        const rawQuestion =
+          questionCatalog.value[item.question_id] ??
+          activity.value?.questions.find((q) => q.id === item.question_id);
+        if (!rawQuestion) return null;
+        const key = `item:${item.id}`;
+        return {
+          key,
+          draftKey: key,
+          index: idx,
+          question: presentObjectiveQuestion(rawQuestion, round),
+          roundItem: item,
+        };
+      })
+      .filter((e): e is DisplayEntry => Boolean(e));
+  }
+
+  if (latestRound.value?.status === "abandoned") {
+    return [];
+  }
+
+  return (activity.value.questions ?? []).map((q, idx) => ({
+    key: q.id,
+    draftKey: q.id,
+    index: idx,
+    question: q,
+  }));
+});
+
+const currentEntry = computed(() => displayEntries.value[questionIndex.value]);
+const current = computed(() => currentEntry.value?.question);
+const nextEntry = computed(() => displayEntries.value[questionIndex.value + 1]);
+const isLastQuestion = computed(
+  () =>
+    displayEntries.value.length > 0 &&
+    questionIndex.value === displayEntries.value.length - 1,
+);
+
+const inlineConsolidationEntry = computed<DisplayEntry | null>(() => {
+  if (!isObjectivePractice.value || viewMode.value !== "single") return null;
+  const entry = currentEntry.value;
+  if (!entry?.roundItem || entry.roundItem.depth !== 0 || entry.roundItem.status !== "wrong") {
+    return null;
+  }
+  return (
+    displayEntries.value.find(
+      (candidate) =>
+        candidate.roundItem?.depth === 1 &&
+        candidate.roundItem.parent_item_id === entry.roundItem!.id,
+    ) ?? null
+  );
+});
+
+const nextAfterConsolidationEntry = computed<DisplayEntry | null>(() => {
+  const child = inlineConsolidationEntry.value;
+  if (!child) return null;
+  const childIdx = displayEntries.value.findIndex((e) => e.key === child.key);
+  return childIdx >= 0 ? (displayEntries.value[childIdx + 1] ?? null) : null;
+});
+
+const visibleEntries = computed(() =>
+  isAssessment.value && viewMode.value === "paper"
+    ? displayEntries.value
+    : currentEntry.value
+      ? [currentEntry.value]
+      : [],
+);
+
+// Boss assessment locking & amendment helpers
+const lockedQuestionIdSet = computed(
+  () => new Set(paper.value?.locked_question_ids ?? []),
+);
+const editableQuestionIds = computed<string[]>(() => {
+  if (!paper.value) return [];
+  if (paper.value.status === "reopened") {
+    if (Array.isArray(paper.value.editable_question_ids)) {
+      return paper.value.editable_question_ids;
+    }
+    return paper.value.question_ids.filter((id) => !lockedQuestionIdSet.value.has(id));
+  }
+  return paper.value.locked ? [] : paper.value.question_ids;
+});
+const editableQuestionIdSet = computed(() => new Set(editableQuestionIds.value));
+
+function isAssessmentQuestionLocked(questionId: string): boolean {
+  if (!isAssessment.value || !paper.value) return false;
+  if (paper.value.locked || paperSubmissionPending.value) return true;
+  if (paper.value.status === "reopened") {
+    if (lockedQuestionIdSet.value.has(questionId)) return true;
+    return !editableQuestionIdSet.value.has(questionId);
+  }
+  return false;
+}
+
+function entryAmendmentTag(entry: DisplayEntry): "added" | "modified" | "locked" | null {
+  if (!isAssessment.value || paper.value?.status !== "reopened") return null;
+  const reason = paper.value.amended_reasons?.[entry.question.id];
+  if (reason === "added" || reason === "modified") return reason;
+  if (isAssessmentQuestionLocked(entry.question.id)) return "locked";
+  return "modified";
+}
+
+function isEntryReadOnly(entry: DisplayEntry): boolean {
+  if (isAssessment.value) return isAssessmentQuestionLocked(entry.question.id);
+  if (isObjectivePractice.value && entry.roundItem) {
+    return entry.roundItem.status !== "unanswered";
+  }
+  return false;
+}
+
+function isEntrySubmissionBlocked(entry: DisplayEntry): boolean {
+  if (isAssessment.value) return true;
+  if (drafts.value[entry.draftKey]?.pending) return false;
+  if (isObjectivePractice.value && entry.roundItem) {
+    return entry.roundItem.status !== "unanswered";
+  }
+  return false;
+}
+
+function entryResult(entry: DisplayEntry): Submission | undefined {
+  if (isAssessment.value) {
+    if (paper.value?.locked || isAssessmentQuestionLocked(entry.question.id)) {
+      return paper.value?.results.find((r) => r.question_id === entry.question.id);
+    }
+    return results.value[entry.draftKey];
+  }
+  if (results.value[entry.draftKey]) return results.value[entry.draftKey];
+  const item = entry.roundItem;
+  if (item && item.status !== "unanswered") {
+    return {
+      id: item.submission_id ?? `round-item-${item.id}`,
+      activity_id: activity.value?.id ?? "",
+      question_id: item.question_id,
+      mode: "submit",
+      status: item.status === "accepted" ? "accepted" : (item.feedback?.status ?? "wrong_answer"),
+      feedback: {
+        detail: item.feedback?.detail,
+        explanation: item.feedback?.explanation,
+        correct_answer: item.feedback?.correct_answer,
+        source_material_id: item.feedback?.source_material_id ?? item.source_material_id,
+        source_page_no: item.feedback?.source_page_no ?? item.source_page_no,
+      },
+      created_at: "",
+    };
+  }
+  return undefined;
+}
+
+function entryBusy(entry: DisplayEntry): boolean {
+  const result = results.value[entry.draftKey];
+  return (
+    (isAssessment.value && requestBusy.value) ||
+    (requestBusy.value && busyEntryKey.value === entry.draftKey) ||
+    (!isAssessment.value &&
+      Boolean(result && pendingSubmissionStates.includes(result.status)))
+  );
+}
+
+const bossAckStorageKey = computed(
+  () => `boss-ack:${contextUserId}:${contextClassroomId}:${props.activityId}`,
+);
+
+const showBossBriefing = computed(() => {
+  if (!isAssessment.value || !paperHydrated.value || !paper.value) return false;
+  if (paper.value.status !== "draft" || paper.value.locked) return false;
+  return !bossAckConfirmed.value;
+});
+
+const bossChecklist = computed<AssessmentPreparationChecklist>(() => {
+  if (paper.value?.preparation_checklist) {
+    return paper.value.preparation_checklist;
+  }
+  const ch = session.taskChapters.find((c) => c.id === activity.value?.chapter_id);
+  const summary = chapterStarSummary(ch);
+  const weakTasks = (ch?.tasks ?? [])
+    .filter((t) => isMainlineTask(t) && taskStars(t) < 2)
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      kind: t.kind,
+      stars: taskStars(t),
+      max_stars: t.max_stars ?? 3,
+      next_star_hint: t.next_star_hint ?? null,
+    }));
+  return {
+    earned_stars: summary?.earned ?? 0,
+    threshold_stars: summary?.threshold ?? 0,
+    weak_tasks: weakTasks,
+  };
+});
+
+function confirmBossBriefing() {
+  if (!bossAckChecked.value) return;
+  bossAckConfirmed.value = true;
+  try {
+    sessionStorage.setItem(bossAckStorageKey.value, "1");
+  } catch {
+    /* Optional storage */
+  }
+}
+
+function returnToPrepare() {
+  if (session.canGoBack) {
+    session.back();
+  } else {
+    session.open(null);
+  }
+}
+
+const assessmentKnowledgeScores = computed<AssessmentKnowledgeScore[]>(() => {
+  if (!isAssessment.value || !paper.value) return [];
+  if (paper.value.knowledge_point_scores?.length) {
+    return paper.value.knowledge_point_scores;
+  }
+  const names = new Map(
+    (activity.value?.knowledge_points ?? []).map((kp) => [kp.id, kp.title]),
+  );
+  const buckets = new Map<number, { title: string; correct: number; total: number }>();
+  for (const entry of displayEntries.value) {
+    const rawKpId = entry.question.source?.knowledge_point_id;
+    const kpId = typeof rawKpId === "number" ? rawKpId : null;
+    if (kpId === null) continue;
+    const res = paper.value.results.find((r) => r.question_id === entry.question.id);
+    const bucket = buckets.get(kpId) ?? {
+      title: names.get(kpId) ?? `知识点 ${kpId}`,
+      correct: 0,
+      total: 0,
+    };
+    bucket.total += 1;
+    if (res?.status === "accepted") bucket.correct += 1;
+    buckets.set(kpId, bucket);
+  }
+  return [...buckets.entries()].map(([id, data]) => ({
+    id,
+    title: data.title,
+    correct_count: data.correct,
+    total_count: data.total,
+  }));
+});
+
+const weakAssessmentKnowledgePointIds = computed<number[]>(() => {
+  if (paper.value?.weak_knowledge_points?.length) {
+    return paper.value.weak_knowledge_points.map((kp) => kp.id);
+  }
+  return assessmentKnowledgeScores.value
+    .filter((kp) => kp.correct_count < kp.total_count)
+    .map((kp) => kp.id);
+});
+
+const actionTarget = computed(() =>
+  viewMode.value === "single" && !showBossBriefing.value && !showRoundSummary.value && props.toolbarTarget
+    ? "#practice-question-actions"
+    : undefined,
+);
 const publicRunBusy = computed(() => Object.values(localRunning.value).some(Boolean));
-const current = computed(() => questions.value[questionIndex.value]);
-const prevQuestion = computed(() => questions.value[questionIndex.value - 1]);
-const nextQuestion = computed(() => questions.value[questionIndex.value + 1]);
-const isLastQuestion = computed(() => questions.value.length > 0 && questionIndex.value === questions.value.length - 1);
-const unansweredQuestions = computed(() => questions.value
-  .map((question, index) => ({ question, index }))
-  .filter(({ question }) => !hasAnswer(question)));
-const showObjectiveFooter = computed(() => viewMode.value === 'single' && (!isAssessment.value || !paper.value?.locked));
-const practiceRefreshFailed = ref(false);
-const personalPractice = computed(() => activityProgress.value?.practice);
-const passedCount = computed(() => activityProgress.value?.accepted_question_ids?.length ?? 0);
-const practiceItems = computed(() => new Map(personalPractice.value?.items.map(item => [item.question_id, item])));
-const pointNames = computed(() => new Map(activity.value?.knowledge_points?.map(point => [point.id, point.title])));
-const currentItem = computed(() => practiceItems.value.get(current.value?.id ?? ''));
-const interactiveResetKey = ref(0);
-const canResetInteractive = computed(() => {
-  const question = current.value;
-  if (!question || question.kind !== 'interactive' || activity.value?.kind !== 'practice' || !currentOwner()) return false;
-  const id = question.id, draft = drafts.value[id];
-  return Boolean(draft) && !draft?.pending && !questionBusy(id) && !submissionBlocked(id)
-    && results.value[id]?.status !== 'submission_unknown';
-});
-function resetInteractive(id: string) {
-  if (current.value?.id !== id || !canResetInteractive.value) return;
-  drafts.value[id]!.answer = null;
-  persistLocal(id);
-  interactiveResetKey.value++;
-}
-function submissionBlocked(id: string) {
-  if (practiceRefreshFailed.value) return true;
-  if (drafts.value[id]?.pending) return false;
-  return practiceItems.value.get(id)?.status === 'accepted';
-}
-const isCodeQuestion = computed(() => current.value && questionType(current.value.kind).execution === 'python');
+const showObjectiveFooter = computed(
+  () =>
+    viewMode.value === "single" &&
+    (!isAssessment.value || !paper.value?.locked),
+);
+const isCodeQuestion = computed(
+  () => current.value && questionType(current.value.kind).execution === "python",
+);
+
 const questionCards = ref<InstanceType<typeof PracticeQuestionCard>[]>([]);
 function readInteractiveState(id: string) {
-  const card = questionCards.value.find(instance => instance.$props.question.id === id);
-  if (!currentOwner() || current.value?.id !== id || !card) throw new Error('当前交互练习已关闭');
+  const card = questionCards.value.find((instance) => instance.$props.question.id === id);
+  if (!currentOwner() || !card) throw new Error("当前交互练习已关闭");
   return card.getInteractiveState();
 }
+
 const assistantState = computed<AssistantState>(() => {
-  const id = current.value?.id;
-  if (!id || current.value?.kind === 'interactive') return { question_id: id };
-  return { question_id: id, answer: drafts.value[id]?.answer ?? '', code: drafts.value[id]?.code ?? '', ...assistantFeedback.value[id] };
+  const entry = currentEntry.value;
+  if (!entry) return {};
+  const base: AssistantState = {
+    question_id: entry.question.id,
+    ...(activeDisplayRound.value ? { round_id: activeDisplayRound.value.id } : {}),
+    ...(entry.roundItem ? { round_item_id: entry.roundItem.id } : {}),
+  };
+  if (entry.question.kind === "interactive") return base;
+  return {
+    ...base,
+    answer: drafts.value[entry.draftKey]?.answer ?? "",
+    code: drafts.value[entry.draftKey]?.code ?? "",
+    ...assistantFeedback.value[entry.draftKey],
+  };
 });
-const visibleQuestions = computed(() => isAssessment.value && viewMode.value === 'paper' ? questions.value : current.value ? [current.value] : []);
+
 const role = computed(() => activity.value?.role);
-const roleName = computed(() => role.value?.name ?? '练习助教'), rolePortrait = computed(() => role.value?.portrait);
-const containerKey = computed(() => `draft:${contextUserId}:${contextClassroomId}:assessment-${props.activityId}`);
+const roleName = computed(() => role.value?.name ?? "练习助教");
+const rolePortrait = computed(() => role.value?.portrait);
+const containerKey = computed(
+  () => `draft:${contextUserId}:${contextClassroomId}:assessment-${props.activityId}`,
+);
 const draftPrefix = `draft:${contextUserId}:${contextClassroomId}:`;
-const questionKey = (id: string) => `${draftPrefix}practice:${props.activityId}:${id}`;
-const questionPositionKey = () => `read:${contextUserId}:${contextClassroomId}:question:${props.activityId}`;
-watch(questionIndex, value => { if (currentOwner() && !loading.value) sessionStorage.setItem(questionPositionKey(), String(value + 1)); });
-const answeredCount = computed(() => questions.value.filter(question => hasAnswer(question)).length);
-const allAnswered = computed(() => questions.value.length > 0 && answeredCount.value === questions.value.length);
-const questionOutline = computed(() => (isAssessment.value && !paperHydrated.value) ? [] : questions.value.map((question, index) => {
-  return { id: question.id, index: index + 1, title: question.title, kind: question.kind,
-    pointId: practiceItems.value.get(question.id)?.knowledge_point_id,
-    current: index === questionIndex.value, state: outlineState(question) };
-}));
-function outlineState(question: Question): QuestionOutlineState {
-  const assigned = practiceItems.value.get(question.id);
-  if (assigned?.status === 'accepted' || assigned?.status === 'wrong') return assigned.status;
-  const result = questionResult(question.id);
-  if (result && (isAssessment.value ? paper.value?.locked : result.mode === 'submit')) {
-    if (result.status === 'accepted') return 'accepted';
-    return [...pendingSubmissionStates, 'infrastructure_error', 'submission_unknown'].includes(result.status) ? 'pending' : 'wrong';
+const questionKey = (draftKey: string) =>
+  `${draftPrefix}practice:${props.activityId}:${draftKey}`;
+const questionPositionKey = () =>
+  `read:${contextUserId}:${contextClassroomId}:question:${props.activityId}`;
+
+watch(questionIndex, (value) => {
+  if (currentOwner() && !loading.value) {
+    sessionStorage.setItem(questionPositionKey(), String(value + 1));
   }
-  if (!isAssessment.value && activityProgress.value?.accepted_question_ids?.includes(question.id)) return 'accepted';
-  if (assigned && question.kind === 'python' && drafts.value[question.id]?.code === question.starter_code) return 'unanswered';
-  return hasAnswer(question) ? 'answered' : 'unanswered';
-}
-const markedCount = computed(() => paper.value?.results.filter(result => ['accepted', 'wrong_answer', 'compile_error', 'runtime_error', 'time_limit', 'memory_limit'].includes(result.status)).length ?? 0);
-const learningGoals = computed(() => {
-  const total = questions.value.length;
-  if (isAssessment.value) return [{ title: '完成测验', completed: paper.value?.completed ?? false,
-    progress: { value: paper.value?.locked ? markedCount.value : answeredCount.value, max: total,
-      label: paper.value?.locked ? `已判定 ${markedCount.value} / ${total} 题` : `已作答 ${answeredCount.value} / ${total} 题` } }];
-  const passed = questions.value.filter(question => activityProgress.value?.accepted_question_ids?.includes(question.id));
-  return [{ title: '完成练习', completed: activityProgress.value?.completed ?? false, progress: { value: passed.length, max: total, label: `已完成 ${passed.length} / ${total} 题` } }];
 });
-function hasAnswer(question: Question) {
-  const draft = drafts.value[question.id];
-  if (isAssessment.value && question.kind === 'python' && draft?.code.trim() === (question.starter_code ?? '').trim()) return false;
-  return Boolean(draft && questionType(question.kind).complete(draft, question));
+
+function hasAnswerFor(entry: DisplayEntry): boolean {
+  const draft = drafts.value[entry.draftKey];
+  if (
+    isAssessment.value &&
+    entry.question.kind === "python" &&
+    draft?.code.trim() === (entry.question.starter_code ?? "").trim()
+  ) {
+    return false;
+  }
+  return Boolean(draft && questionType(entry.question.kind).complete(draft, entry.question));
 }
-function questionResult(id: string) { return isAssessment.value && paper.value?.locked ? paper.value.results.find(result => result.question_id === id) : results.value[id]; }
-function questionBusy(id: string) { const result = results.value[id]; return isAssessment.value && requestBusy.value || requestBusy.value && busyQuestionId.value === id || !isAssessment.value && Boolean(result && pendingSubmissionStates.includes(result.status)); }
-function normalizeAnswer(question: Question): AssessmentAnswer { const draft = drafts.value[question.id] ?? restoreDraft(question, null); return { question_id: question.id, ...submissionAnswer(question, draft) }; }
-function allAnswers() { return questions.value.map(normalizeAnswer); }
+
+const editableEntries = computed(() =>
+  isAssessment.value && paper.value?.status === "reopened"
+    ? displayEntries.value.filter((entry) => !isAssessmentQuestionLocked(entry.question.id))
+    : displayEntries.value,
+);
+
+const unansweredEditableEntries = computed(() =>
+  editableEntries.value
+    .map((entry) => ({ entry }))
+    .filter(({ entry }) => !hasAnswerFor(entry)),
+);
+
+const answeredCount = computed(
+  () => displayEntries.value.filter((entry) => hasAnswerFor(entry)).length,
+);
+const allAnswered = computed(
+  () =>
+    editableEntries.value.length > 0 &&
+    unansweredEditableEntries.value.length === 0,
+);
+
+function outlineState(entry: DisplayEntry): QuestionOutlineState {
+  if (entry.roundItem) {
+    if (entry.roundItem.status === "accepted") return "accepted";
+    if (entry.roundItem.status === "wrong") return "wrong";
+  }
+  const result = entryResult(entry);
+  if (
+    result &&
+    (isAssessment.value
+      ? paper.value?.locked || isAssessmentQuestionLocked(entry.question.id)
+      : result.mode === "submit")
+  ) {
+    if (result.status === "accepted") return "accepted";
+    return [...pendingSubmissionStates, "infrastructure_error", "submission_unknown"].includes(
+      result.status,
+    )
+      ? "pending"
+      : "wrong";
+  }
+  if (
+    isProgrammingPractice.value &&
+    codingProgress.value?.by_question[entry.question.id]?.accepted
+  ) {
+    return "accepted";
+  }
+  return hasAnswerFor(entry) ? "answered" : "unanswered";
+}
+
+const questionOutline = computed<QuestionOutlineItem[]>(() => {
+  if (isAssessment.value && !paperHydrated.value) return [];
+  return displayEntries.value.map((entry) => {
+    let badge: string | undefined;
+    let badgeTone: QuestionOutlineItem["badgeTone"];
+    if (entry.roundItem?.depth === 1) {
+      badge = "巩固";
+      badgeTone = "consolidation";
+    } else if (isAssessment.value && paper.value?.status === "reopened") {
+      const tag = entryAmendmentTag(entry);
+      if (tag === "added") {
+        badge = "新增";
+        badgeTone = "added";
+      } else if (tag === "modified") {
+        badge = "已更新";
+        badgeTone = "modified";
+      } else if (tag === "locked") {
+        badge = "已锁";
+        badgeTone = "locked";
+      }
+    } else if (isProgrammingPractice.value) {
+      const cp = codingProgress.value?.by_question[entry.question.id];
+      if (cp && cp.total_count > 0) {
+        badge = `${cp.passed_count}/${cp.total_count}`;
+        badgeTone = "samples";
+      }
+    }
+    return {
+      id: entry.key,
+      index: entry.index + 1,
+      title: entry.question.title,
+      kind: entry.question.kind,
+      current: entry.index === questionIndex.value,
+      state: outlineState(entry),
+      badge,
+      badgeTone,
+      indented: entry.roundItem?.depth === 1,
+    };
+  });
+});
+
+const knowledgeGroups = computed<PracticeRoundGroup[]>(() => {
+  if (!isKnowledgeObjective.value) return [];
+  const names = new Map(
+    (activity.value?.knowledge_points ?? []).map((kp) => [kp.id, kp.title]),
+  );
+  const grouped = new Map<
+    string,
+    {
+      id: number | null;
+      name: string;
+      correct: number;
+      answered: number;
+      total: number;
+      questions: QuestionOutlineItem[];
+    }
+  >();
+  for (let i = 0; i < displayEntries.value.length; i++) {
+    const entry = displayEntries.value[i]!;
+    const outlineItem = questionOutline.value[i]!;
+    const kpId = entry.roundItem?.knowledge_point_id ?? null;
+    const key = kpId === null ? "kp-other" : `kp-${kpId}`;
+    const existing = grouped.get(key) ?? {
+      id: kpId,
+      name: kpId !== null ? (names.get(kpId) ?? `知识点 ${kpId}`) : "综合练习",
+      correct: 0,
+      answered: 0,
+      total: 0,
+      questions: [],
+    };
+    existing.total += 1;
+    if (entry.roundItem?.status === "accepted") {
+      existing.correct += 1;
+      existing.answered += 1;
+    } else if (entry.roundItem?.status === "wrong") {
+      existing.answered += 1;
+    }
+    existing.questions.push(outlineItem);
+    grouped.set(key, existing);
+  }
+  return [...grouped.entries()].map(([key, g]) => ({
+    key,
+    id: g.id,
+    name: g.name,
+    correctCount: g.correct,
+    answeredCount: g.answered,
+    totalCount: g.total,
+    questions: g.questions,
+  }));
+});
+
+const markedCount = computed(
+  () =>
+    paper.value?.results.filter((r) =>
+      [
+        "accepted",
+        "wrong_answer",
+        "compile_error",
+        "runtime_error",
+        "time_limit",
+        "memory_limit",
+      ].includes(r.status),
+    ).length ?? 0,
+);
+
+const learningGoals = computed(() => {
+  const total = displayEntries.value.length;
+  if (isAssessment.value) {
+    return [
+      {
+        title: paper.value?.status === "reopened" ? "补答更新测验题" : "完成镇长考核",
+        completed: paper.value?.completed ?? false,
+        progress: {
+          value: paper.value?.locked
+            ? markedCount.value
+            : paper.value?.status === "reopened"
+              ? editableEntries.value.length - unansweredEditableEntries.value.length
+              : answeredCount.value,
+          max: Math.max(
+            1,
+            paper.value?.status === "reopened" ? editableEntries.value.length : total,
+          ),
+          label: paper.value?.locked
+            ? `已判定 ${markedCount.value} / ${total} 题`
+            : paper.value?.status === "reopened"
+              ? `已补答 ${editableEntries.value.length - unansweredEditableEntries.value.length} / ${editableEntries.value.length} 题`
+              : `已作答 ${answeredCount.value} / ${total} 题`,
+        },
+      },
+    ];
+  }
+  return [
+    {
+      title: `当前星级 ${formatStarsText(bestStars.value)}`,
+      completed: bestStars.value >= 1,
+    },
+  ];
+});
+
+function canResetInteractiveFor(entry: DisplayEntry): boolean {
+  if (
+    entry.question.kind !== "interactive" ||
+    activity.value?.kind !== "practice" ||
+    !currentOwner()
+  ) {
+    return false;
+  }
+  const draft = drafts.value[entry.draftKey];
+  return (
+    Boolean(draft) &&
+    !draft?.pending &&
+    !entryBusy(entry) &&
+    !isEntrySubmissionBlocked(entry) &&
+    results.value[entry.draftKey]?.status !== "submission_unknown"
+  );
+}
+
+function resetInteractive(draftKey: string) {
+  if (!drafts.value[draftKey]) return;
+  drafts.value[draftKey]!.answer = null;
+  persistLocal(draftKey);
+  interactiveResetKey.value++;
+}
+
+function normalizeAnswer(entry: DisplayEntry): AssessmentAnswer {
+  const draft = drafts.value[entry.draftKey] ?? restoreDraft(entry.question, null);
+  return {
+    question_id: entry.question.id,
+    ...submissionAnswer(entry.question, draft),
+  };
+}
+
+function editableAnswers(): AssessmentAnswer[] {
+  return editableEntries.value.map(normalizeAnswer);
+}
+
 function applyAnswers(answers: AssessmentAnswer[]) {
   for (const answer of answers) {
-    const draft = drafts.value[answer.question_id], question = questions.value.find(item => item.id === answer.question_id);
-    if (draft && question) Object.assign(draft, restoreDraft(question, answer.answer, answer.code ?? ''));
+    const entry = displayEntries.value.find(
+      (item) => item.question.id === answer.question_id,
+    );
+    const draft = drafts.value[answer.question_id];
+    if (draft && entry) {
+      Object.assign(
+        draft,
+        restoreDraft(entry.question, answer.answer, answer.code ?? ""),
+      );
+    }
   }
 }
-function localJson(key: string) { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } }
+
+function localJson(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 let pendingPaper: { key: string; answers: AssessmentAnswer[] } | undefined;
-let pendingLocalDraft: {
-  key: string;
-  resetGen: number;
-  revision: number;
-  answers: AssessmentAnswer[];
-  mode: 'single' | 'paper';
-  submission: typeof pendingPaper;
-} | undefined;
+let pendingLocalDraft:
+  | {
+      key: string;
+      resetGen: number;
+      revision: number;
+      answers: AssessmentAnswer[];
+      mode: "single" | "paper";
+      submission: typeof pendingPaper;
+    }
+  | undefined;
+
 function flushLocalAssessmentDraft() {
   if (localSaveTimer !== undefined) {
     clearTimeout(localSaveTimer);
@@ -295,7 +1510,13 @@ function flushLocalAssessmentDraft() {
   }
   const snapshot = pendingLocalDraft;
   pendingLocalDraft = undefined;
-  if (!snapshot || snapshot.resetGen !== session.restartCompleted || session.resetBusy && !ownerActive()) return;
+  if (
+    !snapshot ||
+    snapshot.resetGen !== session.restartCompleted ||
+    (session.resetBusy && !ownerActive())
+  ) {
+    return;
+  }
   try {
     localStorage.setItem(
       snapshot.key,
@@ -307,9 +1528,10 @@ function flushLocalAssessmentDraft() {
       }),
     );
   } catch {
-    if (currentOwner()) draftError.value = '本机草稿保存失败，请保持页面打开并重试。';
+    if (currentOwner()) draftError.value = "本机草稿保存失败，请保持页面打开并重试。";
   }
 }
+
 function scheduleLocalAssessmentDraft(answersSnapshot: AssessmentAnswer[]) {
   if (!ownerActive() || !paperHydrated.value) return;
   pendingLocalDraft = {
@@ -326,7 +1548,8 @@ function scheduleLocalAssessmentDraft(answersSnapshot: AssessmentAnswer[]) {
     flushLocalAssessmentDraft();
   }, 120);
 }
-function persistLocal(questionId?: string, answersSnapshot?: AssessmentAnswer[]) {
+
+function persistLocal(draftKey?: string, answersSnapshot?: AssessmentAnswer[]) {
   if (!ownerActive()) return;
   if (isAssessment.value) {
     if (!paperHydrated.value) return;
@@ -334,7 +1557,7 @@ function persistLocal(questionId?: string, answersSnapshot?: AssessmentAnswer[])
       key: containerKey.value,
       resetGen: contextRestartGen,
       revision: draftQueue?.revision() ?? paper.value?.revision ?? 0,
-      answers: answersSnapshot ?? pendingLocalDraft?.answers ?? allAnswers(),
+      answers: answersSnapshot ?? pendingLocalDraft?.answers ?? editableAnswers(),
       mode: viewMode.value,
       submission: pendingPaper,
     };
@@ -342,18 +1565,26 @@ function persistLocal(questionId?: string, answersSnapshot?: AssessmentAnswer[])
     return;
   }
   try {
-    for (const id of questionId ? [questionId] : Object.keys(drafts.value)) {
+    for (const id of draftKey ? [draftKey] : Object.keys(drafts.value)) {
       if (drafts.value[id]) {
         localStorage.setItem(questionKey(id), JSON.stringify(drafts.value[id]));
       }
     }
-  } catch { draftError.value = '本机草稿保存失败，请保持页面打开并重试。'; }
+  } catch {
+    draftError.value = "本机草稿保存失败，请保持页面打开并重试。";
+  }
 }
+
 function edit(id: string, change: Partial<QuestionDraft>) {
-  if (!currentOwner() || (isAssessment.value && !paperHydrated.value) || drafts.value[id]?.pending || isAssessment.value && (paper.value?.locked || paperSubmissionPending.value || requestBusy.value) || !drafts.value[id]) return;
-  Object.assign(drafts.value[id]!, change);
+  if (!currentOwner()) return;
   if (isAssessment.value) {
-    const snapshot = allAnswers();
+    if (!paperHydrated.value || isAssessmentQuestionLocked(id) || requestBusy.value) return;
+  }
+  const targetDraft = drafts.value[id];
+  if (!targetDraft || targetDraft.pending) return;
+  Object.assign(targetDraft, change);
+  if (isAssessment.value) {
+    const snapshot = editableAnswers();
     scheduleLocalAssessmentDraft(snapshot);
     draftQueue?.set(snapshot);
     clearTimeout(saveTimer);
@@ -362,86 +1593,251 @@ function edit(id: string, change: Partial<QuestionDraft>) {
     persistLocal(id);
   }
 }
-function updateAnswer(id: string, value: AnswerValue) { edit(id, { answer: value }); }
-function updateCode(id: string, value: string) { edit(id, { code: value }); }
-function trackDraftTask(task: Promise<void>) { draftTasks.add(task); void task.finally(() => draftTasks.delete(task)); return task; }
-async function flushDrafts() { clearTimeout(saveTimer); if (pendingLocalDraft) flushLocalAssessmentDraft(); if (draftQueue) await trackDraftTask(draftQueue.flush()); }
+
+function updateAnswer(draftKey: string, value: AnswerValue) {
+  edit(draftKey, { answer: value });
+}
+function updateCode(draftKey: string, value: string) {
+  edit(draftKey, { code: value });
+}
+
+function trackDraftTask(task: Promise<void>) {
+  draftTasks.add(task);
+  void task.finally(() => draftTasks.delete(task));
+  return task;
+}
+
+async function flushDrafts() {
+  clearTimeout(saveTimer);
+  if (pendingLocalDraft) flushLocalAssessmentDraft();
+  if (draftQueue) await trackDraftTask(draftQueue.flush());
+}
+
 async function retryDraft() {
-  draftError.value = '';
+  draftError.value = "";
   if (isAssessment.value) await flushDrafts();
   else persistLocal();
 }
-async function prepareRestart() { browserSubmission?.abort(); clearTimeout(saveTimer); if (pendingLocalDraft) flushLocalAssessmentDraft(); await flushDrafts(); await Promise.all([...draftTasks]); await Promise.allSettled([...mutationTasks]); if (draftQueue?.hasPending()) throw new Error(draftError.value || '试卷草稿尚未保存，请重试。'); }
-function updateCompact() { if (!compactMedia) return; if (compactMedia.matches && !compact.value) showAssistant.value = Boolean(document.getElementById('practice-assistant-region')?.contains(document.activeElement)); compact.value = compactMedia.matches; }
-async function switchView(support: boolean) { if (pendingLocalDraft) flushLocalAssessmentDraft(); if (support) sidebarCollapsed.value = false; showAssistant.value = support; await nextTick(); document.getElementById(support ? 'practice-assistant-region' : 'practice-content-region')?.focus({ preventScroll: true }); }
-async function selectQuestion(id: string) {
-  if (requestBusy.value) return;
+
+async function prepareRestart() {
+  browserSubmission?.abort();
+  clearTimeout(saveTimer);
   if (pendingLocalDraft) flushLocalAssessmentDraft();
-  const index = questions.value.findIndex(question => question.id === id);
-  if (index < 0) return;
+  await flushDrafts();
+  await Promise.all([...draftTasks]);
+  await Promise.allSettled([...mutationTasks]);
+  if (draftQueue?.hasPending()) {
+    throw new Error(draftError.value || "试卷草稿尚未保存，请重试。");
+  }
+}
+
+function updateCompact() {
+  if (!compactMedia) return;
+  if (compactMedia.matches && !compact.value) {
+    showAssistant.value = Boolean(
+      document
+        .getElementById("practice-assistant-region")
+        ?.contains(document.activeElement),
+    );
+  }
+  compact.value = compactMedia.matches;
+}
+
+async function switchView(support: boolean) {
+  if (pendingLocalDraft) flushLocalAssessmentDraft();
+  if (support) sidebarCollapsed.value = false;
+  showAssistant.value = support;
+  await nextTick();
+  document
+    .getElementById(
+      support ? "practice-assistant-region" : "practice-content-region",
+    )
+    ?.focus({ preventScroll: true });
+}
+
+async function selectEntryByIndex(index: number) {
+  if (requestBusy.value) return;
+  if (index < 0 || index >= displayEntries.value.length) return;
+  if (pendingLocalDraft) flushLocalAssessmentDraft();
+  showRoundSummary.value = false;
   questionIndex.value = index;
+  const entry = displayEntries.value[index];
   if (compact.value) await switchView(false);
   await nextTick();
-  if (viewMode.value === 'paper' && isAssessment.value) Array.from(questionRegion.value?.querySelectorAll<HTMLElement>('.practice-question-card') ?? []).find(element => element.dataset.questionId === id)?.scrollIntoView?.({ block: 'start', behavior: 'auto' });
-  else if (questionRegion.value) questionRegion.value.scrollTop = 0;
+  if (viewMode.value === "paper" && isAssessment.value && entry) {
+    Array.from(
+      questionRegion.value?.querySelectorAll<HTMLElement>(".practice-question-card") ?? [],
+    )
+      .find((el) => el.dataset.questionId === entry.question.id)
+      ?.scrollIntoView?.({ block: "start", behavior: "auto" });
+  } else if (questionRegion.value) {
+    questionRegion.value.scrollTop = 0;
+  }
 }
-async function openSingleQuestion(id: string) {
-  viewMode.value = 'single';
-  await selectQuestion(id);
+
+async function selectEntryByKey(key: string) {
+  const index = displayEntries.value.findIndex(
+    (entry) => entry.key === key || entry.question.id === key,
+  );
+  if (index >= 0) await selectEntryByIndex(index);
+}
+
+async function openSingleEntry(key: string) {
+  viewMode.value = "single";
+  await selectEntryByKey(key);
   persistLocal();
-  document.getElementById('practice-content-region')?.focus({ preventScroll: true });
+  document
+    .getElementById("practice-content-region")
+    ?.focus({ preventScroll: true });
 }
-function syncPaperSelection() { if (!isAssessment.value || viewMode.value !== 'paper' || !questionRegion.value) return; const top = questionRegion.value.getBoundingClientRect().top; const cards = Array.from(questionRegion.value.querySelectorAll<HTMLElement>('.practice-question-card')); const selected = cards.find(card => card.getBoundingClientRect().bottom > top + 36); if (selected) questionIndex.value = Math.max(0, questions.value.findIndex(question => question.id === selected.dataset.questionId)); }
-async function setViewMode(mode: 'single' | 'paper') { if (!isAssessment.value || !paperHydrated.value) return; viewMode.value = mode; persistLocal(); await nextTick(); await selectQuestion(current.value?.id ?? ''); }
-function configureDraftQueue(saved: AssessmentAttempt, ticket: number, activityId: string) {
-  if (!currentOwner() || ticket !== generation || saved.locked) return;
-  draftQueue = createAssessmentDraftQueue({ revision: saved.revision, initial: saved.answers, active: ownerActive,
-    send: (revision, answers) => api.put<AssessmentAttempt>(`/activities/${activityId}/assessment`, { classroom_id: contextClassroomId, revision, answers }),
-    saved: next => { if (currentOwner() && ticket === generation) { paper.value = next; draftError.value = ''; persistLocal(); } },
-    failed: cause => { if (currentOwner() && ticket === generation) { draftError.value = cause instanceof Error ? cause.message : '试卷草稿保存失败，请重试。'; draftConflict.value = cause instanceof ApiError && cause.status === 409; } } });
-  draftQueue.set(allAnswers());
+
+function focusConsolidationCard() {
+  const raw = consolidationCardEl.value;
+  const el = Array.isArray(raw) ? raw[0] : raw;
+  if (!el) return;
+  const reducedMotion =
+    document.documentElement.dataset.reducedMotion === "true" ||
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  el.scrollIntoView?.({
+    block: "nearest",
+    behavior: reducedMotion ? "auto" : "smooth",
+  });
+  const firstInput = el.querySelector<HTMLElement>(
+    "input:not(:disabled), textarea:not(:disabled), button:not(:disabled)",
+  );
+  firstInput?.focus?.({ preventScroll: true });
 }
-function restoreQuestion(question: Question) {
-  let old = isAssessment.value ? undefined : localJson(questionKey(question.id));
-  if (!isAssessment.value && !old && !activityProgress.value?.practice && question.kind !== "interactive"
-      && !localJson(`${draftPrefix}skip-legacy:${props.activityId}`)) {
-    old = localJson(draftPrefix + question.id);
-  }
-  drafts.value[question.id] = {
-    ...restoreDraft(question, old?.answer, old?.code ?? question.starter_code ?? ''),
-    submission_id: old?.submission_id, pending: old?.pending,
-  };
-}
-function validateActivityQuestions(loaded: Activity) {
-  if (loaded.kind !== 'practice' && loaded.questions.some(question => question.kind === 'interactive')) {
-    throw new Error('交互练习题仅可用于练习，请联系教师调整此活动。');
-  }
-}
-let refreshSequence = 0;
-async function refreshPractice(ticket: number) {
-  const sequence = ++refreshSequence;
-  let updated: Activity;
-  try {
-    updated = await session.activity(props.activityId);
-    validateActivityQuestions(updated);
-  } catch (cause) {
-    if (currentOwner() && ticket === generation && sequence === refreshSequence) {
-      practiceRefreshFailed.value = true;
-      error.value = cause instanceof Error ? `题单刷新失败：${cause.message}` : '题单刷新失败';
-    }
+
+function syncPaperSelection() {
+  if (!isAssessment.value || viewMode.value !== "paper" || !questionRegion.value) {
     return;
   }
-  if (!currentOwner() || ticket !== generation || sequence !== refreshSequence) return;
-  if (practiceRefreshFailed.value) error.value = '';
-  practiceRefreshFailed.value = false;
-  activityProgress.value = updated.progress;
-  for (const question of updated.questions) {
-    if (!drafts.value[question.id]) restoreQuestion(question);
+  const top = questionRegion.value.getBoundingClientRect().top;
+  const cards = Array.from(
+    questionRegion.value.querySelectorAll<HTMLElement>(".practice-question-card"),
+  );
+  const selected = cards.find((card) => card.getBoundingClientRect().bottom > top + 36);
+  if (selected) {
+    questionIndex.value = Math.max(
+      0,
+      displayEntries.value.findIndex(
+        (entry) => entry.question.id === selected.dataset.questionId,
+      ),
+    );
   }
-  activity.value = updated;
-  if (updated.progress?.completed) await advanceTask();
-  return updated.progress;
 }
+
+async function setViewMode(mode: "single" | "paper") {
+  if (!isAssessment.value || !paperHydrated.value) return;
+  viewMode.value = mode;
+  persistLocal();
+  await nextTick();
+  if (currentEntry.value) await selectEntryByKey(currentEntry.value.key);
+}
+
+const ASSESSMENT_UPDATED_MESSAGE = "试卷题目已更新，已为你刷新最新题目";
+let conflictReloadPromise: Promise<void> | null = null;
+
+function assessmentQuestionRevisionsPayload(): {
+  expected_question_revisions?: Record<string, number>;
+} {
+  return paper.value?.expected_question_revisions !== undefined
+    ? { expected_question_revisions: paper.value.expected_question_revisions }
+    : {};
+}
+
+function configureDraftQueue(saved: AssessmentAttempt, ticket: number, activityId: string) {
+  if (!currentOwner() || ticket !== generation || saved.locked) return;
+  const initialEditable =
+    saved.status === "reopened"
+      ? saved.answers.filter((a) => editableQuestionIdSet.value.has(a.question_id))
+      : saved.answers;
+  draftQueue = createAssessmentDraftQueue({
+    revision: saved.revision,
+    initial: initialEditable,
+    active: ownerActive,
+    send: (revision, answers) =>
+      api.put<AssessmentAttempt>(`/activities/${activityId}/assessment`, {
+        classroom_id: contextClassroomId,
+        revision,
+        answers,
+        ...assessmentQuestionRevisionsPayload(),
+      }),
+    saved: (next) => {
+      if (currentOwner() && ticket === generation) {
+        paper.value = next;
+        draftError.value = "";
+        draftConflict.value = false;
+        persistLocal();
+      }
+    },
+    failed: (cause) => {
+      if (currentOwner() && ticket === generation) {
+        if (cause instanceof ApiError && cause.status === 409) {
+          void handleAssessmentConflict(ticket, cause);
+          return;
+        }
+        draftError.value =
+          cause instanceof Error ? cause.message : "试卷草稿保存失败，请重试。";
+        draftConflict.value = false;
+      }
+    },
+  });
+  draftQueue.set(editableAnswers());
+}
+
+function restoreEntryDraft(entry: DisplayEntry) {
+  const old = isAssessment.value
+    ? undefined
+    : localJson(questionKey(entry.draftKey)) ??
+      (isProgrammingPractice.value
+        ? localJson(`draft:${contextUserId}:${contextClassroomId}:${entry.question.id}`)
+        : null);
+  drafts.value[entry.draftKey] = {
+    ...restoreDraft(
+      entry.question,
+      old?.answer,
+      old?.code ?? entry.question.starter_code ?? "",
+    ),
+    submission_id: old?.submission_id,
+    pending: old?.pending,
+  };
+}
+
+function ensureAllEntryDrafts() {
+  for (const entry of displayEntries.value) {
+    if (!drafts.value[entry.draftKey]) {
+      restoreEntryDraft(entry);
+    }
+  }
+}
+
+function registerQuestions(list: Question[]) {
+  const next = { ...questionCatalog.value };
+  for (const q of list) next[q.id] = q;
+  questionCatalog.value = next;
+}
+
+function validateActivityQuestions(loaded: Activity) {
+  if (
+    loaded.kind !== "practice" &&
+    loaded.questions.some((question) => question.kind === "interactive")
+  ) {
+    throw new Error("交互练习题仅可用于练习，请联系教师调整此活动。");
+  }
+}
+
+function applyActivityMeta(loaded: Activity) {
+  bestStars.value = loaded.best_stars ?? 0;
+  activeRound.value = loaded.active_round ?? null;
+  latestRound.value = loaded.latest_round ?? null;
+  canRestart.value = loaded.can_restart ?? true;
+  canWeakRecovery.value = Boolean(loaded.can_weak_recovery);
+  repairableCount.value = loaded.repairable_count ?? 0;
+  weakKnowledgePoints.value = loaded.weak_knowledge_points ?? [];
+  codingProgress.value = loaded.coding_progress ?? null;
+}
+
 function pumpQuestionPollWorkers() {
   while (
     activeQuestionPollWorkers < MAX_QUESTION_POLL_CONCURRENCY &&
@@ -452,20 +1848,26 @@ function pumpQuestionPollWorkers() {
     void (async () => {
       try {
         while (questionPollQueue.length > 0 && currentOwner()) {
-          const preferredId = current.value?.id;
-          let idx = preferredId
-            ? questionPollQueue.findIndex((item) => item.id === preferredId)
+          const preferredKey = currentEntry.value?.draftKey;
+          let idx = preferredKey
+            ? questionPollQueue.findIndex((item) => item.draftKey === preferredKey)
             : -1;
           if (idx < 0) idx = 0;
           const next = questionPollQueue.splice(idx, 1)[0]!;
-          queuedQuestionPollIds.delete(next.id);
+          queuedQuestionPollIds.delete(next.draftKey);
           if (next.ticket !== generation || !currentOwner()) continue;
-          if (drafts.value[next.id]?.submission_id !== next.submissionId) continue;
-          inFlightQuestionPollIds.add(next.id);
+          if (drafts.value[next.draftKey]?.submission_id !== next.submissionId) continue;
+          inFlightQuestionPollIds.add(next.draftKey);
           try {
-            await pollQuestion(next.id, next.submissionId, next.ticket, next.restoring);
+            await pollQuestion(
+              next.draftKey,
+              next.questionId,
+              next.submissionId,
+              next.ticket,
+              next.restoring,
+            );
           } finally {
-            inFlightQuestionPollIds.delete(next.id);
+            inFlightQuestionPollIds.delete(next.draftKey);
           }
         }
       } finally {
@@ -474,29 +1876,31 @@ function pumpQuestionPollWorkers() {
     })();
   }
 }
+
 function enqueueQuestionPoll(task: QueuedQuestionPoll) {
   if (!currentOwner() || task.ticket !== generation) return;
-  const existingTimer = polls.get(task.id);
+  const existingTimer = polls.get(task.draftKey);
   if (existingTimer !== undefined) {
     clearTimeout(existingTimer);
-    polls.delete(task.id);
+    polls.delete(task.draftKey);
   }
-  if (inFlightQuestionPollIds.has(task.id)) return;
-  if (queuedQuestionPollIds.has(task.id)) {
-    const existingIdx = questionPollQueue.findIndex((item) => item.id === task.id);
-    if (existingIdx >= 0) {
-      questionPollQueue[existingIdx] = task;
-    }
+  if (inFlightQuestionPollIds.has(task.draftKey)) return;
+  if (queuedQuestionPollIds.has(task.draftKey)) {
+    const existingIdx = questionPollQueue.findIndex(
+      (item) => item.draftKey === task.draftKey,
+    );
+    if (existingIdx >= 0) questionPollQueue[existingIdx] = task;
     return;
   }
-  queuedQuestionPollIds.add(task.id);
-  if (task.id === current.value?.id) {
+  queuedQuestionPollIds.add(task.draftKey);
+  if (task.draftKey === currentEntry.value?.draftKey) {
     questionPollQueue.unshift(task);
   } else {
     questionPollQueue.push(task);
   }
   pumpQuestionPollWorkers();
 }
+
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -507,6 +1911,7 @@ const SHA256_K = new Uint32Array([
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
+
 function sha256Hex16(input: string): string {
   const bytes = new TextEncoder().encode(input);
   const bitLen = bytes.length * 8;
@@ -542,283 +1947,1005 @@ function sha256Hex16(input: string): string {
     h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
     h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
   }
-  return (h0 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+  return (h0 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
 }
+
 function computeLockedPaperSignature(saved: AssessmentAttempt): string {
-  if (!saved.locked) return '';
-  const extraQuestions = (
-    saved as AssessmentAttempt & {
-      questions?: { id?: string; submission?: { status?: string | null } | null }[];
-    }
-  ).questions;
+  if (!saved.locked) return "";
   const statusByQid = new Map<string, string>();
   if (Array.isArray(saved.results)) {
     for (const r of saved.results) {
       if (r?.question_id && r?.status) statusByQid.set(r.question_id, r.status);
     }
   }
-  if (Array.isArray(extraQuestions)) {
-    for (const q of extraQuestions) {
-      if (q?.id && !statusByQid.has(q.id) && q.submission?.status) {
-        statusByQid.set(q.id, q.submission.status);
-      }
-    }
-  }
-  const qids =
-    Array.isArray(saved.question_ids) && saved.question_ids.length > 0
-      ? saved.question_ids
-      : Array.isArray(extraQuestions) && extraQuestions.length > 0
-        ? extraQuestions
-            .map((q) => q?.id)
-            .filter((id): id is string => typeof id === 'string' && id.length > 0)
-        : [];
-  if (qids.length === 0) return '';
+  const qids = Array.isArray(saved.question_ids) ? saved.question_ids : [];
+  if (qids.length === 0) return "";
   return sha256Hex16(
-    qids.map((qid) => `${qid}:${statusByQid.get(qid) ?? 'missing'}`).join('\n'),
+    qids.map((qid) => `${qid}:${statusByQid.get(qid) ?? "missing"}`).join("\n"),
   );
 }
+
+async function startRound(mode: "standard" | "weak_recovery"): Promise<boolean> {
+  if (!activity.value || contextClassroomId == null || startingRound.value) return false;
+  const ticket = generation;
+  startingRound.value = true;
+  error.value = "";
+  roundRestartNotice.value = "";
+  try {
+    const res = await trackMutation(
+      api.post<StartPracticeRoundResponse>(
+        `/activities/${activity.value.id}/rounds`,
+        { classroom_id: contextClassroomId, mode },
+      ),
+    );
+    if (!currentOwner() || ticket !== generation) return false;
+    registerQuestions(res.questions);
+    activeRound.value = res.round;
+    latestRound.value = res.round;
+    canRestart.value = false;
+    canWeakRecovery.value = false;
+    bestStars.value = res.best_stars ?? bestStars.value;
+    showRoundSummary.value = false;
+    results.value = {};
+    ensureAllEntryDrafts();
+    questionIndex.value = 0;
+    if (questionRegion.value) questionRegion.value.scrollTop = 0;
+    return true;
+  } catch (cause) {
+    if (currentOwner() && ticket === generation) {
+      error.value = cause instanceof Error ? cause.message : "开启新一轮失败，请重试";
+    }
+    return false;
+  } finally {
+    if (currentOwner() && ticket === generation) startingRound.value = false;
+  }
+}
+
+async function refreshActivitySummary(ticket: number) {
+  try {
+    const updated = await session.activity(props.activityId);
+    if (!currentOwner() || ticket !== generation) return;
+    registerQuestions(updated.questions);
+    activity.value = updated;
+    applyActivityMeta(updated);
+    ensureAllEntryDrafts();
+  } catch {
+    /* Non-fatal: current round receipt already reflected locally. */
+  }
+}
+
 async function load() {
-  if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value)) flushLocalAssessmentDraft();
-  else {
-    if (localSaveTimer !== undefined) { clearTimeout(localSaveTimer); localSaveTimer = undefined; }
+  if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value)) {
+    flushLocalAssessmentDraft();
+  } else {
+    if (localSaveTimer !== undefined) {
+      clearTimeout(localSaveTimer);
+      localSaveTimer = undefined;
+    }
     pendingLocalDraft = undefined;
   }
-  browserSubmission?.abort(); readController?.abort(); readController = new AbortController();
-  requestBusy.value = false; busyQuestionId.value = '';
+  browserSubmission?.abort();
+  readController?.abort();
+  readController = new AbortController();
+  requestBusy.value = false;
+  busyEntryKey.value = "";
   const ticket = ++generation;
   const signal = readController.signal;
   paperHydrated.value = false;
-  practiceRefreshFailed.value = false;
-  lastStatusSignature = ''; pendingStatusSignature = ''; pendingFullPaperRefresh = false; paperPollFailures = 0; lastPaperPollError = ''; statusEndpointUnsupported = false; paperPollInFlight = false; paperPollQueued = false;
-  questionPollQueue.length = 0; queuedQuestionPollIds.clear(); inFlightQuestionPollIds.clear();
-  activity.value = undefined; activityProgress.value = undefined;
-  clearTimeout(saveTimer); clearTimeout(paperPoll); paperPoll = undefined;
-  for (const timer of polls.values()) clearTimeout(timer); polls.clear();
+  showRoundSummary.value = false;
+  roundRestartNotice.value = "";
+  bossAckConfirmed.value = false;
+  bossAckChecked.value = false;
+  lastStatusSignature = "";
+  pendingStatusSignature = "";
+  pendingFullPaperRefresh = false;
+  paperPollFailures = 0;
+  lastPaperPollError = "";
+  statusEndpointUnsupported = false;
+  paperPollInFlight = false;
+  paperPollQueued = false;
+  questionPollQueue.length = 0;
+  queuedQuestionPollIds.clear();
+  inFlightQuestionPollIds.clear();
+  activity.value = undefined;
+  questionCatalog.value = {};
+  activeRound.value = null;
+  latestRound.value = null;
+  codingProgress.value = null;
+  clearTimeout(saveTimer);
+  clearTimeout(paperPoll);
+  paperPoll = undefined;
+  for (const timer of polls.values()) clearTimeout(timer);
+  polls.clear();
   if (draftQueue) trackDraftTask(draftQueue.flush());
-  draftQueue = undefined; pendingPaper = undefined; paperSubmissionPending.value = false; paper.value = undefined; loading.value = true; error.value = ''; draftError.value = ''; draftConflict.value = false; results.value = {}; drafts.value = {};
+  draftQueue = undefined;
+  conflictReloadPromise = null;
+  pendingPaper = undefined;
+  paperSubmissionPending.value = false;
+  paper.value = undefined;
+  loading.value = true;
+  error.value = "";
+  draftError.value = "";
+  draftConflict.value = false;
+  results.value = {};
+  drafts.value = {};
+
   try {
-    const loaded = await withGetSignal(signal, () => session.activity(props.activityId));
+    const loaded = await withGetSignal(signal, () =>
+      session.activity(props.activityId),
+    );
     if (!currentOwner() || ticket !== generation) return;
     validateActivityQuestions(loaded);
-    const savedQuestion = Number(sessionStorage.getItem(questionPositionKey())) || 1;
-    activity.value = loaded; emit('activityKind', loaded.kind); activityProgress.value = loaded.progress; questionIndex.value = Math.max(0, Math.min((props.initialQuestion ?? savedQuestion) - 1, loaded.questions.length - 1)); viewMode.value = 'single';
-    for (const question of loaded.questions) { restoreQuestion(question); }
-    if (loaded.kind === 'assessment') {
-      const saved = await withGetSignal(signal, () => api.get<AssessmentAttempt>(`/activities/${loaded.id}/assessment?classroom_id=${contextClassroomId}`));
+    registerQuestions(loaded.questions);
+    activity.value = loaded;
+    emit("activityKind", loaded.kind);
+    applyActivityMeta(loaded);
+    viewMode.value = "single";
+
+    if (loaded.kind === "assessment") {
+      const saved = await withGetSignal(signal, () =>
+        api.get<AssessmentAttempt>(
+          `/activities/${loaded.id}/assessment?classroom_id=${contextClassroomId}`,
+        ),
+      );
       if (!currentOwner() || ticket !== generation) return;
-      paper.value = saved; for (const id of saved.question_ids) drafts.value[id] ??= { answer: '', code: '' }; applyAnswers(saved.answers);
+      paper.value = saved;
+      for (const id of saved.question_ids) {
+        drafts.value[id] ??= { answer: "", code: "" };
+      }
+      ensureAllEntryDrafts();
+      applyAnswers(saved.answers);
       const local = localJson(containerKey.value);
-      if (!saved.locked && local?.revision === saved.revision && Array.isArray(local.answers)) { applyAnswers(local.answers); pendingPaper = local.submission; paperSubmissionPending.value = Boolean(pendingPaper); }
-      if (local?.mode === 'paper') viewMode.value = 'paper';
+      if (
+        !saved.locked &&
+        local?.revision === saved.revision &&
+        Array.isArray(local.answers)
+      ) {
+        const localAnswers =
+          saved.status === "reopened"
+            ? local.answers.filter((a: AssessmentAnswer) =>
+                editableQuestionIdSet.value.has(a.question_id),
+              )
+            : local.answers;
+        applyAnswers(localAnswers);
+        pendingPaper = local.submission;
+        paperSubmissionPending.value = Boolean(pendingPaper);
+      }
+      if (local?.mode === "paper") viewMode.value = "paper";
+
+      // Determine Boss pre-exam briefing state (skip if already acked, or has existing saved answers, or not draft)
+      const hasSavedDraft = saved.answers.some(
+        (a) =>
+          (a.answer !== undefined && a.answer !== null && a.answer !== "" && (!Array.isArray(a.answer) || a.answer.length > 0)) ||
+          Boolean(a.code?.trim()),
+      );
+      let previouslyAcked = false;
+      try {
+        previouslyAcked = sessionStorage.getItem(bossAckStorageKey.value) === "1";
+      } catch {
+        /* ignore */
+      }
+      bossAckConfirmed.value =
+        saved.status !== "draft" || saved.locked || hasSavedDraft || previouslyAcked;
+
       paperHydrated.value = true;
-      if (saved.locked) { lastStatusSignature = computeLockedPaperSignature(saved); persistLocal(); schedulePaperPoll(); if (saved.completed && saved.results.length) await advanceTask(); }
-      else {
+      if (saved.status === "reopened") {
+        const firstEditableIdx = displayEntries.value.findIndex(
+          (entry) => !isAssessmentQuestionLocked(entry.question.id),
+        );
+        questionIndex.value = firstEditableIdx >= 0 ? firstEditableIdx : 0;
         configureDraftQueue(saved, ticket, loaded.id);
-        if (pendingPaper) error.value = '上次交卷结果尚未确认，请重试交卷。';
+      } else if (saved.locked) {
+        const savedQ = Number(sessionStorage.getItem(questionPositionKey())) || 1;
+        questionIndex.value = Math.max(
+          0,
+          Math.min((props.initialQuestion ?? savedQ) - 1, Math.max(0, displayEntries.value.length - 1)),
+        );
+        lastStatusSignature = computeLockedPaperSignature(saved);
+        persistLocal();
+        schedulePaperPoll();
+        if (saved.completed && saved.results.length) await advanceTask();
+      } else {
+        const savedQ = Number(sessionStorage.getItem(questionPositionKey())) || 1;
+        questionIndex.value = Math.max(
+          0,
+          Math.min((props.initialQuestion ?? savedQ) - 1, Math.max(0, displayEntries.value.length - 1)),
+        );
+        configureDraftQueue(saved, ticket, loaded.id);
+        if (pendingPaper) error.value = "上次交卷结果尚未确认，请重试交卷。";
+      }
+    } else if (isProgrammingPractice.value) {
+      ensureAllEntryDrafts();
+      const savedQ = Number(sessionStorage.getItem(questionPositionKey())) || 1;
+      questionIndex.value = Math.max(
+        0,
+        Math.min((props.initialQuestion ?? savedQ) - 1, Math.max(0, displayEntries.value.length - 1)),
+      );
+      const currentKey = currentEntry.value?.draftKey;
+      const restoreTargets = Object.entries(drafts.value)
+        .filter((entry): entry is [string, Draft & { submission_id: string }] =>
+          Boolean(entry[1].submission_id),
+        )
+        .sort(([leftId], [rightId]) =>
+          leftId === currentKey ? -1 : rightId === currentKey ? 1 : 0,
+        );
+      for (const [draftKey, draft] of restoreTargets) {
+        enqueueQuestionPoll({
+          draftKey,
+          questionId: draftKey,
+          submissionId: draft.submission_id,
+          ticket,
+          restoring: true,
+        });
       }
     } else {
-      const currentQuestionId = current.value?.id;
-      const restoreTargets = Object.entries(drafts.value)
-        .filter((entry): entry is [string, Draft & { submission_id: string }] => Boolean(entry[1].submission_id))
-        .sort(([leftId], [rightId]) => (leftId === currentQuestionId ? -1 : rightId === currentQuestionId ? 1 : 0));
-      for (const [id, draft] of restoreTargets) {
-        enqueueQuestionPoll({ id, submissionId: draft.submission_id, ticket, restoring: true });
+      // Objective multi-round practice
+      const wasAbandoned =
+        !loaded.active_round && loaded.latest_round?.status === "abandoned";
+      if (
+        ((loaded.active_round === null && loaded.latest_round === null) ||
+          wasAbandoned) &&
+        session.user?.role === "student"
+      ) {
+        const started = await startRound("standard");
+        if (!currentOwner() || ticket !== generation) return;
+        if (started && wasAbandoned) {
+          roundRestartNotice.value = ROUND_UPDATED_MESSAGE;
+          notify(ROUND_UPDATED_MESSAGE);
+        }
       }
-      if (loaded.progress?.practice && loaded.progress.completed) await advanceTask();
+      ensureAllEntryDrafts();
+      const currentActive = activeRound.value as PracticeRoundPayload | null;
+      const currentLatest = latestRound.value as PracticeRoundPayload | null;
+      if (!currentActive && currentLatest?.status === "completed") {
+        showRoundSummary.value = true;
+        questionIndex.value = 0;
+      } else if (currentActive) {
+        const firstUnanswered = displayEntries.value.findIndex(
+          (entry) => entry.roundItem?.status === "unanswered",
+        );
+        questionIndex.value =
+          props.initialQuestion != null
+            ? Math.max(0, Math.min(props.initialQuestion - 1, Math.max(0, displayEntries.value.length - 1)))
+            : firstUnanswered >= 0
+              ? firstUnanswered
+              : 0;
+      } else {
+        questionIndex.value = 0;
+      }
     }
-  } catch (cause) { if (!isAbortError(cause) && currentOwner() && ticket === generation) error.value = cause instanceof Error ? cause.message : '题目加载失败'; }
-  finally { if (currentOwner() && ticket === generation) { loading.value = false; if (activity.value && (!isAssessment.value || paperHydrated.value)) sessionStorage.setItem(questionPositionKey(), String(questionIndex.value + 1)); } }
+  } catch (cause) {
+    if (!isAbortError(cause) && currentOwner() && ticket === generation) {
+      error.value = cause instanceof Error ? cause.message : "题目加载失败";
+    }
+  } finally {
+    if (currentOwner() && ticket === generation) {
+      loading.value = false;
+      if (activity.value && (!isAssessment.value || paperHydrated.value)) {
+        sessionStorage.setItem(questionPositionKey(), String(questionIndex.value + 1));
+      }
+    }
+  }
 }
-async function submitQuestion(id: string, mode: 'submit', runSample?: RunPythonSample, checkInteractive?: () => Promise<InteractiveResult>) {
-  const question = questions.value.find(item => item.id === id), draft = drafts.value[id];
-  if (!currentOwner() || !question || !draft || !activity.value || submissionBlocked(id) || requestBusy.value || publicRunBusy.value || isAssessment.value) return;
-  if (question.kind === 'interactive' ? activity.value.kind !== 'practice' || !draft.pending && !checkInteractive : !hasAnswer(question)) return;
-  const ticket = generation; requestBusy.value = true; busyQuestionId.value = id; error.value = '';
-  const pending: NonNullable<Draft['pending']> = draft.pending ?? {
-    answer: questionType(question.kind).serialize(draft.answer), code: question.kind === 'interactive' ? '' : draft.code, mode, key: randomUUID(),
+
+async function submitEntry(
+  entry: DisplayEntry,
+  mode: "submit",
+  runSample?: RunPythonSample,
+  checkInteractive?: () => Promise<InteractiveResult>,
+) {
+  const question = entry.question;
+  const draftKey = entry.draftKey;
+  const draft = drafts.value[draftKey];
+  if (
+    !currentOwner() ||
+    !draft ||
+    !activity.value ||
+    isEntrySubmissionBlocked(entry) ||
+    requestBusy.value ||
+    publicRunBusy.value ||
+    isAssessment.value
+  ) {
+    return;
+  }
+  if (
+    question.kind === "interactive"
+      ? activity.value.kind !== "practice" || (!draft.pending && !checkInteractive)
+      : !hasAnswerFor(entry)
+  ) {
+    return;
+  }
+  const ticket = generation;
+  requestBusy.value = true;
+  busyEntryKey.value = draftKey;
+  error.value = "";
+  const pending: NonNullable<Draft["pending"]> = draft.pending ?? {
+    answer: questionType(question.kind).serialize(draft.answer),
+    code: question.kind === "interactive" ? "" : draft.code,
+    mode,
+    key: randomUUID(),
   };
+
   try {
-    // An older saved request may already have reached the server judge. Resolve
-    // its original key first; a missing receipt returns 422 and allows a fresh run.
-    if (questionType(question.kind).execution === 'python' && !draft.pending) {
-      const controller = new AbortController(); browserSubmission = controller;
-      pending.browser_cases = await evaluateBrowserSubmission(pending.code, question.samples, controller.signal, runSample);
+    if (questionType(question.kind).execution === "python" && !draft.pending) {
+      const controller = new AbortController();
+      browserSubmission = controller;
+      pending.browser_cases = await evaluateBrowserSubmission(
+        pending.code,
+        question.samples,
+        controller.signal,
+        runSample,
+      );
       if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
-    } else if (question.kind === 'interactive' && !draft.pending && checkInteractive) {
-      const controller = new AbortController(); browserSubmission = controller;
+    } else if (question.kind === "interactive" && !draft.pending && checkInteractive) {
+      const controller = new AbortController();
+      browserSubmission = controller;
       pending.answer = await checkInteractive();
       if (!currentOwner() || ticket !== generation || controller.signal.aborted) return;
     }
-    draft.pending = pending; persistLocal(id);
-    const received = await trackMutation(api.post<Submission>('/submissions', { classroom_id: contextClassroomId, activity_id: activity.value.id, question_id: id, idempotency_key: pending.key, answer: pending.answer, code: pending.code, mode: pending.mode, browser_cases: pending.browser_cases }));
+
+    draft.pending = pending;
+    persistLocal(draftKey);
+    const body: Record<string, unknown> = isObjectivePractice.value
+      ? {
+          classroom_id: contextClassroomId,
+          activity_id: activity.value.id,
+          question_id: question.id,
+          idempotency_key: pending.key,
+          answer: pending.answer,
+          mode: pending.mode,
+          ...(activeDisplayRound.value && entry.roundItem
+            ? {
+                round_id: activeDisplayRound.value.id,
+                round_item_id: entry.roundItem.id,
+              }
+            : {}),
+        }
+      : {
+          classroom_id: contextClassroomId,
+          activity_id: activity.value.id,
+          question_id: question.id,
+          idempotency_key: pending.key,
+          answer: pending.answer,
+          code: pending.code,
+          mode: pending.mode,
+          browser_cases: pending.browser_cases,
+        };
+    const received = await trackMutation(api.post<Submission>("/submissions", body));
     if (!currentOwner() || ticket !== generation) return;
-    results.value[id] = received; draft.submission_id = received.id; draft.pending = undefined; persistLocal(id);
-    await handleQuestionResult(id, received, ticket);
+
+    results.value[draftKey] = received;
+    draft.submission_id = received.id;
+    draft.pending = undefined;
+    persistLocal(draftKey);
+    await handleEntryResult(entry, received, ticket);
+
     if (currentOwner() && ticket === generation) {
       requestBusy.value = false;
-      advanceAfterCorrect(id, received);
+      if (received.appended_item && received.appended_question) {
+        await nextTick();
+        focusConsolidationCard();
+      } else if (!showRoundSummary.value) {
+        advanceAfterCorrect(entry, received);
+      }
     }
-  } catch (cause) { if (currentOwner() && ticket === generation) { error.value = cause instanceof Error ? cause.message : '提交失败，请重试。'; if (cause instanceof ApiError && (cause.status === 422 || cause.status === 409)) { draft.pending = undefined; persistLocal(id); if (activityProgress.value?.practice) await refreshPractice(ticket); } } }
-  finally { if (currentOwner() && ticket === generation) { requestBusy.value = false; busyQuestionId.value = ''; } }
-}
-function advanceAfterCorrect(id: string, result: Submission) {
-  if (preferences.autoAdvancePractice && !isAssessment.value && !practiceRefreshFailed.value &&
-      result.status === 'accepted' && result.mode === 'submit' && current.value?.id === id && nextQuestion.value) {
-    void selectQuestion(nextQuestion.value.id);
+  } catch (cause) {
+    if (currentOwner() && ticket === generation) {
+      error.value = cause instanceof Error ? cause.message : "提交失败，请重试。";
+      if (cause instanceof ApiError && (cause.status === 422 || cause.status === 409)) {
+        draft.pending = undefined;
+        persistLocal(draftKey);
+        if (isObjectivePractice.value) {
+          await refreshActivitySummary(ticket);
+          if (
+            currentOwner() &&
+            ticket === generation &&
+            !activeRound.value &&
+            latestRound.value?.status === "abandoned" &&
+            session.user?.role === "student"
+          ) {
+            const started = await startRound("standard");
+            if (started && currentOwner() && ticket === generation) {
+              error.value = "";
+              roundRestartNotice.value = ROUND_UPDATED_MESSAGE;
+              notify(ROUND_UPDATED_MESSAGE);
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    if (currentOwner() && ticket === generation) {
+      requestBusy.value = false;
+      busyEntryKey.value = "";
+    }
   }
 }
-async function handleQuestionResult(id: string, result: Submission, ticket: number, restoring = false) {
+
+function advanceAfterCorrect(entry: DisplayEntry, result: Submission) {
+  if (
+    preferences.autoAdvancePractice &&
+    !isAssessment.value &&
+    result.status === "accepted" &&
+    result.mode === "submit" &&
+    currentEntry.value?.key === entry.key &&
+    nextEntry.value
+  ) {
+    void selectEntryByIndex(questionIndex.value + 1);
+  }
+}
+
+function triggerPracticeStarCelebration(options: {
+  source: "programming" | "objective";
+  prevStars: number;
+  nextStars: number;
+  starImproved: boolean;
+  resultChapterStars: Submission["chapter_stars"];
+  prevChapter?: TaskChapter;
+  prevBossUnlocked: boolean;
+  prevChapterEarned: number;
+  prevThreshold: number;
+  prevHasBoss: boolean;
+}) {
+  const updatedChapter = session.taskChapters.find(
+    (c) => c.id === activity.value?.chapter_id,
+  );
+  const receiptObj =
+    options.resultChapterStars && typeof options.resultChapterStars === "object"
+      ? options.resultChapterStars
+      : null;
+  const receiptNum =
+    typeof options.resultChapterStars === "number"
+      ? options.resultChapterStars
+      : null;
+
+  const hasBoss = Boolean(
+    updatedChapter
+      ? (updatedChapter.boss_summary?.total ?? 0) > 0 ||
+          updatedChapter.tasks.some(isBossTask)
+      : options.prevHasBoss,
+  );
+  const threshold =
+    receiptObj?.threshold_stars ??
+    updatedChapter?.threshold_stars ??
+    options.prevThreshold;
+  const chapterEarned =
+    receiptObj?.earned_stars ??
+    receiptNum ??
+    updatedChapter?.earned_stars ??
+    (options.prevChapter
+      ? options.prevChapterEarned + Math.max(0, options.nextStars - options.prevStars)
+      : undefined);
+
+  const nextBossUnlocked = receiptObj?.boss_unlocked ??
+    (Boolean(updatedChapter?.boss_unlocked) || (threshold > 0 && receiptNum != null && receiptNum >= threshold));
+  const bossNewlyUnlocked =
+    options.prevChapter && !options.prevBossUnlocked && nextBossUnlocked && hasBoss;
+
+  if (!options.starImproved && !bossNewlyUnlocked) return;
+  if (bossNewlyUnlocked && updatedChapter) {
+    updatedChapter.boss_unlocked = true;
+    updatedChapter.earned_stars = Math.max(updatedChapter.earned_stars, chapterEarned ?? 0);
+  }
+
+  celebrateStarUp({
+    source: options.source,
+    stars: options.nextStars,
+    prevStars: options.prevStars,
+    maxStars: 3,
+    bossUnlocked: bossNewlyUnlocked,
+    chapterEarned,
+    chapterThreshold: threshold > 0 ? threshold : undefined,
+    hasBoss,
+  });
+}
+
+async function handleEntryResult(
+  entry: DisplayEntry,
+  result: Submission,
+  ticket: number,
+  restoring = false,
+) {
   if (!currentOwner() || ticket !== generation) return;
   if (pendingSubmissionStates.includes(result.status)) {
-    const prevTimer = polls.get(id);
+    const prevTimer = polls.get(entry.draftKey);
     if (prevTimer !== undefined) clearTimeout(prevTimer);
     polls.set(
-      id,
+      entry.draftKey,
       setTimeout(() => {
-        polls.delete(id);
-        enqueueQuestionPoll({ id, submissionId: result.id, ticket, restoring });
+        polls.delete(entry.draftKey);
+        enqueueQuestionPoll({
+          draftKey: entry.draftKey,
+          questionId: entry.question.id,
+          submissionId: result.id,
+          ticket,
+          restoring,
+        });
       }, 1500),
     );
     return;
   }
-  if (isAssessment.value || result.mode !== 'submit') return;
-  if (activityProgress.value?.practice) {
-    await refreshPractice(ticket);
-  } else if (result.status === 'accepted') {
-    const progress = await api.get<ActivityProgress>(`/activities/${props.activityId}/progress?classroom_id=${contextClassroomId}`);
-    if (!currentOwner() || ticket !== generation) return;
-    activityProgress.value = progress;
-    if (progress.completed) await advanceTask();
+  if (isAssessment.value || result.mode !== "submit") return;
+
+  const prevBestStars = bestStars.value;
+  const prevChapter = session.taskChapters.find(
+    (c) => c.id === activity.value?.chapter_id,
+  );
+  const prevBossUnlocked = Boolean(prevChapter?.boss_unlocked);
+  const prevChapterEarned = prevChapter?.earned_stars ?? 0;
+  const prevThreshold = prevChapter?.threshold_stars ?? 0;
+  const prevHasBoss = Boolean(
+    prevChapter &&
+      ((prevChapter.boss_summary?.total ?? 0) > 0 ||
+        prevChapter.tasks.some(isBossTask)),
+  );
+
+  // Programming practice star & coding progress update
+  if (isProgrammingPractice.value) {
+    if (result.coding_progress) {
+      codingProgress.value = result.coding_progress;
+    }
+    let starImproved = false;
+    if (typeof result.best_stars === "number") {
+      bestStars.value = Math.max(bestStars.value, result.best_stars);
+      starImproved = bestStars.value > prevBestStars;
+    }
+    try {
+      await advanceTask();
+    } finally {
+      if (!restoring && currentOwner() && ticket === generation) {
+        triggerPracticeStarCelebration({
+          source: "programming",
+          prevStars: prevBestStars,
+          nextStars: bestStars.value,
+          starImproved,
+          resultChapterStars: result.chapter_stars,
+          prevChapter,
+          prevBossUnlocked,
+          prevChapterEarned,
+          prevThreshold,
+          prevHasBoss,
+        });
+      }
+    }
+    return;
+  }
+
+  // Objective multi-round update
+  if (result.appended_question) {
+    registerQuestions([result.appended_question]);
+  }
+  if (result.round) {
+    if (result.round.status === "completed") {
+      activeRound.value = null;
+      latestRound.value = result.round;
+    } else {
+      activeRound.value = result.round;
+    }
+  } else if (activeRound.value && entry.roundItem) {
+    const updatedItems = activeRound.value.items.map((item) => {
+      if (item.id !== entry.roundItem!.id) return item;
+      return {
+        ...item,
+        status: (result.status === "accepted" ? "accepted" : "wrong") as "accepted" | "wrong",
+        submission_id: result.id,
+        feedback: {
+          status: result.status,
+          detail: result.feedback.detail,
+          correct_answer: result.feedback.correct_answer,
+          explanation: result.feedback.explanation,
+          source_material_id: result.feedback.source_material_id ?? item.source_material_id,
+          source_page_no: result.feedback.source_page_no ?? item.source_page_no,
+        },
+      };
+    });
+    if (
+      result.appended_item &&
+      !updatedItems.some((item) => item.id === result.appended_item!.id)
+    ) {
+      for (let i = 0; i < updatedItems.length; i += 1) {
+        if (updatedItems[i]!.position >= result.appended_item.position) {
+          updatedItems[i] = {
+            ...updatedItems[i]!,
+            position: updatedItems[i]!.position + 1,
+          };
+        }
+      }
+      updatedItems.push(result.appended_item);
+      updatedItems.sort((a, b) => a.position - b.position);
+    }
+    const answeredCountNow = updatedItems.filter((i) => i.status !== "unanswered").length;
+    const correctCountNow = updatedItems.filter((i) => i.status === "accepted").length;
+    const settledNow = Boolean(
+      result.round_settled ||
+        (updatedItems.length > 0 && answeredCountNow === updatedItems.length),
+    );
+    const nextRound: PracticeRoundPayload = {
+      ...activeRound.value,
+      items: updatedItems,
+      total_count: updatedItems.length,
+      answered_count: answeredCountNow,
+      correct_count: correctCountNow,
+      stars_earned:
+        typeof result.stars_earned === "number"
+          ? result.stars_earned
+          : activeRound.value.stars_earned,
+      status: settledNow ? "completed" : "in_progress",
+    };
+    if (settledNow) {
+      activeRound.value = null;
+      latestRound.value = nextRound;
+    } else {
+      activeRound.value = nextRound;
+    }
+  }
+
+  ensureAllEntryDrafts();
+
+  let starImproved = false;
+  if (typeof result.best_stars === "number") {
+    bestStars.value = Math.max(bestStars.value, result.best_stars);
+    starImproved = bestStars.value > prevBestStars;
+  }
+  const achievedBestStars = bestStars.value;
+
+  const settled = Boolean(
+    result.round_settled ||
+      result.round?.status === "completed" ||
+      (!activeRound.value && latestRound.value?.status === "completed"),
+  );
+  try {
+    if (settled) {
+      showRoundSummary.value = true;
+      await refreshActivitySummary(ticket);
+      await advanceTask();
+    } else if (starImproved || (typeof result.chapter_stars === "number" && result.chapter_stars !== prevChapterEarned)) {
+      await advanceTask();
+    }
+  } finally {
+    if (!restoring && currentOwner() && ticket === generation) {
+      const finalBestStars = Math.max(achievedBestStars, bestStars.value);
+      triggerPracticeStarCelebration({
+        source: "objective",
+        prevStars: prevBestStars,
+        nextStars: finalBestStars,
+        starImproved: starImproved || finalBestStars > prevBestStars,
+        resultChapterStars: result.chapter_stars,
+        prevChapter,
+        prevBossUnlocked,
+        prevChapterEarned,
+        prevThreshold,
+        prevHasBoss,
+      });
+    }
   }
 }
-async function pollQuestion(id: string, submissionId: string, ticket: number, restoring = false) {
+
+async function pollQuestion(
+  draftKey: string,
+  questionId: string,
+  submissionId: string,
+  ticket: number,
+  restoring = false,
+) {
   try {
     const received = await withGetSignal(readController?.signal, () =>
       api.get<Submission>(`/submissions/${submissionId}?classroom_id=${contextClassroomId}`),
     );
-    if (!currentOwner() || ticket !== generation || received.question_id !== id || received.activity_id !== props.activityId) return;
-    if (drafts.value[id]?.submission_id !== submissionId) return;
-    results.value[id] = received;
-    if (!(restoring && activityProgress.value?.practice && !pendingSubmissionStates.includes(received.status))) {
-      await handleQuestionResult(id, received, ticket, restoring);
-      if (!restoring && currentOwner() && ticket === generation) advanceAfterCorrect(id, received);
+    if (
+      !currentOwner() ||
+      ticket !== generation ||
+      received.question_id !== questionId ||
+      received.activity_id !== props.activityId
+    ) {
+      return;
+    }
+    if (drafts.value[draftKey]?.submission_id !== submissionId) return;
+    results.value[draftKey] = received;
+    const entry = displayEntries.value.find((e) => e.draftKey === draftKey);
+    if (entry) {
+      await handleEntryResult(entry, received, ticket, restoring);
+      if (!restoring && currentOwner() && ticket === generation) {
+        advanceAfterCorrect(entry, received);
+      }
     }
   } catch (cause) {
-    if (!isAbortError(cause) && currentOwner() && ticket === generation) error.value = cause instanceof Error ? cause.message : '结果读取失败';
+    if (!isAbortError(cause) && currentOwner() && ticket === generation) {
+      error.value = cause instanceof Error ? cause.message : "结果读取失败";
+    }
   }
 }
+
+const roundAccuracyPercent = computed(() => {
+  const round = settledRound.value;
+  if (!round || round.total_count <= 0) return 0;
+  return Math.floor((round.correct_count * 100) / round.total_count);
+});
+
 async function advanceTask() {
-  if (currentOwner() && chapterTask.value) await session.refreshTasks({ force: true });
+  if (currentOwner() && chapterTask.value) {
+    await session.refreshTasks({ force: true });
+  }
 }
+
 async function submitPaper() {
-  if (!activity.value || !isAssessment.value || !paperHydrated.value || paper.value?.locked || requestBusy.value || !allAnswered.value) return;
-  for (const [idx, question] of questions.value.entries()) {
+  if (
+    !activity.value ||
+    !isAssessment.value ||
+    !paperHydrated.value ||
+    paper.value?.locked ||
+    requestBusy.value ||
+    !allAnswered.value
+  ) {
+    return;
+  }
+  for (const entry of editableEntries.value) {
+    const question = entry.question;
     if (
-      question.kind === 'python'
-      && readCodingType(question.source) === 'fill_code'
-      && question.starter_code?.trim()
-      && !parseFillTemplate(question.starter_code).error
+      question.kind === "python" &&
+      readCodingType(question.source) === "fill_code" &&
+      question.starter_code?.trim() &&
+      !parseFillTemplate(question.starter_code).error
     ) {
-      const fillErrs = validateFillSubmission(question.starter_code, drafts.value[question.id]?.code ?? '');
+      const fillErrs = validateFillSubmission(
+        question.starter_code,
+        drafts.value[entry.draftKey]?.code ?? "",
+      );
       if (fillErrs.length) {
-        error.value = `第 ${idx + 1} 题「${question.title}」未按填空区要求作答：${fillErrs.join('；')}`;
+        error.value = `第 ${entry.index + 1} 题「${question.title}」未按填空区要求作答：${fillErrs.join("；")}`;
         return;
       }
     }
   }
-  const ticket = generation; requestBusy.value = true; error.value = '';
+  const ticket = generation;
+  requestBusy.value = true;
+  error.value = "";
   try {
     await flushDrafts();
     if (!currentOwner() || ticket !== generation) return;
-    pendingPaper ??= { key: randomUUID(), answers: allAnswers() }; paperSubmissionPending.value = true; applyAnswers(pendingPaper.answers); persistLocal(undefined, pendingPaper.answers);
-    const saved = await trackMutation(api.post<AssessmentAttempt>(`/activities/${activity.value.id}/assessment/submit`, { classroom_id: contextClassroomId, idempotency_key: pendingPaper.key, answers: pendingPaper.answers }));
+    if (conflictReloadPromise) {
+      await conflictReloadPromise;
+      return;
+    }
+    const draftFailure = draftQueue?.failure();
+    if (draftFailure instanceof ApiError && draftFailure.status === 409) {
+      await handleAssessmentConflict(ticket, draftFailure);
+      return;
+    }
+    pendingPaper ??= { key: randomUUID(), answers: editableAnswers() };
+    paperSubmissionPending.value = true;
+    applyAnswers(pendingPaper.answers);
+    persistLocal(undefined, pendingPaper.answers);
+    const saved = await trackMutation(
+      api.post<AssessmentAttempt>(`/activities/${activity.value.id}/assessment/submit`, {
+        classroom_id: contextClassroomId,
+        idempotency_key: pendingPaper.key,
+        answers: pendingPaper.answers,
+        ...(paper.value ? { revision: draftQueue?.revision() ?? paper.value.revision } : {}),
+        ...assessmentQuestionRevisionsPayload(),
+      }),
+    );
     if (!currentOwner() || ticket !== generation) return;
     lastStatusSignature = computeLockedPaperSignature(saved);
-    pendingStatusSignature = '';
+    pendingStatusSignature = "";
     pendingFullPaperRefresh = false;
     paperPollFailures = 0;
-    lastPaperPollError = '';
+    lastPaperPollError = "";
     paperHydrated.value = true;
-    paper.value = saved; pendingPaper = undefined; paperSubmissionPending.value = false; draftQueue = undefined; applyAnswers(saved.answers); persistLocal();
-    if (saved.question_ids.some(id => !activity.value?.questions.some(question => question.id === id))) error.value = '试卷中的部分题目已调整，请联系教师查看。';
+    paper.value = saved;
+    pendingPaper = undefined;
+    paperSubmissionPending.value = false;
+    draftQueue = undefined;
+    applyAnswers(saved.answers);
+    persistLocal();
     if (saved.completed && saved.results.length) await advanceTask();
     schedulePaperPoll();
-  } catch (cause) { if (currentOwner() && ticket === generation) { error.value = cause instanceof Error ? cause.message : '交卷失败，请重试。'; if (cause instanceof ApiError && cause.status === 422) { pendingPaper = undefined; paperSubmissionPending.value = false; persistLocal(); } if (cause instanceof ApiError && cause.status === 409 || cause instanceof Error && /锁定|已提交|已交卷/.test(cause.message)) await refreshPaper(ticket); } }
-  finally { if (currentOwner() && ticket === generation) requestBusy.value = false; }
+  } catch (cause) {
+    if (currentOwner() && ticket === generation) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await handleAssessmentConflict(ticket, cause);
+      } else if (cause instanceof Error && /锁定|已提交|已交卷/.test(cause.message)) {
+        error.value = cause.message;
+        await refreshPaper(ticket);
+      } else {
+        error.value = cause instanceof Error ? cause.message : "交卷失败，请重试。";
+        if (cause instanceof ApiError && cause.status === 422) {
+          pendingPaper = undefined;
+          paperSubmissionPending.value = false;
+          persistLocal();
+        }
+      }
+    }
+  } finally {
+    if (currentOwner() && ticket === generation) requestBusy.value = false;
+  }
 }
+
 function isDocumentHidden() {
-  return document.visibilityState === 'hidden' || document.hidden;
+  return document.visibilityState === "hidden" || document.hidden;
 }
+
 function handlePaperPollFailure(cause: unknown, ticket: number) {
   if (isAbortError(cause) || !currentOwner() || ticket !== generation) return;
   paperPollFailures++;
-  const msg = cause instanceof Error ? cause.message : '试卷结果读取失败';
+  const msg = cause instanceof Error ? cause.message : "试卷结果读取失败";
   lastPaperPollError = msg;
   error.value = msg;
-  if (paper.value?.locked && paper.value.status === 'grading') {
+  if (paper.value?.locked && paper.value.status === "grading") {
     schedulePaperPoll();
   }
 }
+
 function clearTransientPaperPollError() {
   paperPollFailures = 0;
   if (lastPaperPollError && error.value === lastPaperPollError) {
-    error.value = '';
+    error.value = "";
   }
-  lastPaperPollError = '';
+  lastPaperPollError = "";
 }
+
 function schedulePaperPoll() {
   clearTimeout(paperPoll);
   paperPoll = undefined;
-  if (!currentOwner() || !paper.value?.locked || paper.value.status !== 'grading') return;
+  if (!currentOwner() || !paper.value?.locked || paper.value.status !== "grading") return;
   const jitter = Math.floor(Math.random() * 300);
   const base = isDocumentHidden() ? 5000 : 1500;
-  const scaled = paperPollFailures > 0
-    ? Math.min(15000, Math.round(base * Math.pow(1.6, Math.min(paperPollFailures, 4))))
-    : base;
+  const scaled =
+    paperPollFailures > 0
+      ? Math.min(15000, Math.round(base * Math.pow(1.6, Math.min(paperPollFailures, 4))))
+      : base;
   const delay = scaled + jitter;
   paperPoll = setTimeout(() => {
     paperPoll = undefined;
     void pollPaperGrading(generation);
   }, delay);
 }
-async function applyLoadedPaper(saved: AssessmentAttempt, ticket: number, committedSignature?: string) {
+
+async function applyLoadedPaper(
+  saved: AssessmentAttempt,
+  ticket: number,
+  committedSignature?: string,
+  options?: { forceRehydrate?: boolean },
+) {
   if (!currentOwner() || ticket !== generation) return;
-  const wasCompleted = paper.value?.completed, wasLocked = paper.value?.locked;
+  const wasCompleted = paper.value?.completed;
+  const wasLocked = paper.value?.locked;
   paperHydrated.value = true;
   paper.value = saved;
   if (saved.locked) {
     draftQueue = undefined;
-    lastStatusSignature = committedSignature || computeLockedPaperSignature(saved) || lastStatusSignature;
+    pendingPaper = undefined;
+    paperSubmissionPending.value = false;
+    lastStatusSignature =
+      committedSignature || computeLockedPaperSignature(saved) || lastStatusSignature;
     applyAnswers(saved.answers);
     persistLocal();
-  } else if (wasLocked) {
-    lastStatusSignature = '';
-    pendingStatusSignature = '';
+  } else if (wasLocked || options?.forceRehydrate) {
+    lastStatusSignature = "";
+    pendingStatusSignature = "";
     pendingFullPaperRefresh = false;
-    for (const id of saved.question_ids) drafts.value[id] ??= { answer: '', code: '' };
+    pendingPaper = undefined;
+    paperSubmissionPending.value = false;
+    const rebuiltDrafts: Record<string, Draft> = {};
+    for (const entry of displayEntries.value) {
+      rebuiltDrafts[entry.draftKey] = restoreDraft(
+        entry.question,
+        null,
+        entry.question.starter_code ?? "",
+      );
+    }
+    for (const id of saved.question_ids) {
+      rebuiltDrafts[id] ??= { answer: "", code: "" };
+    }
+    drafts.value = rebuiltDrafts;
     applyAnswers(saved.answers);
     configureDraftQueue(saved, ticket, props.activityId);
+    if (saved.status === "reopened") {
+      const currentEntryNow = displayEntries.value[questionIndex.value];
+      if (!currentEntryNow || isAssessmentQuestionLocked(currentEntryNow.question.id)) {
+        const firstEditableIdx = displayEntries.value.findIndex(
+          (entry) => !isAssessmentQuestionLocked(entry.question.id),
+        );
+        questionIndex.value = firstEditableIdx >= 0 ? firstEditableIdx : 0;
+      }
+    } else {
+      questionIndex.value = Math.max(
+        0,
+        Math.min(questionIndex.value, Math.max(0, displayEntries.value.length - 1)),
+      );
+    }
     persistLocal();
   }
   if (saved.completed && !wasCompleted && saved.results.length) await advanceTask();
   schedulePaperPoll();
 }
+
+async function handleAssessmentConflict(ticket: number, cause: unknown) {
+  if (!currentOwner() || ticket !== generation) return;
+  if (conflictReloadPromise) {
+    await conflictReloadPromise;
+    return;
+  }
+  const run = (async () => {
+    clearTimeout(saveTimer);
+    draftQueue = undefined;
+    pendingPaper = undefined;
+    paperSubmissionPending.value = false;
+    draftError.value = "";
+    draftConflict.value = false;
+    try {
+      const updated = await withGetSignal(readController?.signal, () =>
+        session.activity(props.activityId),
+      );
+      if (!currentOwner() || ticket !== generation) return;
+      validateActivityQuestions(updated);
+      registerQuestions(updated.questions);
+      activity.value = updated;
+      applyActivityMeta(updated);
+      const saved = await withGetSignal(readController?.signal, () =>
+        api.get<AssessmentAttempt>(
+          `/activities/${props.activityId}/assessment?classroom_id=${contextClassroomId}`,
+        ),
+      );
+      if (!currentOwner() || ticket !== generation) return;
+      clearTransientPaperPollError();
+      pendingFullPaperRefresh = false;
+      pendingStatusSignature = "";
+      await applyLoadedPaper(saved, ticket, undefined, { forceRehydrate: true });
+      if (!currentOwner() || ticket !== generation) return;
+      if (saved.locked) {
+        error.value =
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "试卷已锁定，已为你刷新最新状态。";
+      } else {
+        error.value = ASSESSMENT_UPDATED_MESSAGE;
+        notify(ASSESSMENT_UPDATED_MESSAGE);
+      }
+    } catch (reloadErr) {
+      if (!isAbortError(reloadErr) && currentOwner() && ticket === generation) {
+        draftConflict.value = true;
+        draftError.value =
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "试卷状态已变更，请重新载入试卷。";
+      }
+    }
+  })().finally(() => {
+    if (conflictReloadPromise === run) {
+      conflictReloadPromise = null;
+    }
+  });
+  conflictReloadPromise = run;
+  await run;
+}
+
 async function refreshPaper(ticket: number, committedSignature?: string) {
   try {
     const saved = await withGetSignal(readController?.signal, () =>
-      api.get<AssessmentAttempt>(`/activities/${props.activityId}/assessment?classroom_id=${contextClassroomId}`),
+      api.get<AssessmentAttempt>(
+        `/activities/${props.activityId}/assessment?classroom_id=${contextClassroomId}`,
+      ),
     );
     if (!currentOwner() || ticket !== generation) return;
     clearTransientPaperPollError();
     pendingFullPaperRefresh = false;
-    pendingStatusSignature = '';
+    pendingStatusSignature = "";
     await applyLoadedPaper(saved, ticket, committedSignature);
   } catch (cause) {
     handlePaperPollFailure(cause, ticket);
   }
 }
+
 async function pollPaperGrading(ticket: number) {
-  if (!currentOwner() || ticket !== generation || !paper.value?.locked || paper.value.status !== 'grading') return;
+  if (
+    !currentOwner() ||
+    ticket !== generation ||
+    !paper.value?.locked ||
+    paper.value.status !== "grading"
+  ) {
+    return;
+  }
   if (paperPollInFlight) {
     paperPollQueued = true;
     return;
@@ -836,10 +2963,15 @@ async function pollPaperGrading(ticket: number) {
         ),
       );
       if (!currentOwner() || ticket !== generation || !paper.value) return;
-      if ('answers' in statusRes && Array.isArray(statusRes.answers) && 'results' in statusRes && Array.isArray(statusRes.results)) {
+      if (
+        "answers" in statusRes &&
+        Array.isArray(statusRes.answers) &&
+        "results" in statusRes &&
+        Array.isArray(statusRes.results)
+      ) {
         clearTransientPaperPollError();
         pendingFullPaperRefresh = false;
-        pendingStatusSignature = '';
+        pendingStatusSignature = "";
         await applyLoadedPaper(statusRes, ticket);
         return;
       }
@@ -853,7 +2985,7 @@ async function pollPaperGrading(ticket: number) {
           light.status_signature !== lastStatusSignature,
       );
       const needsFullRefresh =
-        light.status !== 'grading' ||
+        light.status !== "grading" ||
         light.locked !== paper.value.locked ||
         light.graded_count !== markedCount.value ||
         light.revision !== paper.value.revision ||
@@ -861,7 +2993,7 @@ async function pollPaperGrading(ticket: number) {
         sigChanged;
       if (needsFullRefresh) {
         pendingFullPaperRefresh = true;
-        pendingStatusSignature = light.status_signature || '';
+        pendingStatusSignature = light.status_signature || "";
         await refreshPaper(ticket, pendingStatusSignature || undefined);
       } else {
         clearTransientPaperPollError();
@@ -874,7 +3006,10 @@ async function pollPaperGrading(ticket: number) {
       if (isAbortError(cause) || !currentOwner() || ticket !== generation) return;
       if (
         (cause instanceof ApiError && cause.status === 404) ||
-        (cause && typeof cause === 'object' && 'status' in cause && (cause as { status?: unknown }).status === 404)
+        (cause &&
+          typeof cause === "object" &&
+          "status" in cause &&
+          (cause as { status?: unknown }).status === 404)
       ) {
         statusEndpointUnsupported = true;
         await refreshPaper(ticket);
@@ -884,7 +3019,13 @@ async function pollPaperGrading(ticket: number) {
     }
   } finally {
     paperPollInFlight = false;
-    if (paperPollQueued && currentOwner() && ticket === generation && paper.value?.locked && paper.value.status === 'grading') {
+    if (
+      paperPollQueued &&
+      currentOwner() &&
+      ticket === generation &&
+      paper.value?.locked &&
+      paper.value.status === "grading"
+    ) {
       paperPollQueued = false;
       clearTimeout(paperPoll);
       paperPoll = undefined;
@@ -894,8 +3035,9 @@ async function pollPaperGrading(ticket: number) {
     }
   }
 }
+
 function onVisibilityChange() {
-  if (!currentOwner() || !paper.value?.locked || paper.value.status !== 'grading') return;
+  if (!currentOwner() || !paper.value?.locked || paper.value.status !== "grading") return;
   if (isDocumentHidden()) {
     if (!paperPollInFlight) schedulePaperPoll();
   } else {
@@ -904,47 +3046,106 @@ function onVisibilityChange() {
     void pollPaperGrading(generation);
   }
 }
+
 function onBeforeUnload() {
-  if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value)) flushLocalAssessmentDraft();
-}
-function cite(id: number, page: number) { session.navigate({ kind: 'material', material_id: id, chapter_id:session.taskChapters.find(c => c.id === activity.value?.chapter_id && c.tasks.some(t => t.material_id === id))?.id, page_no: page }); }
-watch(() => props.activityId, load);
-watch(ownerActive, active => {
-  if (!active) {
-    if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value) && !resetInvalidated()) {
-      flushLocalAssessmentDraft();
-    } else {
-      if (localSaveTimer !== undefined) { clearTimeout(localSaveTimer); localSaveTimer = undefined; }
-      pendingLocalDraft = undefined;
-    }
-    clearTimeout(saveTimer);
-    browserSubmission?.abort();
-    readController?.abort();
+  if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value)) {
+    flushLocalAssessmentDraft();
   }
-}, { flush: 'sync' });
-watch(sidebarCollapsed, value => { if (value) showAssistant.value = false; });
-onMounted(() => { compactMedia = window.matchMedia?.('(max-width: 900px), (max-height: 540px)'); updateCompact(); compactMedia?.addEventListener('change', updateCompact); document.addEventListener('visibilitychange', onVisibilityChange); window.addEventListener('beforeunload', onBeforeUnload); unregisterPreparation = session.registerRestartPreparation(prepareRestart); void load(); });
+}
+
+function cite(id: number, page: number) {
+  session.navigate({
+    kind: "material",
+    material_id: id,
+    chapter_id: session.taskChapters.find(
+      (c) =>
+        c.id === activity.value?.chapter_id &&
+        c.tasks.some((t) => t.material_id === id),
+    )?.id,
+    page_no: page,
+  });
+}
+
+function openArenaForKnowledgePoints(kpIds: number[]) {
+  session.navigate({
+    kind: "arena",
+    chapter_id: activity.value?.chapter_id,
+    knowledge_point_ids: kpIds.length ? kpIds : undefined,
+  });
+}
+
+watch(() => props.activityId, load);
+watch(
+  ownerActive,
+  (active) => {
+    if (!active) {
+      if (
+        pendingLocalDraft &&
+        (!isAssessment.value || paperHydrated.value) &&
+        !resetInvalidated()
+      ) {
+        flushLocalAssessmentDraft();
+      } else {
+        if (localSaveTimer !== undefined) {
+          clearTimeout(localSaveTimer);
+          localSaveTimer = undefined;
+        }
+        pendingLocalDraft = undefined;
+      }
+      clearTimeout(saveTimer);
+      browserSubmission?.abort();
+      readController?.abort();
+    }
+  },
+  { flush: "sync" },
+);
+watch(sidebarCollapsed, (value) => {
+  if (value) showAssistant.value = false;
+});
+
+onMounted(() => {
+  compactMedia = window.matchMedia?.("(max-width: 900px), (max-height: 540px)");
+  updateCompact();
+  compactMedia?.addEventListener("change", updateCompact);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("beforeunload", onBeforeUnload);
+  unregisterPreparation = session.registerRestartPreparation(prepareRestart);
+  void load();
+});
+
 onBeforeUnmount(() => {
   browserSubmission?.abort();
   readController?.abort();
   clearTimeout(saveTimer);
-  if (pendingLocalDraft && (!isAssessment.value || paperHydrated.value) && !resetInvalidated()) {
+  if (
+    pendingLocalDraft &&
+    (!isAssessment.value || paperHydrated.value) &&
+    !resetInvalidated()
+  ) {
     flushLocalAssessmentDraft();
   } else {
-    if (localSaveTimer !== undefined) { clearTimeout(localSaveTimer); localSaveTimer = undefined; }
+    if (localSaveTimer !== undefined) {
+      clearTimeout(localSaveTimer);
+      localSaveTimer = undefined;
+    }
     pendingLocalDraft = undefined;
   }
-  const finalSave = draftQueue ? trackDraftTask(draftQueue.flush()) : Promise.resolve();
+  const finalSave = draftQueue
+    ? trackDraftTask(draftQueue.flush())
+    : Promise.resolve();
   closed = true;
   clearTimeout(paperPoll);
   for (const timer of polls.values()) clearTimeout(timer);
   polls.clear();
   questionPollQueue.length = 0;
   queuedQuestionPollIds.clear();
-  compactMedia?.removeEventListener('change', updateCompact);
-  document.removeEventListener('visibilitychange', onVisibilityChange);
-  window.removeEventListener('beforeunload', onBeforeUnload);
-  void Promise.allSettled([finalSave, ...draftTasks, ...mutationTasks]).finally(() => unregisterPreparation?.());
+  compactMedia?.removeEventListener("change", updateCompact);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("beforeunload", onBeforeUnload);
+  void Promise.allSettled([finalSave, ...draftTasks, ...mutationTasks]).finally(
+    () => unregisterPreparation?.(),
+  );
 });
-defineExpose({ edit, submitPaper });
+
+defineExpose({ edit, submitPaper, startRound, confirmBossBriefing });
 </script>

@@ -7,82 +7,79 @@ import { mediaCache } from "../src/shared/mediaCache";
 import { pdfCache } from "../src/shared/pdfCache";
 import { useSession } from "../src/shared/session";
 import type { TaskChapter } from "../src/shared/chapterTasks";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 
 const mounted: VueWrapper[] = [];
 let pinia: Pinia;
 
 function makeChapters(): TaskChapter[] {
   return [
-    {
+    makeTaskChapter({
       id: 10,
       title: "第一章：入门",
       order_index: 1,
       completed: false,
       tasks: [
-        {
+        makeChapterTask({
           id: "reading:10:201",
           material_id: 201,
           title: "共享基础讲义",
           kind: "reading",
           required: true,
+          stars: 1,
           completed: false,
-          locked: false,
-          lock_reason: null,
           current: 1,
           total: 2,
           unit: "页",
           visited_pages: [1],
-        },
-        {
+        }),
+        makeChapterTask({
           id: "objective:10:act-obj",
           activity_id: "act-obj",
           title: "第一章客观题",
           kind: "objective",
           required: true,
+          stars: 3,
           completed: true,
-          locked: false,
-          lock_reason: null,
           current: 3,
           total: 3,
           unit: "题",
-        },
+        }),
       ],
-    },
-    {
+    }),
+    makeTaskChapter({
       id: 20,
       title: "第二章：进阶",
       order_index: 2,
       completed: false,
       tasks: [
-        {
+        makeChapterTask({
           id: "reading:20:201",
           material_id: 201,
           title: "共享基础讲义",
           kind: "reading",
           required: true,
+          stars: 3,
           completed: true,
-          locked: false,
-          lock_reason: null,
           current: 2,
           total: 2,
           unit: "页",
           visited_pages: [1, 2],
-        },
-        {
+        }),
+        makeChapterTask({
           id: "programming:20:act-prog",
           activity_id: "act-prog",
           title: "第二章编程题",
           kind: "programming",
           required: true,
+          stars: 0,
           completed: false,
-          locked: false,
-          lock_reason: null,
           current: 0,
           total: 2,
           unit: "题",
-        },
+        }),
       ],
-    },
+    }),
   ];
 }
 

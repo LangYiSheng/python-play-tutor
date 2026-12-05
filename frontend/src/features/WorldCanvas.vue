@@ -483,12 +483,17 @@ function startSavePump() {
               game?.setStageContext(stageContext.value);
               const reason =
                 result.relocated_reason ??
+                authoritative.relocated_reason ??
                 authoritative.chapter_map?.relocated_reason;
-              notify(
-                reason === "chapter_changed"
-                  ? "章节状态已同步更新，已为你定位至当前章节位置。"
-                  : "老师更新了本章学镇地图，已将你护送至中心广场。",
-              );
+              if (reason === "assessment_amended") {
+                session.amendmentRelocated = true;
+              } else {
+                notify(
+                  reason === "chapter_changed"
+                    ? "章节状态已同步更新，已为你定位至当前章节位置。"
+                    : "老师更新了本章学镇地图，已将你护送至中心广场。",
+                );
+              }
               if (game?.relocateWorld) {
                 await game.relocateWorld(authoritative);
               } else {

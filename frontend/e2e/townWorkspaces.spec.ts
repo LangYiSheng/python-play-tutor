@@ -182,11 +182,21 @@ test("my classroom shows verified progress and safely switches or joins real cla
   await enter(page, setup.identity, setup.first);
   await page.getByRole("button", { name: "我的班级", exact: true }).click();
   const panel = workspace(page), navigation = panel.getByRole("navigation", { name: "班级目录" });
+  async function expectClassProgress(id: number) {
+    const data = await json<{ chapters: { earned_stars: number; total_max_stars: number }[] }>(
+      await request.get(`/api/chapter-tasks?classroom_id=${id}`, { headers: setup.student }),
+    );
+    const sum = (key: "earned_stars" | "total_max_stars") => data.chapters.reduce((total, chapter) => total + chapter[key], 0);
+    const progress = panel.getByRole("progressbar", { name: "整体星数进度" });
+    await expect(progress).toHaveAttribute("value", String(sum("earned_stars")));
+    await expect(progress).toHaveAttribute("max", String(Math.max(1, sum("total_max_stars"))));
+    await expect(panel.locator(".classroom-chapter-card")).toHaveCount(data.chapters.length);
+  }
   await expect(panel.getByRole("heading", { level: 2, name: "我的班级", exact: true })).toBeVisible();
   await expect(panel.locator("h2")).toHaveCount(1);
   await expect(panel.locator(".current-classroom h3")).toHaveText(setup.first.name);
   await expect(panel.locator(".current-classroom")).toContainText(setup.teacherName);
-  await expect(panel.locator(".classroom-progress-caption strong")).toHaveText("1 / 8 步");
+  await expectClassProgress(setup.first.id);
   await centeredCompactWorkspace(page);
   await page.screenshot({ path: testInfo.outputPath("my-classroom-1920.png") });
   await reducedViewportChecks(page, testInfo, "my-classroom");
@@ -194,12 +204,12 @@ test("my classroom shows verified progress and safely switches or joins real cla
   await navigation.getByRole("button", { name: "切换班级", exact: true }).click();
   await panel.getByRole("button", { name: `切换到：${setup.second.name}`, exact: true }).click();
   await expect(panel.locator(".current-classroom h3")).toHaveText(setup.second.name);
-  await expect(panel.locator(".classroom-progress-caption strong")).toHaveText("0 / 8 步");
+  await expectClassProgress(setup.second.id);
   await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
   await navigation.getByRole("button", { name: "切换班级", exact: true }).click();
   await panel.getByRole("button", { name: `切换到：${setup.first.name}`, exact: true }).click();
   await expect(panel.locator(".current-classroom h3")).toHaveText(setup.first.name);
-  await expect(panel.locator(".classroom-progress-caption strong")).toHaveText("1 / 8 步");
+  await expectClassProgress(setup.first.id);
   await navigation.getByRole("button", { name: "加入班级", exact: true }).click();
   await panel.getByLabel("班级加入码", { exact: true }).fill("invalid-town-code");
   const invalidJoin = page.waitForResponse(response => response.url().endsWith("/api/classrooms/join") && response.request().method() === "POST");
@@ -212,7 +222,7 @@ test("my classroom shows verified progress and safely switches or joins real cla
   await expect(panel.getByRole("status")).toContainText("已加入班级");
   await panel.getByRole("button", { name: `切换到：${third.name}`, exact: true }).click();
   await expect(panel.locator(".current-classroom h3")).toHaveText(third.name);
-  await expect(panel.locator(".classroom-progress-caption strong")).toHaveText("0 / 8 步");
+  await expectClassProgress(third.id);
   const preserved = await json<WorldInfo>(await request.get(`/api/world?classroom_id=${setup.first.id}`, { headers: setup.student }));
   expect(preserved.quests[0]!.nodes.filter(node => node.status === "complete")).toHaveLength(1);
   await page.screenshot({ path: testInfo.outputPath("joined-classroom-1920.png") });
@@ -236,18 +246,18 @@ test("categorized settings update the real music player and keep about informati
   await page.screenshot({ path: testInfo.outputPath("settings-account-1920.png") });
   await panel.getByRole("tab", { name: "账户", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  await expect(panel.getByRole("tab", { name: "界面", exact: true })).toBeFocused();
+  await expect(panel.getByRole("tab", { name: "画面与氛围", exact: true })).toBeFocused();
   const prose = panel.locator(".setting-description").first();
   const font = await prose.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize));
-  await panel.getByLabel(/^文字大小/).selectOption("2");
+  await panel.getByRole("radiogroup", { name: "文字大小" }).locator('[data-value="2"]').click();
   await expect.poll(() => prose.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(font * 1.9);
   await noHorizontalOverflow(page);
   await page.screenshot({ path: testInfo.outputPath("settings-interface-200-percent.png") });
-  await panel.getByLabel(/^文字大小/).selectOption("1");
+  await panel.getByRole("radiogroup", { name: "文字大小" }).locator('[data-value="1"]').click();
   await panel.getByRole("switch", { name: /^减少界面动效/ }).uncheck();
   await panel.getByRole("switch", { name: /^减少界面动效/ }).check();
   await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "true");
-  await panel.getByRole("tab", { name: "音乐", exact: true }).click();
+  await panel.getByRole("tab", { name: "学习与声音", exact: true }).click();
   const volume = panel.getByRole("slider", { name: /^音乐音量/ });
   await expect(volume).toBeDisabled();
   await panel.getByRole("switch", { name: /^播放小镇环境音乐/ }).check();
@@ -261,6 +271,19 @@ test("categorized settings update the real music player and keep about informati
   await expect.poll(() => page.evaluate(() => window.__townWorkspaceAudios.at(-1)?.paused)).toBe(false);
   await expect.poll(() => page.evaluate(() => window.__townWorkspaceAudios.at(-1)?.currentTime ?? 0)).toBeGreaterThan(0);
   await page.screenshot({ path: testInfo.outputPath("settings-music-1920.png") });
+  await expect.poll(() => panel.locator(".eq-bar.is-active").first().evaluate(el => getComputedStyle(el).animationName)).toBe("none");
+  if (process.env.E2E_EXTRA_VIEWPORTS === "1") {
+    const baselineViewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.getByRole("tab", { name: "画面与氛围" }).click();
+    const scale = panel.getByRole("radiogroup", { name: "文字大小" });
+    await scale.locator('[data-value="2"]').click();
+    await panel.getByRole("tab", { name: "学习与声音" }).click();
+    await noHorizontalOverflow(page);
+    await panel.getByRole("tab", { name: "画面与氛围" }).click();
+    await scale.locator('[data-value="1"]').click();
+    await page.setViewportSize(baselineViewport);
+  }
   await panel.getByRole("tab", { name: "关于", exact: true }).click();
   await expect(panel.getByRole("tabpanel")).toContainText("Super Retro World");
   await expect(panel.getByRole("tabpanel")).toContainText("Alethicode");
@@ -269,7 +292,7 @@ test("categorized settings update the real music player and keep about informati
   await expect(panel.getByRole("button", { name: "已开放材料", exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(/\/world$/);
   await page.screenshot({ path: testInfo.outputPath("settings-about-1920.png") });
-  await panel.getByRole("tab", { name: "界面", exact: true }).click();
+  await panel.getByRole("tab", { name: "画面与氛围", exact: true }).click();
   await reducedViewportChecks(page, testInfo, "settings-interface");
   for (let step = 0; step < 8; step++) {
     await page.keyboard.press("Tab");

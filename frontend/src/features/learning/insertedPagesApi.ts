@@ -64,7 +64,6 @@ export interface StudentInsertedPage {
   knowledge_point_id: number | null;
   knowledge_point_title: string | null;
   review_page_no: number | null;
-  required: boolean;
   questions: StudentInlineQuestion[];
   progress: StudentInsertedPageProgress;
 }
@@ -77,6 +76,7 @@ export interface StudentInsertedPagesPayload {
 
 export interface SubmitInsertedPageRequest {
   classroom_id: number;
+  chapter_id: number;
   question_id: string;
   answer: SubmittedInlineAnswer;
   idempotency_key: string;
@@ -88,6 +88,13 @@ export interface SubmitInsertedPageResult {
   knowledge_point_id: number | null;
   knowledge_point_title: string | null;
   page_progress: StudentInsertedPageProgress;
+  reading_stars?: number;
+  chapter_stars_earned?: number;
+  boss_unlocked?: boolean;
+  inline_exercise_total?: number;
+  inline_exercise_answered?: number;
+  inline_exercise_correct?: number;
+  reading_next_star_hint?: string | null;
 }
 
 type RawAttempt = Omit<StudentInlineAttempt, "status"> & {
@@ -200,13 +207,18 @@ function isValidInsertedPageQuestion(value: unknown): value is StudentInlineQues
 export async function fetchInsertedPages(
   materialId: number,
   classroomId: number | null | undefined,
+  chapterId: number | null | undefined,
   signal?: AbortSignal,
 ): Promise<StudentInsertedPagesPayload> {
   if (!materialId || classroomId === null || classroomId === undefined) {
     return emptyPayload(materialId);
   }
   try {
-    const path = `/materials/${materialId}/inserted-pages?classroom_id=${classroomId}`;
+    const query =
+      typeof chapterId === "number" && chapterId > 0
+        ? `classroom_id=${classroomId}&chapter_id=${chapterId}`
+        : `classroom_id=${classroomId}`;
+    const path = `/materials/${materialId}/inserted-pages?${query}`;
     const raw = await (signal
       ? api.get<Partial<StudentInsertedPagesPayload> | undefined>(path, signal)
       : api.get<Partial<StudentInsertedPagesPayload> | undefined>(path));
@@ -223,7 +235,6 @@ export async function fetchInsertedPages(
           typeof page !== "object" ||
           typeof page.id !== "number" ||
           typeof page.after_page_no !== "number" ||
-          typeof page.required !== "boolean" ||
           !Array.isArray(page.questions) ||
           page.questions.some((q) => !isValidInsertedPageQuestion(q)) ||
           !isValidInsertedPageProgress(page.progress),
@@ -314,6 +325,7 @@ export async function submitInsertedPageAnswer(
     `/materials/${materialId}/inserted-pages/${pageId}/submit`,
     {
       classroom_id: payload.classroom_id,
+      chapter_id: payload.chapter_id,
       question_id: payload.question_id,
       answer: payload.answer,
       idempotency_key: payload.idempotency_key,

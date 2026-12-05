@@ -46,7 +46,33 @@
         v-if="!welcome"
         :blocked="Boolean(session.workspace || line || busy || traveling || session.resetBusy)"
         :class="{ 'is-entering': entered }"
-        @guide="guide" /><DialogueLayer
+        @guide="guide" />
+      <aside
+        v-if="!welcome && showAmendmentBanner && activePendingAmendment"
+        class="amendment-banner"
+        role="region"
+        aria-label="章节测验更新提醒"
+      >
+        <div class="amendment-banner-head">
+          <GameIcon name="alertCircle" class="amendment-banner-icon" />
+          <strong>
+            {{ amendmentChapterLabel }}测验有 {{ activePendingAmendment.pending_question_count }} 道题更新
+          </strong>
+        </div>
+        <p class="amendment-banner-body">
+          {{ amendmentChapterLabel }}「{{ activePendingAmendment.chapter_title }}」测验有
+          {{ activePendingAmendment.pending_question_count }} 道题更新，已为你直达该章镇长办公室补答变更内容；你后续章节的星级与解锁进度均已完整保留。
+        </p>
+        <div class="amendment-banner-actions">
+          <button type="button" class="primary" @click="goToPendingAmendment">
+            <GameIcon name="shield" /><span>前往镇长办公室补答</span>
+          </button>
+          <button type="button" class="town-secondary" @click="dismissAmendmentBanner">
+            知道了
+          </button>
+        </div>
+      </aside>
+      <DialogueLayer
         v-if="line" :line="line" @advance="advanceDialogue" @close="dismissDialogue"
         />
       <OverlayHost @close="closeWorkspace" @complete="closeWorkspace"
@@ -60,10 +86,10 @@
       <div class="arrival-panel">
         <div class="arrival-heading">
           <p class="eyebrow">欢迎来到青松学镇</p>
-          <h1>加入班级</h1>
+          <h1>{{ session.canJoinClassroom ? "加入班级" : "暂无可用班级" }}</h1>
         </div>
-        <p class="muted arrival-intro">向老师领取班级加入码。</p>
-        <form @submit.prevent="join">
+        <p class="muted arrival-intro">{{ session.canJoinClassroom ? "向老师领取班级加入码。" : "当前账号尚未分配可进入的小镇班级。" }}</p>
+        <form v-if="session.canJoinClassroom" @submit.prevent="join">
           <label>班级加入码<input v-model="joinCode" autocomplete="off" required /></label>
           <button class="primary">加入班级</button>
         </form>
@@ -97,11 +123,20 @@ import WorldCanvas from "./WorldCanvas.vue";
 import GameHUD from "./GameHUD.vue";
 import DialogueLayer from "./DialogueLayer.vue";
 import OverlayHost from "./OverlayHost.vue";
+import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
 import { api, notify } from "../shared/api";
 import type { NavigationRequest, Player, StoryDialogue } from "../shared/types";
 import { isTextFocus } from "../game/pathfinding";
-import { greeting, farewell, taskKinds, taskRoles, type TaskKind, type TaskChapter } from "../shared/chapterTasks";
+import {
+  chapterStarSummary,
+  greeting,
+  farewell,
+  taskKinds,
+  taskRoles,
+  type TaskKind,
+  type TaskChapter,
+} from "../shared/chapterTasks";
 import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
 import { useUiPreferences } from "../shared/uiPreferences";
 import { resolveWeatherRain } from "../game/world/atmosphere";
@@ -192,14 +227,68 @@ const arrivalStageLabel = computed(() => {
 
 function currentCopyContext(): CopyContext {
   const now = new Date();
+  const stars = chapterStarSummary(session.currentTaskChapter);
   return {
     phase: resolveTimePhase(now, preferences.townTimeOverride),
     raining: resolveWeatherRain(now, preferences.townWeatherOverride),
     studentName: session.user?.name,
-    stage: { hasNext: !!session.nextChapter, nextChapterTitle: session.nextChapter?.title,
-      chapterCompleted: session.currentChapterCompleted, remainingRequiredKinds: session.remainingRequiredKinds,
-      remainingSummary: session.currentChapterRemainingSummary },
+    stage: {
+      hasNext: !!session.nextChapter,
+      nextChapterTitle: session.nextChapter?.title,
+      chapterCompleted: session.currentChapterCompleted,
+      remainingRequiredKinds: session.remainingRequiredKinds,
+      remainingSummary: session.currentChapterRemainingSummary,
+      earnedStars: stars?.earned,
+      thresholdStars: stars?.threshold,
+      bossUnlocked: stars?.bossUnlocked,
+      bossTotal: stars?.bossTotal,
+      bossCompleted: stars?.bossCompleted,
+      bossReopenedCount: stars?.bossReopened,
+      nextStar: session.currentTaskChapter?.next_star_recommendation ?? null,
+    },
   };
+}
+
+const dismissedAmendmentKey = ref("");
+const activePendingAmendment = computed(() => session.pendingAmendment);
+const amendmentSignature = computed(() => {
+  const item = activePendingAmendment.value;
+  if (!item) return "";
+  return `${session.user?.id ?? ""}:${session.classroomId ?? ""}:${item.chapter_id}:${item.pending_question_count}:${item.activity_ids.join(",")}`;
+});
+const amendmentChapterLabel = computed(() => {
+  const item = activePendingAmendment.value;
+  if (!item) return "";
+  const ch =
+    session.orderedChapters.find((c) => c.id === item.chapter_id) ??
+    session.taskChapters.find((c) => c.id === item.chapter_id);
+  return ch ? `第 ${ch.order_index} 章` : "该章";
+});
+const showAmendmentBanner = computed(() => {
+  if (!activePendingAmendment.value) return false;
+  if (session.workspace || line.value || traveling.value) return false;
+  if (session.amendmentRelocated) {
+    return dismissedAmendmentKey.value !== amendmentSignature.value;
+  }
+  return dismissedAmendmentKey.value !== amendmentSignature.value;
+});
+function dismissAmendmentBanner() {
+  dismissedAmendmentKey.value = amendmentSignature.value;
+  session.amendmentRelocated = false;
+}
+function goToPendingAmendment() {
+  const item = activePendingAmendment.value;
+  if (!item) return;
+  dismissAmendmentBanner();
+  if (session.currentChapterId === item.chapter_id) {
+    if (item.activity_ids.length === 1) {
+      session.open({ kind: "practice", activity_id: item.activity_ids[0]! });
+      return;
+    }
+    void guide({ target: "mayor", chapterId: item.chapter_id });
+    return;
+  }
+  void guide({ target: "mayor", chapterId: item.chapter_id, travelMode: "map_teleport" });
 }
 
 let unregisterRestart: (() => void) | undefined;
@@ -212,16 +301,25 @@ const busy = ref(false);
 const traveling = ref(false);
 const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
-let activeTalk: { kind: TaskKind; offer: boolean; chatted: boolean } | undefined;
+let activeTalk: { kind: TaskKind; offer: boolean; offerTasks: boolean; offerArena: boolean; chatted: boolean } | undefined;
 let visitGeneration = 0, lineSequence = 0;
 watch([() => session.classroomId, () => session.user?.id, () => session.currentChapterId, () => session.resetBusy], () => {
   visitGeneration++; visit = undefined; activeTalk = undefined; line.value = undefined; busy.value = false;
 }, { flush: 'sync' });
 watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => { traveling.value = false; }, { flush: "sync" });
-function say(kind: TaskKind, text: string, options: { offer?: boolean; allowChat?: boolean; chatted?: boolean } = {}) {
+function say(
+  kind: TaskKind,
+  text: string,
+  options: { offer?: boolean; offerTasks?: boolean; offerArena?: boolean; allowChat?: boolean; chatted?: boolean } = {},
+) {
   const npc = session.world?.npcs.find(n => n.key === taskRoles[kind].key);
   const choices: { id: string; label: string }[] = [];
-  if (options.offer) choices.push({ id: "open", label: "查看" + taskRoles[kind].label });
+  if (options.offer && options.offerTasks !== false) {
+    choices.push({ id: "open", label: "查看" + taskRoles[kind].label });
+  }
+  if (options.offerArena) {
+    choices.push({ id: "arena", label: "进入无限训练场" });
+  }
   if (options.allowChat) choices.push({ id: "chat", label: roleChatLabel(kind, Boolean(options.chatted)) });
   line.value = {
     id: String(++lineSequence),
@@ -237,9 +335,18 @@ function advanceDialogue(choice?: string) {
     activeTalk.chatted = true;
     say(activeTalk.kind, roleSmallTalk(activeTalk.kind, currentCopyContext()), {
       offer: activeTalk.offer,
+      offerTasks: activeTalk.offerTasks,
+      offerArena: activeTalk.offerArena,
       allowChat: true,
       chatted: true,
     });
+    return;
+  }
+  if (choice === "arena") {
+    line.value = undefined;
+    activeTalk = undefined;
+    visit = undefined;
+    session.open({ kind: "arena", chapter_id: session.currentChapterId ?? undefined });
     return;
   }
   line.value = undefined;
@@ -289,6 +396,7 @@ async function load() {
   await loadWorldData(false);
 }
 async function join() {
+  if (!session.canJoinClassroom) return;
   try {
     await api.post("/classrooms/join", { join_code: joinCode.value });
   } catch (e) {
@@ -352,9 +460,11 @@ async function interact(target: string, type: "npc" | "object") {
     await session.refreshTasks();
     if (generation !== visitGeneration) return;
     const reply = greeting(chapterTasks(), kind, currentCopyContext());
-    visit = reply.open ? { kind, before: JSON.parse(JSON.stringify(chapterTasks())) } : undefined;
-    activeTalk = { kind, offer: reply.open, chatted: false };
-    say(kind, reply.text, { offer: reply.open, allowChat: true, chatted: false });
+    const offerTasks = reply.open && (kind !== "objective" || reply.hasTasks);
+    const offerArena = kind === "objective";
+    visit = offerTasks ? { kind, before: JSON.parse(JSON.stringify(chapterTasks())) } : undefined;
+    activeTalk = { kind, offer: reply.open, offerTasks, offerArena, chatted: false };
+    say(kind, reply.text, { offer: reply.open, offerTasks, offerArena, allowChat: true, chatted: false });
   } catch (failure) { if (generation === visitGeneration) notify(failure instanceof Error ? failure.message : "无法加载章节任务"); }
   finally { if (generation === visitGeneration) busy.value = false; }
 }
@@ -411,4 +521,66 @@ onBeforeUnmount(() => {
 }
 .world-action-status p { margin: 0; }
 .world-action-status button { min-height: 44px; margin: 8px 8px 0 0; }
+.amendment-banner {
+  position: absolute;
+  z-index: 25;
+  top: max(72px, calc(var(--safe-top, 0px) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(34rem, calc(100% - 32px));
+  padding: 14px 16px;
+  border: 1px solid #d7a64d;
+  border-radius: 10px;
+  background: #fbf5e9;
+  color: #513b28;
+  box-shadow: 0 12px 28px rgba(10, 26, 20, 0.34);
+}
+.amendment-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8f5614;
+  font-size: 0.95rem;
+}
+.amendment-banner-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #b8741e;
+}
+.amendment-banner-body {
+  margin: 8px 0 12px;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: #513b28;
+}
+.amendment-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.amendment-banner-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.amendment-banner-actions button.primary {
+  background: #284b43;
+  border: 1px solid #234438;
+  color: #fff3d7;
+}
+.amendment-banner-actions button.town-secondary {
+  background: #fffdf7;
+  border: 1px solid #c9b18d;
+  color: #624a32;
+}
+.amendment-banner-actions button > .game-icon {
+  width: 15px;
+  height: 15px;
+}
 </style>

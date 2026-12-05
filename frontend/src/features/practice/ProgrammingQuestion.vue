@@ -3,9 +3,12 @@
     <section class="coding-pane coding-problem" aria-label="题目内容">
       <GamePanelHeader class="coding-pane-title" title="题目描述" icon="description" />
       <div class="coding-pane-body">
-        <div v-if="$slots.metadata || codingType || difficultyLabel" class="coding-badges">
+        <div v-if="$slots.metadata || codingType || difficultyLabel || amendmentTag" class="coding-badges">
           <span class="question-kind">{{ codingBadge }}</span>
           <span v-if="difficultyLabel" class="question-kind" :data-difficulty="difficultyLabel">{{ difficultyLabel }}</span>
+          <span v-if="amendmentTag" class="amendment-tag" :data-amendment="amendmentTag">
+            {{ amendmentTag === 'added' ? '新增' : amendmentTag === 'modified' ? '已更新' : '已锁定保留' }}
+          </span>
           <slot name="metadata" />
         </div>
         <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
@@ -47,7 +50,9 @@
         <p v-else-if="tab === 'results' && !outcome" class="coding-empty-result">运行代码后可查看样例结果</p>
         <template v-else>
           <template v-if="tab === 'results' && outcome">
-            <p class="result-origin">{{ resultSource === 'submission' ? '正式提交' : '公开样例 · 不计成绩' }}</p>
+            <p class="result-origin">
+              {{ resultSource === 'submission' ? '正式提交' : '公开样例 · 不计成绩' }}
+            </p>
             <div class="coding-result-summary">
               <h4 class="coding-outcome" :data-tone="outcomeTone" role="status">{{ outcomeTitle }}</h4>
               <slot v-if="resultSource === 'submission' && result?.status === 'accepted'" name="next"/>
@@ -114,7 +119,7 @@ import { outputDiff, visibleDiffText } from "./outputDiff";
 import type { Question, Submission, SubmissionStatus } from "../../shared/types";
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
 const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
-const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback }>(), { readOnly: false, busy: false, showSubmit: true });
+const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback; showTrialStarHint?: boolean; amendmentTag?: 'added' | 'modified' | 'locked' | null; isAssessment?: boolean; sourceMaterialId?: number | null; sourcePageNo?: number | null }>(), { readOnly: false, busy: false, showSubmit: true, showTrialStarHint: false, amendmentTag: null, isAssessment: false });
 const emit = defineEmits<{ runningChange: [running: boolean]; "update:answer": [value: string]; "update:code": [value: string]; submit: [mode: "submit", runSample?: RunPythonSample]; assistantFeedback: [feedback: AssistantFeedback] }>();
 const workbench = ref<HTMLElement>();
 const problemWidth = ref(47), editorHeight = ref(57);

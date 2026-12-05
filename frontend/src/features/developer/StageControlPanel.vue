@@ -17,7 +17,7 @@
 
     <section v-if="session.user?.town_preview" class="developer-section">
       <div class="developer-switch-row">
-        <label for="developer-demo-pass" class="developer-switch-copy"><strong>演示通行</strong><span>可跳过开放章节、活动和必答插页限制，学习进度按实际作答保存。</span></label>
+        <label for="developer-demo-pass" class="developer-switch-copy"><strong>演示通行</strong><span>可跳过开放章节和活动解锁限制，学习进度按实际作答保存。</span></label>
         <span class="game-switch">
           <input id="developer-demo-pass" type="checkbox" role="switch" :checked="session.demoPass" :disabled="action.busy" @change="toggleDemoPass">
           <span class="game-switch-track" aria-hidden="true"></span>
@@ -55,7 +55,10 @@
               <span v-else-if="chapter.completed" class="developer-tag is-done">已通关</span>
               <span v-else-if="chapter.unlocked === false" class="developer-tag is-locked">常规锁定</span>
               <span v-else class="developer-tag">已解锁</span>
-              <span v-if="chapter.available && (chapter.required_total ?? 0) > 0" class="developer-stage-progress">
+              <span v-if="chapter.available && (chapter.threshold_stars ?? 0) > 0" class="developer-stage-progress">
+                ★ {{ chapter.earned_stars ?? 0 }} / {{ chapter.threshold_stars }}
+              </span>
+              <span v-else-if="chapter.available && (chapter.required_total ?? 0) > 0" class="developer-stage-progress">
                 必做 {{ chapter.required_done ?? 0 }} / {{ chapter.required_total }}
               </span>
             </div>

@@ -541,7 +541,7 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
       capsAtRest.every((c) => c.attributes("data-cap-visible") === "false"),
     ).toBe(true);
 
-    // 2) Track hover over a slide area (D + E): pending/required/summary appear, completed (done) stay denoised (hidden)
+    // 2) Track hover over a slide area (D + E): pending/summary appear, completed (done) stay denoised (hidden), no required state
     const wrapEl = wrapper.get(".lpb-seg-track-wrap").element;
     dispatchPointer(wrapEl, "pointermove", { clientX: 12 + 100 }); // slide 10, away from boundaries
     await flushPromises();
@@ -552,10 +552,9 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
     const summaryCap = wrapper.get('.lpb-flush-cap[data-cap-state="summary"]');
 
     expect(doneCaps).toHaveLength(4);
-    expect(requiredCaps).toHaveLength(2);
-    expect(pendingCaps).toHaveLength(8);
+    expect(requiredCaps).toHaveLength(0);
+    expect(pendingCaps).toHaveLength(10);
     expect(doneCaps.every((c) => c.attributes("data-cap-visible") === "false")).toBe(true);
-    expect(requiredCaps.every((c) => c.attributes("data-cap-visible") === "true")).toBe(true);
     expect(pendingCaps.every((c) => c.attributes("data-cap-visible") === "true")).toBe(true);
     expect(summaryCap.attributes("data-cap-visible")).toBe("true");
 
@@ -1429,49 +1428,41 @@ describe("LessonWorkspace unified player bar integration", () => {
     return { wrapper, sidebar };
   }
 
-  it("prevents bypassing required inline exercise gate via progress track drag, page-jump input, and KP directory menu", async () => {
-    const requiredEx = makeExerciseItem(601, 1, 11, "基础变量", {
-      title: "第一页后必答门禁",
-      required: true,
+  it("allows free navigation past incomplete inline exercises via progress track drag, page-jump input, and KP directory menu without gate blocking", async () => {
+    const inlineEx = makeExerciseItem(601, 1, 11, "基础变量", {
+      title: "第一页后随堂练",
       completed: false,
     }).insertedPage;
-    setupWorkspaceMocks({ insertedPages: [requiredEx], narrated: false });
+    setupWorkspaceMocks({ insertedPages: [inlineEx], narrated: false });
 
     const { wrapper } = await mountWithSidebar({ materialId: 201, initialPage: 1 });
     mockTrackWidth(wrapper, 400);
 
-    // 1) Drag/click track to Slide 4 (near right edge) -> intercepted by Required Exercise 601!
+    // 1) Drag/click track to Slide 4 -> navigates freely without gate block!
     const wrapEl = wrapper.get(".lpb-seg-track-wrap").element;
     dispatchPointer(wrapEl, "pointerdown", { clientX: 12 + 360 });
     dispatchPointer(wrapEl, "pointerup", { clientX: 12 + 360 });
-    await vi.waitFor(async () => {
-      await flushPromises();
-      expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-    });
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("第一页后必答门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
-
-    // Return to Slide 1
-    await wrapper.get('[aria-label="上一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
 
-    // 2) Type page 4 into page-jump input -> still intercepted by Required Exercise 601!
+    // 2) Type page 4 into page-jump input -> goes directly to page 4 without blocking
     await wrapper.get(".lpb-page-jump-pill").trigger("click");
     await wrapper.get(".lpb-page-jump-input").setValue("4");
     await wrapper.get(".lpb-page-jump-input").trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("第一页后必答门禁");
-    expect(wrapper.get(".inline-exercise-gate-notice").exists()).toBe(true);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
 
-    // 3) Jump to KP 2 via KP directory menu -> still intercepted!
+    // 3) Jump to KP 2 via KP directory menu -> navigates directly to KP 2 slide 3
     await wrapper.get(".lpb-kp-trigger").trigger("click");
     const kp2Btn = wrapper
       .findAll(".lpb-kp-chapter-main")
       .find((b) => b.text().includes("循环与函数"))!;
     await kp2Btn.trigger("click");
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("第一页后必答门禁");
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(wrapper.find(".inline-exercise-gate-notice").exists()).toBe(false);
   });
 
   it("controls playback, speed, volume/mute, subtitles toggle, and links widescreen button to useWorkspaceSidebar", async () => {

@@ -34,6 +34,7 @@ import { useSession } from "../src/shared/session";
 import type { World } from "../src/shared/types";
 import MapWorkspace from "../src/features/MapWorkspace.vue";
 import WorldCanvas from "../src/features/WorldCanvas.vue";
+import { makeTaskChapter } from "./chapterTaskFixtures";
 
 vi.mock("../src/game/config/worldRender", () => ({
   paintMapPreview: vi.fn(async () => undefined),
@@ -311,11 +312,17 @@ describe("MapWorkspace procedural preview and cross-chapter switching", () => {
     expect(paintMapPreview).not.toHaveBeenCalled();
 
     // Switch preview to Chapter 3 (starlit_woods, compact, night default)
+    let finishRender!: () => void;
+    renderPreviewSpy.mockImplementationOnce(() => new Promise<void>(resolve => { finishRender = resolve; }));
     await wrapper.get('[role="combobox"]').trigger("click");
     await flushPromises();
     await wrapper.findAll('[role="option"]')[2]!.trigger("click");
     await flushPromises();
 
+    expect(wrapper.get(".map-sheet").classes()).toContain("is-loading");
+    finishRender();
+    await flushPromises();
+    expect(wrapper.get(".map-sheet").classes()).not.toContain("is-loading");
     expect(canvas.attributes("width")).toBe(String(ch3Bundle.compiled.width * 16));
     expect(canvas.attributes("height")).toBe(String(ch3Bundle.compiled.height * 16));
     expect(wrapper.get(".map-preview-region").text()).toContain("星夜晶林");
@@ -524,8 +531,8 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
       if (path.startsWith("/chapter-tasks")) {
         return {
           chapters: [
-            { id: 1, order_index: 1, title: "序章", tasks: [] },
-            { id: 2, order_index: 2, title: "函数", tasks: [] },
+            makeTaskChapter({ id: 1, order_index: 1, title: "序章", tasks: [] }),
+            makeTaskChapter({ id: 2, order_index: 2, title: "函数", tasks: [] }),
           ],
         };
       }
@@ -582,7 +589,8 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
       ],
     };
     session.taskChapters = session.world.chapters!.map(({ id, title, order_index }) =>
-      ({ id, title, order_index, completed: false, tasks: [] }));
+      makeTaskChapter({ id, title, order_index, completed: false, chapter_cleared: false, tasks: [] }),
+    );
     session.tasksLoaded = true;
     expect(session.orderedChapters.map(ch => ch.id)).toEqual([1, 3]);
     expect(session.isChapterUnlocked(3)).toBe(true);

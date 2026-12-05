@@ -132,6 +132,8 @@ const props = withDefaults(
     active?: boolean;
     activityId?: string;
     materialId?: number;
+    roundId?: string;
+    roundItemId?: number;
     allowed: boolean;
     pageNo?: number;
     videoTime?: number;
@@ -160,7 +162,15 @@ const session = useSession(),
   history = ref<HTMLElement>(),
   messages = ref<{ role: string; text: string; references?: Citation[] }[]>([]);
 type Citation = { material_id: number; page_no: number; title: string };
-const targetKey = computed(() => props.activityId ?? `material:${props.materialId}`);
+const targetKey = computed(
+  () =>
+    props.activityId ??
+    (props.roundId
+      ? props.roundItemId != null
+        ? `round:${props.roundId}:${props.roundItemId}`
+        : `round:${props.roundId}`
+      : `material:${props.materialId}`),
+);
 const phase = ref('正在回复…'), roleChanged = ref(false);
 let revision = 0;
 const storageKey = computed(() => `assistant:${session.user?.id}:${session.classroomId}:${targetKey.value}`);
@@ -173,7 +183,7 @@ const activeContextLabel = computed(() =>
 watch(
   () =>
     props.state?.inline_exercise
-      ? `${props.state.inline_exercise.inserted_page_id}:${props.state.inline_exercise.question_id}`
+      ? `${props.state.inline_exercise.chapter_id}:${props.state.inline_exercise.inserted_page_id}:${props.state.inline_exercise.question_id}`
       : "",
   (nextKey) => {
     if (nextKey) {
@@ -387,15 +397,25 @@ function cancel() {
   requestId = "";
   busy.value = false;
 }
+function createSessionPayload() {
+  return {
+    classroom_id: session.classroomId,
+    ...(props.activityId
+      ? { activity_id: props.activityId }
+      : props.roundId
+        ? {
+            round_id: props.roundId,
+            ...(props.roundItemId != null ? { round_item_id: props.roundItemId } : {}),
+          }
+        : { material_id: props.materialId }),
+  };
+}
 async function newConversation() {
   if (busy.value || startingConversation.value || !props.allowed || !available.value) return;
   const current = generation, key = storageKey.value;
   startingConversation.value = true;
   try {
-    const created = await api.post<{ id: string }>("/assistant/sessions", {
-      classroom_id: session.classroomId,
-      ...(props.activityId ? { activity_id: props.activityId } : { material_id: props.materialId }),
-    });
+    const created = await api.post<{ id: string }>("/assistant/sessions", createSessionPayload());
     if (current !== generation) return;
     restoreController?.abort();
     restoreController = undefined;
@@ -559,10 +579,7 @@ async function send() {
       activeController.signal.throwIfAborted();
     }
     if (!sessionId) {
-      const s = await api.post<{ id: string }>("/assistant/sessions", {
-        classroom_id: session.classroomId,
-        ...(props.activityId ? { activity_id: props.activityId } : { material_id: props.materialId }),
-      });
+      const s = await api.post<{ id: string }>("/assistant/sessions", createSessionPayload());
       if (current !== generation || activeController.signal.aborted) return;
       sessionId = s.id;
       sessionStorage.setItem(

@@ -18,14 +18,18 @@ export interface AssistantFeedback {
   selected_case?: number;
 }
 export interface InlineExerciseState {
+  chapter_id: number;
   inserted_page_id: number;
   question_id: string;
 }
+export type InlineExerciseContext = InlineExerciseState;
 export interface AssistantState extends AssistantFeedback {
   material_id?: number;
   page_no?: number;
   video_time?: number;
   question_id?: string;
+  round_id?: string;
+  round_item_id?: number;
   inline_exercise?: InlineExerciseState;
   answer?: AnswerValue;
   code?: string;

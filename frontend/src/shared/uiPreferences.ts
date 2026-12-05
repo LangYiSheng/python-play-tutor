@@ -10,7 +10,7 @@ export type TownTimeOverride = (typeof townTimeOverrides)[number];
 export type TownWeatherOverride = (typeof townWeatherOverrides)[number];
 
 export const townTimeOptions: ReadonlyArray<{ value: TownTimeOverride; label: string }> = [
-  { value: "auto", label: "跟随现实" },
+  { value: "auto", label: "跟随本机" },
   { value: "dawn", label: "清晨" },
   { value: "day", label: "晴昼" },
   { value: "dusk", label: "黄昏" },
@@ -18,7 +18,7 @@ export const townTimeOptions: ReadonlyArray<{ value: TownTimeOverride; label: st
 ];
 
 export const townWeatherOptions: ReadonlyArray<{ value: TownWeatherOverride; label: string }> = [
-  { value: "auto", label: "跟随现实" },
+  { value: "auto", label: "自动轮换" },
   { value: "clear", label: "晴朗" },
   { value: "rain", label: "细雨" },
 ];

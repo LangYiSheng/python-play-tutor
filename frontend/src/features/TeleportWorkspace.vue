@@ -20,7 +20,7 @@
           <h3>{{ chapter.title }}</h3>
         </div>
         <div
-          v-if="chapter.id === session.currentChapterId || chapter.cleared || !chapter.unlocked"
+          v-if="chapter.id === session.currentChapterId || chapter.cleared || !chapter.unlocked || (chapter.stars?.bossReopened ?? 0) > 0"
           class="teleport-badges"
         >
           <span v-if="chapter.id === session.currentChapterId" class="teleport-badge teleport-current">
@@ -29,33 +29,40 @@
           <span v-else-if="!chapter.unlocked" class="teleport-badge teleport-locked">
             <GameIcon name="lock" />未解锁
           </span>
-          <span v-if="chapter.cleared" class="teleport-badge teleport-cleared">
+          <span v-if="(chapter.stars?.bossReopened ?? 0) > 0" class="teleport-badge teleport-reopened">
+            <GameIcon name="alertCircle" />待补答
+          </span>
+          <span v-else-if="chapter.cleared" class="teleport-badge teleport-cleared">
             <GameIcon name="check" />已通关
           </span>
         </div>
       </header>
 
-      <template v-if="chapter.progress">
+      <template v-if="chapter.stars">
         <div class="teleport-progress-block" :class="{ 'is-complete': chapter.cleared }">
           <div class="teleport-progress-head">
             <p class="teleport-progress-text">
-              <GameIcon :name="chapter.cleared ? 'check' : 'target'" />
+              <GameIcon :name="chapter.stars.bossReopened > 0 ? 'alertCircle' : chapter.cleared ? 'check' : 'star'" />
               <span>{{
-                chapter.progress.total
-                  ? `必做已完成 ${chapter.progress.done} / ${chapter.progress.total}`
-                  : "本章暂未布置必做任务"
+                chapter.stars.bossReopened > 0
+                  ? `测验有更新待补答 · 已获 ${chapter.stars.earned}★`
+                  : chapter.stars.threshold > 0
+                    ? `本章星数 ${chapter.stars.earned} / ${chapter.stars.threshold} ★${chapter.stars.extraStars > 0 ? `（+${chapter.stars.extraStars}）` : ""}`
+                    : chapter.stars.totalMax > 0
+                      ? `已获 ${chapter.stars.earned} / ${chapter.stars.totalMax} ★`
+                      : "本章暂未布置星级任务"
               }}</span>
             </p>
-            <span v-if="chapter.progress.total" class="teleport-progress-pct">
-              {{ Math.floor((chapter.progress.done / chapter.progress.total) * 100) }}%
+            <span v-if="chapter.stars.threshold > 0" class="teleport-progress-pct">
+              {{ Math.min(100, Math.floor((chapter.stars.earned / chapter.stars.threshold) * 100)) }}%
             </span>
           </div>
           <progress
-            v-if="chapter.progress.total"
+            v-if="chapter.stars.threshold > 0"
             class="support-progress-bar"
-            :max="chapter.progress.total"
-            :value="chapter.progress.done"
-            :aria-label="chapter.title + '必做进度'"
+            :max="chapter.stars.threshold"
+            :value="Math.min(chapter.stars.earned, chapter.stars.threshold)"
+            :aria-label="chapter.title + '星数进度'"
           />
         </div>
 
@@ -126,13 +133,20 @@ import { computed } from "vue";
 import ChapterNumber from "../shared/ChapterNumber.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
-import { chapterRequirements, requiredProgress, taskKinds, taskRoles, type TaskKind } from "../shared/chapterTasks";
+import {
+  chapterStarSummary,
+  isBossTask,
+  taskKinds,
+  taskRoles,
+  taskStars,
+  type TaskKind,
+} from "../shared/chapterTasks";
 
-const kindIcons: Record<TaskKind, "book" | "practice" | "code" | "journal"> = {
+const kindIcons: Record<TaskKind, "book" | "practice" | "code" | "shield"> = {
   reading: "book",
   objective: "practice",
   programming: "code",
-  assessment: "journal",
+  assessment: "shield",
 };
 
 const session = useSession();
@@ -140,41 +154,54 @@ const session = useSession();
 const chapters = computed(() =>
   session.orderedChapters.map((chapter) => {
     const tasks = session.taskChapters.find((item) => item.id === chapter.id);
-    const progress = requiredProgress(tasks);
-    const cleared = Boolean(progress?.total && chapterRequirements(tasks).completed);
+    const stars = chapterStarSummary(tasks);
+    const cleared = Boolean(stars?.chapterCleared);
     const details = taskKinds.map((kind) => {
       const items = tasks?.tasks.filter((task) => task.kind === kind) ?? [];
-      const required = items.filter((task) => task.required);
-      const optional = items.filter((task) => !task.required);
-      const counts = (list: typeof items) =>
-        `${list.filter((task) => task.completed).length} / ${list.length}`;
-      const status = !items.length
-        ? "无任务"
-        : [
-            required.length ? `必做 ${counts(required)}` : "无必做",
-            optional.length ? `选做 ${counts(optional)}` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
-      const allRequiredDone = required.length > 0 && required.every((task) => task.completed);
-      const allOptionalDone =
-        !required.length && optional.length > 0 && optional.every((task) => task.completed);
+      if (kind === "assessment") {
+        const reopened = items.filter((t) => t.reopened).length;
+        const done = items.filter((t) => t.completed && !t.reopened).length;
+        const status = !items.length
+          ? "无考核"
+          : reopened > 0
+            ? `有 ${reopened} 份待补答`
+            : done === items.length
+              ? `已完成 ${done} / ${items.length}`
+              : stars?.bossUnlocked
+                ? `已解锁 · ${done} / ${items.length}`
+                : "未达星数门槛";
+        const tone: "done" | "active" | "none" = !items.length
+          ? "none"
+          : done === items.length && reopened === 0
+            ? "done"
+            : "active";
+        return {
+          kind,
+          icon: kindIcons[kind],
+          label: taskRoles[kind].label,
+          status,
+          tone,
+        };
+      }
+      const earned = items.reduce((sum, task) => sum + (isBossTask(task) ? 0 : taskStars(task)), 0);
+      const max = items.reduce((sum, task) => sum + (task.max_stars ?? 3), 0);
+      const status = !items.length ? "无任务" : `${earned} / ${max} ★`;
       const tone: "done" | "active" | "none" = !items.length
         ? "none"
-        : allRequiredDone || allOptionalDone
+        : earned >= max
           ? "done"
           : "active";
       return {
         kind,
         icon: kindIcons[kind],
-        label: kind === "reading" ? "必读资料" : taskRoles[kind].label,
+        label: kind === "reading" ? "课件阅读" : taskRoles[kind].label,
         status,
         tone,
       };
     });
     const unlocked = session.isChapterUnlocked(chapter.id);
     const lockReason = session.chapterLockReason(chapter.id);
-    return { ...chapter, progress, cleared, unlocked, lockReason, details };
+    return { ...chapter, stars, cleared, unlocked, lockReason, details };
   }),
 );
 const gridCols = computed(() => Math.min(Math.max(chapters.value.length, 1), 3));
@@ -301,6 +328,12 @@ const gridCols = computed(() => Math.min(Math.max(chapters.value.length, 1), 3))
   border: 1px solid #b5c7a6;
   background: #e3ecda;
   color: var(--game-forest);
+}
+
+.teleport-reopened {
+  border: 1px solid #d5a34d;
+  background: #f9ebd0;
+  color: #8f5614;
 }
 
 .teleport-chapter.is-current .teleport-cleared {

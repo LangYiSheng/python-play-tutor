@@ -5,6 +5,7 @@ import { flushPromises, shallowMount } from "@vue/test-utils";
 import { routerKey } from "vue-router";
 import WorldPage from "../src/features/WorldPage.vue";
 import { useSession } from "../src/shared/session";
+import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 
 it("opens the library through the librarian and ignores a retired shelf target", async () => {
   const pinia = createPinia();
@@ -13,10 +14,27 @@ it("opens the library through the librarian and ignores a retired shelf target",
   session.classroomId = 1;
   session.world = {default_role: null, npcs: [], chapters: [], flags: [],
     player: {map_key: "library", tile_x: 9, tile_y: 5, direction: "down"}};
-  session.taskChapters = [{id: 1, title: "第一章", completed: false, order_index: 1, tasks: [
-    {id: "book", kind: "reading", material_id: 1, required: true, completed: false, locked: false,
-      title: "讲义", lock_reason: null, current: 0, total: 1, unit: "页"},
-  ]}];
+  session.taskChapters = [
+    makeTaskChapter({
+      id: 1,
+      title: "第一章",
+      completed: false,
+      order_index: 1,
+      tasks: [
+        makeChapterTask({
+          id: "book",
+          kind: "reading",
+          material_id: 1,
+          required: true,
+          completed: false,
+          title: "讲义",
+          current: 0,
+          total: 1,
+          unit: "页",
+        }),
+      ],
+    }),
+  ];
   vi.spyOn(session, "refreshTasks").mockResolvedValue();
   const guide = vi.fn();
   const canvas = defineComponent({name: "WorldCanvas", emits: ["interact"], template: "<div />", methods: {guide}});

@@ -3,20 +3,24 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { nextTick } from "vue";
-import GameSelect from "../src/shared/GameSelect.vue";
 import SettingsPanel from "../src/features/SettingsPanel.vue";
 import { useSession } from "../src/shared/session";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
 
-const mounted: VueWrapper[] = [], disconnect: (() => void)[] = [];
+const mounted: VueWrapper[] = [];
+const disconnect: (() => void)[] = [];
 
 beforeEach(() => {
   setActivePinia(createPinia());
   localStorage.clear();
   sessionStorage.clear();
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  );
 });
+
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount();
   for (const stop of disconnect.splice(0)) stop();
@@ -27,14 +31,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function panel(role = "student") {
+async function panel(role = "student", options: { townPreview?: boolean } = {}) {
   const session = useSession();
-  session.user = { id: 7, name: "小林", student_id: "97972435969354", role };
-  const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: "/", component: { template: "<div>登录</div>" } },
-    { path: "/world", component: { template: "<div>小镇</div>" } },
-    { path: "/teacher", component: { template: "<div>工作台</div>" } },
-  ] });
+  session.user = {
+    id: 7,
+    name: "小林",
+    student_id: "97972435969354",
+    role,
+    ...(options.townPreview ? { town_preview: true } : {}),
+  };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: "/", component: { template: "<div>登录</div>" } },
+      { path: "/world", component: { template: "<div>小镇</div>" } },
+      { path: "/teacher", component: { template: "<div>工作台</div>" } },
+    ],
+  });
   await router.push("/world");
   await router.isReady();
   const wrapper = mount(SettingsPanel, { attachTo: document.body, global: { plugins: [router] } });
@@ -43,11 +56,17 @@ async function panel(role = "student") {
 }
 
 describe("categorized settings", () => {
-  it("opens account first without classroom, materials or external credits navigation", async () => {
+  it("opens account first with organized 5-tab sidebar and about license details", async () => {
     const { wrapper } = await panel();
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map(tab => tab.text())).toEqual(["账户", "界面", "音乐", "操作", "关于"]);
-    expect(tabs[0].attributes("aria-selected")).toBe("true");
+    expect(tabs.map((tab) => tab.text())).toEqual([
+      "账户",
+      "画面与氛围",
+      "学习与声音",
+      "操作方式",
+      "关于",
+    ]);
+    expect(tabs[0]!.attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[role="tabpanel"]').text()).toContain("97972435969354");
     expect(wrapper.text()).toContain("学生");
     expect(wrapper.findAll("h2")).toHaveLength(0);
@@ -55,103 +74,221 @@ describe("categorized settings", () => {
     expect(wrapper.text()).not.toContain("班级与课程");
     expect(wrapper.text()).not.toContain("已开放材料");
     expect(wrapper.find('a[href="/credits"]').exists()).toBe(false);
-      expect(wrapper.find('a[href="/teacher/"]').exists()).toBe(false);
-    await tabs[4].trigger("click");
+    expect(wrapper.find('a[href="/teacher/"]').exists()).toBe(false);
+    expect(wrapper.findAll(".password-form input")).toHaveLength(3);
+
+    await tabs[4]!.trigger("click");
+    expect(wrapper.find('[role="tabpanel"]').text()).toContain("青松学镇");
     expect(wrapper.find('[role="tabpanel"]').text()).toContain("Super Retro World");
     expect(wrapper.find('[role="tabpanel"]').text()).toContain("Alethicode");
     expect(wrapper.find('a[href*="LICENSE-ART.md"]').attributes("target")).toBe("_blank");
     expect(wrapper.find('a[href="/credits"]').exists()).toBe(false);
   });
 
-  it("keeps music and interface controls live without changing activities or navigating workspaces", async () => {
-    const get = vi.spyOn(api, "get"), post = vi.spyOn(api, "post");
+  it("hides password form for town_preview accounts and supports password change for regular users", async () => {
+    const preview = await panel("student", { townPreview: true });
+    expect(preview.wrapper.text()).toContain("体验学生");
+    expect(preview.wrapper.find(".password-form").exists()).toBe(false);
+    expect(preview.wrapper.text()).toContain("不支持修改登录密码");
+
+    const { wrapper, session } = await panel("student");
+    const post = vi.spyOn(api, "post").mockResolvedValue({
+      access_token: "fresh-token",
+      user: { ...session.user!, must_change_password: false },
+    });
+    const inputs = wrapper.findAll(".password-form input");
+    await inputs[0]!.setValue("old-secret-1");
+    await inputs[1]!.setValue("new-secret-2");
+    await inputs[2]!.setValue("new-secret-2");
+    await wrapper.get(".password-form").trigger("submit");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/auth/password", {
+      current_password: "old-secret-1",
+      new_password: "new-secret-2",
+    });
+    expect(wrapper.get(".password-success").text()).toContain("密码已修改");
+  });
+
+  it("keeps appearance, learning/audio, and controls live without network or workspace side effects", async () => {
+    const get = vi.spyOn(api, "get");
+    const post = vi.spyOn(api, "post");
     const { wrapper, preferences, session } = await panel();
-    const open = vi.spyOn(session, "open"), navigate = vi.spyOn(session, "navigate");
+    const open = vi.spyOn(session, "open");
+    const navigate = vi.spyOn(session, "navigate");
     disconnect.push(preferences.connect());
-    await wrapper.find("#settings-tab-music").trigger("click");
-    const volume = wrapper.find<HTMLInputElement>("#settings-music-volume");
-    expect(volume.element.disabled).toBe(true);
-    await wrapper.find("#settings-music-enabled").setValue(true);
-    expect(session.audioEnabled).toBe(true);
-    expect(volume.element.disabled).toBe(false);
-    await volume.setValue("0.62");
-    expect(preferences.musicVolume).toBe(0.62);
-    expect(wrapper.find("output").text()).toBe("62%");
-    await wrapper.find("#settings-tab-interface").trigger("click");
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-text-scale")!.vm.$emit("update:modelValue", 2);
-    await wrapper.find("#settings-reduce-motion").setValue(true);
+
+    // 1. 画面与氛围：小镇时辰、小镇天气、文字大小、减少界面动效
+    await wrapper.get("#settings-tab-interface").trigger("click");
+    await wrapper.get('#settings-town-time [data-value="night"]').trigger("click");
+    await wrapper.get('#settings-town-weather [data-value="rain"]').trigger("click");
+    await wrapper.get('#settings-text-scale [data-value="2"]').trigger("click");
+    await wrapper.get("#settings-reduce-motion").setValue(true);
+    await nextTick();
+
+    expect(preferences.townTimeOverride).toBe("night");
+    expect(preferences.townWeatherOverride).toBe("rain");
+    expect(preferences.textScale).toBe(2);
+    expect(preferences.reduceMotion).toBe(true);
+    expect(
+      wrapper.get('#settings-town-time [data-value="night"]').attributes("aria-checked"),
+    ).toBe("true");
+    expect(
+      wrapper.get('#settings-town-weather [data-value="rain"]').attributes("aria-checked"),
+    ).toBe("true");
+    expect(wrapper.get('#settings-text-scale [data-value="2"]').attributes("aria-checked")).toBe(
+      "true",
+    );
+
+    // Keyboard navigation inside visual radiogroup
+    await wrapper
+      .get('#settings-town-time [data-value="night"]')
+      .trigger("keydown", { key: "Home" });
+    await nextTick();
+    expect(preferences.townTimeOverride).toBe("auto");
+    await wrapper
+      .get('#settings-town-time [data-value="auto"]')
+      .trigger("keydown", { key: "ArrowRight" });
+    await nextTick();
+    expect(preferences.townTimeOverride).toBe("dawn");
+    await wrapper.get('#settings-town-time [data-value="night"]').trigger("click");
+
+    // 2. 学习与声音：练习自动翻题、讲解字幕大小、环境音乐开关与音量
+    await wrapper.get("#settings-tab-learning").trigger("click");
     const autoAdvance = wrapper.get<HTMLInputElement>("#settings-auto-advance");
     expect(autoAdvance.element.checked).toBe(true);
     await autoAdvance.setValue(false);
+    await wrapper.get('#settings-subtitle-size [data-value="1.5"]').trigger("click");
     await nextTick();
-    expect(preferences.textScale).toBe(2);
-    expect(preferences.reduceMotion).toBe(true);
+
+    expect(preferences.autoAdvancePractice).toBe(false);
+    expect(preferences.subtitleSize).toBe(1.5);
+    expect(wrapper.get(".subtitle-preview").attributes("style")).toContain("1.5rem");
+
+    const volume = wrapper.get<HTMLInputElement>("#settings-music-volume");
+    expect(volume.element.disabled).toBe(true);
+    expect(wrapper.get(".audio-visualizer-panel").classes()).toContain("is-muted");
+    await wrapper.get("#settings-music-enabled").setValue(true);
+    expect(session.audioEnabled).toBe(true);
+    expect(volume.element.disabled).toBe(false);
+    await volume.setValue("0.62");
+    await nextTick();
+    expect(preferences.musicVolume).toBe(0.62);
+    expect(wrapper.get("output").text()).toBe("62%");
+    expect(wrapper.findAll(".eq-bar.is-active").length).toBeGreaterThan(0);
+
+    // 3. 操作方式：自动奔跑（开关与双卡片同步）+ 键帽指南
+    await wrapper.get("#settings-tab-controls").trigger("click");
+    const autoRun = wrapper.get<HTMLInputElement>("#settings-auto-run");
+    expect(autoRun.element.checked).toBe(true);
+    const runCards = wrapper.findAll(".run-mode-card");
+    expect(runCards).toHaveLength(2);
+    await runCards[1]!.trigger("click");
+    await nextTick();
+    expect(preferences.autoRun).toBe(false);
+    expect(autoRun.element.checked).toBe(false);
+
+    expect(runCards[1]!.attributes("aria-checked")).toBe("true");
+    await runCards[1]!.trigger("keydown", { key: "ArrowRight" });
+    expect(autoRun.element.checked).toBe(true);
+    expect(document.activeElement).toBe(runCards[0]!.element);
+    await autoRun.setValue(false);
+    expect(runCards.map(card => card.attributes("tabindex"))).toEqual(["-1", "0"]);
+
+    const keycaps = wrapper.findAll(".controls-board kbd").map((el) => el.text());
+    expect(keycaps).toEqual(["W", "A", "S", "D", "Shift", "E", "J", "Esc"]);
+
     expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toEqual({
       textScale: 2,
-      subtitleSize: 1,
+      subtitleSize: 1.5,
       reduceMotion: true,
       musicVolume: 0.62,
       autoAdvancePractice: false,
-      autoRun: true,
-      townTimeOverride: "auto",
-      townWeatherOverride: "auto",
-    });
-    expect(useUiPreferences(createPinia()).autoAdvancePractice).toBe(false);
-    expect(useUiPreferences(createPinia()).autoRun).toBe(true);
-    await wrapper.find("#settings-tab-controls").trigger("click");
-    const autoRun = wrapper.get<HTMLInputElement>("#settings-auto-run");
-    expect(autoRun.element.checked).toBe(true);
-    await autoRun.setValue(false);
-    await nextTick();
-    expect(preferences.autoRun).toBe(false);
-    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!).autoRun).toBe(false);
-    await wrapper.find("#settings-tab-interface").trigger("click");
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-time")!.vm.$emit("update:modelValue", "night");
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-town-weather")!.vm.$emit("update:modelValue", "rain");
-    await nextTick();
-    expect(preferences.townTimeOverride).toBe("night");
-    expect(preferences.townWeatherOverride).toBe("rain");
-    expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toMatchObject({
+      autoRun: false,
       townTimeOverride: "night",
       townWeatherOverride: "rain",
     });
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "settings-subtitle-size")!.vm.$emit("update:modelValue", 1.5);
-    await nextTick();
-    expect(wrapper.get('.subtitle-preview').attributes('style')).toContain('1.5rem');
-    expect(JSON.parse(localStorage.getItem('pythontopia-reborn-interface')!).subtitleSize).toBe(1.5);
+    expect(useUiPreferences(createPinia()).autoAdvancePractice).toBe(false);
+    expect(useUiPreferences(createPinia()).autoRun).toBe(false);
     expect(get).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("moves keyboard focus between category tabs", async () => {
+  it("restores music within the same tab session and clears the choice on logout", async () => {
+    const { session } = await panel();
+    session.audioEnabled = true;
+    const restored = useSession(createPinia());
+    restored.user = { ...session.user! };
+    expect(restored.audioEnabled).toBe(true);
+    restored.reset();
+    restored.user = { ...session.user! };
+    expect(restored.audioEnabled).toBe(false);
+  });
+
+  it("moves keyboard focus across all 5 category tabs", async () => {
     const { wrapper } = await panel();
-    await wrapper.find("#settings-tab-account").trigger("keydown", { key: "ArrowDown" });
+    await wrapper.get("#settings-tab-account").trigger("keydown", { key: "ArrowDown" });
     await nextTick();
     expect(document.activeElement?.id).toBe("settings-tab-interface");
-    expect(wrapper.find("#settings-tab-interface").attributes("aria-selected")).toBe("true");
-    await wrapper.find("#settings-tab-interface").trigger("keydown", { key: "End" });
+    expect(wrapper.get("#settings-tab-interface").attributes("aria-selected")).toBe("true");
+
+    await wrapper.get("#settings-tab-interface").trigger("keydown", { key: "ArrowDown" });
+    await nextTick();
+    expect(document.activeElement?.id).toBe("settings-tab-learning");
+
+    await wrapper.get("#settings-tab-learning").trigger("keydown", { key: "ArrowDown" });
+    await nextTick();
+    expect(document.activeElement?.id).toBe("settings-tab-controls");
+
+    await wrapper.get("#settings-tab-controls").trigger("keydown", { key: "End" });
     await nextTick();
     expect(document.activeElement?.id).toBe("settings-tab-about");
-    await wrapper.find("#settings-tab-about").trigger("keydown", { key: "Home" });
+
+    await wrapper.get("#settings-tab-about").trigger("keydown", { key: "Home" });
     await nextTick();
     expect(document.activeElement?.id).toBe("settings-tab-account");
+  });
+
+  it("surfaces system reduced-motion status when enabled on device", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    const { wrapper, preferences } = await panel();
+    disconnect.push(preferences.connect());
+    await wrapper.get("#settings-tab-interface").trigger("click");
+    expect(wrapper.text()).toContain("设备已启用减少动态效果");
   });
 
   it("exposes the teacher workbench only to teaching accounts", async () => {
     const { wrapper } = await panel("teacher");
     expect(wrapper.text()).toContain("教师");
+    expect(wrapper.text()).toContain("工号");
     expect(wrapper.find('a[href="/teacher/"]').exists()).toBe(true);
   });
 
-  it.each([false, true])("clears local account state on sign-out, server failure=%s", async failure => {
+  it("does not clear a newer account when an earlier logout finishes", async () => {
+    const { wrapper, session, router } = await panel();
+    let finish!: (result: unknown) => void;
+    vi.spyOn(api, "post").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await wrapper.get(".settings-logout").trigger("click");
+    session.user = { ...session.user!, id: 17 };
+    api.setToken("new-session");
+    finish({});
+    await flushPromises();
+    expect(session.user?.id).toBe(17);
+    expect(api.token()).toBe("new-session");
+    expect(router.currentRoute.value.path).toBe("/world");
+  });
+
+  it.each([false, true])("clears local account state on sign-out, server failure=%s", async (failure) => {
     const post = vi.spyOn(api, "post");
     if (failure) post.mockRejectedValue(new Error("offline"));
     else post.mockResolvedValue({});
     const { wrapper, session, router } = await panel();
     api.setToken("test-session");
-    await wrapper.find(".settings-logout").trigger("click");
+    await wrapper.get(".settings-logout").trigger("click");
     await flushPromises();
     expect(post).toHaveBeenCalledWith("/auth/logout", {});
     expect(session.user).toBeNull();
@@ -161,7 +298,13 @@ describe("categorized settings", () => {
 });
 
 describe("music device preference", () => {
-  it.each([[0.35, 0.35], [2, 1], [-1, 0], ["loud", 0.15], [null, 0.15]])("normalizes saved volume %s", (saved, expected) => {
+  it.each([
+    [0.35, 0.35],
+    [2, 1],
+    [-1, 0],
+    ["loud", 0.15],
+    [null, 0.15],
+  ])("normalizes saved volume %s", (saved, expected) => {
     localStorage.setItem("pythontopia-reborn-interface", JSON.stringify({ musicVolume: saved }));
     expect(useUiPreferences().musicVolume).toBe(expected);
   });

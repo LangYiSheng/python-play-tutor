@@ -1,19 +1,63 @@
 <template>
-  <component :is="view.paper" v-if="paperMode && view.paper" :question="question" :index="index" :code="code" :read-only="readOnly" :result="result" :feedback="assistantFeedback" @open="$emit('openSingle')" />
-  <component :is="view.input" v-else-if="view.standalone" v-bind="$props" @running-change="$emit('runningChange', $event)" @assistant-feedback="$emit('assistantFeedback', $event)" @update:code="$emit('update:code', $event)" @submit="(mode: 'submit', runSample?: RunPythonSample) => $emit('submit', mode, runSample)">
+  <component
+    :is="view.paper"
+    v-if="paperMode && view.paper"
+    :question="question"
+    :index="index"
+    :code="code"
+    :read-only="readOnly"
+    :amendment-tag="amendmentTag"
+    :result="result"
+    :feedback="assistantFeedback"
+    @open="$emit('openSingle')"
+  />
+  <component
+    :is="view.input"
+    v-else-if="view.standalone"
+    v-bind="$props"
+    @running-change="$emit('runningChange', $event)"
+    @assistant-feedback="$emit('assistantFeedback', $event)"
+    @update:code="$emit('update:code', $event)"
+    @submit="(mode: 'submit', runSample?: RunPythonSample) => $emit('submit', mode, runSample)"
+  >
     <template v-if="$slots.next" #next><slot name="next" /></template>
     <template v-if="$slots.metadata" #metadata><slot name="metadata" /></template>
   </component>
   <article v-else class="practice-question-card" :data-question-id="question.id" :aria-labelledby="headingId">
     <header class="practice-question-heading">
-      <span class="question-kind">{{ kindName[question.kind] }}</span> <slot name="metadata" />
+      <div class="question-heading-badges">
+        <span class="question-kind">{{ kindName[question.kind] }}</span>
+        <span
+          v-if="amendmentTag"
+          class="amendment-tag"
+          :data-amendment="amendmentTag"
+        >
+          {{ amendmentTag === 'added' ? '新增' : amendmentTag === 'modified' ? '已更新' : '已锁定保留' }}
+        </span>
+        <slot name="metadata" />
+      </div>
       <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
     </header>
     <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
-    <component :is="view.input" v-if="question.kind === 'interactive'" :key="interactiveResetKey" :question="question" :answer="answer"
+    <component
+      :is="view.input"
+      v-if="question.kind === 'interactive'"
+      :key="interactiveResetKey"
+      :question="question"
+      :answer="answer"
       :disabled="readOnly || busy || Boolean(pendingMode) || !showSubmit"
-      @runtime-change="interactiveRuntime = $event" @update:answer="$emit('update:answer', $event)" />
-    <component :is="view.input" v-else :question="question" :answer="answer" :disabled="readOnly || busy || Boolean(pendingMode)" :heading-id="headingId" @update:answer="$emit('update:answer', $event)" />
+      @runtime-change="interactiveRuntime = $event"
+      @update:answer="$emit('update:answer', $event)"
+    />
+    <component
+      :is="view.input"
+      v-else
+      :question="question"
+      :answer="answer"
+      :disabled="readOnly || busy || Boolean(pendingMode)"
+      :heading-id="headingId"
+      @update:answer="$emit('update:answer', $event)"
+    />
     <div v-if="question.hints?.length" class="question-hints">
       <details v-for="(hint, i) in question.hints" :key="i" class="question-hint">
         <summary>
@@ -27,9 +71,18 @@
     <div v-if="(!readOnly && showSubmit) || $slots['footer-prev'] || $slots['footer-next']" class="question-footer-actions">
       <slot name="footer-prev" />
       <div v-if="!readOnly && showSubmit" class="submission-actions">
-        <button class="primary" :disabled="busy || !canSubmit" @click="$emit('submit', 'submit', undefined, interactiveRuntime?.check)">{{ busy ? "等待判定…" : pendingMode === 'submit' ? '重试提交' : "提交本题" }}</button>
-        <button v-if="question.kind === 'interactive'" type="button" :disabled="!canResetInteractive"
-          title="恢复本题的初始状态，保留提交记录" @click="$emit('resetInteractive')">重置本题</button>
+        <button class="primary" :disabled="busy || !canSubmit" @click="$emit('submit', 'submit', undefined, interactiveRuntime?.check)">
+          {{ busy ? "等待判定…" : pendingMode === 'submit' ? '重试提交' : "提交本题" }}
+        </button>
+        <button
+          v-if="question.kind === 'interactive'"
+          type="button"
+          :disabled="!canResetInteractive"
+          title="恢复本题的初始状态，保留提交记录"
+          @click="$emit('resetInteractive')"
+        >
+          重置本题
+        </button>
       </div>
       <slot name="footer-next" />
     </div>
@@ -42,12 +95,22 @@
       </header>
       <p v-if="resultDetail">{{ resultDetail }}</p>
       <section v-if="resultCorrectAnswer || resultExplanation" class="submission-explanation" aria-label="答案解析">
-        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>参考答案：</strong>{{ resultCorrectAnswer }}</p>
+        <p v-if="resultCorrectAnswer" class="submission-correct-answer"><strong>正确答案：</strong>{{ resultCorrectAnswer }}</p>
         <template v-if="resultExplanation">
           <h4>答案解析</h4>
           <p>{{ resultExplanation }}</p>
         </template>
       </section>
+      <div v-if="canReviewMaterial" class="submission-review-actions">
+        <button
+          type="button"
+          class="town-secondary submission-review-btn"
+          @click="$emit('reviewMaterial', resolvedSourceMaterialId!, resolvedSourcePageNo!)"
+        >
+          <GameIcon name="book" />
+          <span>回看第 {{ resolvedSourcePageNo }} 页课件</span>
+        </button>
+      </div>
       <section v-for="(sample, sampleIndex) in result.feedback.samples ?? []" :key="sampleIndex" class="public-sample-feedback" aria-label="公开样例反馈">
         <h4>公开样例 {{ sampleIndex + 1 }} · {{ publicStatusName(sample.status) }}</h4>
         <h5>标准输出</h5><pre tabindex="0">{{ sample.stdout || "（无输出）" }}</pre>
@@ -62,13 +125,61 @@ import { computed, shallowRef } from "vue";
 import { questionViews } from "./questions/registry";
 import { questionType, questionKindLabels, type AnswerValue } from "../../../../shared/questions";
 import GameIcon from "../../shared/GameIcon.vue";
-import type { RunPythonSample } from './browserSubmission';
-import type { InteractiveResult, mountInteractivePractice } from '../../../../shared/interactivePractice';
-import type { AssistantFeedback } from '../../shared/assistantState';
+import type { RunPythonSample } from "./browserSubmission";
+import type { InteractiveResult, mountInteractivePractice } from "../../../../shared/interactivePractice";
+import type { AssistantFeedback } from "../../shared/assistantState";
 import type { Question, Submission, SubmissionStatus } from "../../shared/types";
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
-const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; paperMode?: boolean; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback; interactiveResetKey?: number; canResetInteractive?: boolean }>(), { readOnly: false, busy: false, showSubmit: true });
-defineEmits<{ openSingle: []; resetInteractive: []; runningChange: [running: boolean]; "update:answer": [value: AnswerValue]; "update:code": [value: string]; submit: [mode: "submit", runSample?: RunPythonSample, checkInteractive?: () => Promise<InteractiveResult>]; assistantFeedback: [feedback: AssistantFeedback] }>();
+
+const props = withDefaults(
+  defineProps<{
+    question: Question;
+    index: number;
+    answer: AnswerValue;
+    code: string;
+    paperMode?: boolean;
+    readOnly?: boolean;
+    busy?: boolean;
+    showSubmit?: boolean;
+    pendingMode?: "submit";
+    toolbarTarget?: string;
+    result?: Submission;
+    assistantFeedback?: AssistantFeedback;
+    interactiveResetKey?: number;
+    canResetInteractive?: boolean;
+    isAssessment?: boolean;
+    showTrialStarHint?: boolean;
+    amendmentTag?: "added" | "modified" | "locked" | null;
+    sourceMaterialId?: number | null;
+    sourcePageNo?: number | null;
+  }>(),
+  {
+    readOnly: false,
+    busy: false,
+    showSubmit: true,
+    isAssessment: false,
+    showTrialStarHint: false,
+    amendmentTag: null,
+    sourceMaterialId: null,
+    sourcePageNo: null,
+  },
+);
+
+defineEmits<{
+  openSingle: [];
+  resetInteractive: [];
+  runningChange: [running: boolean];
+  "update:answer": [value: AnswerValue];
+  "update:code": [value: string];
+  submit: [
+    mode: "submit",
+    runSample?: RunPythonSample,
+    checkInteractive?: () => Promise<InteractiveResult>,
+  ];
+  assistantFeedback: [feedback: AssistantFeedback];
+  reviewMaterial: [materialId: number, pageNo: number];
+}>();
+
 const headingId = computed(() => `practice-question-${props.question.id}`);
 const displayPrompt = computed(() => {
   const prompt = props.question.prompt.trim();
@@ -85,21 +196,51 @@ const displayPrompt = computed(() => {
 const view = computed(() => questionViews[props.question.kind]);
 const interactiveRuntime = shallowRef<ReturnType<typeof mountInteractivePractice>>();
 function getInteractiveState() {
-  if (!interactiveRuntime.value) throw new Error('交互练习尚未就绪');
+  if (!interactiveRuntime.value) throw new Error("交互练习尚未就绪");
   return interactiveRuntime.value.getState();
 }
 defineExpose({ getInteractiveState });
-const canSubmit = computed(() => props.question.kind === 'interactive'
-  ? Boolean(props.pendingMode || interactiveRuntime.value)
-  : questionType(props.question.kind).complete(props, props.question));
+const canSubmit = computed(() =>
+  props.question.kind === "interactive"
+    ? Boolean(props.pendingMode || interactiveRuntime.value)
+    : questionType(props.question.kind).complete(props, props.question),
+);
 const resultDetail = computed(() => {
   const detail = props.result?.feedback.detail?.trim() ?? "";
   if (!props.result || detail === submissionStatusName[props.result.status]) return "";
   if (props.readOnly && props.result.status === "wrong_answer" && (detail === "请结合课件重新思考" || detail === "请重新思考")) return "";
   return detail;
 });
-const resultExplanation = computed(() => props.result?.feedback.explanation?.trim() ?? "");
-const resultCorrectAnswer = computed(() => props.result?.feedback.correct_answer?.trim() ?? "");
+const resultExplanation = computed(() => {
+  if (props.isAssessment) return "";
+  return props.result?.feedback.explanation?.trim() ?? "";
+});
+const resultCorrectAnswer = computed(() => {
+  if (props.isAssessment || props.question.kind === "interactive") return "";
+  return props.result?.feedback.correct_answer?.trim() ?? "";
+});
+const resolvedSourceMaterialId = computed(() => {
+  const id = props.result?.feedback.source_material_id ?? props.sourceMaterialId;
+  return typeof id === "number" && id > 0 ? id : null;
+});
+const resolvedSourcePageNo = computed(() => {
+  const page = props.result?.feedback.source_page_no ?? props.sourcePageNo;
+  return typeof page === "number" && page > 0 ? page : null;
+});
+const canReviewMaterial = computed(
+  () =>
+    !props.isAssessment &&
+    Boolean(props.result) &&
+    props.result?.status !== "accepted" &&
+    resolvedSourceMaterialId.value !== null &&
+    resolvedSourcePageNo.value !== null,
+);
 const kindName = questionKindLabels;
-function publicStatusName(status: SubmissionStatus) { return status === "accepted" ? "通过" : status === "wrong_answer" ? "答案未通过" : submissionStatusName[status]; }
+function publicStatusName(status: SubmissionStatus) {
+  return status === "accepted"
+    ? "通过"
+    : status === "wrong_answer"
+      ? "答案未通过"
+      : submissionStatusName[status];
+}
 </script>

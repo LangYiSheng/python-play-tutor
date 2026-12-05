@@ -613,3 +613,617 @@
     flex-basis: 100%;
   }
 }
+
+/* Heading badges & Boss amendment tags */
+.game-workspace .question-heading-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.game-workspace .learning-layout .question-heading-badges .question-kind {
+  margin-bottom: 0;
+}
+
+.game-workspace .amendment-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.game-workspace .amendment-tag[data-amendment="added"] {
+  background: #fdf0d5;
+  border: 1px solid #d7a646;
+  color: #7c4d0d;
+}
+
+.game-workspace .amendment-tag[data-amendment="modified"] {
+  background: #fdeae5;
+  border: 1px solid #d68d7a;
+  color: #8f3425;
+}
+
+.game-workspace .amendment-tag[data-amendment="locked"] {
+  background: #ebe4d5;
+  border: 1px solid #cfc2aa;
+  color: var(--game-muted);
+}
+
+.game-workspace .consolidation-inline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f8eed9;
+  border: 1px solid #d8b36b;
+  color: #774f12;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.game-workspace .consolidation-inline-badge .game-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Review source slide CTA inside submission result */
+.game-workspace .submission-review-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--learn-border);
+}
+
+.game-workspace .submission-review-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--game-caption-size);
+}
+
+.game-workspace .submission-review-btn .game-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Reopened assessment / weak recovery / round restart / round review banners */
+.game-workspace .reopened-assessment-banner,
+.game-workspace .weak-recovery-banner,
+.game-workspace .round-restart-banner,
+.game-workspace .round-review-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 10px 14px 0;
+  padding: 10px 12px;
+  border-radius: var(--game-radius);
+  font-size: var(--game-label-size);
+  line-height: 1.5;
+}
+
+.game-workspace .reopened-assessment-banner {
+  border: 1px solid #d7a646;
+  background: #fdf3dc;
+  color: #6b4511;
+}
+
+.game-workspace .weak-recovery-banner,
+.game-workspace .round-restart-banner {
+  border: 1px solid #b8c9ad;
+  background: #eaf1e3;
+  color: var(--game-forest);
+}
+
+.game-workspace .round-review-bar {
+  justify-content: space-between;
+  border: 1px solid var(--game-line);
+  background: var(--game-paper-raised);
+  color: var(--game-ink);
+}
+
+.game-workspace .round-review-bar-copy {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-workspace .reopened-banner-icon,
+.game-workspace .weak-recovery-banner > .game-icon,
+.game-workspace .round-restart-banner > .game-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+/* Boss Pre-Exam Briefing & Readiness Checklist */
+.game-workspace .boss-briefing-card,
+.game-workspace .round-settlement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 16px auto;
+  padding: 20px 22px;
+  width: min(100% - 28px, 46rem);
+  border: 1px solid var(--game-line);
+  border-radius: var(--game-radius);
+  background: var(--game-paper-raised);
+  overflow: auto;
+}
+
+.game-workspace .boss-briefing-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.game-workspace .boss-briefing-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--game-forest);
+  margin-top: 2px;
+}
+
+.game-workspace .boss-briefing-head h3 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  color: var(--game-forest-deep);
+}
+
+.game-workspace .boss-briefing-head p {
+  margin: 0;
+  color: var(--game-muted);
+  font-size: var(--game-label-size);
+}
+
+.game-workspace .boss-rules-list {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  border: 1px solid #d9c394;
+  border-radius: var(--game-control-radius);
+  background: #faf2df;
+  font-size: var(--game-label-size);
+  line-height: 1.6;
+}
+
+.game-workspace .boss-rules-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.game-workspace .boss-rules-list .game-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: #8b5a17;
+}
+
+.game-workspace .boss-checklist-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--game-line);
+  border-radius: var(--game-control-radius);
+  background: var(--game-paper);
+}
+
+.game-workspace .boss-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-workspace .boss-checklist-head h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--game-forest);
+}
+
+.game-workspace .boss-checklist-stars {
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+  color: #7c5215;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f5e6c5;
+}
+
+.game-workspace .boss-checklist-warn {
+  margin: 0;
+  font-size: var(--game-caption-size);
+  color: #824d18;
+}
+
+.game-workspace .boss-weak-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.game-workspace .boss-weak-tasks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  border: 1px solid #e1d4bc;
+  border-radius: 6px;
+  background: var(--game-paper-raised);
+}
+
+.game-workspace .boss-weak-title {
+  font-weight: 600;
+  font-size: var(--game-label-size);
+  margin-right: auto;
+}
+
+.game-workspace .boss-weak-tasks small {
+  flex-basis: 100%;
+  color: var(--game-muted);
+  font-size: var(--game-caption-size);
+}
+
+.game-workspace .boss-checklist-ready {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--game-forest);
+  font-size: var(--game-label-size);
+  font-weight: 600;
+}
+
+.game-workspace .boss-checklist-ready .game-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.game-workspace .boss-ack-checkbox {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--game-line);
+  border-radius: var(--game-control-radius);
+  background: var(--game-paper);
+  color: var(--game-ink);
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--game-label-size);
+  font-weight: 600;
+}
+
+.game-workspace .boss-ack-checkbox input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.game-workspace .boss-ack-checkbox span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.game-workspace .boss-briefing-actions,
+.game-workspace .round-settlement-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.game-workspace .boss-briefing-actions button,
+.game-workspace .round-settlement-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Objective Round Settlement Card */
+.game-workspace .round-settlement-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--game-line);
+}
+
+.game-workspace .round-settlement-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e5efe0;
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+}
+
+.game-workspace .round-settlement-title h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  color: var(--game-forest-deep);
+}
+
+.game-workspace .round-settlement-stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.game-workspace .round-star-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--game-line);
+  border-radius: 8px;
+  background: var(--game-paper);
+}
+
+.game-workspace .round-star-block.is-best {
+  border-color: #d7a646;
+  background: #fdf6e3;
+}
+
+.game-workspace .round-star-block small {
+  font-size: 0.72rem;
+  color: var(--game-muted);
+}
+
+.game-workspace .round-settlement-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.game-workspace .round-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--game-line);
+  border-radius: 8px;
+  background: var(--game-paper);
+}
+
+.game-workspace .round-stat-label {
+  font-size: var(--game-caption-size);
+  color: var(--game-muted);
+}
+
+.game-workspace .round-stat-value {
+  font-size: 1.1rem;
+  color: var(--game-forest-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-workspace .round-weak-kps h4 {
+  margin: 0 0 8px;
+  font-size: 0.9375rem;
+  color: var(--game-forest);
+}
+
+.game-workspace .round-weak-kps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.game-workspace .round-weak-kps li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid #e1d4bc;
+  border-radius: 8px;
+  background: var(--game-paper);
+}
+
+.game-workspace .round-weak-kp-name {
+  font-weight: 600;
+  margin-right: auto;
+}
+
+.game-workspace .round-weak-kp-count {
+  font-size: var(--game-caption-size);
+  color: #9b3b2e;
+  font-weight: 600;
+}
+
+.game-workspace .round-weak-arena-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: var(--game-caption-size);
+}
+
+.game-workspace .round-recovery-exhausted-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid #d9c394;
+  border-radius: var(--game-control-radius);
+  background: #faf2df;
+  color: #745526;
+  font-size: var(--game-caption-size);
+}
+
+.game-workspace .round-recovery-exhausted-note .game-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+/* Depth-1 Same-Page Consolidation Card */
+.game-workspace .consolidation-followup-card {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1.5px solid #d7a646;
+  border-radius: var(--game-radius);
+  background: #fdf8ec;
+  scroll-margin-top: 1rem;
+}
+
+.game-workspace .consolidation-followup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e5d1a4;
+}
+
+.game-workspace .consolidation-followup-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e6be76;
+  color: var(--game-forest-deep);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+}
+
+.game-workspace .consolidation-followup-badge .game-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.game-workspace .consolidation-followup-prompt {
+  font-size: var(--game-label-size);
+  color: #6b4814;
+  font-weight: 600;
+}
+
+.game-workspace .consolidation-focus-btn {
+  margin-left: auto;
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: var(--game-caption-size);
+}
+
+/* Boss Post-Exam Summary & Knowledge Point Scores */
+.game-workspace .assessment-graded-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 16px;
+  border: 1px solid #b8c9ad;
+  border-radius: var(--game-radius);
+  background: #eef4e8;
+}
+
+.game-workspace .assessment-graded-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.game-workspace .assessment-graded-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.game-workspace .assessment-graded-label {
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+  color: var(--game-forest);
+}
+
+.game-workspace .assessment-graded-score {
+  font-size: 1.4rem;
+  color: var(--game-forest-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-workspace .assessment-graded-sub {
+  font-size: var(--game-label-size);
+  color: var(--game-muted);
+}
+
+.game-workspace .assessment-review-arena-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.game-workspace .assessment-kp-scores h4 {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+  color: var(--game-forest);
+}
+
+.game-workspace .assessment-kp-score-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.game-workspace .assessment-kp-score-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--game-caption-size);
+}
+
+.game-workspace .assessment-kp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.game-workspace .assessment-kp-ratio {
+  font-variant-numeric: tabular-nums;
+  color: var(--game-muted);
+}
+
+.game-workspace .practice-goal-summary {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--game-line);
+}
+
+@media (max-width: 640px) {
+  .game-workspace .round-settlement-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
