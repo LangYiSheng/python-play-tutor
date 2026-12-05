@@ -92,9 +92,10 @@ test("地图、晶柱和服务端重定位各经过一次季节叶幕", async ({
     observer.observe(node, { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
   });
   await page.getByRole("button", { name: "地图", exact: true }).click();
-  await page.getByRole("combobox", { name: "查看章节地图" }).click();
-  await page.getByRole("option", { name: /终点/ }).click();
-  await page.getByRole("button", { name: "传送至此章晶柱" }).click();
+  await page.getByRole("button", { name: "返回青松郡地区图", exact: true }).click();
+  await page.getByRole("button", { name: /选择第 2 章 终点/ }).click();
+  await page.getByRole("button", { name: "查看小镇", exact: true }).click();
+  await page.getByRole("button", { name: "传送至此章晶柱", exact: true }).click();
   await expect(overlay).toBeVisible();
   await expect(page.locator(".world-travel-status")).toContainText("终点");
   const display = await page.context().newCDPSession(page);
@@ -117,6 +118,7 @@ test("地图、晶柱和服务端重定位各经过一次季节叶幕", async ({
   await expect(page.locator(".world-location-icon")).toHaveCSS("width", "16px");
 
   await page.keyboard.press("e");
+  await page.getByRole("button", { name: /选择第 1 章 起点/ }).click();
   await page.getByRole("button", { name: "传送至此章", exact: true }).click();
   await expect(overlay).toBeVisible();
   await expect(page.locator(".world-travel-status")).toContainText("晶柱连通中");

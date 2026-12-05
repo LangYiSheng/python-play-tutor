@@ -1,4 +1,5 @@
 import { provisionStudent, visitLibrary } from "./studentAccount";
+import { makeChapterTask, makeTaskChapter } from "../tests/chapterTaskFixtures";
 import { importCourse } from "./courseFixture";
 import { test, expect, type APIRequestContext, type APIResponse, type ElementHandle, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -114,9 +115,9 @@ async function shell(page: Page, title: string, cards: Cards, baseline?: HeaderS
   await expect(heading).toBeInViewport({ ratio: 1 });
   const dimensions = await current.locator(".workspace-shell").boundingBox(), viewport = page.viewportSize()!;
   const rootSize = await page.locator("html").evaluate(element => parseFloat(getComputedStyle(element).fontSize));
-  const compact = cards.layout !== ".learning-layout";
-  const expectedWidth = compact ? Math.min(viewport.width - 32, 80 * rootSize) : viewport.width - 32;
-  const expectedHeight = compact ? Math.min(viewport.height - 12, 45 * rootSize) : viewport.height - 12;
+  const compact = ![".learning-layout", ".map-layout"].includes(cards.layout);
+  const expectedWidth = compact ? Math.min(viewport.width - 32, 92 * rootSize) : viewport.width - 32;
+  const expectedHeight = compact ? Math.min(viewport.height - 12, 54 * rootSize) : viewport.height - 12;
   expect(dimensions!.width).toBeCloseTo(expectedWidth, 0);
   expect(dimensions!.height).toBeCloseTo(expectedHeight, 0);
   expect(dimensions!.x).toBeCloseTo((viewport.width - expectedWidth) / 2, 0);
@@ -153,7 +154,6 @@ async function shell(page: Page, title: string, cards: Cards, baseline?: HeaderS
     expect(await surface.evaluate(element => Number.parseFloat(getComputedStyle(element).borderRadius))).toBe(10);
     if (selector === ".journal-index") {
       await expect(surface).toHaveCSS("background-color", "rgb(251, 245, 233)");
-      await expect(surface.locator(".journal-cover")).toHaveCSS("background-image", "none");
       continue;
     }
     expect(await surface.evaluate(element => {
@@ -190,6 +190,19 @@ async function shell(page: Page, title: string, cards: Cards, baseline?: HeaderS
     if (await sidebar.count()) await expect(sidebar).toBeVisible();
   }
   return style;
+}
+
+async function checkJournalControls(page: Page) {
+  await page.getByRole("navigation", { name: "小镇菜单" }).getByRole("button", { name: /^任务日志/ }).click();
+  const header = await shell(page, "任务日志", { layout: ".journal-book", surfaces: [".journal-index", ".journal-detail-panel"] });
+  await expect(panel(page).getByRole("navigation", { name: "章节任务" })).toBeVisible();
+  const filters = panel(page).getByRole("group", { name: "筛选章节任务" });
+  for (const name of ["未满星", "可补星", "全部"]) {
+    const button = filters.getByRole("button", { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+  }
+  return header;
 }
 
 async function pdfFitsWithoutLeftScroll(page: Page) {
@@ -322,24 +335,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   const practiceCards = { layout: ".learning-layout", surfaces: [".practice-content", ".learning-support"] };
   const dock = page.locator(".hud-dock");
 
-  await dock.getByRole("button", { name: "任务日志", exact: true }).click();
-  const baseline = await shell(page, "任务日志", { layout: ".journal-book", surfaces: [".journal-index", ".quest-detail"] });
-  await expect(panel(page).locator(".journal-controls,.journal-count,.journal-cover img")).toHaveCount(0);
-  await expect(panel(page).locator(".journal-cover h3")).toHaveText("委托目录");
-  await expect(panel(page).locator(".journal-cover h3")).toHaveCSS("font-size", "14px");
-  await panel(page).getByRole("group", { name: "任务状态", exact: true }).getByRole("button", { name: "已完成", exact: true }).click();
-  await panel(page).getByRole("combobox", { name: "任务类型", exact: true }).selectOption("side");
-  await expect(panel(page).locator(".empty-directory")).toHaveText("没有委托");
-  await expect(panel(page).locator(".journal-empty")).toBeEmpty();
-  await shot(page, info, "01-journal-empty");
-  await panel(page).getByRole("combobox", { name: "任务类型", exact: true }).selectOption("all");
-  await panel(page).getByRole("group", { name: "任务状态", exact: true }).getByRole("button", { name: "进行中", exact: true }).click();
-  await expect(panel(page)).not.toContainText("QUEST JOURNAL");
-  const segmented = panel(page).getByRole("group", { name: "任务状态" });
-  await expect(segmented).toHaveClass(/game-segmented/);
-  await segmented.getByRole("button", { name: "全部", exact: true }).click();
-  await expect(segmented.getByRole("button", { name: "全部", exact: true })).toHaveCSS("background-image", "none");
-  await expect(segmented.getByRole("button", { name: "全部", exact: true })).toHaveCSS("background-color", "rgb(255, 250, 240)");
+  const baseline = await checkJournalControls(page);
   await shot(page, info, "01-journal");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeHidden();
@@ -396,16 +392,16 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await dock.getByRole("button", { name: "地图", exact: true }).click();
   await expect(panel(page).locator(".map-stage")).toHaveAttribute("aria-busy", "false");
   await shell(page, "小镇地图", { layout: ".map-layout", surfaces: [".map-main", ".map-sidebar"] }, baseline);
-  const outsideMap = await panel(page).locator(".map-sheet").evaluate(sheet => {
-    const bounds = sheet.getBoundingClientRect();
-    return [...sheet.querySelectorAll(".map-marker .game-icon, .map-marker span")].filter(element => {
+  const outsideMap = await panel(page).locator(".map-stage").evaluate(stage => {
+    const bounds = stage.getBoundingClientRect();
+    return [...stage.querySelectorAll(".town-marker-t1, .town-marker-t2, .town-marker-npc")].filter(element => {
       const rect = element.getBoundingClientRect();
       return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
         rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
-    }).map(element => element.parentElement?.getAttribute("aria-label"));
+    }).map(element => element.getAttribute("aria-label") || element.textContent?.trim());
   });
   expect(outsideMap).toEqual([]);
-  expect(await panel(page).locator(".map-marker:focus,.map-target-list button:focus").count()).toBe(0);
+  expect(await panel(page).locator(".town-marker-t1:focus,.town-marker-t2 button:focus,.town-marker-npc:focus,.map-target-list button:focus").count()).toBe(0);
   const selectedMapTargets = () => panel(page).locator('.map-target-list button[aria-pressed="true"]').evaluateAll(elements => elements.map(element => element.getAttribute("aria-label")));
   const beforeMapKeys = await selectedMapTargets();
   await page.keyboard.press("ArrowRight");
@@ -554,3 +550,70 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   expect(modelRequests).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+for (const mapKey of ["town_hub", "library", "workshop"]) {
+  test(`地图画布填满视口并保留键盘返回顺序 · ${mapKey}`, async ({ page }) => {
+    const chapter = { id: 1, title: "入门", order_index: 1, available: true, map_mode: "fixed_hub" };
+    const player = { map_key: mapKey, tile_x: mapKey === "town_hub" ? 28 : 8, tile_y: 10, direction: "down" };
+    const responses: Record<string, unknown> = {
+      "/api/auth/me": { id: 1, role: "student", name: "地图验收", student_id: "01" },
+      "/api/classrooms": [{ id: 1, teacher_id: 2, name: "测试班" }],
+      "/api/chapter-tasks": { chapters: [makeTaskChapter({ ...chapter, tasks: [makeChapterTask({ id: "read", title: "基础阅读", kind: "reading" })] })] },
+      "/api/world": { player, chapters: [chapter], current_chapter_id: 1, unlocked_chapter_ids: [1],
+        npcs: [], flags: [], chapter_map: { chapter_id: 1, map_mode: "fixed_hub", map_revision: 1 } },
+      "/api/world/position": player,
+    };
+    await page.route("**/api/**", route => {
+      const data = responses[new URL(route.request().url()).pathname];
+      return route.fulfill({ status: data ? 200 : 404, json: data ?? {} });
+    });
+    await page.addInitScript(() => sessionStorage.setItem("pythontopia-reborn-session", "map-fixture"));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/world");
+    await page.getByRole("button", { name: "按任意键继续" }).click();
+    if (mapKey === "town_hub") {
+      await checkJournalControls(page);
+      await page.keyboard.press("Escape");
+    }
+    await page.getByRole("button", { name: "地图", exact: true }).click();
+    if (mapKey === "town_hub") {
+      await shell(page, "小镇地图", { layout: ".map-layout", surfaces: [".map-main", ".map-sidebar"] });
+    }
+    const stage = page.locator(".map-stage");
+    const canvas = stage.locator("canvas");
+    async function checkPixels() {
+      await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => {
+        const ctx = el.getContext("2d")!;
+        const scale = devicePixelRatio >= 1.5 ? 2 : 1;
+        if (el.width !== el.clientWidth * scale || el.height !== el.clientHeight * scale) return false;
+        return [[0, 0], [0, el.height - 1], [el.width - 1, 0], [el.width - 1, el.height - 1]]
+          .every(([x, y]) => {
+            const [r, g, b, a] = ctx.getImageData(x!, y!, 1, 1).data;
+            return a === 255 && !["31,58,49", "32,59,50", "47,73,54", "20,35,31"].includes([r, g, b].join(","));
+          });
+      })).toBe(true);
+    }
+    await expect(stage).toHaveAttribute("aria-busy", "false");
+    await expect(stage.getByRole("alert")).toHaveCount(0);
+    await expect(page.locator(".map-player")).toBeVisible();
+    await checkPixels();
+    const zoom = page.getByRole("group", { name: "缩放控制" }).locator("button:enabled").first();
+    if (await zoom.count()) await zoom.click();
+    const box = (await stage.boundingBox())!;
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 5, box.y + box.height - 5, { steps: 5 });
+    await page.mouse.up();
+    await page.setViewportSize({ width: 1300, height: 820 });
+    await checkPixels();
+    if (mapKey === "workshop") await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByRole("button", { name: "返回青松郡地区图" }).click();
+    await expect(page.locator(".region-marker")).toBeVisible();
+    await expect(page.locator(".map-player")).toHaveCount(0);
+    await checkPixels();
+    await page.keyboard.press("Escape");
+    await expect(stage.getByRole("img", { name: "地图预览", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".world-canvas")).toBeFocused();
+  });
+}

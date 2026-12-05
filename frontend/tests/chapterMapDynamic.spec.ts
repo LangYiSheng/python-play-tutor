@@ -300,50 +300,58 @@ describe("MapWorkspace procedural preview and cross-chapter switching", () => {
     mounted.push(wrapper);
     await flushPromises();
 
-    const canvas = wrapper.get('canvas[aria-label="地图预览"]');
-    expect(canvas.attributes("width")).toBe(String(ch2Bundle.compiled.width * 16));
-    expect(canvas.attributes("height")).toBe(String(ch2Bundle.compiled.height * 16));
-    expect(wrapper.get(".map-preview-region").text()).toContain("水乡栈道");
+    expect(wrapper.get(".crumb-title").text()).toContain("分支与循环");
+    expect(wrapper.text()).not.toContain("水乡栈道");
     expect(loadManifestSpy).toHaveBeenCalled();
     expect(renderPreviewSpy).toHaveBeenCalledWith(
-      canvas.element,
-      expect.objectContaining({ timeOfDay: "day" }),
+      expect.any(HTMLCanvasElement),
+      expect.objectContaining({
+        timeOfDay: "day",
+        bounds: { x: 0, y: 0, width: ch2Bundle.compiled.width, height: ch2Bundle.compiled.height },
+      }),
     );
     expect(paintMapPreview).not.toHaveBeenCalled();
 
-    // Switch preview to Chapter 3 (starlit_woods, compact, night default)
+    // Switch preview to Chapter 3 (starlit_woods, compact, night default) via 青松郡 Region Map
     let finishRender!: () => void;
     renderPreviewSpy.mockImplementationOnce(() => new Promise<void>(resolve => { finishRender = resolve; }));
-    await wrapper.get('[role="combobox"]').trigger("click");
+    await wrapper.get('[aria-label="返回青松郡地区图"]').trigger("click");
     await flushPromises();
-    await wrapper.findAll('[role="option"]')[2]!.trigger("click");
+    await wrapper.get('[aria-label="选择第 3 章 函数探索"]').trigger("click");
+    await wrapper.get(".sidebar-detail .town-secondary").trigger("click");
     await flushPromises();
 
-    expect(wrapper.get(".map-sheet").classes()).toContain("is-loading");
+    expect(wrapper.get(".map-stage").attributes("aria-busy")).toBe("true");
     finishRender();
     await flushPromises();
-    expect(wrapper.get(".map-sheet").classes()).not.toContain("is-loading");
-    expect(canvas.attributes("width")).toBe(String(ch3Bundle.compiled.width * 16));
-    expect(canvas.attributes("height")).toBe(String(ch3Bundle.compiled.height * 16));
-    expect(wrapper.get(".map-preview-region").text()).toContain("星夜晶林");
+    expect(wrapper.get(".map-stage").attributes("aria-busy")).toBe("false");
+    expect(wrapper.get(".crumb-title").text()).toContain("函数探索");
+    expect(wrapper.text()).not.toContain("星夜晶林");
+    expect(wrapper.text()).not.toContain("星夜林间");
     expect(renderPreviewSpy).toHaveBeenLastCalledWith(
-      canvas.element,
-      expect.objectContaining({ timeOfDay: "night" }),
+      expect.any(HTMLCanvasElement),
+      expect.objectContaining({
+        timeOfDay: "night",
+        bounds: { x: 0, y: 0, width: ch3Bundle.compiled.width, height: ch3Bundle.compiled.height },
+      }),
     );
 
-    // Switch preview back to Chapter 1 (fixed_hub 56x44)
-    await wrapper.get('[role="combobox"]').trigger("click");
+    // Switch preview back to Chapter 1 (fixed_hub 56x44) via 青松郡 Region Map
+    await wrapper.get('[aria-label="返回青松郡地区图"]').trigger("click");
     await flushPromises();
-    await wrapper.findAll('[role="option"]')[0]!.trigger("click");
+    await wrapper.get('[aria-label="选择第 1 章 序章"]').trigger("click");
+    await wrapper.get(".sidebar-detail .town-secondary").trigger("click");
     await flushPromises();
 
-    expect(canvas.attributes("width")).toBe(String(56 * 16));
-    expect(canvas.attributes("height")).toBe(String(44 * 16));
+    expect(wrapper.get(".crumb-title").text()).toContain("序章");
+    expect(wrapper.text()).not.toContain("青松主镇");
     expect(paintMapPreview).toHaveBeenCalledWith(
-      canvas.element,
+      expect.any(HTMLCanvasElement),
       "town_hub",
       expect.any(AbortSignal),
       { x: 0, y: 0, width: 56, height: 44 },
+      undefined,
+      expect.objectContaining({ cacheBitmap: false }),
     );
   });
 });

@@ -55,6 +55,7 @@ export function useModalFocus(
   panel: Ref<HTMLElement | undefined>,
   state: () => unknown,
   close: () => void,
+  focusOnOpen: () => boolean = () => true,
 ) {
   let previous: HTMLElement | null = null;
   const focusFirst = () =>
@@ -78,7 +79,7 @@ export function useModalFocus(
       if (value) {
         if (!old) previous = document.activeElement as HTMLElement | null;
         await nextTick();
-        if (state() && panel.value) focusFirst();
+        if (state() && panel.value && focusOnOpen()) focusFirst();
       } else if (old) void restore();
     },
     { immediate: true },

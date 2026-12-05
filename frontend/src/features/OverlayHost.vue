@@ -9,7 +9,7 @@
     <section
       ref="panel"
       class="workspace-shell"
-      :class="[`workspace-${session.workspace.kind}`, { 'workspace-compact': !['material', 'practice', 'arena'].includes(session.workspace.kind) }]"
+      :class="[`workspace-${session.workspace.kind}`, { 'workspace-compact': !['material', 'practice', 'arena', 'map', 'teleport'].includes(session.workspace.kind) }]"
       tabindex="-1"
     >
       <header class="workspace-topbar">
@@ -17,7 +17,15 @@
         <div v-if="session.workspace.kind === 'practice'" id="practice-toolbar" class="practice-toolbar"></div>
         <div class="workspace-actions">
           <button
-            v-if="session.canGoBack"
+            v-if="subviewBack"
+            class="workspace-back"
+            :disabled="session.resetBusy"
+            @click="subviewBack.back()"
+          >
+            <GameIcon name="arrowLeft"/> 返回{{ subviewBack.label }} <kbd>Esc</kbd></button
+          >
+          <button
+            v-else-if="session.canGoBack"
             class="workspace-back"
             :disabled="session.resetBusy"
             @click="back"
@@ -35,7 +43,7 @@
         >
           <GameIcon :name="currentGoalCompleted ? 'check' : 'close'" />
           <span>{{ currentGoalCompleted ? "目标已完成，返回小镇" : "回到小镇" }}</span>
-          <kbd v-if="!session.canGoBack">Esc</kbd>
+          <kbd v-if="!subviewBack && !session.canGoBack">Esc</kbd>
         </button>
         </div>
       </header>
@@ -70,8 +78,12 @@
       /><LibraryWorkspace
         v-else-if="session.workspace.kind === 'library'" :scope="session.workspace.scope" :chapter-id="session.workspace.chapter_id"
       /><ChapterActivityList v-else-if="session.workspace.kind === 'taskList'" :category="session.workspace.category" :chapter-id="session.workspace.chapter_id" />
-      <TeleportWorkspace v-else-if="session.workspace.kind === 'teleport'" /><MapWorkspace
+      <TeleportWorkspace
+        v-else-if="session.workspace.kind === 'teleport'"
+        @subview-back="subviewBack = $event"
+      /><MapWorkspace
         v-else-if="session.workspace.kind === 'map'"
+        @subview-back="subviewBack = $event"
       /><ClassroomPanel
         v-else-if="session.workspace.kind === 'classroom'"
       /><SettingsPanel v-else-if="session.workspace.kind === 'settings'" />
@@ -81,7 +93,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import { computed, defineAsyncComponent, ref, watch, type Component } from "vue";
 import { useSession } from "../shared/session";
 import { useModalFocus } from "../shared/modalFocus";
 import {notify} from "../shared/api";
@@ -93,6 +105,7 @@ import "./townWorkspaces.css";
 import "./gameDesign.css";
 import QuestJournal from "./QuestJournal.vue";
 import type { Workspace } from "../shared/types";
+import type { SubviewBackAction } from "./map/types";
 import TeleportWorkspace from "./TeleportWorkspace.vue";
 import LibraryWorkspace from "./LibraryWorkspace.vue";
 import ClassroomPanel from "./ClassroomPanel.vue";
@@ -112,6 +125,7 @@ const session = useSession(),
   panel = ref<HTMLElement>();
 const sidebar = createWorkspaceSidebar(() => panel.value), sidebarCollapsed = sidebar.collapsed;
 const practiceKind = ref("practice");
+const subviewBack = ref<SubviewBackAction | null>(null);
 const activeMaterialState = ref<{ materialId: number; chapterId?: number } | null>(null);
 watch(() => session.workspace?.kind === "practice" ? session.workspace.activity_id : "", () => { practiceKind.value = "practice"; }, { flush: "sync" });
 watch(
@@ -126,7 +140,7 @@ watch(
 );
 provideWorkspaceSidebar(sidebar);
 const hasSidebar = computed(() => session.workspace && ["material", "practice"].includes(session.workspace.kind));
-watch(() => session.workspace?.kind, () => { sidebarCollapsed.value = false; });
+watch(() => session.workspace?.kind, () => { sidebarCollapsed.value = false; subviewBack.value = null; }, { flush: "sync" });
 const titles = {
     material: "资料阅读",
     practice: "练习",
@@ -193,23 +207,16 @@ function close() {
 }
 useModalFocus(
   panel,
-  () => session.workspace?.kind === "map" ? null : session.workspace,
+  () => session.workspace,
   () => {
     if (session.resetBusy) return;
+    if (subviewBack.value) {
+      subviewBack.value.back();
+      return;
+    }
     if (session.canGoBack) void back();
     else close();
   },
+  () => session.workspace?.kind !== "map",
 );
-function closeMapWithEscape(event: KeyboardEvent) {
-  if (session.workspace?.kind !== "map" || event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-  if (panel.value?.querySelector('.map-chapter-picker [aria-expanded="true"]')) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if (!event.repeat) {
-    if (session.canGoBack) void back();
-    else close();
-  }
-}
-onMounted(() => window.addEventListener("keydown", closeMapWithEscape, true));
-onBeforeUnmount(() => window.removeEventListener("keydown", closeMapWithEscape, true));
 </script>

@@ -43,7 +43,7 @@ export function createWorkspaceNavigation(
   }
 
   watch(workspace, async (next, previous) => {
-    if (previous?.kind !== "map" || next) return;
+    if ((previous?.kind !== "map" && previous?.kind !== "teleport") || next) return;
     await nextTick();
     await nextTick();
     if (!workspace.value)

@@ -310,9 +310,10 @@ function renderMapToContext(
   layout: ReturnType<typeof mapPreviewLayout>,
   map: RenderMap,
   images: ReadonlyMap<string, HTMLImageElement>,
+  background: string,
 ) {
   context.clearRect(0, 0, width, height);
-  context.fillStyle = "#14231f";
+  context.fillStyle = background;
   context.fillRect(0, 0, width, height);
   context.save();
   context.translate(layout.offsetX, layout.offsetY);
@@ -332,6 +333,7 @@ export async function paintMapPreview(
   signal?: AbortSignal,
   previewBounds?: WorldBounds,
   assetHref: (path: string) => string = withWorldAssetVersion,
+  { cacheBitmap = true, background = "#14231f" } = {},
 ): Promise<void> {
   const config = getMapPreviewConfig(mapKey);
   if (!config.asset) throw new Error("此地图尚未配置真实素材。");
@@ -339,10 +341,10 @@ export async function paintMapPreview(
   const requestEpoch = previewCacheEpoch;
   const layout = mapPreviewLayout(mapKey, canvas.width, canvas.height, previewBounds);
   const bounds = layout.bounds;
-  const previewKey = `${assetHref(config.asset)}|${assetHref("/assets/pixel/_probe.png")}|${canvas.width}x${canvas.height}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}`;
+  const previewKey = `${assetHref(config.asset)}|${assetHref("/assets/pixel/_probe.png")}|${canvas.width}x${canvas.height}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${background}`;
 
   const cachedBitmap =
-    canvas.width > 0 && canvas.height > 0 ? getLru(previewBitmapCache, previewKey) : undefined;
+    cacheBitmap && canvas.width > 0 && canvas.height > 0 ? getLru(previewBitmapCache, previewKey) : undefined;
   if (cachedBitmap) {
     if (signal?.aborted) return;
     const context = canvas.getContext("2d");
@@ -368,7 +370,7 @@ export async function paintMapPreview(
   if (!context) throw new Error("无法显示地图预览。");
 
   if (
-    typeof document !== "undefined" &&
+    cacheBitmap && typeof document !== "undefined" &&
     canvas.width > 0 &&
     canvas.height > 0 &&
     typeof context.drawImage === "function"
@@ -378,7 +380,7 @@ export async function paintMapPreview(
     offscreen.height = canvas.height;
     const offCtx = offscreen.getContext("2d");
     if (offCtx && offCtx !== context && typeof offCtx.drawImage === "function" && typeof offCtx.save === "function") {
-      renderMapToContext(offCtx, canvas.width, canvas.height, layout, map, images);
+      renderMapToContext(offCtx, canvas.width, canvas.height, layout, map, images, background);
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.imageSmoothingEnabled = false;
       context.drawImage(offscreen, 0, 0);
@@ -395,5 +397,5 @@ export async function paintMapPreview(
     }
   }
 
-  renderMapToContext(context, canvas.width, canvas.height, layout, map, images);
+  renderMapToContext(context, canvas.width, canvas.height, layout, map, images, background);
 }

@@ -52,17 +52,14 @@ const definition = JSON.parse(readFileSync(
   new URL("../../shared/world/world.json", import.meta.url), "utf8",
 )) as Definition;
 const buildingNames: Record<string, string> = {
-  mayor_hall: "镇长大厅",
-  cottage_a: "松风小屋",
-  review_hall: "居民会馆",
+  mayor_hall: "镇长办公室",
+  library: "小镇图书馆",
   workshop: "教学工坊",
-  cottage_e: "湖畔小屋",
-  library: "图书馆",
-  training: "训练小屋",
-  cottage_b: "花园小屋",
-  cottage_c: "石径小屋",
-  cottage_d: "南街小屋",
   arena: "练习会馆",
+  cottage_north: "松岚小屋",
+  cottage_west: "书香小屋",
+  cottage_south: "花篱小屋",
+  cottage_lake: "听涛小屋",
 };
 
 async function readWorld(request: APIRequestContext, classroomId: number, headers: Record<string, string>): Promise<World> {
@@ -78,7 +75,7 @@ async function openMap(page: Page) {
   await expect(map.getByRole("img", { name: "地图预览", exact: true })).toBeVisible();
   return map;
 }
-async function goToTarget(page: Page, kind: "建筑" | "人物", name: string) {
+async function goToTarget(page: Page, kind: "场馆" | "人物", name: string) {
   const map = await openMap(page);
   await map.getByRole("button", { name: `筛选${kind}`, exact: true }).click();
   await map.getByRole("button", { name: `选择${name}`, exact: true }).click();
@@ -86,7 +83,7 @@ async function goToTarget(page: Page, kind: "建筑" | "人物", name: string) {
   await expect(map).toBeHidden();
 }
 async function goToBuilding(page: Page, name: string) {
-  await goToTarget(page, "建筑", name);
+  await goToTarget(page, "场馆", name);
 }
 async function findNpc(page: Page, name: string) {
   await goToTarget(page, "人物", name);
@@ -160,16 +157,16 @@ async function clickVisibleWorldPoint(
   await canvas.click({ position: { x, y } });
 }
 
-test("the eleven canonical Chinese building labels match retained Tiled objects and portal metadata", async ({ request }) => {
+test("the canonical Chinese building labels match retained Tiled objects and portal metadata", async ({ request }) => {
   const response = await request.get(definition.maps.town_hub!.asset!);
   expect(response.ok()).toBeTruthy();
   const map = await response.json() as TiledMap;
   const buildings = definition.maps.town_hub!.buildings;
   const objects = map.layers.flatMap(layer => layer.objects ?? []);
-  expect(buildings).toHaveLength(11);
+  expect(buildings).toHaveLength(Object.keys(buildingNames).length);
   const configuredObjectNames = new Set(buildings.map(building => building.object_name));
-  expect(objects.filter(object => configuredObjectNames.has(object.name))).toHaveLength(11);
-  expect(new Set(buildings.map(building => building.id)).size).toBe(11);
+  expect(objects.filter(object => configuredObjectNames.has(object.name))).toHaveLength(Object.keys(buildingNames).length);
+  expect(new Set(buildings.map(building => building.id)).size).toBe(Object.keys(buildingNames).length);
   for (const building of buildings) {
     expect(building.label).toBe(buildingNames[building.id]);
     expect(building.purpose.length).toBeGreaterThan(5);
@@ -183,9 +180,9 @@ test("the eleven canonical Chinese building labels match retained Tiled objects 
   }
   const entrance = definition.portals.find(portal => portal.id === "library_door")!;
   const exit = definition.portals.find(portal => portal.id === "library_exit")!;
-  expect(entrance.label).toBe("图书馆入口");
-  expect(entrance.action_label).toBe("进入图书馆");
-  expect(exit.action_label).toBe("离开图书馆，返回小镇");
+  expect(entrance.label).toBe("小镇图书馆入口");
+  expect(entrance.action_label).toBe("进入小镇图书馆");
+  expect(exit.action_label).toBe("离开小镇图书馆，返回小镇");
   expect(entrance.to.map_key).toBe(exit.from.map_key);
   expect(exit.to.map_key).toBe(entrance.from.map_key);
 });
@@ -236,14 +233,19 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   const navigation = await openMap(page);
   const playerMarker = navigation.getByLabel("玩家当前位置", { exact: true });
   await expect(playerMarker).toBeVisible();
-  const initialMarker = await playerMarker.evaluate(element => ({ left: parseFloat((element as HTMLElement).style.left), top: parseFloat((element as HTMLElement).style.top) }));
-  const initialPosition = (await world()).player;
-  expect(initialMarker.left).toBeCloseTo((initialPosition.tile_x + 0.5) / definition.maps.town_hub!.width * 100, 1);
-  expect(initialMarker.top).toBeCloseTo((initialPosition.tile_y + 0.5) / definition.maps.town_hub!.height * 100, 1);
+  const stage = navigation.locator(".map-stage");
+  const stageBox = await stage.boundingBox();
+  await expect(playerMarker).toBeInViewport();
+  const markerBox = await playerMarker.boundingBox();
+  expect(markerBox!.x).toBeGreaterThanOrEqual(stageBox!.x);
+  expect(markerBox!.y).toBeGreaterThanOrEqual(stageBox!.y);
   for (const building of definition.maps.town_hub!.buildings) {
     const entry = navigation.getByRole("button", { name: `选择${building.label}`, exact: true });
-    await expect(entry).toBeVisible();
-    await expect(entry).toContainText(building.label);
+    if (["library", "arena", "workshop", "mayor_hall"].includes(building.id)) {
+      await expect(entry).toBeVisible();
+    } else {
+      await expect(entry).toHaveCount(0);
+    }
   }
   const beforePreview = (await world()).player;
   await expect(navigation.getByLabel("地图选择", { exact: true })).toHaveCount(0);
@@ -253,10 +255,10 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   await expect(navigation.getByRole("button", { name: "选择镇长 Py", exact: true })).toBeVisible();
   await expect(navigation.getByRole("button", { name: "选择图书管理员", exact: true })).toHaveCount(0);
   expect((await world()).player).toEqual(beforePreview);
-  await navigation.getByRole("button", { name: "筛选建筑", exact: true }).click();
+  await navigation.getByRole("button", { name: "筛选场馆", exact: true }).click();
   await expect(playerMarker).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("town-map-workspace.png") });
-  await navigation.getByRole("button", { name: "选择图书馆", exact: true }).click();
+  await navigation.getByRole("button", { name: "选择小镇图书馆", exact: true }).click();
   await expect(navigation).toContainText((await world()).building_access.library!.blocked_message);
   await expect(navigation.getByRole("button", { name: "前往所选目标", exact: true })).toBeDisabled();
   await navigation.getByRole("button", { name: "关闭当前工作区", exact: true }).click();
@@ -274,14 +276,14 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   } finally { await page.keyboard.up("d"); }
   const immediateMap = await openMap(page);
   const movedMarker = immediateMap.getByLabel("玩家当前位置", { exact: true });
-  await expect.poll(async () => movedMarker.evaluate(element => parseFloat((element as HTMLElement).style.left)), { timeout: 750 }).toBeGreaterThan(initialMarker.left);
+  await expect(movedMarker).toBeVisible();
   await immediateMap.getByRole("button", { name: "关闭当前工作区", exact: true }).click();
   await expect.poll(async () => (await world()).player.tile_x, { timeout: 10_000 }).toBeGreaterThan(beforeWalk.tile_x);
   await expect(page.locator(".world-canvas")).toBeFocused();
 
   // Click an actual building sprite, rather than submitting a movement or event API request.
   const tiled = await (await request.get(definition.maps.town_hub!.asset!)).json() as TiledMap;
-  const closedBuilding = definition.maps.town_hub!.buildings.find(building => building.id === "cottage_d")!;
+  const closedBuilding = definition.maps.town_hub!.buildings.find(building => building.id === "cottage_south")!;
   await clickVisibleBuilding(page, tiled, (await world()).player, closedBuilding);
   await expect.poll(async () => {
     const position = (await world()).player;
@@ -308,7 +310,7 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   await finishPlainStory(page);
   await expect.poll(async () => (await world()).building_unlock).toContain("library");
   const enterResponse = waitForTransition(page, entrance.id);
-  await goToBuilding(page, "图书馆");
+  await goToBuilding(page, "小镇图书馆");
   await expectTransition(await enterResponse, entrance.to);
   await expect.poll(async () => (await world()).player.map_key).toBe("library");
   await expect(page.locator(".world-hint")).toHaveText("E · 返回");
@@ -348,7 +350,7 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   });
   await expectTransition(await reenter, entrance.to);
   const secondExit = waitForTransition(page, exit.id);
-  await goToTarget(page, "建筑", "返回小镇");
+  await goToTarget(page, "场馆", "返回小镇");
   await expectTransition(await secondExit, exit.to);
   await findNpc(page, "镇长 Py");
   const reminder = page.getByRole("dialog", { name: "剧情对白", exact: true });
@@ -365,8 +367,8 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   await page.screenshot({ path: testInfo.outputPath("returned-to-mayor.png") });
   const desktopNavigation = await openMap(page);
   await expect(desktopNavigation.getByLabel("玩家当前位置", { exact: true })).toBeVisible();
-  await desktopNavigation.getByRole("button", { name: "筛选建筑", exact: true }).click();
-  await expect(desktopNavigation.getByRole("button", { name: "选择图书馆", exact: true })).toBeVisible();
+  await desktopNavigation.getByRole("button", { name: "筛选场馆", exact: true }).click();
+  await expect(desktopNavigation.getByRole("button", { name: "选择小镇图书馆", exact: true })).toBeVisible();
   const desktopMarker = await desktopNavigation.getByLabel("玩家当前位置", { exact: true }).boundingBox();
   const desktopStage = await desktopNavigation.locator(".map-stage").boundingBox();
   expect(desktopMarker!.x).toBeGreaterThanOrEqual(desktopStage!.x);

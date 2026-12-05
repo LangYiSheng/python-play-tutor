@@ -107,11 +107,21 @@ export function buildMapChoices(
     "东门",
   );
   const places: MapChoice[] = mapTargets(previewMapKey, runtime)
-    .filter(
-      (target) =>
-        !(target.id === "chapter_entry" || target.id === "chapter_exit") ||
-        worldTargetHint(target, [], runtime),
-    )
+    .filter((target) => {
+      if (
+        (target.id === "chapter_entry" || target.id === "chapter_exit") &&
+        !worldTargetHint(target, [], runtime)
+      ) {
+        return false;
+      }
+      const building =
+        target.building ??
+        currentMap.buildings.find((item) => item.id === target.portal?.building_id);
+      if (building && building.status === "closed" && !building.portal_id) {
+        return false;
+      }
+      return true;
+    })
     .map((target) => {
       const building =
         target.building ??
