@@ -3,6 +3,7 @@ import {
   ErrorNotice,
   Pager,
 } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { TableSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
 import {
@@ -64,7 +65,17 @@ import { useQuestionEditor } from "./use-editor";
 
 type QuestionRow = Pick<
   Question,
-  "id" | "title" | "kind" | "status" | "source_type" | "chapter_ids"
+  | "id"
+  | "title"
+  | "kind"
+  | "status"
+  | "source_type"
+  | "chapter_ids"
+  | "usages"
+  | "used_in_assessment"
+  | "used_in_practice"
+  | "used_in_inserted_page"
+  | "activities"
 > & {
   difficulty?: string | null;
   coding_type?: string | null;
@@ -895,6 +906,7 @@ export function Questions({
                 </TableHead>
                 <TableHead className="w-24">状态</TableHead>
                 <TableHead>题目</TableHead>
+                <TableHead className="w-40">应用位置</TableHead>
                 <TableHead className="w-36">类型</TableHead>
                 <TableHead className="w-20">难度</TableHead>
                 <TableHead className="w-20">来源</TableHead>
@@ -973,6 +985,9 @@ export function Questions({
                           ? ` · ${q.source_type === "ai_generated" ? "生成于" : "创建于"} ${createdLabel}`
                           : ""}
                       </p>
+                    </TableCell>
+                    <TableCell>
+                      <QuestionUsageBadges source={q} showEmpty />
                     </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1">

@@ -11,6 +11,7 @@ import { interactiveExamples } from '../../shared/interactiveExamples';
 import * as validation from '../src/features/questions/validate-interactive';
 import * as pyValidation from '../src/features/questions/validate-python';
 import { ImportCodingDialog } from '../src/features/questions/import-coding-dialog';
+import { render as renderWithToasts } from './render-with-toasts';
 
 const exampleSource = { html: '<p>示例</p>', css: '', js: 'practice.onCheck(() => practice.correct("正确", 1));' };
 
@@ -18,6 +19,7 @@ afterEach(() => vi.restoreAllMocks());
 beforeEach(() => { vi.spyOn(validation, 'validateInteractiveSource').mockResolvedValue(undefined); });
 
 const question: Question = {
+  usages: [], used_in_assessment: false, used_in_practice: false, used_in_inserted_page: false,
   id: 'q', title: '数字类型', kind: 'multiple_choice', prompt: '选择所有数字类型',
   options: ['int', 'float', 'str'], answer: ['int', 'float'], hidden_cases: [], samples: [],
   source: {}, source_type: 'imported', status: 'draft', chapter_ids: [], knowledge_point_ids: [], owner_id: 1,
@@ -382,4 +384,72 @@ it('shows and persists 教学用途 for non-python objective questions and hides
   const sentBody = put.mock.calls[0][1] as { kind: string; source: Record<string, unknown> };
   expect(sentBody.kind).toBe('interactive');
   expect(sentBody.source).not.toHaveProperty('usage');
+});
+
+it('displays precise amendment_summary toasts when editing a question in use by a Boss assessment', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({
+      amendment_summary: {
+        affected_students: 2,
+        reopened_students: 2,
+        recalculated_students: 0,
+        draft_students: 0,
+        added_count: 0,
+        modified_count: 1,
+        removed_count: 0,
+      },
+    })
+    .mockResolvedValueOnce({
+      amendment_summary: {
+        affected_students: 1,
+        reopened_students: 0,
+        recalculated_students: 0,
+        draft_students: 1,
+        added_count: 0,
+        modified_count: 1,
+        removed_count: 0,
+      },
+    })
+    .mockResolvedValueOnce({
+      amendment_summary: {
+        affected_students: 0,
+        reopened_students: 0,
+        recalculated_students: 0,
+        draft_students: 0,
+        added_count: 0,
+        modified_count: 0,
+        removed_count: 0,
+      },
+    });
+
+  const user = userEvent.setup();
+  const bossQuestion: Question = {
+    ...question,
+    kind: 'single_choice',
+    options: ['A', 'B'],
+    answer: 'A',
+    status: 'ready',
+    activities: [{ id: 'exam-1', title: '第一章测验', chapter_id: 1, kind: 'assessment' }],
+  };
+
+  renderWithToasts(<Host initial={bossQuestion} />);
+
+  // 1) Reopened submitted students
+  await user.click(screen.getByText('打开'));
+  await user.click(screen.getByText('保存题目'));
+  expect(
+    await screen.findByText('测验变更（修改 1 题）：已为 2 名已交卷学生重发变更题（保留未变题答案与成绩）。'),
+  ).toBeVisible();
+
+  // 2) Draft-only students
+  await user.click(screen.getByText('打开'));
+  await user.click(screen.getByText('保存题目'));
+  expect(await screen.findByText('测验变更（修改 1 题）：已同步更新 1 份作答草稿。')).toBeVisible();
+
+  // 3) All-zero summary -> plain save toast
+  await user.click(screen.getByText('打开'));
+  await user.click(screen.getByText('保存题目'));
+  expect(await screen.findByText('题目已保存')).toBeVisible();
+  expect(put).toHaveBeenCalledTimes(3);
 });

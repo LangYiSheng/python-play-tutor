@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, download, errorMessage, fileBlob } from "@/lib/api";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
-import type { PracticeGoal } from "@/lib/types";
+import type { PracticeGoal, QuestionUsageFields } from "@/lib/types";
 
 export type ScriptStylePreset = "natural" | "concise" | "conversational";
 
@@ -152,7 +152,7 @@ export interface ExamGapsResult {
   }[];
 }
 
-export interface ExamQuestionSnapshot {
+export interface ExamQuestionSnapshot extends QuestionUsageFields {
   uid: string;
   sourceId: string;
   chapter: string;
@@ -164,6 +164,7 @@ export interface ExamQuestionSnapshot {
   explanation: string;
   knowledge_points: string[];
   page: number;
+  activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 
 export interface ExamVariantStats {
@@ -200,7 +201,7 @@ export interface ExamRecord {
   updatedAt: string;
 }
 
-export interface ExamCandidate {
+export interface ExamCandidate extends QuestionUsageFields {
   id: string;
   difficulty?: string;
   chapter: string;
@@ -212,6 +213,7 @@ export interface ExamCandidate {
   knowledge_points: string[];
   page: number;
   usedInOtherVariant: boolean;
+  activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 
 export type ActivityAssemblyCategory = "assessment" | "objective_practice" | "programming_practice";
@@ -288,7 +290,7 @@ export interface ActivityPreviewGoalRow {
   draft_by_kind: Record<string, number>;
 }
 
-export interface ActivityPreviewQuestion {
+export interface ActivityPreviewQuestion extends QuestionUsageFields {
   id: string;
   title: string;
   kind: string;
@@ -301,6 +303,7 @@ export interface ActivityPreviewQuestion {
   knowledge_point_ids: number[];
   knowledge_point_titles: string[];
   can_approve?: boolean;
+  activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 
 export interface ActivityAssemblyPreviewResponse {

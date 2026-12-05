@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Code2,
   Lock,
+  Star,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { DialogSkeleton } from "@/components/skeletons";
@@ -32,6 +33,7 @@ import { formatTimestamp } from "@/lib/time";
 import { useResource } from "@/lib/use-resource";
 import {
   formatSeconds,
+  formatStarGlyphs,
   pct,
   questionLabel,
   submissionStatusLabels,
@@ -49,19 +51,34 @@ interface StudentAssessmentRow {
   correct_count?: number;
   total?: number;
   status: string;
+  pending_amendment_count?: number;
 }
 
 interface StudentChapterRow {
   id: number;
   title: string;
   completed: boolean;
+  earned_stars?: number;
+  threshold_stars?: number;
+  required_max_stars?: number;
+  total_max_stars?: number;
+  boss_unlocked?: boolean;
+  chapter_cleared?: boolean;
+  boss_completed?: boolean;
   tasks: {
     id: string;
     title: string;
     kind: string;
+    task_role?: "required" | "optional" | "boss";
     required: boolean;
     completed: boolean;
     locked: boolean;
+    stars?: number | null;
+    max_stars?: number | null;
+    grading_status?: string | null;
+    score?: number | null;
+    reopened?: boolean;
+    pending_amendment_count?: number;
     current: number;
     total: number;
     unit: string;
@@ -76,7 +93,6 @@ interface StudentParticipationRow {
   created_at: string | null;
   read_pages?: number;
   read_seconds?: number;
-  watched_seconds?: number;
   current?: number;
   total?: number;
 }
@@ -312,7 +328,17 @@ export function StudentRecordSheet({
                                 : "—"}
                             </TableCell>
                             <TableCell className="text-right">
-                              {item.score === null ? (
+                              {item.status === "reopened" ? (
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                                >
+                                  待补答
+                                  {item.pending_amendment_count
+                                    ? `（${item.pending_amendment_count} 题）`
+                                    : ""}
+                                </Badge>
+                              ) : item.score === null ? (
                                 <Badge
                                   variant={
                                     item.status === "attention"
@@ -476,11 +502,9 @@ export function StudentRecordSheet({
                         {r.chapter} · {taskKindLabels[r.kind] ?? r.kind}
                       </p>
                       <p className="mt-1 text-xs text-foreground">
-                        {r.watched_seconds !== undefined
-                          ? `有效观看 ${formatSeconds(r.watched_seconds)}`
-                          : r.read_pages !== undefined
-                            ? `已读 ${r.read_pages} 页，有效阅读 ${formatSeconds(r.read_seconds ?? 0)}`
-                            : `题目进度 ${r.current ?? 0} / ${r.total ?? 0}`}
+                        {r.read_pages !== undefined
+                          ? `已读 ${r.read_pages} 页，有效阅读 ${formatSeconds(r.read_seconds ?? 0)}`
+                          : `题目进度 ${r.current ?? 0} / ${r.total ?? 0}`}
                       </p>
                     </article>
                   ))}
@@ -492,8 +516,17 @@ export function StudentRecordSheet({
               <div className="space-y-3">
                 {chapters.map((chapter) => (
                   <section className="rounded-lg border bg-card p-4" key={chapter.id}>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-bold">{chapter.title}</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold">{chapter.title}</h3>
+                        {chapter.threshold_stars != null && (
+                          <Badge variant="outline" className="gap-1 font-mono text-[11px] tabular-nums">
+                            <Star className="size-3 text-amber-500" aria-hidden="true" />
+                            {chapter.earned_stars ?? 0} / {chapter.threshold_stars}★
+                            {chapter.boss_unlocked ? "（已达门槛）" : "（未达门槛）"}
+                          </Badge>
+                        )}
+                      </div>
                       {chapter.completed ? (
                         <Badge
                           variant="outline"
@@ -509,7 +542,14 @@ export function StudentRecordSheet({
                     {chapter.tasks.length ? (
                       <ul className="mt-2.5 divide-y">
                         {chapter.tasks.map((task) => {
+                          const isBoss = task.kind === "assessment" || task.task_role === "boss";
                           const taskPct = pct(task.current, task.total);
+                          const skippedRequired =
+                            !isBoss &&
+                            task.required &&
+                            task.stars != null &&
+                            task.stars < 1 &&
+                            Boolean(chapter.boss_unlocked);
                           return (
                             <li
                               className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-xs"
@@ -520,29 +560,80 @@ export function StudentRecordSheet({
                               </span>
                               <span className="text-muted-foreground">
                                 {taskKindLabels[task.kind] ?? task.kind} ·{" "}
-                                {task.required ? "必做" : "选做"}
+                                {isBoss ? "章节测验" : task.required ? "必做" : "选做"}
                               </span>
+                              {skippedRequired && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-400/70 bg-amber-50/70 text-[11px] text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                                >
+                                  跳过必做
+                                </Badge>
+                              )}
                               <div className="ml-auto flex items-center gap-2">
-                                {task.total > 0 && (
-                                  <Progress
-                                    value={task.completed ? 100 : taskPct}
-                                    className="w-20"
-                                  />
-                                )}
-                                <span className="font-mono tabular-nums text-muted-foreground">
-                                  {task.completed ? (
-                                    <span className="text-(--chart-4)">
-                                      已完成 · {task.current}/{task.total} {task.unit}
-                                    </span>
+                                {isBoss ? (
+                                  task.reopened || task.grading_status === "reopened" ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                                    >
+                                      待补答
+                                    </Badge>
+                                  ) : task.score != null ? (
+                                    <Badge
+                                      variant={task.score >= 60 ? "outline" : "destructive"}
+                                      className="font-mono tabular-nums"
+                                    >
+                                      {task.score} 分
+                                    </Badge>
                                   ) : task.locked ? (
-                                    <span className="inline-flex items-center gap-1">
+                                    <span className="inline-flex items-center gap-1 font-mono text-muted-foreground">
                                       <Lock className="size-3" aria-hidden="true" />
-                                      待解锁 · {task.current}/{task.total} {task.unit}
+                                      待解锁
                                     </span>
                                   ) : (
-                                    `未完成 · ${task.current}/${task.total} ${task.unit}`
-                                  )}
-                                </span>
+                                    <span className="font-mono text-muted-foreground">
+                                      {task.grading_status === "attention"
+                                        ? "评测异常"
+                                        : task.grading_status === "grading"
+                                          ? "待判定"
+                                          : task.completed
+                                            ? "已完成"
+                                            : "未交"}
+                                    </span>
+                                  )
+                                ) : task.stars != null ? (
+                                  <Badge
+                                    variant={task.stars > 0 ? "outline" : "secondary"}
+                                    className="font-mono tabular-nums"
+                                  >
+                                    {formatStarGlyphs(task.stars, task.max_stars ?? 3)}（
+                                    {task.stars}/{task.max_stars ?? 3}★）
+                                  </Badge>
+                                ) : (
+                                  <>
+                                    {task.total > 0 && (
+                                      <Progress
+                                        value={task.completed ? 100 : taskPct}
+                                        className="w-20"
+                                      />
+                                    )}
+                                    <span className="font-mono tabular-nums text-muted-foreground">
+                                      {task.completed ? (
+                                        <span className="text-(--chart-4)">
+                                          已完成 · {task.current}/{task.total} {task.unit}
+                                        </span>
+                                      ) : task.locked ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <Lock className="size-3" aria-hidden="true" />
+                                          待解锁 · {task.current}/{task.total} {task.unit}
+                                        </span>
+                                      ) : (
+                                        `未完成 · ${task.current}/${task.total} ${task.unit}`
+                                      )}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             </li>
                           );

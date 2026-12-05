@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Empty } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -31,10 +32,10 @@ export const SHORT_KIND_LABELS: Record<QuestionKind, string> = {
 
 export function formatGoalRequirement(requiredTotal: number, byKind: Record<string, number>): string {
   const parts = Object.entries(byKind)
-    .filter(([, count]) => count > 0)
+    .filter(([kind, count]) => kind !== "python" && count > 0)
     .map(([kind, count]) => `${SHORT_KIND_LABELS[kind as QuestionKind] ?? kind}≥${count}`);
-  if (parts.length === 0) return `至少答对 ${requiredTotal} 题`;
-  return `至少答对 ${requiredTotal} 题（${parts.join("、")}）`;
+  if (parts.length === 0) return `每轮出题 ${requiredTotal} 题`;
+  return `每轮出题 ${requiredTotal} 题（${parts.join("、")}）`;
 }
 
 export const ActivityAssemblyGapTable = memo(function ActivityAssemblyGapTable({
@@ -182,6 +183,7 @@ const PreviewQuestionItem = memo(function PreviewQuestionItem({
               {kp}
             </Badge>
           ))}
+          <QuestionUsageBadges source={question} prefix="已用于" compact />
         </div>
         <div className="flex items-center gap-1">
           <Button

@@ -19,6 +19,10 @@ export interface ChapterFunnel {
   order_index: number;
   open_classrooms: number;
   target_students: number;
+  threshold_stars?: number | null;
+  required_max_stars?: number | null;
+  average_stars?: number | null;
+  unlocked_boss_count?: number | null;
   stages: Record<"reading" | "objective" | "programming" | "assessment", ChapterStageCount>;
 }
 
@@ -116,6 +120,7 @@ export interface InsightsOverview {
     submitted: number;
     graded: number;
     grading: number;
+    reopened?: number;
     attention: number;
     average_score: number | null;
     pass_count: number;
@@ -165,7 +170,6 @@ export interface ResourceProgress {
   read_total: number;
   seconds: number;
   required_seconds: number;
-  video: boolean;
 }
 
 export interface ActivityStudentResult {
@@ -174,7 +178,17 @@ export interface ActivityStudentResult {
   unit?: string;
   resources?: ResourceProgress[];
   completed: boolean;
+  stars?: number | null;
+  max_stars?: number | null;
+  rounds_count?: number;
+  latest_accuracy?: number | null;
+  repaired_count?: number;
+  inline_exercise_total?: number;
+  inline_exercise_answered?: number;
+  inline_exercise_correct?: number;
   assessment_status?: string;
+  reopened?: boolean;
+  pending_amendment_count?: number;
   score?: number | null;
   correct_count?: number;
   submitted_at?: string | null;
@@ -191,6 +205,8 @@ export interface ReportStudent {
   enrolled: boolean;
 }
 
+export type ReportActivityRole = "required" | "optional" | "boss" | "reference";
+
 export interface ReportActivity {
   id: string;
   title: string;
@@ -199,7 +215,10 @@ export interface ReportActivity {
   chapter_order?: number;
   kind: string;
   material_kind?: string;
-  required: boolean;
+  task_role?: ReportActivityRole;
+  required?: boolean;
+  chapter_threshold_stars?: number | null;
+  average_stars?: number | null;
   material_titles: Record<number, string>;
   opened: boolean;
   initial_total?: number;
@@ -208,11 +227,77 @@ export interface ReportActivity {
   results: Record<number, ActivityStudentResult>;
 }
 
+export interface ReportChapterStarSummary {
+  chapter_id: number;
+  chapter: string;
+  chapter_order?: number;
+  opened: boolean;
+  required_count: number;
+  optional_count: number;
+  required_max_stars: number;
+  threshold_stars: number;
+  boss_count?: number;
+  met_threshold_count?: number;
+  below_threshold_count?: number;
+  skipped_required_count?: number;
+}
+
+export interface StudentChapterStarStatus {
+  chapter_id: number;
+  chapter: string;
+  earned_stars: number;
+  threshold_stars: number;
+  required_max_stars: number;
+  boss_unlocked: boolean;
+  met_threshold: boolean;
+  missing_required_titles?: string[];
+}
+
 export interface ClassroomActivityReport {
   total_chapters?: number;
   open_chapters?: number;
+  chapter_stars?: ReportChapterStarSummary[];
+  student_chapter_stars?: Record<number, StudentChapterStarStatus[]>;
   students: ReportStudent[];
   activities: ReportActivity[];
+}
+
+export function resolveActivityRole(
+  a: Pick<ReportActivity, "kind" | "material_kind" | "task_role" | "required">,
+): ReportActivityRole {
+  if (a.kind === "assessment") return "boss";
+  if (a.task_role === "reference") return "reference";
+  if (
+    a.kind === "reading" &&
+    a.material_kind &&
+    !["pdf", "presentation"].includes(a.material_kind.trim().toLowerCase())
+  ) {
+    return "reference";
+  }
+  if (a.task_role === "required" || a.task_role === "optional" || a.task_role === "boss") {
+    return a.task_role;
+  }
+  return a.required !== false ? "required" : "optional";
+}
+
+export function isProcessStarActivity(
+  a: Pick<ReportActivity, "kind" | "material_kind" | "task_role" | "required">,
+): boolean {
+  const role = resolveActivityRole(a);
+  return role === "required" || role === "optional";
+}
+
+export function isRequiredActivity(
+  a: Pick<ReportActivity, "kind" | "material_kind" | "task_role" | "required">,
+): boolean {
+  const role = resolveActivityRole(a);
+  return role === "required" || role === "boss";
+}
+
+export function formatStarGlyphs(stars: number, maxStars = 3): string {
+  const clamped = Math.max(0, Math.min(maxStars, Math.floor(stars)));
+  if (clamped === 0) return "0★";
+  return `${"★".repeat(clamped)}${"☆".repeat(Math.max(0, maxStars - clamped))}`;
 }
 
 export const taskKindLabels: Record<string, string> = {
@@ -263,6 +348,7 @@ export function formatSeconds(seconds: number): string {
 }
 
 export function gradeLabel(result?: ActivityStudentResult): string {
+  if (result?.assessment_status === "reopened" || result?.reopened) return "待补答";
   if (result?.score != null) return String(result.score);
   if (result?.assessment_status === "attention") return "评测异常";
   return result?.assessment_status === "grading" ? "待判定" : "未交";
@@ -270,8 +356,16 @@ export function gradeLabel(result?: ActivityStudentResult): string {
 
 export function activityProgressSummary(result?: ActivityStudentResult): string {
   if (!result) return "未开始";
-  if (result.assessment_status) {
+  if (result.assessment_status || result.reopened) {
+    if (result.assessment_status === "reopened" || result.reopened) {
+      return result.pending_amendment_count
+        ? `待补答（${result.pending_amendment_count} 题）`
+        : "待补答";
+    }
     return result.score != null ? `${result.score} 分` : gradeLabel(result);
+  }
+  if (result.stars != null) {
+    return `${result.stars}/${result.max_stars ?? 3}★`;
   }
   if (result.completed) return "已完成";
   if (result.accepted !== undefined) {

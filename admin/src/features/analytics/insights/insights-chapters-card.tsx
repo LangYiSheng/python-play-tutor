@@ -60,6 +60,32 @@ function ZeroProgressChaptersTooltip({
   );
 }
 
+export function formatChapterStarSublabel(ch: ChapterFunnel, singleLayout: boolean): string {
+  const baseSub = singleLayout ? `本班 ${ch.target_students} 人` : `覆盖 ${ch.target_students} 名学生`;
+  const starNotes: string[] = [];
+  if (ch.threshold_stars != null) {
+    starNotes.push(
+      ch.required_max_stars != null && ch.required_max_stars > 0
+        ? `门槛 ${ch.threshold_stars}/${ch.required_max_stars}★`
+        : `门槛 ${ch.threshold_stars}★`,
+    );
+  } else if (ch.required_max_stars != null) {
+    starNotes.push(`必做满星 ${ch.required_max_stars}★`);
+  }
+  if (ch.average_stars != null) {
+    const rounded = Math.round(ch.average_stars * 10) / 10;
+    starNotes.push(`均星 ${rounded}★`);
+  }
+  if (ch.unlocked_boss_count != null) {
+    starNotes.push(
+      ch.target_students > 0
+        ? `已解锁考核 ${ch.unlocked_boss_count}/${ch.target_students} 人`
+        : `已解锁考核 ${ch.unlocked_boss_count} 人`,
+    );
+  }
+  return starNotes.length > 0 ? `${baseSub} · ${starNotes.join(" · ")}` : baseSub;
+}
+
 export function InsightsChaptersCard({
   chapters,
   totalClassrooms,
@@ -82,7 +108,7 @@ export function InsightsChaptersCard({
   const funnelRows = progressedChapters.map((ch) => ({
     id: ch.id,
     label: ch.title,
-    sublabel: singleLayout ? `本班 ${ch.target_students} 人` : `覆盖 ${ch.target_students} 名学生`,
+    sublabel: formatChapterStarSublabel(ch, singleLayout),
     badge: singleLayout ? undefined : `已开放 ${ch.open_classrooms}/${totalClassrooms} 班`,
     cells: CHAPTER_STAGE_KEYS.map((key) => {
       const s = ch.stages[key];

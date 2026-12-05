@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { AssessmentsPage } from "../src/features/assessments/assessments-page";
 import { ActivityAssemblyTab, clearAssemblyDraftStorage } from "../src/features/assessments/activity-assembly-tab";
+import { assemblyDraftKey, readAssemblyDraft } from "../src/features/assessments/assembly-draft-storage";
+import { ExamEditor } from "../src/features/assessments/exam-editor";
 
 const chapter = { id: 17, stable_id: "ch-17", title: "基础语法", order_index: 1, materials: [], points: [] };
 const point = { id: 81, stable_id: "kp-81", title: "表达式", chapter_id: 17, owner_id: 2 };
@@ -833,7 +835,7 @@ it("assembles a goal-driven objective practice in 活动组卷 and saves practic
   expect(await screen.findByText("已选 0 / 1 个知识点")).toBeVisible();
   expect(screen.getByText(/本章已有/)).toHaveTextContent("本章已有 0 个活动");
   expect(screen.queryByRole("region", { name: "本章已有活动" })).toBeNull();
-  expect(screen.getByRole("button", { name: /^按知识点出题/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: /^知识点练习/ })).toHaveAttribute("aria-pressed", "true");
 
   await user.click(screen.getByRole("button", { name: "全选" }));
   expect(screen.getByLabelText("表达式补充配额")).toHaveValue(2);
@@ -2265,4 +2267,377 @@ it("flushes course A draft to course A key and never leaks it into course B key 
   expect(await screen.findByDisplayValue("函数进阶 测验")).toBeVisible();
   await new Promise((r) => setTimeout(r, 350));
   expect(sessionStorage.getItem("pythontopia-assembly-draft:13")).toBeNull();
+});
+
+it("forces programming_practice to fixed mode in ActivityAssemblyTab and normalizes legacy goals drafts", async () => {
+  sessionStorage.setItem(
+    assemblyDraftKey(12),
+    JSON.stringify({
+      v: 1,
+      chapterId: 17,
+      category: "programming_practice",
+      mode: "goals",
+      difficulty: "all",
+      splitCoding: false,
+      title: "历史编程草稿",
+      titleEdited: true,
+      publishNow: true,
+      required: true,
+      selectedKpIds: [81],
+      includeUntagged: false,
+      quotas: { python: 2 },
+      goalsMap: { 81: { knowledge_point_id: 81, total: 2, reserve: 1, by_kind: { python: 2, single_choice: 1 } } },
+      step: 2,
+      preview: {
+        ok: true,
+        mode: "goals",
+        category: "programming_practice",
+        chapter_id: 17,
+        total_requested: 2,
+        total_picked: 0,
+        total_shortage: 0,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 1 },
+        slot_rows: [],
+        goal_rows: [],
+        questions: [],
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      },
+      draftQuestions: [],
+      manuallyEdited: false,
+    }),
+  );
+
+  const normalized = readAssemblyDraft(12);
+  expect(normalized?.mode).toBe("fixed");
+  expect(normalized?.step).toBe(1);
+  expect(normalized?.preview).toBeNull();
+  expect(normalized?.goalsMap[81]?.by_kind).toEqual({ single_choice: 1 });
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "programming_practice",
+        difficulty: "all",
+        total_ready: 2,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { python: 2 },
+        draft_by_slot: { python: 0 },
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [{ id: 81, title: "表达式", section: "1.1", ready_total: 2, draft_total: 0, ready_by_slot: { python: 2 }, draft_by_slot: {} }],
+        existing_activities: [],
+      });
+    }
+    return json({});
+  });
+
+  render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      initialChapterId={17}
+      initialCategory="programming_practice"
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  expect(await screen.findByText(/编程题练习不支持按知识点规则出题/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^知识点练习/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("spinbutton", { name: "Python 编程题抽取题数" })).toBeVisible();
+});
+
+it("renders the 应用位置 column right after 题目 in the question bank with deduplicated badges, tooltips, and fallbacks", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/questions")) {
+      return json({
+        page: 1,
+        total: 3,
+        items: [
+          {
+            id: "q-multi",
+            title: "多处复用题",
+            kind: "single_choice",
+            source_type: "imported",
+            status: "ready",
+            chapter_ids: [17],
+            usages: [
+              { kind: "assessment", id: "ex-1", title: "第一章测验" },
+              { kind: "assessment", id: "ex-2", title: "期中测验" },
+              { kind: "practice", id: "pr-1", title: "变量练习" },
+              { kind: "inserted_page", id: "ip-1", title: "变量课件", after_page_no: 4 },
+            ],
+          },
+          {
+            id: "q-fallback",
+            title: "布尔回退题",
+            activities: [{ id: "old", title: "旧版活动", chapter_id: 17 }],
+            kind: "fill",
+            source_type: "imported",
+            status: "ready",
+            chapter_ids: [17],
+            used_in_practice: true,
+            used_in_inserted_page: true,
+          },
+          {
+            id: "q-unused",
+            title: "尚未应用题",
+            kind: "boolean",
+            source_type: "ai_generated",
+            status: "ready",
+            chapter_ids: [17],
+            usages: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank");
+  render(<AssessmentsPage courseId={12} />);
+
+  expect(await screen.findByText("多处复用题")).toBeVisible();
+  const headers = screen.getAllByRole("columnheader").map((th) => th.textContent?.trim() ?? "");
+  const titleIdx = headers.indexOf("题目");
+  expect(titleIdx).toBeGreaterThanOrEqual(0);
+  expect(headers[titleIdx + 1]).toBe("应用位置");
+
+  const multiRow = screen.getByText("多处复用题").closest("tr")!;
+  expect(within(multiRow).getByTitle("已用于测验：第一章测验、期中测验")).toHaveTextContent("测验×2");
+  expect(within(multiRow).getByLabelText("已用于测验：第一章测验、期中测验")).toHaveAttribute("tabindex", "0");
+  expect(within(multiRow).getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
+  expect(within(multiRow).getByTitle("已用于随堂练习：变量课件（第 4 页后）")).toHaveTextContent("随堂练习");
+
+  const fallbackRow = screen.getByText("布尔回退题").closest("tr")!;
+  expect(within(fallbackRow).getByTitle("已用于活动：旧版活动")).toHaveTextContent("活动");
+  expect(within(fallbackRow).getByTitle("已用于练习活动")).toHaveTextContent("练习");
+  expect(within(fallbackRow).getByTitle("已用于课件随堂练习")).toHaveTextContent("随堂练习");
+
+  const unusedRow = screen.getByText("尚未应用题").closest("tr")!;
+  expect(within(unusedRow).getByText("未使用")).toBeVisible();
+});
+
+it("displays question usage badges in activity assembly preview/swap and exam editor/swap", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 2,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 2 },
+        draft_by_slot: { single_choice: 0 },
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "表达式",
+            section: "1.1",
+            ready_total: 2,
+            draft_total: 0,
+            ready_by_slot: { single_choice: 2 },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/preview")) {
+      return json({
+        ok: true,
+        mode: "fixed",
+        category: "assessment",
+        chapter_id: 17,
+        total_requested: 1,
+        total_picked: 1,
+        total_shortage: 0,
+        total_draft_available: 0,
+        global_error: "",
+        knowledge_coverage: { covered: 1, total: 1 },
+        slot_rows: [
+          {
+            slot: "single_choice",
+            label: "单选题",
+            requested: 1,
+            available_ready: 2,
+            available_draft: 0,
+            picked: 1,
+            shortage: 0,
+            ai_supported: true,
+          },
+        ],
+        goal_rows: [],
+        questions: [
+          {
+            id: "q-prev-1",
+            title: "预览已用题",
+            kind: "single_choice",
+            slot: "single_choice",
+            coding_type: "",
+            difficulty: "易",
+            usage: "both",
+            has_samples: false,
+            prompt_preview: "预览已用题",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+            usages: [{ kind: "inserted_page", id: "ip-2", title: "表达式课件", after_page_no: 2 }],
+          },
+        ],
+        ai_objective_counts: {},
+        ai_point_quotas: [],
+        ai_coding_counts: {},
+        ai_knowledge_point_ids: [],
+      });
+    }
+    if (url.pathname.endsWith("/activity-assembly/candidates")) {
+      return json({
+        candidates: [
+          {
+            id: "q-swap-1",
+            title: "换题候选已用题",
+            kind: "single_choice",
+            slot: "single_choice",
+            coding_type: "",
+            difficulty: "中",
+            usage: "both",
+            has_samples: false,
+            prompt_preview: "换题候选已用题",
+            knowledge_point_ids: [81],
+            knowledge_point_titles: ["表达式"],
+            usages: [{ kind: "assessment", id: "ex-old", title: "旧测验" }],
+          },
+        ],
+      });
+    }
+    if (url.pathname.includes("/exams/exam-1/candidates")) {
+      return json({
+        candidates: [
+          {
+            id: "q-exam-cand",
+            chapter: "第1章 基础语法",
+            type: "single",
+            difficulty: "中",
+            question: "试卷换题候选题干",
+            options: { A: "1", B: "2" },
+            answer: "A",
+            explanation: "",
+            knowledge_points: ["表达式"],
+            page: 1,
+            usedInOtherVariant: false,
+            usages: [{ kind: "practice", id: "p-1", title: "表达式练习" }],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <ActivityAssemblyTab
+      courseId={12}
+      revision={0}
+      initialChapterId={17}
+      initialCategory="assessment"
+      onJobSubmitted={() => {}}
+      onOpenDraftBank={() => {}}
+    />,
+  );
+
+  // Category card copy uses 章节测验 without Boss/考核组
+  expect(await screen.findByText(/一次作答，计入正式成绩（最多 100 题）/)).toBeVisible();
+  expect(screen.queryByText(/Boss/)).not.toBeInTheDocument();
+
+  await user.click(await screen.findByRole("button", { name: "全选" }));
+  await user.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
+  expect(await screen.findByText("预览已用题")).toBeVisible();
+  expect(screen.getByTitle("已用于随堂练习：表达式课件（第 2 页后）")).toHaveTextContent("随堂练习");
+
+  await user.click(screen.getByRole("button", { name: "替换 预览已用题" }));
+  const swapDialog = await screen.findByRole("dialog", { name: "替换题目" });
+  expect(await within(swapDialog).findByText("换题候选已用题")).toBeVisible();
+  expect(within(swapDialog).getByTitle("已用于测验：旧测验")).toHaveTextContent("测验");
+  unmount();
+
+  render(
+    <ExamEditor
+      courseId={12}
+      exam={{
+        id: "exam-1",
+        stable_id: "ex-1",
+        title: "期中测验卷",
+        subtitle: "",
+        examMode: "闭卷",
+        durationMinutes: 90,
+        totalScore: 10,
+        abMode: false,
+        maxOverlapRate: 0,
+        includeUnreviewed: false,
+        chapters: ["第1章 基础语法"],
+        chapterWeights: {},
+        sections: [],
+        variants: {
+          A: {
+            label: "正式卷",
+            totalScore: 10,
+            questions: [
+              {
+                uid: "u1",
+                sourceId: "q1",
+                chapter: "第1章 基础语法",
+                type: "single",
+                score: 10,
+                question: "试卷已有题干",
+                options: { A: "是", B: "否" },
+                answer: "A",
+                explanation: "",
+                knowledge_points: ["表达式"],
+                page: 1,
+                usages: [{ kind: "assessment", id: "ex-1", title: "第一章测验", chapter_id: 17, material_id: null, after_page_no: null }],
+                used_in_assessment: true,
+                used_in_practice: false,
+                used_in_inserted_page: false,
+              },
+            ],
+          },
+        },
+        stats: { overlapCount: 0, overlapRate: 0 },
+        createdAt: "2026-11-24T00:00:00Z",
+        updatedAt: "2026-11-24T00:00:00Z",
+      }}
+      onUpdated={() => {}}
+      onDeleted={() => {}}
+      onBack={() => {}}
+    />,
+  );
+
+  expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
+  await user.click(screen.getByRole("button", { name: /换题/ }));
+  const examSwap = await screen.findByRole("dialog", { name: /替换试题/ });
+  expect(await within(examSwap).findByText("试卷换题候选题干")).toBeVisible();
+  expect(within(examSwap).getByTitle("已用于练习：表达式练习")).toHaveTextContent("练习");
 });

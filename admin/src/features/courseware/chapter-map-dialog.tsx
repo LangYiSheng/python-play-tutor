@@ -31,7 +31,6 @@ import {
   type ChapterMapThemeId,
   type FixedTownHubPreviewData,
   type GeneratedChapterMapBundle,
-  type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
 import { ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
@@ -178,8 +177,24 @@ function buildPinsFromCompiled(compiled: ChapterCompiledMap | null): LandmarkPin
   return pins;
 }
 
-function buildFixedHubPins(townMeta: Record<string, any> | null): LandmarkPin[] {
-  if (!townMeta || !Array.isArray(townMeta.buildings)) {
+interface FixedTownMetaLike {
+  buildings?: Array<{
+    id: string;
+    label?: string;
+    anchor?: { x: number; y: number };
+    spriteX: number;
+    spriteY: number;
+  }>;
+  stagePoints?: {
+    shrine?: { tileX?: number; tileY?: number };
+    entry?: { tileX?: number; tileY?: number };
+    exit?: { tileX?: number; tileY?: number };
+  };
+}
+
+function buildFixedHubPins(townMeta: Record<string, unknown> | null): LandmarkPin[] {
+  const meta = townMeta as FixedTownMetaLike | null;
+  if (!meta || !Array.isArray(meta.buildings)) {
     return [
       { id: "building-mayor_hall", label: "镇长大厅", x: 28, y: 15, tone: "core" },
       { id: "building-library", label: "小镇图书馆", x: 12, y: 23, tone: "core" },
@@ -191,13 +206,7 @@ function buildFixedHubPins(townMeta: Record<string, any> | null): LandmarkPin[] 
     ];
   }
   const pins: LandmarkPin[] = [];
-  for (const b of townMeta.buildings as Array<{
-    id: string;
-    label?: string;
-    anchor?: { x: number; y: number };
-    spriteX: number;
-    spriteY: number;
-  }>) {
+  for (const b of meta.buildings) {
     const label = CORE_BUILDING_LABELS[b.id];
     if (!label) continue;
     pins.push({
@@ -208,9 +217,9 @@ function buildFixedHubPins(townMeta: Record<string, any> | null): LandmarkPin[] 
       tone: "core",
     });
   }
-  const shrine = townMeta.stagePoints?.shrine;
-  const entry = townMeta.stagePoints?.entry;
-  const exit = townMeta.stagePoints?.exit;
+  const shrine = meta.stagePoints?.shrine;
+  const entry = meta.stagePoints?.entry;
+  const exit = meta.stagePoints?.exit;
   pins.push(
     {
       id: "teleport_shrine",

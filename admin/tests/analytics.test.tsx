@@ -276,7 +276,7 @@ describe("learning analytics pages", () => {
     expect(screen.queryByText("第一章 变量 · 计科二班")).not.toBeInTheDocument();
   });
 
-  it("switches between task list and student matrix and opens task sheet drawer", async () => {
+  it("switches across overview, task list and student matrix tabs without duplicating overview cards and opens task sheet drawer", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -311,8 +311,20 @@ describe("learning analytics pages", () => {
     const user = userEvent.setup();
     render(<TaskDetailsPage classroomId={9} />);
 
+    // Defaults to 概览 tab with KPI cards, star supervision, and chapter chart only
+    expect(await screen.findByText("过程星级与门槛督学")).toBeVisible();
+    expect(screen.getByText("各章过程星级的门槛达标情况，点击人数查看名单。")).toBeVisible();
+    expect(screen.queryByText(/必做未完成不会拦截学生/)).not.toBeInTheDocument();
+    expect(screen.getByText("章节流程推进图表")).toBeVisible();
+    expect(screen.queryByText("1 / 2 人完成（50%）")).not.toBeInTheDocument();
+
+    // Switching to 任务列表 hides overview modules cleanly
+    await user.click(screen.getByRole("tab", { name: /任务列表/ }));
     expect(await screen.findByText("1 / 2 人完成（50%）")).toBeVisible();
+    expect(screen.queryByText("过程星级与门槛督学")).not.toBeInTheDocument();
+    expect(screen.queryByText("章节流程推进图表")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /列设置/ })).toBeNull();
+
     await user.click(screen.getByRole("button", { name: /查看学生/ }));
     expect(await screen.findByText("含错题补题 +1")).toBeVisible();
 
@@ -320,6 +332,12 @@ describe("learning analytics pages", () => {
     await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
     expect(await screen.findByText("张同学")).toBeVisible();
     expect(screen.getByText("已通过 2 / 6 题")).toBeVisible();
+    expect(screen.queryByText("过程星级与门槛督学")).not.toBeInTheDocument();
+    expect(screen.queryByText("章节流程推进图表")).not.toBeInTheDocument();
+
+    // Switching back to 概览 restores KPI cards and chart
+    await user.click(screen.getByRole("tab", { name: /概览/ }));
+    expect(await screen.findByText("章节流程推进图表")).toBeVisible();
   });
 
   it("computes exam distribution, sorts students by average and opens student sheet", async () => {
@@ -878,7 +896,7 @@ describe("learning analytics pages", () => {
     expect(longGradeHeader).toHaveClass("w-[156px]", "max-w-[168px]", "whitespace-normal");
     expect(longGradeHeader).toHaveAttribute(
       "title",
-      `${longChapter} · ${longExamTitle}（单元测验 · 必做）`,
+      `${longChapter} · ${longExamTitle}（单元测验 · 章节测验）`,
     );
     expect(within(longGradeHeader).getByText("第 1 章")).toBeVisible();
     expect(within(longGradeHeader).queryByText(longChapter)).not.toBeInTheDocument();
@@ -909,6 +927,7 @@ describe("learning analytics pages", () => {
 
     // TaskDetailsPage: list view + student matrix compact headers
     render(<TaskDetailsPage classroomId={9} classroomName="计科一班" />);
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
     const listTitleBtn = await screen.findByRole("button", { name: longTaskTitle });
     expect(listTitleBtn).toHaveAttribute("title", `${longChapter} · ${longTaskTitle}`);
     expect(listTitleBtn.closest("td")).toHaveClass("max-w-72", "whitespace-normal");
@@ -1315,9 +1334,11 @@ describe("learning analytics pages", () => {
       }),
     );
 
+    const user = userEvent.setup();
     const view = render(
       <TaskDetailsPage key={9} courseId={77} classroomId={9} classroomName="计科一班" />,
     );
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
     expect(await screen.findByText("一班专属必读讲义")).toBeVisible();
     expect(insightsCalls).toBe(1);
 
@@ -1327,9 +1348,11 @@ describe("learning analytics pages", () => {
       <TaskDetailsPage key={10} courseId={77} classroomId={10} classroomName="计科二班" />,
     );
     expect(screen.queryByText("一班专属必读讲义")).toBeNull();
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
     expect(await screen.findByText("二班专属必读讲义")).toBeVisible();
     expect(insightsCalls).toBe(1);
 
+    await user.click(screen.getByRole("tab", { name: /概览/ }));
     await act(async () => {
       resolveFirstInsights(
         Response.json({
@@ -1378,6 +1401,7 @@ describe("learning analytics pages", () => {
       <TaskDetailsPage key={9} courseId={77} classroomId={9} classroomName="计科一班" />,
     );
     expect(screen.queryByText("二班专属必读讲义")).toBeNull();
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
     expect(await screen.findByText("一班专属必读讲义")).toBeVisible();
     expect(insightsCalls).toBe(1);
 
@@ -1754,5 +1778,214 @@ describe("learning analytics pages", () => {
     } finally {
       window.removeEventListener("session-expired", onExpired);
     }
+  });
+
+  it("separates process star supervision (below threshold, skipped mainline, 0–3★) from Boss formal grades (reopened 待补答) and hides video references", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("grades=true")) {
+          return Response.json({
+            students: [
+              { id: 1, student_id: "20260001", name: "甲同学", enrolled: true },
+              { id: 2, student_id: "20260002", name: "乙同学", enrolled: true },
+            ],
+            activities: [
+              {
+                id: "boss-1",
+                title: "第一章 Boss 考核",
+                chapter: "第一章",
+                chapter_id: 1,
+                chapter_order: 1,
+                kind: "assessment",
+                required: true,
+                material_titles: {},
+                opened: true,
+                completed: 1,
+                results: {
+                  1: { completed: true, score: 88, assessment_status: "graded" },
+                  2: { completed: false, score: null, assessment_status: "reopened", pending_amendment_count: 1 },
+                },
+              },
+            ],
+          });
+        }
+        return Response.json({
+          total_chapters: 1,
+          open_chapters: 1,
+          students: [
+            { id: 1, student_id: "20260001", name: "达标跳主线生", enrolled: true },
+            { id: 2, student_id: "20260002", name: "未达门槛生", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "reading:1:10",
+              title: "第一章主课件",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "reading",
+              material_kind: "pdf",
+              task_role: "required",
+              chapter_threshold_stars: 2,
+              material_titles: { 10: "第一章主课件" },
+              opened: true,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+            {
+              id: "reading:1:99",
+              title: "参考视频资料",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "reading",
+              material_kind: "video",
+              task_role: "reference",
+              material_titles: { 99: "参考视频资料" },
+              opened: true,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+            {
+              id: "opt-prac-1",
+              title: "选做加星练习",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "objective",
+              task_role: "optional",
+              required: false,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              in_progress: 1,
+              results: {
+                1: { completed: true, stars: 3, max_stars: 3 },
+                2: { completed: true, stars: 1, max_stars: 3 },
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { unmount } = render(<TaskDetailsPage classroomId={9} />);
+
+    expect(await screen.findByText("过程星级与门槛督学")).toBeVisible();
+    expect(screen.getByText("各章过程星级的门槛达标情况，点击人数查看名单。")).toBeVisible();
+    expect(screen.queryByText("参考视频资料")).not.toBeInTheDocument();
+    expect(screen.getByText("2/3★")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /查看跳过主线名单（1 人）/ }));
+    expect(await screen.findByText("达标跳主线生")).toBeVisible();
+    expect(screen.queryByText("未达门槛生")).not.toBeInTheDocument();
+    expect(screen.queryByText("过程星级与门槛督学")).not.toBeInTheDocument();
+    expect(screen.getByText("★★★")).toBeVisible();
+    expect(screen.getByText("跳过必做 1")).toBeVisible();
+    await user.type(screen.getByPlaceholderText("搜索学号或姓名"), "无匹配姓名");
+
+    await user.click(screen.getByRole("tab", { name: /概览/ }));
+    await user.click(await screen.findByRole("button", { name: /查看未达门槛名单（1 人）/ }));
+    expect(await screen.findByText("未达门槛生")).toBeVisible();
+    expect(screen.getByPlaceholderText("搜索学号或姓名")).toHaveValue("");
+    expect(screen.queryByText("达标跳主线生")).not.toBeInTheDocument();
+    expect(screen.getByText("★☆☆")).toBeVisible();
+    unmount();
+
+    render(<GradesPage classroomId={9} classroomName="计科一班" />);
+    expect(await screen.findByText("待补答 (1)")).toBeVisible();
+    expect(screen.getByText(/待补答 1 份/)).toBeVisible();
+    // Reopened paper is NOT averaged as 0 into 88
+    expect(screen.getAllByText("88 分").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("supports per-chapter star drilldown into the matrix and defaults attention filter on >8 chapters", async () => {
+    const chapters = Array.from({ length: 9 }, (_, i) => ({
+      chapter_id: i + 1,
+      chapter: `第${i + 1}章 主题${i + 1}`,
+      chapter_order: i + 1,
+    }));
+
+    const activities = chapters.map((ch) => ({
+      id: `req-${ch.chapter_id}`,
+      title: `任务${ch.chapter_id}`,
+      chapter: ch.chapter,
+      chapter_id: ch.chapter_id,
+      chapter_order: ch.chapter_order,
+      kind: "objective",
+      task_role: ch.chapter_id === 9 ? "optional" : "required",
+      required: ch.chapter_id !== 9,
+      chapter_threshold_stars: ch.chapter_id === 8 ? 0 : ch.chapter_id === 9 ? 0 : 2,
+      material_titles: {},
+      opened: true,
+      completed: ch.chapter_id <= 2 ? 1 : 2,
+      in_progress: ch.chapter_id <= 2 ? 1 : 0,
+      results:
+        ch.chapter_id === 1
+          ? {
+              1: { completed: true, stars: 1, max_stars: 3 },
+              2: { completed: true, stars: 3, max_stars: 3 },
+            }
+          : ch.chapter_id === 2
+            ? {
+                1: { completed: true, stars: 3, max_stars: 3 },
+                2: { completed: true, stars: 1, max_stars: 3 },
+              }
+            : {
+                1: { completed: true, stars: 3, max_stars: 3 },
+                2: { completed: true, stars: 3, max_stars: 3 },
+              },
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 9,
+          open_chapters: 9,
+          students: [
+            { id: 1, student_id: "20260001", name: "一章卡住生", enrolled: true },
+            { id: 2, student_id: "20260002", name: "二章卡住生", enrolled: true },
+          ],
+          activities,
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<TaskDetailsPage classroomId={19} />);
+
+    // >8 chapters defaults 只看需关注 to on, showing only chapters 1 and 2 + revealing link for 7 cleared chapters
+    const toggle = await screen.findByRole("button", { name: "只看需关注（2）" });
+    const starCard = screen.getByLabelText("过程星级与门槛督学");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(within(starCard).getByText("第1章 主题1")).toBeVisible();
+    expect(within(starCard).getByText("第2章 主题2")).toBeVisible();
+    expect(within(starCard).queryByText("第8章 主题8")).not.toBeInTheDocument();
+
+    await user.click(within(starCard).getByRole("button", { name: "另有 7 章全部达标" }));
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(within(starCard).getByText("第8章 主题8")).toBeVisible();
+    expect(within(starCard).getByText("无门槛")).toBeVisible();
+    expect(within(starCard).getByText("无必做")).toBeVisible();
+
+    // Clicking chapter 2 below-threshold count drills into matrix scoped ONLY to chapter 2
+    await user.click(within(starCard).getByRole("button", { name: "查看第2章未达门槛的 1 名学生" }));
+    expect(await screen.findByText("二章卡住生")).toBeVisible();
+    expect(screen.queryByText("一章卡住生")).not.toBeInTheDocument();
+    expect(screen.getByText("限第 2 章")).toBeVisible();
+
+    expect(screen.getByLabelText("筛选章节")).toHaveAttribute("title", chapters[1]!.chapter);
+
+    // Clearing the chapter scope chip broadens back to all below-threshold students
+    await user.click(screen.getByRole("button", { name: "取消章节限定" }));
+    expect(await screen.findByText("一章卡住生")).toBeVisible();
+    expect(screen.getByText("二章卡住生")).toBeVisible();
+    expect(screen.queryByText("限第 2 章")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("筛选章节")).toHaveAttribute("title", "全部章节");
   });
 });

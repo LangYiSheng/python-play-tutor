@@ -452,27 +452,10 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
   fireEvent.doubleClick(within(railAgain).getByRole("button", { name: /变量概念 · 随堂练习/ }));
   expect(await screen.findByLabelText("随堂练习插页配置")).toBeVisible();
 
-  // Single-page required switch invokes PATCH /required with page_ids
-  const singleRequiredCheckbox = screen.getByRole("checkbox", { name: "需完成作答后继续翻页" });
-  await user.click(singleRequiredCheckbox);
-  await waitFor(() =>
-    expect(calls).toContainEqual({
-      url: "/api/teacher/courses/12/materials/9/inserted-pages/required",
-      method: "PATCH",
-      body: { required: true, page_ids: [101] },
-    }),
-  );
-
-  // Courseware-level batch required dropdown cancels required for all pages
-  await user.click(screen.getByRole("button", { name: /批量必答（1\/1）/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "全部取消必答" }));
-  await waitFor(() =>
-    expect(calls).toContainEqual({
-      url: "/api/teacher/courses/12/materials/9/inserted-pages/required",
-      method: "PATCH",
-      body: { required: false },
-    }),
-  );
+  // Inserted pages do not render any required/flip-blocking controls
+  expect(screen.queryByRole("checkbox", { name: "需完成作答后继续翻页" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /批量必答/ })).not.toBeInTheDocument();
+  expect(screen.getByText(/自由翻页（答对计入课件 3★）/)).toBeVisible();
 
   // Manual insert shows reserved '可运行代码页 · 后续开放' extension slot and supports picking from bank
   await user.click(screen.getByRole("button", { name: "手动插入练习页" }));
@@ -755,7 +738,7 @@ it("preserves unsaved draft edits on single required toggle, retains cross-searc
   await user.click(await screen.findByRole("button", { name: "打开工作区" }));
   await user.click(await screen.findByRole("tab", { name: /^随堂练习\s*1$/ }));
 
-  // 1. Edit unsaved title & review page (inside collapsible), then toggle single required switch: unsaved edits must stay intact
+  // 1. Edit unsaved title & review page (inside collapsible), and confirm no flip-blocking required switch exists
   const titleInput = await screen.findByLabelText("插页标题");
   expect(titleInput).toHaveValue("初始标题");
   await user.clear(titleInput);
@@ -765,12 +748,7 @@ it("preserves unsaved draft edits on single required toggle, retains cross-searc
   await user.click(reviewSelect);
   await user.click(await screen.findByRole("option", { name: "回溯到第 1 页" }));
   expect(reviewSelect).toHaveTextContent("回溯到第 1 页");
-
-  const reqCheckbox = screen.getByRole("checkbox", { name: "需完成作答后继续翻页" });
-  await user.click(reqCheckbox);
-  await waitFor(() => expect(reqCheckbox).toHaveAttribute("aria-checked", "true"));
-  expect(titleInput).toHaveValue("未保存的新标题");
-  expect(reviewSelect).toHaveTextContent("回溯到第 1 页");
+  expect(screen.queryByRole("checkbox", { name: "需完成作答后继续翻页" })).not.toBeInTheDocument();
 
   // 2. Cross-search question picker must retain picks from earlier queries
   await user.click(screen.getByRole("button", { name: "从题库选题" }));
@@ -789,18 +767,15 @@ it("preserves unsaved draft edits on single required toggle, retains cross-searc
   expect(await screen.findByText("Alpha 单选题")).toBeVisible();
   expect(screen.getByText("Beta 填空题")).toBeVisible();
 
-  // 3. Recommend dialog: partial shortage shows '去 AI 补题', toggling defaultRequired does not refetch or reset selections
+  // 3. Recommend dialog: partial shortage shows '去 AI 补题', no defaultRequired checkbox, apply omits required
   await user.click(screen.getByRole("button", { name: "按知识点一键推荐插页" }));
   const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
   expect(await within(recDialog).findByText("变量推荐题")).toBeVisible();
   expect(within(recDialog).getByRole("button", { name: "去 AI 补题" })).toBeVisible();
   expect(recommendCalls).toBe(1);
+  expect(within(recDialog).queryByRole("checkbox", { name: "新插页默认设为必答" })).not.toBeInTheDocument();
 
   await user.click(within(recDialog).getByRole("checkbox", { name: "选择知识点「变量概念」的推荐插页" }));
-  expect(within(recDialog).getByRole("button", { name: "批量创建插页（1）" })).toBeVisible();
-
-  await user.click(within(recDialog).getByRole("checkbox", { name: "新插页默认设为必答" }));
-  expect(recommendCalls).toBe(1);
   expect(within(recDialog).getByRole("button", { name: "批量创建插页（1）" })).toBeVisible();
 
   await user.click(within(recDialog).getByRole("button", { name: "批量创建插页（1）" }));
@@ -809,11 +784,11 @@ it("preserves unsaved draft edits on single required toggle, retains cross-searc
     items: [
       expect.objectContaining({
         knowledge_point_id: 82,
-        required: true,
         question_ids: ["q-rec-2"],
       }),
     ],
   });
+  expect((applyPayload as { items: Record<string, unknown>[] }).items[0]).not.toHaveProperty("required");
 });
 
 it("validates AI page ranges and answers strictly, preserves fill synonym arrays, and freezes generation scope", async () => {
@@ -1972,12 +1947,10 @@ it("supports select-all, editing already-configured KPs with inserted_page_id up
         after_page_no: 3,
         review_page_no: 1,
         knowledge_point_id: 81,
-        required: true,
         question_ids: ["q-ex-2"],
       }),
       expect.objectContaining({
         knowledge_point_id: 82,
-        required: false,
         question_ids: ["q-new-1", "q-new-2"],
       }),
     ],
@@ -2921,4 +2894,100 @@ it("locks knowledge point selector when opening single-card AI dialog from a rec
   const standaloneAiDialog = await screen.findByRole("dialog", { name: "AI 随堂生题与教师审核" });
   const editableKpSelect = within(standaloneAiDialog).getByRole("combobox", { name: "聚焦知识点" });
   expect(editableKpSelect).not.toBeDisabled();
+});
+
+it("displays question usage badges in inserted-page candidate picker and recommendation rows", async () => {
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const url = new URL(path, location.origin);
+    const method = init?.method ?? "GET";
+    if (url.pathname.endsWith("/inserted-pages/candidate-questions") && method === "GET") {
+      return json({
+        items: [
+          {
+            id: "q-cand-used",
+            title: "已入测验与练习的候选题",
+            kind: "single_choice",
+            prompt: "变量赋值语句正确的是？",
+            options: ["x = 1", "1 = x"],
+            status: "ready",
+            knowledge_point_ids: [81],
+            matched_knowledge_point: true,
+            usages: [
+              { kind: "assessment", id: "ex-1", title: "第一章测验" },
+              { kind: "practice", id: "pr-1", title: "变量练习" },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.pathname.endsWith("/inserted-pages/recommend") && method === "POST") {
+      return json({
+        material_id: 9,
+        has_knowledge_points: true,
+        recommendations: [
+          {
+            knowledge_point_id: 81,
+            knowledge_point_title: "变量概念",
+            title: "变量概念 · 随堂练习",
+            section: "1.1 变量",
+            pages: [2],
+            after_page_no: 2,
+            review_page_no: 2,
+            already_exists: false,
+            available_ready_count: 1,
+            needs_ai_generation: false,
+            recommended_questions: [
+              {
+                id: "q-rec-used",
+                title: "已入随堂的推荐题",
+                kind: "single_choice",
+                prompt: "Python 变量指向对象引用吗？",
+                options: ["是", "否"],
+                status: "ready",
+                knowledge_point_ids: [81],
+                usages: [
+                  { kind: "assessment", id: "ex-2", title: "单元测验" },
+                  { kind: "inserted_page", id: "ip-9", title: "旧课件", after_page_no: 5 },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const { unmount } = render(
+    <CandidateQuestionDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      materialPoints={sampleKnowledge.chapters[0]!.points}
+      existingQuestionIds={[]}
+      onConfirm={() => {}}
+    />,
+  );
+
+  expect(await screen.findByText("已入测验与练习的候选题")).toBeVisible();
+  expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
+  expect(screen.getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
+  unmount();
+
+  render(
+    <RecommendInsertedPagesDialog
+      open
+      onOpenChange={() => {}}
+      courseId={12}
+      materialId={9}
+      canUseAi
+      onApplied={() => {}}
+      onTriggerAi={() => {}}
+    />,
+  );
+
+  expect(await screen.findByText("已入随堂的推荐题")).toBeVisible();
+  expect(screen.getByTitle("已用于测验：单元测验")).toHaveTextContent("测验");
+  expect(screen.getByTitle("已用于随堂练习：旧课件（第 5 页后）")).toHaveTextContent("随堂练习");
 });

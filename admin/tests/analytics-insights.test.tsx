@@ -587,4 +587,56 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     expect(screen.getByText("第二章 零进度循环")).toBeVisible();
     expect(screen.queryByText("第三章 尚未开放")).not.toBeInTheDocument();
   });
+
+  it("displays threshold_stars, required_max_stars, average_stars, and unlocked_boss_count in InsightsChaptersCard", async () => {
+    const chapters = [
+      {
+        id: 1,
+        title: "第一章 星级推进",
+        order_index: 1,
+        open_classrooms: 2,
+        target_students: 60,
+        threshold_stars: 4,
+        required_max_stars: 6,
+        average_stars: 3.84,
+        unlocked_boss_count: 42,
+        stages: {
+          reading: { task_count: 1, completed: 50, total: 60 },
+          objective: { task_count: 1, completed: 45, total: 60 },
+          programming: { task_count: 0, completed: 0, total: 0 },
+          assessment: { task_count: 1, completed: 30, total: 60 },
+        },
+      },
+      {
+        id: 2,
+        title: "第二章 零门槛无解锁",
+        order_index: 2,
+        open_classrooms: 1,
+        target_students: 30,
+        threshold_stars: 0,
+        required_max_stars: 6,
+        average_stars: 4,
+        unlocked_boss_count: 0,
+        stages: {
+          reading: { task_count: 1, completed: 10, total: 30 },
+          objective: { task_count: 1, completed: 10, total: 30 },
+          programming: { task_count: 0, completed: 0, total: 0 },
+          assessment: { task_count: 1, completed: 0, total: 30 },
+        },
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeOverview({ chapters }))),
+    );
+
+    render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    expect(
+      await screen.findByText("覆盖 60 名学生 · 门槛 4/6★ · 均星 3.8★ · 已解锁考核 42/60 人"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("覆盖 30 名学生 · 门槛 0/6★ · 均星 4★ · 已解锁考核 0/30 人"),
+    ).toBeVisible();
+  });
 });

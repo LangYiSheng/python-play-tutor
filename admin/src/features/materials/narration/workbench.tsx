@@ -285,7 +285,6 @@ export function NarrationWorkbench({
         title: item.title,
         afterPageNo: item.after_page_no,
         questionCount: qCount,
-        required: item.required,
       });
       map.set(item.after_page_no, list);
     }

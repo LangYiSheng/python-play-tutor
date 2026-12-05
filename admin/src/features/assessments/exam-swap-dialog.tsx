@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,7 @@ function SwapBody({
                     </Badge>
                   ))}
                   {c.usedInOtherVariant && <Badge variant="destructive">另一卷已用</Badge>}
+                  <QuestionUsageBadges source={c} prefix="已用于" compact />
                 </div>
                 <Button size="xs" disabled={Boolean(busyId)} onClick={() => void choose(c)}>
                   <ArrowLeftRight /> {busyId === c.id ? "替换中…" : "选为本题"}

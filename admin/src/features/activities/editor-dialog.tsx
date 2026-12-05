@@ -52,12 +52,10 @@ export function ActivityDialog({
   const programming = kind === "practice" && editor.practiceKind === "programming";
   const pickLabel = programming ? "选择编程题" : "按知识点选题";
   return (
-    <>
     <Dialog
       open={open}
       onOpenChange={(v) => {
         if (!busy) {
-          editor.setClearPrompt(null);
           setOpen(v);
         }
       }}
@@ -79,6 +77,14 @@ export function ActivityDialog({
         >
           <div className="dialog-scroll">
             <ErrorNotice message={error || questions.error} />
+            {kind === "assessment" && editing && (
+              <p
+                role="note"
+                className="mb-3 rounded-md border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-relaxed text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/30 dark:text-sky-100"
+              >
+                增/删/改题将局部重发变更题目，保留未变题的原答案与成绩（纯删题将自动重算分数，无需清空已有测验记录）。
+              </p>
+            )}
             <EditorTabs initial={questionMode ? pickLabel : "活动信息"} pages={[
               { label: "活动信息", content: <div className="activity-form-grid"><section className="activity-form-card"><h3>基本信息</h3>
                 <div className="field">
@@ -96,30 +102,48 @@ export function ActivityDialog({
                   <label className="field">发布状态<SelectField value={editor.published ? "published" : "draft"} onValueChange={value => { editor.setPublished(value === "published"); setDirty(true); }}>
                     <option value="published">已发布</option><option value="draft">草稿</option></SelectField></label>
                 </div>
-                {kind === "practice" && <label className="flex gap-2"><input type="checkbox" checked={editor.required} onChange={e => editor.setRequired(e.target.checked)}/>必做练习</label>}
+                {kind === "practice" ? (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={editor.required} onChange={e => editor.setRequired(e.target.checked)}/>
+                    <span>必做练习（计入章节门槛）</span>
+                  </label>
+                ) : (
+                  <p className="hint">
+                    章节测验：一次作答，计入正式成绩。
+                  </p>
+                )}
                 </section>
-                {kind === "practice" && (
+                {kind === "practice" && !programming && (
                   <fieldset className="activity-form-card mode-options">
                     <legend>出题方式</legend>
                     <div className="mode-choices">
                       <label className="flex items-center gap-2">
                         <input aria-label="固定题单" type="radio" name="practice-mode" value="fixed"
                           checked={editor.practiceMode === "fixed"} onChange={() => editor.setPracticeMode("fixed")} />
-                        <span>固定题单<small>为全班指定相同的题目</small></span>
+                        <span>固定题单<small>固定题单，允许学生整轮重刷取最高星</small></span>
                       </label>
                       <label className="flex items-center gap-2">
-                        <input aria-label="按知识点出题" type="radio" name="practice-mode" value="goals"
+                        <input aria-label="知识点练习" type="radio" name="practice-mode" value="goals"
                           checked={editor.practiceMode === "goals"} onChange={() => editor.setPracticeMode("goals")} />
-                        <span>按知识点出题<small>按知识点目标为学生分配题目</small></span>
+                        <span>知识点练习<small>每轮基础题数 + 答错同页巩固 + 薄弱点补星</small></span>
                       </label>
                     </div>
                     {editor.goalPractice && editing && editing.question_ids.length > 0 && !editing.practice_rules &&
-                      <p className="hint">保存后会移除原固定题单，按知识点目标分配题目。</p>}
+                      <p className="hint">保存后会移除原固定题单，改按知识点练习动态出题。</p>}
                   </fieldset>
+                )}
+                {programming && (
+                  <section className="activity-form-card">
+                    <h3>出题方式</h3>
+                    <p className="text-sm font-medium">固定题单</p>
+                    <p className="hint mt-1">
+                      按公开样例通过率计星，不涉隐藏用例（编程题练习不支持按知识点规则出题）。
+                    </p>
+                  </section>
                 )}
               </div> },
               ...(editor.goalPractice ? [{label: "知识点目标", content: <>
-                    <PracticeGoalsEditor practiceKind={editor.practiceKind} rules={editor.rules}
+                    <PracticeGoalsEditor rules={editor.rules}
                       points={(course.data?.knowledge_points ?? []).filter(point => point.chapter_id === chapter)}
                       candidates={questions.data ? candidates : null}
                       excludedConflictCount={excludedConflictCount}
@@ -160,43 +184,5 @@ export function ActivityDialog({
         </form>
       </DialogContent>
     </Dialog>
-    <Dialog
-      open={Boolean(editor.clearPrompt)}
-      onOpenChange={(v) => {
-        if (!v && !busy) editor.setClearPrompt(null);
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>清除已有记录并保存修改？</DialogTitle>
-          <DialogDescription>
-            {editor.clearPrompt && <>
-              {editor.clearPrompt.stale && <strong role="status">影响范围已更新，请重新核对。 </strong>}
-              {editor.clearPrompt.message}。受影响的在教班级：{editor.clearPrompt.classrooms.map(room => room.name).join("、") || "无"}。
-              当前涉及 {editor.clearPrompt.student_count} 名学生、{editor.clearPrompt.attempt_count} 份试卷、{editor.clearPrompt.submission_count} 条提交。清除后无法恢复。
-            </>}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => editor.setClearPrompt(null)}
-          >
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={busy}
-            onClick={() => void editor.confirmClearAndSave()}
-          >
-            {busy ? "正在清除并保存…" : "清除已有记录并保存"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-    </>
   );
 }

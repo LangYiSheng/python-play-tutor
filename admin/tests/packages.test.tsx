@@ -15,7 +15,10 @@ it("previews an existing package without uploading and still requires explicit c
     if (url.endsWith("/imports/available/preview")) return new Response(JSON.stringify({
       id: "mounted-preview", expected_revision: 3, package_id: "shared", package_version: "2", name: "共享课程",
       can_apply: true, expires_at: "2030-01-01T00:00:00Z", blockers: [], warnings: [],
-      diff: { activities: { added: ["lesson"], updated: [], removed: [] } },
+      diff: {
+        activities: { added: ["lesson"], updated: [], removed: [] },
+        inserted_pages: { added: ["page-1"], updated: [], removed: [] },
+      },
     }));
     return new Response(JSON.stringify({ instance_id: 1, revision: 4 }));
   }));
@@ -30,6 +33,7 @@ it("previews an existing package without uploading and still requires explicit c
   await user.click(await screen.findByRole("menuitem", {name: "更新已有课程"}));
   await user.click(screen.getByRole("button", {name: "预览差异"}));
   expect(await screen.findByRole("dialog", {name:"导入差异"})).toBeVisible();
+  expect(screen.getByText("随堂练习插页")).toBeVisible();
   expect(calls).toEqual([{ url: "/api/teacher/courses/31/imports/available/preview", body: { package_key: key } }]);
   expect(screen.getByRole("button", { name: "确认导入" })).toBeDisabled();
   await user.click(screen.getByRole("checkbox", { name: /我已核对差异/ }));

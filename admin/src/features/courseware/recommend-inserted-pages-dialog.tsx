@@ -124,12 +124,10 @@ export function RecommendInsertedPagesDialog({
   onApplied: (items: InsertedPageItem[]) => void;
   onTriggerAi: (
     rec: InsertedPageRecommendation,
-    defaultRequired: boolean,
     hasOtherUnsavedDrafts?: boolean,
   ) => void;
 }) {
   const [questionsPerPage, setQuestionsPerPage] = useState("2");
-  const [defaultRequired, setDefaultRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -153,8 +151,6 @@ export function RecommendInsertedPagesDialog({
   selectedKpIdsRef.current = selectedKpIds;
   const kpDraftsRef = useRef(kpDrafts);
   kpDraftsRef.current = kpDrafts;
-  const defaultRequiredRef = useRef(defaultRequired);
-  defaultRequiredRef.current = defaultRequired;
   const baselineByKpRef = useRef(baselineByKp);
   baselineByKpRef.current = baselineByKp;
   const batchDraftEditedRef = useRef(batchDraftEdited);
@@ -207,7 +203,6 @@ export function RecommendInsertedPagesDialog({
     setLoading(open);
     if (open) {
       setQuestionsPerPage("2");
-      setDefaultRequired(false);
       void loadRecommendations(2, generation);
     }
     return () => {
@@ -247,7 +242,6 @@ export function RecommendInsertedPagesDialog({
                 existing_title: savedPage.title,
                 existing_after_page_no: savedPage.after_page_no,
                 existing_review_page_no: savedPage.review_page_no,
-                existing_required: savedPage.required,
                 existing_questions: savedPage.questions,
                 needs_ai_generation: false,
               }
@@ -266,7 +260,6 @@ export function RecommendInsertedPagesDialog({
         existing_title: savedPage.title,
         existing_after_page_no: savedPage.after_page_no,
         existing_review_page_no: savedPage.review_page_no,
-        existing_required: savedPage.required,
         existing_questions: savedPage.questions,
         needs_ai_generation: false,
       };
@@ -314,11 +307,10 @@ export function RecommendInsertedPagesDialog({
       isMainPlanDirty(
         kpDrafts,
         selectedKpIds,
-        defaultRequired,
         questionsPerPage,
         baselineByKp,
       ),
-    [loading, kpDrafts, selectedKpIds, defaultRequired, questionsPerPage, baselineByKp],
+    [loading, kpDrafts, selectedKpIds, questionsPerPage, baselineByKp],
   );
 
   const dirty = mainPlanDirty || batchDraftEdited || hasAiReviewedInDrafts;
@@ -759,17 +751,16 @@ export function RecommendInsertedPagesDialog({
   }
 
   const handleTriggerSingleAi = useCallback(
-    (rec: InsertedPageRecommendation, req: boolean) => {
+    (rec: InsertedPageRecommendation) => {
       pendingSingleAiKpIdRef.current = rec.knowledge_point_id;
       const hasOtherUnsaved = hasUnsavedChangesOutsideKp(
         rec.knowledge_point_id,
         kpDraftsRef.current,
         selectedKpIdsRef.current,
-        defaultRequiredRef.current,
         baselineByKpRef.current,
         batchDraftEditedRef.current,
       );
-      onTriggerAi(rec, req, hasOtherUnsaved);
+      onTriggerAi(rec, hasOtherUnsaved);
     },
     [onTriggerAi],
   );
@@ -792,7 +783,7 @@ export function RecommendInsertedPagesDialog({
     for (const { kpId, rec, draftQuestions } of selectedStates) {
       const questions = [...draftQuestions, ...(reviewed.get(kpId) ?? [])];
       if (!questions.length) continue;
-      const item = buildApprovedPagePayload(rec, questions, defaultRequired);
+      const item = buildApprovedPagePayload(rec, questions);
       payloadItems.push(item);
       totalNewAiCount += item.approved_questions.length;
     }
@@ -842,7 +833,7 @@ export function RecommendInsertedPagesDialog({
       if (selectedAiQuestionCount > 0) {
         const payloadItems: ApproveAndInsertPayload[] = selectedStates.map(
           ({ rec, draftQuestions }) =>
-            buildApprovedPagePayload(rec, draftQuestions, defaultRequired),
+            buildApprovedPagePayload(rec, draftQuestions),
         );
         const { signature, id: reqId } = acquireUnconfirmedBatchRequestId(
           courseId,
@@ -863,7 +854,7 @@ export function RecommendInsertedPagesDialog({
         finishSubmitAndClose(res.items ?? []);
       } else {
         const items: ApplyRecommendationItem[] = selectedStates.map(({ rec, draftQuestions }) =>
-          buildApplyRecommendationItem(rec, draftQuestions, defaultRequired),
+          buildApplyRecommendationItem(rec, draftQuestions),
         );
         const res = await materialBlocksApi.applyRecommendations(courseId, materialId, items);
         toast.add({
@@ -1008,15 +999,6 @@ export function RecommendInsertedPagesDialog({
                 </SelectField>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                <Checkbox
-                  checked={defaultRequired}
-                  disabled={loading || busy}
-                  onCheckedChange={(v) => setDefaultRequired(Boolean(v))}
-                />
-                <span>新插页默认设为必答</span>
-              </label>
-
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 {recommendations.length > 0 && renderBatchAiButton()}
                 <Button
@@ -1051,7 +1033,6 @@ export function RecommendInsertedPagesDialog({
                       key={rec.knowledge_point_id}
                       state={state}
                       checked={selectedKpIds.has(rec.knowledge_point_id)}
-                      defaultRequired={defaultRequired}
                       canUseAi={canUseAi}
                       busy={busy}
                       aiTriggerDisabled={aiTriggerDisabled}

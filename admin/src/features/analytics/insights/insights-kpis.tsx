@@ -208,11 +208,18 @@ export function InsightsKpis({
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
             <ClipboardCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-            课程测验表现
+            章节测验表现
           </CardDescription>
           <CardAction>
             {exam && exam.attention > 0 ? (
               <Badge variant="destructive">评测异常 {exam.attention}</Badge>
+            ) : exam && (exam.reopened ?? 0) > 0 ? (
+              <Badge
+                variant="outline"
+                className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                待补答 {exam.reopened}
+              </Badge>
             ) : exam && exam.grading > 0 ? (
               <Badge variant="secondary">待判定 {exam.grading}</Badge>
             ) : examPassPct !== null ? (

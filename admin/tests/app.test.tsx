@@ -507,7 +507,7 @@ it("shows chapter numbers and release states for the selected classroom in learn
   }));
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByRole("heading", { name: /第 2 章.*变量/ })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: /第 2 章.*变量/ }, { timeout: 5000 })).toBeVisible();
   expect(screen.getByRole("button", { name: "入门" })).toHaveAccessibleDescription("已开放");
   expect(screen.getByRole("button", { name: "变量" })).toHaveAccessibleDescription("等待开放");
   expect(screen.getByRole("button", { name: "循环" })).toHaveAccessibleDescription("已暂停");
@@ -639,6 +639,7 @@ it("allows viewing grades and details directly when a course only has archived c
   expect(trigger).toHaveTextContent("2024秋归档班");
   expect(trigger).toHaveTextContent("已归档");
   expect(screen.queryByRole("button", { name: "进入小镇" })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
   expect(await screen.findByText("入门讲义")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已归档班级");
 

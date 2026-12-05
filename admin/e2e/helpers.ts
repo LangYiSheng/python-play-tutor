@@ -61,7 +61,7 @@ export async function setup(
     },
   );
   await page.goto("/teacher/courseware?course="+course.id+"&class="+classroom.id);
-  await expect(page.getByRole("heading",{name:"章节与课件"})).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "章节与资料目录" })).toBeVisible();
   return {
     headers,
     cid: classroom.id,

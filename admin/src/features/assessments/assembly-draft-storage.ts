@@ -173,7 +173,7 @@ function parseGoalsMap(raw: unknown): Record<number, ActivityAssemblyGoalItem> |
     const byKind: PracticeGoal["by_kind"] = {};
     if (obj.by_kind && typeof obj.by_kind === "object" && !Array.isArray(obj.by_kind)) {
       for (const [k, cnt] of Object.entries(obj.by_kind as Record<string, unknown>)) {
-        if (typeof cnt === "number" && Number.isFinite(cnt) && cnt > 0) {
+        if (k !== "python" && typeof cnt === "number" && Number.isFinite(cnt) && cnt > 0) {
           (byKind as Record<string, number>)[k] = Math.floor(cnt);
         }
       }
@@ -253,7 +253,7 @@ export function readAssemblyDraft(courseId: number): AssemblyDraftSnapshot | nul
     const category = parsed.category as ActivityAssemblyCategory;
     if (!VALID_MODES.has(parsed.mode as ActivityAssemblyMode)) return null;
     const mode: ActivityAssemblyMode =
-      category === "assessment" ? "fixed" : (parsed.mode as ActivityAssemblyMode);
+      category === "objective_practice" ? (parsed.mode as ActivityAssemblyMode) : "fixed";
     const difficulty = VALID_DIFFICULTIES.has(parsed.difficulty as ActivityDifficultyFilter)
       ? (parsed.difficulty as ActivityDifficultyFilter)
       : "all";
@@ -264,7 +264,8 @@ export function readAssemblyDraft(courseId: number): AssemblyDraftSnapshot | nul
     const selectedKpIds = parsed.selectedKpIds.filter(
       (id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0,
     );
-    const preview = isPreviewResponse(parsed.preview) ? parsed.preview : null;
+    const rawPreview = isPreviewResponse(parsed.preview) ? parsed.preview : null;
+    const preview = rawPreview && rawPreview.mode === mode ? rawPreview : null;
     const step: 1 | 2 = parsed.step === 2 && preview !== null ? 2 : 1;
     const draftQuestions = Array.isArray(parsed.draftQuestions)
       ? parsed.draftQuestions.filter(isPreviewQuestion)

@@ -73,6 +73,17 @@ function medianOf(sortedValues: number[]): number | null {
 }
 
 export function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
+  if (result?.assessment_status === "reopened" || result?.reopened) {
+    return (
+      <Badge
+        variant="outline"
+        className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+      >
+        待补答
+        {result.pending_amendment_count ? ` (${result.pending_amendment_count})` : ""}
+      </Badge>
+    );
+  }
   if (result?.score != null) {
     if (result.score < 60) {
       return (
@@ -152,6 +163,7 @@ export function GradesPage({
         gradedScores: number[];
         average: number | null;
         hasMissing: boolean;
+        hasReopened: boolean;
         hasPendingOrAttention: boolean;
       }
     >();
@@ -160,10 +172,11 @@ export function GradesPage({
       let submittedCount = 0;
       const gradedScores: number[] = [];
       let hasMissing = false;
+      let hasReopened = false;
       let hasPendingOrAttention = false;
       for (const a of d.activities) {
         const res = a.results[s.id];
-        if (!res || (!res.assessment_status && res.score == null)) {
+        if (!res || (!res.assessment_status && !res.reopened && res.score == null)) {
           hasMissing = true;
           continue;
         }
@@ -172,7 +185,10 @@ export function GradesPage({
           continue;
         }
         submittedCount += 1;
-        if (res.score != null) {
+        if (res.assessment_status === "reopened" || res.reopened) {
+          hasReopened = true;
+          hasPendingOrAttention = true;
+        } else if (res.score != null) {
           gradedScores.push(res.score);
         } else if (
           res.assessment_status === "grading" ||
@@ -192,6 +208,7 @@ export function GradesPage({
         gradedScores,
         average,
         hasMissing,
+        hasReopened,
         hasPendingOrAttention,
       });
     }
@@ -208,6 +225,7 @@ export function GradesPage({
         submittedPairs: 0,
         expectedPairs: 0,
         gradingCount: 0,
+        reopenedCount: 0,
         attentionCount: 0,
         sortedDistScores: [] as number[],
         meanScore: null as number | null,
@@ -227,6 +245,7 @@ export function GradesPage({
     let submittedPairs = 0;
     let expectedPairs: number;
     let gradingCount = 0;
+    let reopenedCount = 0;
     let attentionCount = 0;
     const distributionScores: number[] = [];
     let missingStudentsInDist = 0;
@@ -238,13 +257,16 @@ export function GradesPage({
         if (
           !res ||
           (res.score == null &&
+            !res.reopened &&
             (!res.assessment_status || res.assessment_status === "draft"))
         ) {
           missingStudentsInDist += 1;
           continue;
         }
         submittedPairs += 1;
-        if (res.score != null) {
+        if (res.assessment_status === "reopened" || res.reopened) {
+          reopenedCount += 1;
+        } else if (res.score != null) {
           distributionScores.push(res.score);
         } else if (res.assessment_status === "grading") {
           gradingCount += 1;
@@ -264,6 +286,7 @@ export function GradesPage({
         }
         for (const a of d.activities) {
           const res = a.results[s.id];
+          if (res?.assessment_status === "reopened" || res?.reopened) reopenedCount += 1;
           if (res?.assessment_status === "grading") gradingCount += 1;
           if (res?.assessment_status === "attention") attentionCount += 1;
         }
@@ -339,6 +362,7 @@ export function GradesPage({
       submittedPairs,
       expectedPairs,
       gradingCount,
+      reopenedCount,
       attentionCount,
       sortedDistScores,
       meanScore,
@@ -368,9 +392,10 @@ export function GradesPage({
         const st = studentStats.get(s.id);
         if (gradeFilter === "missing") return Boolean(st?.hasMissing);
         if (gradeFilter === "below60") return st?.average != null && st.average < 60;
+        if (gradeFilter === "reopened") return Boolean(st?.hasReopened);
         if (gradeFilter === "attention") return Boolean(st?.hasPendingOrAttention);
         if (gradeFilter === "passed_all") {
-          return !st?.hasMissing && st?.average != null && st.average >= 60;
+          return !st?.hasMissing && !st?.hasReopened && st?.average != null && st.average >= 60;
         }
         return true;
       })
@@ -421,6 +446,7 @@ export function GradesPage({
     submittedPairs,
     expectedPairs,
     gradingCount,
+    reopenedCount,
     attentionCount,
     sortedDistScores,
     meanScore,
@@ -477,7 +503,7 @@ export function GradesPage({
     <div className="space-y-4">
       <PageHeader
         title="学生成绩"
-        description="汇总本班单元测验交卷情况、分数段分布与学生个人成绩档案。"
+        description="汇总本班章节测验交卷情况、待补答/判卷状态、分数段分布与学生个人成绩档案。"
       >
         <div className="flex flex-wrap items-center gap-2">
           {d.activities.length > 0 && d.students.length > 0 && (
@@ -556,9 +582,9 @@ export function GradesPage({
         <div className="grid gap-4 lg:grid-cols-12">
           <Card className="min-w-0 lg:col-span-5">
             <CardHeader className="border-b">
-              <CardTitle>测验成绩统计</CardTitle>
+              <CardTitle>正式考核成绩统计</CardTitle>
               <CardDescription>
-                按在班正式学生统计；未交与待判定试卷不按 0 分混入已判平均分。
+                仅统计章节测验成绩；未交、待补答与待判定试卷不按 0 分混入已判平均分。
               </CardDescription>
               {d.activities.length > 1 && (
                 <CardAction className="max-w-[200px] sm:max-w-[240px]">
@@ -634,7 +660,7 @@ export function GradesPage({
                 </div>
               </div>
 
-              {(gradingCount > 0 || attentionCount > 0) && (
+              {(gradingCount > 0 || reopenedCount > 0 || attentionCount > 0) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
                   <span className="inline-flex items-center gap-1.5">
                     <AlertTriangle
@@ -642,9 +668,13 @@ export function GradesPage({
                       aria-hidden="true"
                     />
                     <span>
-                      {attentionCount > 0 ? `评测异常 ${attentionCount} 份` : ""}
-                      {attentionCount > 0 && gradingCount > 0 ? " · " : ""}
-                      {gradingCount > 0 ? `待判定 ${gradingCount} 份` : ""}
+                      {[
+                        attentionCount > 0 ? `评测异常 ${attentionCount} 份` : null,
+                        reopenedCount > 0 ? `待补答 ${reopenedCount} 份` : null,
+                        gradingCount > 0 ? `待判定 ${gradingCount} 份` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </span>
                   {onOpenJudge && (
@@ -732,8 +762,9 @@ export function GradesPage({
             >
               <option value="all">全部成绩状态</option>
               <option value="missing">有未交测验</option>
+              <option value="reopened">含待补答（改题重发）</option>
               <option value="below60">均分低于 60 分</option>
-              <option value="attention">含待判定或异常</option>
+              <option value="attention">含待补答 / 待判定 / 异常</option>
               <option value="passed_all">全部已交且及格</option>
             </SelectField>
             <SelectField
@@ -792,7 +823,7 @@ export function GradesPage({
                 {d.activities.map((a) => {
                   const meta = [
                     a.kind ? (taskKindLabels[a.kind] ?? a.kind) : null,
-                    a.required !== undefined ? (a.required ? "必做" : "选做") : null,
+                    "章节测验",
                     a.opened === false ? "尚未开放" : null,
                   ]
                     .filter(Boolean)

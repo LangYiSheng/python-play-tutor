@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, ChevronDown, ChevronUp } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ function SwapCandidateRow({
               {kp}
             </Badge>
           ))}
+          <QuestionUsageBadges source={candidate} prefix="已用于" compact />
         </div>
         <div className="flex items-center gap-1.5">
           <Button

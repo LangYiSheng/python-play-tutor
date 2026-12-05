@@ -33,8 +33,8 @@ import { MaterialWorkspace } from "./material-workspace";
 
 type MaterialsPayload = Material[] | { items: Material[]; total: number; page: number };
 
-function AttachMaterial({ courseId, chapter, materials, onClose, onAttached }: {
-  courseId: number; chapter: Chapter; materials: Material[]; onClose: () => void; onAttached: () => void;
+function AttachMaterial({ chapter, materials, onClose, onAttached }: {
+  chapter: Chapter; materials: Material[]; onClose: () => void; onAttached: () => void;
 }) {
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,9 +45,14 @@ function AttachMaterial({ courseId, chapter, materials, onClose, onAttached }: {
     if (!choice || busy) return;
     setBusy(true);
     setError("");
+    const targetMaterial = choices.find((m) => String(m.id) === choice);
+    const taskRole =
+      targetMaterial && ["pdf", "presentation"].includes(targetMaterial.kind)
+        ? "optional"
+        : "reference";
     try {
-      await api.put(scoped(`/teacher/chapters/${chapter.id}/material-tasks/${choice}`, courseId), {
-        required: false, rule: {}, order_index: materials.length + 1,
+      await api.put(`/teacher/chapters/${chapter.id}/material-tasks/${choice}`, {
+        task_role: taskRole, rule: {}, order_index: materials.length + 1,
       });
       onAttached();
     } catch (cause) {
@@ -79,13 +84,20 @@ function AttachMaterial({ courseId, chapter, materials, onClose, onAttached }: {
 function parseCoursewareRouteParams(search: string): {
   materialId: number | null;
   pageNo: number | null;
+  tab: CoursewareTourTarget | null;
 } {
   const params = new URLSearchParams(search);
   const rawMaterial = Number(params.get("material"));
   const rawPage = Number(params.get("page"));
+  const rawTab = params.get("tab");
+  const tab: CoursewareTourTarget | null =
+    rawTab === "source" || rawTab === "script" || rawTab === "voice" || rawTab === "inserted"
+      ? rawTab
+      : null;
   return {
     materialId: Number.isSafeInteger(rawMaterial) && rawMaterial > 0 ? rawMaterial : null,
     pageNo: Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : null,
+    tab,
   };
 }
 
@@ -480,14 +492,14 @@ function CoursewareInner({
   }, []);
 
   useEffect(() => {
-    const { materialId, pageNo } = parseCoursewareRouteParams(urlSearch);
+    const { materialId, pageNo, tab } = parseCoursewareRouteParams(urlSearch);
     if (!materialId) {
       appliedDeepLinkRef.current = null;
       cancelledPreviewForLinkRef.current = null;
       setMissingMaterialNotice(null);
       return;
     }
-    const linkKey = `${courseId}:${materialId}:${pageNo ?? ""}:${urlSearch}`;
+    const linkKey = `${courseId}:${materialId}:${pageNo ?? ""}:${tab ?? ""}:${urlSearch}`;
     if (appliedDeepLinkRef.current === linkKey) return;
     if (cancelledPreviewForLinkRef.current !== linkKey) {
       cancelledPreviewForLinkRef.current = linkKey;
@@ -507,7 +519,11 @@ function CoursewareInner({
     appliedDeepLinkRef.current = linkKey;
     cancelPreviewRequest();
     setMissingMaterialNotice(null);
-    setRequestedTab(null);
+    if (tab && ["pdf", "presentation"].includes(target.kind)) {
+      setRequestedTab((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+    } else {
+      setRequestedTab(null);
+    }
     setSelectedMaterialId(target.id);
     if (target.chapter_ids[0] !== undefined) {
       setSelectedChapterId(target.chapter_ids[0]);
@@ -827,6 +843,11 @@ function CoursewareInner({
                       >
                         {m.title}
                         <span className="ml-2 text-xs font-normal text-muted-foreground">{materialKindLabel(m.kind)}</span>
+                        {!["pdf", "presentation"].includes(m.kind) && (
+                          <Badge variant="outline" className="ml-2 h-4.5 px-1.5 text-[10px] font-normal text-muted-foreground">
+                            参考资料 · 不计星
+                          </Badge>
+                        )}
                       </button>
                       <div className="flex items-center gap-1">
                         <Button size="sm" variant="outline" onClick={() => openMaterial(m)}>
@@ -878,7 +899,7 @@ function CoursewareInner({
         />
       )}
       <MaterialDialog editor={editor} course={course} />
-      {attachChapter && <AttachMaterial courseId={courseId} chapter={attachChapter} materials={materials}
+      {attachChapter && <AttachMaterial chapter={attachChapter} materials={materials}
         onClose={() => setAttachChapter(null)} onAttached={() => { setAttachChapter(null); reloadAll(); }} />}
       {previewData && (
         <MaterialViewer

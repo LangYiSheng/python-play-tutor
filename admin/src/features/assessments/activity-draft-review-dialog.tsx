@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckCheck, CheckCircle2, ChevronDown, ChevronUp } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -92,6 +93,7 @@ function DraftReviewRow({
               {kp}
             </Badge>
           ))}
+          <QuestionUsageBadges source={item} prefix="已用于" compact />
         </div>
         <div className="flex items-center gap-1.5">
           <Button

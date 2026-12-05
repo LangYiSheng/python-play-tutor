@@ -51,6 +51,7 @@ export interface Chapter {
   title: string;
   order_index: number;
   owner_id: number | null;
+  boss_star_threshold?: number | null;
   map_mode?: ChapterMapMode;
   map_config?: ChapterMapConfig | null;
   map_revision?: number;
@@ -75,12 +76,45 @@ export interface Point {
   content: Record<string, unknown>;
   owner_id: number | null;
 }
+export type ObjectivePracticeKind = Exclude<QuestionKind, "python">;
+export type MaterialTaskRole = "required" | "optional" | "reference";
+
+export interface ReadingTaskRule {
+  scope?: "all" | "range" | "count";
+  start_page?: number;
+  end_page?: number;
+  count?: number;
+  minimum_seconds?: number;
+}
+
+export interface ChapterMaterialTask {
+  material_id: number;
+  title: string;
+  kind: string;
+  task_role: MaterialTaskRole;
+  rule: ReadingTaskRule;
+  order_index: number;
+  inline_exercise_count?: number;
+  inline_question_count?: number;
+  has_inline_exercises?: boolean;
+  page_count?: number;
+}
+
+export interface AssessmentAmendmentSummary {
+  affected_students: number;
+  reopened_students: number;
+  recalculated_students: number;
+  draft_students: number;
+  added_count: number;
+  modified_count: number;
+  removed_count: number;
+}
+
 export interface Activity {
   id: string;
   chapter_id: number;
   title: string;
   kind: "lesson" | "reading" | "practice" | "assessment";
-  resources: ActivityResource[];
   npc_key: string | null;
   assistant_allowed: boolean;
   knowledge_point_ids: number[];
@@ -95,7 +129,7 @@ export interface Activity {
 export interface PracticeGoal {
   knowledge_point_id: number;
   total: number;
-  by_kind: Partial<Record<QuestionKind, number>>;
+  by_kind: Partial<Record<ObjectivePracticeKind, number>>;
 }
 export interface PracticeRules {
   goals: PracticeGoal[];
@@ -116,7 +150,23 @@ export interface Material {
   owner_id: number | null;
   has_file?: boolean;
 }
-export interface Question {
+export interface QuestionUsageRef {
+  kind: "assessment" | "practice" | "inserted_page";
+  id: string;
+  title: string;
+  chapter_id: number | null;
+  material_id: number | null;
+  after_page_no: number | null;
+}
+
+export interface QuestionUsageFields {
+  usages: QuestionUsageRef[];
+  used_in_assessment: boolean;
+  used_in_practice: boolean;
+  used_in_inserted_page: boolean;
+}
+
+export interface Question extends QuestionUsageFields {
   interactive?: InteractiveSource | null;
   hints?: string[];
   starter_code?: string;
@@ -134,24 +184,20 @@ export interface Question {
   chapter_ids: number[];
   knowledge_point_ids: number[];
   owner_id: number | null;
+  content_revision?: number;
+  activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 
-export type QuestionCandidate = Pick<Question, "id" | "title" | "kind" | "status" | "owner_id" | "knowledge_point_ids"> & {
-  has_samples: boolean;
-  prompt_preview?: string;
-  difficulty?: string | null;
-  coding_type?: string | null;
-  usage?: string | null;
-  used_in_assessment?: boolean;
-  used_in_practice?: boolean;
-};
-
-export interface ActivityResource {
-  material_id: number;
-  required: boolean;
-  learning: {
-    reading?: { scope: "all" | "range" | "pages"; start_page?: number; end_page?: number; page_ids?: number[] };
-    video?: { minimum_seconds?: number; segments?: { start_seconds: number; end_seconds: number; label: string }[] };
-    highlights?: { pages?: { start_page: number; end_page: number; label: string }[]; video?: { start_seconds: number; end_seconds: number; label: string }[] };
+export type QuestionCandidate = Pick<
+  Question,
+  "id" | "title" | "kind" | "status" | "owner_id" | "knowledge_point_ids" | "activities"
+> &
+  QuestionUsageFields & {
+    has_samples: boolean;
+    conflicts_with_practice?: boolean;
+    conflicts_with_assessment?: boolean;
+    prompt_preview?: string;
+    difficulty?: string | null;
+    coding_type?: string | null;
+    usage?: string | null;
   };
-}

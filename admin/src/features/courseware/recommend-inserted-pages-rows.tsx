@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,6 @@ import {
 export interface RecommendKnowledgePointRowProps {
   state: KpDraftState;
   checked: boolean;
-  defaultRequired: boolean;
   canUseAi: boolean;
   busy: boolean;
   aiTriggerDisabled: boolean;
@@ -50,13 +50,12 @@ export interface RecommendKnowledgePointRowProps {
   onReplaceQuestion: (kpId: number, index: number) => void;
   onRemoveQuestion: (kpId: number, index: number) => void;
   onFillEmptyFromBank: (kpId: number) => void;
-  onTriggerSingleAi: (rec: InsertedPageRecommendation, defaultRequired: boolean) => void;
+  onTriggerSingleAi: (rec: InsertedPageRecommendation) => void;
 }
 
 export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointRow({
   state,
   checked,
-  defaultRequired,
   canUseAi,
   busy,
   aiTriggerDisabled,
@@ -79,7 +78,7 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
   const effectiveBankTotal = Math.max(rec.available_ready_count ?? 0, candidatePool.length);
   const showSingleAiSupplement =
     rec.needs_ai_generation || effectiveBankTotal < state.targetCount;
-  const fields = pageFields(rec, defaultRequired);
+  const fields = pageFields(rec);
   const sec = rec.section?.trim() ? cleanGraphLabel(rec.section) : "";
 
   function renderAiTriggerButton(label: string) {
@@ -99,7 +98,7 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
         disabled={!canUseAi || aiTriggerDisabled || rec.ambiguous_existing_pages}
         title={!canUseAi ? NO_CHAPTER_AI_HINT : undefined}
         onClick={() => {
-          onTriggerSingleAi(recWithCurrentBank, defaultRequired);
+          onTriggerSingleAi(recWithCurrentBank);
         }}
       >
         <Sparkles /> {label}
@@ -271,6 +270,14 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
                       <span className="ml-2 text-muted-foreground">{itemPrompt}</span>
                     )}
                   </div>
+                  {item.type === "bank" && (
+                    <QuestionUsageBadges
+                      source={item.question}
+                      prefix="已用于"
+                      compact
+                      className="shrink-0"
+                    />
+                  )}
                   <div className="flex shrink-0 items-center gap-1">
                     <span className="inline-flex" title={!canReplace ? replaceTooltip : undefined}>
                       <Button

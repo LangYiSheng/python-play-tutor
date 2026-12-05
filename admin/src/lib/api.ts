@@ -70,6 +70,15 @@ export const api = {
   upload: <T>(p: string, b: FormData) =>
     request<T>(p, { method: "POST", body: b }),
 };
+export function updateChapterProgression(
+  chapterId: number,
+  bossStarThreshold: number | null,
+) {
+  return api.put<{ boss_star_threshold: number | null }>(
+    `/teacher/chapters/${chapterId}/progression`,
+    { boss_star_threshold: bossStarThreshold },
+  );
+}
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "操作失败，请重试";
 function toAbortError(signal?: AbortSignal): Error {

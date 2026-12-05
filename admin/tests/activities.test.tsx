@@ -1,10 +1,31 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LearningTasks } from "../src/features/activities/activities-page";
+import { formatAmendmentSummary } from "../src/features/activities/use-editor";
+import { render } from "./render-with-toasts";
 
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
 afterEach(() => vi.unstubAllGlobals());
+
+async function clickCreateTask(
+  user: ReturnType<typeof userEvent.setup>,
+  name: "新增客观题练习" | "新增编程题练习" | "新增测验",
+) {
+  const trigger = await screen.findByRole("button", { name: "新增任务" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await user.click(trigger);
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
+async function clickRowMoreAction(
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+  action: "选题" | "删除",
+) {
+  await user.click(await screen.findByRole("button", { name: `更多操作：${title}` }));
+  await user.click(await screen.findByRole("menuitem", { name: action }));
+}
 
 it("creates a chapter-scoped practice draft and preserves goals after a rejected publication", async () => {
   const writes: Record<string, unknown>[] = [];
@@ -31,34 +52,32 @@ it("creates a chapter-scoped practice draft and preserves goals after a rejected
   const user = userEvent.setup();
   render(<LearningTasks courseId={7}/>);
   await user.click(await screen.findByRole("button", {name:"第二章"}));
-  expect(screen.getByText("本章暂无活动")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "选题章节测验" })).not.toBeInTheDocument();
+  expect(screen.getByText("本章还没有学习任务")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "更多操作：章节测验" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", {name:"第一章"}));
-  const create = await screen.findByRole("button", { name: "新增客观题练习" });
-  await waitFor(() => expect(create).toBeEnabled());
-  await user.click(create);
+  await clickCreateTask(user, "新增客观题练习");
   const title = screen.getByRole("textbox", { name: "活动名称" });
   expect(title).toHaveValue("第一章 客观题练习");
   await user.clear(title);
   await user.type(title, "变量练习");
-  expect(screen.getByRole("radio", { name: "按知识点出题" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "知识点练习" })).toBeChecked();
   await user.click(screen.getByRole("tab", { name: "知识点目标" }));
   expect(screen.queryByRole("checkbox", { name: "循环" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("checkbox", { name: "变量" }));
-  await user.clear(screen.getByRole("spinbutton", { name: /答对总数/ }));
-  await user.type(screen.getByRole("spinbutton", { name: /答对总数/ }), "3");
+  await user.clear(screen.getByRole("spinbutton", { name: /每轮出题数/ }));
+  await user.type(screen.getByRole("spinbutton", { name: /每轮出题数/ }), "3");
   await user.type(screen.getByRole("spinbutton", { name: /填空题至少/ }), "1");
   await user.click(screen.getByRole("checkbox", { name: "表达式" }));
-  expect(screen.getAllByRole("spinbutton", { name: /答对总数/ })).toHaveLength(1);
+  expect(screen.getAllByRole("spinbutton", { name: /每轮出题数/ })).toHaveLength(1);
   expect(screen.getByRole("spinbutton", { name: /交互练习题至少/ })).toBeVisible();
-  expect(screen.getByRole("spinbutton", { name: /答对总数/ })).toHaveValue(1);
+  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(1);
   await user.click(screen.getByRole("button", { name: "应用到已选 2 个知识点" }));
-  expect(screen.getByRole("spinbutton", { name: /答对总数/ })).toHaveValue(2);
+  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(2);
   await user.click(screen.getByRole("button", { name: "变量" }));
-  expect(screen.getByRole("spinbutton", { name: /答对总数/ })).toHaveValue(2);
+  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(2);
   expect(screen.getByRole("checkbox", { name: "表达式" })).toBeChecked();
   await user.click(screen.getByRole("checkbox", { name: "表达式" }));
-  expect(screen.getByText("按此目标至少需要 2 道不同题目，当前还缺 2 道。")).toBeVisible();
+  expect(screen.getByText("按此配额每轮至少需要 2 道不同题目，当前还缺 2 道。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(await screen.findByText("变量缺少可用编程题")).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "活动信息" }));
@@ -71,7 +90,7 @@ it("creates a chapter-scoped practice draft and preserves goals after a rejected
     kind: "practice", chapter_id: 1, published: false, knowledge_point_ids: [11],
     practice_rules: { goals: [{ knowledge_point_id: 11, total: 2, by_kind: { fill: 1 } }] },
   });
-  await user.click(await screen.findByRole("button", { name: "选题章节测验" }));
+  await clickRowMoreAction(user, "章节测验", "选题");
   expect(await screen.findByRole("checkbox", { name: "仅私有用例" })).toBeEnabled();
   expect(screen.queryByRole("checkbox", { name: "水果索引" })).not.toBeInTheDocument();
 });
@@ -94,7 +113,7 @@ it("selects shared and untagged questions once and saves their final positions w
   }));
   const user = userEvent.setup();
   render(<LearningTasks courseId={7}/>);
-  await user.click(await screen.findByRole("button", {name: "选题固定题单"}));
+  await clickRowMoreAction(user, "固定题单", "选题");
   await user.click(screen.getByRole("checkbox", {name: "B 变量题"}));
   await user.click(within(screen.getByRole("region", {name: "本章知识点"})).getByRole("button", {name: /表达式/}));
   expect(screen.getByRole("checkbox", {name: "B 变量题"})).toBeChecked();
@@ -127,12 +146,14 @@ it("defaults programming practice to a fixed list and shows chapter-wide preview
   }));
   const user = userEvent.setup();
   render(<LearningTasks courseId={7}/>);
-  await user.click(await screen.findByRole("button", {name:"新增测验"}));
+  await clickCreateTask(user, "新增测验");
   expect(screen.getByRole("textbox", {name:"活动名称"})).toHaveValue("基础 测验");
   await user.click(screen.getByRole("button", {name:"取消"}));
-  await user.click(screen.getByRole("button", {name:"新增编程题练习"}));
+  await clickCreateTask(user, "新增编程题练习");
   expect(screen.getByRole("textbox", {name:"活动名称"})).toHaveValue("基础 编程题练习");
-  expect(screen.getByRole("radio", {name:"固定题单"})).toBeChecked();
+  expect(screen.queryByRole("radio", {name:"知识点练习"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio", {name:"固定题单"})).not.toBeInTheDocument();
+  expect(screen.getByText(/按公开样例通过率计星，不涉隐藏用例/)).toBeVisible();
   expect(screen.queryByText("显示顺序")).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", {name:"选择编程题"}));
   expect(screen.getByText("程序改错")).toBeVisible();
@@ -154,14 +175,14 @@ it("previews cascading impact, requires an explicit confirmation, and refreshes 
   }));
   const user = userEvent.setup();
   render(<LearningTasks courseId={7}/>);
-  await user.click(await screen.findByRole("button", { name: "删除综合复习" }));
+  await clickRowMoreAction(user, "综合复习", "删除");
   expect(await within(screen.getByRole("dialog")).findByText("一起删除（1）")).toBeVisible();
   await user.click(screen.getByRole("button", {name: "取消"}));
   expect(calls).toHaveLength(0);
-  await user.click(screen.getByRole("button", {name: "删除综合复习"}));
+  await clickRowMoreAction(user, "综合复习", "删除");
   await waitFor(() => expect(screen.getByRole("button", {name: "确认级联删除"})).toBeEnabled());
   await user.click(screen.getByRole("button", {name: "确认级联删除"}));
-  expect(await screen.findByText("本章暂无活动")).toBeVisible();
+  expect(await screen.findByText("本章还没有学习任务")).toBeVisible();
   expect(calls).toEqual([{confirmation: "综合复习", confirmed: true}]);
 });
 
@@ -182,13 +203,13 @@ it("creates a fixed practice and switches an existing goal practice back to a fi
   const user = userEvent.setup();
   render(<LearningTasks courseId={7}/>);
   await user.click(await screen.findByRole("button", { name: "编辑变量目标" }));
-  expect(screen.getByRole("radio", { name: "按知识点出题" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "知识点练习" })).toBeChecked();
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
   expect(screen.getByRole("combobox", { name: "发布状态" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await user.click(screen.getByRole("button", { name: "新增客观题练习" }));
-  expect(screen.getByRole("radio", {name:"按知识点出题"})).toBeChecked();
+  await clickCreateTask(user, "新增客观题练习");
+  expect(screen.getByRole("radio", {name:"知识点练习"})).toBeChecked();
   await user.type(screen.getByRole("textbox", { name: "活动名称" }), "固定练习");
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
@@ -215,49 +236,127 @@ it("counts the class teacher's practice pool when an administrator creates an ac
   const user = userEvent.setup();
   render(<LearningTasks courseId={32}/>);
   await user.click(await screen.findByRole("button", {name:"第一章"}));
-  const create = await screen.findByRole("button", { name: "新增客观题练习" });
-  await waitFor(() => expect(create).toBeEnabled());
-  await user.click(create);
+  await clickCreateTask(user, "新增客观题练习");
   await user.click(screen.getByRole("tab", { name: "知识点目标" }));
   await user.click(screen.getByRole("checkbox", { name: "变量" }));
-  expect(screen.getByRole("spinbutton", { name: /答对总数/ })).toHaveAccessibleName(/可用 2 题/);
+  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveAccessibleName(/可用 2 题/);
 });
 
-it("keeps required reading and advanced rules scoped to the selected chapter", async () => {
+it("manages chapter material roles, reading rules, reference foldout, and chapter star threshold", async () => {
   history.replaceState({}, "", "/teacher/activities?course=7&chapter=1");
-  const chapters = [{id:1,title:"第一章"}, {id:2,title:"第二章"}];
-  const makeTask = () => ({ material_id:9, title:"共用课件", kind:"pdf", required:false, rule:{}, order_index:1 });
-  const tasks = [makeTask(), makeTask()];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith("/catalog")) return json({chapters, activities:[], knowledge_points:[]});
-    const match = /\/chapters\/(1|2)\/material-tasks(\/9)?$/.exec(url);
-    if (!match) throw Error(url);
-    const index = Number(match[1]) - 1;
-    if (match[2] && init.method === "PUT") {
-      Object.assign(tasks[index], JSON.parse(String(init.body)));
-      return json(tasks[index]);
+  const chapters = [
+    { id: 1, title: "第一章", boss_star_threshold: null as number | null },
+    { id: 2, title: "第二章", boss_star_threshold: null as number | null },
+  ];
+  const makeTask = () => ({ material_id: 9, title: "共用课件", kind: "pdf", task_role: "optional", rule: {}, order_index: 1 });
+  const refVideo = { material_id: 19, title: "演示视频", kind: "video", task_role: "reference", rule: {}, order_index: 2 };
+  const tasks = [[makeTask(), refVideo], [makeTask()]];
+  const progressionPuts: { url: string; body: Record<string, unknown> }[] = [];
+
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/catalog")) return json({ chapters, activities: [], knowledge_points: [] });
+    const progMatch = /\/teacher\/chapters\/(1|2)\/progression$/.exec(url);
+    if (progMatch && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as { boss_star_threshold: number | null };
+      progressionPuts.push({ url, body });
+      chapters[Number(progMatch[1]) - 1]!.boss_star_threshold = body.boss_star_threshold;
+      return json(body);
     }
-    return json({items:[tasks[index]]});
+    const saveMatch = /\/teacher\/chapters\/(1|2)\/material-tasks\/9$/.exec(url);
+    if (saveMatch && init?.method === "PUT") {
+      const idx = Number(saveMatch[1]) - 1;
+      Object.assign(tasks[idx]![0]!, JSON.parse(String(init.body)));
+      return json(tasks[idx]![0]);
+    }
+    const listMatch = /\/chapters\/(1|2)\/material-tasks$/.exec(url);
+    if (listMatch) {
+      return json({ items: tasks[Number(listMatch[1]) - 1] });
+    }
+    throw Error(url);
   }));
+
   const user = userEvent.setup();
-  render(<LearningTasks courseId={7}/>);
-  const required = () => screen.findByRole("checkbox", { name:"共用课件必读" });
-  expect(screen.queryByRole("button", {name:"上传资料"})).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", {name:"关联已有资料"})).not.toBeInTheDocument();
-  await user.click(await required());
-  expect(await screen.findByText("读完整份")).toBeVisible();
-  await user.click(screen.getByRole("button", { name:"共用课件高级设置" }));
+  render(<LearningTasks courseId={7} />);
+  const roleButton = (roleLabel: "必做" | "选做") =>
+    screen.findByRole("button", { name: `共用课件任务角色：${roleLabel}，点击修改` });
+  expect(screen.queryByRole("button", { name: "上传资料" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "关联已有资料" })).not.toBeInTheDocument();
+
+  // Video reference material is folded in 参考资料 without task controls or repeated per-row hint
+  const refTrigger = await screen.findByRole("button", { name: /参考资料/ });
+  expect(refTrigger).toHaveTextContent("仅在图书馆展示，不计星");
+  expect(screen.queryByRole("button", { name: "演示视频阅读要求" })).not.toBeInTheDocument();
+  await user.click(refTrigger);
+  expect(await screen.findByText("演示视频")).toBeVisible();
+  expect(screen.getAllByText("仅在图书馆展示，不计星")).toHaveLength(1);
+
+  // Compact threshold bar shows saved status and star rules popover without Boss / formula jargon
+  const thresholdBar = screen.getByRole("region", { name: "章节星级门槛" });
+  expect(thresholdBar).toHaveTextContent("无必做计星");
+  expect(thresholdBar).toHaveTextContent("必做 0 · 选做 1 · 测验 0");
+  expect(screen.queryByText(/Boss/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/必做未完成不会拦截学生/)).not.toBeInTheDocument();
+
+  // Star rules popover reflects exact backend rules for courseware, objective practice, and programming practice
+  await user.click(screen.getByRole("button", { name: "查看计星规则" }));
+  expect(await screen.findByText(/客观题练习：整轮结算按答对比例/)).toBeVisible();
+  expect(screen.getByText(/编程题练习：按各题最高公开样例通过率的均值/)).toBeVisible();
+  expect(screen.getByText(/多题拿 1★ 须至少完整通过 1 题/)).toBeVisible();
+  await user.keyboard("{Escape}");
+
+  // Switch PDF from optional -> required via RoleMenu and verify threshold bar updates live (K=1 -> 2/3★)
+  await user.click(await roleButton("选做"));
+  await user.click(await screen.findByRole("menuitemradio", { name: "必做" }));
+  await waitFor(() => expect(thresholdBar).toHaveTextContent("2/3★"));
+  expect(thresholdBar).toHaveTextContent("必做 1 · 选做 0 · 测验 0");
+  expect(screen.getByRole("link", { name: "添加小测" })).toHaveAttribute(
+    "href",
+    "/teacher/courseware?course=7&material=9&tab=inserted",
+  );
+
+  // Courseware overflow menu preserves 管理随堂小测 link
+  await user.click(screen.getByRole("button", { name: "更多操作：共用课件" }));
+  expect(await screen.findByRole("menuitem", { name: "管理随堂小测" })).toHaveAttribute(
+    "href",
+    "/teacher/courseware?course=7&material=9&tab=inserted",
+  );
+  await user.keyboard("{Escape}");
+
+  // Configure custom reading seconds on PDF
+  await user.click(screen.getByRole("button", { name: "共用课件阅读要求" }));
   await user.clear(screen.getByLabelText("有效阅读秒数"));
   await user.type(screen.getByLabelText("有效阅读秒数"), "45");
-  await user.click(screen.getByRole("button", {name:"保存"}));
-  expect(await screen.findByText("读完整份，有效阅读 45 秒")).toBeVisible();
-  await user.click(screen.getByRole("button",{name:"第二章"}));
-  expect(await required()).not.toBeChecked();
-  await user.click(screen.getByRole("button",{name:"第一章"}));
-  expect(await required()).toBeChecked();
-  await user.click(await required());
-  await waitFor(() => expect(tasks[0].required).toBe(false));
-  expect(tasks[0].rule).toEqual({scope:"all",minimum_seconds:45});
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByText(/读完整份，有效阅读 45 秒/)).toBeVisible();
+
+  // Open threshold dialog, discard draft on cancel, then save 严格满星 = 3★ via PUT /teacher/chapters/1/progression
+  await user.click(screen.getByRole("button", { name: "调整门槛" }));
+  const thresholdDialog = await screen.findByRole("dialog", { name: "章节测验门槛" });
+  await user.click(within(thresholdDialog).getByRole("radio", { name: /严格满星/ }));
+  await user.click(within(thresholdDialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "章节测验门槛" })).not.toBeInTheDocument());
+  expect(thresholdBar).toHaveTextContent("2/3★");
+
+  await user.click(screen.getByRole("button", { name: "调整门槛" }));
+  const reopenDialog = await screen.findByRole("dialog", { name: "章节测验门槛" });
+  expect(within(reopenDialog).getByRole("radio", { name: /标准（2\/3）/ })).toBeChecked();
+  await user.click(within(reopenDialog).getByRole("radio", { name: /严格满星/ }));
+  await user.click(within(reopenDialog).getByRole("button", { name: "保存门槛" }));
+  await waitFor(() =>
+    expect(progressionPuts).toEqual([
+      { url: "/api/teacher/chapters/1/progression", body: { boss_star_threshold: 3 } },
+    ]),
+  );
+  await waitFor(() => expect(thresholdBar).toHaveTextContent("3/3★"));
+
+  // Chapter 2 keeps independent optional state; switching back to chapter 1 preserves required
+  await user.click(screen.getByRole("button", { name: "第二章" }));
+  expect(await roleButton("选做")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "第一章" }));
+  await user.click(await roleButton("必做"));
+  await user.click(await screen.findByRole("menuitemradio", { name: "选做" }));
+  await waitFor(() => expect(tasks[0]![0]!.task_role).toBe("optional"));
+  expect(tasks[0]![0]!.rule).toEqual({ scope: "all", minimum_seconds: 45 });
 });
 
 it("defaults PaperEditor to the special 全部 view, supports random draw, and links to 活动组卷", async () => {
@@ -293,7 +392,7 @@ it("defaults PaperEditor to the special 全部 view, supports random draw, and l
 
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
-  await user.click(await screen.findByRole("button", { name: "选题章节测验" }));
+  await clickRowMoreAction(user, "章节测验", "选题");
 
   const kpRegion = await screen.findByRole("region", { name: "本章知识点" });
   const allBtn = within(kpRegion).getByRole("button", { name: /全部/ });
@@ -337,8 +436,25 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   const candidates = [
     { id: "q-assess", title: "测验专用单选", kind: "single_choice", usage: "assessment" },
     { id: "q-practice", title: "练习专用单选", kind: "single_choice", usage: "practice" },
-    { id: "q-in-prac", title: "已在练习使用的题", kind: "single_choice", usage: "both", used_in_practice: true },
-    { id: "q-in-exam", title: "已在测验使用的题", kind: "single_choice", usage: "both", used_in_assessment: true },
+    {
+      id: "q-in-prac",
+      title: "已在练习使用的题",
+      kind: "single_choice",
+      usage: "both",
+      used_in_practice: true,
+      usages: [{ kind: "practice", id: "prac-1", title: "变量练习" }],
+    },
+    {
+      id: "q-in-exam",
+      title: "已在测验使用的题",
+      kind: "single_choice",
+      usage: "both",
+      used_in_assessment: true,
+      usages: [
+        { kind: "assessment", id: "exam-1", title: "第一章测验" },
+        { kind: "inserted_page", id: "ip-1", title: "变量课件", after_page_no: 3 },
+      ],
+    },
     { id: "q-common", title: "通用单选", kind: "single_choice", usage: "both" },
   ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
 
@@ -351,8 +467,8 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
 
-  // Assessment excludes usage=practice and used_in_practice=true, and shows 1-question conflict hint + 测验专用 badge
-  await user.click(await screen.findByRole("button", { name: "新增测验" }));
+  // Assessment excludes usage=practice and used_in_practice=true, and shows 1-question conflict hint + 测验专用 & usage badges
+  await clickCreateTask(user, "新增测验");
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
   expect(await screen.findByRole("checkbox", { name: "测验专用单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
@@ -360,13 +476,15 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   expect(screen.queryByRole("checkbox", { name: "练习专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在练习使用的题" })).not.toBeInTheDocument();
   expect(screen.getByText("测验专用")).toBeVisible();
+  expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
+  expect(screen.getByTitle("已用于随堂练习：变量课件（第 3 页后）")).toHaveTextContent("随堂练习");
   expect(screen.getByText("已自动排除 1 道本章练习互斥题目")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  // Objective practice (fixed) excludes usage=assessment and used_in_assessment=true, and shows 1-question conflict hint + 练习专用 badge
-  await user.click(screen.getByRole("button", { name: "新增客观题练习" }));
+  // Objective practice (fixed) excludes usage=assessment and used_in_assessment=true, and shows 1-question conflict hint + 练习专用 & usage badge
+  await clickCreateTask(user, "新增客观题练习");
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
   expect(await screen.findByRole("checkbox", { name: "练习专用单选" })).toBeVisible();
@@ -375,16 +493,19 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   expect(screen.queryByRole("checkbox", { name: "测验专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在测验使用的题" })).not.toBeInTheDocument();
   expect(screen.getByText("练习专用")).toBeVisible();
+  expect(screen.getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
   expect(screen.getByText("已自动排除 1 道本章测验互斥题目")).toBeVisible();
 });
 
-it("prompts for confirmation to clear existing records when modifying an assessment with attempts", async () => {
+it("explains localized amendment re-issue for Boss assessments and displays amendment_summary toast without clear-records dialog", async () => {
   const puts: Record<string, unknown>[] = [];
   const course = {
     chapters: [{ id: 1, title: "第一章" }],
     knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
     npcs: [],
     activities: [
+      { id: "prac-req", title: "必做练习", kind: "practice", practice_kind: "objective", chapter_id: 1, question_ids: [], published: true, required: true },
+      { id: "prac-opt", title: "选做练习", kind: "practice", practice_kind: "programming", chapter_id: 1, question_ids: [], published: true, required: false },
       { id: "exam-1", title: "第一章测验", kind: "assessment", chapter_id: 1, question_ids: ["q1"], published: true, required: true },
     ],
   };
@@ -395,66 +516,205 @@ it("prompts for confirmation to clear existing records when modifying an assessm
 
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body));
-      puts.push(body);
-      if (puts.length <= 2) {
-        return new Response(
-          JSON.stringify({
-            detail: {
-              code: "confirm_clear_records",
-              message: "该测验已有学生试卷记录，更换题集或顺序需先清除已有测验记录",
-              clear_records_token: puts.length === 1 ? "a".repeat(64) : "b".repeat(64),
-              classrooms: [{ id: 1, name: "教学一班" }],
-              stale: puts.length === 2,
-              student_count: puts.length === 1 ? 2 : 3,
-              attempt_count: 2,
-              submission_count: 0,
-              session_count: 0,
-              progress_count: 0,
-            },
-          }),
-          { status: 409, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (puts.length > 3) {
-        return new Response(JSON.stringify({ detail: "该活动在已归档或已删除班级中存在历史记录，为保护历史成绩不可清除；请新建活动" }),
-          { status: 409, headers: { "Content-Type": "application/json" } });
-      }
-      return json({ id: "exam-1" });
+      puts.push(JSON.parse(String(init.body)));
+      return json({
+        id: "exam-1",
+        amendment_summary: {
+          affected_students: 3,
+          reopened_students: 3,
+          recalculated_students: 0,
+          draft_students: 0,
+          added_count: 1,
+          modified_count: 0,
+          removed_count: 0,
+        },
+      });
     }
     if (url.includes("/catalog")) return json(course);
     if (url.includes("/question-candidates")) return json(candidates);
-    return json([]);
+    return json({ items: [] });
   }));
 
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
-  await user.click(await screen.findByRole("button", { name: "选题第一章测验" }));
+  expect(await screen.findByText("课件阅读")).toBeVisible();
+  expect(screen.getByText("练习")).toBeVisible();
+  expect(screen.getByText("章节测验")).toBeVisible();
+  expect(screen.getByText(/达到 2★ 后解锁/)).toBeVisible();
+  expect(screen.queryByText(/3K★/)).not.toBeInTheDocument();
+  expect(screen.getByText("测验 · 1 道题")).toBeVisible();
+  expect(screen.queryByText(/考核组/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Boss/)).not.toBeInTheDocument();
+
+  await clickRowMoreAction(user, "第一章测验", "选题");
+  expect(await screen.findByText(/局部重发变更题目，保留未变题的原答案与成绩/)).toBeVisible();
   await user.click(await screen.findByRole("checkbox", { name: "新测验题" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
 
-  const confirmDialog = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
-  expect(confirmDialog).toHaveTextContent("当前涉及 2 名学生、2 份试卷");
-  await user.click(within(confirmDialog).getByRole("button", { name: "清除已有记录并保存" }));
-
-  expect(await within(confirmDialog).findByRole("status")).toHaveTextContent("影响范围已更新");
-  expect(confirmDialog).toHaveTextContent("教学一班");
-  expect(confirmDialog).toHaveTextContent("当前涉及 3 名学生、2 份试卷、0 条提交");
-  await user.click(within(confirmDialog).getByRole("button", { name: "清除已有记录并保存" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull());
-  expect(puts).toHaveLength(3);
-  expect(puts[2]).toMatchObject({ clear_existing_records: true, clear_records_token: "b".repeat(64) });
+  await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]).not.toHaveProperty("clear_existing_records");
-  expect(puts[1]).toMatchObject({
-    question_ids: ["q1", "q2"],
-    clear_existing_records: true,
-    clear_records_token: "a".repeat(64),
-  });
+  expect(puts[0]).toMatchObject({ question_ids: ["q1", "q2"] });
+  expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull();
+  expect(
+    await screen.findByText(/测验变更（新增 1 题）：已为 3 名已交卷学生重发变更题（保留未变题答案与成绩）。/),
+  ).toBeVisible();
+});
 
-  await user.click(await screen.findByRole("button", { name: "选题第一章测验" }));
-  await user.click(await screen.findByRole("checkbox", { name: "新测验题" }));
+it("formats amendment_summary precisely across reopened, recalculated, draft-only, and zero-impact edits", () => {
+  expect(
+    formatAmendmentSummary({
+      affected_students: 5,
+      reopened_students: 2,
+      recalculated_students: 1,
+      draft_students: 2,
+      added_count: 1,
+      modified_count: 0,
+      removed_count: 1,
+    }),
+  ).toBe(
+    "测验变更（新增 1 题、移除 1 题）：已为 2 名已交卷学生重发变更题（保留未变题答案与成绩）；已为 1 名学生按剩余题自动重算成绩；已同步更新 2 份作答草稿。",
+  );
+
+  const recalcOnly = formatAmendmentSummary({
+    affected_students: 4,
+    reopened_students: 0,
+    recalculated_students: 4,
+    draft_students: 0,
+    added_count: 0,
+    modified_count: 0,
+    removed_count: 1,
+  });
+  expect(recalcOnly).toBe("测验变更（移除 1 题）：已为 4 名学生按剩余题自动重算成绩。");
+  expect(recalcOnly).not.toContain("待补答");
+  expect(recalcOnly).not.toContain("重发变更题");
+
+  const draftOnlyReorder = formatAmendmentSummary({
+    affected_students: 2,
+    reopened_students: 0,
+    recalculated_students: 0,
+    draft_students: 2,
+    added_count: 0,
+    modified_count: 0,
+    removed_count: 0,
+  });
+  expect(draftOnlyReorder).toBe("已同步更新 2 份作答草稿。");
+  expect(draftOnlyReorder).not.toContain("已交卷");
+  expect(draftOnlyReorder).not.toContain("待补答");
+
+  expect(
+    formatAmendmentSummary({
+      affected_students: 0,
+      reopened_students: 0,
+      recalculated_students: 0,
+      draft_students: 0,
+      added_count: 0,
+      modified_count: 0,
+      removed_count: 0,
+    }),
+  ).toBeNull();
+  expect(
+    formatAmendmentSummary({
+      affected_students: 2,
+      reopened_students: 0,
+      recalculated_students: 0,
+      draft_students: 0,
+      added_count: 1,
+      modified_count: 0,
+      removed_count: 0,
+    }),
+  ).toBeNull();
+  expect(formatAmendmentSummary(null)).toBeNull();
+});
+
+it("shows recalculated, draft-only, and plain save toasts cleanly and saves fixed practice edits without 409 clear-records", async () => {
+  const puts: { url: string; body: Record<string, unknown> }[] = [];
+  const summaries = [
+    {
+      affected_students: 2,
+      reopened_students: 0,
+      recalculated_students: 2,
+      draft_students: 0,
+      added_count: 0,
+      modified_count: 0,
+      removed_count: 1,
+    },
+    {
+      affected_students: 3,
+      reopened_students: 0,
+      recalculated_students: 0,
+      draft_students: 3,
+      added_count: 0,
+      modified_count: 0,
+      removed_count: 0,
+    },
+    {
+      affected_students: 0,
+      reopened_students: 0,
+      recalculated_students: 0,
+      draft_students: 0,
+      added_count: 0,
+      modified_count: 0,
+      removed_count: 0,
+    },
+  ];
+  let examPutIndex = 0;
+
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      { id: "fixed-prac", title: "固定练习", kind: "practice", practice_kind: "objective", chapter_id: 1, question_ids: ["p1"], published: true, required: true },
+      { id: "exam-1", title: "第一章测验", kind: "assessment", chapter_id: 1, question_ids: ["q1", "q2"], published: true, required: true },
+    ],
+  };
+  const candidates = [
+    { id: "p1", title: "固定练习题一", kind: "single_choice", usage: "practice" },
+    { id: "p2", title: "固定练习题二", kind: "single_choice", usage: "practice" },
+    { id: "q1", title: "测验题一", kind: "single_choice", usage: "assessment" },
+    { id: "q2", title: "测验题二", kind: "single_choice", usage: "assessment" },
+  ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
+
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      puts.push({ url, body: JSON.parse(String(init.body)) });
+      if (url.includes("/activities/exam-1")) {
+        return json({ id: "exam-1", amendment_summary: summaries[examPutIndex++] });
+      }
+      return json({ id: "fixed-prac" });
+    }
+    if (url.includes("/catalog")) return json(course);
+    if (url.includes("/question-candidates")) return json(candidates);
+    return json({ items: [] });
+  }));
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+
+  // 1) Recalculated-only Boss edit
+  await clickRowMoreAction(user, "第一章测验", "选题");
+  await user.click(await screen.findByRole("checkbox", { name: "测验题二" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
-  expect(await screen.findByText(/为保护历史成绩不可清除/)).toBeInTheDocument();
+  expect(await screen.findByText("测验变更（移除 1 题）：已为 2 名学生按剩余题自动重算成绩。")).toBeVisible();
+
+  // 2) Draft-only edit (no false 待补答 notice)
+  await user.click(screen.getByRole("button", { name: "编辑第一章测验" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByText("已同步更新 3 份作答草稿。")).toBeVisible();
+
+  // 3) All-zero summary -> plain save toast
+  await user.click(screen.getByRole("button", { name: "编辑第一章测验" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByText("活动已保存")).toBeVisible();
+
+  // 4) Fixed practice question-list change saves seamlessly without 409 clear-records
+  await clickRowMoreAction(user, "固定练习", "选题");
+  await user.click(await screen.findByRole("checkbox", { name: "固定练习题二" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(puts).toHaveLength(4));
+  expect(puts[3].url).toContain("/activities/fixed-prac");
+  expect(puts[3].body).toMatchObject({ question_ids: ["p1", "p2"], practice_rules: null });
+  expect(puts[3].body).not.toHaveProperty("clear_existing_records");
   expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull();
 });
 
@@ -497,7 +757,7 @@ it("mounts at most 50 candidate rows per page in PaperEditor while select-all co
 
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
-  await user.click(await screen.findByRole("button", { name: "选题大题库练习" }));
+  await clickRowMoreAction(user, "大题库练习", "选题");
 
   expect(await screen.findByRole("checkbox", { name: "大题库题目001" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "大题库题目050" })).toBeVisible();

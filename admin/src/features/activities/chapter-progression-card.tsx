@@ -1,0 +1,441 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { ChevronDown, Info, Save, SlidersHorizontal, Star } from "lucide-react";
+import { ErrorNotice } from "@/components/common";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { toast } from "@/components/ui/toast";
+import { errorMessage, updateChapterProgression } from "@/lib/api";
+import type { Activity, Chapter, ChapterMaterialTask } from "@/lib/types";
+
+export function isStarCoursewareKind(kind: string): boolean {
+  const normalized = kind.trim().toLowerCase();
+  return normalized === "pdf" || normalized === "presentation";
+}
+
+type ThresholdPreset = "none" | "relaxed" | "standard" | "strict" | "custom";
+
+const presetLabels: Record<ThresholdPreset, string> = {
+  none: "不设门槛",
+  relaxed: "宽松",
+  standard: "标准",
+  strict: "严格满星",
+  custom: "自定义",
+};
+
+function detectPreset(saved: number | null | undefined, requiredCount: number): ThresholdPreset {
+  if (saved === null || saved === undefined) return "standard";
+  if (requiredCount === 0) return saved === 0 ? "standard" : "custom";
+  if (saved === 0) return "none";
+  if (saved === requiredCount) return "relaxed";
+  if (saved === 3 * requiredCount) return "strict";
+  return "custom";
+}
+
+export function StarRulesContent() {
+  return (
+    <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+      <li>
+        · 每个必做或选做任务计 0–3★（取历史最高星）；仅 PDF / PPT 课件参与计星，视频与文本为参考资料。
+      </li>
+      <li>
+        · 课件（无随堂小测）：★ 阅读 ≥ 1/3 · ★★ 阅读 ≥ 2/3 · ★★★ 达成全部阅读要求。
+      </li>
+      <li>
+        · 课件（含随堂小测）：★ 阅读 ≥ 1/3 · ★★ 读完且答完小测 · ★★★ 读完且小测全对（可订正）。
+      </li>
+      <li>
+        · 客观题练习：整轮结算按答对比例 ≥ 1/3 · ≥ 2/3 · 全对 计 1–3★（支持整轮重刷与错题补星）。
+      </li>
+      <li>
+        · 编程题练习：按各题最高公开样例通过率的均值 ≥ 1/3 · ≥ 2/3 · 全通过 计 1–3★（多题拿 1★ 须至少完整通过 1 题）。
+      </li>
+      <li>
+        · 默认门槛 = 必做项数 × 2★（可配 0 至必做满星）；选做任务的星星可补位。
+      </li>
+    </ul>
+  );
+}
+
+export function StarRulesPopover() {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label="查看计星规则"
+            className="text-muted-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" aria-hidden="true" />
+        <span className="hidden sm:inline">计星规则</span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-3">
+        <PopoverTitle className="text-sm font-semibold">计星规则</PopoverTitle>
+        <StarRulesContent />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ChapterThresholdBar({
+  chapter,
+  chapterNumber,
+  materialTasks,
+  activities,
+  onSaved,
+}: {
+  chapter: Chapter;
+  chapterNumber: number;
+  materialTasks: ChapterMaterialTask[];
+  activities: Activity[];
+  onSaved: () => void;
+}) {
+  const stats = useMemo(() => {
+    const starMaterials = materialTasks.filter((item) => isStarCoursewareKind(item.kind));
+    const requiredMaterials = starMaterials.filter((item) => item.task_role === "required").length;
+    const optionalMaterials = starMaterials.filter((item) => item.task_role === "optional").length;
+
+    const publishedPractices = activities.filter(
+      (item) => item.kind === "practice" && item.published !== false,
+    );
+    const requiredPractices = publishedPractices.filter((item) => item.required !== false).length;
+    const optionalPractices = publishedPractices.filter((item) => item.required === false).length;
+    const assessmentCount = activities.filter((item) => item.kind === "assessment").length;
+
+    const K = requiredMaterials + requiredPractices;
+    return {
+      K,
+      optionalCount: optionalMaterials + optionalPractices,
+      assessmentCount,
+      requiredMaxStars: 3 * K,
+      defaultThreshold: 2 * K,
+    };
+  }, [materialTasks, activities]);
+
+  const savedThreshold = chapter.boss_star_threshold ?? null;
+  const savedPreset = detectPreset(savedThreshold, stats.K);
+  const effectiveSaved = savedThreshold ?? stats.defaultThreshold;
+  const savedOutOfRange =
+    savedThreshold !== null && savedThreshold > stats.requiredMaxStars;
+
+  const [open, setOpen] = useState(false);
+  const [preset, setPreset] = useState<ThresholdPreset>(savedPreset);
+  const [customValue, setCustomValue] = useState<string>(String(effectiveSaved));
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  function openDialog() {
+    setPreset(detectPreset(savedThreshold, stats.K));
+    setCustomValue(
+      savedThreshold !== null ? String(savedThreshold) : String(stats.defaultThreshold),
+    );
+    setRulesOpen(false);
+    setError("");
+    setOpen(true);
+  }
+
+  function handleOpenChange(next: boolean) {
+    if (!next && busy) return;
+    if (next) {
+      openDialog();
+      return;
+    }
+    setOpen(false);
+  }
+
+  const parsedCustom = customValue.trim() === "" ? Number.NaN : Number(customValue);
+  const customValid =
+    Number.isInteger(parsedCustom) && parsedCustom >= 0 && parsedCustom <= stats.requiredMaxStars;
+
+  const targetThreshold: number | null =
+    preset === "standard"
+      ? null
+      : preset === "none"
+        ? 0
+        : preset === "relaxed"
+          ? stats.K
+          : preset === "strict"
+            ? stats.requiredMaxStars
+            : customValid
+              ? parsedCustom
+              : null;
+
+  const isDirty =
+    preset === "custom"
+      ? !customValid || parsedCustom !== savedThreshold
+      : targetThreshold !== savedThreshold;
+
+  const presets: {
+    key: ThresholdPreset;
+    label: string;
+    detail: string;
+    description: string;
+    disabled?: boolean;
+  }[] = [
+    {
+      key: "none",
+      label: "不设门槛",
+      detail: "0★",
+      description: "学生可直接挑战测验",
+    },
+    {
+      key: "relaxed",
+      label: "宽松（1/3）",
+      detail: `${stats.K}★`,
+      description: "平均每项 1★",
+      disabled: stats.K === 0,
+    },
+    {
+      key: "standard",
+      label: "标准（2/3）· 默认",
+      detail: `${stats.defaultThreshold}★`,
+      description: "平均每项 2★，推荐",
+    },
+    {
+      key: "strict",
+      label: "严格满星",
+      detail: `${stats.requiredMaxStars}★`,
+      description: "所有必做拿满 3★",
+      disabled: stats.K === 0,
+    },
+    {
+      key: "custom",
+      label: "自定义",
+      detail: `0–${stats.requiredMaxStars}★`,
+      description: "指定本章测验解锁所需的具体星数",
+    },
+  ];
+
+  function selectPreset(next: ThresholdPreset) {
+    setPreset(next);
+    setError("");
+    if (next === "custom") {
+      const base = targetThreshold !== null ? targetThreshold : stats.defaultThreshold;
+      setCustomValue(String(Math.min(stats.requiredMaxStars, Math.max(0, base))));
+    }
+  }
+
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (preset === "custom" && !customValid) {
+      setError(`自定义门槛须为 0 至 ${stats.requiredMaxStars} 之间的整数。`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await updateChapterProgression(chapter.id, targetThreshold);
+      toast.add({
+        title:
+          targetThreshold === null
+            ? `已恢复标准门槛（默认 ${stats.defaultThreshold}★）`
+            : `章节测验门槛已保存为 ${targetThreshold}★`,
+        type: "success",
+      });
+      setOpen(false);
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div
+        role="region"
+        aria-label="章节星级门槛"
+        data-warn={savedOutOfRange || undefined}
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm data-[warn]:border-amber-300 data-[warn]:bg-amber-50/60 dark:data-[warn]:border-amber-700/60 dark:data-[warn]:bg-amber-950/20"
+      >
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <Star className="size-4 text-amber-500" aria-hidden="true" />
+          <span>测验门槛</span>
+          {stats.K === 0 && !savedOutOfRange ? (
+            <span className="font-normal text-muted-foreground">无必做计星</span>
+          ) : (
+            <>
+              <span className="font-mono tabular-nums">
+                {effectiveSaved}/{stats.requiredMaxStars}★
+              </span>
+              <Badge variant="outline" className="font-normal">
+                {presetLabels[savedPreset]}
+              </Badge>
+            </>
+          )}
+        </span>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          必做 {stats.K} · 选做 {stats.optionalCount} · 测验 {stats.assessmentCount}
+        </span>
+        {stats.assessmentCount === 0 && (
+          <span className="text-xs text-muted-foreground">
+            本章暂无测验，门槛暂不生效
+          </span>
+        )}
+        {savedOutOfRange && (
+          <Badge variant="destructive">已保存门槛超出满星上限，请重新设置</Badge>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <Button type="button" size="xs" variant="outline" onClick={openDialog}>
+            <SlidersHorizontal />
+            调整门槛
+          </Button>
+          <StarRulesPopover />
+        </div>
+      </div>
+
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>章节测验门槛</DialogTitle>
+            <DialogDescription>
+              第 {chapterNumber} 章学生累计星数达到门槛后解锁本章测验。必做 {stats.K} 项，满{" "}
+              {stats.requiredMaxStars}★；选做任务的星星可补位。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4" inert={busy}>
+            <ErrorNotice message={error} />
+            {savedOutOfRange && (
+              <p
+                role="status"
+                className="rounded-md border border-amber-300 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                当前已保存的测验门槛（{savedThreshold}★）超出本章必做满星上限（
+                {stats.requiredMaxStars}★），请重新选择档位并保存。
+              </p>
+            )}
+            <fieldset className="mode-options">
+              <legend className="sr-only">测验门槛档位</legend>
+              <div className="mode-choices">
+                {presets.map((item) => {
+                  const checked = preset === item.key;
+                  const disabled = busy || Boolean(item.disabled);
+                  return (
+                    <label
+                      key={item.key}
+                      className={disabled ? "cursor-not-allowed opacity-50" : undefined}
+                    >
+                      <input
+                        type="radio"
+                        name="threshold-preset"
+                        className="mr-3 shrink-0"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => selectPreset(item.key)}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <strong className="font-medium text-foreground">{item.label}</strong>
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {item.detail}
+                          </span>
+                        </span>
+                        <small>{item.description}</small>
+                        {item.key === "custom" && checked && (
+                          <span className="mt-2 flex items-center gap-1.5">
+                            <Input
+                              type="number"
+                              aria-label="自定义门槛星数"
+                              className="h-8 w-20 font-mono text-sm tabular-nums"
+                              min={0}
+                              max={stats.requiredMaxStars}
+                              step={1}
+                              disabled={busy}
+                              value={customValue}
+                              onChange={(e) => {
+                                setCustomValue(e.target.value);
+                                setError("");
+                              }}
+                            />
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              / {stats.requiredMaxStars}★
+                            </span>
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {preset === "custom" && !customValid && (
+              <p className="text-xs text-destructive">
+                请输入 0 至 {stats.requiredMaxStars} 之间的整数。
+              </p>
+            )}
+
+            <Collapsible
+              open={rulesOpen}
+              onOpenChange={setRulesOpen}
+              className="rounded-lg border bg-muted/20"
+            >
+              <CollapsibleTrigger
+                type="button"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+              >
+                <span>查看计星规则</span>
+                <ChevronDown
+                  className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+                    rulesOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="border-t px-3 py-2.5">
+                  <StarRulesContent />
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                disabled={busy || !isDirty || (preset === "custom" && !customValid)}
+              >
+                <Save />
+                {busy ? "保存中…" : "保存门槛"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

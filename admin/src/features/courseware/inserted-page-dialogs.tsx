@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
@@ -519,6 +520,7 @@ export function CandidateQuestionDialog({
                           已添加
                         </Badge>
                       )}
+                      <QuestionUsageBadges source={q} prefix="已用于" compact />
                     </div>
                     {q.prompt && (
                       <p className="line-clamp-2 text-muted-foreground leading-relaxed">{q.prompt}</p>
@@ -556,7 +558,6 @@ export interface AiInsertedPageContext {
   knowledgePointTitle?: string;
   lockKnowledgePoint?: boolean;
   reviewPageNo: number | null;
-  required: boolean;
   existingQuestionIds: string[];
   defaultPageNos?: number[];
 }
@@ -781,7 +782,6 @@ export function AiInsertedPageDialog({
         title: context.title.trim() || `第 ${context.afterPageNo} 页随堂练习`,
         knowledge_point_id: targetKpId,
         review_page_no: context.reviewPageNo,
-        required: context.required,
         existing_question_ids: context.existingQuestionIds,
         approved_questions: approvedQuestions,
       });

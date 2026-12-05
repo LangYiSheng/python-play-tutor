@@ -126,7 +126,6 @@ export interface SlideInsertedPageEntry {
   title: string;
   afterPageNo: number;
   questionCount: number;
-  required: boolean;
 }
 
 const EMPTY_POINTS: readonly KnowledgePointItem[] = [];
@@ -191,7 +190,7 @@ const SlidePageRailItem = memo(function SlidePageRailItem({
             key={`inserted-${entry.id}`}
             type="button"
             aria-pressed={isArmed}
-            title={`第 ${item.page_no} 页后的随堂练习（${entry.questionCount} 题${entry.required ? " · 必答" : ""}），再点一次或双击前往编辑`}
+            title={`第 ${item.page_no} 页后的随堂练习（${entry.questionCount} 题），再点一次或双击前往编辑`}
             className={`flex min-w-0 shrink-0 flex-col items-stretch gap-0.5 rounded border px-2 py-1 text-left text-xs transition-colors motion-reduce:transition-none lg:w-full ${
               indented ? "pl-3" : ""
             } ${

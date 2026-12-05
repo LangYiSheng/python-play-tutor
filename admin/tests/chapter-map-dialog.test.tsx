@@ -13,7 +13,7 @@ import { render } from "./render-with-toasts";
 
 const manifest = atlasManifestRaw as unknown as AtlasManifestLike;
 const fixedTiledMap = townHubMapRaw as unknown as GeneratedTiledMap;
-const fixedTownMeta = townHubMetaRaw as unknown as Record<string, any>;
+const fixedTownMeta = townHubMetaRaw as unknown as Record<string, unknown>;
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -141,7 +141,14 @@ describe("ChapterMapDialog", () => {
   });
 
   it("previews draft locally on reroll/edit without PUT and saves compiled map only when Apply is clicked", async () => {
-    const putCalls: Array<{ url: string; body: Record<string, any> }> = [];
+    const putCalls: Array<{
+      url: string;
+      body: {
+        expected_revision?: number;
+        map_config?: unknown;
+        map_compiled?: { width: number; height: number; schema_version?: number; blocked_b64?: string };
+      };
+    }> = [];
     const onSaved = vi.fn();
 
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
@@ -212,8 +219,8 @@ describe("ChapterMapDialog", () => {
       }),
     );
     expect(SCALE_POOLS.standard).toContainEqual([
-      putCalls[0]!.body.map_compiled.width,
-      putCalls[0]!.body.map_compiled.height,
+      putCalls[0]!.body.map_compiled?.width,
+      putCalls[0]!.body.map_compiled?.height,
     ]);
     expect(await screen.findByText("当前已应用 · v3")).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ map_revision: 3 }));

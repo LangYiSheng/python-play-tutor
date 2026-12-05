@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, Download, Pencil, Trash2 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -267,6 +268,7 @@ export function ExamEditor({
                           {kp}
                         </Badge>
                       ))}
+                      <QuestionUsageBadges source={q} prefix="已用于" compact />
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Input

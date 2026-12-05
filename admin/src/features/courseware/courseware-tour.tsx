@@ -123,7 +123,7 @@ function InsertedPagesScene() {
         </div>
         <div className="tour-slide-insert flex items-center justify-between rounded-md border border-primary/40 bg-primary/8 px-2 py-1.5 text-[11px] font-medium text-primary">
           <span>＋ 随堂练习页</span>
-          <span className="rounded bg-primary/15 px-1 text-[10px]">必答</span>
+          <span className="rounded bg-primary/15 px-1 text-[10px]">助升 3★</span>
         </div>
         <div className="flex items-center justify-between rounded bg-muted/50 px-2 py-1 text-[11px]">
           <span>第 3 页 · 命名规则</span>
@@ -215,7 +215,7 @@ export function CoursewareTourDialog({
         summary:
           "在「随堂练习」点击「按知识点一键推荐插页」或经 AI 生成审核后插入随堂检验题；学生的随堂与全课错题可在左侧「学情统计 → 错题与薄弱点」统一分析并一键回溯 PPT 原页。",
         highlights: [
-          "支持单页及全课件批量必答开关，精准控制学生翻页节奏",
+          "随堂练习不拦截学生翻页，全部答对即可助力本课件获得 3★",
           "左侧幻灯片页码栏可直接展示随堂练习页，再次点击或双击前往编辑",
         ],
         actionLabel: "前往这一步",

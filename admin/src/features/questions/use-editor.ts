@@ -1,7 +1,9 @@
+import { toast } from "@/components/ui/toast";
+import { formatAmendmentSummary } from "@/features/activities/use-editor";
 import { api, errorMessage, scoped } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
-import type { Question } from "@/lib/types";
+import type { AssessmentAmendmentSummary, Question } from "@/lib/types";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Case, type CodingType, type CodingUsage } from "./types";
 import { editorPayload, questionEditors, type EditorAnswer } from "./editor-registry";
@@ -199,10 +201,16 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         source,
       };
       if (editing) {
-        await api.put(
+        const result = await api.put<{ amendment_summary?: AssessmentAmendmentSummary | null } | null>(
           scoped(`/teacher/questions/${encodeURIComponent(id)}`, courseId),
           body,
         );
+        const notice = formatAmendmentSummary(result?.amendment_summary);
+        if (notice) {
+          toast.add({ title: notice, type: "success" });
+        } else if (!opts?.keepOpen && !warning) {
+          toast.add({ title: "题目已保存", type: "success" });
+        }
       } else {
         await api.post(scoped("/teacher/questions", courseId), {
           id,

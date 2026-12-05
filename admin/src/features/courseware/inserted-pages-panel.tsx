@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Code2,
   FileCheck2,
-  Lock,
   Plus,
   Save,
   Sparkles,
@@ -14,11 +13,11 @@ import {
   X,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
   CollapsibleContent,
@@ -74,7 +73,6 @@ interface EditorDraft {
   afterPageNo: number;
   knowledgePointId: number | null;
   reviewPageNo: number | null;
-  required: boolean;
   questions: InsertedPageQuestion[];
   missingQuestionIds: string[];
 }
@@ -87,7 +85,6 @@ function draftFromItem(item: InsertedPageItem): EditorDraft {
     afterPageNo: item.after_page_no,
     knowledgePointId: item.knowledge_point_id,
     reviewPageNo: item.review_page_no,
-    required: item.required,
     questions: [...(item.questions ?? [])],
     missingQuestionIds: [...(item.missing_question_ids ?? [])],
   };
@@ -187,11 +184,6 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
                   <span className="tabular-nums">{qCount} 题</span>
-                  {item.required && (
-                    <Badge variant="default" className="h-4 px-1 text-[10px]">
-                      必答
-                    </Badge>
-                  )}
                   {item.review_page_no && (
                     <span className="tabular-nums">回溯 P{item.review_page_no}</span>
                   )}
@@ -424,8 +416,6 @@ export function InsertedPagesPanel({
     setPendingFocusField((prev) => ({ target, seq: (prev?.seq ?? 0) + 1 }));
   }
 
-  const requiredCount = sortedItems.filter((item) => item.required).length;
-
   const onJumpSlideRef = useRef(onJumpSlide);
   onJumpSlideRef.current = onJumpSlide;
   const onSelectPageIdRef = useRef(onSelectPageId);
@@ -465,7 +455,6 @@ export function InsertedPagesPanel({
         afterPageNo: validAfter,
         knowledgePointId: matchedKp?.id ?? null,
         reviewPageNo: defaultReview,
-        required: false,
         questions: [],
         missingQuestionIds: [],
       });
@@ -480,62 +469,6 @@ export function InsertedPagesPanel({
       prev?.mode === "edit" && prev.id === item.id ? prev : draftFromItem(item),
     );
   }, []);
-
-  async function handleBatchRequired(required: boolean) {
-    if (busy || sortedItems.length === 0) return;
-    setBusy("batch-required");
-    setActionError("");
-    try {
-      const res = await materialBlocksApi.setRequired(courseId, materialId, required);
-      const nextItems = res.items ?? [];
-      onItemsChanged(nextItems);
-      setDraft((prev) => {
-        if (!prev || prev.mode !== "edit" || prev.id === null) return prev;
-        const serverItem = nextItems.find((it) => it.id === prev.id);
-        return serverItem ? { ...prev, required: serverItem.required } : prev;
-      });
-      toast.add({
-        title: required
-          ? `已将全部 ${res.updated ?? sortedItems.length} 页随堂练习设为必答`
-          : `已取消全部 ${res.updated ?? sortedItems.length} 页随堂练习的必答限制`,
-        type: "success",
-      });
-    } catch (e) {
-      setActionError(errorMessage(e));
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function handleToggleSingleRequired(checked: boolean) {
-    if (!draft) return;
-    if (draft.mode === "create" || draft.id === null) {
-      setDraft((prev) => (prev ? { ...prev, required: checked } : prev));
-      return;
-    }
-    const targetId = draft.id;
-    setBusy("single-required");
-    setActionError("");
-    try {
-      const res = await materialBlocksApi.setRequired(courseId, materialId, checked, [targetId]);
-      const nextItems = res.items ?? [];
-      const serverItem = nextItems.find((it) => it.id === targetId);
-      onItemsChanged(nextItems);
-      setDraft((prev) =>
-        prev && prev.mode === "edit" && prev.id === targetId
-          ? { ...prev, required: serverItem ? serverItem.required : checked }
-          : prev,
-      );
-      toast.add({
-        title: checked ? "本插页已设为必答" : "本插页已设为选答",
-        type: "success",
-      });
-    } catch (e) {
-      setActionError(errorMessage(e));
-    } finally {
-      setBusy("");
-    }
-  }
 
   const handleMoveInsertedPage = useCallback(
     async (item: InsertedPageItem, direction: -1 | 1) => {
@@ -651,7 +584,6 @@ export function InsertedPagesPanel({
         title: draft.title.trim() || `第 ${draft.afterPageNo} 页随堂练习`,
         knowledge_point_id: draft.knowledgePointId,
         review_page_no: draft.reviewPageNo,
-        required: draft.required,
         config: { question_ids: questionIds },
       };
       if (draft.mode === "create" || draft.id === null) {
@@ -790,7 +722,6 @@ export function InsertedPagesPanel({
       knowledgePointTitle: kp?.title,
       lockKnowledgePoint: false,
       reviewPageNo: draft.reviewPageNo,
-      required: draft.required,
       existingQuestionIds: draft.questions.map((q) => q.id),
       defaultPageNos: kpPages.length > 0 ? kpPages : [draft.afterPageNo],
     });
@@ -798,7 +729,6 @@ export function InsertedPagesPanel({
 
   function openAiFromRecommendation(
     rec: InsertedPageRecommendation,
-    defaultRequired: boolean,
     hasOtherUnsavedDrafts = false,
   ) {
     if (!canUseAi) return;
@@ -822,7 +752,6 @@ export function InsertedPagesPanel({
       knowledgePointTitle: rec.knowledge_point_title,
       lockKnowledgePoint: rec.knowledge_point_id != null,
       reviewPageNo: rec.existing_review_page_no ?? existingPage?.review_page_no ?? rec.review_page_no ?? validRecPages[0] ?? rec.after_page_no,
-      required: rec.existing_required ?? existingPage?.required ?? defaultRequired,
       existingQuestionIds: rec.recommended_questions.map((question) => question.id),
       defaultPageNos: validRecPages.length > 0 ? validRecPages : [rec.after_page_no],
     });
@@ -883,32 +812,6 @@ export function InsertedPagesPanel({
                   />
                 }
               >
-                <Lock />
-                批量必答（{requiredCount}/{sortedItems.length}）
-                <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem onClick={() => void handleBatchRequired(true)}>
-                  全部设为必答
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void handleBatchRequired(false)}>
-                  全部取消必答
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {sortedItems.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={Boolean(busy)}
-                  />
-                }
-              >
                 <Trash2 />
                 清理插页
                 <ChevronDown />
@@ -928,7 +831,7 @@ export function InsertedPagesPanel({
           )}
         </div>
         <span className="text-muted-foreground tabular-nums">
-          共 {sortedItems.length} 页随堂练习 · 已设必答 {requiredCount} 页
+          共 {sortedItems.length} 页随堂练习 · 自由翻页（答对计入课件 3★）
         </span>
       </div>
 
@@ -979,11 +882,6 @@ export function InsertedPagesPanel({
                   <Badge variant="outline" className="text-[11px]">
                     随堂练习页
                   </Badge>
-                  {draft.required && (
-                    <Badge variant="default" className="text-[11px]">
-                      必答
-                    </Badge>
-                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
@@ -1182,21 +1080,6 @@ export function InsertedPagesPanel({
                 </Collapsible>
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">
-                <div className="space-y-0.5">
-                  <span className="font-medium text-foreground">需完成作答后继续翻页</span>
-                  <p className="text-[11px] text-muted-foreground">
-                    开启后，学生在数字教材读到此插页时需先完成作答才能继续向后翻页。
-                  </p>
-                </div>
-                <Checkbox
-                  aria-label="需完成作答后继续翻页"
-                  checked={draft.required}
-                  disabled={Boolean(busy)}
-                  onCheckedChange={(v) => void handleToggleSingleRequired(Boolean(v))}
-                />
-              </label>
-
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
@@ -1274,6 +1157,7 @@ export function InsertedPagesPanel({
                               {objectiveKindLabel(q.kind)}
                             </Badge>
                             <span className="font-medium text-foreground">{q.title || "未命名题目"}</span>
+                            <QuestionUsageBadges source={q} prefix="已用于" compact />
                           </div>
                           {q.prompt && (
                             <p className="line-clamp-2 text-muted-foreground leading-relaxed">{q.prompt}</p>

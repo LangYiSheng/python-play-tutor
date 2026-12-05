@@ -1253,3 +1253,29 @@ it("cancels pending original file preview immediately on new deep-link arrival e
   });
   expect(await screen.findByText("第 1 / 1 页")).toBeVisible();
 });
+
+it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", async () => {
+  history.replaceState({}, "", "/teacher/courseware?course=12&material=9&tab=inserted");
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([deck]);
+    if (url.pathname.endsWith("/narrations")) {
+      return json({
+        pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 10, source_text: "内容", raw_text: "内容", digest: { title: "第1页", topic: "", tags: [], text: "内容", status: "draft", source: "ai", image_state: "none", model: "m" }, narration: null }],
+        coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+      });
+    }
+    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 1, total: 1, message: "", failed: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 1, items: [] });
+    return json({});
+  });
+
+  render(<CoursewarePage courseId={12} />);
+  expect(await screen.findByRole("button", { name: "按知识点一键推荐插页" })).toBeVisible();
+});

@@ -67,6 +67,9 @@ const labels: Record<string, string> = {
   assets: "资源文件",
   narrations: "逐页讲稿与配音",
   exams: "课程试卷",
+  inserted_pages: "随堂练习插页",
+  inserted_page: "随堂练习插页",
+  progression: "章节星级门槛",
   manifest: "包信息",
   answers: "答案与用例",
 };

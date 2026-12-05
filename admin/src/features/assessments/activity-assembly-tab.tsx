@@ -37,8 +37,7 @@ import {
   type KnowledgeChapter,
 } from "@/lib/course-studio-api";
 import { newId } from "@/lib/id";
-import type { PracticeGoal } from "@/lib/types";
-import type { QuestionKind } from "../../../../shared/questions";
+import type { ObjectivePracticeKind, PracticeGoal } from "@/lib/types";
 import {
   ActivityAssemblyGapTable,
   ActivityAssemblyPreviewList,
@@ -69,21 +68,21 @@ const CATEGORY_CARDS: {
     key: "assessment",
     title: "章节测验",
     shortLabel: "测验",
-    description: "固定题单（最多 100 题），可混排客观题与 Python 编程题，全卷统一交卷",
+    description: "一次作答，计入正式成绩（最多 100 题），可混排客观题与 Python 编程题",
     icon: FileCheck2,
   },
   {
     key: "objective_practice",
     title: "客观题练习",
     shortLabel: "客观题练习",
-    description: "支持按知识点目标出题或固定题单，可选客观题与交互题",
+    description: "支持知识点练习（动态抽题与巩固补星）或固定题单（整轮重刷取最高星），可选客观题与交互题",
     icon: ClipboardList,
   },
   {
     key: "programming_practice",
     title: "编程题练习",
     shortLabel: "编程题练习",
-    description: "支持固定题单或按知识点出题，仅选用含公开样例的 Python 编程题",
+    description: "仅支持固定题单，选用含公开样例的 Python 编程题，按公开样例通过率计星，不涉及隐藏用例",
     icon: Code2,
   },
 ];
@@ -101,7 +100,7 @@ const SLOT_LABELS: Record<string, string> = {
   unspecified: "未分类编程题",
 };
 
-const OBJECTIVE_GOAL_KINDS: readonly QuestionKind[] = [
+const OBJECTIVE_GOAL_KINDS: readonly ObjectivePracticeKind[] = [
   "single_choice",
   "multiple_choice",
   "boolean",
@@ -215,9 +214,12 @@ function ActivityAssemblyInner({
   const [category, setCategory] = useState<ActivityAssemblyCategory>(
     initialDraft?.category ?? initialCategory ?? "assessment",
   );
-  const [mode, setMode] = useState<ActivityAssemblyMode>(
-    () => initialDraft?.mode ?? defaultModeFor(initialCategory ?? "assessment"),
-  );
+  const [mode, setMode] = useState<ActivityAssemblyMode>(() => {
+    const startCategory = initialDraft?.category ?? initialCategory ?? "assessment";
+    return startCategory === "objective_practice"
+      ? (initialDraft?.mode ?? defaultModeFor(startCategory))
+      : "fixed";
+  });
   const [difficulty, setDifficulty] = useState<ActivityDifficultyFilter>(
     initialDraft?.difficulty ?? "all",
   );
@@ -513,7 +515,7 @@ function ActivityAssemblyInner({
   }
 
   function handleModeChange(next: ActivityAssemblyMode) {
-    if (category === "assessment") return;
+    if (category !== "objective_practice") return;
     cancelPendingPreview();
     setPersistEnabled(true);
     setMode(next);
@@ -603,8 +605,8 @@ function ActivityAssemblyInner({
       const raw = goalsMap[pid] ?? { knowledge_point_id: pid, total: 2, reserve: 2, by_kind: {} };
       const cleanedByKind: PracticeGoal["by_kind"] = {};
       for (const [k, v] of Object.entries(raw.by_kind)) {
-        if (typeof v === "number" && v > 0) {
-          cleanedByKind[k as QuestionKind] = Math.min(500, Math.floor(v));
+        if (k !== "python" && typeof v === "number" && v > 0) {
+          cleanedByKind[k as ObjectivePracticeKind] = Math.min(500, Math.floor(v));
         }
       }
       return {
@@ -662,7 +664,7 @@ function ActivityAssemblyInner({
       );
       if (emptyGoal) {
         const ptTitle = currentInventory?.points.find((p) => p.id === emptyGoal.knowledge_point_id)?.title ?? "知识点";
-        setError(`请为「${ptTitle}」设置答对总数或至少一种题型要求。`);
+        setError(`请为「${ptTitle}」设置每轮出题数或至少一种题型要求。`);
         return;
       }
     }
@@ -972,7 +974,7 @@ function ActivityAssemblyInner({
       const gk = Object.entries(g.by_kind).filter(([, v]) => (v ?? 0) > 0);
       const fk = Object.entries(f.by_kind).filter(([, v]) => (v ?? 0) > 0);
       if (gk.length !== fk.length) return true;
-      return gk.some(([k, v]) => f.by_kind[k as QuestionKind] !== v);
+      return gk.some(([k, v]) => f.by_kind[k as ObjectivePracticeKind] !== v);
     });
   }, [mode, preview, effectivePublishGoals, runtimeGoals]);
   const feasibleGoalTotal = useMemo(
@@ -1021,7 +1023,7 @@ function ActivityAssemblyInner({
           chapter_id: chapterId,
           title: trimmedTitle,
           kind: "practice",
-          practice_kind: category === "programming_practice" ? "programming" : "objective",
+          practice_kind: "objective",
           required,
           published,
           knowledge_point_ids: targetGoals.map((g) => g.knowledge_point_id),
@@ -1256,7 +1258,7 @@ function ActivityAssemblyInner({
                   <span>必做练习</span>
                 </label>
                 <span className="text-xs text-muted-foreground">
-                  取消勾选后学生可选做本组练习，不影响章节测验解锁。
+                  勾选后计入本章必做任务与星级门槛；取消勾选则作为选做练习（额外 +3★ 可补位）。
                 </span>
               </div>
             )}
@@ -1294,7 +1296,7 @@ function ActivityAssemblyInner({
             </div>
 
             {/* Row 3: 练习出题方式 */}
-            {category !== "assessment" && (
+            {category === "objective_practice" && (
               <div className="space-y-2">
                 <h3 className="text-sm font-semibold">出题方式</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -1308,9 +1310,9 @@ function ActivityAssemblyInner({
                         : "border-border hover:bg-muted/40"
                     }`}
                   >
-                    <div className="font-medium">按知识点出题</div>
+                    <div className="font-medium">知识点练习</div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      为每个知识点设定答对目标，系统为学生动态抽题并检测跨知识点题库充足性。
+                      按知识点设定每轮出题数，支持答错同页巩固与薄弱点补星，并检测跨知识点题库充足性。
                     </p>
                   </button>
                   <button
@@ -1325,11 +1327,16 @@ function ActivityAssemblyInner({
                   >
                     <div className="font-medium">固定题单</div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      按题型配比从题库均衡抽取固定题目列表，支持逐题预览、换题与调序。
+                      按题型配比从题库均衡抽取固定题目列表，允许学生整轮重刷取最高星，支持逐题预览、换题与调序。
                     </p>
                   </button>
                 </div>
               </div>
+            )}
+            {category === "programming_practice" && (
+              <p className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                出题方式：固定题单（编程题练习不支持按知识点规则出题，按公开样例通过率计星，不涉及隐藏用例）。
+              </p>
             )}
 
             {/* Row 4: 覆盖知识点 */}
@@ -1375,7 +1382,7 @@ function ActivityAssemblyInner({
                     <p className="text-xs text-muted-foreground">
                       本章暂无知识点。
                       {mode === "goals"
-                        ? "按知识点出题需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
+                        ? "知识点练习需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
                         : "可勾选下方未关联知识点题目直接抽题。"}
                     </p>
                   ) : (
@@ -1556,12 +1563,12 @@ function ActivityAssemblyInner({
                   {selectedKpIds.length >= 2 && (
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <label className="flex items-center gap-1.5 text-xs">
-                        <span>每个已选知识点答对</span>
+                        <span>每个已选知识点每轮出题</span>
                         <Input
                           type="number"
                           min={1}
                           max={500}
-                          aria-label="批量答对题数"
+                          aria-label="批量每轮出题数"
                           className="h-7 w-16 text-xs"
                           value={batchTotal}
                           onChange={(e) => setBatchTotal(e.target.value)}
@@ -1604,7 +1611,7 @@ function ActivityAssemblyInner({
 
                 {selectedKpIds.length === 0 ? (
                   <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的答对题数目标与补充配额。
+                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的每轮出题数与补充配额。
                   </p>
                 ) : (
                   <>
@@ -1613,9 +1620,9 @@ function ActivityAssemblyInner({
                         <TableRow>
                           <TableHead>知识点</TableHead>
                           <TableHead>题库可用 / 待审</TableHead>
-                          <TableHead>答对总数</TableHead>
-                          <TableHead title="额外预留给随机抽题与答错补题的题池数量">补充配额</TableHead>
-                          {category === "objective_practice" && <TableHead>题型保底（可选）</TableHead>}
+                          <TableHead>每轮出题数</TableHead>
+                          <TableHead title="额外预留给随机抽题与答错同页巩固的题池数量">补充配额</TableHead>
+                          <TableHead>题型保底（可选）</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1647,7 +1654,7 @@ function ActivityAssemblyInner({
                                     type="number"
                                     min={0}
                                     max={500}
-                                    aria-label={`${pt.title}答对总数`}
+                                    aria-label={`${pt.title}每轮出题数`}
                                     className="w-20"
                                     value={goal.total}
                                     onChange={(e) =>
@@ -1674,50 +1681,48 @@ function ActivityAssemblyInner({
                                     }
                                   />
                                 </TableCell>
-                                {category === "objective_practice" && (
-                                  <TableCell>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      {OBJECTIVE_GOAL_KINDS.map((k) => {
-                                        const val = goal.by_kind[k] ?? 0;
-                                        return (
-                                          <label key={k} className="flex items-center gap-1 text-xs">
-                                            <span className="text-muted-foreground">
-                                              {SHORT_KIND_LABELS[k]}
-                                            </span>
-                                            <Input
-                                              type="number"
-                                              min={0}
-                                              max={500}
-                                              aria-label={`${pt.title}${kinds[k]}至少`}
-                                              className="h-7 w-14 text-xs"
-                                              value={val || ""}
-                                              placeholder="0"
-                                              onChange={(e) => {
-                                                const nextVal = Math.min(
-                                                  500,
-                                                  Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                                                );
-                                                updateGoal(pt.id, (prev) => {
-                                                  const by_kind = { ...prev.by_kind };
-                                                  if (nextVal > 0) by_kind[k] = nextVal;
-                                                  else delete by_kind[k];
-                                                  return { ...prev, by_kind };
-                                                });
-                                              }}
-                                            />
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                  </TableCell>
-                                )}
+                                <TableCell>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {OBJECTIVE_GOAL_KINDS.map((k) => {
+                                      const val = goal.by_kind[k] ?? 0;
+                                      return (
+                                        <label key={k} className="flex items-center gap-1 text-xs">
+                                          <span className="text-muted-foreground">
+                                            {SHORT_KIND_LABELS[k]}
+                                          </span>
+                                          <Input
+                                            type="number"
+                                            min={0}
+                                            max={500}
+                                            aria-label={`${pt.title}${kinds[k]}至少`}
+                                            className="h-7 w-14 text-xs"
+                                            value={val || ""}
+                                            placeholder="0"
+                                            onChange={(e) => {
+                                              const nextVal = Math.min(
+                                                500,
+                                                Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                              );
+                                              updateGoal(pt.id, (prev) => {
+                                                const by_kind = { ...prev.by_kind };
+                                                if (nextVal > 0) by_kind[k] = nextVal;
+                                                else delete by_kind[k];
+                                                return { ...prev, by_kind };
+                                              });
+                                            }}
+                                          />
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </TableCell>
                               </TableRow>
                             );
                           })}
                       </TableBody>
                     </Table>
                     <p className="text-xs text-muted-foreground">
-                      每个知识点的题池需求 = 答对总数 + 补充配额；学生答错时系统将从补充配额对应的题池中自动抽取未做过的新题补题。
+                      每个知识点的题池需求 = 每轮出题数 + 补充配额；学生答错时将从补充题池抽取同知识点新题进行同页巩固与薄弱点补星。
                     </p>
                   </>
                 )}
@@ -1863,7 +1868,7 @@ function ActivityAssemblyInner({
                           </>
                         ) : !goalsReduced ? (
                           <>
-                            当前题库已满足全部答对目标（仅补充题池少于预期），若无需补题可直接「按现有题池发布」。
+                            当前题库已满足全部每轮出题目标（仅补充题池少于预期），若无需补题可直接「按现有题池发布」。
                           </>
                         ) : (
                           <>
@@ -1871,7 +1876,7 @@ function ActivityAssemblyInner({
                             <strong>
                               {effectivePublishGoals.length} / {runtimeGoals.length}
                             </strong>{" "}
-                            个知识点、合计答对 <strong>{feasibleGoalTotal}</strong> 题
+                            个知识点、合计每轮出题 <strong>{feasibleGoalTotal}</strong> 题
                             {effectivePublishGoals.length < runtimeGoals.length
                               ? `（自动跳过 ${runtimeGoals.length - effectivePublishGoals.length} 个暂无可用题的知识点）`
                               : "（已按题库上限下调目标）"}

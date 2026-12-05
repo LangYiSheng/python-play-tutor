@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import type { QuestionUsageFields } from "@/lib/types";
 
 export type ObjectiveQuestionKind =
   | "single_choice"
@@ -19,7 +20,7 @@ export function objectiveKindLabel(kind: string): string {
   return OBJECTIVE_KIND_LABELS[kind as ObjectiveQuestionKind] ?? kind;
 }
 
-export interface InsertedPageQuestion {
+export interface InsertedPageQuestion extends QuestionUsageFields {
   id: string;
   title: string;
   kind: ObjectiveQuestionKind;
@@ -31,6 +32,7 @@ export interface InsertedPageQuestion {
   source_page_no?: number | null;
   knowledge_point_ids: number[];
   matched_knowledge_point?: boolean;
+  activities?: { id: string; title: string; chapter_id: number; kind?: string }[];
 }
 
 export interface InsertedPageConfig {
@@ -48,7 +50,6 @@ export interface InsertedPageItem {
   knowledge_point_id: number | null;
   knowledge_point_title: string | null;
   review_page_no: number | null;
-  required: boolean;
   config: InsertedPageConfig;
   questions: InsertedPageQuestion[];
   missing_question_ids: string[];
@@ -67,7 +68,6 @@ export interface InsertedPageCreatePayload {
   title?: string;
   knowledge_point_id?: number | null;
   review_page_no?: number | null;
-  required?: boolean;
   config: { question_ids: string[] };
 }
 
@@ -77,12 +77,6 @@ export interface InsertedPageReorderItem {
   id: number;
   after_page_no: number;
   sort_order: number;
-}
-
-export interface InsertedPageBatchRequiredResponse {
-  updated: number;
-  required: boolean;
-  items: InsertedPageItem[];
 }
 
 export interface InsertedPageCleanupResponse {
@@ -119,7 +113,6 @@ export interface InsertedPageRecommendation {
   existing_after_page_no?: number | null;
   existing_review_page_no?: number | null;
   ambiguous_existing_pages?: boolean;
-  existing_required?: boolean | null;
   existing_questions?: InsertedPageQuestion[];
   candidate_questions?: InsertedPageQuestion[];
 }
@@ -136,7 +129,6 @@ export interface ApplyRecommendationItem {
   title: string;
   knowledge_point_id: number | null;
   review_page_no: number | null;
-  required: boolean;
   question_ids: string[];
 }
 
@@ -227,7 +219,6 @@ export interface ApproveAndInsertPayload {
   title: string;
   knowledge_point_id?: number | null;
   review_page_no?: number | null;
-  required: boolean;
   existing_question_ids: string[];
   approved_questions: ApprovedQuestionInput[];
 }
@@ -317,17 +308,6 @@ export const materialBlocksApi = {
   reorder: (courseId: number, materialId: number, items: InsertedPageReorderItem[]) =>
     api.put<InsertedPagesListResponse>(`${base(courseId, materialId)}/reorder`, { items }),
 
-  setRequired: (
-    courseId: number,
-    materialId: number,
-    required: boolean,
-    pageIds?: number[],
-  ) =>
-    api.patch<InsertedPageBatchRequiredResponse>(`${base(courseId, materialId)}/required`, {
-      required,
-      ...(pageIds && pageIds.length > 0 ? { page_ids: pageIds } : {}),
-    }),
-
   candidateQuestions: (
     courseId: number,
     materialId: number,
@@ -357,7 +337,7 @@ export const materialBlocksApi = {
   recommend: (
     courseId: number,
     materialId: number,
-    body?: { questions_per_page?: number; required?: boolean; randomize?: boolean },
+    body?: { questions_per_page?: number; randomize?: boolean },
   ) =>
     api.post<RecommendInsertedPagesResponse>(
       `${base(courseId, materialId)}/recommend`,
@@ -413,9 +393,19 @@ export const materialBlocksApi = {
       {},
     ),
 
-  getStats: (classroomId: number, materialId: number, signal?: AbortSignal) =>
-    api.get<InsertedPageStatsResponse>(
-      `/teacher/classrooms/${classroomId}/materials/${materialId}/inserted-page-stats`,
+  getStats: (
+    classroomId: number,
+    materialId: number,
+    chapterId: number,
+    signal?: AbortSignal,
+  ) => {
+    if (!Number.isInteger(chapterId) || chapterId <= 0) {
+      return Promise.reject(new Error("查看随堂统计前请先选择有效章节。"));
+    }
+    const query = new URLSearchParams({ chapter_id: String(chapterId) });
+    return api.get<InsertedPageStatsResponse>(
+      `/teacher/classrooms/${classroomId}/materials/${materialId}/inserted-page-stats?${query.toString()}`,
       signal,
-    ),
+    );
+  },
 };

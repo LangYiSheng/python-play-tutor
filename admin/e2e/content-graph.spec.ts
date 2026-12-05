@@ -34,12 +34,12 @@ test("课程知识图谱的视图、知识点编辑和关联题库", async ({ pa
   await page.getByRole("link", { name: "知识图谱" }).click();
   await expect(page.getByText("11 章 · 1 知识点")).toBeVisible();
   await page.getByRole("button", { name: "树形", exact: true }).click();
-  await expect(page.getByRole("img", { name: "PPT 知识点图谱画布" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "PPT 知识点图谱画布" })).toBeVisible();
   await page.getByRole("button", { name: "环形", exact: true }).click();
-  await expect(page.getByRole("img", { name: "PPT 知识点图谱画布" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "PPT 知识点图谱画布" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("course-overview.png"), animations: "disabled" });
   await page.getByRole("button", { name: "列表", exact: true }).click();
-  const list = page.getByRole("region", { name: "知识点列表视图" });
+  const list = page.getByLabel("知识点列表视图", { exact: true });
   await list.getByRole("textbox", { name: "筛选知识点" }).fill("变量");
   await list.getByRole("button", { name: "编辑变量与数据类型" }).click();
   await page.getByLabel("名称", { exact: true }).fill("变量与数据类型（已校订）");
@@ -51,5 +51,6 @@ test("课程知识图谱的视图、知识点编辑和关联题库", async ({ pa
   await page.getByRole("tab", { name: "课程组卷" }).click();
   await expect(page.getByText("本课程尚未生成试卷", {exact: true})).toBeVisible();
   await page.getByRole("link", { name: "学习任务" }).click();
-  await expect(page.getByRole("button", { name: "新增测验" })).toBeVisible();
+  await page.getByRole("button", { name: "新增任务" }).click();
+  await expect(page.getByRole("menuitem", { name: "新增测验" })).toBeVisible();
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -324,6 +325,7 @@ export function QuestionDialog({
                   {editing.source_type === "ai_generated" ? "AI 生成" : "手动 / 导入"}
                 </Badge>
               )}
+              {editing && <QuestionUsageBadges source={editing} prefix="已用于" />}
             </div>
             {editing && queue && queue.total > 1 && (
               <div className="flex items-center gap-1.5">
@@ -363,6 +365,19 @@ export function QuestionDialog({
         >
           <div className="dialog-scroll">
             <ErrorNotice message={error} />
+            {editing?.activities && editing.activities.some((a) => a.kind === "assessment") && (
+              <p
+                role="note"
+                className="mb-3 rounded-md border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-relaxed text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/30 dark:text-sky-100"
+              >
+                此题已用于章节测验（
+                {editing.activities
+                  .filter((a) => a.kind === "assessment")
+                  .map((a) => a.title)
+                  .join("、")}
+                ）。修改题干、选项、答案或判题用例后，将对已交卷学生局部重发本题并保留未变题的原答案与成绩。
+              </p>
+            )}
             <div className="grid gap-5 pt-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,1fr)]">
               <div className="flex min-w-0 flex-col gap-4">
                 <div className="field !mb-0">

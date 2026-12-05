@@ -168,7 +168,7 @@ export function rerollKpDraftQuestions(
   return [...picked, ...keptAi];
 }
 
-export function pageFields(rec: InsertedPageRecommendation, defaultRequired: boolean) {
+export function pageFields(rec: InsertedPageRecommendation) {
   const existing = rec.existing_page_id != null;
   return {
     ...(existing ? { inserted_page_id: rec.existing_page_id } : {}),
@@ -180,7 +180,6 @@ export function pageFields(rec: InsertedPageRecommendation, defaultRequired: boo
       rec.review_page_no ??
       rec.pages[0] ??
       rec.after_page_no,
-    required: (existing ? rec.existing_required : null) ?? defaultRequired,
     knowledge_point_id: rec.knowledge_point_id,
   };
 }
@@ -188,10 +187,9 @@ export function pageFields(rec: InsertedPageRecommendation, defaultRequired: boo
 export function buildApprovedPagePayload(
   rec: InsertedPageRecommendation,
   questions: readonly DraftQuestionItem[],
-  defaultRequired: boolean,
 ): ApproveAndInsertPayload {
   return {
-    ...pageFields(rec, defaultRequired),
+    ...pageFields(rec),
     existing_question_ids: [...getUsedBankIds(questions)],
     approved_questions: questions.flatMap((item) =>
       item.type === "ai_reviewed" ? [item.approved] : [],
@@ -202,10 +200,9 @@ export function buildApprovedPagePayload(
 export function buildApplyRecommendationItem(
   rec: InsertedPageRecommendation,
   questions: readonly DraftQuestionItem[],
-  defaultRequired: boolean,
 ): ApplyRecommendationItem {
   return {
-    ...pageFields(rec, defaultRequired),
+    ...pageFields(rec),
     question_ids: [...getUsedBankIds(questions)],
   };
 }
@@ -388,12 +385,10 @@ export function buildBaselineByKp(
 export function isMainPlanDirty(
   draftMap: Map<number, KpDraftState>,
   selectedSet: Set<number>,
-  defaultRequired: boolean,
   questionsPerPage: string,
   baselineByKp: Map<number, KpBaselineSnapshot> | null,
 ): boolean {
   if (!baselineByKp) return false;
-  if (defaultRequired !== false) return true;
   if (draftMap.size > 0 && questionsPerPage !== "2") return true;
   if (draftMap.size !== baselineByKp.size) return true;
   for (const [kpId, state] of draftMap.entries()) {
@@ -410,11 +405,10 @@ export function hasUnsavedChangesOutsideKp(
   excludeKpId: number,
   draftMap: Map<number, KpDraftState>,
   selectedSet: Set<number>,
-  defaultRequired: boolean,
   baselineByKp: Map<number, KpBaselineSnapshot> | null,
   batchDraftEdited: boolean,
 ): boolean {
-  if (batchDraftEdited || defaultRequired !== false) return true;
+  if (batchDraftEdited) return true;
   if (!baselineByKp) return false;
   for (const [kpId, state] of draftMap.entries()) {
     if (kpId === excludeKpId) continue;

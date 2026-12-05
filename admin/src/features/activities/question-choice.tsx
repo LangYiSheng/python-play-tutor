@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
+import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
@@ -37,6 +38,7 @@ export function QuestionTags({ question }: { question: QuestionCandidate }) {
     <Badge variant="outline">{question.difficulty ? `难度：${question.difficulty}` : "难度未标注"}</Badge>
     {question.usage === "assessment" && <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800">测验专用</Badge>}
     {question.usage === "practice" && <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800">练习专用</Badge>}
+    <QuestionUsageBadges source={question} prefix="已用于" compact />
   </span>;
 }
 

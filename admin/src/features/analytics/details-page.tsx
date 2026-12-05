@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Archive,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -17,6 +18,7 @@ import {
   Lock,
   RefreshCw,
   Unlock,
+  X,
 } from "lucide-react";
 import {
   ErrorNotice,
@@ -76,6 +78,7 @@ import {
 } from "@/components/ui/tooltip";
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
+import { ChapterStarsSupervisionCard, deriveChapterStarAnalytics } from "./chapter-stars-panel";
 import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
@@ -83,8 +86,11 @@ import { useCourseInsights } from "./use-course-insights";
 import {
   activityProgressSummary,
   formatSeconds,
+  formatStarGlyphs,
   gradeLabel,
+  isRequiredActivity,
   pct,
+  resolveActivityRole,
   taskKindLabels,
   type ActivityStudentResult,
   type ChapterStageCount,
@@ -149,6 +155,16 @@ export function matrixCellBadge(activity: ReportActivity, result?: ActivityStude
     return <span className="text-xs text-muted-foreground">未开始</span>;
   }
   if (activity.kind === "assessment") {
+    if (result.assessment_status === "reopened" || result.reopened) {
+      return (
+        <Badge
+          variant="outline"
+          className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          待补答
+        </Badge>
+      );
+    }
     if (result.score != null) {
       return (
         <Badge
@@ -162,6 +178,22 @@ export function matrixCellBadge(activity: ReportActivity, result?: ActivityStude
     return (
       <Badge variant={result.assessment_status === "attention" ? "destructive" : "secondary"}>
         {gradeLabel(result)}
+      </Badge>
+    );
+  }
+  if (result.stars != null) {
+    const maxStars = result.max_stars ?? 3;
+    return (
+      <Badge
+        variant={result.stars > 0 ? "outline" : "secondary"}
+        className={
+          result.stars >= maxStars
+            ? "border-amber-400/70 bg-amber-50/60 font-mono tabular-nums text-amber-900 dark:border-amber-600/60 dark:bg-amber-950/30 dark:text-amber-200"
+            : "font-mono tabular-nums"
+        }
+        title={`${result.stars} / ${maxStars}★`}
+      >
+        {formatStarGlyphs(result.stars, maxStars)}
       </Badge>
     );
   }
@@ -194,7 +226,7 @@ export function TaskDetailsPage({
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
   );
   const insights = useCourseInsights(courseId);
-  const [view, setView] = useState<"list" | "matrix">("list");
+  const [view, setView] = useState<"overview" | "list" | "matrix">("overview");
   const [chartOpen, setChartOpen] = useState(true);
   const [chartMode, setChartMode] = useState<"class" | "compare">("class");
   const [compareChapter, setCompareChapter] = useState("all");
@@ -203,7 +235,10 @@ export function TaskDetailsPage({
   const [kindFilter, setKindFilter] = useState("all");
   const [reqFilter, setReqFilter] = useState("all");
   const [openFilter, setOpenFilter] = useState("all");
-  const [studentScope, setStudentScope] = useState<"all" | "lagging">("all");
+  const [studentScope, setStudentScope] = useState<
+    "all" | "lagging" | "below_threshold" | "skipped_required"
+  >("all");
+  const [starChapterKey, setStarChapterKey] = useState<string | null>(null);
   const [listPage, setListPage] = useState(1);
   const [listSize, setListSize] = useState(DEFAULT_PAGE_SIZE);
   const [matrixPage, setMatrixPage] = useState(1);
@@ -222,22 +257,40 @@ export function TaskDetailsPage({
     setMatrixPage(1);
     setSelectedActivityId("");
     setLearnerId(null);
+    setStarChapterKey(null);
+    setChapterFilter("all");
+    setStudentScope("all");
   }
 
   const d = report.data;
 
+  const taskActivities = useMemo(
+    () => (d?.activities ?? []).filter((a) => resolveActivityRole(a) !== "reference"),
+    [d],
+  );
+
+  const chapterStarAnalytics = useMemo(
+    () =>
+      deriveChapterStarAnalytics(
+        d?.students ?? [],
+        taskActivities,
+        d?.chapter_stars,
+        d?.student_chapter_stars,
+      ),
+    [d, taskActivities],
+  );
+
   const chapterOptions = useMemo(() => {
-    if (!d) return [];
     const seen = new Set<string>();
     const list: string[] = [];
-    for (const act of d.activities) {
+    for (const act of taskActivities) {
       if (!seen.has(act.chapter)) {
         seen.add(act.chapter);
         list.push(act.chapter);
       }
     }
     return list;
-  }, [d]);
+  }, [taskActivities]);
 
   const classroomChapters = useMemo(
     () => insights.data?.classroom_chapters ?? [],
@@ -287,7 +340,7 @@ export function TaskDetailsPage({
         stages: Record<(typeof STAGE_KEYS)[number], ChapterStageCount>;
       }
     >();
-    for (const act of d.activities) {
+    for (const act of taskActivities) {
       const key = act.chapter_id !== undefined ? String(act.chapter_id) : act.chapter;
       let bucket = grouped.get(key);
       if (!bucket) {
@@ -305,7 +358,7 @@ export function TaskDetailsPage({
         grouped.set(key, bucket);
       }
       if (act.opened) bucket.opened = true;
-      if (!act.opened || !act.required) continue;
+      if (!act.opened || !isRequiredActivity(act)) continue;
       const stageKey: (typeof STAGE_KEYS)[number] =
         act.kind === "reading"
           ? "reading"
@@ -328,7 +381,7 @@ export function TaskDetailsPage({
         sublabel: `${studentCount} 名学生`,
         cells: buildStageCells(bucket.stages),
       }));
-  }, [classroomChapters, classroomId, d]);
+  }, [classroomChapters, classroomId, d, taskActivities]);
 
   const compareChartRows = useMemo<GroupedBarRow[]>(() => {
     const filtered = classroomChapters
@@ -371,7 +424,7 @@ export function TaskDetailsPage({
       };
     }
     const totalStudents = d.students.length;
-    const openRequiredTasks = d.activities.filter((a) => a.opened && a.required);
+    const openRequiredTasks = taskActivities.filter((a) => a.opened && isRequiredActivity(a));
     const openReqExpected = openRequiredTasks.length * totalStudents;
     const openReqCompleted = openRequiredTasks.reduce((sum, a) => sum + a.completed, 0);
     const openReqPct = pct(openReqCompleted, openReqExpected);
@@ -379,7 +432,7 @@ export function TaskDetailsPage({
     let allDoneStudents = 0;
     let startedStudents = 0;
     for (const s of d.students) {
-      const anyRecord = d.activities.some((a) => Boolean(a.results[s.id]));
+      const anyRecord = taskActivities.some((a) => Boolean(a.results[s.id]));
       if (anyRecord) startedStudents += 1;
       let doneReq = 0;
       for (const a of openRequiredTasks) {
@@ -405,7 +458,7 @@ export function TaskDetailsPage({
       inProgressStudents,
       studentDoneReqCount,
     };
-  }, [d]);
+  }, [d, taskActivities]);
 
   const activityMetricsById = useMemo(() => {
     const map = new Map<
@@ -415,64 +468,105 @@ export function TaskDetailsPage({
         notStarted: number;
         donePct: number;
         avgScore: number | null;
+        avgStars: number | null;
+        reopenedCount: number;
         appendedUsers: number;
       }
     >();
     if (!d) return map;
     const totalStudents = d.students.length;
-    for (const a of d.activities) {
+    for (const a of taskActivities) {
       const values = Object.values(a.results);
       const inProg = a.in_progress ?? values.filter((r) => !r.completed).length;
       const notStarted = Math.max(0, totalStudents - a.completed - inProg);
       const donePct = pct(a.completed, totalStudents);
       let avgScore: number | null = null;
+      let reopenedCount = 0;
+      let avgStars: number | null = a.average_stars ?? null;
       if (a.kind === "assessment") {
         let sum = 0;
         let count = 0;
         for (const r of values) {
-          if (r.score != null) {
+          if (r.assessment_status === "reopened" || r.reopened) {
+            reopenedCount += 1;
+          } else if (r.score != null) {
             sum += r.score;
             count += 1;
           }
         }
         if (count > 0) avgScore = Math.round((sum / count) * 10) / 10;
+      } else if (avgStars === null) {
+        let starSum = 0;
+        let starCount = 0;
+        for (const r of values) {
+          if (r.stars != null) {
+            starSum += r.stars;
+            starCount += 1;
+          }
+        }
+        if (starCount > 0) avgStars = Math.round((starSum / starCount) * 10) / 10;
       }
       let appendedUsers = 0;
       for (const r of values) {
         if ((r.appended ?? 0) > 0) appendedUsers += 1;
       }
-      map.set(a.id, { inProg, notStarted, donePct, avgScore, appendedUsers });
+      map.set(a.id, { inProg, notStarted, donePct, avgScore, avgStars, reopenedCount, appendedUsers });
     }
     return map;
-  }, [d]);
+  }, [d, taskActivities]);
 
   const filteredActivities = useMemo(() => {
-    if (!d) return [] as ReportActivity[];
-    return d.activities.filter((a) => {
+    return taskActivities.filter((a) => {
+      const role = resolveActivityRole(a);
       if (chapterFilter !== "all" && a.chapter !== chapterFilter) return false;
       if (kindFilter !== "all" && a.kind !== kindFilter) return false;
-      if (reqFilter !== "all" && (reqFilter === "required") !== a.required) return false;
+      if (reqFilter === "required" && role !== "required") return false;
+      if (reqFilter === "optional" && role !== "optional") return false;
+      if (reqFilter === "boss" && role !== "boss") return false;
       if (openFilter !== "all" && (openFilter === "active") !== a.opened) return false;
       if (view === "list" && needle) {
         return `${a.chapter} ${a.title}`.toLowerCase().includes(needle);
       }
       return true;
     });
-  }, [d, chapterFilter, kindFilter, reqFilter, openFilter, view, needle]);
+  }, [taskActivities, chapterFilter, kindFilter, reqFilter, openFilter, view, needle]);
+
+  const starChapterInfo = useMemo(() => {
+    if (!starChapterKey) return null;
+    const idx = chapterStarAnalytics.chapters.findIndex((row) => row.key === starChapterKey);
+    if (idx < 0) return null;
+    const row = chapterStarAnalytics.chapters[idx]!;
+    return {
+      row,
+      displayOrder: row.chapterOrder > 0 ? row.chapterOrder : idx + 1,
+    };
+  }, [chapterStarAnalytics.chapters, starChapterKey]);
 
   const matrixStudents = useMemo(() => {
     if (!d) return [];
     const reqTotal = classSummary.openRequiredTasks.length;
+    const scopedBelowIds = starChapterInfo
+      ? new Set(starChapterInfo.row.belowThresholdStudentIds)
+      : chapterStarAnalytics.belowThresholdIds;
+    const scopedSkippedIds = starChapterInfo
+      ? new Set(starChapterInfo.row.skippedRequiredStudentIds)
+      : chapterStarAnalytics.skippedRequiredIds;
     return d.students.filter((s) => {
       if (needle && !`${s.name} ${s.student_id}`.toLowerCase().includes(needle)) {
         return false;
+      }
+      if (studentScope === "below_threshold") {
+        return scopedBelowIds.has(s.id);
+      }
+      if (studentScope === "skipped_required") {
+        return scopedSkippedIds.has(s.id);
       }
       if (studentScope === "lagging") {
         return (classSummary.studentDoneReqCount.get(s.id) ?? 0) < reqTotal;
       }
       return true;
     });
-  }, [d, needle, studentScope, classSummary]);
+  }, [d, needle, studentScope, starChapterInfo, classSummary, chapterStarAnalytics]);
 
   const safeListPage = Math.min(
     listPage,
@@ -493,8 +587,8 @@ export function TaskDetailsPage({
   );
 
   const selectedActivity = useMemo(
-    () => (d ? (d.activities.find((a) => a.id === selectedActivityId) ?? null) : null),
-    [d, selectedActivityId],
+    () => taskActivities.find((a) => a.id === selectedActivityId) ?? null,
+    [taskActivities, selectedActivityId],
   );
 
   const drawerStudents = useMemo(() => {
@@ -563,7 +657,8 @@ export function TaskDetailsPage({
     kindFilter !== "all" ||
     reqFilter !== "all" ||
     openFilter !== "all" ||
-    studentScope !== "all";
+    studentScope !== "all" ||
+    Boolean(starChapterKey);
 
   function resetFilters() {
     setQuery("");
@@ -572,6 +667,7 @@ export function TaskDetailsPage({
     setReqFilter("all");
     setOpenFilter("all");
     setStudentScope("all");
+    setStarChapterKey(null);
     setListPage(1);
     setMatrixPage(1);
   }
@@ -617,9 +713,16 @@ export function TaskDetailsPage({
         <div className="flex flex-wrap items-center gap-2">
           <Tabs
             value={view}
-            onValueChange={(v) => setView(v === "matrix" ? "matrix" : "list")}
+            onValueChange={(v) => {
+              resetFilters();
+              setView(v === "matrix" ? "matrix" : v === "list" ? "list" : "overview");
+            }}
           >
             <TabsList aria-label="明细视图切换">
+              <TabsTrigger value="overview">
+                <BarChart3 className="size-3.5" aria-hidden="true" />
+                概览
+              </TabsTrigger>
               <TabsTrigger value="list">
                 <List className="size-3.5" aria-hidden="true" />
                 任务列表
@@ -630,7 +733,7 @@ export function TaskDetailsPage({
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          {d.activities.length > 0 && (
+          {taskActivities.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 disabled={exporting}
@@ -711,32 +814,35 @@ export function TaskDetailsPage({
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>本班在籍学生</CardDescription>
-            <CardTitle className="font-sans text-xl font-semibold tabular-nums">
-              {totalStudents} 人
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            已产生学习记录 <strong className="font-mono font-medium text-foreground">{startedStudents}</strong> 人
-          </CardContent>
-        </Card>
+      {view === "overview" ? (
+        <div className="page-enter space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Card size="sm">
+              <CardHeader>
+                <CardDescription>本班在籍学生</CardDescription>
+                <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+                  {totalStudents} 人
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                已产生学习记录 <strong className="font-mono font-medium text-foreground">{startedStudents}</strong> 人
+              </CardContent>
+            </Card>
 
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>章节与任务规模</CardDescription>
-            <CardTitle className="font-sans text-xl font-semibold tabular-nums">
-              {d.open_chapters !== undefined && d.total_chapters !== undefined
-                ? `${d.open_chapters} / ${d.total_chapters} 章已开放`
-                : `${d.activities.filter((a) => a.opened).length} 项已开放`}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            共 {d.activities.length} 项任务点（必做 {d.activities.filter((a) => a.required).length} 项）
-          </CardContent>
-        </Card>
+            <Card size="sm">
+              <CardHeader>
+                <CardDescription>章节与任务规模</CardDescription>
+                <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+                  {d.open_chapters !== undefined && d.total_chapters !== undefined
+                    ? `${d.open_chapters} / ${d.total_chapters} 章已开放`
+                    : `${taskActivities.filter((a) => a.opened).length} 项已开放`}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                过程任务 {taskActivities.filter((a) => resolveActivityRole(a) !== "boss").length} 项 · 章节测验{" "}
+                {taskActivities.filter((a) => resolveActivityRole(a) === "boss").length} 项
+              </CardContent>
+            </Card>
 
         <Card size="sm">
           <CardHeader>
@@ -778,6 +884,22 @@ export function TaskDetailsPage({
           </CardContent>
         </Card>
       </div>
+
+      <ChapterStarsSupervisionCard
+        key={classroomId}
+        analytics={chapterStarAnalytics}
+        totalStudents={totalStudents}
+        onInspectScope={(scope, chapterKey) => {
+          resetFilters();
+          setView("matrix");
+          setStudentScope(scope);
+          setStarChapterKey(chapterKey ?? null);
+          if (chapterKey) {
+            const matched = chapterStarAnalytics.chapters.find((row) => row.key === chapterKey);
+            if (matched) setChapterFilter(matched.chapter);
+          }
+        }}
+      />
 
       <Collapsible open={chartOpen} onOpenChange={setChartOpen}>
         <Card size="sm">
@@ -899,7 +1021,9 @@ export function TaskDetailsPage({
           </CollapsibleContent>
         </Card>
       </Collapsible>
-
+        </div>
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <TableSearch
           label={view === "matrix" ? "搜索学生姓名或学号" : "搜索章节或活动"}
@@ -918,6 +1042,8 @@ export function TaskDetailsPage({
           value={chapterFilter}
           onValueChange={(v) => {
             setChapterFilter(v);
+            setStarChapterKey(null);
+            setMatrixPage(1);
             setListPage(1);
           }}
         >
@@ -950,9 +1076,10 @@ export function TaskDetailsPage({
             setListPage(1);
           }}
         >
-          <option value="all">全部要求</option>
-          <option value="required">仅看必做</option>
-          <option value="optional">仅看选做</option>
+          <option value="all">全部角色</option>
+          <option value="required">过程必做（0–3★）</option>
+          <option value="optional">过程选做（+3★）</option>
+          <option value="boss">章节测验（正式成绩）</option>
         </SelectField>
         <SelectField
           aria-label="开放状态"
@@ -967,21 +1094,53 @@ export function TaskDetailsPage({
           <option value="inactive">尚未开放</option>
         </SelectField>
         {view === "matrix" && (
-          <SelectField
-            aria-label="学生督学筛选"
-            value={studentScope}
-            onValueChange={(v) => {
-              setStudentScope(v === "lagging" ? "lagging" : "all");
-              setMatrixPage(1);
-            }}
-          >
-            <option value="all">全部在班学生</option>
-            <option value="lagging">仅看有未完成必做</option>
-          </SelectField>
+          <>
+            <SelectField
+              aria-label="学生督学筛选"
+              value={studentScope}
+              onValueChange={(v) => {
+                if (
+                  v === "lagging" ||
+                  v === "below_threshold" ||
+                  v === "skipped_required"
+                ) {
+                  setStudentScope(v);
+                } else {
+                  setStudentScope("all");
+                }
+                if (starChapterKey) setChapterFilter("all");
+                setStarChapterKey(null);
+                setMatrixPage(1);
+              }}
+            >
+              <option value="all">全部在班学生</option>
+              <option value="below_threshold">仅看未达章节门槛</option>
+              <option value="skipped_required">仅看跳过主线（必做未完成）</option>
+              <option value="lagging">仅看有未完成必做</option>
+            </SelectField>
+            {starChapterInfo &&
+              (studentScope === "below_threshold" || studentScope === "skipped_required") && (
+                <Badge variant="secondary" className="gap-1 pr-1 font-normal">
+                  <span>限第 {starChapterInfo.displayOrder} 章</span>
+                  <button
+                    type="button"
+                    aria-label="取消章节限定"
+                    onClick={() => {
+                      setChapterFilter("all");
+                      setStarChapterKey(null);
+                      setMatrixPage(1);
+                    }}
+                    className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </Badge>
+              )}
+          </>
         )}
       </div>
 
-      {!d.activities.length ? (
+      {!taskActivities.length ? (
         <div className="surface">
           <ListEmpty title="课程暂无活动" filtered={false} reset={resetFilters} />
         </div>
@@ -1017,11 +1176,20 @@ export function TaskDetailsPage({
               </TableHeader>
               <TableBody>
                 {visibleActivities.map((a) => {
+                  const role = resolveActivityRole(a);
+                  const roleLabel =
+                    role === "boss"
+                      ? "章节测验 · 正式成绩"
+                      : role === "required"
+                        ? "必做 · 0–3★"
+                        : "选做 · +3★";
                   const metrics = activityMetricsById.get(a.id);
                   const inProg = metrics?.inProg ?? 0;
                   const notStarted = metrics?.notStarted ?? 0;
                   const donePct = metrics?.donePct ?? 0;
                   const avgScore = metrics?.avgScore ?? null;
+                  const avgStars = metrics?.avgStars ?? null;
+                  const reopenedCount = metrics?.reopenedCount ?? 0;
                   const appendedUsers = metrics?.appendedUsers ?? 0;
 
                   return (
@@ -1066,7 +1234,7 @@ export function TaskDetailsPage({
                               {a.chapter} · {a.title}
                             </p>
                             <p className="text-[11px] text-muted-foreground">
-                              {taskKindLabels[a.kind] ?? a.kind} · {a.required ? "必做" : "选做"} ·{" "}
+                              {taskKindLabels[a.kind] ?? a.kind} · {roleLabel} ·{" "}
                               {a.opened ? "已开放" : "尚未开放"}
                             </p>
                           </TooltipContent>
@@ -1075,8 +1243,8 @@ export function TaskDetailsPage({
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="secondary">{taskKindLabels[a.kind] ?? a.kind}</Badge>
-                          <Badge variant={a.required ? "outline" : "ghost"}>
-                            {a.required ? "必做" : "选做"}
+                          <Badge variant={role === "optional" ? "ghost" : "outline"}>
+                            {roleLabel}
                           </Badge>
                         </div>
                       </TableCell>
@@ -1101,7 +1269,9 @@ export function TaskDetailsPage({
                             </span>
                             <span className="text-muted-foreground">
                               {inProg > 0 ? `进行中 ${inProg}` : `未开始 ${notStarted}`}
+                              {avgStars !== null ? ` · 均星 ${avgStars}★` : ""}
                               {avgScore !== null ? ` · 均分 ${avgScore}` : ""}
+                              {reopenedCount > 0 ? ` · 待补答 ${reopenedCount}` : ""}
                               {appendedUsers > 0 ? ` · 补题 ${appendedUsers} 人` : ""}
                             </span>
                           </div>
@@ -1156,29 +1326,33 @@ export function TaskDetailsPage({
             <TableHeader>
               <TableRow>
                 <TableHead className="min-w-44">学生</TableHead>
-                <TableHead className="min-w-36">开放必做完成</TableHead>
-                {filteredActivities.map((a) => (
-                  <CompactTableHead
-                    key={a.id}
-                    chapter={a.chapter}
-                    chapterOrder={a.chapter_order}
-                    title={a.title}
-                    meta={[
-                      taskKindLabels[a.kind] ?? a.kind,
-                      a.required ? "必做" : "选做",
-                      a.opened ? "已开放" : "尚未开放",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    onClick={() => openTaskDrawer(a.id)}
-                  />
-                ))}
+                <TableHead className="min-w-40">过程星级 / 门槛</TableHead>
+                {filteredActivities.map((a) => {
+                  const role = resolveActivityRole(a);
+                  return (
+                    <CompactTableHead
+                      key={a.id}
+                      chapter={a.chapter}
+                      chapterOrder={a.chapter_order}
+                      title={a.title}
+                      meta={[
+                        taskKindLabels[a.kind] ?? a.kind,
+                        role === "boss" ? "章节测验" : role === "required" ? "必做" : "选做",
+                        a.opened ? "已开放" : "尚未开放",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      onClick={() => openTaskDrawer(a.id)}
+                    />
+                  );
+                })}
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleMatrixStudents.map((s) => {
                 const doneCount = studentDoneReqCount.get(s.id) ?? 0;
                 const donePct = pct(doneCount, openRequiredTasks.length);
+                const starOv = chapterStarAnalytics.studentOverview.get(s.id);
                 return (
                   <TableRow key={s.id}>
                     <TableCell>
@@ -1194,7 +1368,47 @@ export function TaskDetailsPage({
                       </button>
                     </TableCell>
                     <TableCell>
-                      {openRequiredTasks.length > 0 ? (
+                      {starOv && starOv.requiredMaxStars > 0 ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-mono font-medium tabular-nums">
+                              {starOv.earnedStars} / {starOv.thresholdStars}★
+                            </span>
+                            {starOv.belowThreshold && (
+                              <Badge variant="secondary" className="text-[10px]">
+                                未达门槛
+                              </Badge>
+                            )}
+                            {starOv.skippedRequiredTitles.length > 0 && (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <Badge
+                                      variant="outline"
+                                      className="cursor-help border-amber-400/70 bg-amber-50/70 text-[10px] text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                                    />
+                                  }
+                                >
+                                  跳过必做 {starOv.skippedRequiredTitles.length}
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-xs">
+                                  <p className="text-xs">
+                                    未完成必做：{starOv.skippedRequiredTitles.join("、")}
+                                  </p>
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                          </div>
+                          <Progress
+                            value={
+                              starOv.thresholdStars > 0
+                                ? Math.min(100, pct(starOv.earnedStars, starOv.thresholdStars))
+                                : 100
+                            }
+                            indicatorClassName="bg-(--chart-4)"
+                          />
+                        </div>
+                      ) : openRequiredTasks.length > 0 ? (
                         <div className="space-y-1">
                           <span className="font-mono text-xs tabular-nums">
                             {doneCount} / {openRequiredTasks.length}（{donePct}%）
@@ -1223,6 +1437,8 @@ export function TaskDetailsPage({
           </ManagementTable>
         </div>
       )}
+        </>
+      )}
 
       <Sheet
         open={Boolean(selectedActivity)}
@@ -1239,7 +1455,11 @@ export function TaskDetailsPage({
                     {taskKindLabels[selectedActivity.kind] ?? selectedActivity.kind}
                   </Badge>
                   <Badge variant="outline">
-                    {selectedActivity.required ? "必做" : "选做"}
+                    {resolveActivityRole(selectedActivity) === "boss"
+                      ? "章节测验 · 正式成绩"
+                      : resolveActivityRole(selectedActivity) === "required"
+                        ? "必做 · 0–3★"
+                        : "选做 · +3★"}
                   </Badge>
                   <Badge variant={selectedActivity.opened ? "outline" : "secondary"}>
                     {selectedActivity.opened ? "已开放" : "尚未开放"}
@@ -1340,7 +1560,14 @@ export function TaskDetailsPage({
                                   </button>
                                 </TableCell>
                                 <TableCell>
-                                  {state === "completed" ? (
+                                  {res?.assessment_status === "reopened" || res?.reopened ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                                    >
+                                      待补答
+                                    </Badge>
+                                  ) : state === "completed" ? (
                                     <Badge
                                       variant="outline"
                                       className="gap-1 border-(--chart-4)/40 text-(--chart-4)"
@@ -1359,10 +1586,26 @@ export function TaskDetailsPage({
                                     <span className="font-medium">
                                       {activityProgressSummary(res)}
                                     </span>
+                                    {res?.rounds_count ? (
+                                      <Badge variant="outline" className="text-[11px] tabular-nums">
+                                        已练 {res.rounds_count} 轮
+                                      </Badge>
+                                    ) : null}
+                                    {res?.repaired_count ? (
+                                      <Badge variant="outline" className="text-[11px] tabular-nums">
+                                        薄弱补星 +{res.repaired_count}
+                                      </Badge>
+                                    ) : null}
                                     {res?.appended ? (
                                       <Badge variant="outline" className="text-[11px]">
                                         含错题补题 +{res.appended}
                                       </Badge>
+                                    ) : null}
+                                    {res?.inline_exercise_total ? (
+                                      <span className="text-muted-foreground tabular-nums">
+                                        随堂小测对 {res.inline_exercise_correct ?? 0}/
+                                        {res.inline_exercise_total} 题
+                                      </span>
                                     ) : null}
                                     {res?.correct_count !== undefined && res.total ? (
                                       <span className="text-muted-foreground">
@@ -1386,12 +1629,10 @@ export function TaskDetailsPage({
                                           </span>
                                         </div>
                                       )}
-                                      {(r.required_seconds > 0 || r.video) && (
+                                      {r.required_seconds > 0 && (
                                         <p>
-                                          {r.video ? "有效观看" : "有效阅读"}{" "}
-                                          {formatSeconds(r.seconds)}
-                                          {r.required_seconds > 0 &&
-                                            ` / 要求 ${formatSeconds(r.required_seconds)}`}
+                                          有效阅读 {formatSeconds(r.seconds)} / 要求{" "}
+                                          {formatSeconds(r.required_seconds)}
                                         </p>
                                       )}
                                     </div>
