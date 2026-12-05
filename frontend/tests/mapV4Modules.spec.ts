@@ -20,8 +20,10 @@ import {
   clampRegionCamera,
   computeBakingBox,
   getAllowedRegionStops,
+  pickRegionDefaultStop,
   solveRegionLayout,
 } from "../src/features/map/layoutSolver";
+import { classifyTerrainGrid, createRegionFeatures } from "../src/features/map/terrainField";
 import { FORBIDDEN_STAGE_HEX } from "../src/features/map/palette";
 import {
   MAX_TOWN_LRU,
@@ -93,6 +95,72 @@ describe("v4 region layout solver and camera invariants", () => {
             expect(tf.oy).toBeLessThanOrEqual(0);
             expect(tf.ox + tf.drawW).toBeGreaterThanOrEqual(devW);
             expect(tf.oy + tf.drawH).toBeGreaterThanOrEqual(devH);
+          }
+        }
+      }
+    },
+  );
+
+  it.each([1, 2, 3, 4, 6, 8, 12, 14, 20, 24])(
+    "keeps identical world topology, nodes, routes, and terrain across all viewport sizes and DPRs for %i chapters",
+    (count) => {
+      const chapters = Array.from({ length: count }, (_, idx) => ({
+        id: idx + 1,
+        order: idx + 1,
+        theme: (idx === 0 ? "fixed_hub" : "spring_academy") as "fixed_hub" | "spring_academy",
+        unlocked: idx < Math.max(2, Math.ceil(count / 2)),
+      }));
+      const baseline = solveRegionLayout(chapters, 1150, 756, 1, "qingsong-1");
+      const baseRoute = buildRouteGeometry(baseline);
+      const baseFeatures = createRegionFeatures(baseline, baseRoute, chapters);
+      const baseB = computeBakingBox(baseline.R, 1150, 756, 1);
+      const baseField = classifyTerrainGrid(baseB, baseline.R, {
+        mode: "region",
+        seedHash: baseline.seedHash,
+        rotDeg: baseFeatures.rotDeg,
+        features: baseFeatures,
+        themeBias: null,
+      });
+
+      const viewports: readonly [number, number, number][] = [
+        [640, 480, 1],
+        [960, 700, 1],
+        [1560, 940, 1],
+        [2200, 1200, 1],
+        [960, 700, 2],
+        [1560, 940, 2],
+      ];
+
+      for (const [vpW, vpH, dpr] of viewports) {
+        const next = solveRegionLayout(chapters, vpW, vpH, dpr, "qingsong-1");
+        expect(next.pattern).toBe(baseline.pattern);
+        expect(next.dx).toBe(baseline.dx);
+        expect(next.dy).toBe(baseline.dy);
+        expect(next.nodes).toEqual(baseline.nodes);
+        expect(next.R).toEqual(baseline.R);
+        expect(next.emptyCorner).toEqual(baseline.emptyCorner);
+        expect(next.nodeCentroid).toEqual(baseline.nodeCentroid);
+        expect(next.S).toBe(pickRegionDefaultStop(next.R, vpW, vpH, dpr));
+
+        const nextRoute = buildRouteGeometry(next);
+        expect(nextRoute.segments).toEqual(baseRoute.segments);
+
+        const nextFeatures = createRegionFeatures(next, nextRoute, chapters);
+        const nextB = computeBakingBox(next.R, vpW * dpr, vpH * dpr, dpr);
+        const nextField = classifyTerrainGrid(nextB, next.R, {
+          mode: "region",
+          seedHash: next.seedHash,
+          rotDeg: nextFeatures.rotDeg,
+          features: nextFeatures,
+          themeBias: null,
+        });
+
+        // Every tile inside the region content box R must be identical regardless of viewport size or DPR
+        for (let ty = baseline.R.y0; ty < baseline.R.y1; ty++) {
+          for (let tx = baseline.R.x0; tx < baseline.R.x1; tx++) {
+            const baseIdx = (ty - baseB.y0) * baseField.Bw + (tx - baseB.x0);
+            const nextIdx = (ty - nextB.y0) * nextField.Bw + (tx - nextB.x0);
+            expect(nextField.grid[nextIdx]).toBe(baseField.grid[baseIdx]);
           }
         }
       }

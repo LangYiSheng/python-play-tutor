@@ -324,6 +324,7 @@ import {
   clampRegionCamera,
   computeBakingBox,
   getAllowedRegionStops,
+  pickRegionDefaultStop,
   solveRegionLayout,
 } from "./layoutSolver";
 import {
@@ -377,7 +378,7 @@ import type {
 import "./mapWorkspace.css";
 
 interface RegionBakeState {
-  key: string;
+  worldKey: string;
   layout: RegionLayout;
   route: RegionRoute;
   features: RegionFeatures;
@@ -392,6 +393,32 @@ interface RegionBakeState {
   statusSig: string;
   statusBuf: Uint32Array | null;
   statusCanvas: HTMLCanvasElement | null;
+}
+
+function coversBox(outer: TileBox, inner: TileBox): boolean {
+  return (
+    outer.x0 <= inner.x0 &&
+    outer.x1 >= inner.x1 &&
+    outer.y0 <= inner.y0 &&
+    outer.y1 >= inner.y1
+  );
+}
+
+function unionBox(a: TileBox, b: TileBox): TileBox {
+  const x0 = Math.min(a.x0, b.x0);
+  const x1 = Math.max(a.x1, b.x1);
+  const y0 = Math.min(a.y0, b.y0);
+  const y1 = Math.max(a.y1, b.y1);
+  return {
+    x0,
+    x1,
+    y0,
+    y1,
+    w: x1 - x0,
+    h: y1 - y0,
+    cx: (x0 + x1) * 0.5,
+    cy: (y0 + y1) * 0.5,
+  };
 }
 
 let moduleRegionBake: RegionBakeState | null = null;
@@ -725,6 +752,8 @@ watch(
 
 // Region layout & baking
 const regionSeedStr = computed(() => `qingsong-${session.classroomId ?? "default"}`);
+let regionUserZoomed = false;
+let regionUserPanned = false;
 
 function ensureRegionBake(): RegionBakeState | null {
   if (!regionChapters.value.length) return null;
@@ -736,14 +765,24 @@ function ensureRegionBake(): RegionBakeState | null {
   const chTerrainSig = regionChapters.value
     .map((c) => `${c.id}:${c.order}:${c.theme}:${c.unlocked ? 1 : 0}`)
     .join("|");
-  const key = `${regionSeedStr.value}|${qW}x${qH}@${dpr}|${chTerrainSig}`;
+  const worldKey = `${regionSeedStr.value}|${chTerrainSig}`;
 
-  if (!moduleRegionBake || moduleRegionBake.key !== key) {
+  const sameWorld = Boolean(moduleRegionBake && moduleRegionBake.worldKey === worldKey);
+  const layout = sameWorld
+    ? moduleRegionBake!.layout
+    : solveRegionLayout(regionChapters.value, w, h, dpr, regionSeedStr.value);
+  const route = sameWorld ? moduleRegionBake!.route : buildRouteGeometry(layout);
+  const features = sameWorld
+    ? moduleRegionBake!.features
+    : createRegionFeatures(layout, route, regionChapters.value);
+  const reqB = computeBakingBox(layout.R, Math.round(qW * dpr), Math.round(qH * dpr), dpr);
+  const needsRebake = !sameWorld || !coversBox(moduleRegionBake!.B, reqB);
+  const defaultS = pickRegionDefaultStop(layout.R, w, h, dpr);
+  const allowedStops = getAllowedRegionStops(defaultS, dpr);
+
+  if (needsRebake) {
+    const B = sameWorld ? unionBox(moduleRegionBake!.B, reqB) : reqB;
     disposeRegionBake(moduleRegionBake);
-    const layout = solveRegionLayout(regionChapters.value, w, h, dpr, regionSeedStr.value);
-    const route = buildRouteGeometry(layout);
-    const features = createRegionFeatures(layout, route, regionChapters.value);
-    const B = computeBakingBox(layout.R, Math.round(qW * dpr), Math.round(qH * dpr), dpr);
     const field = classifyTerrainGrid(B, layout.R, {
       mode: "region",
       seedHash: layout.seedHash,
@@ -787,7 +826,7 @@ function ensureRegionBake(): RegionBakeState | null {
     }
 
     moduleRegionBake = {
-      key,
+      worldKey,
       layout,
       route,
       features,
@@ -804,16 +843,30 @@ function ensureRegionBake(): RegionBakeState | null {
       statusCanvas,
     };
 
-    regionCam.value = {
-      cx: layout.nodeCentroid.x * REGION_TILE,
-      cy: layout.nodeCentroid.y * REGION_TILE,
-      s: layout.S,
-    };
+    if (!sameWorld) {
+      regionUserZoomed = false;
+      regionUserPanned = false;
+      regionCam.value = {
+        cx: layout.nodeCentroid.x * REGION_TILE,
+        cy: layout.nodeCentroid.y * REGION_TILE,
+        s: defaultS,
+      };
+    }
 
     scheduleRegionFrameB(moduleRegionBake);
   }
 
-  const bake = moduleRegionBake;
+  if ((!regionUserZoomed || !allowedStops.includes(regionCam.value.s)) && regionCam.value.s !== defaultS) {
+    regionCam.value.s = defaultS;
+  }
+  if (!regionUserPanned) {
+    const targetCx = layout.nodeCentroid.x * REGION_TILE;
+    const targetCy = layout.nodeCentroid.y * REGION_TILE;
+    if (regionCam.value.cx !== targetCx) regionCam.value.cx = targetCx;
+    if (regionCam.value.cy !== targetCy) regionCam.value.cy = targetCy;
+  }
+
+  const bake = moduleRegionBake!;
   const statusSig = `${currentChapterId.value ?? "none"}:${currentOrder.value}:${regionChapters.value
     .map((c) => `${c.id}:${c.unlocked ? 1 : 0}:${c.completed ? 1 : 0}:${c.pendingRetry ? 1 : 0}`)
     .join(",")}`;
@@ -845,10 +898,15 @@ const currentRegionBake = computed(() => {
   return ensureRegionBake();
 });
 
-const regionAllowedStops = computed(() => {
+const regionDefaultS = computed(() => {
   const bake = currentRegionBake.value;
-  return getAllowedRegionStops(bake?.layout.S ?? (dprState.value >= 1.5 ? 6 : 4), dprState.value);
+  if (!bake) return dprState.value >= 1.5 ? 6 : 4;
+  return pickRegionDefaultStop(bake.layout.R, stageWidth.value, stageHeight.value, dprState.value);
 });
+
+const regionAllowedStops = computed(() =>
+  getAllowedRegionStops(regionDefaultS.value, dprState.value),
+);
 
 const townAllowedStops = computed(() =>
   getAllowedTownStops(
@@ -1847,6 +1905,7 @@ function panToRegionChapter(chapterId: number) {
   if (!bake) return;
   const nd = bake.layout.nodes.find((n) => n.chapterId === chapterId);
   if (!nd) return;
+  regionUserPanned = true;
   startCameraPan("region", nd.x * REGION_TILE + 4, nd.y * REGION_TILE + 4);
 }
 
@@ -1932,6 +1991,7 @@ function handleZoomStep(delta: -1 | 1) {
     const nextIdx = Math.max(0, Math.min(stops.length - 1, idx + delta));
     const nextS = stops[nextIdx];
     if (nextS != null && nextS !== regionCam.value.s) {
+      regionUserZoomed = true;
       regionCam.value.s = nextS;
       camRevision.value++;
       renderCurrentFrame();
@@ -1953,7 +2013,9 @@ function handleFitAll() {
   if (view.value === "region") {
     const bake = currentRegionBake.value;
     if (!bake) return;
-    regionCam.value.s = bake.layout.S;
+    regionUserZoomed = false;
+    regionUserPanned = false;
+    regionCam.value.s = regionDefaultS.value;
     startCameraPan(
       "region",
       bake.layout.nodeCentroid.x * REGION_TILE,
@@ -2017,6 +2079,7 @@ function onStagePointerMove(e: PointerEvent) {
 
   if (view.value === "region") {
     const cssScale = regionCam.value.s / dprState.value;
+    regionUserPanned = true;
     regionCam.value.cx = dragOriginCx - dx / cssScale;
     regionCam.value.cy = dragOriginCy - dy / cssScale;
   } else {
@@ -2156,6 +2219,8 @@ function onStageWheel(e: WheelEvent) {
     const nextCss = nextS / dprState.value;
     const worldX = regionCam.value.cx + offX / oldCss;
     const worldY = regionCam.value.cy + offY / oldCss;
+    regionUserZoomed = true;
+    regionUserPanned = true;
     regionCam.value.s = nextS;
     regionCam.value.cx = worldX - offX / nextCss;
     regionCam.value.cy = worldY - offY / nextCss;
@@ -2268,6 +2333,9 @@ function measureStage() {
   stageWidth.value = nextW;
   stageHeight.value = nextH;
   dprState.value = nextDpr;
+  if (view.value === "region") {
+    ensureRegionBake();
+  }
   camRevision.value++;
   renderCurrentFrame();
 }

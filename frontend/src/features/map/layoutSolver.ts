@@ -18,11 +18,38 @@ export const STAMP_H = 7;
 export const LOOP_PAD = 4;
 export const LABEL_PAD = 2;
 
+// Canonical design viewport for deterministic world topology & chapter placement.
+// Keeping geography independent of live window size ensures the county never morphs across screens or resizes.
+const CANONICAL_VP_W = 1150;
+const CANONICAL_VP_H = 756;
+const CANONICAL_DPR = 1;
+
 const DX_RANGE: readonly [number, number] = [10, 18];
 const DY_RANGE: readonly [number, number] = [8, 14];
 const AMP_RANGE: readonly [number, number] = [5, 12];
 const LABEL_DX_CSS = 132;
 const LABEL_DY_CSS = 92;
+
+export function pickRegionDefaultStop(
+  R: Pick<TileBox, "w" | "h">,
+  vpCssW: number,
+  vpCssH: number,
+  dpr: number,
+): number {
+  const safeW = Math.max(240, vpCssW);
+  const safeH = Math.max(200, vpCssH);
+  const safeDpr = dpr >= 1.5 ? 2 : 1;
+  const stops = safeDpr === 1 ? [4, 3, 2] : [8, 6, 5, 4];
+  for (const s of stops) {
+    const css = s / safeDpr;
+    const vw = safeW / (REGION_TILE * css);
+    const vh = safeH / (REGION_TILE * css);
+    if (R.w / vw <= 0.84 && R.h / vh <= 0.84) {
+      return s;
+    }
+  }
+  return stops[stops.length - 1]!;
+}
 
 function patternsForCount(n: number): LayoutPattern[] {
   if (n <= 1) return [{ kind: "single", c: 1, r: 1 }];
@@ -49,7 +76,7 @@ export function solveRegionLayout(
   const safeH = Math.max(200, vpCssH);
   const safeDpr = dpr >= 1.5 ? 2 : 1;
   const n = Math.max(1, chapters.length);
-  const stops = safeDpr === 1 ? [4, 3, 2] : [8, 6, 5, 4];
+  const canonicalStops = [4, 3, 2];
 
   interface Candidate {
     n: number;
@@ -70,10 +97,10 @@ export function solveRegionLayout(
 
   let best: Candidate | null = null;
 
-  for (const S of stops) {
-    const css = S / safeDpr;
-    const Vw = safeW / (REGION_TILE * css);
-    const Vh = safeH / (REGION_TILE * css);
+  for (const S of canonicalStops) {
+    const css = S / CANONICAL_DPR;
+    const Vw = CANONICAL_VP_W / (REGION_TILE * css);
+    const Vh = CANONICAL_VP_H / (REGION_TILE * css);
     const dxMin = Math.max(DX_RANGE[0], Math.ceil(LABEL_DX_CSS / (REGION_TILE * css)));
     const dyMin = Math.max(DY_RANGE[0], Math.ceil(LABEL_DY_CSS / (REGION_TILE * css)));
 
@@ -83,7 +110,7 @@ export function solveRegionLayout(
         const Rh = STAMP_H + LABEL_PAD;
         const fw = Rw / Vw;
         const fh = Rh / Vh;
-        const score = (stops[0]! - S) * 0.15;
+        const score = (canonicalStops[0]! - S) * 0.15;
         const cand: Candidate = {
           n,
           S,
@@ -136,7 +163,7 @@ export function solveRegionLayout(
             Math.max(0, fh - 0.82) * 20 +
             Math.max(0, 0.55 - major) * 10) +
         Math.abs(major - 0.68) * 2 +
-        (stops[0]! - S) * 0.15 +
+        (canonicalStops[0]! - S) * 0.15 +
         (p.r - 1) * 0.05;
 
       const cand: Candidate = {
@@ -285,13 +312,22 @@ export function solveRegionLayout(
     sumY += nd.y + 0.5;
   }
   const nodeCentroid = { x: sumX / n, y: sumY / n };
-  const actualVw = safeW / (REGION_TILE * chosen.css);
-  const actualVh = safeH / (REGION_TILE * chosen.css);
+  const liveS = pickRegionDefaultStop(R, safeW, safeH, safeDpr);
+  const liveCss = liveS / safeDpr;
+  const actualVw = safeW / (REGION_TILE * liveCss);
+  const actualVh = safeH / (REGION_TILE * liveCss);
+  const actualFw = R.w / actualVw;
+  const actualFh = R.h / actualVh;
 
   return {
     ...chosen,
-    actualFw: R.w / actualVw,
-    actualFh: R.h / actualVh,
+    S: liveS,
+    css: liveCss,
+    fw: actualFw,
+    fh: actualFh,
+    actualFw,
+    actualFh,
+    pan: actualFw > 0.84 || actualFh > 0.84,
     nodes,
     R,
     emptyCorner,
