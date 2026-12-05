@@ -43,7 +43,7 @@ test("only configured arrival main quest completes and stays isolated across acc
   await page.goto("/");
   await signInStudent(page, (await provisionStudent(request, teacher, classroom.id, "新居民")).credentials);
   await dismissArrival(page);
-  await expect(page.locator(".world-canvas canvas")).toBeVisible();
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toBeVisible();
   await expect(page.locator(".world-hint")).toContainText("交谈", {
     timeout: 15000 });
   const token = await page.evaluate(() =>
@@ -194,7 +194,7 @@ async function dismissArrival(page: Page) {
   await expect(welcome).toBeVisible();
   await welcome.getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome).toBeHidden();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
   await expect(page.locator(".hud-dock")).toBeVisible();
 }
 async function finishTalk(page: Page) {

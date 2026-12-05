@@ -17,6 +17,19 @@
   display: block;
 }
 
+.world-transition-overlay[hidden] {
+  display: none;
+}
+
+.world-transition-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
 .world-loading,
 .screen-message {
   position: absolute;
@@ -414,6 +427,136 @@
   height: 1px;
   margin: 0.45rem auto 0;
   background: linear-gradient(90deg, transparent, #e6be76, transparent);
+}
+
+.world-location-main {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  max-width: 100%;
+}
+
+.world-location-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+
+.world-location-sub {
+  display: block;
+  margin-top: 0.25rem;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #f2e4c2;
+  opacity: 0.92;
+  white-space: normal;
+  text-shadow: 0 1px 2px #08170f;
+}
+
+/* Slow-network status indicator during seasonal wind chapter transitions. */
+.world-travel-status {
+  position: absolute;
+  left: max(var(--safe-left), 20px);
+  bottom: max(var(--safe-bottom), 20px);
+  z-index: 12;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(320px, calc(100% - var(--safe-left) - var(--safe-right) - 24px));
+  padding: 8px 12px;
+  border: 1px solid #c5a86b;
+  border-radius: 6px;
+  background: #142b23eb;
+  color: #f7ebd0;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  box-shadow: 0 4px 14px #0917115c;
+  pointer-events: none;
+}
+
+.world-travel-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.world-travel-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+
+.world-travel-dots {
+  position: relative;
+  display: inline-block;
+  width: 68px;
+  height: 10px;
+  background: radial-gradient(circle, #c5a86b99 1.5px, transparent 1.5px) 0 50% / 8px 8px repeat-x;
+}
+
+.world-travel-dot {
+  position: absolute;
+  top: 2px;
+  left: 28px;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: #f6db96;
+  animation: world-travel-step 0.8s steps(4, end) infinite;
+}
+
+@keyframes world-travel-step {
+  0% {
+    transform: translateX(-8px);
+  }
+  25% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(8px);
+  }
+  75% {
+    transform: translateX(0);
+  }
+}
+
+.world-travel-text {
+  color: #f7ebd0;
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  .world-travel-status {
+    left: 50%;
+    bottom: auto;
+    top: max(var(--safe-top), 14px);
+    transform: translateX(-50%);
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .world-travel-track {
+    display: none;
+  }
+  .world-travel-dot {
+    animation: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .world-travel-track {
+  display: none;
+}
+
+:root[data-reduced-motion="true"] .world-travel-dot {
+  animation: none;
 }
 
 .world-location-enter-active,

@@ -12,6 +12,7 @@ import {
   worldTargetHint,
   type WorldTarget,
 } from "../config/worldConfig";
+import { relocateChapterWorld, takeRelocation } from "./chapterTravel";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
 
@@ -275,16 +276,17 @@ export class WorldInteractions {
         callbacks.hint("正在通过入口…");
         scene.beginMapTransition();
         try {
-          const player = await callbacks.transition(
+          const response = await callbacks.transition(
             obj.portal.id,
             scene.position(),
           );
+          const player = takeRelocation(state) ?? response;
           if (player && !state.destroyed) {
             if (player.relocated) {
               scene.travelTarget = null;
             }
             await scene.prepareMapAssets?.(player);
-            if (!state.destroyed) scene.changeMap(player, true);
+            if (!state.destroyed && !state.pendingRelocation) scene.changeMap(player, true);
           } else {
             scene.travelTarget = null;
             scene.abortMapTransition();
@@ -298,6 +300,10 @@ export class WorldInteractions {
           );
         } finally {
           scene.transitioning = false;
+          if (state.pendingRelocation && !state.destroyed) {
+            scene.cameras.main.fadeEffect.reset();
+            await relocateChapterWorld(scene, state, callbacks, state.pendingRelocation);
+          }
         }
         return;
       }

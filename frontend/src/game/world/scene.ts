@@ -14,21 +14,26 @@ import {
 import type { RenderMap } from "../config/worldRender";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
 import {
+  ensureIndoorSprites,
   ensureTownMetaTextures,
   preloadWorld,
   queueCharacterSprites,
 } from "./assets";
-import { resolveActiveTownMap } from "./chapterMapRuntime";
+import {
+  getOrBuildChapterMapBundle,
+  resolveActiveTownMap,
+} from "./chapterMapRuntime";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
 import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
 import type { ChapterTravel } from "../../shared/types";
-import { travelChapter } from "./chapterTravel";
+import { takeRelocation, travelChapter } from "./chapterTravel";
 import { WorldInteractions } from "./interactions";
 import { buildWorld } from "./render";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { projectSpeechBubble, speechDurationMs } from "./speechProjection";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type {
+  ChapterTravelPreview,
   PortalMarker,
   TownHubSurface,
   WorldCallbacks,
@@ -192,7 +197,9 @@ export function createTownScene(
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
         input.pluginEvents.off(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs));
       ready(this);
-      this.build();
+      const relocation = takeRelocation(state);
+      if (relocation) this.changeMap(relocation);
+      else this.build();
       this.input.on(
         "pointerdown",
         (p: Phaser.Input.Pointer, objects: Phaser.GameObjects.GameObject[]) => {
@@ -340,7 +347,8 @@ export function createTownScene(
 
     async prepareMapAssets(player?: Player) {
       const targetMap = player?.map_key ?? this.mapKey;
-      if (targetMap !== "town_hub" || !this.townMeta || !this.atlasManifest) {
+      if (targetMap !== "town_hub") return ensureIndoorSprites(this, state, targetMap);
+      if (!this.townMeta || !this.atlasManifest) {
         return;
       }
       const fixedTiledMap = this.cache.json.get("world-map-town_hub") as
@@ -361,6 +369,53 @@ export function createTownScene(
         resolved.townMeta,
         this.atlasManifest,
       );
+    }
+
+    waitForRender(frames = 2): Promise<void> {
+      const needed = Math.max(1, Math.trunc(frames));
+      return new Promise<void>((resolve) => {
+        if (state.destroyed || !this.game?.events) {
+          resolve();
+          return;
+        }
+        let count = 0;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          state.lifetime?.removeEventListener("abort", finish);
+          this.events?.off(Phaser.Scenes.Events.DESTROY, finish);
+          this.game?.events?.off(Phaser.Core.Events.POST_RENDER, onPostRender);
+          this.events?.off(Phaser.Scenes.Events.SHUTDOWN, finish);
+          resolve();
+        };
+        const onPostRender = () => {
+          count += 1;
+          if (count >= needed) finish();
+        };
+        state.lifetime?.addEventListener("abort", finish, { once: true });
+        this.events.once(Phaser.Scenes.Events.DESTROY, finish);
+        this.game.events.on(Phaser.Core.Events.POST_RENDER, onPostRender);
+        this.events.once(Phaser.Scenes.Events.SHUTDOWN, finish);
+      });
+    }
+
+    prewarmChapterBundle(p: NonNullable<ChapterTravelPreview["prewarm"]>): void {
+      if (state.destroyed || !this.atlasManifest) return;
+      try {
+        getOrBuildChapterMapBundle(
+          {
+            chapterId: p.chapterId,
+            mapRevision: p.mapRevision,
+            chapterIndex: p.orderIndex >= 2 ? p.orderIndex : 2,
+            chapterTitle: p.title,
+            config: p.config,
+          },
+          this.atlasManifest,
+        );
+      } catch {
+        // Best-effort prewarm while fully covered; ignore any error.
+      }
     }
 
     changeMap(player: Player, fade = false) {
@@ -477,6 +532,7 @@ export function createTownScene(
     }
 
     mapPosition(): Player {
+      if (this.transitioning) return this.position();
       return {
         map_key: this.mapKey,
         tile_x: this.player.x / 16 - 0.5,

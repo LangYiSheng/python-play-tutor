@@ -140,7 +140,7 @@ async function clickVisibleWorldPoint(
   player: Player,
   point: { x: number; y: number },
 ) {
-  const canvas = page.locator(".world-canvas canvas");
+  const canvas = page.locator(".world-canvas canvas:not(.world-transition-overlay)");
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
   if (!box) throw new Error("The world canvas has no visible bounds");
@@ -223,7 +223,7 @@ test("map preview, filters, WASD, library doors and cross-map guidance share one
   expect(token).toBeTruthy();
   const student = { Authorization: `Bearer ${token}` };
   const world = () => readWorld(request, classroom.id, student);
-  const canvas = page.locator(".world-canvas canvas");
+  const canvas = page.locator(".world-canvas canvas:not(.world-transition-overlay)");
   await expect(canvas).toHaveCount(1);
   const initialCanvas = await canvas.elementHandle();
   expect(initialCanvas).not.toBeNull();

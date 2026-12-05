@@ -22,6 +22,7 @@ import { createEffectObjects, createLampGlow } from "./effects";
 import { resolveEffectiveTimeOverride } from "./environment";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { TownHubController } from "./townHub";
+import { followPlayer } from "./transition/cinematic";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
 
 const buildSequenceByScene = new WeakMap<WorldSceneSurface, number>();
@@ -159,7 +160,7 @@ export function buildWorld(
 
     scene.cameras.main.removeBounds();
     scene.cameras.main.setBackgroundColor(scene.atmosphere.bgHex);
-    scene.cameras.main.startFollow(scene.player, true, 0.14, 0.14, 0, 10);
+    followPlayer(scene);
     scene.resize();
     callbacks.mapPosition?.(scene.mapPosition());
     if (safe.adjusted) {

@@ -87,14 +87,14 @@ async function enter(page: Page, identity: Identity, classroom: ClassInfo, audio
   await welcome.getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome).toBeHidden();
   await expect(page.locator(".hud-dock")).toBeVisible();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
-  await page.evaluate(() => { window.__townWorkspaceCanvas = document.querySelector<HTMLCanvasElement>(".world-canvas canvas"); });
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
+  await page.evaluate(() => { window.__townWorkspaceCanvas = document.querySelector<HTMLCanvasElement>(".world-canvas canvas:not(.world-transition-overlay)"); });
 }
 
 const workspace = (page: Page) => page.getByRole("dialog", { name: "游戏工作区", exact: true });
 async function sameCanvas(page: Page) {
-  expect(await page.evaluate(() => window.__townWorkspaceCanvas === document.querySelector(".world-canvas canvas"))).toBe(true);
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  expect(await page.evaluate(() => window.__townWorkspaceCanvas === document.querySelector(".world-canvas canvas:not(.world-transition-overlay)"))).toBe(true);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
 }
 async function centeredCompactWorkspace(page: Page) {
   const book = await workspace(page).locator(".workspace-shell").boundingBox();
@@ -205,7 +205,7 @@ test("my classroom shows verified progress and safely switches or joins real cla
   await panel.getByRole("button", { name: `切换到：${setup.second.name}`, exact: true }).click();
   await expect(panel.locator(".current-classroom h3")).toHaveText(setup.second.name);
   await expectClassProgress(setup.second.id);
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
   await navigation.getByRole("button", { name: "切换班级", exact: true }).click();
   await panel.getByRole("button", { name: `切换到：${setup.first.name}`, exact: true }).click();
   await expect(panel.locator(".current-classroom h3")).toHaveText(setup.first.name);

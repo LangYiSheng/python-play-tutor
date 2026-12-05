@@ -82,13 +82,13 @@ async function enter(page: Page, identity: Identity, classroom: Classroom) {
   await welcome.getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome).toBeHidden();
   await expect(page.locator(".hud-dock")).toBeVisible();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
-  return (await page.locator(".world-canvas canvas").elementHandle())!;
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
+  return (await page.locator(".world-canvas canvas:not(.world-transition-overlay)").elementHandle())!;
 }
 
 async function sameCanvas(page: Page, canvas: ElementHandle) {
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
-  expect(await canvas.evaluate(element => element === document.querySelector(".world-canvas canvas"))).toBe(true);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
+  expect(await canvas.evaluate(element => element === document.querySelector(".world-canvas canvas:not(.world-transition-overlay)"))).toBe(true);
 }
 
 async function noHorizontalOverflow(page: Page) {

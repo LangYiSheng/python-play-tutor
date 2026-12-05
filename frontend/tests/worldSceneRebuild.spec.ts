@@ -43,7 +43,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
   // Headless mode has no GPU texture to refresh after ground baking.
   vi.spyOn(Phaser.Textures.CanvasTexture.prototype, "refresh").mockReturnThis();
   const { createTownScene } = await import("../src/game/world/scene");
-  const chapters = [1, 2].map(id => ({ id, title: String(id), order_index: id, available: true }));
+  const chapters = [1, 2, 3].map(id => ({ id, title: String(id), order_index: id, available: true }));
   const player = { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "down" };
   const state: WorldState = {
     runtime: { stageContext: stageContextFor(1, chapters) },
@@ -76,6 +76,13 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
   try {
     await vi.waitFor(() => expect(scene?.townHub).toBeTruthy(), { timeout: 5000 });
     game.loop.sleep();
+    let rendered = false;
+    const renderedTwice = scene.waitForRender(2).then(() => { rendered = true; });
+    game.events.emit(Phaser.Core.Events.POST_RENDER);
+    await new Promise(resolve => setTimeout(resolve, 180));
+    expect(rendered).toBe(false);
+    game.events.emit(Phaser.Core.Events.POST_RENDER);
+    await renderedTwice;
     const input = scene.input as Phaser.Input.InputPlugin & {
       _list: Phaser.GameObjects.GameObject[];
       update(type: number, pointers: Phaser.Input.Pointer[]): boolean;
@@ -116,12 +123,12 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     expect(approach).toHaveBeenCalledWith("mayor_hall");
     approach.mockClear();
     const oldObjects = snapshot();
-    const goTo = async (chapter: number, map = "town_hub") => {
+    const goTo = async (chapter: number, map = "town_hub", seed = "rebuild") => {
       state.runtime = {
         stageContext: stageContextFor(chapter, chapters),
         chapterMap: chapter === 1 ? null : {
           chapter_id: 2, map_revision: 1, map_mode: "procedural", map_compiled: null,
-          map_config: { theme: "spring_academy", scale_mode: "compact", seed: "rebuild" },
+          map_config: { theme: "spring_academy", scale_mode: "compact", seed },
         },
       };
       const next = { ...player, map_key: map };
@@ -143,7 +150,11 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
       expect(objects.every(o => !o.scene && !registered.has(o))).toBe(true);
     };
     assertGone(oldObjects);
+    const newSpriteUrl = "/assets/pixel/sprites/super-retro-world/characters/chara_13.png";
+    state.npcs[0]!.sprite = { ...state.npcs[0]!.sprite, url: newSpriteUrl };
+    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(false);
     await goTo(2, "mayor_hall");
+    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(true);
     flush();
     expect(input._list.includes(scene.activeNpcs[0]!.sprite)).toBe(true);
     expect(input._list.includes(scene.portalMarkers[0]!.image)).toBe(true);
@@ -171,6 +182,33 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     flush();
     scene.time.update(scene.time.now + 201, 201);
     expect(approach).toHaveBeenCalledExactlyOnceWith("mayor");
+
+    // Real movement, collision and interaction lookup must agree on the gate tile.
+    await goTo(1);
+    const travel = vi.spyOn(scene, "travelChapter").mockResolvedValue(undefined);
+    const walkGate = (key: string, x: number, y: number) => {
+      scene.syncPlayerPosition({ ...player, tile_x: x, tile_y: y });
+      state.pressed.add(key);
+      for (let tick = 1; tick <= 3; tick++) scene.townHub!.update(50 * tick, 50);
+      state.pressed.clear();
+    };
+    state.runtime!.stageContext!.exitUnlocked = false;
+    walkGate("d", 53, 27);
+    expect(travel).not.toHaveBeenCalled();
+    // A later fixed-hub chapter exposes both the south and east gates.
+    state.runtime!.stageContext = stageContextFor(2, chapters, undefined, null, true);
+    scene.changeMap(player);
+    walkGate("d", 53, 27);
+    walkGate("s", 28, 41);
+    await goTo(2, "town_hub", "gate-38");
+    state.runtime!.stageContext!.exitUnlocked = true;
+    const gates = scene.townHub!.meta.stagePoints;
+    expect([gates.entry.edge, gates.exit.edge]).toEqual(["west", "north"]);
+    walkGate("a", gates.entry.tileX + 1, gates.entry.tileY);
+    walkGate("w", gates.exit.tileX, gates.exit.tileY + 1);
+    expect(travel.mock.calls.map(([options]) => options.mode)).toEqual([
+      "next_chapter", "prev_chapter", "prev_chapter", "next_chapter",
+    ]);
   } finally {
     game.destroy(true);
     game.headlessStep(0, 0);

@@ -184,7 +184,7 @@ test("usable world HUD, modal focus, history, text scaling and keyboard controls
   await welcome.getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome).toBeHidden();
   await expect(page.locator(".hud-dock")).toBeVisible();
-  const worldCanvas = page.locator(".world-canvas canvas");
+  const worldCanvas = page.locator(".world-canvas canvas:not(.world-transition-overlay)");
   await expect(worldCanvas).toHaveCount(1);
   await expect(worldCanvas).toBeVisible();
   await expect(page.locator(".world-hint")).toContainText("交谈", {
@@ -397,7 +397,7 @@ test("usable world HUD, modal focus, history, text scaling and keyboard controls
     await canvasNode!.evaluate(
       (element) =>
         element.isConnected &&
-        element === document.querySelector(".world-canvas canvas"),
+        element === document.querySelector(".world-canvas canvas:not(.world-transition-overlay)"),
     ),
   ).toBe(true);
   expect(

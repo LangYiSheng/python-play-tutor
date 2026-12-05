@@ -117,7 +117,7 @@ async function enter(page: Page, base: string, identity: Identity, classroom: Cl
   await expect(welcome(page)).toBeVisible();
   await welcome(page).getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome(page)).toBeHidden();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
 }
 
 async function inspectCache(page: Page, saved: Cache) {
@@ -268,7 +268,7 @@ test("development reset clears only the confirmed student's selected classroom a
   await welcome(page).getByRole("button", { name: "按任意键继续", exact: true }).click();
   await expect(welcome(page)).toBeHidden();
   await expect(panel(page)).toBeHidden();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
   expect(await page.evaluate(token => sessionStorage.getItem("pythontopia-reborn-session") === token, beforeToken)).toBe(true);
   expect(await page.evaluate(id => sessionStorage.getItem(`classroom:${id}`), identity.user.id)).toBe(String(first.id));
   expect(await page.evaluate(() => localStorage.getItem("pythontopia-reborn-interface"))).toBe(preferences);
@@ -372,7 +372,7 @@ test("experience panels locate content and restore checkpoints without rewinding
     await expect(welcome(page)).toBeVisible({ timeout: 30_000 });
     await welcome(page).getByRole("button", { name: "按任意键继续", exact: true }).click();
     await expect(welcome(page)).toBeHidden();
-    await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+    await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
   };
   await openTools("内容定位");
   await panel(page).getByRole("combobox", { name: "选择章节", exact: true }).selectOption(String(classroom.ids.chapter["179"]));

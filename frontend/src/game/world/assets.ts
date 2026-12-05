@@ -27,13 +27,15 @@ export function queueTownMetaTextures(
   scene: WorldSceneSurface,
   meta: TownMeta | null,
   manifest: SrwAtlasManifest | null,
+  retryMissing = false,
 ): boolean {
   if (!manifest || !meta) return false;
+  const previouslyQueued = retryMissing ? new Set(scene.queuedTextures) : undefined;
   let queued = false;
   const queueUrl = (url: string | undefined) => {
     if (!url) return;
     const key = textureKey(url);
-    if (scene.textures.exists(key) || scene.queuedTextures.has(url)) return;
+    if (scene.textures.exists(key) || (scene.queuedTextures.has(url) && !previouslyQueued?.delete(url))) return;
     scene.queuedTextures.add(url);
     scene.load.image(key, withWorldAssetVersion(url));
     queued = true;
@@ -51,7 +53,7 @@ export function queueTownMetaTextures(
   for (const v of meta.villagers ?? []) {
     if (scene.textures.exists(v.spriteKey)) continue;
     const cm = manifest.characters?.[v.spriteKey];
-    if (!cm || scene.queuedTextures.has(cm.url)) continue;
+    if (!cm || (scene.queuedTextures.has(cm.url) && !previouslyQueued?.delete(cm.url))) continue;
     scene.queuedTextures.add(cm.url);
     scene.load.spritesheet(v.spriteKey, withWorldAssetVersion(cm.url), {
       frameWidth: cm.frameWidth,
@@ -97,12 +99,27 @@ export function ensureTownMetaTextures(
   manifest: SrwAtlasManifest | null,
 ): Promise<void> {
   if (state.destroyed || !meta || !manifest) return Promise.resolve();
-  const queued = queueTownMetaTextures(scene, meta, manifest);
-  if (!queued && (!scene.load.isLoading() || !hasMissingTownMetaTextures(scene, meta, manifest))) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    const finish = () => resolve();
+  const queued = queueTownMetaTextures(scene, meta, manifest, !scene.load.isLoading());
+  return waitForTextures(scene, state, queued, () => hasMissingTownMetaTextures(scene, meta, manifest));
+}
+
+function waitForTextures(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  queued: boolean,
+  hasMissing: () => boolean,
+) {
+  if (!queued && !hasMissing()) return Promise.resolve();
+  if (!queued && !scene.load.isLoading()) return Promise.reject(new Error("新章节地图素材未能加载"));
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      state.lifetime?.removeEventListener("abort", finish);
+      scene.load.off("complete", finish);
+      if (!state.destroyed && hasMissing()) {
+        reject(new Error("新章节地图素材未能加载"));
+      } else resolve();
+    };
+    state.lifetime?.addEventListener("abort", finish, { once: true });
     scene.load.once("complete", finish);
     if (!scene.load.isLoading()) {
       scene.load.start();
@@ -256,12 +273,23 @@ export function preloadWorld(
   }
 }
 
+export function ensureIndoorSprites(scene: WorldSceneSurface, state: WorldState, mapKey: string) {
+  const keys = state.npcs.filter(npc => npc.map_key === mapKey).map(npc => textureKey(npc.sprite.url));
+  if (!scene.load.isLoading()) {
+    for (const key of keys) if (!scene.textures.exists(key)) scene.queuedTextures.delete(key);
+  }
+  const queued = queueCharacterSprites(scene, state, mapKey);
+  return waitForTextures(scene, state, queued, () => keys.some(key => !scene.textures.exists(key)));
+}
+
 export function queueCharacterSprites(
   scene: WorldSceneSurface,
   state: WorldState,
+  mapKey?: string,
 ) {
   let queued = false;
   for (const npc of state.npcs) {
+    if (mapKey && npc.map_key !== mapKey) continue;
     const key = textureKey(npc.sprite.url);
     if (scene.textures.exists(key) || scene.queuedTextures.has(key)) continue;
     scene.queuedTextures.add(key);

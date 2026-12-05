@@ -98,5 +98,5 @@ test("a chapter-free public entry opens one workspace and resumes its following 
   await expect(dialogue).toBeHidden();
   expect(modelRequests).toEqual([]);
   expect(errors).toEqual([]);
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
 });

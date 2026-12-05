@@ -88,8 +88,48 @@
     </p>
   </aside>
   <Transition name="world-location">
-    <p v-if="locationLabel" class="world-location" aria-hidden="true">{{ locationLabel }}</p>
+    <p v-if="locationLabel" class="world-location" aria-hidden="true">
+      <span class="world-location-main"
+        ><img
+          v-if="locationIcon"
+          class="world-location-icon"
+          :src="locationIcon"
+          alt=""
+          width="16"
+          height="16"
+        /><span>{{ locationLabel }}</span></span
+      >
+      <small v-if="locationSubtitle" class="world-location-sub">{{ locationSubtitle }}</small>
+    </p>
   </Transition>
+  <div
+    v-if="travelStatus"
+    class="world-travel-status"
+    :class="`is-${travelStatus.level}`"
+    role="status"
+    aria-live="polite"
+  >
+    <div v-if="travelStatus.level === 'stalled'" class="world-travel-track" aria-hidden="true">
+      <img
+        v-if="travelSourceIcon"
+        class="world-travel-icon"
+        :src="travelSourceIcon"
+        alt=""
+        width="16"
+        height="16"
+      />
+      <span class="world-travel-dots"><span class="world-travel-dot" /></span>
+      <img
+        v-if="travelTargetIcon"
+        class="world-travel-icon"
+        :src="travelTargetIcon"
+        alt=""
+        width="16"
+        height="16"
+      />
+    </div>
+    <span class="world-travel-text">{{ travelStatusText }}</span>
+  </div>
   <div v-show="!paused" class="touch-controls" aria-label="小镇触摸控制">
     <button
       aria-label="向上"
@@ -171,12 +211,17 @@ import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
 import { getWorldMap, stageContextFor } from "../game/config/worldConfig";
 import { chapterMapSignature } from "../game/world/chapterMapRuntime";
+import { seasonForChapter } from "../game/world/transition/seasons";
+import type { TravelStatus } from "../game/world/transition/seasonalWindTransition";
+import { seasonIconDataUrl } from "../game/world/transition/sprites";
 import { isTextFocus } from "../game/pathfinding";
 import type {
+  ChapterArrivalInfo,
   WorldHandle,
   WorldLabelItem,
   WorldSpeechBubble,
 } from "../game/world/types";
+import { isFirstVisit, prewarmFor } from "./world/travelPresentation";
 import {
   currentMapDebugConfig,
   mapDebug,
@@ -256,6 +301,30 @@ const parsedHint = computed(() => {
   return { key: "", label: text };
 });
 const locationLabel = ref("");
+const locationIcon = ref("");
+const locationSubtitle = ref("");
+const travelStatus = ref<TravelStatus | null>(null);
+const travelLabel = ref("");
+const travelMode = ref<ChapterTravel["mode"]>("next_chapter");
+const chapterTraveling = ref(false);
+const seenArrivals = new Set<number>();
+const travelSourceIcon = computed(() =>
+  travelStatus.value ? seasonIconDataUrl(travelStatus.value.sourceSeason) : "",
+);
+const travelTargetIcon = computed(() =>
+  travelStatus.value?.targetSeason
+    ? seasonIconDataUrl(travelStatus.value.targetSeason)
+    : "",
+);
+const travelStatusText = computed(() => {
+  const status = travelStatus.value;
+  if (!status) return "";
+  if (status.level === "stalled") return "网络较慢，仍在连接…";
+  if (travelMode.value === "statue") {
+    return travelLabel.value ? `晶柱连通中 · ${travelLabel.value}…` : "晶柱连通中…";
+  }
+  return travelLabel.value ? `正在前往 ${travelLabel.value}…` : "正在前往下一站…";
+});
 let locationTimer: ReturnType<typeof setTimeout> | undefined;
 const activeCompiledMap = computed(() =>
   session.world?.chapter_map?.map_mode === "procedural"
@@ -284,15 +353,19 @@ function currentChapterSyncMeta(): { chapter_id?: number; map_revision?: number 
     ...(mapRevision !== undefined ? { map_revision: mapRevision } : {}),
   };
 }
-function showLocation(label: string) {
+function showLocation(label: string, info?: ChapterArrivalInfo) {
   locationLabel.value = label;
+  locationIcon.value = info ? seasonIconDataUrl(info.season) : "";
+  locationSubtitle.value = info?.firstVisit && info.subtitle ? info.subtitle : "";
   if (locationTimer) clearTimeout(locationTimer);
   locationTimer = setTimeout(() => {
     locationLabel.value = "";
-  }, 2200);
+    locationIcon.value = "";
+    locationSubtitle.value = "";
+  }, info?.firstVisit ? 2600 : 2200);
 }
 watch(() => session.world?.player.map_key, (key, previous) => {
-  if (key && previous && key !== previous) {
+  if (key && previous && key !== previous && !chapterTraveling.value) {
     showLocation(
       getWorldMap(key, {
         chapterMap: session.world?.chapter_map ?? null,
@@ -300,7 +373,7 @@ watch(() => session.world?.player.map_key, (key, previous) => {
       }).label,
     );
   }
-});
+}, { flush: "post" });
 function normalizePlayer(player: Player): Player {
   return {
     map_key: player.map_key,
@@ -403,6 +476,13 @@ watch([() => session.classroomId, () => session.user?.id], () => {
   unconfirmedLatest = null;
   lastConfirmedKey = "";
   lastConfirmedEpoch = -1;
+  seenArrivals.clear();
+  chapterTraveling.value = false;
+  travelStatus.value = null;
+  travelLabel.value = "";
+  locationLabel.value = "";
+  locationIcon.value = "";
+  locationSubtitle.value = "";
 }, { flush: "sync" });
 function currentContext() {
   return (
@@ -625,6 +705,7 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
     if (status !== "confirmed") return null;
   }
   if (!currentContext() || session.resetBusy || sourceChapter !== session.currentChapterId) return null;
+  const requestEpoch = worldEpoch;
   let destination: World;
   let relocated = false;
   try {
@@ -643,7 +724,7 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
           : result.world.current_chapter_id,
     };
     relocated = Boolean(
-      result.relocated ||
+      result.relocated || destination.relocated || result.player.relocated ||
         destination.chapter_map?.relocated_reason === "map_regenerated" ||
         destination.chapter_map?.relocated_reason === "chapter_changed",
     );
@@ -665,7 +746,7 @@ async function moveChapter(options: ChapterTravel, source: Player): Promise<Play
         destination.chapter_map?.relocated_reason === "chapter_changed",
     );
   }
-  if (!currentContext() || session.resetBusy) return null;
+  if (!currentContext() || session.resetBusy || worldEpoch !== requestEpoch) return null;
   worldEpoch++;
   latestPendingPlayer = null;
   unconfirmedLatest = null;
@@ -750,9 +831,61 @@ onMounted(async () => {
         transitionTask = task.catch(() => null);
         return task;
       },
-      traveling: active => { if (currentContext()) emit("traveling", active); },
-      arrived: () => {
-        if (currentContext()) showLocation(`第 ${stageContext.value.orderIndex} 章 · ${stageContext.value.title}`);
+      traveling: active => {
+        chapterTraveling.value = active;
+        if (active) {
+          if (locationTimer) clearTimeout(locationTimer);
+          locationLabel.value = "";
+        } else travelStatus.value = null;
+        if (currentContext()) emit("traveling", active);
+      },
+      travelPreview: (options) => {
+        if (!currentContext()) return null;
+        const targetId =
+          options.chapterId ??
+          (options.mode === "prev_chapter"
+            ? session.prevChapter?.id
+            : session.nextChapter?.id) ??
+          null;
+        const targetChapter =
+          targetId != null
+            ? session.orderedChapters.find((ch) => ch.id === targetId)
+            : undefined;
+        const task =
+          targetId != null
+            ? session.taskChapters.find((ch) => ch.id === targetId) ?? null
+            : null;
+        const label = targetChapter
+          ? `第 ${targetChapter.order_index} 章 · ${targetChapter.title}`
+          : "";
+        travelLabel.value = label;
+        travelMode.value = options.mode;
+        return {
+          targetChapterId: targetId,
+          label,
+          predictedSeason: seasonForChapter(targetChapter),
+          firstVisit: isFirstVisit({
+            mode: options.mode,
+            targetId,
+            currentId: session.currentChapterId,
+            seen: seenArrivals,
+            task,
+          }),
+          prewarm: prewarmFor(targetChapter),
+        };
+      },
+      travelStatus: (status) => {
+        if (currentContext()) travelStatus.value = status;
+      },
+      arrived: (info) => {
+        if (!currentContext()) return;
+        if (stageContext.value.chapterId != null) {
+          seenArrivals.add(stageContext.value.chapterId);
+        }
+        showLocation(
+          `第 ${stageContext.value.orderIndex} 章 · ${stageContext.value.title}`,
+          info,
+        );
       },
       mapPosition: player => { if (currentContext()) session.setMapPosition(player); },
       transition: (portalId, source) => {
@@ -1001,6 +1134,13 @@ watch(
 );
 onBeforeUnmount(() => {
   if (locationTimer) clearTimeout(locationTimer);
+  seenArrivals.clear();
+  chapterTraveling.value = false;
+  travelStatus.value = null;
+  travelLabel.value = "";
+  locationLabel.value = "";
+  locationIcon.value = "";
+  locationSubtitle.value = "";
   if (currentContext()) session.clearMapPosition();
   pointerMedia?.removeEventListener("change", updatePointer);
   window.removeEventListener("keydown", onDebugHotkey);

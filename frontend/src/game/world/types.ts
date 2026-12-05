@@ -1,4 +1,5 @@
 import type Phaser from "phaser";
+import type { ChapterMapConfig } from "../../../../shared/world/chapterMap";
 import type { ChapterTravel, NavigationRequest, Npc, Player, World } from "../../shared/types";
 import type {
   WorldPortal,
@@ -14,6 +15,31 @@ import type {
 } from "./atmosphere";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type { TownSfx } from "./townAudio";
+import type { SeasonKey } from "./transition/seasons";
+import type {
+  SeasonalWindDirector,
+  TravelStatus,
+} from "./transition/seasonalWindTransition";
+
+export interface ChapterArrivalInfo {
+  season: SeasonKey;
+  firstVisit: boolean;
+  subtitle?: string;
+}
+
+export interface ChapterTravelPreview {
+  targetChapterId: number | null;
+  label: string;
+  predictedSeason: SeasonKey | null;
+  firstVisit: boolean;
+  prewarm?: {
+    chapterId: number;
+    mapRevision: number;
+    orderIndex: number;
+    title: string;
+    config: ChapterMapConfig;
+  } | null;
+}
 
 export interface TownEnvironmentOverrides {
   timeOverride: TownTimeOverride;
@@ -107,7 +133,9 @@ export interface WorldCallbacks {
   mapPosition?: (player: Player) => void;
   chapterTravel: (options: ChapterTravel, source: Player) => Promise<Player | null>;
   traveling?: (active: boolean) => void;
-  arrived?: () => void;
+  arrived?: (info?: ChapterArrivalInfo) => void;
+  travelPreview?: (options: ChapterTravel) => ChapterTravelPreview | null;
+  travelStatus?: (status: TravelStatus | null) => void;
   transition: (portalId: string, source: Player) => Promise<Player | null>;
   interact: (target: string, type: "npc" | "object") => void;
   hint: (text: string) => void;
@@ -134,6 +162,9 @@ export interface WorldState {
   weatherOverride: TownWeatherOverride;
   debugConfig: TownDebugConfig;
   sfx: TownSfx;
+  transition?: SeasonalWindDirector | null;
+  pendingRelocation?: World;
+  lifetime?: AbortSignal;
 }
 
 export interface WorldLight {
@@ -260,6 +291,8 @@ export interface WorldSceneSurface extends Phaser.Scene {
   blocked(x: number, y: number): boolean;
   travelChapter(options: ChapterTravel): Promise<void>;
   prepareMapAssets?(player?: Player): Promise<void>;
+  waitForRender?(frames?: number): Promise<void>;
+  prewarmChapterBundle?(p: NonNullable<ChapterTravelPreview["prewarm"]>): void;
   changeMap(player: Player, fade?: boolean): void;
   syncPlayerPosition(player: Player): void;
   beginMapTransition(): void;

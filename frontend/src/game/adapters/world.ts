@@ -1,11 +1,16 @@
 import Phaser from "phaser";
 import type { Npc, Player, World } from "../../shared/types";
 import { chapterMapSignature } from "../world/chapterMapRuntime";
-import { guideChapter } from "../world/chapterTravel";
+import { guideChapter, relocateChapterWorld } from "../world/chapterTravel";
 import type { WorldRuntime, WorldStageContext } from "../config/worldConfig";
 import { bindWorldKeyboard } from "../world/keyboard";
 import { createTownScene, type TownScene } from "../world/scene";
 import { TownSfx } from "../world/townAudio";
+import { mountWindOverlay } from "../world/transition/canvasRenderer";
+import {
+  SeasonalWindDirector,
+  type TransitionClock,
+} from "../world/transition/seasonalWindTransition";
 import type {
   TownDebugConfig,
   TownEnvironmentOverrides,
@@ -15,6 +20,14 @@ import type {
 } from "../world/types";
 
 let instance: Phaser.Game | null = null;
+
+const browserClock: TransitionClock = {
+  now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (id) => window.clearTimeout(id),
+  requestFrame: (fn) => window.requestAnimationFrame(fn),
+  cancelFrame: (id) => window.cancelAnimationFrame(id),
+};
 
 export function createWorld(
   root: HTMLElement,
@@ -28,7 +41,9 @@ export function createWorld(
 ): WorldHandle {
   if (instance) throw new Error("一个游戏会话只能创建一个世界实例");
   const sfx = new TownSfx();
+  const lifetime = new AbortController();
   const state: WorldState = {
+    lifetime: lifetime.signal,
     drifting: false,
     driftStart: 0,
     destroyed: false,
@@ -80,9 +95,21 @@ export function createWorld(
     scene: [Scene],
     scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   });
+  const overlay = mountWindOverlay(root);
+  state.transition = overlay
+    ? new SeasonalWindDirector({
+        clock: browserClock,
+        renderer: overlay,
+        onStatus: (status) => callbacks.travelStatus?.(status),
+      })
+    : null;
   return {
     destroy() {
       state.destroyed = true;
+      lifetime.abort();
+      state.pendingRelocation = undefined;
+      state.transition?.dispose();
+      state.transition = null;
       ambient.pause();
       ambient.src = "";
       sfx.destroy();
@@ -147,10 +174,10 @@ export function createWorld(
     setNpcs(value) {
       if (JSON.stringify(value) !== JSON.stringify(state.npcs)) {
         state.npcs = value;
-        if (scene?.player && scene.mapKey !== "town_hub") {
+        if (scene?.player && !scene.transitioning && scene.mapKey !== "town_hub") {
           if (scene.queueCharacterSprites()) {
             scene.load.once("complete", () => {
-              if (!state.destroyed) scene?.build();
+              if (!state.destroyed && !scene?.transitioning) scene?.build();
             });
             scene.load.start();
           } else scene.build();
@@ -223,6 +250,8 @@ export function createWorld(
           if (!state.destroyed && scene && !scene.transitioning) {
             scene.changeMap(value);
           }
+        }).catch(error => {
+          if (!state.destroyed) callbacks.error(error instanceof Error ? error.message : "地图资源加载失败");
         });
         return;
       }
@@ -234,45 +263,7 @@ export function createWorld(
       }
     },
     async relocateWorld(world: World) {
-      state.flags = world.flags;
-      state.npcs = world.npcs;
-      state.runtime = {
-        ...state.runtime,
-        building_access: world.building_access,
-        chapterMap: world.chapter_map ?? null,
-        compiledMap:
-          world.chapter_map?.map_mode === "procedural"
-            ? world.chapter_map.map_compiled ?? null
-            : null,
-      };
-      if (!scene?.player || state.destroyed) return;
-      const alreadyTransitioning = scene.transitioning;
-      scene.transitioning = true;
-      state.pressed.clear();
-      scene.path = [];
-      scene.pendingTarget = null;
-      scene.travelTarget = null;
-      scene.townHub?.clearPath();
-      scene.clearSpeech();
-      try {
-        if (!alreadyTransitioning && !state.reducedMotion) {
-          scene.beginMapTransition();
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
-        }
-        if (state.destroyed) return;
-        await scene.prepareMapAssets?.(world.player);
-        if (state.destroyed) return;
-        scene.changeMap(world.player, !alreadyTransitioning);
-      } finally {
-        if (!alreadyTransitioning) {
-          scene.transitioning = false;
-          state.pressed.clear();
-          if (!state.destroyed && scene?.player) {
-            scene.refreshHint();
-            scene.emitLabels(true);
-          }
-        }
-      }
+      await relocateChapterWorld(scene, state, callbacks, world);
     },
     direction(key, down) {
       if (down) state.pressed.add(key);

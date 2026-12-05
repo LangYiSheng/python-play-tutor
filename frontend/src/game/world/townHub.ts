@@ -14,6 +14,7 @@ import {
   worldConfig,
   type WorldPortal,
 } from "../config/worldConfig";
+import { crossedGate, FIXED_HUB_GATES } from "./transition/vectors";
 import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
@@ -2235,7 +2236,22 @@ export class TownHubController implements TownHubSurface {
       const dy = (vy / len) * speed * dt;
       this.scene.direction =
         Math.abs(vx) > Math.abs(vy) ? (vx > 0 ? "RIGHT" : "LEFT") : vy > 0 ? "DOWN" : "UP";
+      const fromX = this.scene.tileX;
+      const fromY = this.scene.tileY;
       moving = this.movePlayerSmooth(dx, dy);
+      const { tileX, tileY } = this.scene;
+      if (tileX !== fromX || tileY !== fromY) {
+        const stage = this.state.runtime?.stageContext;
+        const gates = this.meta.stagePoints;
+        if (stage?.hasNext && crossedGate(gates.exit, FIXED_HUB_GATES.exit, fromX, fromY, tileX, tileY)) {
+          void this.scene.interact("chapter_exit");
+          return;
+        }
+        if (stage?.hasPrev && crossedGate(gates.entry, FIXED_HUB_GATES.entry, fromX, fromY, tileX, tileY)) {
+          void this.scene.interact("chapter_entry");
+          return;
+        }
+      }
     } else if (this.subPath.length > 0) {
       const next = this.subPath[0]!;
       const dx = next.x - this.scene.player.x;

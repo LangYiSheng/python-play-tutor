@@ -53,7 +53,7 @@ async function dismissArrival(page: Page) {
   await expect(welcome).toBeVisible();
   await welcome.getByRole("button", { name: "按任意键继续" }).click();
   await expect(welcome).toBeHidden();
-  await expect(page.locator(".world-canvas canvas")).toHaveCount(1);
+  await expect(page.locator(".world-canvas canvas:not(.world-transition-overlay)")).toHaveCount(1);
 }
 
 async function enterStudent(page: Page, credentials: { student_id: string; password: string }) {
