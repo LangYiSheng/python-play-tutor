@@ -1026,3 +1026,61 @@ def test_de_ai_crutch_strip_and_quota_never_assigns_later_page_question_to_earli
     assert "需要特别提醒的是" not in by_title["中国算盘结构"]["explanation"]
     # The extra page-8 question must NOT be misassigned onto KP1 (pages [4, 6])!
     assert "差分机齿轮进位" not in by_title or "计算工具演变历程" not in by_title["差分机齿轮进位"]["knowledge_points"]
+
+
+@pytest.mark.parametrize("extra_points", [["函数"], []], ids=["overflow", "unmatched"])
+def test_point_quota_fallback_requires_page_membership(extra_points):
+    def blank(stem, answer, page, points):
+        return {"question": stem, "answer": answer, "page_number": page, "knowledge_points": points,
+                "explanation": stem.replace("____", answer)}
+
+    questions = [
+        blank("定义命名函数需要使用 ____ 关键字。", "def", 2, ["函数"]),
+        blank("函数使用 ____ 语句向调用方返回结果。", "return", 2, extra_points),
+        blank("遍历可迭代对象的循环关键字是 ____。", "for", 8, []),
+        blank("在循环体中调用函数时，省略 return 的函数默认返回 ____。", "None", 3, ["循环"]),
+    ]
+
+    class QuotaLLM:
+        def chat_json(self, messages, **kwargs):
+            return {"questions": questions}, {}
+
+    result = exercises.generate_by_point_quotas(
+        [{"page_no": page, "text": "Python 函数与循环"} for page in [2, 3, 7, 8, 9]], QuotaLLM(),
+        quotas=[{"title": "函数", "pages": [2, 3], "fill_blank": 1}, {"title": "循环", "pages": [7, 8, 9], "fill_blank": 2}],
+    )
+    assert [(q["question"], q["page"], q["knowledge_points"]) for q in result["questions"]] == [
+        (questions[0]["question"], 2, ["函数"]),
+        (questions[3]["question"], 3, ["循环"]),
+        (questions[2]["question"], 8, ["循环"]),
+    ]
+
+
+def test_point_quota_two_pass_explicit_first_and_strips_out_of_ceiling_secondary_kp():
+    def blank(stem, answer, page, points):
+        return {"question": stem, "answer": answer, "page_number": page, "knowledge_points": points,
+                "explanation": stem.replace("____", answer)}
+
+    # Case 1: untagged page-8 returned before explicit A page-2 must NOT steal A's slot
+    q_untagged_p8 = blank("迭代循环使用的关键字是 ____。", "for", 8, [])
+    q_explicit_a_p2 = blank("定义函数使用的关键字是 ____。", "def", 2, ["函数"])
+    # Case 2: page-8 explicitly tagged only with earlier KP C (pages [2]) falls back to B (pages [8]) and strips C
+    q_mislabelled_p8 = blank("提前结束循环使用的关键字是 ____。", "break", 8, ["变量"])
+
+    class OrderedLLM:
+        def chat_json(self, messages, **kwargs):
+            return {"questions": [q_untagged_p8, q_explicit_a_p2, q_mislabelled_p8]}, {}
+
+    result = exercises.generate_by_point_quotas(
+        [{"page_no": page, "text": "Python 语法基础"} for page in [2, 8]],
+        OrderedLLM(),
+        quotas=[
+            {"title": "函数", "pages": [2, 8], "fill_blank": 1},
+            {"title": "循环", "pages": [8], "fill_blank": 2},
+            {"title": "变量", "pages": [2], "fill_blank": 1},
+        ],
+    )
+    by_stem = {q["question"]: (q["page"], q["knowledge_points"]) for q in result["questions"]}
+    assert by_stem[q_explicit_a_p2["question"]] == (2, ["函数"])
+    assert by_stem[q_untagged_p8["question"]] == (8, ["循环"])
+    assert by_stem[q_mislabelled_p8["question"]] == (8, ["循环"])

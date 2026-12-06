@@ -1332,46 +1332,57 @@ def generate_by_point_quotas(
 
         title_by_key = {squeeze_text(kp["title"]): kp["title"] for kp, _ in batch}
         rem_quota = {kp["title"]: cnt for kp, cnt in batch}
-        max_page_by_title = {
-            kp["title"]: max(int(p) for p in kp["pages"]) if kp.get("pages") else 0
-            for kp, _ in batch
-        }
+        pages_by_title = {kp["title"]: set(kp["pages"]) for kp, _ in batch}
+        max_page_by_title = {title: max(numbers, default=0) for title, numbers in pages_by_title.items()}
+        fallback_order = sorted(rem_quota, key=lambda t: (len(pages_by_title[t]) or 999999))
         batch_out: list[dict[str, Any]] = []
-        for q in qs:
-            if _is_duplicate_in_pool(q["question"], k, seen_pool):
-                continue
-            q_page = int(q.get("page") or 0)
+        deferred_for_fallback: list[dict[str, Any]] = []
 
-            def _fits_kp_ceiling(title_candidate: str, page_val: int = q_page) -> bool:
-                ceil = max_page_by_title.get(title_candidate, 0)
-                return not ceil or not page_val or page_val <= ceil
+        def _fits_kp_ceiling(title_candidate: str, page_val: int) -> bool:
+            ceil = max_page_by_title.get(title_candidate, 0)
+            return not ceil or not page_val or page_val <= ceil
 
-            matched_title = next(
-                (title_by_key[squeeze_text(pt)] for pt in q["knowledge_points"] if squeeze_text(pt) in title_by_key),
-                None,
-            )
-            if matched_title is None or not _fits_kp_ceiling(matched_title):
-                matched_title = next(
-                    (t for t, rem in rem_quota.items() if rem > 0 and _fits_kp_ceiling(t)),
-                    None,
-                )
-            if matched_title is None:
-                continue
-            if rem_quota.get(matched_title, 0) <= 0:
-                fallback = next(
-                    (t for t, rem in rem_quota.items() if rem > 0 and _fits_kp_ceiling(t)),
-                    None,
-                )
-                if fallback is None:
-                    continue
-                matched_title = fallback
+        def _commit_question(q: dict[str, Any], matched_title: str, q_page: int) -> None:
             seen_pool.append((q["question"], k))
             rem_quota[matched_title] -= 1
-            q["knowledge_points"] = [matched_title, *[pt for pt in q["knowledge_points"] if pt != matched_title]][:MAX_LINKED_POINTS]
+            secondary: list[str] = []
+            for pt in q["knowledge_points"]:
+                canonical = title_by_key.get(squeeze_text(pt))
+                if canonical == matched_title or pt == matched_title:
+                    continue
+                if canonical is not None and not _fits_kp_ceiling(canonical, q_page):
+                    continue
+                secondary.append(pt)
+            q["knowledge_points"] = [matched_title, *secondary][:MAX_LINKED_POINTS]
             avoid_entries.append({"stem": q["question"], "kind": k, "points": list(q["knowledge_points"])})
             item = {"id": uuid.uuid4().hex[:10], **q, "reviewed": False, "created_at": now_str}
             out.append(item)
             batch_out.append(item)
+
+        # Pass 1: satisfy explicit KP matches first so untagged/overflow items never steal their slots.
+        for q in qs:
+            if _is_duplicate_in_pool(q["question"], k, seen_pool):
+                continue
+            q_page = int(q.get("page") or 0)
+            explicit_titles = (title_by_key.get(squeeze_text(pt)) for pt in q["knowledge_points"])
+            matched_title = next((t for t in explicit_titles if t and rem_quota[t] > 0 and _fits_kp_ceiling(t, q_page)), None)
+            if matched_title is not None:
+                _commit_question(q, matched_title, q_page)
+            else:
+                deferred_for_fallback.append(q)
+
+        # Pass 2: assign remaining items strictly within a KP's own pages, preferring narrower page sets.
+        for q in deferred_for_fallback:
+            if _is_duplicate_in_pool(q["question"], k, seen_pool):
+                continue
+            q_page = int(q.get("page") or 0)
+            matched_title = next(
+                (t for t in fallback_order if rem_quota[t] > 0 and (not q_page or not pages_by_title[t] or q_page in pages_by_title[t])),
+                None,
+            )
+            if matched_title is None:
+                continue
+            _commit_question(q, matched_title, q_page)
         if batch_out and callable(on_batch):
             on_batch(batch_out)
     return {"questions": out, "summary": summary, "notes": notes}

@@ -350,6 +350,265 @@ describe("assessment and practice presentation", () => {
     }
   });
 
+  it("distinguishes same-KP fallback consolidation copy, syncs assistantState to inline consolidation, routes review CTA, and shows fallback badge standalone", async () => {
+    const { pinia, session } = setup("practice");
+    const navigateSpy = vi.spyOn(session, "navigate");
+    const activity = await session.activity("test");
+    const [first, fallbackExtra] = activity.questions;
+    const third = { ...first!, id: "q3", title: "后续原题", prompt: "判断 q3" };
+    const initialRound = makeRound([
+      {
+        id: 201,
+        position: 0,
+        slot_index: 0,
+        depth: 0,
+        question_id: first!.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 5,
+      },
+      {
+        id: 203,
+        position: 1,
+        slot_index: 1,
+        depth: 0,
+        question_id: third.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 6,
+      },
+    ]);
+    vi.mocked(session.activity).mockResolvedValue({
+      ...activity,
+      assistant_allowed: true,
+      practice_mode: "knowledge",
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [first!, third],
+      active_round: initialRound,
+      latest_round: null,
+      best_stars: 0,
+      can_restart: false,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      weak_knowledge_points: [],
+    });
+
+    vi.spyOn(api, "post")
+      .mockResolvedValueOnce(
+        result(first!.id, "wrong_answer", {
+          feedback: {
+            detail: "回答错误",
+            correct_answer: "错误",
+            explanation: "先复习第 5 页概念",
+            source_material_id: 30,
+            source_page_no: 5,
+          },
+          appended_item: {
+            id: 202,
+            position: 1,
+            slot_index: 0,
+            depth: 1,
+            parent_item_id: 201,
+            question_id: fallbackExtra!.id,
+            knowledge_point_id: 7,
+            source_material_id: 30,
+            source_page_no: 9,
+            status: "unanswered",
+            submission_id: null,
+          },
+          appended_question: fallbackExtra!,
+          round_settled: false,
+          stars_earned: 0,
+          best_stars: 0,
+        }),
+      )
+      .mockResolvedValueOnce(
+        result(fallbackExtra!.id, "wrong_answer", {
+          feedback: {
+            detail: "回答错误",
+            correct_answer: "正确",
+            explanation: "请回看第 9 页例题",
+            source_material_id: 30,
+            source_page_no: 9,
+          },
+          round_settled: false,
+          stars_earned: 0,
+          best_stars: 0,
+        }),
+      );
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('input[value="true"]').setValue();
+      await wrapper.get(".submission-actions button").trigger("click");
+      await flushPromises();
+
+      const consolidation = wrapper.get(".consolidation-followup-card");
+      expect(consolidation.attributes("aria-label")).toBe("同知识点巩固题");
+      expect(consolidation.get(".consolidation-followup-badge").text()).toBe("同知识点巩固 · 第 9 页");
+      expect(consolidation.get(".consolidation-followup-prompt").text()).toBe(
+        "本页暂无更多题目，换一道同知识点的关联题（第 9 页）巩固一下吧！",
+      );
+      expect(consolidation.text()).not.toContain("同页巩固");
+
+      // Right-side LearningSupportPanel receives assistantState bound to the inline consolidation item
+      const support = wrapper.getComponent({ name: "LearningSupportPanel" });
+      expect(support.props("assistantState")).toEqual({
+        question_id: fallbackExtra!.id,
+        round_id: "round-1",
+        round_item_id: 202,
+        answer: "",
+        code: "",
+      });
+
+      // Focusing back on the parent card while consolidation is still unanswered switches assistantState back to parent
+      await wrapper.findAll(".practice-question-card")[0]!.trigger("focusin");
+      expect(support.props("assistantState")).toMatchObject({
+        question_id: first!.id,
+        round_item_id: 201,
+      });
+
+      // Focusing or answering inside the inline consolidation card switches assistantState right back to consolidation
+      await consolidation.trigger("focusin");
+      expect(support.props("assistantState")).toMatchObject({
+        question_id: fallbackExtra!.id,
+        round_item_id: 202,
+      });
+
+      // Selecting an answer and submitting wrong keeps assistantState on the consolidation item and shows review CTA
+      await consolidation.get('input[value="false"]').setValue();
+      expect(support.props("assistantState")).toEqual({
+        question_id: fallbackExtra!.id,
+        round_id: "round-1",
+        round_item_id: 202,
+        answer: "false",
+        code: "",
+      });
+
+      await consolidation.get(".submission-actions button").trigger("click");
+      await flushPromises();
+
+      expect(support.props("assistantState")).toEqual({
+        question_id: fallbackExtra!.id,
+        round_id: "round-1",
+        round_item_id: 202,
+        answer: "false",
+        code: "",
+      });
+
+      const reviewBtn = consolidation.get(".submission-review-btn");
+      expect(reviewBtn.text()).toContain("回看第 9 页课件");
+      await reviewBtn.trigger("click");
+      expect(navigateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "material",
+          material_id: 30,
+          page_no: 9,
+        }),
+      );
+
+      // Switching to view the depth-1 consolidation item standalone also shows the same-KP fallback badge
+      const listButtons = wrapper.get('nav[aria-label="条件判断题目列表"]').findAll("button");
+      await listButtons[1]!.trigger("click");
+      await flushPromises();
+
+      expect(wrapper.find(".consolidation-followup-card").exists()).toBe(false);
+      expect(wrapper.get(".consolidation-inline-badge").text()).toBe("同知识点巩固 · 第 9 页");
+      expect(wrapper.get(".consolidation-inline-badge").text()).not.toContain("同页巩固");
+
+      // Returning to parent resets focus state -> falls back to parent when both are answered, focusin re-binds consolidation
+      await listButtons[0]!.trigger("click");
+      await flushPromises();
+      expect(support.props("assistantState")).toMatchObject({
+        question_id: first!.id,
+        round_item_id: 201,
+      });
+      await wrapper.get(".consolidation-followup-card").trigger("focusin");
+      expect(support.props("assistantState")).toMatchObject({
+        question_id: fallbackExtra!.id,
+        round_item_id: 202,
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("does not label cross-material same page number consolidation as same-page", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const [first, crossMaterialExtra] = activity.questions;
+    const round = makeRound([
+      {
+        id: 211,
+        position: 0,
+        slot_index: 0,
+        depth: 0,
+        question_id: first!.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 5,
+        status: "wrong",
+        submission_id: "sub-211",
+      },
+      {
+        id: 212,
+        position: 1,
+        slot_index: 0,
+        depth: 1,
+        parent_item_id: 211,
+        question_id: crossMaterialExtra!.id,
+        knowledge_point_id: 7,
+        source_material_id: 31,
+        source_page_no: 5,
+        status: "unanswered",
+        submission_id: null,
+      },
+    ]);
+    vi.mocked(session.activity).mockResolvedValue({
+      ...activity,
+      practice_mode: "knowledge",
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [first!, crossMaterialExtra!],
+      active_round: round,
+      latest_round: null,
+      best_stars: 0,
+      can_restart: false,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      weak_knowledge_points: [],
+    });
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test", initialQuestion: 1 },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+
+      const consolidation = wrapper.get(".consolidation-followup-card");
+      expect(consolidation.attributes("aria-label")).toBe("同知识点巩固题");
+      expect(consolidation.get(".consolidation-followup-badge").text()).toBe("同知识点巩固 · 第 5 页");
+      expect(consolidation.get(".consolidation-followup-prompt").text()).toBe(
+        "本页暂无更多题目，换一道同知识点的关联题（第 5 页）巩固一下吧！",
+      );
+      expect(consolidation.text()).not.toContain("同页巩固");
+
+      // Standalone view of the depth-1 item also avoids false "同页巩固"
+      const listButtons = wrapper.get('nav[aria-label="条件判断题目列表"]').findAll("button");
+      await listButtons[1]!.trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get(".consolidation-inline-badge").text()).toBe("同知识点巩固 · 第 5 页");
+      expect(wrapper.get(".consolidation-inline-badge").text()).not.toContain("同页巩固");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("shows insufficient-for-star recovery notice and restart primary button when unseen items cannot raise stars", async () => {
     const { pinia, session } = setup("practice");
     const activity = await session.activity("test");

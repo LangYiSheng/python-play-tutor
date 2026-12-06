@@ -30,6 +30,7 @@ export function useLessonSource(context: LessonSourceContext) {
   const mediaError = ref("");
   const mediaLoading = ref(false);
   let restoredTextIndex = 0;
+  let pendingInitialPdfPage: number | null = null;
   let generation = 0;
   let citationGeneration = 0;
   let disposed = false;
@@ -61,6 +62,8 @@ export function useLessonSource(context: LessonSourceContext) {
   }
 
   function selectPage(page: number) {
+    pendingSavedPdf.value = null;
+    pendingInitialPdfPage = null;
     const index =
       material.value?.pages.findIndex((item) => item.page_no === page) ?? -1;
     if (index >= 0) pageIndex.value = index;
@@ -100,6 +103,14 @@ export function useLessonSource(context: LessonSourceContext) {
       rawPdf,
       clampedIndex,
     );
+    pendingInitialPdfPage =
+      usesPdfReader.value &&
+      typeof resumePage === "number" &&
+      Number.isInteger(resumePage) &&
+      resumePage > 0 &&
+      resolvedPdfPage !== resumePage
+        ? resumePage
+        : null;
     const loaded = material.value;
     const firstPageNo = loaded?.pages[0]?.page_no ?? 1;
     const targetPageNo = usesPdfReader.value
@@ -122,14 +133,21 @@ export function useLessonSource(context: LessonSourceContext) {
   }
 
   function reconcilePdfTotalPages(totalPages: number): number | null {
-    if (totalPages <= 0 || pendingSavedPdf.value === null) return null;
+    if (
+      totalPages <= 0 ||
+      (pendingSavedPdf.value === null && pendingInitialPdfPage === null)
+    ) {
+      return null;
+    }
     const savedRaw = pendingSavedPdf.value;
+    const requestedInitial = pendingInitialPdfPage;
     pendingSavedPdf.value = null;
+    pendingInitialPdfPage = null;
     const textIndex =
       deferredRestorePage.value !== null ? restoredTextIndex : pageIndex.value;
     const desired = pdfResumePage(
       material.value?.pages ?? [],
-      context.initialPage(),
+      requestedInitial ?? context.initialPage(),
       savedRaw,
       textIndex,
       totalPages,
@@ -186,6 +204,7 @@ export function useLessonSource(context: LessonSourceContext) {
     const request = ++generation;
     citationGeneration++;
     deferredRestorePage.value = null;
+    pendingInitialPdfPage = null;
     restoredTextIndex = 0;
     context.beforeLoad?.();
     loading.value = true;
@@ -216,6 +235,7 @@ export function useLessonSource(context: LessonSourceContext) {
     const citation = ++citationGeneration;
     citationController?.abort();
     citationController = undefined;
+    pendingInitialPdfPage = null;
     let switchedMaterial = false;
     if (id !== material.value?.id) {
       const controller = new AbortController();

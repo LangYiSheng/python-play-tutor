@@ -186,13 +186,18 @@ def test_fixed_restarts_and_assistant_isolation(db, client, student, teacher, ba
 def test_knowledge_depth_recovery_and_real_accuracy(db, client, student, bank):
     room, question = bank
     point = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="循环")
-    material = Material(kind="pdf", title="循环", course_instance_id=room.course_id, content={"pages": []})
+    material = Material(kind="pdf", title="循环", course_instance_id=room.course_id,
+                        content={"pages": [{"id": 70081, "page_no": 8}, {"id": 70091, "page_no": 9}]})
     db.add_all([point, material])
     db.flush()
-    for index in range(5):
-        q = question(f"round-draw-{index}")
-        q.source = {**q.source, "material_id": material.id}
+    db.add(MaterialChapter(material_id=material.id, chapter_id=179))
+    def add_question(name, source):
+        q = question(name)
+        q.source = {"usage": "practice", **source}
         db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=point.id))
+        return q
+
+    original = add_question("round-base", {"page_ids": [70081]})
     a = create_activity(db, room, "dynamic-rounds", practice_rules={"goals": [{"knowledge_point_id": point.id, "total": 1, "by_kind": {}}]})
     db.commit()
 
@@ -220,19 +225,121 @@ def test_knowledge_depth_recovery_and_real_accuracy(db, client, student, bank):
 
     first = start("standard")
     base = first["items"][0]
+    assert (base["source_material_id"], base["source_page_no"]) == (material.id, 8)
+    original.source = {"usage": "practice", "page_ids": [70091]}
+    add_question("round-same-page", {"material_id": str(material.id), "page_no": "8"})
+    add_question("round-near-ref", {"page_ids": [70091]})
+    add_question("round-near-direct", {"material_id": material.id, "page_no": 7})
+    add_question("round-other-material", {"material_id": 186, "page_no": 8})
+    db.commit()
     wrong = answer(first, base, "B")
+    assert (wrong["feedback"]["source_material_id"], wrong["feedback"]["source_page_no"]) == (material.id, 8)
     extra = wrong["appended_item"]
     assert extra["depth"] == 1 and extra["slot_index"] == base["slot_index"] and extra["parent_item_id"] == base["id"]
-    assert extra["source_page_no"] == base["source_page_no"]
+    assert (extra["question_id"], extra["source_material_id"], extra["source_page_no"]) == ("round-same-page", material.id, 8)
     result = answer(first, extra, "B")
     assert result["round_settled"] and "appended_item" not in result
     repair = start("weak_recovery")
+    assert {i["question_id"] for i in repair["items"]} == {"round-near-ref", "round-near-direct"}
     assert {i["parent_item_id"] for i in repair["items"]} == {base["id"], extra["id"]}
     assert not {i["question_id"] for i in repair["items"]} & {base["question_id"], extra["question_id"]}
     for i in repair["items"]:
         result = answer(repair, i, "A")
     assert result["best_stars"] == 3
     assert db.get(PracticeRound, first["id"]).correct_count == 0
+
+
+def test_practice_source_rejects_invalid_numbers_and_ambiguous_page_ids(db, bank):
+    from app.practice_rounds import _question_locations
+
+    room, question = bank
+    material = db.get(Material, 186)
+    material.content = {"pages": [{"id": 70001, "page_no": 1}, {"id": 70002, "page_no": 2}]}
+    other = Material(kind="pdf", title="另一份课件", course_instance_id=room.course_id, content={"pages": [{"id": 70001, "page_no": 5}]})
+    db.add(other)
+    db.flush()
+    sources = [
+        ({"material_id": True, "page_no": False}, (None, None)),
+        ({"material_id": {"id": 1}, "page_no": -2}, (None, None)),
+        ({"material_id": 1.5, "page_no": 2**40}, (None, None)),
+        ({"material_id": "0", "page_no": []}, (None, None)),
+        ({"page_ids": [70001]}, (None, None)),
+        ({"material_id": other.id, "page_ids": [70001]}, (other.id, 5)),
+        ({"page_ids": [70001, 70002]}, (material.id, 2)),
+        ({"material_id": other.id, "page_ids": [70002]}, (other.id, None)),
+    ]
+    questions = []
+    for index, (source, _) in enumerate(sources):
+        q = question(f"source-{index}")
+        q.source = source
+        questions.append(q)
+    assert _question_locations(db, room.course_id, questions) == {q.id: expected for q, (_, expected) in zip(questions, sources, strict=True)}
+
+
+def test_practice_source_redacts_unauthorized_materials_and_batches_queries(db, client, student, bank):
+    from sqlalchemy import event
+
+    from app.practice_rounds import _question_locations
+
+    room, question = bank
+    unlinked = Material(kind="pdf", title="未关联课件", course_instance_id=room.course_id,
+                        content={"pages": [{"id": 71001, "page_no": 2}]})
+    point = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="权限隔离")
+    db.add_all([unlinked, point])
+    db.flush()
+    q_ref = question("unlinked-ref-q")
+    q_ref.source = {"usage": "practice", "page_ids": [71001]}
+    q_direct = question("unlinked-direct-q")
+    q_direct.source = {"usage": "practice", "material_id": unlinked.id, "page_no": 2}
+    db.add_all([
+        QuestionKnowledgePoint(question_id=q_ref.id, knowledge_point_id=point.id),
+        QuestionKnowledgePoint(question_id=q_direct.id, knowledge_point_id=point.id),
+    ])
+    activity = create_activity(
+        db,
+        room,
+        "unlinked-material-round",
+        practice_rules={"goals": [{"knowledge_point_id": point.id, "total": 2, "by_kind": {}}]},
+    )
+    db.commit()
+
+    opened = client.post(
+        f"/api/activities/{activity.id}/rounds",
+        headers=student["headers"],
+        json={"classroom_id": room.id, "mode": "standard"},
+    )
+    assert opened.status_code == 200, opened.text
+    for item in opened.json()["round"]["items"]:
+        assert item["source_material_id"] is None and item["source_page_no"] is None
+
+    # Verify multi-material page_ids resolution executes O(1) batched SQL instead of N+1 queries.
+    batch_questions = []
+    allowed_ids = set()
+    for idx in range(6):
+        mat = Material(kind="pdf", title=f"批量课件-{idx}", course_instance_id=room.course_id,
+                       content={"pages": [{"id": 72000 + idx, "page_no": idx + 1}]})
+        db.add(mat)
+        db.flush()
+        allowed_ids.add(mat.id)
+        q = question(f"batch-mat-q-{idx}")
+        q.source = {"material_id": mat.id, "page_ids": [72000 + idx]}
+        batch_questions.append(q)
+    db.commit()
+
+    selects = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        resolved = _question_locations(db, room.course_id, batch_questions, allowed_material_ids=allowed_ids)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+    assert len(selects) <= 2, f"Expected O(1) queries, got {len(selects)}"
+    assert all(resolved[q.id][1] == idx + 1 for idx, q in enumerate(batch_questions))
 
 
 @pytest.fixture

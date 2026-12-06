@@ -392,13 +392,14 @@
             @running-change="localRunning[entry.draftKey] = $event"
             @update:answer="updateAnswer(entry.draftKey, $event)"
             @update:code="updateCode(entry.draftKey, $event)"
+            @focusin="focusedAssistantDraftKey = entry.draftKey"
             @review-material="cite"
             @submit="(mode, runSample, checkInteractive) => submitEntry(entry, mode, runSample, checkInteractive)"
           >
             <template v-if="entry.roundItem?.depth === 1" #metadata>
               <span class="consolidation-inline-badge">
                 <GameIcon name="sparkles" />
-                <span>{{ entry.roundItem.source_page_no ? `第 ${entry.roundItem.source_page_no} 页同页巩固` : "同页巩固题" }}</span>
+                <span>{{ consolidationBadgeText(entry.roundItem) }}</span>
               </span>
             </template>
             <template v-else-if="entryResult(entry)?.status === 'accepted' && !isAssessment" #metadata>
@@ -455,27 +456,22 @@
             </template>
           </PracticeQuestionCard>
 
-          <!-- Smooth inline Depth-1 Same-Page Consolidation Follow-Up right below wrong Depth-0 parent -->
+          <!-- Smooth inline Depth-1 Consolidation Follow-Up right below wrong Depth-0 parent -->
           <section
             v-if="inlineConsolidationEntry && viewMode === 'single' && entry.key === currentEntry?.key"
             ref="consolidationCardEl"
             class="consolidation-followup-card"
             data-consolidation="true"
-            aria-label="同页巩固题"
+            :aria-label="inlineConsolidationRelation.samePage ? '同页巩固题' : '同知识点巩固题'"
+            @focusin="focusedAssistantDraftKey = inlineConsolidationEntry.draftKey"
           >
             <header class="consolidation-followup-head">
               <span class="consolidation-followup-badge">
                 <GameIcon name="sparkles" />
-                <span>
-                  {{
-                    inlineConsolidationEntry.roundItem?.source_page_no
-                      ? `第 ${inlineConsolidationEntry.roundItem.source_page_no} 页同页巩固`
-                      : "同页巩固"
-                  }}
-                </span>
+                <span>{{ consolidationBadgeText(inlineConsolidationEntry.roundItem) }}</span>
               </span>
               <span class="consolidation-followup-prompt">
-                刚才那道题答偏了，趁热打铁做一道同页巩固题吧！
+                {{ inlineConsolidationPrompt }}
               </span>
               <button
                 v-if="inlineConsolidationEntry.roundItem?.status === 'unanswered'"
@@ -499,9 +495,11 @@
               :interactive-reset-key="interactiveResetKey"
               :can-reset-interactive="canResetInteractiveFor(inlineConsolidationEntry)"
               :result="entryResult(inlineConsolidationEntry)"
+              :assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey]"
               :source-material-id="inlineConsolidationEntry.roundItem?.source_material_id ?? null"
               :source-page-no="inlineConsolidationEntry.roundItem?.source_page_no ?? null"
               @reset-interactive="resetInteractive(inlineConsolidationEntry.draftKey)"
+              @assistant-feedback="assistantFeedback[inlineConsolidationEntry.draftKey] = $event"
               @update:answer="updateAnswer(inlineConsolidationEntry.draftKey, $event)"
               @update:code="updateCode(inlineConsolidationEntry.draftKey, $event)"
               @review-material="cite"
@@ -560,7 +558,7 @@
       :show-assistant="activity.assistant_allowed && !isAssessment"
       :code="assistantState.code ?? ''"
       :assistant-state="assistantState"
-      :read-interactive-state="current?.kind === 'interactive' ? readInteractiveState : undefined"
+      :read-interactive-state="activeAssistantEntry?.question.kind === 'interactive' ? readInteractiveState : undefined"
       :role-name="roleName"
       :portrait-url="rolePortrait"
       :sprite="role?.sprite"
@@ -786,6 +784,7 @@ const questionIndex = ref(0);
 const viewMode = ref<"single" | "paper">("single");
 const questionRegion = ref<HTMLElement>();
 const consolidationCardEl = ref<HTMLElement | HTMLElement[]>();
+const focusedAssistantDraftKey = ref<string | null>(null);
 const loading = ref(true);
 const error = ref("");
 const draftError = ref("");
@@ -1029,6 +1028,52 @@ const nextAfterConsolidationEntry = computed<DisplayEntry | null>(() => {
   return childIdx >= 0 ? (displayEntries.value[childIdx + 1] ?? null) : null;
 });
 
+function consolidationRelation(item: PracticeRoundItemPayload | undefined): {
+  samePage: boolean;
+  pageNo: number | null;
+} {
+  if (!item) return { samePage: false, pageNo: null };
+  const parent =
+    item.parent_item_id != null
+      ? activeDisplayRound.value?.items.find(
+          (candidate) => candidate.id === item.parent_item_id,
+        )
+      : undefined;
+  const samePage = Boolean(
+    parent &&
+      item.source_material_id != null &&
+      parent.source_material_id === item.source_material_id &&
+      item.source_page_no != null &&
+      parent.source_page_no === item.source_page_no,
+  );
+  return {
+    samePage,
+    pageNo: item.source_page_no ?? null,
+  };
+}
+
+function consolidationBadgeText(item: PracticeRoundItemPayload | undefined): string {
+  const { samePage, pageNo } = consolidationRelation(item);
+  if (samePage) {
+    return `第 ${pageNo} 页同页巩固`;
+  }
+  return pageNo != null ? `同知识点巩固 · 第 ${pageNo} 页` : "同知识点巩固";
+}
+
+const inlineConsolidationRelation = computed(() =>
+  consolidationRelation(inlineConsolidationEntry.value?.roundItem),
+);
+
+const inlineConsolidationPrompt = computed(() => {
+  const { samePage, pageNo } = inlineConsolidationRelation.value;
+  if (samePage) {
+    return "刚才那道题答偏了，趁热打铁做一道同页巩固题吧！";
+  }
+  return pageNo != null
+    ? `本页暂无更多题目，换一道同知识点的关联题（第 ${pageNo} 页）巩固一下吧！`
+    : "本页暂无更多题目，换一道同知识点的关联题巩固一下吧！";
+});
+
 const visibleEntries = computed(() =>
   isAssessment.value && viewMode.value === "paper"
     ? displayEntries.value
@@ -1240,8 +1285,25 @@ function readInteractiveState(id: string) {
   return card.getInteractiveState();
 }
 
+const activeAssistantEntry = computed<DisplayEntry | undefined>(() => {
+  const primary = currentEntry.value;
+  if (!primary) return undefined;
+  const inline = inlineConsolidationEntry.value;
+  if (
+    inline &&
+    viewMode.value === "single" &&
+    primary.roundItem?.status === "wrong" &&
+    (focusedAssistantDraftKey.value === inline.draftKey ||
+      (focusedAssistantDraftKey.value === null &&
+        inline.roundItem?.status === "unanswered"))
+  ) {
+    return inline;
+  }
+  return primary;
+});
+
 const assistantState = computed<AssistantState>(() => {
-  const entry = currentEntry.value;
+  const entry = activeAssistantEntry.value;
   if (!entry) return {};
   const base: AssistantState = {
     question_id: entry.question.id,
@@ -1270,6 +1332,7 @@ const questionPositionKey = () =>
   `read:${contextUserId}:${contextClassroomId}:question:${props.activityId}`;
 
 watch(questionIndex, (value) => {
+  focusedAssistantDraftKey.value = null;
   if (currentOwner() && !loading.value) {
     sessionStorage.setItem(questionPositionKey(), String(value + 1));
   }
@@ -1639,9 +1702,11 @@ function edit(id: string, change: Partial<QuestionDraft>) {
 }
 
 function updateAnswer(draftKey: string, value: AnswerValue) {
+  focusedAssistantDraftKey.value = draftKey;
   edit(draftKey, { answer: value });
 }
 function updateCode(draftKey: string, value: string) {
+  focusedAssistantDraftKey.value = draftKey;
   edit(draftKey, { code: value });
 }
 
@@ -1703,6 +1768,7 @@ async function selectEntryByIndex(index: number) {
   if (requestBusy.value) return;
   if (index < 0 || index >= displayEntries.value.length) return;
   if (pendingLocalDraft) flushLocalAssessmentDraft();
+  focusedAssistantDraftKey.value = null;
   showRoundSummary.value = false;
   questionIndex.value = index;
   const entry = displayEntries.value[index];
@@ -1736,6 +1802,9 @@ async function openSingleEntry(key: string) {
 }
 
 function focusConsolidationCard() {
+  if (inlineConsolidationEntry.value) {
+    focusedAssistantDraftKey.value = inlineConsolidationEntry.value.draftKey;
+  }
   const raw = consolidationCardEl.value;
   const el = Array.isArray(raw) ? raw[0] : raw;
   if (!el) return;
@@ -2037,6 +2106,7 @@ async function startRound(mode: "standard" | "weak_recovery"): Promise<boolean> 
     roundSummarySyncState.value = "idle";
     bestStars.value = res.best_stars ?? bestStars.value;
     showRoundSummary.value = false;
+    focusedAssistantDraftKey.value = null;
     results.value = {};
     ensureAllEntryDrafts();
     questionIndex.value = 0;
@@ -2093,6 +2163,7 @@ async function load() {
   const signal = readController.signal;
   paperHydrated.value = false;
   showRoundSummary.value = false;
+  focusedAssistantDraftKey.value = null;
   roundRestartNotice.value = "";
   bossAckConfirmed.value = false;
   bossAckChecked.value = false;
@@ -2322,6 +2393,7 @@ async function submitEntry(
     return;
   }
   const ticket = generation;
+  focusedAssistantDraftKey.value = draftKey;
   requestBusy.value = true;
   busyEntryKey.value = draftKey;
   error.value = "";
@@ -2580,6 +2652,7 @@ async function handleEntryResult(
   // Objective multi-round update
   if (result.appended_question) {
     registerQuestions([result.appended_question]);
+    focusedAssistantDraftKey.value = null;
   }
   if (result.round) {
     const hydratedRound: PracticeRoundPayload = {

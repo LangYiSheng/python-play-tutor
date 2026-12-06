@@ -22,7 +22,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 const wrappers: VueWrapper[] = [];
-function setup() {
+function setup(options: { initialPage?: () => number | undefined } = {}) {
   const owner = {
     active: true,
     materialId: 1,
@@ -37,7 +37,7 @@ function setup() {
           classroomId: 2,
           currentOwner: () => owner.active,
           materialId: () => owner.materialId,
-          initialPage: () => undefined,
+          initialPage: options.initialPage ?? (() => undefined),
           beforeLoad: vi.fn(),
           ready,
         });
@@ -148,5 +148,59 @@ describe("lesson source request ownership", () => {
     expect(source.mediaLoading.value).toBe(false);
     expect(source.mediaError.value).toBe("");
     expect(source.mediaBlob.value).toBe("blob:current");
+  });
+
+  it("reconciles initialPage beyond extracted text pages once PDF totalPages arrives without prior saved :pdf state", async () => {
+    const pdfMaterial: Material = {
+      id: 30,
+      kind: "pdf",
+      title: "含纯图尾页课件",
+      status: "ready",
+      media_url: "/materials/30/file",
+      pages: [1, 2, 3, 4, 5].map((pageNo) => ({
+        id: 300 + pageNo,
+        page_no: pageNo,
+        title: `第 ${pageNo} 页`,
+        text: `第 ${pageNo} 页正文`,
+      })),
+    };
+    vi.spyOn(api, "get").mockResolvedValue(pdfMaterial);
+    const { source, owner } = setup({ initialPage: () => 9 });
+    owner.materialId = 30;
+
+    await source.load();
+    expect(source.pendingSavedPdf.value).toBeNull();
+    expect(source.pdfPage.value).toBe(1);
+
+    expect(source.reconcilePdfTotalPages(12)).toBe(9);
+    // Consumed after first reconciliation
+    expect(source.reconcilePdfTotalPages(12)).toBeNull();
+  });
+
+  it("drops stale initialPage reconciliation after learner manually selects another page", async () => {
+    const pdfMaterial: Material = {
+      id: 31,
+      kind: "pdf",
+      title: "含纯图尾页课件2",
+      status: "ready",
+      media_url: "/materials/31/file",
+      pages: [1, 2, 3, 4, 5].map((pageNo) => ({
+        id: 400 + pageNo,
+        page_no: pageNo,
+        title: `第 ${pageNo} 页`,
+        text: `第 ${pageNo} 页正文`,
+      })),
+    };
+    vi.spyOn(api, "get").mockResolvedValue(pdfMaterial);
+    const { source, owner } = setup({ initialPage: () => 9 });
+    owner.materialId = 31;
+
+    await source.load();
+    expect(source.pdfPage.value).toBe(1);
+
+    source.selectPage(3);
+    expect(source.pdfPage.value).toBe(3);
+    expect(source.reconcilePdfTotalPages(12)).toBeNull();
+    expect(source.pdfPage.value).toBe(3);
   });
 });

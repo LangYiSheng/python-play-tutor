@@ -1,6 +1,6 @@
 """Learner-owned, single-verdict objective rounds. Caller owns lock and transaction."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from random import SystemRandom
 
@@ -9,10 +9,15 @@ from sqlalchemy import select
 
 from app.chapter_tasks.stars import g, save_best, sync_chapter_progress_state
 from app.course_content.learning import learning_questions
+from app.course_content.page_references import source_pages_batch
 from app.public_questions import public_question
 from app.models import (
     Chapter,
+    Classroom,
+    CourseInstance,
     KnowledgePoint,
+    Material,
+    MaterialChapter,
     PracticeRound,
     PracticeRoundItem,
     Question,
@@ -20,6 +25,7 @@ from app.models import (
     QuestionSecret,
     Submission,
     TaskStarBest,
+    User,
     now,
 )
 from app.practice_rules import eligible_questions
@@ -55,8 +61,101 @@ def latest(db, uid, cid, aid, **filters):
     )
 
 
-def add_item(db, row, course_id, question, point, slot, position, parent=None, depth=0, *, seen=None):
-    source = question.source or {}
+def _source_number(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = value.lstrip("0")
+        if 0 < len(value) <= 10:
+            value = int(value)
+    return value if type(value) is int and 0 < value <= 2_147_483_647 else None
+
+
+def _direct_location(source):
+    source = source if isinstance(source, dict) else {}
+    return _source_number(source.get("material_id")), _source_number(source.get("page_no"))
+
+
+def _accessible_material_ids(db, user, room):
+    """Materials linked to at least one chapter the learner is authorized to access in this classroom."""
+    if user is None or room is None:
+        return set()
+    from app.course_content.access import accessible_chapter_ids
+
+    allowed_chapters = accessible_chapter_ids(db, user, room)
+    if not allowed_chapters:
+        return set()
+    stmt = (
+        select(Material.id)
+        .join(MaterialChapter, MaterialChapter.material_id == Material.id)
+        .where(
+            Material.course_instance_id == room.course_id,
+            Material.deleted_at.is_(None),
+            MaterialChapter.chapter_id.in_(allowed_chapters),
+        )
+    )
+    if user.role != "admin":
+        stmt = stmt.where(Material.owner_id.is_(None) | (Material.owner_id == room.teacher_id))
+    return set(db.scalars(stmt))
+
+
+def _question_locations(db, course_id, questions, *, allowed_material_ids=None):
+    """Resolve a single review page in source order, restricted to authorized materials when provided."""
+    locations = {}
+    pending = defaultdict(dict)
+    for q in questions:
+        mid, page = _direct_location(q.source)
+        if allowed_material_ids is not None and mid is not None and mid not in allowed_material_ids:
+            locations[q.id] = (None, None)
+            continue
+        locations[q.id] = (mid, page)
+        if mid is not None and page is not None:
+            continue
+        values = q.source.get("page_ids") if isinstance(q.source, dict) else None
+        if isinstance(values, list):
+            refs = [v for v in values if type(v) is int and v > 0]
+            if refs:
+                pending[mid][q.id] = refs
+    if not pending:
+        return locations
+    if allowed_material_ids is not None and not allowed_material_ids:
+        return locations
+    teacher = db.scalar(select(User).join(CourseInstance, CourseInstance.teacher_id == User.id).where(CourseInstance.id == course_id))
+    if teacher is None:
+        return locations
+    all_refs = {ref for group in pending.values() for candidates in group.values() for ref in candidates}
+    by_material, global_unique = source_pages_batch(db, course_id, teacher, all_refs, allowed_material_ids=allowed_material_ids)
+    for mid, group in pending.items():
+        for qid, candidates in group.items():
+            page = locations[qid][1]
+            for ref in candidates:
+                if mid is not None:
+                    resolved_page = by_material.get((mid, ref))
+                    location = (mid, resolved_page) if resolved_page is not None else None
+                else:
+                    location = global_unique.get(ref)
+                if location and _source_number(location[1]) and page in (None, location[1]):
+                    locations[qid] = location
+                    break
+    return locations
+
+
+def _page_priority(item, location):
+    material_id, page = location
+    parent_material = _source_number(item.source_material_id)
+    parent_page = _source_number(item.source_page_no)
+    if material_id is not None and material_id == parent_material and page is not None and parent_page is not None:
+        return (0, abs(page - parent_page))
+    return (1, 0)
+
+
+def add_item(db, row, course_id, question, point, slot, position, parent=None, depth=0, *, seen=None, location=None, allowed_material_ids=None):
+    if location is None:
+        # Arena visibility checks compare the explicit material ID at draw time.
+        if row.mode == "arena":
+            location = _direct_location(question.source)
+        else:
+            if allowed_material_ids is None:
+                allowed_material_ids = _accessible_material_ids(db, db.get(User, row.user_id), db.get(Classroom, row.classroom_id))
+            location = _question_locations(db, course_id, [question], allowed_material_ids=allowed_material_ids)[question.id]
     item = PracticeRoundItem(
         round_id=row.id,
         position=position,
@@ -65,8 +164,8 @@ def add_item(db, row, course_id, question, point, slot, position, parent=None, d
         parent_item_id=parent,
         knowledge_point_id=point,
         question_id=question.id,
-        source_material_id=source.get("material_id"),
-        source_page_no=source.get("page_no"),
+        source_material_id=location[0],
+        source_page_no=location[1],
     )
     db.add(item)
     exposed = question.id in seen if seen is not None else db.get(QuestionExposure, (row.user_id, course_id, question.id))
@@ -173,17 +272,18 @@ def seen_ids(db, uid, course_id):
     return set(db.scalars(select(QuestionExposure.question_id).filter_by(user_id=uid, course_instance_id=course_id)))
 
 
-def alternative(db, item, pool, excluded, goal):
+def alternative(db, course_id, item, pool, excluded, goal, *, allowed_material_ids=None):
     choices = [q for q in db.scalars(select(Question).where(Question.id.in_(set(pool.get(item.knowledge_point_id, {})) - excluded)))]
+    if not choices:
+        return None
     rng.shuffle(choices)
+    locations = _question_locations(db, course_id, choices, allowed_material_ids=allowed_material_ids)
 
     def priority(q):
-        source = q.source or {}
-        same = item.source_material_id is not None and source.get("material_id") == item.source_material_id
-        distance = abs(source["page_no"] - item.source_page_no) if same and type(source.get("page_no")) is int and item.source_page_no else None
-        return (distance is None, distance or 0, -goal.get(q.kind, 0))
+        return (*_page_priority(item, locations[q.id]), -goal.get(q.kind, 0))
 
-    return min(choices, key=priority) if choices else None
+    question = min(choices, key=priority)
+    return question, locations[question.id]
 
 
 @dataclass
@@ -200,25 +300,20 @@ class RecoveryStatus:
         return len(self.draws) if self.can_raise_stars else 0
 
 
-def _match_recovery_draws(db, gaps, pool, excluded):
+def _match_recovery_draws(db, course_id, gaps, pool, excluded, *, allowed_material_ids=None):
     if not gaps:
         return []
     candidate_ids = {qid for gap in gaps for qid in pool.get(gap.knowledge_point_id, {}) if qid not in excluded}
     if not candidate_ids:
         return []
     by_id = {q.id: q for q in db.scalars(select(Question).where(Question.id.in_(candidate_ids)))}
+    locations = _question_locations(db, course_id, by_id.values(), allowed_material_ids=allowed_material_ids)
     adj = []
     for gap in gaps:
         choices = [by_id[qid] for qid in pool.get(gap.knowledge_point_id, {}) if qid in by_id]
         rng.shuffle(choices)
 
-        def priority(q, item=gap):
-            source = q.source or {}
-            same = item.source_material_id is not None and source.get("material_id") == item.source_material_id
-            distance = abs(source["page_no"] - item.source_page_no) if same and type(source.get("page_no")) is int and item.source_page_no else None
-            return (distance is None, distance or 0)
-
-        choices.sort(key=priority)
+        choices.sort(key=lambda q: _page_priority(gap, locations[q.id]))
         adj.append([q.id for q in choices])
 
     matched_gap: dict[str, int] = {}
@@ -250,7 +345,8 @@ def recovery_status(db, uid, cid, activity):
     gaps = [i for i in items(db, base.id) if i.status == "wrong" and i.id not in repaired]
     excluded = seen_ids(db, uid, activity.course_instance_id)
     pool = candidate_pool(db, activity) if gaps else {}
-    draws = _match_recovery_draws(db, gaps, pool, excluded)
+    allowed_materials = _accessible_material_ids(db, db.get(User, uid), db.get(Classroom, cid)) if gaps else set()
+    draws = _match_recovery_draws(db, activity.course_instance_id, gaps, pool, excluded, allowed_material_ids=allowed_materials)
     max_effective = min(base.total_count, base.correct_count + len(repaired) + len(draws))
     can_raise_stars = bool(draws) and g(max_effective, base.total_count) > current_best
     reason = None
@@ -343,8 +439,10 @@ def start(db, user, room, activity, mode):
     )
     db.add(row)
     db.flush()
+    allowed_materials = _accessible_material_ids(db, user, room)
+    locations = _question_locations(db, room.course_id, (q for q, _, _ in draws), allowed_material_ids=allowed_materials)
     for slot, (question, point, parent) in enumerate(draws):
-        add_item(db, row, room.course_id, question, point, slot, slot, parent=parent)
+        add_item(db, row, room.course_id, question, point, slot, slot, parent=parent, location=locations[question.id])
     return row
 
 
@@ -361,7 +459,7 @@ def validate_item(db, user, cid, activity_id, rid, iid, qid=None):
 
 
 def grade(db, user, room, activity, row, item, answer, key):
-    from app.submission_grading import format_objective_answer, public_submission, stage_submission
+    from app.submission_grading import format_objective_answer, public_submission, question_explanation, stage_submission
 
     question = db.scalar(eligible_questions(room.course_id).where(Question.id == item.question_id))
     if not question:
@@ -374,9 +472,9 @@ def grade(db, user, room, activity, row, item, answer, key):
     sub.round_id, sub.round_item_id, sub.practice_mode = row.id, item.id, row.mode
     sub.feedback = {
         **sub.feedback,
-        "explanation": str(question.source.get("explanation") or ""),
-        "source_material_id": item.source_material_id,
-        "source_page_no": item.source_page_no,
+        "explanation": question_explanation(question),
+        "source_material_id": _source_number(item.source_material_id),
+        "source_page_no": _source_number(item.source_page_no),
     }
     if question.kind != "interactive":
         sub.feedback = {**sub.feedback, "correct_answer": format_objective_answer(question, db.get(QuestionSecret, question.id))}
@@ -396,13 +494,15 @@ def grade(db, user, room, activity, row, item, answer, key):
             if i.knowledge_point_id == item.knowledge_point_id and i.status == "accepted"
         )
         needed = {k: max(0, n - covered[k]) for k, n in goal.get("by_kind", {}).items()}
-        q = alternative(db, item, pool, {i.question_id for i in entries}, needed)
-        if q:
+        allowed_materials = _accessible_material_ids(db, user, room)
+        draw = alternative(db, room.course_id, item, pool, {i.question_id for i in entries}, needed, allowed_material_ids=allowed_materials)
+        if draw:
+            q, location = draw
             for later in reversed(entries):
                 if later.position > item.position:
                     later.position += 1
                     db.flush()
-            extra = add_item(db, row, room.course_id, q, item.knowledge_point_id, item.slot_index, item.position + 1, item.id, 1)
+            extra = add_item(db, row, room.course_id, q, item.knowledge_point_id, item.slot_index, item.position + 1, item.id, 1, location=location)
             entries.append(extra)
             result.update(appended_item=item_payload(extra), appended_question=public_question(q))
     if row.mode == "arena":
