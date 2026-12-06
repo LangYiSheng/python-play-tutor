@@ -35,10 +35,21 @@ def test_exact_boundaries(p, t, stars):
     assert reading_stars(Fraction(p, t), 0, 0, 0) == stars
 
 
-def test_reading_and_coding():
-    assert reading_stars(Fraction(2, 3), 2, 2, 2) == 1
-    assert reading_stars(Fraction(1), 2, 2, 1) == 2
-    assert reading_stars(Fraction(1), 2, 2, 2) == 3
+@pytest.mark.parametrize(("ratio", "answered", "correct", "stars"), [
+    (Fraction(1, 3), 0, 0, 0),
+    (Fraction(1, 3), 2, 2, 0),
+    (Fraction(2, 3), 2, 2, 0),
+    (Fraction(99, 100), 2, 1, 0),
+    (Fraction(1), 0, 0, 1),
+    (Fraction(1), 1, 1, 1),
+    (Fraction(1), 2, 1, 2),
+    (Fraction(1), 2, 2, 3),
+])
+def test_reading_stars_with_inline_quiz(ratio, answered, correct, stars):
+    assert reading_stars(ratio, 2, answered, correct) == stars
+
+
+def test_coding_score():
     assert coding_score({"a": (1, 2), "b": (1, 2)})[0] == 0
     assert coding_score({"a": (2, 3), "b": (2, 3)})[0] == 2
     assert coding_score({"a": (1, 1), "b": (0, 2)})[0] == 1
@@ -47,7 +58,8 @@ def test_reading_and_coding():
 @pytest.mark.parametrize(("status", "stars", "read", "total", "answered", "correct", "hint"), [
     ("ready", 3, 1, 0, 0, 0, None),
     ("ready", 3, 0, 2, 0, 0, None),
-    ("ready", 0, 0, 0, 0, 0, "继续阅读指定页面，达到课件的阅读要求"),
+    ("ready", 0, 0, 0, 0, 0, "继续阅读，完成课件的阅读要求"),
+    ("ready", 0, 0, 2, 2, 2, "继续阅读，完成课件的阅读要求"),
     ("ready", 1, 1, 2, 1, 0, "完成剩余的随堂小测"),
     ("ready", 2, 1, 2, 2, 0, "改正 2 道随堂小测错题可得 3 星"),
     ("ready", 3, 1, 2, 2, 2, None),
@@ -477,9 +489,10 @@ def test_inline_chapter_scope_no_gate(db, client, student, teacher, bank):
     )
     db.add(material)
     db.flush()
-    for cid in (179, 180):
-        db.add(MaterialChapter(material_id=material.id, chapter_id=cid, task_role="required", rule={"scope": "all"}))
+    for cid, rule in [(179, {"scope": "all"}), (180, {"minimum_seconds": 90})]:
+        db.add(MaterialChapter(material_id=material.id, chapter_id=cid, task_role="required", rule=rule))
     db.add(MaterialParticipation(user_id=student["id"], classroom_id=room.id, chapter_id=179, material_id=material.id, evidence={"pages": [1001]}))
+    db.add(MaterialParticipation(user_id=student["id"], classroom_id=room.id, chapter_id=180, material_id=material.id, evidence={"seconds": 30}))
     page = MaterialInsertedPage(
         course_instance_id=room.course_id, material_id=material.id, after_page_no=1, title="一题", config={"question_ids": [q.id]}
     )
@@ -494,6 +507,7 @@ def test_inline_chapter_scope_no_gate(db, client, student, teacher, bank):
     beat = {"session_id": "inline-full", "sequence": 1, "page_id": 1001, "visible": True}
     progress_url = f"/api/chapters/179/materials/{material.id}/progress"
     before = client.post(progress_url, params=base, headers=h, json=beat).json()
+    assert before["stars"] == 1
     assert before["next_star_hint"] == "完成剩余的随堂小测"
     assert [before[f"inline_exercise_{k}"] for k in ("total", "answered", "correct")] == [1, 0, 0]
     resp = client.post(
@@ -516,6 +530,14 @@ def test_inline_chapter_scope_no_gate(db, client, student, teacher, bank):
     right = client.post(f"{url}/{page.id}/submit", headers=h, json={**base, "chapter_id": 180, "question_id": q.id,
                          "answer": "A", "idempotency_key": "inline-other-chapter"})
     assert right.status_code == 201
+    assert right.json()["reading_stars"] == 0 and right.json()["inline_exercise_correct"] == 1
+    # A learner who already earned a star at 30/90 seconds keeps it on the next heartbeat.
+    db.add(TaskStarBest(user_id=student["id"], classroom_id=room.id, chapter_id=180,
+                        task_key=f"reading:180:{material.id}", task_kind="reading", best_stars=1))
+    db.commit()
+    retained = client.post(progress_url.replace("/179/", "/180/"), params=base, headers=h, json=beat)
+    assert retained.status_code == 200
+    assert retained.json()["stars"] == 1 and retained.json()["seconds"] < 90
     report = f"/api/teacher/courses/{room.course_id}/analytics/mistakes"
     for params in ({"chapter_id": 179}, {}):
         data = client.get(report, headers=teacher["headers"], params={"source": "inline", **params}).json()
@@ -591,7 +613,7 @@ def test_teacher_threshold_role_and_reading_heartbeat(db, client, teacher, stude
     resp = client.post("/api/chapter-tasks/reading/heartbeat", headers=student["headers"], json=body)
     assert resp.status_code == 200, resp.text
     assert resp.json()["boss_unlocked"] and not resp.json()["completed"]
-    assert resp.json()["next_star_hint"] == "继续阅读指定页面，达到课件的阅读要求"
+    assert resp.json()["next_star_hint"] == "继续阅读，完成课件的阅读要求"
     assert client.post("/api/chapter-tasks/reading/heartbeat", headers=student["headers"], json={**body, "position": 5}).status_code == 422
     assert client.post("/api/chapter-tasks/reading/heartbeat", headers=student["headers"], json={**body, "material_id": video.id}).status_code == 409
     state = client.get("/api/chapter-tasks", params={"classroom_id": room.id}, headers=student["headers"]).json()

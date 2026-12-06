@@ -250,7 +250,7 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
   ];
   const makeTask = () => ({ material_id: 9, title: "共用课件", kind: "pdf", task_role: "optional", rule: {}, order_index: 1 });
   const refVideo = { material_id: 19, title: "演示视频", kind: "video", task_role: "reference", rule: {}, order_index: 2 };
-  const tasks = [[makeTask(), refVideo], [makeTask()]];
+  const tasks = [[makeTask(), refVideo], [{ ...makeTask(), inline_question_count: 2 }]];
   const progressionPuts: { url: string; body: Record<string, unknown> }[] = [];
 
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -299,6 +299,8 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
 
   // Star rules popover reflects exact backend rules for courseware, objective practice, and programming practice
   await user.click(screen.getByRole("button", { name: "查看计星规则" }));
+  expect(await screen.findByText(/课件（含随堂小测）：★ 达成全部阅读要求/)).toBeVisible();
+  expect(screen.getByText(/课件（无随堂小测）：★ 阅读 ≥ 1\/3/)).toBeVisible();
   expect(await screen.findByText(/客观题练习：整轮结算按答对比例/)).toBeVisible();
   expect(screen.getByText(/编程题练习：按各题最高公开样例通过率的均值/)).toBeVisible();
   expect(screen.getByText(/多题拿 1★ 须至少完整通过 1 题/)).toBeVisible();
@@ -324,6 +326,7 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
 
   // Configure custom reading seconds on PDF
   await user.click(screen.getByRole("button", { name: "共用课件阅读要求" }));
+  expect(screen.getByText(/无随堂小测：★ 阅读≥1\/3/)).toBeVisible();
   await user.clear(screen.getByLabelText("有效阅读秒数"));
   await user.type(screen.getByLabelText("有效阅读秒数"), "45");
   await user.click(screen.getByRole("button", { name: "保存" }));
@@ -352,6 +355,9 @@ it("manages chapter material roles, reading rules, reference foldout, and chapte
   // Chapter 2 keeps independent optional state; switching back to chapter 1 preserves required
   await user.click(screen.getByRole("button", { name: "第二章" }));
   expect(await roleButton("选做")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "共用课件阅读要求" }));
+  expect(screen.getByText(/含随堂小测（2 题）：★ 达成全部阅读要求/)).toBeVisible();
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "第一章" }));
   await user.click(await roleButton("必做"));
   await user.click(await screen.findByRole("menuitemradio", { name: "选做" }));

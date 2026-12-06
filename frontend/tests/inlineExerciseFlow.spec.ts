@@ -4506,9 +4506,9 @@ describe("inline exercise living textbook flow", () => {
     // Before submit: shows 0 / 1 题答对, next_star_hint, and explicit 3-star criteria list
     const goalsNav = wrapper.get(".activity-reading-goals");
     expect(goalsNav.text()).toContain("随堂小测 0 / 1 题答对");
-    expect(goalsNav.find(".chapter-goal-star-criteria").exists()).toBe(true);
-    expect(goalsNav.get(".chapter-goal-star-criteria").text()).toContain("★★★");
-    expect(goalsNav.get(".chapter-goal-star-criteria").text()).toContain("随堂小测全部答对");
+    expect(goalsNav.findAll(".chapter-goal-tier-label").map((tier) => tier.text())).toEqual([
+      "完成全部阅读要求", "读完阅读要求且随堂小测全部作答", "读完阅读要求且随堂小测全部答对（可改正）",
+    ]);
     expect(goalsNav.text()).toContain("再答对 1 道随堂小测升至 3★");
 
     // Go to inline exercise and submit correct answer
@@ -4576,7 +4576,9 @@ describe("inline exercise living textbook flow", () => {
       global: { plugins: [pinia] },
     });
     mounted.push(standalone);
-    expect(standalone.get(".chapter-goal-star-criteria").text()).toContain("完成全部阅读要求");
+    expect(standalone.findAll(".chapter-goal-tier-label").map((tier) => tier.text())).toEqual([
+      "阅读达要求 1/3", "阅读达要求 2/3", "完成全部阅读要求",
+    ]);
     expect(standalone.get(".chapter-goal-star-hint.is-maxed").text()).toContain("已满星");
     expect(standalone.find(".chapter-goal-star-hint:not(.is-maxed)").exists()).toBe(false);
     expect(standalone.text()).not.toContain("不应显示的残留提示");

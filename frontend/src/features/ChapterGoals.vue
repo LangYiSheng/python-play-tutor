@@ -275,7 +275,7 @@ const activeTaskStarCriteria = computed(() => {
   const hasInline = (task.inline_exercise_total ?? 0) > 0;
   const labels = hasInline
     ? [
-        "阅读达要求 1/3",
+        "完成全部阅读要求",
         "读完阅读要求且随堂小测全部作答",
         "读完阅读要求且随堂小测全部答对（可改正）",
       ]

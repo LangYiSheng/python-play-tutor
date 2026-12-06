@@ -59,7 +59,7 @@ def reading_next_star_hint(task, stars, material_status):
     if stars >= 3 or material_status != "ready":
         return None
     if task["read_count"] < task["read_total"] or task["seconds"] < task["required_seconds"]:
-        return "继续阅读指定页面，达到课件的阅读要求"
+        return "继续阅读，完成课件的阅读要求"
     if task["inline_exercise_answered"] < task["inline_exercise_total"]:
         return "完成剩余的随堂小测"
     mistakes = task["inline_exercise_total"] - task["inline_exercise_correct"]

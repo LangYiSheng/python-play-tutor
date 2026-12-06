@@ -82,7 +82,7 @@ function starRuleSummary(item: ChapterMaterialTask): string {
   const count = item.inline_question_count ?? item.inline_exercise_count;
   if (hasInlineQuiz(item)) {
     const countLabel = typeof count === "number" && count > 0 ? `（${count} 题）` : "";
-    return `含随堂小测${countLabel}：★ 阅读≥1/3 · ★★ 读完且答完小测 · ★★★ 读完且小测全对（可订正）`;
+    return `含随堂小测${countLabel}：★ 达成全部阅读要求 · ★★ 读完且答完小测 · ★★★ 读完且小测全对（可订正）`;
   }
   return "无随堂小测：★ 阅读≥1/3 · ★★ 阅读≥2/3 · ★★★ 达成全部阅读要求";
 }

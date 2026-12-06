@@ -23,9 +23,11 @@ def g(num, den):
 def reading_stars(ratio, total, answered, correct):
     if not total:
         return g(ratio.numerator, ratio.denominator)
-    if ratio == 1 and answered == total:
-        return 3 if correct == total else 2
-    return int(3 * ratio >= 1)
+    if ratio < 1:
+        return 0
+    if answered < total:
+        return 1
+    return 3 if correct == total else 2
 
 
 def coding_score(best):
