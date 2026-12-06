@@ -527,7 +527,8 @@ def message(session_id: str, body: MessageInput, request: Request, user: Annotat
     saved_runtime = dict(session.runtime or {})
     turn_state = context["state"]
     if turn_state.get("round_item_id") is not None:
-        scope = ["round_item", turn_state["round_item_id"]]
+        # SQLite can reuse an item ID after a teacher clears a practice activity.
+        scope = ["round_item", turn_state["round_id"], turn_state["round_item_id"]]
     elif ref := turn_state.get("inline_exercise"):
         scope = ["inline", ref.get("chapter_id") or turn_state.get("chapter_id"), ref["inserted_page_id"], ref["question_id"]]
     else:

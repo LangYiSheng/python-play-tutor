@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LearningTasks } from "../src/features/activities/activities-page";
-import { formatAmendmentSummary } from "../src/features/activities/use-editor";
+import { formatAmendmentSummary, parseClearPrompt } from "../src/features/activities/use-editor";
+import { ApiError } from "../src/lib/api";
 import { render } from "./render-with-toasts";
 
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
@@ -186,11 +187,11 @@ it("previews cascading impact, requires an explicit confirmation, and refreshes 
   expect(calls).toEqual([{confirmation: "综合复习", confirmed: true}]);
 });
 
-it("creates a fixed practice and switches an existing goal practice back to a fixed list", async () => {
+it("sends an explicit empty question list when creating or switching to a fixed practice draft", async () => {
   const writes: { method: string; body: Record<string, unknown> }[] = [];
   const course = {
     chapters: [{ id: 1, title: "第一章" }], knowledge_points: [{ id: 11, chapter_id: 1, title: "变量" }], npcs: [],
-    activities: [{ id: "guided", chapter_id: 1, title: "变量目标", kind: "practice", practice_kind: "objective", question_ids: [],
+    activities: [{ id: "guided", chapter_id: 1, title: "变量目标", kind: "practice", practice_kind: "objective", published: false, question_ids: [],
       knowledge_point_ids: [11], practice_rules: { goals: [{ knowledge_point_id: 11, total: 3, by_kind: {} }] } }],
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
@@ -212,10 +213,12 @@ it("creates a fixed practice and switches an existing goal practice back to a fi
   expect(screen.getByRole("radio", {name:"知识点练习"})).toBeChecked();
   await user.type(screen.getByRole("textbox", { name: "活动名称" }), "固定练习");
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
+  await user.click(screen.getByRole("combobox", { name: "发布状态" }));
+  await user.click(await screen.findByRole("option", { name: "草稿" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(writes).toHaveLength(2));
-  expect(writes[0]).toMatchObject({ method: "PUT", body: { practice_rules: null, knowledge_point_ids: [11] } });
-  expect(writes[1]).toMatchObject({ method: "POST", body: { practice_rules: null, kind: "practice" } });
+  expect(writes[0]).toMatchObject({ method: "PUT", body: { published: false, question_ids: [], practice_rules: null, knowledge_point_ids: [11] } });
+  expect(writes[1]).toMatchObject({ method: "POST", body: { published: false, question_ids: [], practice_rules: null, kind: "practice" } });
 });
 
 it("counts the class teacher's practice pool when an administrator creates an activity", async () => {
@@ -780,4 +783,483 @@ it("mounts at most 50 candidate rows per page in PaperEditor while select-all co
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].question_ids).toHaveLength(120);
+});
+
+it("prompts to clear existing records when switching fixed practice to goal practice, hides zero-count metrics, and cancels without a second PUT", async () => {
+  const puts: Record<string, unknown>[] = [];
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      {
+        id: "prac-fixed",
+        title: "变量固定练习",
+        kind: "practice",
+        practice_kind: "objective",
+        chapter_id: 1,
+        question_ids: ["q1"],
+        knowledge_point_ids: [11],
+        practice_rules: null,
+        published: true,
+        required: true,
+      },
+    ],
+  };
+  const candidates = [
+    {
+      id: "q1",
+      title: "变量单选一",
+      kind: "single_choice",
+      usage: "practice",
+      chapter_ids: [1],
+      knowledge_point_ids: [11],
+      owner_id: null,
+      status: "ready",
+      has_samples: false,
+    },
+  ];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({
+            detail: {
+              code: "confirm_clear_records",
+              message: "切换出题方式前需清除该练习的已有学生记录",
+              stale: false,
+              clear_records_token: "tok-v1",
+              classrooms: [
+                { id: 101, name: "一班" },
+                { id: 102, name: "二班" },
+              ],
+              student_count: 4,
+              attempt_count: 0,
+              submission_count: 9,
+              session_count: 5,
+              star_count: 3,
+            },
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/catalog")) return json(course);
+      if (url.includes("/question-candidates")) return json(candidates);
+      return json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "编辑变量固定练习" }));
+  await user.click(screen.getByRole("radio", { name: "知识点练习" }));
+  await user.click(screen.getByRole("tab", { name: "知识点目标" }));
+  await user.click(screen.getByRole("checkbox", { name: "变量" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+
+  const confirmDialog = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+  expect(within(confirmDialog).getByText("切换出题方式前需清除该练习的已有学生记录")).toBeVisible();
+  expect(within(confirmDialog).getByText("一班、二班")).toBeVisible();
+  expect(within(confirmDialog).getByText("4 名学生")).toBeVisible();
+  expect(within(confirmDialog).getByText("5 轮练习")).toBeVisible();
+  expect(within(confirmDialog).getByText("9 条提交")).toBeVisible();
+  expect(within(confirmDialog).getByText("3 条星级记录")).toBeVisible();
+  expect(within(confirmDialog).queryByText(/份试卷/)).not.toBeInTheDocument();
+  expect(within(confirmDialog).queryByRole("status")).not.toBeInTheDocument();
+  expect(within(confirmDialog).getByText(/清除后无法恢复/)).toBeVisible();
+  // Main editor stays open without showing a top-level red error alert for the 409 prompt
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  await user.click(within(confirmDialog).getByRole("button", { name: "取消" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).not.toBeInTheDocument(),
+  );
+  expect(screen.getByRole("dialog", { name: "编辑客观题练习" })).toBeVisible();
+  expect(puts).toHaveLength(1);
+  expect(puts[0]).not.toHaveProperty("clear_existing_records");
+  expect(puts[0]).not.toHaveProperty("clear_records_token");
+  const save = screen.getByRole("button", { name: "保存" });
+  await waitFor(() => expect(save).toHaveFocus());
+  for (const dismiss of ["escape", "backdrop"]) {
+    await user.click(save);
+    const prompt = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+    await waitFor(() => expect(within(prompt).getByRole("button", { name: "取消" })).toHaveFocus());
+    if (dismiss === "escape") {
+      await user.keyboard("{Escape}");
+    } else {
+      await user.click(prompt.parentElement!.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
+    }
+    await waitFor(() => expect(save).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).not.toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(1);
+  }
+  expect(puts).toHaveLength(3);
+  expect(puts.every(body => !("clear_records_token" in body))).toBe(true);
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await user.click(await screen.findByRole("button", { name: "编辑变量固定练习" }));
+  expect(screen.getByRole("radio", { name: "固定题单" })).toBeChecked();
+  expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).not.toBeInTheDocument();
+});
+
+it("confirms clear-records save with token, locks dialog while submitting, closes dialogs, reloads catalog, and shows success toast", async () => {
+  const puts: Record<string, unknown>[] = [];
+  let catalogLoads = 0;
+  let updated = false;
+  let resolveSecondPut: ((res: Response) => void) | null = null;
+
+  const baseActivity = {
+    id: "prac-goal",
+    title: "变量知识点练习",
+    kind: "practice",
+    practice_kind: "objective",
+    chapter_id: 1,
+    question_ids: [],
+    knowledge_point_ids: [11],
+    practice_rules: { goals: [{ knowledge_point_id: 11, total: 2, by_kind: {} }] },
+    published: true,
+    required: true,
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        puts.push(body);
+        if (puts.length === 1) {
+          return new Response(
+            JSON.stringify({
+              detail: {
+                code: "confirm_clear_records",
+                message: "修改知识点规则前需清除该活动已有学生记录",
+                clear_records_token: "tok-confirm-1",
+                classrooms: [{ id: 101, name: "一班" }],
+                student_count: 2,
+                attempt_count: 0,
+                submission_count: 4,
+                session_count: 2,
+              },
+            }),
+            { status: 409, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecondPut = (res) => {
+            updated = true;
+            resolve(res);
+          };
+        });
+      }
+      if (url.includes("/catalog")) {
+        catalogLoads += 1;
+        return json({
+          chapters: [{ id: 1, title: "第一章" }],
+          knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+          npcs: [],
+          activities: [
+            updated
+              ? { ...baseActivity, practice_rules: null }
+              : baseActivity,
+          ],
+        });
+      }
+      if (url.includes("/question-candidates")) return json([{
+        id: "q-new", title: "变量判断题", kind: "boolean", chapter_ids: [1],
+        knowledge_point_ids: [11], owner_id: null, status: "ready",
+      }]);
+      return json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "编辑变量知识点练习" }));
+  await user.click(screen.getByRole("radio", { name: "固定题单" }));
+  await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
+  const choice = screen.getByRole("checkbox", { name: "变量判断题" });
+  await user.click(choice);
+  await user.click(choice);
+  await user.click(choice);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(puts[0]).toMatchObject({ practice_rules: null, question_ids: ["q-new"] });
+
+  const confirmDialog = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+  expect(within(confirmDialog).getByText("2 名学生")).toBeVisible();
+  expect(within(confirmDialog).getByText("2 轮练习")).toBeVisible();
+  expect(within(confirmDialog).getByText("4 条提交")).toBeVisible();
+  // Omitted star_count defaults to 0 and is hidden along with 0 attempt_count
+  expect(within(confirmDialog).queryByText(/星级记录/)).not.toBeInTheDocument();
+  expect(within(confirmDialog).queryByText(/份试卷/)).not.toBeInTheDocument();
+
+  await user.click(within(confirmDialog).getByRole("button", { name: "清除记录并保存" }));
+  await waitFor(() => expect(resolveSecondPut).not.toBeNull());
+  expect(within(confirmDialog).getByRole("button", { name: "正在清除并保存…" })).toBeDisabled();
+  expect(within(confirmDialog).getByRole("button", { name: "取消" })).toBeDisabled();
+  expect(within(confirmDialog).queryByRole("button", { name: "关闭" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  const overlay = confirmDialog.parentElement!.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+  await user.click(overlay);
+  await user.click(within(confirmDialog).getByRole("button", { name: "正在清除并保存…" }));
+  expect(confirmDialog).toBeVisible();
+  expect(puts).toHaveLength(2);
+
+  resolveSecondPut!(json({ id: "prac-goal" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(puts).toHaveLength(2);
+  expect(puts[1]).toEqual({
+    ...puts[0],
+    clear_existing_records: true,
+    clear_records_token: "tok-confirm-1",
+  });
+  await waitFor(() => expect(catalogLoads).toBeGreaterThanOrEqual(2));
+  expect(await screen.findByText("已清除原有记录并保存活动")).toBeVisible();
+});
+
+it("refreshes the clear-records dialog in place when the server reports stale records, then saves with the new token", async () => {
+  const puts: Record<string, unknown>[] = [];
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      {
+        id: "prac-stale",
+        title: "变量规则练习",
+        kind: "practice",
+        practice_kind: "objective",
+        chapter_id: 1,
+        question_ids: [],
+        knowledge_point_ids: [11],
+        practice_rules: { goals: [{ knowledge_point_id: 11, total: 2, by_kind: {} }] },
+        published: true,
+        required: true,
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        puts.push(body);
+        if (puts.length === 1) {
+          return new Response(
+            JSON.stringify({
+              detail: {
+                code: "confirm_clear_records",
+                message: "修改出题规则前需清除已有记录",
+                stale: false,
+                clear_records_token: "tok-old",
+                classrooms: [{ id: 101, name: "一班" }],
+                student_count: 2,
+                attempt_count: 0,
+                submission_count: 4,
+                session_count: 2,
+                star_count: 1,
+              },
+            }),
+            { status: 409, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (puts.length === 2) {
+          return new Response(
+            JSON.stringify({
+              detail: {
+                code: "confirm_clear_records",
+                message: "修改出题规则前需清除已有记录",
+                stale: true,
+                clear_records_token: "tok-fresh",
+                classrooms: [
+                  { id: 101, name: "一班" },
+                  { id: 102, name: "二班" },
+                ],
+                student_count: 3,
+                attempt_count: 0,
+                submission_count: 7,
+                session_count: 4,
+                star_count: 2,
+              },
+            }),
+            { status: 409, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (puts.length === 3) {
+          return new Response(JSON.stringify({ detail: {
+            code: "confirm_clear_records", message: "修改出题规则前需清除已有记录", stale: true,
+            clear_records_token: "tok-empty", classrooms: [], student_count: 0, attempt_count: 0,
+            submission_count: 0, session_count: 0, star_count: 0,
+          } }), { status: 409 });
+        }
+        return json({ id: "prac-stale" });
+      }
+      if (url.includes("/catalog")) return json(course);
+      if (url.includes("/question-candidates")) return json([]);
+      return json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "编辑变量规则练习" }));
+  await user.click(screen.getByRole("tab", { name: "知识点目标" }));
+  const total = screen.getByRole("spinbutton", { name: /每轮出题数/ });
+  await user.clear(total);
+  await user.type(total, "1");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(puts[0]).toMatchObject({ practice_rules: { goals: [{ knowledge_point_id: 11, total: 1, by_kind: {} }] } });
+  expect(puts[0]).not.toHaveProperty("question_ids");
+
+  const confirmDialog = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+  expect(within(confirmDialog).getByText("2 名学生")).toBeVisible();
+  expect(within(confirmDialog).queryByRole("status")).not.toBeInTheDocument();
+
+  await user.click(within(confirmDialog).getByRole("button", { name: "清除记录并保存" }));
+  const staleNotice = await within(confirmDialog).findByRole("status");
+  expect(staleNotice).toHaveTextContent("影响范围已更新，请重新核对。");
+  expect(within(confirmDialog).getByText("一班、二班")).toBeVisible();
+  expect(within(confirmDialog).getByText("3 名学生")).toBeVisible();
+  expect(within(confirmDialog).getByText("4 轮练习")).toBeVisible();
+  expect(within(confirmDialog).getByText("7 条提交")).toBeVisible();
+  expect(within(confirmDialog).getByText("2 条星级记录")).toBeVisible();
+
+  await user.click(within(confirmDialog).getByRole("button", { name: "清除记录并保存" }));
+  expect(await within(confirmDialog).findByText("当前已无受影响的正式学生记录，确认后保存本次修改。")).toBeVisible();
+  expect(within(confirmDialog).queryByRole("list")).not.toBeInTheDocument();
+  await user.click(within(confirmDialog).getByRole("button", { name: "确认保存" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(puts).toHaveLength(4);
+  expect(puts[1]).toMatchObject({ clear_existing_records: true, clear_records_token: "tok-old" });
+  expect(puts[2]).toMatchObject({ clear_existing_records: true, clear_records_token: "tok-fresh" });
+  expect(puts[3]).toEqual({ ...puts[0], clear_existing_records: true, clear_records_token: "tok-empty" });
+  expect(await screen.findByText("活动已保存")).toBeVisible();
+});
+
+it.each([
+  { status: 409, message: "该活动在已归档或已删除班级中存在历史记录，为保护历史成绩不可清除；请新建活动", afterPreview: false },
+  { status: 409, message: "还有未完成或状态待确认的判题提交，请处理完成后再清除已有记录", afterPreview: true },
+  { status: 422, message: "发布前请至少选择一道题", afterPreview: false },
+])("keeps the draft and shows the inline error for $message", async ({ status, message, afterPreview }) => {
+  const course = {
+    chapters: [{ id: 1, title: "第一章" }],
+    knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
+    npcs: [],
+    activities: [
+      {
+        id: "prac-archived",
+        title: "历史练习",
+        kind: "practice",
+        practice_kind: "objective",
+        chapter_id: 1,
+        question_ids: [],
+        knowledge_point_ids: [11],
+        practice_rules: { goals: [{ knowledge_point_id: 11, total: 2, by_kind: {} }] },
+        published: true,
+        required: true,
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        if (afterPreview && !body.clear_existing_records) {
+          return new Response(JSON.stringify({ detail: {
+            code: "confirm_clear_records", message: "请确认清除已有记录", clear_records_token: "pending-judgement",
+            classrooms: [{ id: 101, name: "一班" }], student_count: 1, session_count: 1, submission_count: 1, attempt_count: 0,
+          } }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ detail: message }), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/catalog")) return json(course);
+      if (url.includes("/question-candidates")) return json([]);
+      return json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<LearningTasks courseId={7} />);
+  await user.click(await screen.findByRole("button", { name: "编辑历史练习" }));
+  if (status === 422) {
+    await user.click(screen.getByRole("radio", { name: "固定题单" }));
+  } else {
+    await user.click(screen.getByRole("tab", { name: "知识点目标" }));
+    const total = screen.getByRole("spinbutton", { name: /每轮出题数/ });
+    await user.clear(total);
+    await user.type(total, "1");
+  }
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  if (afterPreview) {
+    const prompt = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
+    await user.click(within(prompt).getByRole("button", { name: "清除记录并保存" }));
+  }
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "编辑客观题练习" })).toBeVisible();
+});
+
+it("recognizes an empty refreshed impact and rejects malformed record counts", () => {
+  const empty = {
+    code: "confirm_clear_records", stale: true, message: "请重新核对", clear_records_token: "fresh",
+    classrooms: [], student_count: 0, attempt_count: 0, submission_count: 0, session_count: 0, star_count: 0,
+  };
+  expect(parseClearPrompt(new ApiError(409, empty.message, empty))).toMatchObject({ classrooms: [], stale: true });
+  expect(parseClearPrompt(new ApiError(409, empty.message, { ...empty, student_count: "4" }))).toBeNull();
+  const archivedError = "归档班级不可清除";
+  expect(parseClearPrompt(new ApiError(409, archivedError, archivedError))).toBeNull();
+  expect(
+    parseClearPrompt(
+      new ApiError(422, "invalid", {
+        code: "confirm_clear_records",
+        message: "x",
+        clear_records_token: "t",
+        classrooms: [],
+      }),
+    ),
+  ).toBeNull();
+  expect(
+    parseClearPrompt(
+      new ApiError(409, "bad rooms", {
+        code: "confirm_clear_records",
+        message: "x",
+        clear_records_token: "t",
+        classrooms: [{ id: "bad", name: "一班" }],
+      }),
+    ),
+  ).toBeNull();
+  expect(
+    parseClearPrompt(
+      new ApiError(409, "ok", {
+        code: "confirm_clear_records",
+        message: "请确认",
+        clear_records_token: "tok",
+        classrooms: [{ id: 1, name: "一班" }],
+        student_count: 2,
+        attempt_count: 0,
+        submission_count: 3,
+        session_count: 1,
+      }),
+    ),
+  ).toEqual({
+    message: "请确认",
+    stale: false,
+    clear_records_token: "tok",
+    classrooms: [{ id: 1, name: "一班" }],
+    student_count: 2,
+    attempt_count: 0,
+    submission_count: 3,
+    session_count: 1,
+    star_count: 0,
+  });
 });

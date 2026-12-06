@@ -4,14 +4,18 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import select
 
-from fixture_rounds import recorded_round
+from fixture_rounds import cleared_chapter, open_standard, recorded_round
 from app.content_relations import activity_questions
 from app.course_packages.snapshot import package_snapshot
 from app.course_packages.apply import import_bundle
 from app.course_packages.impact import preview_impact
 from app.course_packages.reader import load_bundle
 from app.course_packages.writer import write_package
-from app.models import Activity, Classroom, CourseInstance, KnowledgePoint
+from app.integration_models import AssistantSession, SubmissionDiagnostic, SubmissionPayload
+from app.models import (
+    Activity, ChapterProgressState, Classroom, CourseInstance, KnowledgePoint, PracticeRound,
+    PracticeRoundItem, Submission, TaskStarBest, TownPreviewStudent,
+)
 from app.practice_rules import allocate_initial
 
 
@@ -95,8 +99,8 @@ def test_rule_draft_publication_deletion_protection_and_package_roundtrip(client
     db.commit()
     assert client.put(edit + scope, headers=headers, json={"practice_rules": {**rules, "retry_interval": 2}}).status_code == 422
     more = {"goals": [{**rules["goals"][0], "total": 2}]}
-    assert client.put(edit + scope, headers=headers, json={"practice_rules": None}).status_code == 409
-    assert client.put(edit + scope, headers=headers, json={"practice_rules": more}).status_code == 409
+    assert client.put(edit + scope, headers=headers, json={"practice_rules": None}).status_code == 422
+    assert client.put(edit + scope, headers=headers, json={"practice_rules": more}).status_code == 422
     changed = deepcopy(bundle)
     next(row for row in changed["data"]["activity"] if row["id"] == "adaptive")["content"]["practice_rules"]["goals"][0]["total"] = 2
     assert any("练习目标" in message for message in preview_impact(db, instance, changed)["blockers"])
@@ -633,3 +637,246 @@ def test_activity_edit_confirm_clear_existing_records(client, authored_class, te
     db.refresh(attempt)
     assert attempt.state == "reopened" and attempt.question_ids == [q2, q1]
     assert attempt.answers[q1] is True
+
+
+def submit_practice_round(client, student, classroom_id, activity_id):
+    row = open_standard(client, student["headers"], classroom_id, activity_id)["round"]
+    item, = row["items"]
+    response = client.post("/api/submissions", headers=student["headers"], json={
+        "activity_id": activity_id, "classroom_id": classroom_id, "question_id": item["question_id"],
+        "round_id": row["id"], "round_item_id": item["id"], "answer": True,
+        "idempotency_key": f"answer-{item['id']}",
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["round_settled"] and response.json()["best_stars"] == 3
+    return row["id"], item["id"], response.json()["id"]
+
+
+@pytest.fixture
+def practice_history(client, authored_class, teacher, student, db):
+    room = authored_class
+    chapter_id = room["chapter_1"]
+    course = f"/api/teacher/courses/{room['course_id']}"
+
+    def create(path, body):
+        response = client.post(course + path, headers=teacher["headers"], json=body)
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    point = create("/knowledge-points", {"title": "布尔值", "chapter_id": chapter_id})
+    question = create("/questions", {"id": "bool", "title": "判断", "kind": "boolean", "prompt": "True 是布尔值",
+                                     "answer": True, "knowledge_point_ids": [point], "chapter_ids": [chapter_id],
+                                     "status": "ready"})
+    configs = {
+        "fixed": {"practice_rules": None, "question_ids": [question]},
+        "goals": {"practice_rules": {"goals": [{"knowledge_point_id": point, "total": 1}]}},
+        "quota": {"practice_rules": {"goals": [{"knowledge_point_id": point, "by_kind": {"boolean": 1}}]}},
+    }
+    activities = {}
+    for mode in ("fixed", "goals"):
+        activity_id = create("/activities", {"id": mode, "title": mode, "kind": "practice",
+                                             "chapter_id": chapter_id, **configs[mode]})
+        round_id, item_id, sub_id = submit_practice_round(client, student, room["id"], activity_id)
+        # Historical server-judged submissions can also have private child rows.
+        db.add_all([SubmissionPayload(submission_id=sub_id), SubmissionDiagnostic(submission_id=sub_id)])
+        star_key = (student["id"], room["id"], chapter_id, activity_id)
+        activities[mode] = (activity_id, [(PracticeRound, round_id), (PracticeRoundItem, item_id),
+                                          (Submission, sub_id), (TaskStarBest, star_key),
+                                          (SubmissionPayload, sub_id), (SubmissionDiagnostic, sub_id)])
+    cleared_chapter(db, student["id"], room["id"], chapter_id)
+    return course + "/activities", configs, activities
+
+
+@pytest.mark.parametrize(("source", "destination"), [("fixed", "goals"), ("goals", "fixed"), ("goals", "quota")])
+def test_confirm_practice_change(client, practice_history, authored_class, teacher, student, db, source, destination):
+    base, configs, activities = practice_history
+    activity_id, history = activities[source]
+    _, other_history = activities["goals" if source == "fixed" else "fixed"]
+    room = authored_class
+    session = AssistantSession(user_id=student["id"], classroom_id=room["id"], activity_id=activity_id)
+    db.add(session)
+    db.commit()
+    progress_key = (student["id"], room["id"], room["chapter_1"])
+    progress = db.get(ChapterProgressState, progress_key)
+    unlocked = (progress.boss_unlocked_at, progress.chapter_cleared_at)
+    assert all(unlocked)
+
+    def update(**confirmation):
+        return client.put(f"{base}/{activity_id}", headers=teacher["headers"],
+                          json={**configs[destination], **confirmation})
+
+    def assert_preview(response, *, stale, rounds):
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        change = "修改知识点出题规则" if destination == "quota" else "修改出题方式"
+        assert detail["message"] == f"该练习已有学生作答记录，{change}需先清除已有记录"
+        assert detail["stale"] is stale and detail["code"] == "confirm_clear_records"
+        assert detail["classrooms"] == [{"id": room["id"], "name": room["name"]}]
+        assert (detail["student_count"], detail["attempt_count"], detail["star_count"]) == (1, 0, 1)
+        assert (detail["session_count"], detail["submission_count"]) == (rounds, rounds)
+        assert detail["clear_records_token"]
+        return detail["clear_records_token"]
+
+    original_content = deepcopy(db.get(Activity, activity_id).content)
+    original_questions = [q.id for q in activity_questions(db, activity_id)]
+    token = assert_preview(update(), stale=False, rounds=1)
+    # Another real answer changes the batch between preview and confirmation.
+    new_round, new_item, new_sub = submit_practice_round(client, student, room["id"], activity_id)
+    history += [(PracticeRound, new_round), (PracticeRoundItem, new_item), (Submission, new_sub)]
+    refreshed = assert_preview(update(clear_existing_records=True, clear_records_token=token), stale=True, rounds=2)
+    assert refreshed != token
+    db.expire_all()
+    assert db.get(Activity, activity_id).content == original_content
+    assert [q.id for q in activity_questions(db, activity_id)] == original_questions
+    assert all(db.get(model, key) is not None for model, key in history)
+    # Keep the best row in the identity map across the bulk delete.
+    best_key = (student["id"], room["id"], room["chapter_1"], activity_id)
+    best = db.get(TaskStarBest, best_key)
+    assert best.best_stars == 3
+    saved = update(clear_existing_records=True, clear_records_token=refreshed)
+    assert saved.status_code == 200, saved.text
+    assert best not in db
+    db.expire_all()
+    activity = db.get(Activity, activity_id)
+    if destination == "fixed":
+        assert activity.content.get("practice_rules") is None
+        assert [q.id for q in activity_questions(db, activity)] == configs["fixed"]["question_ids"]
+    else:
+        goal, = activity.content["practice_rules"]["goals"]
+        assert goal == {"total": 0, "by_kind": {}, **configs[destination]["practice_rules"]["goals"][0]}
+        assert activity_questions(db, activity) == []
+    assert all(db.get(model, key) is None for model, key in history)
+    assert all(db.get(model, key) is not None for model, key in other_history)
+    assert db.get(AssistantSession, session.id).activity_id == activity_id
+    assert (progress.boss_unlocked_at, progress.chapter_cleared_at) == unlocked
+
+
+@pytest.mark.parametrize(("source", "destination"), [("fixed", "goals"), ("goals", "fixed")])
+def test_invalid_practice_change_preserves_history(client, practice_history, teacher, db, source, destination):
+    base, configs, activities = practice_history
+    activity_id, history = activities[source]
+    url = f"{base}/{activity_id}"
+    preview = client.put(url, headers=teacher["headers"], json=configs[destination])
+    assert preview.status_code == 409, preview.text
+    invalid = deepcopy(configs[destination])
+    if destination == "fixed":
+        del invalid["question_ids"]
+    else:
+        invalid["practice_rules"]["goals"][0]["total"] = 2
+    activity = db.get(Activity, activity_id)
+    original_content = deepcopy(activity.content)
+    original_questions = [q.id for q in activity_questions(db, activity)]
+    token = preview.json()["detail"]["clear_records_token"]
+    for confirmation in ({}, {"clear_existing_records": True, "clear_records_token": token}):
+        response = client.put(url, headers=teacher["headers"], json={"title": "无效修改", **invalid, **confirmation})
+        assert response.status_code == 422, response.text
+        db.expire_all()
+        assert activity.content == original_content and activity.title == source
+        assert [q.id for q in activity_questions(db, activity)] == original_questions
+        assert all(db.get(model, key) is not None for model, key in history)
+
+
+def test_archive_blocks_previously_confirmable_practice_change(client, practice_history, authored_class, teacher, db):
+    base, configs, activities = practice_history
+    activity_id, history = activities["goals"]
+    url = f"{base}/{activity_id}"
+    preview = client.put(url, headers=teacher["headers"], json=configs["fixed"])
+    assert preview.status_code == 409, preview.text
+    token = preview.json()["detail"]["clear_records_token"]
+    db.get(Classroom, authored_class["id"]).status = "archived"
+    db.commit()
+    response = client.put(url, headers=teacher["headers"], json={
+        **configs["fixed"], "clear_existing_records": True, "clear_records_token": token,
+    })
+    assert response.status_code == 409, response.text
+    assert "已归档或已删除班级" in response.json()["detail"]
+    db.expire_all()
+    assert db.get(Activity, activity_id).content["practice_rules"]
+    assert all(db.get(model, key) is not None for model, key in history)
+
+
+@pytest.mark.parametrize("preview_student", [False, True])
+def test_pending_submission_blocks_clear_after_question_validation(
+    client, practice_history, authored_class, teacher, student, db, preview_student,
+):
+    base, configs, activities = practice_history
+    activity_id, history = activities["goals"]
+    url = f"{base}/{activity_id}"
+    db.get(Submission, dict(history)[Submission]).status = "submission_unknown"
+    if preview_student:
+        db.add(TownPreviewStudent(student_user_id=student["id"], teacher_id=teacher["id"],
+                                  classroom_id=authored_class["id"]))
+    db.commit()
+    invalid = client.put(url, headers=teacher["headers"], json={"practice_rules": None, "question_ids": ["missing"]})
+    assert invalid.status_code == 422 and "题目不存在" in invalid.json()["detail"]
+    response = client.put(url, headers=teacher["headers"], json=configs["fixed"])
+    assert response.status_code == 409, response.text
+    if not preview_student:
+        token = response.json()["detail"]["clear_records_token"]
+        response = client.put(url, headers=teacher["headers"], json={
+            **configs["fixed"], "clear_existing_records": True, "clear_records_token": token,
+        })
+    assert response.status_code == 409 and "判题" in response.json()["detail"]
+    db.expire_all()
+    assert db.get(Activity, activity_id).content["practice_rules"]
+    assert all(db.get(model, key) is not None for model, key in history)
+
+
+def test_equivalent_practice_quotas_keep_existing_history(client, practice_history, teacher, db):
+    base, configs, activities = practice_history
+    activity_id, history = activities["goals"]
+    activity = db.get(Activity, activity_id)
+    # Earlier activity updates persisted only the fields supplied by the teacher.
+    activity.content = {**activity.content, **configs["goals"]}
+    db.commit()
+    rules = deepcopy(configs["goals"]["practice_rules"])
+    rules["goals"][0]["by_kind"] = {"boolean": 0}
+    response = client.put(f"{base}/{activity_id}", headers=teacher["headers"], json={"practice_rules": rules})
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert activity.content["practice_rules"] == rules
+    assert all(db.get(model, key) is not None for model, key in history)
+
+
+def test_retained_assistant_session_isolates_reused_item_id(
+    client, practice_history, authored_class, teacher, student, db, monkeypatch,
+):
+    import langchain_openai
+    from sqlalchemy.orm import sessionmaker
+    from app import assistant
+    from test_assistant_redesign import Model
+
+    model = Model()
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", lambda **kwargs: model)
+    monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
+    monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
+    monkeypatch.setattr(assistant, "SessionLocal", sessionmaker(db.bind, expire_on_commit=False))
+    base, configs, activities = practice_history
+    activity_id, history = activities["goals"]
+    old_item_id = dict(history)[PracticeRoundItem]
+    question_id = db.get(PracticeRoundItem, old_item_id).question_id
+    session = AssistantSession(user_id=student["id"], classroom_id=authored_class["id"], activity_id=activity_id)
+    db.add(session)
+    db.commit()
+
+    def ask(message, item_id):
+        response = client.post(f"/api/assistant/sessions/{session.id}/messages", headers=student["headers"],
+                               json={"message": message, "state": {"question_id": question_id, "round_item_id": item_id}})
+        assert "event: done" in response.text, response.text
+
+    marker = "刚才那道判断题已答对"
+    ask(marker, old_item_id)
+    url = f"{base}/{activity_id}"
+    preview = client.put(url, headers=teacher["headers"], json=configs["fixed"])
+    assert preview.status_code == 409, preview.text
+    saved = client.put(url, headers=teacher["headers"], json={
+        **configs["fixed"], "clear_existing_records": True, "clear_records_token": preview.json()["detail"]["clear_records_token"],
+    })
+    assert saved.status_code == 200, saved.text
+    row = open_standard(client, student["headers"], authored_class["id"], activity_id)["round"]
+    item, = row["items"]
+    assert item["id"] == old_item_id and row["id"] != dict(history)[PracticeRound]
+    ask("给我一个提示", item["id"])
+    assert len(model.inputs) == 2
+    assert any(marker in m.content for m in model.inputs[0])
+    assert all(marker not in m.content for m in model.inputs[1])

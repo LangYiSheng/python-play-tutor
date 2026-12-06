@@ -172,6 +172,7 @@ def build_context(db, user, session, activity, body):
             item = next((i for i in items(db, row.id) if i.id == state.round_item_id and i.question_id == state.question_id), None)
         if not item:
             raise HTTPException(422, "请提供当前轮次题位")
+        state.round_id = row.id
         questions = assigned_questions(db, row, activity.course_instance_id)
     elif practice:
         questions = learning_questions(db, activity, db.get(Classroom, session.classroom_id).teacher_id)
