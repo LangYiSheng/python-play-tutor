@@ -95,7 +95,7 @@
       >
         <div class="round-review-bar-copy">
           <StarRating :stars="bestStars" :max="3" />
-          <span>本轮已结算（本轮 {{ settledRound?.stars_earned ?? 0 }}★ · 历史最高 {{ bestStars }}★）</span>
+          <span>本轮已结算（{{ settledRoundSummaryLabel }} · 历史最高 {{ bestStars }}★）</span>
         </div>
         <button type="button" class="town-secondary" @click="showRoundSummary = true">
           查看结算 / 开启新一轮
@@ -182,8 +182,9 @@
           </div>
           <div class="round-settlement-stars">
             <div class="round-star-block">
-              <small>本轮得星</small>
-              <StarRating :stars="settledRound.stars_earned" :max="3" size="lg" />
+              <small>{{ settledRound.mode === "weak_recovery" ? "修复后星级" : "本轮得星" }}</small>
+              <StarRating v-if="canDisplaySettledStars" :stars="settledRound.stars_earned ?? 0" :max="3" size="lg" />
+              <strong v-else class="round-stat-value">无法核算</strong>
             </div>
             <div class="round-star-block is-best">
               <small>历史最高星</small>
@@ -193,14 +194,33 @@
         </header>
 
         <div class="round-settlement-stats">
-          <div class="round-stat-item">
-            <span class="round-stat-label">本轮正确率</span>
-            <strong class="round-stat-value">{{ roundAccuracyPercent }}%</strong>
-          </div>
-          <div class="round-stat-item">
-            <span class="round-stat-label">答对题数</span>
-            <strong class="round-stat-value">{{ settledRound.correct_count }} / {{ settledRound.total_count }} 题</strong>
-          </div>
+          <template v-if="settledRound.mode === 'weak_recovery'">
+            <div class="round-stat-item">
+              <span class="round-stat-label">本轮修复</span>
+              <strong class="round-stat-value">{{ settledRound.correct_count }} / {{ settledRound.total_count }} 题</strong>
+            </div>
+            <div
+              v-if="typeof settledRound.base_total_count === 'number' && settledRound.base_total_count > 0"
+              class="round-stat-item"
+            >
+              <span class="round-stat-label">基准轮累计答对</span>
+              <strong class="round-stat-value">{{ settledRound.base_effective_correct ?? 0 }} / {{ settledRound.base_total_count }} 题</strong>
+            </div>
+            <div v-else class="round-stat-item">
+              <span class="round-stat-label">本轮正确率</span>
+              <strong class="round-stat-value">{{ roundAccuracyPercent }}%</strong>
+            </div>
+          </template>
+          <template v-else>
+            <div class="round-stat-item">
+              <span class="round-stat-label">本轮正确率</span>
+              <strong class="round-stat-value">{{ roundAccuracyPercent }}%</strong>
+            </div>
+            <div class="round-stat-item">
+              <span class="round-stat-label">答对题数</span>
+              <strong class="round-stat-value">{{ settledRound.correct_count }} / {{ settledRound.total_count }} 题</strong>
+            </div>
+          </template>
           <div class="round-stat-item">
             <span class="round-stat-label">历史最佳</span>
             <strong class="round-stat-value">{{ bestStars }} / 3 ★</strong>
@@ -225,12 +245,33 @@
         </section>
 
         <p
-          v-if="activity?.practice_mode === 'knowledge' && bestStars < 3 && !canWeakRecovery && settledRound.correct_count < settledRound.total_count"
+          v-if="activity?.practice_mode === 'knowledge' && roundSummarySyncState === 'loading'"
+          class="round-recovery-exhausted-note"
+          role="status"
+        >
+          <GameIcon name="spinner" class="is-spinning" />
+          <span>正在同步本轮结算与可补星状态…</span>
+        </p>
+
+        <p
+          v-else-if="activity?.practice_mode === 'knowledge' && roundSummarySyncState === 'error'"
           class="round-recovery-exhausted-note"
           role="status"
         >
           <GameIcon name="alertCircle" />
-          <span>当前错题缺口已无未见过的新题可抽，可点击「重新挑战一轮」继续冲更高星级。</span>
+          <span>结算状态同步失败，请重新同步后再确认可补星或重刷状态。</span>
+          <button type="button" class="town-secondary" @click="retryRefreshActivitySummary">
+            重新同步
+          </button>
+        </p>
+
+        <p
+          v-else-if="activity?.practice_mode === 'knowledge' && bestStars < 3 && roundSummarySyncState === 'ready' && !canWeakRecovery && (Boolean(recoveryUnavailableReason) || settledRound.mode === 'weak_recovery' || settledRound.correct_count < settledRound.total_count)"
+          class="round-recovery-exhausted-note"
+          role="status"
+        >
+          <GameIcon name="alertCircle" />
+          <span>{{ recoveryUnavailableMessage }}</span>
         </p>
 
         <div class="round-settlement-actions">
@@ -718,6 +759,9 @@ const latestRound = ref<PracticeRoundPayload | null>(null);
 const canRestart = ref(true);
 const canWeakRecovery = ref(false);
 const repairableCount = ref(0);
+const recoveryUnavailableReason = ref<"no_unseen" | "insufficient_for_star" | null>(null);
+const recoveryUnseenCount = ref(0);
+const roundSummarySyncState = ref<"idle" | "loading" | "ready" | "error">("idle");
 const weakKnowledgePoints = ref<WeakKnowledgePoint[]>([]);
 const codingProgress = ref<CodingProgress | null>(null);
 const showRoundSummary = ref(false);
@@ -1834,6 +1878,9 @@ function applyActivityMeta(loaded: Activity) {
   canRestart.value = loaded.can_restart ?? true;
   canWeakRecovery.value = Boolean(loaded.can_weak_recovery);
   repairableCount.value = loaded.repairable_count ?? 0;
+  recoveryUnavailableReason.value = loaded.recovery_unavailable_reason ?? null;
+  recoveryUnseenCount.value = loaded.recovery_unseen_count ?? 0;
+  roundSummarySyncState.value = "ready";
   weakKnowledgePoints.value = loaded.weak_knowledge_points ?? [];
   codingProgress.value = loaded.coding_progress ?? null;
 }
@@ -1984,6 +2031,10 @@ async function startRound(mode: "standard" | "weak_recovery"): Promise<boolean> 
     latestRound.value = res.round;
     canRestart.value = false;
     canWeakRecovery.value = false;
+    repairableCount.value = 0;
+    recoveryUnavailableReason.value = null;
+    recoveryUnseenCount.value = 0;
+    roundSummarySyncState.value = "idle";
     bestStars.value = res.best_stars ?? bestStars.value;
     showRoundSummary.value = false;
     results.value = {};
@@ -2002,6 +2053,9 @@ async function startRound(mode: "standard" | "weak_recovery"): Promise<boolean> 
 }
 
 async function refreshActivitySummary(ticket: number) {
+  if (currentOwner() && ticket === generation) {
+    roundSummarySyncState.value = "loading";
+  }
   try {
     const updated = await session.activity(props.activityId);
     if (!currentOwner() || ticket !== generation) return;
@@ -2010,8 +2064,14 @@ async function refreshActivitySummary(ticket: number) {
     applyActivityMeta(updated);
     ensureAllEntryDrafts();
   } catch {
-    /* Non-fatal: current round receipt already reflected locally. */
+    if (currentOwner() && ticket === generation) {
+      roundSummarySyncState.value = "error";
+    }
   }
+}
+
+function retryRefreshActivitySummary() {
+  void refreshActivitySummary(generation);
 }
 
 async function load() {
@@ -2051,6 +2111,12 @@ async function load() {
   questionCatalog.value = {};
   activeRound.value = null;
   latestRound.value = null;
+  canWeakRecovery.value = false;
+  repairableCount.value = 0;
+  recoveryUnavailableReason.value = null;
+  recoveryUnseenCount.value = 0;
+  roundSummarySyncState.value = "idle";
+  weakKnowledgePoints.value = [];
   codingProgress.value = null;
   clearTimeout(saveTimer);
   clearTimeout(paperPoll);
@@ -2516,11 +2582,22 @@ async function handleEntryResult(
     registerQuestions([result.appended_question]);
   }
   if (result.round) {
-    if (result.round.status === "completed") {
+    const hydratedRound: PracticeRoundPayload = {
+      ...result.round,
+      ...(typeof result.base_effective_correct === "number" &&
+      result.round.base_effective_correct == null
+        ? { base_effective_correct: result.base_effective_correct }
+        : {}),
+      ...(typeof result.base_total_count === "number" &&
+      result.round.base_total_count == null
+        ? { base_total_count: result.base_total_count }
+        : {}),
+    };
+    if (hydratedRound.status === "completed") {
       activeRound.value = null;
-      latestRound.value = result.round;
+      latestRound.value = hydratedRound;
     } else {
-      activeRound.value = result.round;
+      activeRound.value = hydratedRound;
     }
   } else if (activeRound.value && entry.roundItem) {
     const updatedItems = activeRound.value.items.map((item) => {
@@ -2570,6 +2647,12 @@ async function handleEntryResult(
         typeof result.stars_earned === "number"
           ? result.stars_earned
           : activeRound.value.stars_earned,
+      ...(typeof result.base_effective_correct === "number"
+        ? { base_effective_correct: result.base_effective_correct }
+        : {}),
+      ...(typeof result.base_total_count === "number"
+        ? { base_total_count: result.base_total_count }
+        : {}),
       status: settledNow ? "completed" : "in_progress",
     };
     if (settledNow) {
@@ -2596,6 +2679,7 @@ async function handleEntryResult(
   );
   try {
     if (settled) {
+      roundSummarySyncState.value = "loading";
       showRoundSummary.value = true;
       await refreshActivitySummary(ticket);
       await advanceTask();
@@ -2660,6 +2744,34 @@ const roundAccuracyPercent = computed(() => {
   const round = settledRound.value;
   if (!round || round.total_count <= 0) return 0;
   return Math.floor((round.correct_count * 100) / round.total_count);
+});
+
+const canDisplaySettledStars = computed(() => {
+  const round = settledRound.value;
+  if (!round || typeof round.stars_earned !== "number") return false;
+  if (round.mode === "weak_recovery") {
+    return typeof round.base_total_count === "number" && round.base_total_count > 0;
+  }
+  return true;
+});
+
+const settledRoundSummaryLabel = computed(() => {
+  const round = settledRound.value;
+  if (!round) return "本轮 0★";
+  if (round.mode === "weak_recovery") {
+    return canDisplaySettledStars.value ? `修复后 ${round.stars_earned}★` : "星级无法核算";
+  }
+  return `本轮 ${round.stars_earned ?? 0}★`;
+});
+
+const recoveryUnavailableMessage = computed(() => {
+  if (recoveryUnavailableReason.value === "insufficient_for_star") {
+    if (recoveryUnseenCount.value > 0) {
+      return `当前剩余未见新题最多可修复 ${recoveryUnseenCount.value} 处错题，即使全对也无法提升当前星级，请点击「重新挑战一轮」继续冲更高星级。`;
+    }
+    return "当前剩余未见新题即使全对也无法提升当前星级，请点击「重新挑战一轮」继续冲更高星级。";
+  }
+  return "当前错题缺口已无未见过的新题可抽，可点击「重新挑战一轮」继续冲更高星级。";
 });
 
 async function advanceTask() {

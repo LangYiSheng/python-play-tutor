@@ -350,6 +350,396 @@ describe("assessment and practice presentation", () => {
     }
   });
 
+  it("shows insufficient-for-star recovery notice and restart primary button when unseen items cannot raise stars", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const sixQuestions = Array.from({ length: 6 }, (_, idx) => ({
+      id: `q${idx + 1}`,
+      title: `条件题 ${idx + 1}`,
+      kind: "boolean" as const,
+      prompt: `判断 q${idx + 1}`,
+      options: [],
+      samples: [],
+    }));
+    const settledBase = makeRound(
+      sixQuestions.map((q, idx) => ({
+        id: 210 + idx,
+        position: idx,
+        slot_index: idx,
+        depth: 0 as const,
+        question_id: q.id,
+        knowledge_point_id: 7,
+        status: "wrong" as const,
+        submission_id: `sub-${q.id}`,
+      })),
+      { status: "completed", correct_count: 0, total_count: 6, answered_count: 6, stars_earned: 0 },
+    );
+    vi.mocked(session.activity).mockResolvedValue({
+      ...activity,
+      practice_mode: "knowledge",
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: sixQuestions,
+      active_round: null,
+      latest_round: settledBase,
+      best_stars: 0,
+      can_restart: true,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      recovery_unavailable_reason: "insufficient_for_star",
+      recovery_unseen_count: 1,
+      weak_knowledge_points: [{ id: 7, title: "条件判断", wrong_count: 6 }],
+    });
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+      const settlement = wrapper.get(".round-settlement-card");
+      expect(settlement.text()).not.toContain("薄弱点补星");
+      expect(settlement.get(".round-recovery-exhausted-note").text()).toContain(
+        "当前剩余未见新题最多可修复 1 处错题，即使全对也无法提升当前星级，请点击「重新挑战一轮」继续冲更高星级。",
+      );
+      const primaryBtn = settlement.get(".round-settlement-actions button.primary");
+      expect(primaryBtn.text()).toContain("重新挑战一轮");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("renders weak-recovery settled stars, base cumulative progress, exhausted note at full score, and review-bar label", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const [q1, q2] = activity.questions;
+    const inProgressRecovery = makeRound(
+      [
+        {
+          id: 251,
+          position: 0,
+          slot_index: 0,
+          depth: 0,
+          question_id: q1!.id,
+          knowledge_point_id: 7,
+          status: "accepted",
+          submission_id: "sub-rec-1",
+        },
+        {
+          id: 252,
+          position: 1,
+          slot_index: 1,
+          depth: 0,
+          question_id: q2!.id,
+          knowledge_point_id: 7,
+          status: "unanswered",
+          submission_id: null,
+        },
+      ],
+      {
+        id: "round-recovery-1",
+        mode: "weak_recovery",
+        round_no: 2,
+        base_round_id: "round-base-1",
+        status: "in_progress",
+        correct_count: 1,
+        total_count: 2,
+        answered_count: 1,
+        stars_earned: 0,
+        base_effective_correct: 1,
+        base_total_count: 6,
+      },
+    );
+    const settledRecovery = makeRound(
+      [
+        {
+          id: 251,
+          position: 0,
+          slot_index: 0,
+          depth: 0,
+          question_id: q1!.id,
+          knowledge_point_id: 7,
+          status: "accepted",
+          submission_id: "sub-rec-1",
+        },
+        {
+          id: 252,
+          position: 1,
+          slot_index: 1,
+          depth: 0,
+          question_id: q2!.id,
+          knowledge_point_id: 7,
+          status: "accepted",
+          submission_id: "submission-q2",
+        },
+      ],
+      {
+        id: "round-recovery-1",
+        mode: "weak_recovery",
+        round_no: 2,
+        base_round_id: "round-base-1",
+        status: "completed",
+        correct_count: 2,
+        total_count: 2,
+        answered_count: 2,
+        stars_earned: 1,
+        base_effective_correct: 2,
+        base_total_count: 6,
+      },
+    );
+
+    const basePayload = {
+      ...activity,
+      practice_mode: "knowledge" as const,
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [q1!, q2!],
+    };
+    let resolveSummary!: (value: typeof basePayload) => void;
+    const summaryPromise = new Promise<typeof basePayload>((resolve) => {
+      resolveSummary = resolve;
+    });
+    vi.mocked(session.activity)
+      .mockResolvedValueOnce({
+        ...basePayload,
+        active_round: inProgressRecovery,
+        latest_round: null,
+        best_stars: 0,
+        can_restart: false,
+        can_weak_recovery: false,
+        repairable_count: 0,
+      })
+      .mockReturnValueOnce(summaryPromise as never);
+
+    vi.spyOn(api, "post").mockResolvedValueOnce(
+      result(q2!.id, "accepted", {
+        round_settled: true,
+        stars_earned: 1,
+        best_stars: 1,
+        base_effective_correct: 2,
+        base_total_count: 6,
+      }),
+    );
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('input[value="true"]').setValue();
+      await wrapper.get(".submission-actions button").trigger("click");
+      await Promise.resolve();
+      await wrapper.vm.$nextTick();
+
+      // Even before refreshActivitySummary completes, nextRound reflects updated base_effective_correct / stars_earned
+      // and does not falsely claim the pool is exhausted while summary sync is still in flight.
+      const settlementBeforeRefresh = wrapper.get(".round-settlement-card");
+      expect(settlementBeforeRefresh.text()).toContain("修复后星级");
+      expect(settlementBeforeRefresh.text()).toContain("基准轮累计答对");
+      expect(settlementBeforeRefresh.text()).toContain("2 / 6 题");
+      expect(settlementBeforeRefresh.text()).toContain("正在同步本轮结算与可补星状态");
+      expect(settlementBeforeRefresh.text()).not.toContain("已无未见过的新题可抽");
+
+      resolveSummary({
+        ...basePayload,
+        active_round: null,
+        latest_round: settledRecovery,
+        best_stars: 1,
+        can_restart: true,
+        can_weak_recovery: false,
+        repairable_count: 0,
+        recovery_unavailable_reason: "no_unseen",
+        recovery_unseen_count: 0,
+      });
+      await flushPromises();
+
+      const settlement = wrapper.get(".round-settlement-card");
+      const starBlocks = settlement.findAll(".round-star-block");
+      expect(starBlocks[0]!.get("small").text()).toBe("修复后星级");
+      expect(starBlocks[0]!.get(".star-rating").attributes("aria-label")).toBe("已获 1 / 3 星");
+      expect(starBlocks[0]!.findAll(".star-rating-icon.is-filled")).toHaveLength(1);
+
+      const statItems = settlement.findAll(".round-stat-item");
+      expect(statItems.map((el) => [el.get(".round-stat-label").text(), el.get(".round-stat-value").text()])).toEqual([
+        ["本轮修复", "2 / 2 题"],
+        ["基准轮累计答对", "2 / 6 题"],
+        ["历史最佳", "1 / 3 ★"],
+      ]);
+
+      expect(settlement.get(".round-recovery-exhausted-note").text()).toContain(
+        "当前错题缺口已无未见过的新题可抽，可点击「重新挑战一轮」继续冲更高星级。",
+      );
+
+      // Switch back to question review -> top review bar shows "修复后 1★ · 历史最高 1★"
+      await settlement
+        .findAll(".round-settlement-actions button")
+        .find((b) => b.text().includes("查看本轮逐题解析"))!
+        .trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".round-review-bar").text()).toContain("修复后 1★ · 历史最高 1★");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows sync-error retry instead of false exhaustion when summary refresh fails, and marks missing-base weak recovery stars as unavailable", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const [q1] = activity.questions;
+    const orphanRecovery = makeRound(
+      [
+        {
+          id: 291,
+          position: 0,
+          slot_index: 0,
+          depth: 0,
+          question_id: q1!.id,
+          knowledge_point_id: 7,
+          status: "accepted",
+          submission_id: "sub-orphan-1",
+        },
+      ],
+      {
+        id: "round-orphan-1",
+        mode: "weak_recovery",
+        round_no: 2,
+        base_round_id: null,
+        status: "completed",
+        correct_count: 1,
+        total_count: 1,
+        answered_count: 1,
+        stars_earned: null,
+        base_effective_correct: null,
+        base_total_count: null,
+      },
+    );
+    vi.mocked(session.activity).mockResolvedValueOnce({
+      ...activity,
+      practice_mode: "knowledge",
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [q1!],
+      active_round: null,
+      latest_round: orphanRecovery,
+      best_stars: 0,
+      can_restart: true,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      recovery_unavailable_reason: "no_unseen",
+      recovery_unseen_count: 0,
+    });
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+      const settlement = wrapper.get(".round-settlement-card");
+      const starBlocks = settlement.findAll(".round-star-block");
+      expect(starBlocks[0]!.text()).toContain("无法核算");
+      expect(starBlocks[0]!.find(".star-rating").exists()).toBe(false);
+
+      await settlement
+        .findAll(".round-settlement-actions button")
+        .find((b) => b.text().includes("查看本轮逐题解析"))!
+        .trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".round-review-bar").text()).toContain("星级无法核算 · 历史最高 0★");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows sync-error state with retry instead of false exhaustion when summary refresh fails", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const [q1] = activity.questions;
+    const inProgress = makeRound(
+      [
+        {
+          id: 295,
+          position: 0,
+          slot_index: 0,
+          depth: 0,
+          question_id: q1!.id,
+          knowledge_point_id: 7,
+          status: "unanswered",
+          submission_id: null,
+        },
+      ],
+      {
+        id: "round-rec-fail",
+        mode: "weak_recovery",
+        round_no: 2,
+        base_round_id: "round-base-fail",
+        status: "in_progress",
+        correct_count: 0,
+        total_count: 1,
+        answered_count: 0,
+        stars_earned: 0,
+        base_effective_correct: 0,
+        base_total_count: 6,
+      },
+    );
+    const settledPayload = {
+      ...activity,
+      practice_mode: "knowledge" as const,
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [q1!],
+      active_round: null,
+      latest_round: { ...inProgress, status: "completed" as const, correct_count: 1, answered_count: 1, stars_earned: 1, base_effective_correct: 2 },
+      best_stars: 1,
+      can_restart: true,
+      can_weak_recovery: true,
+      repairable_count: 1,
+    };
+    vi.mocked(session.activity)
+      .mockResolvedValueOnce({
+        ...activity,
+        practice_mode: "knowledge",
+        knowledge_points: [{ id: 7, title: "条件判断" }],
+        questions: [q1!],
+        active_round: inProgress,
+        latest_round: null,
+        best_stars: 0,
+        can_restart: false,
+        can_weak_recovery: false,
+        repairable_count: 0,
+      })
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce(settledPayload);
+
+    vi.spyOn(api, "post").mockResolvedValueOnce(
+      result(q1!.id, "accepted", {
+        round_settled: true,
+        stars_earned: 1,
+        best_stars: 1,
+        base_effective_correct: 2,
+        base_total_count: 6,
+      }),
+    );
+
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('input[value="true"]').setValue();
+      await wrapper.get(".submission-actions button").trigger("click");
+      await flushPromises();
+
+      const settlement = wrapper.get(".round-settlement-card");
+      expect(settlement.text()).toContain("结算状态同步失败");
+      expect(settlement.text()).not.toContain("已无未见过的新题可抽");
+
+      await settlement.get(".round-recovery-exhausted-note button").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".round-settlement-card").text()).toContain("薄弱点补星（修复 1 道错题 → 冲更高星）");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("groups the knowledge round outline by knowledge point and navigates using original item numbers", async () => {
     const { pinia, session } = setup("practice");
     const activity = await session.activity("test");

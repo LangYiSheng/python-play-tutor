@@ -108,22 +108,24 @@ def evaluate_activity_task(
 
 def activity_task(db, user, room, activity):
     from app.chapter_tasks.stars import boss_result
-    from app.practice_rounds import best_stars, latest
+    from app.practice_rounds import best_stars, latest, recovery_status
     task = evaluate_activity_task(activity)
     if activity.kind == "assessment":
         boss = boss_result(db, user.id, room.id, activity)
         return {**task, "task_role": "boss", "stars": None, "max_stars": None, "completed": boss["completed"],
                 "handed_in": boss["handed_in"], "grading_status": boss["status"], "score": boss["score"],
                 "reopened": boss["reopened"], "pending_amendment_count": boss["pending_amendment_count"], "current": boss["graded_count"], "total": boss["total"]}
-    stars = best_stars(db, user.id, room.id, activity)
     row = latest(db, user.id, room.id, activity.id)
     summary = None
     if row:
-        from app.practice_rounds import recovery_plan
-        _, _, draws = recovery_plan(db, user.id, room.id, activity)
+        recovery = recovery_status(db, user.id, room.id, activity)
+        stars = recovery.current_best
         summary = {"round_id": row.id, "round_no": row.round_no, "status": row.status, "correct_count": row.correct_count,
                    "total_count": row.total_count, "wrong_count": db.scalar(select(func.count()).select_from(PracticeRoundItem)
-                    .filter_by(round_id=row.id, status="wrong")), "can_weak_recovery": bool(draws and row.status == "completed"), "repairable_count": len(draws)}
+                    .filter_by(round_id=row.id, status="wrong")), "can_weak_recovery": bool(recovery.can_raise_stars and row.status == "completed"),
+                   "repairable_count": recovery.repairable_count if row.status == "completed" else 0}
+    else:
+        stars = best_stars(db, user.id, room.id, activity)
     hint = None
     if stars < 3:
         if task["kind"] == "programming":

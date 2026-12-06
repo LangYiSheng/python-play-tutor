@@ -17,6 +17,7 @@ from app.models import (
     MaterialChapter,
     MaterialParticipation,
     PracticeRound,
+    PracticeRoundItem,
     Question,
     QuestionChapter,
     QuestionExposure,
@@ -232,6 +233,249 @@ def test_knowledge_depth_recovery_and_real_accuracy(db, client, student, bank):
         result = answer(repair, i, "A")
     assert result["best_stars"] == 3
     assert db.get(PracticeRound, first["id"]).correct_count == 0
+
+
+@pytest.fixture
+def recovery_practice(db, client, student, bank):
+    room, make_question = bank
+    point = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="补星知识点")
+    db.add(point)
+    db.flush()
+    activity = create_activity(db, room, "recovery-practice", practice_rules={
+        "goals": [{"knowledge_point_id": point.id, "total": 3, "by_kind": {}}]})
+    url = f"/api/activities/{activity.id}"
+    classroom = {"classroom_id": room.id}
+    headers = student["headers"]
+
+    def add_questions(names):
+        for name in names:
+            q = make_question(name)
+            db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=point.id))
+        db.commit()
+
+    def detail():
+        response = client.get(url, headers=headers, params=classroom)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def request_round(mode):
+        return client.post(f"{url}/rounds", headers=headers, json={**classroom, "mode": mode})
+
+    def start(mode):
+        response = request_round(mode)
+        assert response.status_code == 200, response.text
+        return response.json()["round"]
+
+    def answer(row, item, value):
+        response = client.post("/api/submissions", headers=headers, json={
+            **classroom, "activity_id": activity.id, "question_id": item["question_id"],
+            "round_id": row["id"], "round_item_id": item["id"], "answer": value,
+            "idempotency_key": f"answer-{item['id']}",
+        })
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def zero_base(pool_size):
+        add_questions(f"recovery-q-{n}" for n in range(pool_size))
+        row = start("standard")
+        assert len(row["items"]) == 3
+        for item in row["items"]:
+            extra = answer(row, item, "B")["appended_item"]
+            assert extra["depth"] == 1
+            result = answer(row, extra, "B")
+        assert result["round_settled"] and result["stars_earned"] == 0
+        latest = detail()["latest_round"]
+        assert (latest["correct_count"], latest["total_count"]) == (0, 6)
+        return latest
+
+    return SimpleNamespace(room=room, activity=activity, add_questions=add_questions, detail=detail,
+                           request_round=request_round, start=start, answer=answer, zero_base=zero_base)
+
+
+def test_recovery_rejects_last_unseen_question_without_exposing_it(db, client, student, recovery_practice):
+    practice = recovery_practice
+    base = practice.zero_base(7)
+    detail = practice.detail()
+    assert detail["can_weak_recovery"] is False and detail["repairable_count"] == 0
+    assert detail["recovery_unavailable_reason"] == "insufficient_for_star" and detail["recovery_unseen_count"] == 1
+    response = client.get("/api/chapter-tasks", headers=student["headers"], params={"classroom_id": practice.room.id})
+    assert response.status_code == 200, response.text
+    task = next(t for ch in response.json()["chapters"] for t in ch["tasks"] if t["activity_id"] == practice.activity.id)
+    assert task["round_summary"]["can_weak_recovery"] is False and task["round_summary"]["repairable_count"] == 0
+    assert task["next_star_hint"] == "开启新一轮练习，按本轮正确率计星"
+    denied = practice.request_round("weak_recovery")
+    assert denied.status_code == 409 and denied.json()["detail"] == "剩余未见新题不足以提升星级，可开新一轮"
+    assert list(db.scalars(select(PracticeRound.id).filter_by(activity_id=practice.activity.id))) == [base["id"]]
+    exposed = db.scalars(select(QuestionExposure.question_id).filter_by(user_id=student["id"], course_instance_id=practice.room.course_id))
+    assert set(exposed) == {item["question_id"] for item in base["items"]}
+
+
+def test_recovery_earns_one_star_for_two_of_six(db, recovery_practice):
+    practice = recovery_practice
+    practice.zero_base(8)
+    detail = practice.detail()
+    assert detail["can_weak_recovery"] is True and detail["repairable_count"] == 2
+    assert detail["recovery_unavailable_reason"] is None and detail["recovery_unseen_count"] == 2
+    row = practice.start("weak_recovery")
+    assert (row["base_effective_correct"], row["base_total_count"]) == (0, 6)
+    active = practice.detail()
+    assert active["can_weak_recovery"] is False and active["repairable_count"] == 0
+    assert active["recovery_unavailable_reason"] is None and active["recovery_unseen_count"] == 0
+    first, last = row["items"]
+    partial = practice.answer(row, first, "A")
+    assert not partial["round_settled"] and partial["base_effective_correct"] == 1
+    result = practice.answer(row, last, "A")
+    assert result["round_settled"] and result["stars_earned"] == result["best_stars"] == 1
+    assert (result["base_effective_correct"], result["base_total_count"]) == (2, 6)
+    assert db.get(PracticeRound, row["id"]).stars_earned == 1
+    detail = practice.detail()
+    latest = detail["latest_round"]
+    assert (latest["stars_earned"], latest["base_effective_correct"], latest["base_total_count"]) == (1, 2, 6)
+    assert detail["can_weak_recovery"] is False and detail["recovery_unavailable_reason"] == "no_unseen"
+
+
+def test_recovery_counts_prior_repairs_and_reads_legacy_stars(db, recovery_practice):
+    practice = recovery_practice
+    practice.zero_base(8)
+    row = practice.start("weak_recovery")
+    first, last = row["items"]
+    practice.answer(row, first, "A")
+    result = practice.answer(row, last, "B")
+    assert result["round_settled"] and result["stars_earned"] == result["best_stars"] == 0
+    assert (result["base_effective_correct"], result["base_total_count"]) == (1, 6)
+    stored = db.get(PracticeRound, row["id"])
+    assert stored.stars_earned == 0
+    stored.stars_earned = 3
+    db.commit()
+    assert practice.detail()["latest_round"]["stars_earned"] == 0
+
+    practice.add_questions(["newly-published-question"])
+    detail = practice.detail()
+    assert detail["can_weak_recovery"] is True and detail["repairable_count"] == 1
+    second = practice.start("weak_recovery")
+    assert second["base_effective_correct"] == 1
+    item, = second["items"]
+    assert item["parent_item_id"] != first["parent_item_id"]
+    result = practice.answer(second, item, "A")
+    assert result["round_settled"] and result["stars_earned"] == result["best_stars"] == 1
+    assert (result["base_effective_correct"], result["base_total_count"]) == (2, 6)
+
+
+def test_recovery_must_improve_historical_best(db, recovery_practice):
+    practice = recovery_practice
+    original_pool = [f"original-q-{n}" for n in range(4)]
+    practice.add_questions(original_pool)
+    row = practice.start("standard")
+    first, second, third = row["items"]
+    extra = practice.answer(row, first, "B")["appended_item"]
+    for item in (extra, second, third):
+        result = practice.answer(row, item, "A")
+    assert result["best_stars"] == 2
+    for qid in original_pool:
+        db.get(Question, qid).status = "disabled"
+    practice.zero_base(8)
+    detail = practice.detail()
+    assert detail["best_stars"] == 2 and detail["recovery_unseen_count"] == 2
+    assert detail["can_weak_recovery"] is False and detail["repairable_count"] == 0
+    assert detail["recovery_unavailable_reason"] == "insufficient_for_star"
+    assert practice.request_round("weak_recovery").status_code == 409
+
+
+def test_recovery_multi_kp_shared_question_uses_max_matching(db, client, student, bank):
+    from app.practice_rounds import recovery_status
+
+    room, question = bank
+    kp_a = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="知识点A")
+    kp_b = KnowledgePoint(chapter_id=179, course_instance_id=room.course_id, title="知识点B")
+    db.add_all([kp_a, kp_b])
+    db.flush()
+    for qid, kps in [
+        ("mkp-seen-a", [kp_a]),
+        ("mkp-seen-b", [kp_b]),
+        ("mkp-only-a", [kp_a]),
+        ("mkp-shared-ab", [kp_a, kp_b]),
+    ]:
+        q = question(qid)
+        for kp in kps:
+            db.add(QuestionKnowledgePoint(question_id=q.id, knowledge_point_id=kp.id))
+    activity = create_activity(
+        db,
+        room,
+        "multi-kp-recovery",
+        practice_rules={
+            "goals": [
+                {"knowledge_point_id": kp_a.id, "total": 1, "by_kind": {}},
+                {"knowledge_point_id": kp_b.id, "total": 1, "by_kind": {}},
+            ]
+        },
+    )
+    base = PracticeRound(
+        user_id=student["id"],
+        classroom_id=room.id,
+        chapter_id=179,
+        activity_id=activity.id,
+        mode="standard",
+        status="completed",
+        round_no=1,
+        correct_count=0,
+        total_count=2,
+        stars_earned=0,
+    )
+    db.add(base)
+    db.flush()
+    db.add_all([
+        PracticeRoundItem(round_id=base.id, position=0, slot_index=0, depth=0, knowledge_point_id=kp_a.id, question_id="mkp-seen-a", status="wrong"),
+        PracticeRoundItem(round_id=base.id, position=1, slot_index=1, depth=0, knowledge_point_id=kp_b.id, question_id="mkp-seen-b", status="wrong"),
+        QuestionExposure(user_id=student["id"], course_instance_id=room.course_id, question_id="mkp-seen-a"),
+        QuestionExposure(user_id=student["id"], course_instance_id=room.course_id, question_id="mkp-seen-b"),
+        TaskStarBest(user_id=student["id"], classroom_id=room.id, chapter_id=179, task_key=activity.id, task_kind="objective", best_stars=1),
+    ])
+    db.commit()
+
+    for _ in range(15):
+        status = recovery_status(db, student["id"], room.id, activity)
+        assert status.can_raise_stars is True and status.repairable_count == 2
+        assert {q.id for _, q in status.draws} == {"mkp-only-a", "mkp-shared-ab"}
+
+    opened = client.post(
+        f"/api/activities/{activity.id}/rounds",
+        headers=student["headers"],
+        json={"classroom_id": room.id, "mode": "weak_recovery"},
+    )
+    assert opened.status_code == 200, opened.text
+    assert {i["question_id"] for i in opened.json()["round"]["items"]} == {"mkp-only-a", "mkp-shared-ab"}
+
+
+def test_in_progress_round_hides_repairable_count_in_chapter_tasks_and_orphan_recovery_has_null_stars(db, client, student, recovery_practice):
+    practice = recovery_practice
+    practice.zero_base(8)
+    # Start a new standard round while previous standard round still had 2 unseen repairable questions
+    practice.start("standard")
+    detail = practice.detail()
+    assert detail["can_weak_recovery"] is False and detail["repairable_count"] == 0
+    response = client.get("/api/chapter-tasks", headers=student["headers"], params={"classroom_id": practice.room.id})
+    assert response.status_code == 200, response.text
+    task = next(t for ch in response.json()["chapters"] for t in ch["tasks"] if t["activity_id"] == practice.activity.id)
+    assert task["round_summary"]["can_weak_recovery"] is False and task["round_summary"]["repairable_count"] == 0
+
+    # Legacy completed weak_recovery round missing a valid base round must not report stale 3★
+    orphan = PracticeRound(
+        user_id=student["id"],
+        classroom_id=practice.room.id,
+        chapter_id=179,
+        activity_id=practice.activity.id,
+        mode="weak_recovery",
+        base_round_id=None,
+        status="completed",
+        round_no=99,
+        correct_count=1,
+        total_count=1,
+        stars_earned=3,
+    )
+    db.add(orphan)
+    db.commit()
+    latest = practice.detail()["latest_round"]
+    assert latest["id"] == orphan.id and latest["stars_earned"] is None
 
 
 @pytest.mark.parametrize("explicit_chapter", [True, False])

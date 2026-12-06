@@ -210,7 +210,9 @@ export interface PracticeRoundPayload {
   correct_count: number;
   total_count: number;
   answered_count: number;
-  stars_earned: number;
+  stars_earned: number | null;
+  base_effective_correct?: number | null;
+  base_total_count?: number | null;
   items: PracticeRoundItemPayload[];
   filters?: ArenaFilters;
 }
@@ -288,6 +290,8 @@ export interface Activity {
   can_restart?: boolean;
   can_weak_recovery?: boolean;
   repairable_count?: number;
+  recovery_unavailable_reason?: "no_unseen" | "insufficient_for_star" | null;
+  recovery_unseen_count?: number;
   weak_knowledge_points?: WeakKnowledgePoint[];
   coding_progress?: CodingProgress | null;
 }
@@ -351,6 +355,8 @@ export interface Submission {
   round_settled?: boolean;
   stars_earned?: number;
   best_stars?: number;
+  base_effective_correct?: number | null;
+  base_total_count?: number | null;
   chapter_stars?: number | ChapterStarsReceipt | null;
   coding_progress?: CodingProgress | null;
   round?: PracticeRoundPayload | null;

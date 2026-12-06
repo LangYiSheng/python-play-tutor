@@ -1,6 +1,7 @@
 """Learner-owned, single-verdict objective rounds. Caller owns lock and transaction."""
 
 from collections import Counter
+from dataclasses import dataclass
 from random import SystemRandom
 
 from fastapi import HTTPException
@@ -83,9 +84,21 @@ def repaired_ids(db, base):
         db.scalars(
             select(PracticeRoundItem.parent_item_id)
             .join(PracticeRound, PracticeRound.id == PracticeRoundItem.round_id)
-            .where(PracticeRound.base_round_id == base, PracticeRoundItem.status == "accepted")
+            .where(
+                PracticeRound.base_round_id == base,
+                PracticeRoundItem.status == "accepted",
+                PracticeRoundItem.parent_item_id.is_not(None),
+            )
         )
     )
+
+
+def recovery_progress(db, row):
+    base = db.get(PracticeRound, row.base_round_id) if row.base_round_id else None
+    if not base or base.total_count <= 0:
+        return None, 0
+    fixed = len(repaired_ids(db, base.id))
+    return base, min(base.total_count, base.correct_count + fixed)
 
 
 def item_payload(item, repaired=(), feedback=None):
@@ -114,7 +127,7 @@ def item_payload(item, repaired=(), feedback=None):
 def payload(db, row, *, visible_questions=None, round_items=None):
     if row is None:
         return None
-    repaired = repaired_ids(db, row.id)
+    repaired = repaired_ids(db, row.id) if row.mode == "standard" else ()
     all_items = items(db, row.id) if round_items is None else round_items
     feedback = {}
     if any(i.submission_id for i in all_items):
@@ -124,7 +137,7 @@ def payload(db, row, *, visible_questions=None, round_items=None):
             .where(PracticeRoundItem.round_id == row.id)
         ).all())
     entries = [item_payload(i, repaired, feedback.get(i.submission_id)) for i in all_items if visible_questions is None or i.question_id in visible_questions]
-    return {
+    result = {
         **{
             k: getattr(row, k)
             for k in ("id", "mode", "round_no", "status", "grants_stars", "base_round_id", "correct_count", "total_count", "stars_earned")
@@ -132,6 +145,15 @@ def payload(db, row, *, visible_questions=None, round_items=None):
         "items": entries,
         "answered_count": sum(i.status != "unanswered" for i in all_items),
     }
+    if row.mode == "weak_recovery":
+        base, effective = recovery_progress(db, row)
+        if base:
+            result.update(base_effective_correct=effective, base_total_count=base.total_count)
+            if row.status == "completed":
+                result["stars_earned"] = g(effective, base.total_count)
+        elif row.status == "completed":
+            result["stars_earned"] = None
+    return result
 
 
 def best_stars(db, uid, cid, activity):
@@ -164,40 +186,97 @@ def alternative(db, item, pool, excluded, goal):
     return min(choices, key=priority) if choices else None
 
 
-def recovery_plan(db, uid, cid, activity):
+@dataclass
+class RecoveryStatus:
+    base: PracticeRound | None
+    gaps: list[PracticeRoundItem]
+    draws: list[tuple[PracticeRoundItem, Question]]
+    current_best: int
+    can_raise_stars: bool
+    blocked_reason: str | None
+
+    @property
+    def repairable_count(self):
+        return len(self.draws) if self.can_raise_stars else 0
+
+
+def _match_recovery_draws(db, gaps, pool, excluded):
+    if not gaps:
+        return []
+    candidate_ids = {qid for gap in gaps for qid in pool.get(gap.knowledge_point_id, {}) if qid not in excluded}
+    if not candidate_ids:
+        return []
+    by_id = {q.id: q for q in db.scalars(select(Question).where(Question.id.in_(candidate_ids)))}
+    adj = []
+    for gap in gaps:
+        choices = [by_id[qid] for qid in pool.get(gap.knowledge_point_id, {}) if qid in by_id]
+        rng.shuffle(choices)
+
+        def priority(q, item=gap):
+            source = q.source or {}
+            same = item.source_material_id is not None and source.get("material_id") == item.source_material_id
+            distance = abs(source["page_no"] - item.source_page_no) if same and type(source.get("page_no")) is int and item.source_page_no else None
+            return (distance is None, distance or 0)
+
+        choices.sort(key=priority)
+        adj.append([q.id for q in choices])
+
+    matched_gap: dict[str, int] = {}
+
+    def augment(u, visited):
+        for qid in adj[u]:
+            if qid in visited:
+                continue
+            visited.add(qid)
+            owner = matched_gap.get(qid)
+            if owner is None or augment(owner, visited):
+                matched_gap[qid] = u
+                return True
+        return False
+
+    for u in range(len(gaps)):
+        augment(u, set())
+    by_gap = {u: qid for qid, u in matched_gap.items()}
+    return [(gaps[u], by_id[by_gap[u]]) for u in range(len(gaps)) if u in by_gap]
+
+
+def recovery_status(db, uid, cid, activity):
     rules = activity.content.get("practice_rules")
     base = latest(db, uid, cid, activity.id, mode="standard", status="completed") if rules else None
-    if not base:
-        return None, [], []
+    current_best = best_stars(db, uid, cid, activity)
+    if not base or base.total_count <= 0:
+        return RecoveryStatus(base, [], [], current_best, False, None)
     repaired = repaired_ids(db, base.id)
     gaps = [i for i in items(db, base.id) if i.status == "wrong" and i.id not in repaired]
     excluded = seen_ids(db, uid, activity.course_instance_id)
     pool = candidate_pool(db, activity) if gaps else {}
-    draws = []
-    for gap in gaps:
-        q = alternative(db, gap, pool, excluded, {})
-        if q:
-            excluded.add(q.id)
-            draws.append((gap, q))
-    return base, gaps, draws
+    draws = _match_recovery_draws(db, gaps, pool, excluded)
+    max_effective = min(base.total_count, base.correct_count + len(repaired) + len(draws))
+    can_raise_stars = bool(draws) and g(max_effective, base.total_count) > current_best
+    reason = None
+    if not can_raise_stars and current_best < 3 and gaps:
+        reason = "insufficient_for_star" if draws else "no_unseen"
+    return RecoveryStatus(base, gaps, draws, current_best, can_raise_stars, reason)
 
 
 def activity_detail(db, user, cid, activity, row, questions):
     active = row if row and row.status == "in_progress" else None
-    _, gaps, draws = recovery_plan(db, user.id, cid, activity)
-    counts = Counter(i.knowledge_point_id for i in gaps)
+    recovery = recovery_status(db, user.id, cid, activity)
+    counts = Counter(i.knowledge_point_id for i in recovery.gaps)
     points = [
         {"id": k.id, "title": k.title, "wrong_count": counts[k.id]} for k in db.scalars(select(KnowledgePoint).where(KnowledgePoint.id.in_(counts)))
     ]
     view = payload(db, row, visible_questions={q.id for q in questions})
     return {
         "practice_mode": "knowledge" if activity.content.get("practice_rules") else "fixed",
-        "best_stars": best_stars(db, user.id, cid, activity),
+        "best_stars": recovery.current_best,
         "active_round": view if active else None,
         "latest_round": view,
         "can_restart": not active,
-        "can_weak_recovery": bool(draws and not active),
-        "repairable_count": len(draws),
+        "can_weak_recovery": bool(recovery.can_raise_stars and not active),
+        "repairable_count": 0 if active else recovery.repairable_count,
+        "recovery_unavailable_reason": None if active else recovery.blocked_reason,
+        "recovery_unseen_count": 0 if active else len(recovery.draws),
         "weak_knowledge_points": points,
     }
 
@@ -220,10 +299,15 @@ def start(db, user, room, activity, mode):
     draws = []
     rules = activity.content.get("practice_rules")
     if mode == "weak_recovery":
-        base, _, repairs = recovery_plan(db, user.id, room.id, activity)
-        if not repairs:
+        recovery = recovery_status(db, user.id, room.id, activity)
+        base = recovery.base
+        if not base or not recovery.draws:
             raise HTTPException(409, "没有未见过的补星题，可开新一轮")
-        draws = [(q, gap.knowledge_point_id, gap.id) for gap, q in repairs]
+        if not recovery.can_raise_stars:
+            if recovery.current_best >= 3:
+                raise HTTPException(409, "当前练习已达满星，无需补星")
+            raise HTTPException(409, "剩余未见新题不足以提升星级，可开新一轮")
+        draws = [(q, gap.knowledge_point_id, gap.id) for gap, q in recovery.draws]
     elif rules:
         pool = candidate_pool(db, activity)
         seen = seen_ids(db, user.id, activity.course_instance_id)
@@ -326,14 +410,17 @@ def grade(db, user, room, activity, row, item, answer, key):
     settled = all(i.status != "unanswered" for i in entries)
     if settled:
         row.status, row.completed_at = "completed", now()
-        row.stars_earned = g(row.correct_count, row.total_count)
-    if row.mode == "weak_recovery" and item.status == "accepted":
-        base = db.get(PracticeRound, row.base_round_id)
-        fixed = len(repaired_ids(db, base.id))
-        save_best(
-            db, user.id, room.id, activity.chapter_id, activity.id, "objective", g(base.correct_count + fixed, base.total_count), evidence=base.id
-        )
+    if row.mode == "weak_recovery":
+        base, effective = recovery_progress(db, row)
+        repaired_stars = g(effective, base.total_count) if base else 0
+        if base:
+            result.update(base_effective_correct=effective, base_total_count=base.total_count)
+            if item.status == "accepted":
+                save_best(db, user.id, room.id, activity.chapter_id, activity.id, "objective", repaired_stars, evidence=base.id)
+        if settled:
+            row.stars_earned = repaired_stars
     elif settled and row.mode == "standard":
+        row.stars_earned = g(row.correct_count, row.total_count)
         save_best(
             db, user.id, room.id, activity.chapter_id, activity.id, "objective", row.stars_earned, row.correct_count * 100 // row.total_count, row.id
         )
