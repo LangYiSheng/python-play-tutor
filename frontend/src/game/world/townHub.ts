@@ -223,6 +223,30 @@ export function createColliderSpatialGrid(
   };
 }
 
+const PLAYER_HITBOX_HW = 5;
+const PLAYER_HITBOX_HH = 3.5;
+const PLAYER_HITBOX_W = PLAYER_HITBOX_HW * 2;
+const PLAYER_HITBOX_H = PLAYER_HITBOX_HH * 2;
+// Keep all walkable edge tile centers (x=8, x=worldW-8, y=11/12, y=worldH-5/-4) strictly inside bounds.
+const WORLD_BORDER_PAD_X = 2;
+const WORLD_BORDER_PAD_TOP = 3;
+const WORLD_BORDER_PAD_BOTTOM = 2;
+const MAX_UNSTICK_RADIUS = 6;
+
+function hitsWorldBounds(
+  bx: number,
+  by: number,
+  worldW: number,
+  worldH: number,
+): boolean {
+  return (
+    bx < WORLD_BORDER_PAD_X ||
+    by < WORLD_BORDER_PAD_TOP ||
+    bx + PLAYER_HITBOX_W > worldW - WORLD_BORDER_PAD_X ||
+    by + PLAYER_HITBOX_H > worldH - WORLD_BORDER_PAD_BOTTOM
+  );
+}
+
 export function hitsColliderLinear(
   px: number,
   py: number,
@@ -230,16 +254,14 @@ export function hitsColliderLinear(
   worldH: number,
   colliders: readonly TownBox[],
 ): boolean {
-  const hw = 5;
-  const hh = 3.5;
-  const bx = px - hw;
-  const by = py - hh * 2;
-  if (bx < 4 || by < 8 || bx + hw * 2 > worldW - 4 || by + hh * 2 > worldH - 2) {
+  const bx = px - PLAYER_HITBOX_HW;
+  const by = py - PLAYER_HITBOX_H;
+  if (hitsWorldBounds(bx, by, worldW, worldH)) {
     return true;
   }
   for (let i = 0; i < colliders.length; i += 1) {
     const c = colliders[i]!;
-    if (rectIntersects(bx, by, hw * 2, hh * 2, c.x, c.y, c.w, c.h)) return true;
+    if (rectIntersects(bx, by, PLAYER_HITBOX_W, PLAYER_HITBOX_H, c.x, c.y, c.w, c.h)) return true;
   }
   return false;
 }
@@ -250,25 +272,16 @@ export function hitsColliderGrid(
   grid: ColliderSpatialGrid,
 ): boolean {
   if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
-  const hw = 5;
-  const hh = 3.5;
-  const bw = hw * 2;
-  const bh = hh * 2;
-  const bx = px - hw;
-  const by = py - bh;
-  if (
-    bx < 4 ||
-    by < 8 ||
-    bx + bw > grid.worldW - 4 ||
-    by + bh > grid.worldH - 2
-  ) {
+  const bx = px - PLAYER_HITBOX_HW;
+  const by = py - PLAYER_HITBOX_H;
+  if (hitsWorldBounds(bx, by, grid.worldW, grid.worldH)) {
     return true;
   }
 
   const minCol = Math.max(0, Math.floor(bx / grid.cellSize));
-  const maxCol = Math.min(grid.cols - 1, Math.floor((bx + bw) / grid.cellSize));
+  const maxCol = Math.min(grid.cols - 1, Math.floor((bx + PLAYER_HITBOX_W) / grid.cellSize));
   const minRow = Math.max(0, Math.floor(by / grid.cellSize));
-  const maxRow = Math.min(grid.rows - 1, Math.floor((by + bh) / grid.cellSize));
+  const maxRow = Math.min(grid.rows - 1, Math.floor((by + PLAYER_HITBOX_H) / grid.cellSize));
 
   let stamp = (grid.stamp + 1) >>> 0;
   if (stamp === 0) {
@@ -286,7 +299,7 @@ export function hitsColliderGrid(
         if (grid.seen[idx] === stamp) continue;
         grid.seen[idx] = stamp;
         const c = grid.colliders[idx]!;
-        if (rectIntersects(bx, by, bw, bh, c.x, c.y, c.w, c.h)) return true;
+        if (rectIntersects(bx, by, PLAYER_HITBOX_W, PLAYER_HITBOX_H, c.x, c.y, c.w, c.h)) return true;
       }
     }
   }
@@ -334,6 +347,110 @@ export function hitsTownPlayerCollider(
   return reachableTiles[tileY * metaWidth + tileX] !== 1;
 }
 
+export function resolveSafeTilePixel(
+  tileX: number,
+  tileY: number,
+  preferredOffsetY: number,
+  hits: (x: number, y: number) => boolean,
+): { x: number; y: number } {
+  const baseX = tileX * TILE + 8;
+  const baseY = tileY * TILE + preferredOffsetY;
+  if (!hits(baseX, baseY)) return { x: baseX, y: baseY };
+
+  // Prefer a collision-free pixel within the exact same tile so tileX/tileY stay stable.
+  const minX = tileX * TILE;
+  const maxX = tileX * TILE + TILE - 1;
+  const minY = tileY * TILE + 3;
+  const maxY = tileY * TILE + TILE + 2;
+  let found = false;
+  let bestX = baseX;
+  let bestY = baseY;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let r = 1; r <= 7; r += 1) {
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const cx = baseX + dx;
+        const cy = baseY + dy;
+        if (cx < minX || cx > maxX || cy < minY || cy > maxY) continue;
+        if (hits(cx, cy)) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestDist - 1e-6) {
+          found = true;
+          bestX = cx;
+          bestY = cy;
+          bestDist = dist;
+        }
+      }
+    }
+    if (found && bestDist <= r) return { x: bestX, y: bestY };
+  }
+  if (found) return { x: bestX, y: bestY };
+
+  for (let r = 1; r <= 16; r += 1) {
+    for (let dy = -r; dy <= r; dy += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const cx = baseX + dx;
+        const cy = baseY + dy;
+        if (hits(cx, cy)) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestDist - 1e-6) {
+          found = true;
+          bestX = cx;
+          bestY = cy;
+          bestDist = dist;
+        }
+      }
+    }
+    if (found && bestDist <= r) return { x: bestX, y: bestY };
+  }
+  return found ? { x: bestX, y: bestY } : { x: baseX, y: baseY };
+}
+
+function findNearestSafeEscape(
+  px: number,
+  py: number,
+  dx: number,
+  dy: number,
+  hits: (x: number, y: number) => boolean,
+): { x: number; y: number } | null {
+  const dirLen = Math.hypot(dx, dy);
+  const ux = dirLen > 1e-6 ? dx / dirLen : 0;
+  const uy = dirLen > 1e-6 ? dy / dirLen : 0;
+  let found = false;
+  let bestX = px;
+  let bestY = py;
+  let bestDist = Number.POSITIVE_INFINITY;
+  let bestAlign = Number.NEGATIVE_INFINITY;
+  // MAX_UNSTICK_RADIUS (6) < min hitbox dimension (7), so recovery can only push back out
+  // of a shallow overlap and can never tunnel across a collider.
+  for (let r = 1; r <= MAX_UNSTICK_RADIUS; r += 1) {
+    for (let oy = -r; oy <= r; oy += 1) {
+      for (let ox = -r; ox <= r; ox += 1) {
+        if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
+        const cx = px + ox;
+        const cy = py + oy;
+        if (hits(cx, cy)) continue;
+        const dist = Math.hypot(ox, oy);
+        const align = (ox * ux + oy * uy) / dist;
+        if (
+          dist < bestDist - 1e-6 ||
+          (Math.abs(dist - bestDist) <= 1e-6 && align > bestAlign + 1e-6)
+        ) {
+          found = true;
+          bestX = cx;
+          bestY = cy;
+          bestDist = dist;
+          bestAlign = align;
+        }
+      }
+    }
+    if (found && bestDist <= r) return { x: bestX, y: bestY };
+  }
+  return found ? { x: bestX, y: bestY } : null;
+}
+
 export function stepSmoothPosition(
   px: number,
   py: number,
@@ -345,6 +462,14 @@ export function stepSmoothPosition(
 ): { nx: number; ny: number; tileX: number; tileY: number; moved: boolean } {
   let nx = px;
   let ny = py;
+
+  if ((dx !== 0 || dy !== 0) && hits(nx, ny)) {
+    const escaped = findNearestSafeEscape(nx, ny, dx, dy, hits);
+    if (escaped) {
+      nx = escaped.x;
+      ny = escaped.y;
+    }
+  }
 
   if (dx !== 0) {
     if (!hits(nx + dx, ny)) {
@@ -1562,8 +1687,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   private buildPlayer() {
-    const px = this.scene.tileX * TILE + 8;
-    const py = this.scene.tileY * TILE + 12;
+    const { x: px, y: py } = this.safeTilePixel(this.scene.tileX, this.scene.tileY, 12);
     const startRow = DIR_ROWS[this.scene.direction] ?? 3;
     this.scene.playerShadow = this.scene.add
       .ellipse(px, py - 1, 11, 4, 0x26382b, 0.25)
@@ -1775,8 +1899,7 @@ export class TownHubController implements TownHubSurface {
     this.scene.tileX = tileX;
     this.scene.tileY = tileY;
     this.scene.direction = direction.toUpperCase();
-    const px = tileX * TILE + 8;
-    const py = tileY * TILE + 12;
+    const { x: px, y: py } = this.safeTilePixel(tileX, tileY, 12);
     const row = DIR_ROWS[this.scene.direction] ?? 3;
     this.scene.player.setPosition(px, py).setDepth(py);
     this.scene.player.anims.stop();
@@ -1799,12 +1922,15 @@ export class TownHubController implements TownHubSurface {
   setTilePath(tiles: { x: number; y: number }[], keepPendingMicro = false) {
     this.pathVersion += 1;
     if (!keepPendingMicro) this.pendingMicro = null;
-    this.subPath = tiles.map((t) => ({
-      x: t.x * TILE + 8,
-      y: t.y * TILE + 11,
-      tx: t.x,
-      ty: t.y,
-    }));
+    this.subPath = tiles.map((t) => {
+      const pos = this.safeTilePixel(t.x, t.y, 11);
+      return {
+        x: pos.x,
+        y: pos.y,
+        tx: t.x,
+        ty: t.y,
+      };
+    });
     this.drawPathTrail();
   }
 
@@ -2153,6 +2279,10 @@ export class TownHubController implements TownHubSurface {
     );
   }
 
+  private safeTilePixel(tileX: number, tileY: number, preferredOffsetY: number): { x: number; y: number } {
+    return resolveSafeTilePixel(tileX, tileY, preferredOffsetY, (x, y) => this.hitsPlayerCollider(x, y));
+  }
+
   private movePlayerSmooth(dx: number, dy: number): boolean {
     const step = stepSmoothPosition(
       this.scene.player.x,
@@ -2259,14 +2389,26 @@ export class TownHubController implements TownHubSurface {
       const dist = Math.hypot(dx, dy);
       const step = speed * dt;
       if (dist <= step + 1.2) {
-        this.scene.player.setPosition(next.x, next.y);
-        this.scene.tileX = next.tx;
-        this.scene.tileY = next.ty;
-        this.subPath.shift();
-        this.drawPathTrail();
-        moving = true;
-        if (!this.subPath.length) {
-          this.onPathArrived();
+        if (!this.hitsPlayerCollider(next.x, next.y)) {
+          this.scene.player.setPosition(next.x, next.y);
+          const snapped = pixelToTownTile(next.x, next.y, this.meta.width, this.meta.height);
+          this.scene.tileX = snapped.tileX;
+          this.scene.tileY = snapped.tileY;
+          this.subPath.shift();
+          this.drawPathTrail();
+          moving = true;
+          if (!this.subPath.length) {
+            this.onPathArrived();
+          }
+        } else {
+          const moved = this.movePlayerSmooth(dx, dy);
+          moving = moved;
+          if (!moved) {
+            this.subPath = [];
+            this.scene.pendingTarget = null;
+            this.pendingMicro = null;
+          }
+          this.drawPathTrail();
         }
       } else {
         this.scene.direction =
