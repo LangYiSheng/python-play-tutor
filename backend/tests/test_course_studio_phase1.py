@@ -1084,3 +1084,401 @@ def test_point_quota_two_pass_explicit_first_and_strips_out_of_ceiling_secondary
     assert by_stem[q_explicit_a_p2["question"]] == (2, ["函数"])
     assert by_stem[q_untagged_p8["question"]] == (8, ["循环"])
     assert by_stem[q_mislabelled_p8["question"]] == (8, ["循环"])
+
+
+def test_pseudo_choice_fill_and_cross_kind_question_fingerprint_dedup() -> None:
+    # 1. Exact user-reported pseudo-choice fill-blank is rejected by both detector and normalize_question
+    pseudo_stem = "在 Python 中，下列四个名称：2var、my var、_name、if，其中符合变量命名规则的是____。"
+    assert exercises.is_pseudo_choice_fill(pseudo_stem, ["_name"])
+    q_bad, reason = exercises.normalize_question(
+        {
+            "type": "blank",
+            "title": "变量命名规则合法性判断",
+            "question": pseudo_stem,
+            "options": {},
+            "answer": "_name",
+            "explanation": "2var 以数字开头，my var 含空格，if 是关键字，只有 _name 合法。",
+            "page_number": 2,
+        },
+        "fill_blank",
+        {2},
+    )
+    assert q_bad is None
+    assert "伪装成单选题" in reason
+
+    # Genuine fill-in-the-blank containing a list literal or Python function call '____()' / 'input()' must NOT be rejected
+    genuine_stem = "给定列表 nums = [1, 2, 3, 4]，表达式 len(nums) 的返回值是 ____。"
+    assert not exercises.is_pseudo_choice_fill(genuine_stem, ["4"])
+    assert exercises.is_single_blank_fill("在 Python 中，用于获取列表长度的内置函数是 ____()。", "len")
+    assert exercises.is_single_blank_fill("执行 input() 函数返回的数据类型是 ____。", "str")
+    assert exercises.is_single_blank_fill("在 Python 中，定义函数的关键字是（ ）。", "def")
+
+    # Python operator/punctuation MCQ options ('==', '=', ':=', '!=') must NOT be falsely rejected as duplicate options
+    q_ops, ops_reason = exercises.normalize_question(
+        {
+            "type": "single",
+            "title": "比较相等运算符",
+            "question": "在 Python 中，用于判断两个值是否相等的运算符是？",
+            "options": {"a": "==", "b": "=", "c": ":=", "d": "!="},
+            "answer": "a",
+            "explanation": "== 用于值相等比较，单等号 = 用于赋值，:= 为海象运算符，!= 表示不等。",
+            "page_number": 2,
+        },
+        "single",
+        {2},
+    )
+    assert q_ops is not None and ops_reason == ""
+    q_good, good_reason = exercises.normalize_question(
+        {
+            "type": "blank",
+            "title": "列表长度计算",
+            "question": genuine_stem,
+            "options": {},
+            "answer": "4",
+            "explanation": "len() 返回列表中元素总个数，nums 含 4 个元素。",
+            "page_number": 2,
+        },
+        "fill_blank",
+        {2},
+    )
+    assert q_good is not None and good_reason == ""
+
+    # 2. Exact user-reported Q3 (single) vs Q7 (fill_blank) cross-kind twins are detected
+    fp_q3 = exercises.question_fingerprint(
+        "下列变量名中，符合 Python 变量命名规则的是哪一个？",
+        "single",
+        title="变量命名规则与非法标识符",
+        options={"a": "2var", "b": "my var", "c": "class", "d": "_name"},
+        answer="d",
+    )
+    fp_q7 = exercises.question_fingerprint(
+        pseudo_stem,
+        "fill_blank",
+        title="变量命名规则合法性判断",
+        options={},
+        answer=["_name"],
+    )
+    assert exercises.is_near_duplicate_question(fp_q3, fp_q7)
+
+    # Swapped-distractor MCQ twin (class -> if) and fresh-identifier rule-selection twin are caught
+    fp_q3_swap = exercises.question_fingerprint(
+        "下列标识符中，可以作为合法 Python 变量名的是？",
+        "single",
+        title="合法变量名辨析",
+        options={"a": "2var", "b": "my var", "c": "if", "d": "_name"},
+        answer="d",
+    )
+    fp_q3_fresh = exercises.question_fingerprint(
+        "下列变量名中，符合 Python 变量命名规则的是哪一个？",
+        "single",
+        title="变量命名规则辨析",
+        options={"a": "3abc", "b": "a-b", "c": "for", "d": "_count"},
+        answer="d",
+    )
+    assert exercises.is_near_duplicate_question(fp_q3, fp_q3_swap)
+    assert exercises.is_near_duplicate_question(fp_q3, fp_q3_fresh)
+
+    # Cross-kind conceptual twin with same specific answer is caught
+    fp_in_single = exercises.question_fingerprint(
+        "在 Python 中，用于接收用户键盘输入的内置函数是哪一个？",
+        "single",
+        title="键盘输入内置函数",
+        options={"a": "input", "b": "print", "c": "eval", "d": "type"},
+        answer="a",
+    )
+    fp_in_fill = exercises.question_fingerprint(
+        "在 Python 中，用于接收用户键盘输入的内置函数是 ____()。",
+        "fill_blank",
+        title="键盘输入函数填空",
+        options={},
+        answer=["input"],
+    )
+    assert exercises.is_near_duplicate_question(fp_in_single, fp_in_fill)
+
+    # 3. Safety guards: opposite polarity and distinct code expressions must NOT falsely collide
+    fp_q3_neg = exercises.question_fingerprint(
+        "下列变量名中，不符合 Python 变量命名规则的是哪一个？",
+        "single",
+        title="非法变量名判断",
+        options={"a": "2var", "b": "user_1", "c": "score", "d": "_name"},
+        answer="a",
+    )
+    assert not exercises.is_near_duplicate_question(fp_q3, fp_q3_neg)
+
+    fp_add_1 = exercises.question_fingerprint(
+        "执行以下 Python 代码后，输出结果是？\nprint(1 + 2)",
+        "single",
+        options={"a": "1", "b": "2", "c": "3", "d": "4"},
+        answer="c",
+    )
+    fp_add_2 = exercises.question_fingerprint(
+        "执行以下 Python 代码后，输出结果是？\nprint(2 + 2)",
+        "single",
+        options={"a": "1", "b": "2", "c": "4", "d": "5"},
+        answer="c",
+    )
+    assert not exercises.is_near_duplicate_question(fp_add_1, fp_add_2)
+
+
+def test_exercise_replenishment_after_dedup_underdelivery_and_cross_kind_overlap() -> None:
+    pages = [
+        {"page_no": 2, "text": "Python 变量命名规则、关键字与基本数据类型。"},
+        {"page_no": 3, "text": "Python 算术运算符、比较运算符、input 与 len 内置函数。"},
+    ]
+    existing_items = [
+        {
+            "stem": "下列变量名中，符合 Python 变量命名规则的是哪一个？",
+            "kind": "single",
+            "title": "变量命名规则与非法标识符",
+            "options": ["2var", "my var", "class", "_name"],
+            "answer": "_name",
+            "points": ["变量命名"],
+        }
+    ]
+
+    # Case A: Chapter counts mode — Attempt 1 under-delivers AND contains a duplicate of existing DB question;
+    # Attempt 2 automatically tops up to hit the full requested count (4/4).
+    single_calls: list[list[dict[str, str]]] = []
+
+    class ReplenishSingleLLM:
+        def chat_json(self, messages, **kwargs):
+            single_calls.append(messages)
+            if len(single_calls) == 1:
+                return {
+                    "questions": [
+                        # Near-duplicate of existing Q3 (only class -> if swapped) -> must be filtered inside loop!
+                        {
+                            "type": "single",
+                            "title": "合法变量名辨析",
+                            "question": "下列标识符中，可以作为合法 Python 变量名的是？",
+                            "options": {"a": "2var", "b": "my var", "c": "if", "d": "_name"},
+                            "answer": "d",
+                            "explanation": "_name 符合字母或下划线开头规则。",
+                            "page_number": 2,
+                        },
+                        {
+                            "type": "single",
+                            "title": "整除运算符结果",
+                            "question": "表达式 9 // 2 的计算结果是哪一个？",
+                            "options": {"a": "4", "b": "4.5", "c": "5", "d": "1"},
+                            "answer": "a",
+                            "explanation": "// 为向下取整整除运算，9 // 2 等于 4。",
+                            "page_number": 3,
+                        },
+                        {
+                            "type": "single",
+                            "title": "取模运算符结果",
+                            "question": "表达式 9 % 4 的计算结果是哪一个？",
+                            "options": {"a": "1", "b": "2", "c": "2.25", "d": "0"},
+                            "answer": "a",
+                            "explanation": "9 除以 4 商 2 余 1。",
+                            "page_number": 3,
+                        },
+                    ]
+                }, {}
+            return {
+                "questions": [
+                    {
+                        "type": "single",
+                        "title": "幂运算符写法",
+                        "question": "在 Python 中表示 2 的 3 次方应使用的表达式是？",
+                        "options": {"a": "2 ** 3", "b": "2 ^ 3", "c": "2 * 3", "d": "2 // 3"},
+                        "answer": "a",
+                        "explanation": "Python 中 ** 表示幂运算，^ 是按位异或。",
+                        "page_number": 3,
+                    },
+                    {
+                        "type": "single",
+                        "title": "浮点数类型名",
+                        "question": "在 Python 中，小数 3.14 对应的内置数据类型名称是？",
+                        "options": {"a": "float", "b": "int", "c": "str", "d": "bool"},
+                        "answer": "a",
+                        "explanation": "带小数点的数值字面量属于 float 类型。",
+                        "page_number": 2,
+                    },
+                ]
+            }, {}
+
+    res_a = exercises.generate_exercises_from_pages(
+        pages,
+        ReplenishSingleLLM(),  # type: ignore[arg-type]
+        counts={"single": 4},
+        existing_items=existing_items,
+    )
+    assert len(single_calls) == 2
+    assert "补充生成 2 道" in single_calls[1][-1]["content"]
+    assert res_a["requested"] == 4
+    assert len(res_a["questions"]) == 4
+    assert all("2var" not in str(q.get("options")) for q in res_a["questions"])
+
+    # Case B: Parallel cross-kind overlap automatically triggers a targeted sequential top-up for the collided kind.
+    import threading
+
+    cross_lock = threading.Lock()
+    cross_calls: dict[str, int] = {"single": 0, "blank": 0}
+
+    class CrossKindTopupLLM:
+        def chat_json(self, messages, **kwargs):
+            prompt_text = str(messages[1]["content"])
+            if 'type 填 "single"' in prompt_text:
+                with cross_lock:
+                    cross_calls["single"] += 1
+                    n = cross_calls["single"]
+                if n == 1:
+                    return {
+                        "questions": [
+                            {
+                                "type": "single",
+                                "title": "键盘输入内置函数",
+                                "question": "在 Python 中，用于接收用户键盘输入的内置函数是哪一个？",
+                                "options": {"a": "input", "b": "print", "c": "len", "d": "type"},
+                                "answer": "a",
+                                "explanation": "input() 用于从标准输入读取一行字符串。",
+                                "page_number": 3,
+                            },
+                            {
+                                "type": "single",
+                                "title": "字符串类型名",
+                                "question": "在 Python 中，使用引号包裹的文本属于哪种内置类型？",
+                                "options": {"a": "str", "b": "int", "c": "list", "d": "dict"},
+                                "answer": "a",
+                                "explanation": "文本序列对应的内置类型为 str。",
+                                "page_number": 2,
+                            },
+                        ]
+                    }, {}
+                return {
+                    "questions": [
+                        {
+                            "type": "single",
+                            "title": "布尔类型名",
+                            "question": "在 Python 中，真值 True 和 False 所属的内置数据类型是？",
+                            "options": {"a": "bool", "b": "int", "c": "str", "d": "NoneType"},
+                            "answer": "a",
+                            "explanation": "True 与 False 属于布尔类型 bool。",
+                            "page_number": 2,
+                        }
+                    ]
+                }, {}
+            with cross_lock:
+                cross_calls["blank"] += 1
+                n = cross_calls["blank"]
+            if n == 1:
+                return {
+                    "questions": [
+                        # Collides cross-kind with single #1 ("input")!
+                        {
+                            "type": "blank",
+                            "title": "键盘输入函数填空",
+                            "question": "在 Python 中，用于接收用户键盘输入的内置函数是 ____()。",
+                            "answer": "input",
+                            "explanation": "input() 负责读取用户输入。",
+                            "page_number": 3,
+                        },
+                        {
+                            "type": "blank",
+                            "title": "注释符号",
+                            "question": "在 Python 中，单行注释以 ____ 符号开头。",
+                            "answer": "#",
+                            "explanation": "井号 # 用于引导单行注释。",
+                            "page_number": 2,
+                        },
+                    ]
+                }, {}
+            return {
+                "questions": [
+                    {
+                        "type": "blank",
+                        "title": "查看对象类型函数",
+                        "question": "在 Python 中，用于查看变量数据类型的内置函数是 ____()。",
+                        "answer": "type",
+                        "explanation": "type() 返回对象所属的类型。",
+                        "page_number": 3,
+                    }
+                ]
+            }, {}
+
+    res_b = exercises.generate_exercises_from_pages(
+        pages,
+        CrossKindTopupLLM(),  # type: ignore[arg-type]
+        counts={"single": 2, "fill_blank": 2},
+    )
+    assert res_b["requested"] == 4
+    assert len(res_b["questions"]) == 4
+    assert sum(1 for q in res_b["questions"] if q["type"] == "single") == 2
+    assert sum(1 for q in res_b["questions"] if q["type"] == "fill_blank") == 2
+    assert cross_calls["single"] + cross_calls["blank"] == 3
+
+    # Case C: Point-quota mode — live dedup inside attempt loop replenishes ONLY the short KP.
+    quota_calls: list[list[dict[str, str]]] = []
+
+    class ReplenishQuotaLLM:
+        def chat_json(self, messages, **kwargs):
+            quota_calls.append(messages)
+            if len(quota_calls) == 1:
+                return {
+                    "questions": [
+                        # Duplicate of existing Q3 on KP1 -> dropped live inside attempt 0
+                        {
+                            "type": "single",
+                            "title": "变量命名规则辨析",
+                            "question": "下列标识符中，可以作为合法 Python 变量名的是？",
+                            "options": {"a": "2var", "b": "my var", "c": "if", "d": "_name"},
+                            "answer": "d",
+                            "explanation": "_name 合法。",
+                            "knowledge_points": ["变量命名"],
+                            "page_number": 2,
+                        },
+                        {
+                            "type": "single",
+                            "title": "大小写敏感性",
+                            "question": "关于 Python 变量名大小写规则，下列说法正确的是？",
+                            "options": {"a": "区分大小写", "b": "不区分大小写", "c": "仅首字母区分", "d": "全部自动转小写"},
+                            "answer": "a",
+                            "explanation": "Python 标识符严格区分大小写，age 与 Age 是不同变量。",
+                            "knowledge_points": ["变量命名"],
+                            "page_number": 2,
+                        },
+                        {
+                            "type": "single",
+                            "title": "比较相等运算符",
+                            "question": "在 Python 中，用于判断两个值是否相等的运算符是？",
+                            "options": {"a": "==", "b": "=", "c": ":=", "d": "!="},
+                            "answer": "a",
+                            "explanation": "== 用于值相等比较，单等号 = 用于赋值。",
+                            "knowledge_points": ["运算符"],
+                            "page_number": 3,
+                        },
+                    ]
+                }, {}
+            return {
+                "questions": [
+                    {
+                        "type": "single",
+                        "title": "保留字避让",
+                        "question": "在 Python 中，下列哪类词不能直接用作自定义变量名？",
+                        "options": {"a": "语言保留字", "b": "下划线开头词", "c": "中文字符词", "d": "含数字后缀词"},
+                        "answer": "a",
+                        "explanation": "如 if、for、class 等保留字具有语法含义，不可用作变量名。",
+                        "knowledge_points": ["变量命名"],
+                        "page_number": 2,
+                    }
+                ]
+            }, {}
+
+    res_c = exercises.generate_by_point_quotas(
+        pages,
+        ReplenishQuotaLLM(),  # type: ignore[arg-type]
+        quotas=[
+            {"title": "变量命名", "pages": [2], "single": 2},
+            {"title": "运算符", "pages": [3], "single": 1},
+        ],
+        existing_items=existing_items,
+    )
+    assert len(quota_calls) == 2
+    assert "知识点「变量命名」" in quota_calls[1][-1]["content"]
+    assert "知识点「运算符」" not in quota_calls[1][-1]["content"]
+    assert res_c["requested"] == 3
+    assert len(res_c["questions"]) == 3
+    assert sum(1 for q in res_c["questions"] if q["knowledge_points"][0] == "变量命名") == 2
+    assert sum(1 for q in res_c["questions"] if q["knowledge_points"][0] == "运算符") == 1

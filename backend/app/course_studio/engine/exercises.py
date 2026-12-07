@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures as futures
-from difflib import SequenceMatcher
 import math
 import os
 import re
@@ -16,6 +15,18 @@ from collections.abc import Sequence
 from typing import Any
 
 from ...de_ai import strip_ai_crutches
+from ...question_similarity import (
+    CROSS_KIND_DUP_RATIO as CROSS_KIND_DUP_RATIO,
+    SAME_KIND_DUP_RATIO as SAME_KIND_DUP_RATIO,
+    QuestionFingerprint as QuestionFingerprint,
+    canonical_type as canonical_type,
+    format_avoid_entry as _format_avoid_entry,
+    is_near_duplicate_question as is_near_duplicate_question,
+    is_near_duplicate_stem as is_near_duplicate_stem,
+    is_pseudo_choice_fill as is_pseudo_choice_fill,
+    question_fingerprint as question_fingerprint,
+    stem_key as stem_key,
+)
 from . import knowledge as knowledge_mod
 from . import llm as llm_mod
 from . import pacing
@@ -32,39 +43,18 @@ TYPE_LABELS: dict[str, str] = {
     "fill_blank": "填空题",
     "short_answer": "简答题",
 }
-_TYPE_ALIASES: dict[str, str] = {
-    "single": "single",
-    "single_choice": "single",
-    "multiple": "multiple",
-    "multiple_choice": "multiple",
-    "true_false": "true_false",
-    "judge": "true_false",
-    "boolean": "true_false",
-    "fill_blank": "fill_blank",
-    "blank": "fill_blank",
-    "fill": "fill_blank",
-    "short_answer": "short_answer",
-    "short": "short_answer",
-}
 
-_BLANK_MARKER_RE = re.compile(r"_{2,}|[（(]\s*[)）]|【\s*】")
+_BLANK_MARKER_RE = re.compile(r"_{2,}|(?<![A-Za-z0-9_])[（(]\s*[)）]|【\s*】")
 MAX_PER_TYPE = 30
 MAX_PER_POINT_TYPE = 20
 QUOTA_BATCH_MAX_POINTS = 6
 QUOTA_BATCH_MAX_QUESTIONS = 18
 QUOTA_MAX_WORKERS = 4
+MAX_KIND_ATTEMPTS = 3
+MAX_QUOTA_ATTEMPTS = 3
 MAX_CONTEXT_CHARS = 24000
 MAX_LINKED_POINTS = 3
 AVOID_PROMPT_LIMIT = 60
-SAME_KIND_DUP_RATIO = 0.84
-CROSS_KIND_DUP_RATIO = 0.90
-_DEDUP_MIN_LEN = 10
-_CROSS_KIND_MIN_LEN = 14
-_CODE_TOKEN_RE = re.compile(
-    r"//|\*\*|==|!=|<=|>=|\+=|-=|\*=|/=|\d+(?:\.\d+)?|[+\-*/%<>=#]|[a-zA-Z_][a-zA-Z0-9_]*"
-)
-_GENERIC_EN_TOKENS = frozenset({"python", "true", "false", "a", "b", "c", "d"})
-_NEGATION_RE = re.compile(r"不包括|不属于|不正确|错误的是|不是|不能|不可以|不会|无需|不符合|不合法|不具有")
 
 _PAGE_WORDS = re.compile(
     r"第\s*[0-9一二三四五六七八九十百]+\s*页|(?:讲义|课件|幻灯片)\s*[0-9一二三四五六七八九十百]+|本页|上一页|下一页|该页"
@@ -173,84 +163,15 @@ XUEXITONG_WIDTHS = (24, 10, 12, 56, 10, 14, 12, 48, 8, 24, 16, 8, 22, 22, 22, 22
 _DIFFICULTY_MAP = {"易": "易", "容易": "易", "简单": "易", "中": "中", "中等": "中", "一般": "中", "难": "难", "困难": "难", "较难": "难"}
 
 
-def canonical_type(kind: str) -> str:
-    """Map alias question types to canonical internal type keys."""
-    return _TYPE_ALIASES.get(str(kind or "").strip().lower(), str(kind or "").strip().lower())
-
-
-def stem_key(stem: str) -> str:
-    """Normalized deduplication key for question stems."""
-    return squeeze_text(stem)
-
-
-def _code_signature(stem: str) -> frozenset[str]:
-    stripped = _BLANK_MARKER_RE.sub(" ", stem or "")
-    tokens = {
-        tok.lower()
-        for tok in _CODE_TOKEN_RE.findall(stripped)
-        if tok.lower() not in _GENERIC_EN_TOKENS
-    }
-    return frozenset(tokens)
-
-
-def _has_negation(stem: str) -> bool:
-    return bool(_NEGATION_RE.search(stem or ""))
-
-
-def _dedup_text(stem: str) -> str:
-    return squeeze_text(_BLANK_MARKER_RE.sub("", stem or ""))
-
-
-def is_near_duplicate_stem(
-    candidate_stem: str,
-    existing_stem: str,
-    *,
-    same_kind: bool = True,
-) -> bool:
-    """Detect exact or near-duplicate stems while protecting distinct code expressions and polarity."""
-    k1 = stem_key(candidate_stem)
-    k2 = stem_key(existing_stem)
-    if not k1 or not k2:
-        return False
-    if k1 == k2:
-        return True
-
-    d1 = _dedup_text(candidate_stem)
-    d2 = _dedup_text(existing_stem)
-    if not d1 or not d2:
-        return False
-    if d1 == d2:
-        return True
-
-    min_len = _DEDUP_MIN_LEN if same_kind else _CROSS_KIND_MIN_LEN
-    if min(len(d1), len(d2)) < min_len:
-        return False
-
-    # Never collapse opposite-polarity questions (e.g., "特点包括" vs "特点不包括").
-    if _has_negation(candidate_stem) != _has_negation(existing_stem):
-        return False
-
-    # Never collapse questions that test different numbers, operators, or code identifiers (e.g. "7 // 2" vs "7 % 2").
-    sig1, sig2 = _code_signature(candidate_stem), _code_signature(existing_stem)
-    if (sig1 or sig2) and sig1 != sig2:
-        return False
-
-    threshold = SAME_KIND_DUP_RATIO if same_kind else CROSS_KIND_DUP_RATIO
-    max_len = max(len(d1), len(d2))
-    if min(len(d1), len(d2)) / max_len < threshold:
-        return False
-    return SequenceMatcher(None, d1, d2).ratio() >= threshold
-
-
 def _is_duplicate_in_pool(
-    stem: str,
+    candidate: str | QuestionFingerprint,
     kind: str,
-    pool: Sequence[tuple[str, str]],
+    pool: Sequence[tuple[str, str] | QuestionFingerprint],
 ) -> bool:
-    canon = canonical_type(kind)
-    for existing_stem, existing_kind in pool:
-        same_kind = bool(canon and existing_kind and canon == canonical_type(existing_kind)) or not existing_kind
-        if is_near_duplicate_stem(stem, existing_stem, same_kind=same_kind):
+    cand_fp = candidate if isinstance(candidate, QuestionFingerprint) else question_fingerprint(candidate, kind)
+    for existing in pool:
+        ex_fp = existing if isinstance(existing, QuestionFingerprint) else question_fingerprint(existing[0], existing[1])
+        if is_near_duplicate_question(cand_fp, ex_fp):
             return True
     return False
 
@@ -265,32 +186,33 @@ def _select_avoid_stems(
     """Prioritize current-batch KPs, same kind, and newest stems for the prompt avoid list."""
     canon = canonical_type(kind)
     target_keys = {stem_key(p) for p in batch_points if stem_key(p)}
-    buckets: tuple[list[str], list[str], list[str], list[str]] = ([], [], [], [])
+    buckets: tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]] = ([], [], [], [])
     for entry in reversed(entries):
         stem = str(entry.get("stem") or "").strip()
         if not stem:
             continue
+        formatted = _format_avoid_entry(entry)
         e_kind = canonical_type(str(entry.get("kind") or ""))
         e_points = {stem_key(str(p)) for p in (entry.get("points") or []) if stem_key(str(p))}
         hit_kp = bool(target_keys and (e_points & target_keys))
         hit_kind = bool(canon and e_kind == canon)
         if hit_kp and hit_kind:
-            buckets[0].append(stem)
+            buckets[0].append((stem, formatted))
         elif hit_kp:
-            buckets[1].append(stem)
+            buckets[1].append((stem, formatted))
         elif hit_kind:
-            buckets[2].append(stem)
+            buckets[2].append((stem, formatted))
         else:
-            buckets[3].append(stem)
+            buckets[3].append((stem, formatted))
     out: list[str] = []
     seen_keys: set[str] = set()
     for bucket in buckets:
-        for stem in bucket:
+        for stem, formatted in bucket:
             k = stem_key(stem)
             if not k or k in seen_keys:
                 continue
             seen_keys.add(k)
-            out.append(stem)
+            out.append(formatted)
             if len(out) >= limit:
                 return out
     return out
@@ -644,11 +566,11 @@ def build_blocks(kind: str, count: int, avoid: Sequence[str] = (), *, difficulty
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
-        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
+        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；严禁在题干中列举 3~4 个候选项再问「其中符合/正确/错误的是____」的伪选择型填空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字），explanation 写评分标准或考点提示。")
     if avoid:
-        lines.append("下面这些题已经有了，不要出重复、只改措辞或换题型考同一句话的题：")
+        lines.append("下面这些题（含其答案/选项）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
         lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
     return "\n".join(lines)
 
@@ -677,7 +599,7 @@ def build_quota_blocks(
     elif canon == "true_false":
         lines.append('判断题的 options 固定为 {"a": "正确", "b": "错误"}，正确与错误的题各占一半左右。')
     elif canon == "fill_blank":
-        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
+        lines.append("填空题每题只允许有且仅有 1 个空位（用 ____ 标出），严禁多空；严禁在题干中列举 3~4 个候选项再问「其中符合/正确/错误的是____」的伪选择型填空；options 填 {}，answer 填单个唯一简短标准答案字符串；若考函数/方法名或输出值有格式歧义，必须在题干写明格式（如“仅填函数名，不带括号”或直接写 ____()）。")
     elif canon == "short_answer":
         lines.append("简答题的 options 填 {}，answer 写分点清晰的参考答案（含采分要点，不少于 25 字）。")
     lines.append("请严格按照以下每个知识点的指定题量命题（knowledge_points 数组必须包含对应知识点原名，page_number 填本题真实依据的具体材料编号）：")
@@ -688,7 +610,7 @@ def build_quota_blocks(
         lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：必须出 {n} 道{label}")
     lines.append(f"本批合计共 {batch_total} 道{label}，各知识点题量必须严格对齐。")
     if avoid:
-        lines.append("下面这些题已经有了，不要出重复、只改措辞或换题型考同一句话的题：")
+        lines.append("下面这些题（含其答案/选项）已经有了，严禁出重复题、只改措辞/换一两个干扰项的同构题，或把单选题改写成填空/判断题的跨题型重复题：")
         lines.extend(f"- {q}" for q in avoid[:AVOID_PROMPT_LIMIT])
     return "\n".join(lines)
 
@@ -759,6 +681,8 @@ def normalize_question(
             if not blanks:
                 return None, "填空题答案为空"
             answer = blanks[:8]
+        if is_pseudo_choice_fill(stem, answer):
+            return None, "填空题不得伪装成单选题（禁止在题干中列举多个候选项再选填其一）"
         options = {}
     elif canon == "short_answer":
         answer_raw = raw.get("answer")
@@ -775,7 +699,7 @@ def normalize_question(
         options = {k: options[k] for k in "abcd" if k in options}
         if len(options) != 4:
             return None, "选项不是四个"
-        if len({squeeze_text(v) for v in options.values()}) != 4:
+        if len({re.sub(r"\s+", " ", v).strip().lower() for v in options.values()}) != 4:
             return None, "选项有重复"
         letters = _letters(raw.get("answer"))
         if canon == "single":
@@ -951,6 +875,16 @@ def with_graph_points(questions: Sequence[dict[str, Any]], catalog: Sequence[dic
     return out
 
 
+def _question_fp(q: dict[str, Any], kind: str) -> QuestionFingerprint:
+    return question_fingerprint(
+        str(q.get("question") or ""),
+        kind,
+        title=str(q.get("title") or ""),
+        options=q.get("options"),
+        answer=q.get("answer"),
+    )
+
+
 def _generate_kind(
     llm: llm_mod.LLMClient,
     model: str | None,
@@ -963,6 +897,8 @@ def _generate_kind(
     *,
     single_blank_only: bool,
     difficulty: str = "balanced",
+    existing_pool: Sequence[QuestionFingerprint] = (),
+    max_attempts: int = MAX_KIND_ATTEMPTS,
 ) -> tuple[list[dict[str, Any]], str, str]:
     user = prompts.PROMPT_EXERCISE_USER.format(
         blocks=build_blocks(kind, count, avoid, difficulty=difficulty),
@@ -976,11 +912,13 @@ def _generate_kind(
     last = ""
     collected: list[dict[str, Any]] = []
     monotonous_overflow: list[dict[str, Any]] = []
-    seen_stems: set[str] = set()
+    pool_fps: list[QuestionFingerprint] = list(existing_pool)
     template_counts: dict[str, int] = {}
     all_rejected: list[str] = []
+    rejected_dup_stems: list[str] = []
     summary = ""
-    for attempt in range(2):
+    total_attempts = max(1, int(max_attempts))
+    for attempt in range(total_attempts):
         try:
             raw_data, _usage = llm.chat_json(messages, model=model, temperature=0.5)
             questions, kind_summary, rejected = parse_questions(raw_data, kind, valid_pages, single_blank_only=single_blank_only)
@@ -995,8 +933,23 @@ def _generate_kind(
                 break
             return [], "", f"{TYPE_LABELS[kind]}：{exc}"
         summary = summary or kind_summary
-        questions, overflow = prune_monotonous_questions(
-            questions,
+        fresh_questions: list[dict[str, Any]] = []
+        fresh_fps: list[QuestionFingerprint] = []
+        round_dup_count = 0
+        for q in questions:
+            q_fp = _question_fp(q, kind)
+            if not q_fp.stem_key or _is_duplicate_in_pool(q_fp, kind, pool_fps) or _is_duplicate_in_pool(q_fp, kind, fresh_fps):
+                round_dup_count += 1
+                stem_preview = str(q.get("question") or "").strip().splitlines()[0][:60]
+                if stem_preview and stem_preview not in rejected_dup_stems:
+                    rejected_dup_stems.append(stem_preview)
+                continue
+            fresh_questions.append(q)
+            fresh_fps.append(q_fp)
+        if round_dup_count:
+            rejected.extend(["与已有题目或同批题目重复"] * round_dup_count)
+        kept_questions, overflow = prune_monotonous_questions(
+            fresh_questions,
             target_count=count,
             template_counts=template_counts,
         )
@@ -1004,28 +957,52 @@ def _generate_kind(
             monotonous_overflow.extend(overflow)
             rejected.extend(["题干句式雷同（同一提问模板过多）"] * len(overflow))
         all_rejected.extend(rejected)
-        for q in questions:
-            k_s = stem_key(q["question"])
-            if k_s and k_s not in seen_stems:
-                seen_stems.add(k_s)
-                tpl = opening_template_key(q["question"])
-                if tpl:
-                    template_counts[tpl] = template_counts.get(tpl, 0) + 1
-                collected.append(q)
+        added_this_round = 0
+        for q in kept_questions:
+            if len(collected) >= count:
+                break
+            q_fp = _question_fp(q, kind)
+            if not q_fp.stem_key or _is_duplicate_in_pool(q_fp, kind, pool_fps):
+                continue
+            pool_fps.append(q_fp)
+            tpl = opening_template_key(q["question"])
+            if tpl:
+                template_counts[tpl] = template_counts.get(tpl, 0) + 1
+            collected.append(q)
+            added_this_round += 1
         need = count - len(collected)
-        if need <= 0 or (attempt == 0 and not rejected and collected):
+        if need <= 0:
             break
-        if attempt == 0:
-            reasons = "、".join(sorted(set(rejected))) if rejected else "题干不合规或数量不足"
-            existing_hint = ""
-            if collected:
-                existing_hint = "\n以下题目已采用，请勿重复：\n" + "\n".join(f"- {q['question']}" for q in collected)
+        if attempt >= 1 and added_this_round == 0:
+            break
+        if attempt + 1 < total_attempts:
+            reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {need} 道）"
+            hint_lines: list[str] = [
+                _format_avoid_entry(
+                    {
+                        "stem": q["question"],
+                        "kind": kind,
+                        "title": q.get("title"),
+                        "options": q.get("options"),
+                        "answer": q.get("answer"),
+                    }
+                )
+                for q in collected[-20:]
+            ]
+            for dup_s in rejected_dup_stems[-10:]:
+                if dup_s and dup_s not in hint_lines:
+                    hint_lines.append(dup_s)
+            existing_hint = (
+                "\n以下题目已采用或被判定与现有题库重复，严禁再次出类似题：\n" + "\n".join(f"- {h}" for h in hint_lines)
+                if hint_lines
+                else ""
+            )
             messages = messages[:2] + [
                 {
                     "role": "user",
                     "content": (
-                        f"上一轮有题目未通过质检（原因：{reasons}）。"
-                        f"请补充生成 {need} 道新的{TYPE_LABELS[kind]}，务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
+                        f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {need} 道新的{TYPE_LABELS[kind]}。"
+                        f"请严格补充生成 {need} 道全新、互不重复的{TYPE_LABELS[kind]}，务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，"
                         f"禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，同时确保代码/指令完整、不引用图表页码，且先在 reasoning 验算无误后再输出正式解析。仅输出 JSON。{existing_hint}"
                     ),
                 }
@@ -1034,13 +1011,13 @@ def _generate_kind(
         for q in monotonous_overflow:
             if len(collected) >= count:
                 break
-            k_s = stem_key(q["question"])
-            if k_s and k_s not in seen_stems:
-                seen_stems.add(k_s)
+            q_fp = _question_fp(q, kind)
+            if q_fp.stem_key and not _is_duplicate_in_pool(q_fp, kind, pool_fps):
+                pool_fps.append(q_fp)
                 collected.append(q)
     if collected or not last:
         note = (
-            f"{TYPE_LABELS[kind]}：有 {len(all_rejected)} 道不合格已丢弃（{'、'.join(sorted(set(all_rejected)))}）"
+            f"{TYPE_LABELS[kind]}：有 {len(all_rejected)} 道不合格或重复候选已过滤（{'、'.join(sorted(set(all_rejected)))}）"
             if all_rejected
             else ""
         )
@@ -1091,7 +1068,8 @@ def generate_exercises_from_pages(
             if n > 0:
                 wanted.append((ck, n))
     if not wanted:
-        return {"questions": [], "summary": "", "notes": ["没有有效的题型题量"]}
+        return {"questions": [], "summary": "", "notes": ["没有有效的题型题量"], "requested": 0}
+    requested_total = sum(n for _, n in wanted)
 
     catalog = point_catalog(knowledge)
     k_block = knowledge_block(catalog)
@@ -1099,10 +1077,17 @@ def generate_exercises_from_pages(
     context = build_context(usable_pages, skip_filter=True)
     valid_pages = {int(p.get("page_no") or p.get("index") or 0) for p in usable_pages if int(p.get("page_no") or p.get("index") or 0) > 0}
     if not context:
-        return {"questions": [], "summary": "", "notes": ["没有可用的材料文本"]}
+        return {"questions": [], "summary": "", "notes": ["没有可用的材料文本"], "requested": requested_total}
 
     avoid_entries: list[dict[str, Any]] = [
-        {"stem": str(it.get("stem") or "").strip(), "kind": canonical_type(str(it.get("kind") or "")), "points": list(it.get("points") or [])}
+        {
+            "stem": str(it.get("stem") or "").strip(),
+            "kind": canonical_type(str(it.get("kind") or "")),
+            "title": str(it.get("title") or "").strip(),
+            "options": it.get("options"),
+            "answer": it.get("answer"),
+            "points": list(it.get("points") or []),
+        }
         for it in existing_items
         if isinstance(it, dict) and str(it.get("stem") or "").strip()
     ]
@@ -1111,16 +1096,51 @@ def generate_exercises_from_pages(
         text = str(s or "").strip()
         k_s = stem_key(text)
         if text and k_s and k_s not in existing_entry_keys:
-            avoid_entries.append({"stem": text, "kind": "", "points": []})
+            avoid_entries.append({"stem": text, "kind": "", "title": "", "options": None, "answer": None, "points": []})
             existing_entry_keys.add(k_s)
 
-    seen_pool: list[tuple[str, str]] = [(e["stem"], e["kind"]) for e in avoid_entries]
+    seen_pool: list[QuestionFingerprint] = [
+        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"])
+        for e in avoid_entries
+    ]
+    initial_pool_snapshot = tuple(seen_pool)
     out: list[dict[str, Any]] = []
     notes: list[str] = []
     summary = ""
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     completed_kinds = 0
     total_kinds = len(wanted)
+    accepted_by_kind: dict[str, int] = {k: 0 for k, _ in wanted}
+    cross_dropped_by_kind: dict[str, int] = {k: 0 for k, _ in wanted}
+
+    def _accept_kind_questions(k: str, questions: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+        batch_out: list[dict[str, Any]] = []
+        dropped = 0
+        for q in questions:
+            q_fp = _question_fp(q, k)
+            if _is_duplicate_in_pool(q_fp, k, seen_pool):
+                dropped += 1
+                continue
+            seen_pool.append(q_fp)
+            if catalog:
+                kept = pick_points(q["knowledge_points"], catalog)
+                q["knowledge_points"] = kept or link_by_pages(q["page"], catalog)
+            avoid_entries.append(
+                {
+                    "stem": q["question"],
+                    "kind": k,
+                    "title": str(q.get("title") or ""),
+                    "options": q.get("options"),
+                    "answer": q.get("answer"),
+                    "points": list(q.get("knowledge_points") or []),
+                }
+            )
+            item = {"id": uuid.uuid4().hex[:10], **q, "reviewed": False, "created_at": now_str}
+            out.append(item)
+            batch_out.append(item)
+            accepted_by_kind[k] = accepted_by_kind.get(k, 0) + 1
+        return batch_out, dropped
+
     with futures.ThreadPoolExecutor(max_workers=len(wanted)) as pool:
         task_map = {
             pool.submit(
@@ -1135,6 +1155,7 @@ def generate_exercises_from_pages(
                 k_block,
                 single_blank_only=single_blank_only,
                 difficulty=difficulty,
+                existing_pool=initial_pool_snapshot,
             ): k
             for k, n in wanted
         }
@@ -1145,22 +1166,50 @@ def generate_exercises_from_pages(
             summary = summary or kind_summary
             if note:
                 notes.append(note)
-            batch_out: list[dict[str, Any]] = []
-            for q in questions:
-                if _is_duplicate_in_pool(q["question"], k, seen_pool):
-                    continue
-                seen_pool.append((q["question"], k))
-                if catalog:
-                    kept = pick_points(q["knowledge_points"], catalog)
-                    q["knowledge_points"] = kept or link_by_pages(q["page"], catalog)
-                item = {"id": uuid.uuid4().hex[:10], **q, "reviewed": False, "created_at": now_str}
-                out.append(item)
-                batch_out.append(item)
+            batch_out, cross_dropped = _accept_kind_questions(k, questions)
+            cross_dropped_by_kind[k] = cross_dropped_by_kind.get(k, 0) + cross_dropped
             if batch_out and callable(on_batch):
                 on_batch(batch_out)
             if callable(on_progress):
                 on_progress(completed_kinds, total_kinds, f"正在生成{TYPE_LABELS[k]}（{completed_kinds}/{total_kinds} 题型）…")
-    return {"questions": out, "summary": summary, "notes": notes}
+
+    # Targeted sequential replenishment when parallel kinds overlapped across types.
+    for k, target_n in wanted:
+        shortfall = target_n - accepted_by_kind.get(k, 0)
+        if shortfall <= 0 or cross_dropped_by_kind.get(k, 0) <= 0:
+            continue
+        if callable(on_progress):
+            on_progress(
+                completed_kinds,
+                total_kinds,
+                f"正在为{TYPE_LABELS[k]}补充跨题型去重后的 {shortfall} 道新题…",
+            )
+        topup_qs, topup_summary, topup_note = _generate_kind(
+            llm,
+            model,
+            context,
+            k,
+            shortfall,
+            valid_pages,
+            _select_avoid_stems(avoid_entries, kind=k),
+            k_block,
+            single_blank_only=single_blank_only,
+            difficulty=difficulty,
+            existing_pool=tuple(seen_pool),
+            max_attempts=2,
+        )
+        summary = summary or topup_summary
+        if topup_note:
+            notes.append(topup_note)
+        topup_out, _ = _accept_kind_questions(k, topup_qs)
+        if topup_out and callable(on_batch):
+            on_batch(topup_out)
+
+    for k, target_n in wanted:
+        got = accepted_by_kind.get(k, 0)
+        if got < target_n:
+            notes.append(f"{TYPE_LABELS[k]}：请求 {target_n} 道，实际生成 {got} 道（其余因查重或质检未通过已过滤）")
+    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total}
 
 
 def generate_by_point_quotas(
@@ -1187,7 +1236,7 @@ def generate_by_point_quotas(
         if str(p.get("text") or "").strip()
     }
     if not by_page:
-        return {"questions": [], "summary": "", "notes": ["没有可用的材料文本"]}
+        return {"questions": [], "summary": "", "notes": ["没有可用的材料文本"], "requested": 0}
 
     # Group non-zero quota items by question type, then pack into batches respecting limits.
     batches: list[tuple[str, list[tuple[dict[str, Any], int]]]] = []
@@ -1215,9 +1264,17 @@ def generate_by_point_quotas(
             cur_total += cnt
         if cur_batch:
             batches.append((k, cur_batch))
+    requested_total = sum(cnt for _, b in batches for _, cnt in b)
 
     avoid_entries: list[dict[str, Any]] = [
-        {"stem": str(it.get("stem") or "").strip(), "kind": canonical_type(str(it.get("kind") or "")), "points": list(it.get("points") or [])}
+        {
+            "stem": str(it.get("stem") or "").strip(),
+            "kind": canonical_type(str(it.get("kind") or "")),
+            "title": str(it.get("title") or "").strip(),
+            "options": it.get("options"),
+            "answer": it.get("answer"),
+            "points": list(it.get("points") or []),
+        }
         for it in existing_items
         if isinstance(it, dict) and str(it.get("stem") or "").strip()
     ]
@@ -1226,9 +1283,12 @@ def generate_by_point_quotas(
         text = str(s or "").strip()
         k_s = stem_key(text)
         if text and k_s and k_s not in existing_entry_keys:
-            avoid_entries.append({"stem": text, "kind": "", "points": []})
+            avoid_entries.append({"stem": text, "kind": "", "title": "", "options": None, "answer": None, "points": []})
             existing_entry_keys.add(k_s)
-    seen_pool: list[tuple[str, str]] = [(e["stem"], e["kind"]) for e in avoid_entries]
+    seen_pool: list[QuestionFingerprint] = [
+        question_fingerprint(e["stem"], e["kind"], title=e["title"], options=e["options"], answer=e["answer"])
+        for e in avoid_entries
+    ]
     out: list[dict[str, Any]] = []
     notes: list[str] = []
     summary = ""
@@ -1262,73 +1322,6 @@ def generate_by_point_quotas(
             {"role": "system", "content": prompts.PROMPT_EXERCISE_SYSTEM},
             {"role": "user", "content": user},
         ]
-        qs: list[dict[str, Any]] = []
-        batch_overflow: list[dict[str, Any]] = []
-        seen_batch_stems: set[str] = set()
-        batch_template_counts: dict[str, int] = {}
-        all_rejected: list[str] = []
-        last_err = ""
-        for attempt in range(2):
-            try:
-                raw_data, _ = llm.chat_json(
-                    messages,
-                    model=model,
-                    temperature=0.5,
-                )
-                batch_qs, batch_sum, rejected = parse_questions(raw_data, k, valid_pages, single_blank_only=single_blank_only)
-                summary = summary or batch_sum
-                last_err = ""
-                batch_qs, overflow = prune_monotonous_questions(
-                    batch_qs,
-                    target_count=batch_need,
-                    template_counts=batch_template_counts,
-                )
-                if overflow:
-                    batch_overflow.extend(overflow)
-                    rejected.extend(["题干句式雷同（同一提问模板过多）"] * len(overflow))
-                all_rejected.extend(rejected)
-                for q in batch_qs:
-                    ks = stem_key(q["question"])
-                    if ks and ks not in seen_batch_stems:
-                        seen_batch_stems.add(ks)
-                        tpl = opening_template_key(q["question"])
-                        if tpl:
-                            batch_template_counts[tpl] = batch_template_counts.get(tpl, 0) + 1
-                        qs.append(q)
-                if len(qs) >= batch_need or (attempt == 0 and not rejected and qs):
-                    break
-                if attempt == 0:
-                    reasons = "、".join(sorted(set(rejected))) if rejected else "未返回合格题目"
-                    remain = max(1, batch_need - len(qs))
-                    messages = messages[:2] + [
-                        {
-                            "role": "user",
-                            "content": (
-                                f"上一轮有题目未通过质检（原因：{reasons}）。请再补充 {remain} 道合格的{TYPE_LABELS[k]}，"
-                                "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，"
-                                "同时先在 reasoning 字段验算无误后再输出正式题面与解析。仅输出 JSON。"
-                            ),
-                        }
-                    ]
-            except Exception as exc:  # noqa: BLE001 -- preserve earlier batches on transient LLM failure
-                if type(exc).__name__ == "JobCancelled":
-                    raise
-                last_err = str(exc)
-                if attempt == 0:
-                    continue
-        if len(qs) < batch_need and batch_overflow:
-            for q in batch_overflow:
-                if len(qs) >= batch_need:
-                    break
-                ks = stem_key(q["question"])
-                if ks and ks not in seen_batch_stems:
-                    seen_batch_stems.add(ks)
-                    qs.append(q)
-        if last_err and not qs:
-            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批生成失败：{last_err}")
-            continue
-        if all_rejected:
-            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批丢弃 {len(all_rejected)} 道不合格题目（{'、'.join(sorted(set(all_rejected)))}）")
 
         title_by_key = {squeeze_text(kp["title"]): kp["title"] for kp, _ in batch}
         rem_quota = {kp["title"]: cnt for kp, cnt in batch}
@@ -1336,15 +1329,24 @@ def generate_by_point_quotas(
         max_page_by_title = {title: max(numbers, default=0) for title, numbers in pages_by_title.items()}
         fallback_order = sorted(rem_quota, key=lambda t: (len(pages_by_title[t]) or 999999))
         batch_out: list[dict[str, Any]] = []
-        deferred_for_fallback: list[dict[str, Any]] = []
+        batch_overflow: list[dict[str, Any]] = []
+        batch_template_counts: dict[str, int] = {}
+        all_rejected: list[str] = []
+        rejected_dup_stems: list[str] = []
+        last_err = ""
 
         def _fits_kp_ceiling(title_candidate: str, page_val: int) -> bool:
             ceil = max_page_by_title.get(title_candidate, 0)
             return not ceil or not page_val or page_val <= ceil
 
-        def _commit_question(q: dict[str, Any], matched_title: str, q_page: int) -> None:
-            seen_pool.append((q["question"], k))
+        def _commit_question(q: dict[str, Any], matched_title: str, q_page: int, *, track_template: bool = True) -> None:
+            q_fp = _question_fp(q, k)
+            seen_pool.append(q_fp)
             rem_quota[matched_title] -= 1
+            if track_template:
+                tpl = opening_template_key(q["question"])
+                if tpl:
+                    batch_template_counts[tpl] = batch_template_counts.get(tpl, 0) + 1
             secondary: list[str] = []
             for pt in q["knowledge_points"]:
                 canonical = title_by_key.get(squeeze_text(pt))
@@ -1354,38 +1356,172 @@ def generate_by_point_quotas(
                     continue
                 secondary.append(pt)
             q["knowledge_points"] = [matched_title, *secondary][:MAX_LINKED_POINTS]
-            avoid_entries.append({"stem": q["question"], "kind": k, "points": list(q["knowledge_points"])})
+            avoid_entries.append(
+                {
+                    "stem": q["question"],
+                    "kind": k,
+                    "title": str(q.get("title") or ""),
+                    "options": q.get("options"),
+                    "answer": q.get("answer"),
+                    "points": list(q["knowledge_points"]),
+                }
+            )
             item = {"id": uuid.uuid4().hex[:10], **q, "reviewed": False, "created_at": now_str}
             out.append(item)
             batch_out.append(item)
 
-        # Pass 1: satisfy explicit KP matches first so untagged/overflow items never steal their slots.
-        for q in qs:
-            if _is_duplicate_in_pool(q["question"], k, seen_pool):
-                continue
-            q_page = int(q.get("page") or 0)
-            explicit_titles = (title_by_key.get(squeeze_text(pt)) for pt in q["knowledge_points"])
-            matched_title = next((t for t in explicit_titles if t and rem_quota[t] > 0 and _fits_kp_ceiling(t, q_page)), None)
-            if matched_title is not None:
-                _commit_question(q, matched_title, q_page)
-            else:
-                deferred_for_fallback.append(q)
+        def _assign_candidates(candidates: Sequence[dict[str, Any]], *, track_template: bool = True) -> tuple[int, int]:
+            added = 0
+            unassigned = 0
+            deferred: list[dict[str, Any]] = []
+            # Pass 1: satisfy explicit KP matches first so untagged/overflow items never steal their slots.
+            for q in candidates:
+                q_fp = _question_fp(q, k)
+                if _is_duplicate_in_pool(q_fp, k, seen_pool):
+                    continue
+                q_page = int(q.get("page") or 0)
+                explicit_titles = (title_by_key.get(squeeze_text(pt)) for pt in q["knowledge_points"])
+                matched_title = next(
+                    (t for t in explicit_titles if t and rem_quota[t] > 0 and _fits_kp_ceiling(t, q_page)),
+                    None,
+                )
+                if matched_title is not None:
+                    _commit_question(q, matched_title, q_page, track_template=track_template)
+                    added += 1
+                else:
+                    deferred.append(q)
+            # Pass 2: assign remaining items strictly within a KP's own pages, preferring narrower page sets.
+            for q in deferred:
+                q_fp = _question_fp(q, k)
+                if _is_duplicate_in_pool(q_fp, k, seen_pool):
+                    continue
+                q_page = int(q.get("page") or 0)
+                matched_title = next(
+                    (
+                        t
+                        for t in fallback_order
+                        if rem_quota[t] > 0 and (not q_page or not pages_by_title[t] or q_page in pages_by_title[t])
+                    ),
+                    None,
+                )
+                if matched_title is None:
+                    unassigned += 1
+                    continue
+                _commit_question(q, matched_title, q_page, track_template=track_template)
+                added += 1
+            return added, unassigned
 
-        # Pass 2: assign remaining items strictly within a KP's own pages, preferring narrower page sets.
-        for q in deferred_for_fallback:
-            if _is_duplicate_in_pool(q["question"], k, seen_pool):
-                continue
-            q_page = int(q.get("page") or 0)
-            matched_title = next(
-                (t for t in fallback_order if rem_quota[t] > 0 and (not q_page or not pages_by_title[t] or q_page in pages_by_title[t])),
-                None,
-            )
-            if matched_title is None:
-                continue
-            _commit_question(q, matched_title, q_page)
+        for attempt in range(MAX_QUOTA_ATTEMPTS):
+            try:
+                raw_data, _ = llm.chat_json(
+                    messages,
+                    model=model,
+                    temperature=0.5,
+                )
+                batch_qs, batch_sum, rejected = parse_questions(raw_data, k, valid_pages, single_blank_only=single_blank_only)
+                summary = summary or batch_sum
+                last_err = ""
+                fresh_qs: list[dict[str, Any]] = []
+                fresh_fps: list[QuestionFingerprint] = []
+                round_dup_count = 0
+                for q in batch_qs:
+                    q_fp = _question_fp(q, k)
+                    if (
+                        not q_fp.stem_key
+                        or _is_duplicate_in_pool(q_fp, k, seen_pool)
+                        or _is_duplicate_in_pool(q_fp, k, fresh_fps)
+                    ):
+                        round_dup_count += 1
+                        stem_preview = str(q.get("question") or "").strip().splitlines()[0][:60]
+                        if stem_preview and stem_preview not in rejected_dup_stems:
+                            rejected_dup_stems.append(stem_preview)
+                        continue
+                    fresh_qs.append(q)
+                    fresh_fps.append(q_fp)
+                if round_dup_count:
+                    rejected.extend(["与已有题目或同批题目重复"] * round_dup_count)
+                kept_qs, overflow = prune_monotonous_questions(
+                    fresh_qs,
+                    target_count=batch_need,
+                    template_counts=batch_template_counts,
+                )
+                if overflow:
+                    batch_overflow.extend(overflow)
+                    rejected.extend(["题干句式雷同（同一提问模板过多）"] * len(overflow))
+                added_this_round, unassigned_count = _assign_candidates(kept_qs, track_template=True)
+                if unassigned_count and sum(rem_quota.values()) > 0:
+                    rejected.append("知识点配额分配不均或页码超出知识点范围")
+                all_rejected.extend(rejected)
+
+                remain_total = sum(rem_quota.values())
+                if remain_total <= 0:
+                    break
+                if attempt >= 1 and added_this_round == 0:
+                    break
+                if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                    reasons = "、".join(sorted(set(rejected))) if rejected else f"返回数量不足（还缺 {remain_total} 道）"
+                    missing_lines: list[str] = []
+                    for kp, _orig_cnt in normalized_batch:
+                        rem = rem_quota[kp["title"]]
+                        if rem <= 0:
+                            continue
+                        kp_pgs = sorted(int(p) for p in (kp.get("pages") or []) if int(p) > 0)
+                        pages_str = "、".join(str(p) for p in kp_pgs)
+                        ceil_note = f"，且严禁超前引用第 {max(kp_pgs)} 页之后的未学内容" if kp_pgs else ""
+                        missing_lines.append(f"- 知识点「{kp['title']}」（对应页码：{pages_str}{ceil_note}）：还需补充 {rem} 道{TYPE_LABELS[k]}")
+                    hint_lines = [
+                        _format_avoid_entry(
+                            {
+                                "stem": q["question"],
+                                "kind": k,
+                                "title": q.get("title"),
+                                "options": q.get("options"),
+                                "answer": q.get("answer"),
+                            }
+                        )
+                        for q in batch_out[-20:]
+                    ]
+                    for dup_s in rejected_dup_stems[-10:]:
+                        if dup_s and dup_s not in hint_lines:
+                            hint_lines.append(dup_s)
+                    existing_hint = (
+                        "\n以下题目已采用或被判定与现有题库重复，严禁再次出类似题：\n" + "\n".join(f"- {h}" for h in hint_lines)
+                        if hint_lines
+                        else ""
+                    )
+                    missing_block = "\n".join(missing_lines)
+                    messages = messages[:2] + [
+                        {
+                            "role": "user",
+                            "content": (
+                                f"上一轮有题目未通过质检或查重（原因：{reasons}），目前还缺少 {remain_total} 道合格的{TYPE_LABELS[k]}。"
+                                f"请严格仅为以下尚有缺口的知识点补充对应数量的全新题目：\n{missing_block}\n"
+                                "务必改用概念辨析、报错诊断、写法对比、场景应用或边界条件等不同角度，禁止再重复“在Python中，执行以下代码后，输出结果是……”句式，"
+                                f"同时先在 reasoning 字段验算无误后再输出正式题面与解析。仅输出 JSON。{existing_hint}"
+                            ),
+                        }
+                    ]
+            except Exception as exc:  # noqa: BLE001 -- preserve earlier batches on transient LLM failure
+                if type(exc).__name__ == "JobCancelled":
+                    raise
+                last_err = str(exc)
+                if attempt + 1 < MAX_QUOTA_ATTEMPTS:
+                    continue
+
+        if sum(rem_quota.values()) > 0 and batch_overflow:
+            _assign_candidates(batch_overflow, track_template=False)
+
+        if last_err and not batch_out:
+            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批生成失败：{last_err}")
+            continue
+        if all_rejected:
+            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批过滤 {len(all_rejected)} 道不合格或重复候选（{'、'.join(sorted(set(all_rejected)))}）")
+        if sum(rem_quota.values()) > 0:
+            got_batch = batch_need - sum(rem_quota.values())
+            notes.append(f"{TYPE_LABELS[k]}第 {b_idx + 1} 批请求 {batch_need} 道，实际生成 {got_batch} 道")
         if batch_out and callable(on_batch):
             on_batch(batch_out)
-    return {"questions": out, "summary": summary, "notes": notes}
+    return {"questions": out, "summary": summary, "notes": notes, "requested": requested_total}
 
 
 def _sorted_questions(questions: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

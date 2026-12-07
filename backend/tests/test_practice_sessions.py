@@ -198,3 +198,65 @@ def test_goal_candidate_pool_pushdown_and_existing_session_readonly_open(client,
     assert second_open.json()["questions"] == first_open.json()["questions"]
     assert all(not s.upper().startswith(("INSERT", "UPDATE", "DELETE")) for s in statements)
     assert all("for update" not in s.lower() for s in statements)
+
+
+def test_practice_round_avoids_cross_kind_near_duplicate_twins(client, db, student, classroom):
+    point = KnowledgePoint(title="变量命名防重知识点", chapter_id=179, content={})
+    db.add(point)
+    db.flush()
+    rules = {
+        "goals": [
+            {"knowledge_point_id": point.id, "by_kind": {"single_choice": 1, "fill": 1}, "total": 2}
+        ]
+    }
+    activity = Activity(
+        id="kc-dedup-practice",
+        kind="practice",
+        chapter_id=179,
+        title="防重动态练习",
+        content={"practice_rules": rules, "knowledge_point_ids": [point.id], "published": True},
+    )
+    db.add(activity)
+    make_question(
+        db,
+        id="dup-q3-single",
+        title="变量命名规则与非法标识符",
+        prompt="下列变量名中，符合 Python 变量命名规则的是哪一个？",
+        kind="single_choice",
+        options=["2var", "my var", "class", "_name"],
+        chapter_ids=[179],
+    )
+    db.add(QuestionSecret(question_id="dup-q3-single", answer="_name", hidden_cases=[]))
+    set_question_knowledge_points(db, "dup-q3-single", [point.id])
+
+    make_question(
+        db,
+        id="dup-q7-fill-twin",
+        title="变量命名规则合法性判断",
+        prompt="在 Python 中，下列四个名称：2var、my var、_name、if，其中符合变量命名规则的是____。",
+        kind="fill",
+        chapter_ids=[179],
+    )
+    db.add(QuestionSecret(question_id="dup-q7-fill-twin", answer=["_name"], hidden_cases=[]))
+    set_question_knowledge_points(db, "dup-q7-fill-twin", [point.id])
+
+    make_question(
+        db,
+        id="dup-fill-distinct",
+        title="列表长度内置函数",
+        prompt="在 Python 中，用于获取列表元素个数的内置函数是 ____()。",
+        kind="fill",
+        chapter_ids=[179],
+    )
+    db.add(QuestionSecret(question_id="dup-fill-distinct", answer=["len"], hidden_cases=[]))
+    set_question_knowledge_points(db, "dup-fill-distinct", [point.id])
+    db.commit()
+
+    opened = client.post(
+        f"/api/activities/{activity.id}/rounds",
+        json={"classroom_id": classroom["id"], "mode": "standard"},
+        headers=student["headers"],
+    )
+    assert opened.status_code == 200, opened.text
+    drawn_ids = {item["question_id"] for item in opened.json()["round"]["items"]}
+    assert drawn_ids == {"dup-q3-single", "dup-fill-distinct"}

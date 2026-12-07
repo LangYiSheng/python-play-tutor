@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import timedelta
+from itertools import batched
 from typing import Any
 
 from pydantic import ValidationError
@@ -91,6 +92,8 @@ def convert_generated_to_reborn(
         ans_list = raw.get("answer") if isinstance(raw.get("answer"), list) else [raw.get("answer")]
         if not exercises_engine.is_single_blank_fill(stem, ans_list):
             return None
+        if exercises_engine.is_pseudo_choice_fill(stem, ans_list):
+            return None
         answer = [str(ans_list[0]).strip()]
 
     return {
@@ -139,13 +142,29 @@ def persist_generated_questions(
     kp_stmt = kp_stmt.where(KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == owner_id))
     kp_by_key = {squeeze_text(kp.title): kp.id for kp in db.scalars(kp_stmt) if squeeze_text(kp.title)}
 
-    existing_pool: list[tuple[str, str]] = [
-        (q.prompt or q.title, exercises_engine.canonical_type(q.kind))
-        for q in db.scalars(
+    existing_rows = list(
+        db.scalars(
             select(Question)
             .join(QuestionChapter, QuestionChapter.question_id == Question.id)
             .where(Question.course_instance_id == instance_id, QuestionChapter.chapter_id == chapter_id)
         )
+    )
+    existing_answers: dict[str, Any] = {}
+    existing_qids = [q.id for q in existing_rows]
+    for chunk in batched(existing_qids, 500):
+        for qid, ans in db.execute(
+            select(QuestionSecret.question_id, QuestionSecret.answer).where(QuestionSecret.question_id.in_(chunk))
+        ):
+            existing_answers[qid] = ans
+    existing_pool: list[exercises_engine.QuestionFingerprint] = [
+        exercises_engine.question_fingerprint(
+            q.prompt or q.title or "",
+            exercises_engine.canonical_type(q.kind),
+            title=q.title or "",
+            options=q.options,
+            answer=existing_answers.get(q.id),
+        )
+        for q in existing_rows
         if (q.prompt or q.title or "").strip()
     ]
 
@@ -167,13 +186,16 @@ def persist_generated_questions(
         stem_text = str(q.get("question") or "").strip()
         q_kind = exercises_engine.canonical_type(str(q.get("type") or ""))
         stem_k = exercises_engine.stem_key(stem_text)
+        cand_fp = exercises_engine.question_fingerprint(
+            stem_text,
+            q_kind,
+            title=str(q.get("title") or ""),
+            options=q.get("options"),
+            answer=q.get("answer"),
+        )
         if not stem_k or any(
-            exercises_engine.is_near_duplicate_stem(
-                stem_text,
-                ex_stem,
-                same_kind=bool(q_kind and ex_kind and q_kind == ex_kind) or not ex_kind,
-            )
-            for ex_stem, ex_kind in existing_pool
+            exercises_engine.is_near_duplicate_question(cand_fp, ex_fp)
+            for ex_fp in existing_pool
         ):
             skipped += 1
             continue
@@ -245,7 +267,7 @@ def persist_generated_questions(
         db.add(QuestionChapter(question_id=runtime_id, chapter_id=chapter_id))
         for kid in validated.knowledge_point_ids:
             db.add(QuestionKnowledgePoint(question_id=runtime_id, knowledge_point_id=kid))
-        existing_pool.append((stem_text, q_kind))
+        existing_pool.append(cand_fp)
         created_ids.append(runtime_id)
 
     if created_ids:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import batched
 import os
 from typing import Any, Literal
 
@@ -213,17 +214,26 @@ def chapter_existing_question_items(
         return []
     qids = [q.id for q in rows]
     pts_by_qid: dict[str, list[str]] = defaultdict(list)
-    for qid, kp_title in db.execute(
-        select(QuestionKnowledgePoint.question_id, KnowledgePoint.title)
-        .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
-        .where(QuestionKnowledgePoint.question_id.in_(qids))
-    ):
-        if kp_title:
-            pts_by_qid[qid].append(kp_title)
+    answer_by_qid: dict[str, Any] = {}
+    for chunk in batched(qids, 500):
+        for qid, kp_title in db.execute(
+            select(QuestionKnowledgePoint.question_id, KnowledgePoint.title)
+            .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+            .where(QuestionKnowledgePoint.question_id.in_(chunk))
+        ):
+            if kp_title:
+                pts_by_qid[qid].append(kp_title)
+        for qid, ans in db.execute(
+            select(QuestionSecret.question_id, QuestionSecret.answer).where(QuestionSecret.question_id.in_(chunk))
+        ):
+            answer_by_qid[qid] = ans
     return [
         {
             "stem": (q.prompt or q.title or "").strip(),
             "kind": exercises_engine.canonical_type(q.kind),
+            "title": (q.title or "").strip(),
+            "options": list(q.options) if isinstance(q.options, list) else (dict(q.options) if isinstance(q.options, dict) else None),
+            "answer": answer_by_qid.get(q.id),
             "points": pts_by_qid.get(q.id, []),
         }
         for q in rows
@@ -283,6 +293,19 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
                 }
             )
 
+    if quotas_engine:
+        requested_total = sum(
+            max(0, min(exercises_engine.MAX_PER_POINT_TYPE, int(item.get(k) or 0)))
+            for item in quotas_engine
+            for k in exercises_engine.OBJECTIVE_TYPES
+        )
+    else:
+        requested_total = sum(
+            max(0, min(exercises_engine.MAX_PER_TYPE, int(v or 0)))
+            for k, v in (payload.get("counts") or {}).items()
+            if exercises_engine.canonical_type(k) in exercises_engine.OBJECTIVE_TYPES
+        )
+
     cancel_checker = jobs.make_cancel_checker(db, job.id)
     llm = adapter.build_llm_client(db, check_cancel=cancel_checker)
     jobs.update_progress(
@@ -291,7 +314,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         done=0,
         total=1,
         message="正在根据课件内容生成客观题…",
-        result={"chapter_id": chapter_id, "created": 0, "skipped": 0, "question_ids": []},
+        result={"chapter_id": chapter_id, "requested": requested_total, "created": 0, "skipped": 0, "question_ids": []},
     )
     created_ids: list[str] = []
     skipped_total = 0
@@ -328,6 +351,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
             total=progress_state["total"],
             result={
                 "chapter_id": chapter_id,
+                "requested": requested_total,
                 "created": len(created_ids),
                 "skipped": skipped_total,
                 "question_ids": list(created_ids),
@@ -362,6 +386,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
         skipped_total += fallback_skipped
     return {
         "chapter_id": chapter_id,
+        "requested": int(result.get("requested") or requested_total),
         "created": len(created_ids),
         "skipped": skipped_total,
         "question_ids": created_ids,

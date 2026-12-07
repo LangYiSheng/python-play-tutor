@@ -21,6 +21,7 @@ from ..models import (
     Question,
     QuestionChapter,
     QuestionKnowledgePoint,
+    QuestionSecret,
     User,
 )
 from ..practice_rules import allocate_initial
@@ -110,6 +111,7 @@ class _QuestionRecord:
     has_samples: bool
     prompt_preview: str
     stem_key: str
+    fingerprint: exercises_engine.QuestionFingerprint
     kp_ids: tuple[int, ...]
     kp_titles: tuple[str, ...]
     usage_fields: dict[str, Any]
@@ -287,6 +289,7 @@ def _load_chapter_records(
     usage_by_id = question_usages(db, instance_id, user, qids)
     occupied = chapter_question_bindings(db, instance_id, chapter_id)
     q_kp_map: dict[str, list[int]] = defaultdict(list)
+    answer_by_qid: dict[str, Any] = {}
     for chunk in batched(qids, 500):
         links = db.execute(
             select(QuestionKnowledgePoint.question_id, QuestionKnowledgePoint.knowledge_point_id)
@@ -298,6 +301,10 @@ def _load_chapter_records(
         for qid, kid in links:
             if kid in kp_by_id:
                 q_kp_map[str(qid)].append(int(kid))
+        for qid, ans in db.execute(
+            select(QuestionSecret.question_id, QuestionSecret.answer).where(QuestionSecret.question_id.in_(chunk))
+        ):
+            answer_by_qid[str(qid)] = ans
 
     records: list[_QuestionRecord] = []
     for q in unique_questions:
@@ -310,6 +317,13 @@ def _load_chapter_records(
         has_samples = isinstance(q.samples, list) and len(q.samples) > 0
         kp_ids = tuple(q_kp_map.get(q.id, ()))
         kp_titles = tuple(kp_by_id[kid].title for kid in kp_ids if kid in kp_by_id)
+        fp = exercises_engine.question_fingerprint(
+            q.prompt or q.title or "",
+            q.kind,
+            title=q.title or "",
+            options=q.options,
+            answer=answer_by_qid.get(q.id),
+        )
         records.append(
             _QuestionRecord(
                 id=q.id,
@@ -322,7 +336,8 @@ def _load_chapter_records(
                 usage_fields=usage_by_id[q.id],
                 has_samples=has_samples,
                 prompt_preview=_prompt_preview(q.prompt),
-                stem_key=exercises_engine.stem_key(q.prompt or q.title or ""),
+                stem_key=fp.stem_key,
+                fingerprint=fp,
                 kp_ids=kp_ids,
                 kp_titles=kp_titles,
                 created_at=created_at,
@@ -456,7 +471,7 @@ def _pick_balanced_for_slot(
     *,
     selected_kp_set: set[int],
     kp_usage_counts: dict[int, int],
-    used_stem_keys: set[str],
+    used_fps: list[exercises_engine.QuestionFingerprint],
     avoid_dup_stems: bool,
     rng: random.Random,
 ) -> list[_QuestionRecord]:
@@ -497,14 +512,16 @@ def _pick_balanced_for_slot(
             chosen: _QuestionRecord | None = None
             while items:
                 candidate = items.pop()
-                if avoid_dup_stems and candidate.stem_key and candidate.stem_key in used_stem_keys:
+                if avoid_dup_stems and any(
+                    exercises_engine.is_near_duplicate_question(candidate.fingerprint, used_fp)
+                    for used_fp in used_fps
+                ):
                     continue
                 chosen = candidate
                 break
             if chosen is not None:
                 picked.append(chosen)
-                if chosen.stem_key:
-                    used_stem_keys.add(chosen.stem_key)
+                used_fps.append(chosen.fingerprint)
                 matched = [kid for kid in chosen.kp_ids if kid in selected_kp_set]
                 if matched:
                     for kid in matched:
@@ -861,7 +878,7 @@ def _preview_fixed(
     rng = random.Random(body.seed) if body.seed is not None else random.Random()
     exclude_set = set(body.exclude_question_ids)
     picked_ids: set[str] = set()
-    used_stem_keys: set[str] = set()
+    used_fps: list[exercises_engine.QuestionFingerprint] = []
     kp_usage_counts: dict[int, int] = {kid: 0 for kid in selected_kp_ids}
 
     slot_rows: list[dict[str, Any]] = []
@@ -888,7 +905,7 @@ def _preview_fixed(
                 remaining_need,
                 selected_kp_set=selected_kp_set,
                 kp_usage_counts=kp_usage_counts,
-                used_stem_keys=used_stem_keys,
+                used_fps=used_fps,
                 avoid_dup_stems=avoid_dups,
                 rng=rng,
             )
@@ -1107,8 +1124,22 @@ def _preview_goals(
     sample_questions: list[dict[str, Any]] = []
     unmatched_groups: list[tuple[int, str | None, int]] = []
 
+    def _is_similar_record(qid_a: str, qid_b: str) -> bool:
+        rec_a, rec_b = record_by_id.get(qid_a), record_by_id.get(qid_b)
+        return bool(
+            rec_a is not None
+            and rec_b is not None
+            and exercises_engine.is_near_duplicate_question(rec_a.fingerprint, rec_b.fingerprint)
+        )
+
     try:
-        allocated = allocate_initial(rules_dict, runtime_pool, shuffle=False, point_titles=point_titles)
+        allocated = allocate_initial(
+            rules_dict,
+            runtime_pool,
+            shuffle=False,
+            point_titles=point_titles,
+            is_similar=_is_similar_record,
+        )
     except ValueError as exc:
         ok = False
         global_error = str(exc)
@@ -1275,8 +1306,13 @@ def list_replacement_candidates(
             continue
         matched.append(rec)
 
+    exclude_fps = [rec.fingerprint for rec in all_records if rec.id in exclude_set]
     matched.sort(
         key=lambda rec: (
+            1
+            if exclude_fps
+            and any(exercises_engine.is_near_duplicate_question(rec.fingerprint, ex_fp) for ex_fp in exclude_fps)
+            else 0,
             0 if (prefer_kp_set and any(kid in prefer_kp_set for kid in rec.kp_ids)) else 1,
             rec.title,
             rec.id,

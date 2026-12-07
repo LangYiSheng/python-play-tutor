@@ -1791,3 +1791,89 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
     ).json()
     assert {q["id"] for q in prev_after["questions"]} == {q_free.id, q_bound_inline.id}
     assert created_qid not in {q["id"] for q in prev_after["questions"]}
+
+
+def test_activity_assembly_avoids_historical_cross_kind_twins_and_deprioritizes_in_candidates(
+    client, db, teacher
+) -> None:
+    ws = _setup_workspace(client, db, teacher)
+    cid, ch1, kp1 = ws["course_id"], ws["ch1"], ws["kp1"]
+
+    # Seed historical Q3 (single_choice) + historical Q7 (fill twin) + a genuinely distinct fill question
+    q3 = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=teacher["id"],
+        qid="hist-q3-single",
+        title="变量命名规则与非法标识符",
+        kind="single_choice",
+        prompt="下列变量名中，符合 Python 变量命名规则的是哪一个？",
+        options=["2var", "my var", "class", "_name"],
+        answer="_name",
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        source={"difficulty": "易"},
+    )
+    q7_twin = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=teacher["id"],
+        qid="hist-q7-fill-twin",
+        title="变量命名规则合法性判断",
+        kind="fill",
+        prompt="在 Python 中，下列四个名称：2var、my var、_name、if，其中符合变量命名规则的是____。",
+        options=[],
+        answer=["_name"],
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        source={"difficulty": "易"},
+    )
+    q_fill_distinct = _seed_question(
+        db,
+        instance_id=cid,
+        owner_id=teacher["id"],
+        qid="hist-fill-distinct",
+        title="列表长度内置函数",
+        kind="fill",
+        prompt="在 Python 中，用于获取列表元素个数的内置函数是 ____()。",
+        options=[],
+        answer=["len"],
+        chapter_ids=[ch1],
+        kp_ids=[kp1],
+        source={"difficulty": "易"},
+    )
+    db.commit()
+
+    # Fixed preview across 50 seeds must NEVER pair Q3 with its cross-kind twin Q7 when a distinct fill exists
+    for seed in range(5):
+        preview = client.post(
+            f"{ws['base_url']}/preview",
+            json={
+                "chapter_id": ch1,
+                "category": "assessment",
+                "mode": "fixed",
+                "knowledge_point_ids": [kp1],
+                "quotas": {"single_choice": 1, "fill": 1},
+                "seed": seed,
+            },
+            headers=teacher["headers"],
+        )
+        assert preview.status_code == 200, preview.text
+        picked_ids = {item["id"] for item in preview.json()["questions"]}
+        assert picked_ids == {q3.id, q_fill_distinct.id}, f"seed={seed}, picked={picked_ids}"
+
+    # Replacement candidates for fill when Q3 is already in the exam must rank distinct candidate before Q7 twin
+    cands = client.post(
+        f"{ws['base_url']}/candidates",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "slot": "fill",
+            "knowledge_point_ids": [kp1],
+            "exclude_question_ids": [q3.id],
+        },
+        headers=teacher["headers"],
+    )
+    assert cands.status_code == 200, cands.text
+    ordered_ids = [c["id"] for c in cands.json()["candidates"]]
+    assert ordered_ids.index(q_fill_distinct.id) < ordered_ids.index(q7_twin.id)

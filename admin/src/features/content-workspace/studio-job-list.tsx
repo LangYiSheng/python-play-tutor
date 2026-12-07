@@ -28,11 +28,15 @@ function summaryForDoneJob(job: CourseStudioJob): string {
   const msg = job.progress.message?.trim() ?? "";
   if (msg && !msg.startsWith("正在") && !msg.startsWith("已加入")) return msg;
   const res = job.result ?? {};
+  const requested = typeof res.requested === "number" && res.requested > 0 ? res.requested : null;
   const created = typeof res.created === "number" ? res.created : null;
   const skipped = typeof res.skipped === "number" ? res.skipped : 0;
   const updated = typeof res.updated === "number" ? res.updated : 0;
   if (job.kind === "exercises_generate" && created !== null) {
     if (created > 0) {
+      if (requested !== null && created < requested) {
+        return `已完成：新增 ${created}/${requested} 道待审题目（其余因查重或质检未通过已过滤${skipped > 0 ? `，入库跳过 ${skipped} 道` : ""}）`;
+      }
       return `已完成：新增 ${created} 道待审题目${skipped > 0 ? `（跳过重复或无效 ${skipped} 道）` : ""}`;
     }
     return "已完成：未新增题目（均已存在或被跳过）";

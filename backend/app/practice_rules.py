@@ -117,7 +117,7 @@ def _augment(group, candidates, assigned):
     return False
 
 
-def allocate_initial(rules, pool, *, shuffle=True, point_titles=None, exact_kinds=False):
+def allocate_initial(rules, pool, *, shuffle=True, point_titles=None, exact_kinds=False, is_similar=None):
     """Match distinct questions across goals; fixed papers can reserve exact kind counts."""
     quotas, candidates = {}, {}
     rng = SystemRandom()
@@ -143,12 +143,25 @@ def allocate_initial(rules, pool, *, shuffle=True, point_titles=None, exact_kind
     shortages = []
     for group in sorted(quotas, key=lambda g: len(candidates[g]) - quotas[g]):
         needed = quotas[group]
-        for question in candidates[group]:
-            if question not in assigned:
+        # Pass 1: prefer candidates that are not near-duplicates of already-assigned questions.
+        if is_similar is not None and assigned:
+            for question in candidates[group]:
+                if question in assigned:
+                    continue
+                if any(is_similar(question, picked) for picked in assigned):
+                    continue
                 assigned[question] = group
                 needed -= 1
                 if needed == 0:
                     break
+        # Pass 2: fill any remaining need from remaining distinct question IDs.
+        if needed > 0:
+            for question in candidates[group]:
+                if question not in assigned:
+                    assigned[question] = group
+                    needed -= 1
+                    if needed == 0:
+                        break
         for remaining in range(needed, 0, -1):
             if not _augment(group, candidates, assigned):
                 point, kind = group

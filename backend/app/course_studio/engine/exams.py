@@ -162,29 +162,60 @@ def _allocate_quotas(total: int, chapters: Sequence[str], avail: dict[str, int],
     return alloc
 
 
-def _pick_spread_by_kp(candidates: Sequence[dict[str, Any]], count: int, rng: random.Random) -> list[dict[str, Any]]:
+def _exam_fp(q: dict[str, Any]) -> exercises_mod.QuestionFingerprint:
+    return exercises_mod.question_fingerprint(
+        str(q.get("question") or ""),
+        str(q.get("type") or ""),
+        title=str(q.get("title") or ""),
+        options=q.get("options"),
+        answer=q.get("answer"),
+    )
+
+
+def _pick_spread_by_kp(
+    candidates: Sequence[dict[str, Any]],
+    count: int,
+    rng: random.Random,
+    *,
+    avoid_fps: list[exercises_mod.QuestionFingerprint] | None = None,
+) -> list[dict[str, Any]]:
     if count <= 0 or not candidates:
         return []
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    buckets: dict[str, list[tuple[dict[str, Any], exercises_mod.QuestionFingerprint]]] = defaultdict(list)
     for q in candidates:
         pts = q.get("point_titles") or _point_titles(q)
         key = pts[0] if pts else f"__page_{q.get('page') or 0}"
-        buckets[key].append(q)
+        buckets[key].append((q, _exam_fp(q)))
     for items in buckets.values():
         rng.shuffle(items)
     keys = list(buckets.keys())
     rng.shuffle(keys)
     picked: list[dict[str, Any]] = []
+    deferred: list[tuple[dict[str, Any], exercises_mod.QuestionFingerprint]] = []
+    used = avoid_fps if avoid_fps is not None else []
     while len(picked) < count:
         added = False
         for k in keys:
             if len(picked) >= count:
                 break
-            if buckets[k]:
-                picked.append(buckets[k].pop())
+            while buckets[k]:
+                cand, fp = buckets[k].pop()
+                if any(exercises_mod.is_near_duplicate_question(fp, ex) for ex in used):
+                    deferred.append((cand, fp))
+                    continue
+                picked.append(cand)
+                used.append(fp)
                 added = True
+                break
         if not added:
             break
+    if len(picked) < count and deferred:
+        rng.shuffle(deferred)
+        for cand, fp in deferred:
+            if len(picked) >= count:
+                break
+            picked.append(cand)
+            used.append(fp)
     return picked
 
 
@@ -336,6 +367,8 @@ def generate_exam_variants(
 
     list_a: list[dict[str, Any]] = []
     list_b: list[dict[str, Any]] = []
+    used_fps_a: list[exercises_mod.QuestionFingerprint] = []
+    used_fps_b: list[exercises_mod.QuestionFingerprint] = []
     for sec in norm_sections:
         qtype, cnt, sc = sec["type"], int(sec["count"]), sec["scoreEach"]
         ch_map = by_type_ch[qtype]
@@ -343,7 +376,10 @@ def generate_exam_variants(
         if not ab_mode:
             quotas = _allocate_quotas(cnt, selected_chapters, avail_map, weights)
             for c in selected_chapters:
-                list_a.extend(_snapshot_question(q, sc) for q in _pick_spread_by_kp(ch_map[c], quotas[c], rng))
+                list_a.extend(
+                    _snapshot_question(q, sc)
+                    for q in _pick_spread_by_kp(ch_map[c], quotas[c], rng, avoid_fps=used_fps_a)
+                )
         else:
             need_unique = _required_pool_count(cnt, True, max_ov)
             disjoint_total = min(2 * cnt, sum(avail_map.values()))
@@ -353,10 +389,15 @@ def generate_exam_variants(
             flip = False
             for c in selected_chapters:
                 for q in _pick_spread_by_kp(ch_map[c], quotas_pair[c], rng):
-                    if len(a_raw) < cnt and (not flip or len(b_raw) >= cnt):
+                    fp = _exam_fp(q)
+                    dup_a = any(exercises_mod.is_near_duplicate_question(fp, ex) for ex in used_fps_a)
+                    dup_b = any(exercises_mod.is_near_duplicate_question(fp, ex) for ex in used_fps_b)
+                    if len(a_raw) < cnt and ((not flip and not dup_a) or (dup_b and not dup_a) or len(b_raw) >= cnt):
                         a_raw.append(q)
+                        used_fps_a.append(fp)
                     elif len(b_raw) < cnt:
                         b_raw.append(q)
+                        used_fps_b.append(fp)
                     flip = not flip
             if need_unique < 2 * cnt:
                 if len(a_raw) < cnt:

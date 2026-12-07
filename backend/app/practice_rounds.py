@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import batched
 from random import SystemRandom
 
 from fastapi import HTTPException
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from app.chapter_tasks.stars import g, save_best, sync_chapter_progress_state
 from app.course_content.learning import learning_questions
 from app.course_content.page_references import source_pages_batch
+from app.question_similarity import is_near_duplicate_question, question_fingerprint
 from app.public_questions import public_question
 from app.models import (
     Chapter,
@@ -272,15 +274,41 @@ def seen_ids(db, uid, course_id):
     return set(db.scalars(select(QuestionExposure.question_id).filter_by(user_id=uid, course_instance_id=course_id)))
 
 
+def _question_fingerprints(db, qids):
+    unique_ids = list(dict.fromkeys(qid for qid in qids if qid))
+    if not unique_ids:
+        return {}
+    rows = []
+    answers = {}
+    for chunk in batched(unique_ids, 500):
+        rows.extend(
+            db.execute(
+                select(Question.id, Question.title, Question.kind, Question.prompt, Question.options).where(Question.id.in_(chunk))
+            )
+        )
+        for qid, ans in db.execute(
+            select(QuestionSecret.question_id, QuestionSecret.answer).where(QuestionSecret.question_id.in_(chunk))
+        ):
+            answers[qid] = ans
+    return {
+        qid: question_fingerprint(prompt or title or "", kind, title=title or "", options=options, answer=answers.get(qid))
+        for qid, title, kind, prompt, options in rows
+    }
+
+
 def alternative(db, course_id, item, pool, excluded, goal, *, allowed_material_ids=None):
     choices = [q for q in db.scalars(select(Question).where(Question.id.in_(set(pool.get(item.knowledge_point_id, {})) - excluded)))]
     if not choices:
         return None
     rng.shuffle(choices)
     locations = _question_locations(db, course_id, choices, allowed_material_ids=allowed_material_ids)
+    fps = _question_fingerprints(db, [*(q.id for q in choices), *excluded])
+    excluded_fps = [fps[qid] for qid in excluded if qid in fps]
 
     def priority(q):
-        return (*_page_priority(item, locations[q.id]), -goal.get(q.kind, 0))
+        q_fp = fps.get(q.id)
+        is_dup = 1 if (q_fp is not None and any(is_near_duplicate_question(q_fp, ex_fp) for ex_fp in excluded_fps)) else 0
+        return (is_dup, *_page_priority(item, locations[q.id]), -goal.get(q.kind, 0))
 
     question = min(choices, key=priority)
     return question, locations[question.id]
@@ -418,8 +446,15 @@ def start(db, user, room, activity, mode):
             shuffled = list(choices)
             rng.shuffle(shuffled)
             pool[point] = {k: choices[k] for k in sorted(shuffled, key=lambda k: (k in seen, k not in wrong))}
+        all_pool_ids = [qid for choices in pool.values() for qid in choices]
+        pool_fps = _question_fingerprints(db, all_pool_ids)
+
+        def _is_similar_qid(qid_a: str, qid_b: str) -> bool:
+            fp_a, fp_b = pool_fps.get(qid_a), pool_fps.get(qid_b)
+            return bool(fp_a is not None and fp_b is not None and is_near_duplicate_question(fp_a, fp_b))
+
         try:
-            selections = allocate_initial(rules, pool, shuffle=False)
+            selections = allocate_initial(rules, pool, shuffle=False, is_similar=_is_similar_qid)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         draws = [(db.get(Question, qid), point, None) for point, ids in selections.items() for qid in ids]

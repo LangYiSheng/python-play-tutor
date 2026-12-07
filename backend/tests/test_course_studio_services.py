@@ -875,3 +875,110 @@ def test_exercises_generate_persists_usage_and_retry_preserves_it(client, db, te
     )
     assert len(direct_ids) == 1
     assert db.get(Question, direct_ids[0]).source.get("usage") == "assessment"
+
+
+def test_persist_and_existing_items_block_cross_kind_twin_and_report_requested(
+    client, db, teacher, classroom, monkeypatch
+) -> None:
+    from app.course_studio import exercise_service, exercise_store
+
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "deepseek-chat")
+    instance_id = db.info["fixture_course_instance_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == instance_id).order_by(Chapter.id))
+    mat = _sample_material(db, instance_id, chapter.id, teacher["id"])
+    kp = db.scalar(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id == chapter.id))
+
+    # 1. Persist Q3 (single-choice variable naming rule)
+    created_q3, skipped_q3 = exercise_store.persist_generated_questions(
+        db,
+        instance_id=instance_id,
+        chapter_id=chapter.id,
+        raw_questions=[
+            {
+                "type": "single",
+                "title": "变量命名规则与非法标识符",
+                "question": "下列变量名中，符合 Python 变量命名规则的是哪一个？",
+                "options": {"a": "2var", "b": "my var", "c": "class", "d": "_name"},
+                "answer": "d",
+                "explanation": "只有 _name 符合 Python 标识符命名规则。",
+                "knowledge_points": [kp.title],
+                "page": 2,
+            }
+        ],
+        page_origin={},
+    )
+    assert len(created_q3) == 1 and skipped_q3 == 0
+
+    # 2. chapter_existing_question_items exposes title, options, and answer for full-fingerprint dedup
+    existing = exercise_service.chapter_existing_question_items(db, instance_id, chapter.id)
+    q3_entry = next(it for it in existing if "符合 Python 变量命名规则" in it["stem"])
+    assert q3_entry["title"] == "变量命名规则与非法标识符"
+    assert q3_entry["options"] == ["2var", "my var", "class", "_name"]
+    assert q3_entry["answer"] == "_name"
+
+    # 3. Persisting Q7 (pseudo-choice fill twin) and a swapped-distractor MCQ twin must both be blocked
+    created_dup, skipped_dup = exercise_store.persist_generated_questions(
+        db,
+        instance_id=instance_id,
+        chapter_id=chapter.id,
+        raw_questions=[
+            {
+                "type": "fill_blank",
+                "title": "变量命名规则合法性判断",
+                "question": "在 Python 中，下列四个名称：2var、my var、_name、if，其中符合变量命名规则的是____。",
+                "options": {},
+                "answer": ["_name"],
+                "explanation": "_name 合法。",
+                "knowledge_points": [kp.title],
+                "page": 2,
+            },
+            {
+                "type": "single",
+                "title": "合法变量名判断",
+                "question": "下列标识符中，能作为合法 Python 变量名的是哪一项？",
+                "options": {"a": "2var", "b": "my var", "c": "if", "d": "_name"},
+                "answer": "d",
+                "explanation": "_name 合法。",
+                "knowledge_points": [kp.title],
+                "page": 2,
+            },
+        ],
+        page_origin={},
+    )
+    assert created_dup == [] and skipped_dup == 2
+
+    # 4. Async exercises_generate job result includes requested count alongside created count
+    def fake_chat_json(self, messages, **kwargs):
+        return (
+            {
+                "questions": [
+                    {
+                        "type": "blank",
+                        "title": "切片长度查询",
+                        "question": "在 Python 中，用于获取列表长度的内置函数是 ____()。",
+                        "answer": "len",
+                        "explanation": "len() 返回序列长度。",
+                        "knowledge_points": [kp.title],
+                        "page_number": 2,
+                    }
+                ]
+            },
+            {},
+        )
+
+    monkeypatch.setattr(studio_llm.LLMClient, "chat_json", fake_chat_json)
+    res = client.post(
+        f"/api/teacher/courses/{instance_id}/course-studio/chapters/{chapter.id}/exercises/generate",
+        json={"material_id": mat.id, "counts": {"fill_blank": 2}},
+        headers=teacher["headers"],
+    )
+    assert res.status_code == 202, res.text
+    assert course_studio_jobs.run_next(db) is True
+    snap = client.get(
+        f"/api/teacher/courses/{instance_id}/course-studio/jobs/{res.json()['id']}",
+        headers=teacher["headers"],
+    ).json()
+    assert snap["status"] == "done"
+    assert snap["result"]["requested"] == 2
+    assert snap["result"]["created"] == 1
