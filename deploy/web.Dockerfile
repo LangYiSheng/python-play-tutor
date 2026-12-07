@@ -2,8 +2,9 @@ FROM node:22.19-alpine@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889
 WORKDIR /app/frontend
 ARG VITE_TIME_ZONE=Asia/Shanghai
 ENV VITE_TIME_ZONE=$VITE_TIME_ZONE
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm ci --registry="$NPM_REGISTRY" --replace-registry-host=always --no-audit --no-fund
 COPY frontend/ ./
 COPY shared/ /app/shared/
 RUN npm run build
@@ -11,8 +12,9 @@ FROM node:22.19-alpine@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889
 WORKDIR /app/admin
 ARG VITE_TIME_ZONE=Asia/Shanghai
 ENV VITE_TIME_ZONE=$VITE_TIME_ZONE
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 COPY admin/package*.json ./
-RUN npm ci
+RUN npm ci --registry="$NPM_REGISTRY" --replace-registry-host=always --no-audit --no-fund
 COPY admin/ ./
 COPY shared/ /app/shared/
 COPY frontend/public/assets/maps/ /app/frontend/public/assets/maps/
