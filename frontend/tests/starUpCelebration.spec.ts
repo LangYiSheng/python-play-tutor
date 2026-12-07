@@ -68,7 +68,7 @@ describe("Scheme D StarUpCelebration crest", () => {
     expect(wrapper.findAll(".star-crest-stars-arc .arc-star-inner.is-new")).toHaveLength(1);
     expect(wrapper.get(".star-crest-title").text()).toBe("编程练习 · 升至 ★★★");
     expect(wrapper.get(".star-crest-sub").text()).toBe(
-      "本章星数 5 / 6★ · 还差 1★ 开启镇长考核",
+      "本章星数 5 / 6★ · 还差 1★ 开启章节考试",
     );
 
     // Transitions to leaving phase after dwell window
@@ -149,7 +149,7 @@ describe("Scheme D StarUpCelebration crest", () => {
     expect(wrapper.get(".star-up-celebration").classes()).toContain("tier-boss_unlock");
     expect(wrapper.find(".star-crest-medallion").exists()).toBe(true);
     expect(wrapper.find(".star-crest-stars-arc").exists()).toBe(false);
-    expect(wrapper.get(".star-crest-title").text()).toBe("镇长考核已开启");
+    expect(wrapper.get(".star-crest-title").text()).toBe("章节考试已开启");
     expect(wrapper.get(".star-crest-sub").text()).toBe(
       "编程练习升至 ★★★ · 本章星数 6 / 6★",
     );

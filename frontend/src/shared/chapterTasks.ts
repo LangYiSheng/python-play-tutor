@@ -142,7 +142,7 @@ export function isSideTask(
 export function taskRoleBadge(
   task: Pick<ChapterTask, "kind" | "task_role" | "required">,
 ): string {
-  if (isBossTask(task)) return "镇长考核";
+  if (isBossTask(task)) return "章节考试";
   return isMainlineTask(task) ? "主线" : "支线";
 }
 
@@ -251,10 +251,10 @@ export function requiredProgress(chapter?: TaskChapter) {
 }
 
 export const taskRoles = {
-  reading: { key: "librarian", name: "图书管理员", label: "学习资料", goal: "阅读课件拿星" },
-  objective: { key: "professor", name: "教授", label: "客观题练习", goal: "刷客观题拿星" },
-  programming: { key: "coach", name: "练习场教练", label: "编程题练习", goal: "写代码拿星" },
-  assessment: { key: "mayor", name: "镇长", label: "镇长考核", goal: "挑战镇长考核" },
+  reading: { key: "librarian", name: "图书管理员", label: "学习资料", goal: "阅读课件拿星", actionLabel: "去阅读" },
+  objective: { key: "professor", name: "教授", label: "客观题练习", goal: "刷客观题拿星", actionLabel: "去练习" },
+  programming: { key: "coach", name: "编程教练", label: "编程题练习", goal: "写代码拿星", actionLabel: "去编程" },
+  assessment: { key: "mayor", name: "镇长", label: "章节考试", goal: "挑战章节考试", actionLabel: "去考试" },
 } as const;
 
 export const taskKinds = Object.keys(taskRoles) as TaskKind[];
@@ -278,7 +278,7 @@ export function chapterRequirements(chapter?: TaskChapter) {
       earnedStars: summary.earned,
       thresholdStars: summary.threshold,
       kinds: ["assessment"] as TaskKind[],
-      summary: "镇长考核更新题待补答",
+      summary: "章节考试更新题待补答",
     };
   }
   const completed = summary.chapterCleared;
@@ -299,9 +299,9 @@ export function chapterRequirements(chapter?: TaskChapter) {
   let text = "";
   if (!completed) {
     if (!summary.bossUnlocked && summary.threshold > summary.earned) {
-      text = `再集 ${summary.threshold - summary.earned} 颗星解锁${summary.bossTotal > 0 ? "镇长考核" : "下一章"}`;
+      text = `再集 ${summary.threshold - summary.earned} 颗星解锁${summary.bossTotal > 0 ? "章节考试" : "下一章"}`;
     } else if (summary.bossTotal > 0 && !summary.bossCompleted) {
-      text = summary.bossPendingGrading ? "等待镇长考核批改" : "镇长考核";
+      text = summary.bossPendingGrading ? "等待章节考试批改" : "章节考试";
     }
   }
   return {
@@ -366,10 +366,10 @@ export function companionGoalText(
     return `${who}在图书馆等你，读课件可拿星`;
   }
   if (kind === "objective") {
-    return `${who}在工坊等你，做练习拿星星`;
+    return `${who}在练习屋等你，做练习拿星星`;
   }
   if (kind === "programming") {
-    return `${who}在编程屋等你，写代码拿星星`;
+    return `${who}在编程实验室等你，写代码拿星星`;
   }
   if (options.pendingAmendmentCount !== undefined) {
     return options.pendingAmendmentCount > 0

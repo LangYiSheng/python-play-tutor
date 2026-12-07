@@ -23,7 +23,7 @@ afterEach(() => {
 describe("learning goals and character assistant", () => {
   it("does not reserve paper-action space for an empty conditional practice slot", async () => {
     const { pinia } = setup(), showActions = ref(false);
-    const wrapper = mount(LearningSupportPanel, { props: { allowed: false, roleName: "练习场教练", goals: [], questionOutline: [{ id: "q1", title: "第一题" }] },
+    const wrapper = mount(LearningSupportPanel, { props: { allowed: false, roleName: "编程教练", goals: [], questionOutline: [{ id: "q1", title: "第一题" }] },
       slots: { "question-actions": () => [h(Fragment, null, [h(Text, "  "), showActions.value ? h("button", "提交试卷") : h(Comment), null])] }, global: { plugins: [pinia] } });
     await wrapper.findAll('[role="tab"]').find(tab => tab.text() === "快速跳转")!.trigger("click");
     expect(wrapper.find(".support-question-actions").exists()).toBe(false);
@@ -37,7 +37,7 @@ describe("learning goals and character assistant", () => {
   it("keeps question navigation and paper actions together without revealing unsubmitted correctness", async () => {
     const { pinia } = setup();
     const get = vi.spyOn(api, "get"), post = vi.spyOn(api, "post");
-    const wrapper = mount(LearningSupportPanel, { props: { allowed: false, roleName: "练习场教练", goals: [], currentQuestionId: "q2", questionOutline: [
+    const wrapper = mount(LearningSupportPanel, { props: { allowed: false, roleName: "编程教练", goals: [], currentQuestionId: "q2", questionOutline: [
       { id: "q1", title: "第一题", state: "answered" }, { id: "q2", title: "第二题", state: "unanswered" },
     ] }, slots: { "question-actions": '<button>提交试卷</button>' }, global: { plugins: [pinia] } });
     const tabs = wrapper.findAll('[role="tab"]');

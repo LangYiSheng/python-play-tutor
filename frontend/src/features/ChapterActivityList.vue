@@ -178,7 +178,7 @@ const chapters = computed(() =>
         progress = {
           value: done,
           max: Math.max(1, tasks.length),
-          label: `${chapter.title}镇长考核进度`,
+          label: `${chapter.title}章节考试进度`,
           completed: tasks.length > 0 && done === tasks.length && reopened === 0,
         };
       } else {

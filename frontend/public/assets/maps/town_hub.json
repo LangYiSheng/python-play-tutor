@@ -18483,7 +18483,7 @@
             {
               "name": "label",
               "type": "string",
-              "value": "镇长办公室"
+              "value": "镇长考场"
             },
             {
               "name": "sprite",
@@ -19578,7 +19578,7 @@
             {
               "name": "label",
               "type": "string",
-              "value": "教学工坊"
+              "value": "练习屋"
             },
             {
               "name": "sprite",
@@ -20992,7 +20992,7 @@
             {
               "name": "label",
               "type": "string",
-              "value": "练习会馆"
+              "value": "编程实验室"
             },
             {
               "name": "sprite",

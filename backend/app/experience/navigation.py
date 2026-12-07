@@ -40,9 +40,9 @@ def _landmarks_for_chapter(chapter: Chapter | None) -> list[dict]:
         {"key": "crystal_pillar", "label": "传送晶柱", "description": "广场中央章节传送晶柱"},
         {"key": "east_gate", "label": f"{exit_edge}出口", "description": "通往下一章的关卡出口"},
         {"key": "library", "label": "小镇图书馆", "description": "图书管理员 · 阅读资料"},
-        {"key": "workshop", "label": "教学工坊", "description": "教授 · 客观题与互动练习"},
-        {"key": "arena", "label": "练习会馆", "description": "教练 · 编程题实战"},
-        {"key": "mayor_hall", "label": "镇长办公室", "description": "镇长 · 章节测验"},
+        {"key": "workshop", "label": "练习屋", "description": "教授 · 客观题与互动练习"},
+        {"key": "arena", "label": "编程实验室", "description": "编程教练 · 编程题实战"},
+        {"key": "mayor_hall", "label": "镇长考场", "description": "镇长 · 章节考试"},
     ]
 
 

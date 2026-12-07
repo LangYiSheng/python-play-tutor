@@ -124,15 +124,15 @@ export function celebrateStarUp(
   let subtitle: string;
 
   if (bossUnlocked) {
-    title = "镇长考核已开启";
+    title = "章节考试已开启";
     if (chapterEarned !== undefined && chapterThreshold !== undefined && chapterThreshold > 0) {
       subtitle = starImproved
         ? `${activityLabel}升至 ${litText} · 本章星数 ${chapterEarned} / ${chapterThreshold}★`
-        : `本章星数 ${chapterEarned} / ${chapterThreshold}★ · 可前往镇长办公室开考`;
+        : `本章星数 ${chapterEarned} / ${chapterThreshold}★ · 可前往镇长考场开考`;
     } else if (starImproved) {
-      subtitle = `${activityLabel}升至 ${litText} · 可前往镇长办公室开考`;
+      subtitle = `${activityLabel}升至 ${litText} · 可前往镇长考场开考`;
     } else {
-      subtitle = "本章星数已达门槛 · 可前往镇长办公室开考";
+      subtitle = "本章星数已达门槛 · 可前往镇长考场开考";
     }
   } else {
     const verb = prevStars === 0 && stars < maxStars ? "获得" : "升至";
@@ -140,7 +140,7 @@ export function celebrateStarUp(
     if (chapterEarned !== undefined && chapterThreshold !== undefined && chapterThreshold > 0) {
       if (chapterEarned < chapterThreshold) {
         const diff = chapterThreshold - chapterEarned;
-        const targetLabel = payload.hasBoss === false ? "下一章" : "镇长考核";
+        const targetLabel = payload.hasBoss === false ? "下一章" : "章节考试";
         subtitle = `本章星数 ${chapterEarned} / ${chapterThreshold}★ · 还差 ${diff}★ 开启${targetLabel}`;
       } else {
         subtitle = `本章星数 ${chapterEarned} / ${chapterThreshold}★${stars >= maxStars ? " · 本项已满星" : ""}`;

@@ -13,7 +13,7 @@ import { CharacterPreview } from "./character-preview";
 
 export interface CharacterAsset { id:string; kind:"portrait"|"sprite"; name:string; url:string; frame_width?:number; frame_height?:number }
 interface Role { key: string; revision: number; name: string; persona: string; portrait:CharacterAsset; sprite:CharacterAsset }
-const roles:Record<string,string> = {librarian:"学习资料 · 图书馆",professor:"客观题练习 · 教学工坊",coach:"编程题练习 · 练习会馆",mayor:"测验 · 镇长办公室"};
+const roles:Record<string,string> = {librarian:"学习资料 · 图书馆",professor:"客观题练习 · 练习屋",coach:"编程题练习 · 编程实验室",mayor:"章节考试 · 镇长考场"};
 
 function EditRole({role,assets,done}: {role:Role; assets:CharacterAsset[]; done:(saved:boolean)=>void}) {
   const [name,setName]=useState(role.name), [persona,setPersona]=useState(role.persona);

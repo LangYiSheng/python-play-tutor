@@ -414,7 +414,7 @@ const primaryAction = computed<{ request: NavigationRequest; label: string } | n
       tracked.value.priority === "amendment"
         ? "前往补答更新题"
         : tracked.value.priority === "boss"
-          ? "前往镇长办公室参加考核"
+          ? "前往镇长考场参加考试"
           : "立即寻路前往";
     return {
       request: { target: tracked.value.target, chapterId: tracked.value.chapter.id },
@@ -448,7 +448,7 @@ const CHECKLIST_LABELS: Record<TaskKind, string> = {
   reading: "课件阅读",
   objective: "客观题练习",
   programming: "编程题练习",
-  assessment: "镇长考核",
+  assessment: "章节考试",
 };
 
 const checklistItems = computed<ChecklistItem[]>(() => {

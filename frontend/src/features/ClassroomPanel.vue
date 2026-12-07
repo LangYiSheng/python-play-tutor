@@ -166,7 +166,7 @@
                     <span>老师尚未开放课程章节，可以先在青松学镇四处看看。</span>
                   </p>
                   <p v-else class="classroom-goal-text">
-                    <span>继续完成本章课件阅读、练习与镇长考核，逐步点亮全部章节。</span>
+                    <span>继续完成本章课件阅读、练习与章节考试，逐步点亮全部章节。</span>
                   </p>
                 </div>
                 <button

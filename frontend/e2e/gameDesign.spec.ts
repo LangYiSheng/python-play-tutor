@@ -519,7 +519,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await approach(page, "开始练习", setup.ids.activity["ch1-practice"]!);
   await expect(panel(page).locator(".question-body")).toBeVisible();
   await shell(page, "练习", practiceCards, baseline);
-  await assistantTab(page, "练习场教练");
+  await assistantTab(page, "编程教练");
   await panel(page).getByRole("tab", { name: "题目列表", exact: true }).click();
   const radios = panel(page).getByRole("radio");
   expect(await radios.count()).toBeGreaterThan(1);
@@ -540,7 +540,7 @@ test("seven game workspaces share the real shell, controls and readable 100–20
   await expect(panel(page).locator('input[type="radio"]:checked')).toHaveValue(draftAnswer);
   await reachable(panel(page).getByRole("radio").nth(1));
   await reachable(panel(page).getByRole("button", { name: "提交本题", exact: true }));
-  await assistantTab(page, "练习场教练");
+  await assistantTab(page, "编程教练");
   await noHorizontalOverflow(page);
   await shot(page, info, "08-practice-200-percent");
   await sameCanvas(page, canvas);

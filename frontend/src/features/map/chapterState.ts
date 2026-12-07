@@ -397,7 +397,7 @@ function venueTaskInfo(
       subtitle: "镇长接待与学习里程碑总览",
       shortSub: "镇长接待",
       lockReason: "",
-      details: [{ name: "镇长考核", text: "本章无考核" }],
+      details: [{ name: "章节考试", text: "本章无考试" }],
     };
   }
   const reopened = items.filter((t) => t.reopened).length;
@@ -411,10 +411,10 @@ function venueTaskInfo(
       status: "locked",
       badgeText: "",
       badgeIcon: "lock",
-      subtitle: "单元测验 · 未开放",
+      subtitle: "章节考试 · 未开放",
       shortSub: "未开放",
       lockReason: "",
-      details: [{ name: "镇长考核", text: "未开放" }],
+      details: [{ name: "章节考试", text: "未开放" }],
     };
   }
   if (reopened > 0) {
@@ -423,10 +423,10 @@ function venueTaskInfo(
       status: "retry",
       badgeText: "补答",
       badgeIcon: "alertCircle",
-      subtitle: `镇长考核有 ${reopened} 份更新题待补答`,
-      shortSub: "测验待补答",
+      subtitle: `章节考试有 ${reopened} 份更新题待补答`,
+      shortSub: "考试待补答",
       lockReason: "",
-      details: [{ name: "镇长考核", text: `待补答（${reopened} 份）` }],
+      details: [{ name: "章节考试", text: `待补答（${reopened} 份）` }],
     };
   }
   if (allPassed) {
@@ -435,10 +435,10 @@ function venueTaskInfo(
       status: "done",
       badgeText: "",
       badgeIcon: "check",
-      subtitle: "镇长考核 · 已通过",
-      shortSub: "考核已通过",
+      subtitle: "章节考试 · 已通过",
+      shortSub: "考试已通过",
       lockReason: "",
-      details: [{ name: "镇长考核", text: "已通过" }],
+      details: [{ name: "章节考试", text: "已通过" }],
     };
   }
   if (anyHandedIn) {
@@ -446,10 +446,10 @@ function venueTaskInfo(
       icon: "shield",
       status: "in_progress",
       badgeText: "待批",
-      subtitle: "镇长考核 · 已交卷待批改",
+      subtitle: "章节考试 · 已交卷待批改",
       shortSub: "已交卷待批",
       lockReason: "",
-      details: [{ name: "镇长考核", text: "已交卷待批改" }],
+      details: [{ name: "章节考试", text: "已交卷待批改" }],
     };
   }
   if (bossUnlocked) {
@@ -458,26 +458,26 @@ function venueTaskInfo(
       status: "in_progress",
       badgeText: "",
       badgeIcon: "shield",
-      subtitle: "镇长考核 · 可发起挑战",
-      shortSub: "可挑战考核",
+      subtitle: "章节考试 · 可开始考试",
+      shortSub: "可开始考试",
       lockReason: "",
-      details: [{ name: "镇长考核", text: "已解锁 · 可挑战" }],
+      details: [{ name: "章节考试", text: "已解锁 · 可考试" }],
     };
   }
   const thresholdHint =
     items[0]?.lock_reason ||
     (summary && summary.threshold > 0
-      ? `集齐 ${summary.threshold} 颗星后解锁镇长考核`
-      : "尚未达到考核门槛");
+      ? `集齐 ${summary.threshold} 颗星后解锁章节考试`
+      : "尚未达到考试门槛");
   return {
     icon: "shield",
     status: "locked",
     badgeText: "",
     badgeIcon: "lock",
-    subtitle: "镇长考核 · 未达星数门槛",
+    subtitle: "章节考试 · 未达星数门槛",
     shortSub: "未达门槛",
     lockReason: thresholdHint,
-    details: [{ name: "镇长考核", text: "未达星数门槛" }],
+    details: [{ name: "章节考试", text: "未达星数门槛" }],
   };
 }
 

@@ -71,7 +71,7 @@ function setup() {
         task("objective", "extra", { task_role: "optional", required: false, stars: 0 }),
         task("assessment", "boss-1", {
           locked: true,
-          lock_reason: "本章还差 3 颗星解锁镇长考核",
+          lock_reason: "本章还差 3 颗星解锁章节考试",
         }),
       ],
     }),
@@ -97,7 +97,14 @@ it("partitions journal into mainline/side/boss sections, supports star filters, 
 
   // Star progress slot & 3 grouped sections (concise titles without parenthetical clutter)
   const sectionHeadings = w.findAll(".journal-checklist h4").map((node) => node.text());
-  expect(sectionHeadings).toEqual(["主线3 项", "支线1 项", "镇长考核"]);
+  expect(sectionHeadings).toEqual(["主线3 项", "支线1 项", "章节考试"]);
+  expect(w.findAll(".journal-checklist .town-secondary span").map((node) => node.text())).toEqual([
+    "去练习",
+    "去练习",
+    "去编程",
+    "去练习",
+    "去考试",
+  ]);
   expect(w.text()).not.toContain("主线（决定门槛）");
   expect(w.text()).not.toContain("支线（额外星）");
   expect(w.text()).not.toContain("Boss 组");
@@ -108,7 +115,7 @@ it("partitions journal into mainline/side/boss sections, supports star filters, 
   expect(w.text()).toContain("3 / 6 ★");
   expect(w.text()).toContain("寻找下一颗星");
   expect(w.get(".journal-next-star-copy span").text()).toBe(
-    "自动带你去教学工坊找教授，刷「活动 a」即可拿星",
+    "自动带你去练习屋找教授，刷「活动 a」即可拿星",
   );
   expect(w.text()).toContain("需先通关前置章节");
   const progress = w.get('progress[aria-label="本章星数进度"]').element as HTMLProgressElement;
@@ -209,7 +216,7 @@ it("displays Scheme B radial progress ring across collecting, boss_ready, cleare
   expect(hud.get(".hud-b-progress").attributes("stroke-dasharray")).toBe("113.1");
   expect(hud.get(".hud-b-progress").attributes("stroke-dashoffset")).toBe("56.5");
   expect(hud.get(".hud-b-eyebrow").text()).toBe("第 1 章 · 收集星星");
-  expect(hud.get(".quest-next").text()).toBe("教授在工坊等你，做练习拿星星");
+  expect(hud.get(".quest-next").text()).toBe("教授在练习屋等你，做练习拿星星");
 
   const previewBoss = session.taskChapters[0]!.tasks.find((task) => task.kind === "assessment")!;
   previewBoss.locked = false;
@@ -331,7 +338,7 @@ it("expands and collapses the Scheme B mini checklist drawer, guides to clicked 
   expect(items.map((el) => el.get(".mini-task-name").text())).toEqual([
     "客观题练习 · 教授",
     "编程题练习 · 教练",
-    "镇长考核 · 镇长",
+    "章节考试 · 镇长",
   ]);
   expect(items[1]!.get(".mini-task-meta").text()).toBe("☆☆☆");
   expect(items[2]!.get(".mini-task-meta").text()).toBe("6★开启");
@@ -430,9 +437,9 @@ it("uses the platform role name in goals, journal navigation and unlock dialogue
   };
   const journal = mount(QuestJournal, { global });
   const hud = mount(GameHUD, { global });
-  expect(journal.get(".journal-goal").text()).toContain("林老师在工坊等你，做练习拿星星");
-  expect(journal.get(".journal-checklist .town-secondary").text()).toBe("前往林老师");
-  expect(hud.get(".quest-next").text()).toBe("林老师在工坊等你，做练习拿星星");
+  expect(journal.get(".journal-goal").text()).toContain("林老师在练习屋等你，做练习拿星星");
+  expect(journal.get(".journal-checklist .town-secondary").text()).toBe("去练习");
+  expect(hud.get(".quest-next").text()).toBe("林老师在练习屋等你，做练习拿星星");
   await journal.get(".journal-checklist .town-secondary").trigger("click");
   expect(session.navigationTarget).toEqual({ target: "professor", chapterId: 1 });
 
@@ -547,13 +554,13 @@ it("aligns next_star_recommendation npc_key strictly to librarian/professor/coac
   expect(goalsCoach[0]).toMatchObject({
     kind: "programming",
     target: "coach",
-    title: "教练在编程屋等你，写代码拿星星",
+    title: "教练在编程实验室等你，写代码拿星星",
   });
   session.taskChapters = [chapterWithCoach];
   const journalCoach = mount(QuestJournal, { global });
   expect(journalCoach.get(".journal-next-star").text()).toContain("寻找下一颗星");
   expect(journalCoach.get(".journal-next-star-copy span").text()).toBe(
-    "自动带你去练习会馆找教练，完成「活动 prog-1」即可拿星",
+    "自动带你去编程实验室找教练，完成「活动 prog-1」即可拿星",
   );
   expect(journalCoach.get(".journal-next-star").text()).not.toContain("前往教练处完成编程题冲星");
   expect(journalCoach.get(".journal-next-star button").text()).toBe("自动带路");
@@ -631,6 +638,7 @@ it("renders warm auto-find next-star guidance across reading, inline quiz, objec
     "自动带你去图书馆找馆长，阅读《变量与表达式》即可拿星",
   );
   expect(journal.get(".journal-next-star > .town-secondary span").text()).toBe("自动带路");
+  expect(journal.get(".journal-checklist .town-secondary span").text()).toBe("去阅读");
 
   Object.assign(session.taskChapters[0]!.tasks[0]!, {
     stars: 1, current: 4, inline_exercise_answered: 1, inline_exercise_correct: 0,
@@ -679,7 +687,7 @@ it("renders warm auto-find next-star guidance across reading, inline quiz, objec
   ];
   await journal.vm.$nextTick();
   expect(journal.get(".journal-next-star-copy span").text()).toBe(
-    "自动带你去教学工坊找教授，刷「分支语句随堂练」即可拿星",
+    "自动带你去练习屋找教授，刷「分支语句随堂练」即可拿星",
   );
   expect(journal.get(".journal-next-star").text()).not.toContain("开启新一轮练习");
   await journal.get(".journal-next-star > .town-secondary").trigger("click");
@@ -704,13 +712,14 @@ it("renders warm auto-find next-star guidance across reading, inline quiz, objec
   ];
   await journal.vm.$nextTick();
   expect(journal.get(".journal-next-star-copy span").text()).toBe(
-    "星星已集齐，自动带你去镇长办公室开启章节考核",
+    "星星已集齐，自动带你去镇长考场开启章节考试",
   );
   await journal.get(".journal-next-star > .town-secondary").trigger("click");
   expect(session.navigationTarget).toEqual({ target: "mayor", chapterId: 72 });
   session.taskChapters[0]!.tasks[1]!.reopened = true;
   await journal.vm.$nextTick();
-  expect(journal.get(".journal-next-star-copy span").text()).toContain("镇长办公室补答");
+  expect(journal.get(".journal-next-star-copy span").text()).toContain("镇长考场补答");
+  expect(journal.get(".journal-checklist--boss .town-secondary span").text()).toBe("去补答");
 
   journal.unmount();
 });

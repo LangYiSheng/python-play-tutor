@@ -77,8 +77,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -101,7 +101,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -113,7 +113,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -227,8 +227,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 32,
@@ -251,7 +251,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -263,7 +263,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -388,8 +388,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -412,7 +412,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -424,7 +424,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -538,8 +538,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 36,
@@ -562,7 +562,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -574,7 +574,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -721,8 +721,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -745,7 +745,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -757,7 +757,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -882,8 +882,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 26,
@@ -906,7 +906,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -918,7 +918,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1043,8 +1043,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 34,
@@ -1067,7 +1067,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1079,7 +1079,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1226,8 +1226,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -1250,7 +1250,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1262,7 +1262,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1387,8 +1387,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -1411,7 +1411,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1423,7 +1423,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1537,8 +1537,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -1561,7 +1561,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1573,7 +1573,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1711,8 +1711,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 38,
@@ -1735,7 +1735,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1747,7 +1747,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -1894,8 +1894,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 32,
@@ -1918,7 +1918,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -1930,7 +1930,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2066,8 +2066,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -2090,7 +2090,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2102,7 +2102,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2216,8 +2216,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 32,
@@ -2240,7 +2240,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2252,7 +2252,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2399,8 +2399,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -2423,7 +2423,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2435,7 +2435,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2560,8 +2560,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -2584,7 +2584,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2596,7 +2596,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2732,8 +2732,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 34,
@@ -2756,7 +2756,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2768,7 +2768,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -2915,8 +2915,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -2939,7 +2939,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -2951,7 +2951,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3076,8 +3076,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 26,
@@ -3100,7 +3100,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3112,7 +3112,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3226,8 +3226,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -3250,7 +3250,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3262,7 +3262,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3411,8 +3411,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 24,
@@ -3435,7 +3435,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3447,7 +3447,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3572,8 +3572,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -3596,7 +3596,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3608,7 +3608,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3733,8 +3733,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -3757,7 +3757,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3769,7 +3769,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -3883,8 +3883,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -3907,7 +3907,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -3919,7 +3919,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4066,8 +4066,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -4090,7 +4090,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4102,7 +4102,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4227,8 +4227,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -4251,7 +4251,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4263,7 +4263,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4377,8 +4377,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -4401,7 +4401,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4413,7 +4413,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4560,8 +4560,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -4584,7 +4584,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4596,7 +4596,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4721,8 +4721,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 26,
@@ -4745,7 +4745,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4757,7 +4757,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -4871,8 +4871,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 26,
@@ -4895,7 +4895,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -4907,7 +4907,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5034,8 +5034,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -5058,7 +5058,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5070,7 +5070,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5206,8 +5206,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 28,
@@ -5230,7 +5230,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5242,7 +5242,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5367,8 +5367,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 26,
@@ -5391,7 +5391,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5403,7 +5403,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5517,8 +5517,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 42,
@@ -5541,7 +5541,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5553,7 +5553,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5700,8 +5700,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -5724,7 +5724,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5736,7 +5736,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -5861,8 +5861,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -5885,7 +5885,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -5897,7 +5897,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6022,8 +6022,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -6046,7 +6046,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6058,7 +6058,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6205,8 +6205,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 30,
@@ -6229,7 +6229,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6241,7 +6241,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6377,8 +6377,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -6401,7 +6401,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6413,7 +6413,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6527,8 +6527,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 42,
@@ -6551,7 +6551,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6563,7 +6563,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6712,8 +6712,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 38,
@@ -6736,7 +6736,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6748,7 +6748,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -6873,8 +6873,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 20,
@@ -6897,7 +6897,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -6909,7 +6909,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7045,8 +7045,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 16,
@@ -7069,7 +7069,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7081,7 +7081,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7195,8 +7195,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -7219,7 +7219,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7231,7 +7231,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7378,8 +7378,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 20,
@@ -7402,7 +7402,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7414,7 +7414,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7550,8 +7550,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 16,
@@ -7574,7 +7574,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7586,7 +7586,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7700,8 +7700,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 22,
@@ -7724,7 +7724,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7736,7 +7736,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -7883,8 +7883,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 20,
@@ -7907,7 +7907,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -7919,7 +7919,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -8055,8 +8055,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 32,
@@ -8079,7 +8079,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -8091,7 +8091,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {
@@ -8216,8 +8216,8 @@
             {
               "id": "mayor_hall",
               "object_name": "building_mayor_hall",
-              "label": "镇长办公室",
-              "purpose": "接待学子、发布本章学习里程碑，并主持本章综合单元测验。",
+              "label": "镇长考场",
+              "purpose": "接待学子、发布本章学习里程碑，并主持本章章节考试。",
               "core": true,
               "anchor": {
                 "x": 16,
@@ -8240,7 +8240,7 @@
             {
               "id": "workshop",
               "object_name": "building_workshop",
-              "label": "教学工坊",
+              "label": "练习屋",
               "purpose": "围绕易混语法与边界情形开展概念辨析、跟踪推演与客观巩固练习。",
               "core": true,
               "anchor": {
@@ -8252,7 +8252,7 @@
             {
               "id": "arena",
               "object_name": "building_arena",
-              "label": "练习会馆",
+              "label": "编程实验室",
               "purpose": "在浏览器内编写 Python 代码、运行公开测试样例并提交实战作业。",
               "core": true,
               "anchor": {

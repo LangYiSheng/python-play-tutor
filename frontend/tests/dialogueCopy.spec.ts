@@ -290,8 +290,8 @@ describe("HUD Style 4 companion guidance copy", () => {
       id: "reading", kind: "reading", title: "课件", stars: 1, inline_exercise_total: 4,
       inline_exercise_answered: 1, inline_exercise_correct: 0,
     }) })).toContain("继续阅读并订正随堂小测");
-    expect(companionGoalText("objective")).toBe("教授在工坊等你，做练习拿星星");
-    expect(companionGoalText("programming")).toBe("教练在编程屋等你，写代码拿星星");
+    expect(companionGoalText("objective")).toBe("教授在练习屋等你，做练习拿星星");
+    expect(companionGoalText("programming")).toBe("教练在编程实验室等你，写代码拿星星");
     expect(companionGoalText("assessment")).toBe("镇长备好了章节测验，随时可考");
     expect(companionGoalText("assessment", { pendingGrading: true })).toBe(
       "镇长正在批阅测验，稍候查看结果",
@@ -341,8 +341,8 @@ describe("HUD Style 4 companion guidance copy", () => {
     });
     const goals = chapterGoals([chapter]);
     expect(goals.map((g) => g.title)).toEqual([
-      "教授在工坊等你，做练习拿星星",
-      "教练在编程屋等你，写代码拿星星",
+      "教授在练习屋等你，做练习拿星星",
+      "教练在编程实验室等你，写代码拿星星",
     ]);
     for (const g of goals) {
       expect(g.title).not.toContain("拜访教授");

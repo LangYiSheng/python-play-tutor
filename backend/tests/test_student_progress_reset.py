@@ -244,7 +244,7 @@ def test_later_activity_access_and_previous_gate_respect_override(dev_client, cl
     db.commit()
     activity_url = f"/api/activities/{later.id}?classroom_id={cid}"
     blocked = dev_client.get(activity_url, headers=headers)
-    assert blocked.status_code == 403 and "章节考核" in blocked.json()["detail"]
+    assert blocked.status_code == 403 and "章节考试" in blocked.json()["detail"]
     jump = dev_client.post("/api/dev/experience/chapter", headers=headers,
                            json={"classroom_id": cid, "chapter_id": third.id})
     assert jump.status_code == 200

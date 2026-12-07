@@ -159,7 +159,7 @@ function workspaceTitle(workspace?: Workspace) {
   return titles[workspace.kind];
 }
 const title = computed(() => session.workspace?.kind === "practice" && practiceKind.value === "assessment"
-  ? "镇长考核" : workspaceTitle(session.workspace));
+  ? "章节考试" : workspaceTitle(session.workspace));
 const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
 const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>

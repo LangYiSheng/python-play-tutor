@@ -72,10 +72,10 @@ const EDGE_LABELS: Record<"north" | "south" | "east" | "west", string> = {
 };
 
 const CORE_BUILDING_LABELS: Record<string, string> = {
-  mayor_hall: "镇长大厅",
+  mayor_hall: "镇长考场",
   library: "小镇图书馆",
-  workshop: "编程工坊",
-  arena: "测验演武场",
+  workshop: "练习屋",
+  arena: "编程实验室",
 };
 
 const SCALE_BUCKET_LABELS: Record<string, string> = {
@@ -138,7 +138,7 @@ function buildPinsFromCompiled(compiled: ChapterCompiledMap | null): LandmarkPin
     if (!b.core) continue;
     pins.push({
       id: `building-${b.id}`,
-      label: b.label || CORE_BUILDING_LABELS[b.id] || b.id,
+      label: CORE_BUILDING_LABELS[b.id] || b.label || b.id,
       x: b.anchor.x,
       y: b.anchor.y,
       tone: "core",
@@ -196,10 +196,10 @@ function buildFixedHubPins(townMeta: Record<string, unknown> | null): LandmarkPi
   const meta = townMeta as FixedTownMetaLike | null;
   if (!meta || !Array.isArray(meta.buildings)) {
     return [
-      { id: "building-mayor_hall", label: "镇长大厅", x: 28, y: 15, tone: "core" },
+      { id: "building-mayor_hall", label: "镇长考场", x: 28, y: 15, tone: "core" },
       { id: "building-library", label: "小镇图书馆", x: 12, y: 23, tone: "core" },
-      { id: "building-workshop", label: "编程工坊", x: 43, y: 22, tone: "core" },
-      { id: "building-arena", label: "测验演武场", x: 36, y: 34, tone: "core" },
+      { id: "building-workshop", label: "练习屋", x: 43, y: 22, tone: "core" },
+      { id: "building-arena", label: "编程实验室", x: 36, y: 34, tone: "core" },
       { id: "teleport_shrine", label: "传送晶柱", x: 32, y: 21, tone: "shrine" },
       { id: "chapter_entry", label: "南门入口", x: 28, y: 42, tone: "gate" },
       { id: "chapter_exit", label: "东门出口", x: 54, y: 27, tone: "gate" },
@@ -911,7 +911,7 @@ export function ChapterMapDialog({
                     <div className="col-span-2">
                       <dt className="text-muted-foreground">核心教学场馆</dt>
                       <dd className="mt-0.5 font-medium text-foreground">
-                        镇长大厅、小镇图书馆、编程工坊、测验演武场
+                        镇长考场、小镇图书馆、练习屋、编程实验室
                       </dd>
                     </div>
                   </dl>

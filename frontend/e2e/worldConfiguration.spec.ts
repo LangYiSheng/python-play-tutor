@@ -52,10 +52,10 @@ const definition = JSON.parse(readFileSync(
   new URL("../../shared/world/world.json", import.meta.url), "utf8",
 )) as Definition;
 const buildingNames: Record<string, string> = {
-  mayor_hall: "镇长办公室",
+  mayor_hall: "镇长考场",
   library: "小镇图书馆",
-  workshop: "教学工坊",
-  arena: "练习会馆",
+  workshop: "练习屋",
+  arena: "编程实验室",
   cottage_north: "松岚小屋",
   cottage_west: "书香小屋",
   cottage_south: "花篱小屋",

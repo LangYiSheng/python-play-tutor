@@ -61,11 +61,11 @@
         </div>
         <p class="amendment-banner-body">
           {{ amendmentChapterLabel }}「{{ activePendingAmendment.chapter_title }}」测验有
-          {{ activePendingAmendment.pending_question_count }} 道题更新，已为你直达该章镇长办公室补答变更内容；你后续章节的星级与解锁进度均已完整保留。
+          {{ activePendingAmendment.pending_question_count }} 道题更新，已为你直达该章镇长考场补答变更内容；你后续章节的星级与解锁进度均已完整保留。
         </p>
         <div class="amendment-banner-actions">
           <button type="button" class="primary" @click="goToPendingAmendment">
-            <GameIcon name="shield" /><span>前往镇长办公室补答</span>
+            <GameIcon name="shield" /><span>前往镇长考场补答</span>
           </button>
           <button type="button" class="town-secondary" @click="dismissAmendmentBanner">
             知道了

@@ -41,23 +41,23 @@
   <thead>
     <tr>
       <th align="center" width="25%">📚 小镇图书馆 · 图书管理员</th>
-      <th align="center" width="25%">🧪 教学工坊 · 教授</th>
-      <th align="center" width="25%">💻 练习会馆 · 练习场教练</th>
-      <th align="center" width="25%">🏛️ 镇长办公室 · 镇长</th>
+      <th align="center" width="25%">🧪 练习屋 · 教授</th>
+      <th align="center" width="25%">💻 编程实验室 · 编程教练</th>
+      <th align="center" width="25%">🏛️ 镇长考场 · 镇长</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td align="center"><img src="frontend/public/assets/pixel/portraits/galgame/librarian_doc.png" width="132" alt="图书管理员" /></td>
       <td align="center"><img src="frontend/public/assets/pixel/portraits/galgame/professor.png" width="132" alt="教授" /></td>
-      <td align="center"><img src="frontend/public/assets/pixel/portraits/galgame/arena_guard.png" width="132" alt="练习场教练" /></td>
+      <td align="center"><img src="frontend/public/assets/pixel/portraits/galgame/arena_guard.png" width="132" alt="编程教练" /></td>
       <td align="center"><img src="frontend/public/assets/pixel/portraits/galgame/mayor_py.png" width="132" alt="镇长" /></td>
     </tr>
     <tr>
       <td><b>资料答疑助教</b><br/>陪你读课件与讲义，结合当前页码通俗讲清概念，并标出参考出处。</td>
       <td><b>客观与交互题助教</b><br/>看懂你选了什么、卡在哪里，用生活小例子和追问帮你理顺思路。</td>
       <td><b>编程练习助教</b><br/>读懂你的代码草稿与报错，点出逻辑疑点；绝不直接代写完整答案。</td>
-      <td><b>章节测验主持</b><br/>负责单元测验与成长记录；测验期间自动关闭 AI，公平验收学习成果。</td>
+      <td><b>章节考试主持</b><br/>负责章节考试与成长记录；考试期间自动关闭 AI，公平验收学习成果。</td>
     </tr>
   </tbody>
 </table>
@@ -84,13 +84,13 @@
 
 在像素绘本风格的 **青松学镇** 里，学习不再是冷冰冰的表单页面：
 
-- 🗺️ **自由探索的四馆校园**：以星松广场为中心，漫步前往图书馆、教学工坊、练习会馆和镇长办公室；还能逛逛松岚、书香、花篱、听涛四座小屋，去东北菜圃、西北飞瀑矿洞和东南镜湖栈桥吹吹风。
+- 🗺️ **自由探索的四馆校园**：以星松广场为中心，漫步前往图书馆、练习屋、编程实验室和镇长考场；还能逛逛松岚、书香、花篱、听涛四座小屋，去东北菜圃、西北飞瀑矿洞和东南镜湖栈桥吹吹风。
 - 🌦️ **晨昼暮夜 & 晴雨变换**：跟随现实时间自然流转清晨、晴昼、黄昏、星夜与细雨，亮起暖黄路灯与萤火虫；想看哪个时辰或天气，在设置里随时切换。
 - 💬 **鲜活不重样的镇民与小动物**：
   - 四位教学角色会根据你的真实进度与天气说出不同的问候和反馈，还能找他们听几句**学习小贴士**或**学镇趣闻**。
   - 路上有 6 位散步镇民、2 位菜圃农人，随时打招呼听听不一样的日常闲聊。
   - 广场打盹的橘猫团子 🐱、书香巷的花猫墨墨、菜圃小白兔 🐰、草甸棕兔和瀑布旁的林间赤狐 🦊 都可以互动撸一撸！
-  - 还有 16 处户外小彩蛋：投币会冒出《Python 之禅》与编程签文的**星松许愿泉井**、轻碰会响的**风铃晶柱**、暖烘烘的**工坊篝火**、**露天书架**、**鲜果摊**与各种神秘**信箱**。
+  - 还有 16 处户外小彩蛋：投币会冒出《Python 之禅》与编程签文的**星松许愿泉井**、轻碰会响的**风铃晶柱**、暖烘烘的**练习屋篝火**、**露天书架**、**鲜果摊**与各种神秘**信箱**。
 - 📖 **清爽顺手的学习小工具**：
   - 课件原页阅读，带逐句同步字幕和语音伴学 🎧
   - 做错题自动补一道同知识点练习，趁热把薄弱处补牢 🎯

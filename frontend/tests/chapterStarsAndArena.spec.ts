@@ -1578,7 +1578,7 @@ describe("PracticeWorkspace fixed shuffle & programming star hints", () => {
       stars: 3,
       prevStars: 1,
       bossUnlocked: true,
-      title: "镇长考核已开启",
+      title: "章节考试已开启",
       subtitle: "客观题练习升至 ★★★ · 本章星数 6 / 6★",
     });
     expect(notices.value).toHaveLength(0);

@@ -71,15 +71,15 @@
             <p class="journal-threshold-note">
               <template v-if="selectedSummary.bossReopened > 0">
                 <GameIcon name="alertCircle" />
-                <span>教师更新了本章测验部分题目，请前往镇长办公室补答新增/已更新题目。</span>
+                <span>教师更新了本章考试部分题目，请前往镇长考场补答新增/已更新题目。</span>
               </template>
               <template v-else-if="selectedSummary.bossUnlocked && selectedSummary.bossTotal > 0 && !selectedSummary.bossCompleted">
                 <GameIcon name="shield" />
-                <span>星数已达标，镇长在办公室等你挑战本章考核！</span>
+                <span>星数已达标，镇长在考场等你参加本章考试！</span>
               </template>
               <template v-else-if="!selectedSummary.bossUnlocked && selectedSummary.threshold > selectedSummary.earned">
                 <GameIcon name="target" />
-                <span>再集 {{ selectedSummary.threshold - selectedSummary.earned }} 颗星即可解锁{{ selectedSummary.bossTotal > 0 ? "镇长考核" : "下一章" }}（主线与支线任务均可计星）。</span>
+                <span>再集 {{ selectedSummary.threshold - selectedSummary.earned }} 颗星即可解锁{{ selectedSummary.bossTotal > 0 ? "章节考试" : "下一章" }}（主线与支线任务均可计星）。</span>
               </template>
               <template v-else-if="selectedSummary.chapterCleared">
                 <GameIcon name="check" />
@@ -127,7 +127,7 @@
                   :title="selectedLockReason || undefined"
                   @click="session.guideTo({ target: taskRoles[task.kind].key, chapterId: selected.id })"
                 >
-                  <span>{{ selectedUnlocked ? `前往${taskRoleName(task.kind, session.world?.npcs)}` : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
+                  <span>{{ selectedUnlocked ? taskRoles[task.kind].actionLabel : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
                 </button>
               </li>
             </ol>
@@ -157,14 +157,14 @@
                   :title="selectedLockReason || undefined"
                   @click="session.guideTo({ target: taskRoles[task.kind].key, chapterId: selected.id })"
                 >
-                  <span>{{ selectedUnlocked ? `前往${taskRoleName(task.kind, session.world?.npcs)}` : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
+                  <span>{{ selectedUnlocked ? taskRoles[task.kind].actionLabel : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
                 </button>
               </li>
             </ol>
           </section>
 
           <section v-if="filteredBoss.length" class="journal-checklist journal-checklist--boss">
-            <h4 class="game-card-title"><GameIcon name="shield"/>镇长考核</h4>
+            <h4 class="game-card-title"><GameIcon name="shield"/>章节考试</h4>
             <ol>
               <li
                 v-for="task in filteredBoss"
@@ -194,7 +194,7 @@
                   :title="selectedLockReason || undefined"
                   @click="session.guideTo({ target: taskRoles.assessment.key, chapterId: selected.id })"
                 >
-                  <span>{{ selectedUnlocked ? (task.reopened ? "前往补答" : `前往${taskRoleName('assessment', session.world?.npcs)}`) : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
+                  <span>{{ selectedUnlocked ? (task.reopened ? "去补答" : taskRoles.assessment.actionLabel) : "尚未解锁" }}</span><GameIcon :name="selectedUnlocked ? 'compass' : 'lock'"/>
                 </button>
               </li>
             </ol>
@@ -225,7 +225,6 @@ import {
   isSideTask,
   npcKeyToTaskKind,
   taskProgress,
-  taskRoleName,
   taskRoles,
   taskStars,
   type ChapterStarSummary,
@@ -312,25 +311,25 @@ function formatNextStarGuidance(
 
   if (kind === "objective") {
     return title
-      ? `自动带你去教学工坊找${who}，刷「${title}」即可拿星`
-      : `自动带你去教学工坊找${who}，刷客观题即可拿星`;
+      ? `自动带你去练习屋找${who}，刷「${title}」即可拿星`
+      : `自动带你去练习屋找${who}，刷客观题即可拿星`;
   }
 
   if (kind === "programming") {
     return title
-      ? `自动带你去练习会馆找${who}，完成「${title}」即可拿星`
-      : `自动带你去练习会馆找${who}，完成编程题即可拿星`;
+      ? `自动带你去编程实验室找${who}，完成「${title}」即可拿星`
+      : `自动带你去编程实验室找${who}，完成编程题即可拿星`;
   }
 
   if (kind === "assessment") {
-    const placeAndRole = who === "镇长" ? "镇长办公室" : `镇长办公室找${who}`;
+    const placeAndRole = who === "镇长" ? "镇长考场" : `镇长考场找${who}`;
     if (task?.reopened || (summary?.bossReopened ?? 0) > 0) {
-      return `测验有题目更新，自动带你去${placeAndRole}补答`;
+      return `考试有题目更新，自动带你去${placeAndRole}补答`;
     }
     if (summary && summary.threshold > 0 && summary.earned >= summary.threshold) {
-      return `星星已集齐，自动带你去${placeAndRole}开启章节考核`;
+      return `星星已集齐，自动带你去${placeAndRole}开启章节考试`;
     }
-    return `自动带你去${placeAndRole}开启章节考核`;
+    return `自动带你去${placeAndRole}开启章节考试`;
   }
 
   return "自动为你定位可拿星的任务去处，一键直达";

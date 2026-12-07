@@ -165,7 +165,7 @@ def chapter_state(db, user, room, chapter, *, include_draft_activities=False, by
             if a.kind == "practice":
                 task["task_role"] = "optional"
         if a.kind == "assessment" and not metrics["boss_unlocked"] and not task["handed_in"]:
-            task.update(locked=not (draft or bypass_locks), lock_reason=f"本章还差 {metrics['threshold_stars'] - metrics['earned_stars']} 颗星解锁镇长考核")
+            task.update(locked=not (draft or bypass_locks), lock_reason=f"本章还差 {metrics['threshold_stars'] - metrics['earned_stars']} 颗星解锁章节考试")
             if bypass_locks:
                 task["demo_bypassed"] = True
         tasks.append(task)

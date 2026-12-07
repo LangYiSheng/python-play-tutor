@@ -79,7 +79,7 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
     }
   }
   await leave();
-  for(const [name,label] of [["教授","客观题练习"],["练习场教练","编程题练习"],["镇长","章节测验"]]) {
+  for(const [name,label] of [["教授","客观题练习"],["编程教练","编程题练习"],["镇长","章节考试"]]) {
     await visit(name!);
     const choice=dialogue.getByRole("button",{name:new RegExp("查看"+label)});
     await expect.poll(async () => (await dialogue.locator(".dialogue-text").textContent())?.trim() === (await dialogue.locator(".dialogue-text").getAttribute("aria-label"))).toBe(true);
@@ -89,7 +89,7 @@ test("completes the four NPC journey with a dedicated one-question exercise and 
       const item=page.locator(".task-row:not(:disabled)").first();
       await item.click();
       await expect(page.locator(".workspace-practice .question-body")).toBeVisible({timeout:30000});
-      const category = name === "教授" ? "objective" : name === "练习场教练" ? "programming" : "assessment";
+      const category = name === "教授" ? "objective" : name === "编程教练" ? "programming" : "assessment";
       const finished = () => catalogue().then(rows => rows.find(c=>c.id === chapter!.id)!.tasks.filter(t=>t.kind === category && t.required).every(t=>t.completed));
       if (!await finished()) {
         if (category === "programming") {

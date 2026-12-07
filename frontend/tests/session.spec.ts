@@ -120,7 +120,7 @@ describe("classroom switching", () => {
         ],
       }),
     ];
-    expect(store.currentChapterRemainingSummary).toBe("镇长考核");
+    expect(store.currentChapterRemainingSummary).toBe("章节考试");
     expect(store.canUseChapterExit).toBe(false);
     store.taskChapters[0]!.tasks[0]!.completed = true;
     store.taskChapters[0]!.chapter_cleared = true;

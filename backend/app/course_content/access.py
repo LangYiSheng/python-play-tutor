@@ -285,11 +285,11 @@ def authorize_activity_with_attempt(
     _, blockers = chapter_unlock_status(db, user.id, classroom, prior)
     blocker = blockers.get(activity.chapter_id)
     if blocker and activity.chapter_id != dev_override_chapter_id(db, user, classroom_id, {c.id for c in chapters}, is_preview=is_preview):
-        raise HTTPException(403, f"请先完成「{blocker.title}」的章节考核")
+        raise HTTPException(403, f"请先完成「{blocker.title}」的章节考试")
     if activity.kind == "assessment" and not (attempt and attempt.state in {"submitted", "reopened"}):
         metrics = chapter_metrics(db, user.id, classroom, chapters[target_idx])[0]
         if not metrics["boss_unlocked"]:
-            raise HTTPException(403, f"本章还差 {metrics['threshold_stars'] - metrics['earned_stars']} 颗星解锁镇长考核")
+            raise HTTPException(403, f"本章还差 {metrics['threshold_stars'] - metrics['earned_stars']} 颗星解锁章节考试")
     return activity, classroom, attempt
 
 def authorize_activity(db: Session, user: User, classroom_id: int, activity_id: str) -> Activity:

@@ -145,17 +145,17 @@ const DEFAULT_LANDMARKS: ExperienceLandmark[] = [
   { key: "crystal_pillar", label: "传送晶柱", description: "广场中央章节传送晶柱" },
   { key: "east_gate", label: "东门出口", description: "听涛小屋东侧通往下一章出口" },
   { key: "library", label: "小镇图书馆", description: "图书管理员 · 阅读资料" },
-  { key: "workshop", label: "教学工坊", description: "教授 · 客观题与互动练习" },
-  { key: "arena", label: "练习会馆", description: "教练 · 编程题实战" },
-  { key: "mayor_hall", label: "镇长办公室", description: "镇长 · 章节测验" },
+  { key: "workshop", label: "练习屋", description: "教授 · 客观题与互动练习" },
+  { key: "arena", label: "编程实验室", description: "编程教练 · 编程题实战" },
+  { key: "mayor_hall", label: "镇长考场", description: "镇长 · 章节考试" },
 ];
 
 const MAP_LABELS: Record<string, string> = {
   town_hub: "青松学镇",
   library: "小镇图书馆",
-  workshop: "教学工坊",
-  arena: "练习会馆",
-  mayor_hall: "镇长办公室",
+  workshop: "练习屋",
+  arena: "编程实验室",
+  mayor_hall: "镇长考场",
 };
 
 const { overview, session, activeTab, load } = useDeveloperTools();

@@ -114,7 +114,7 @@
           <GameIcon name="shield" class="boss-briefing-icon" />
           <div>
             <h3>正式考核须知与备战检查</h3>
-            <p>即将进入「{{ activity?.title }}」镇长考核，请先核对规则与备战状态。</p>
+            <p>即将进入「{{ activity?.title }}」章节考试，请先核对规则与备战状态。</p>
           </div>
         </header>
 
@@ -1509,7 +1509,7 @@ const learningGoals = computed(() => {
   if (isAssessment.value) {
     return [
       {
-        title: paper.value?.status === "reopened" ? "补答更新测验题" : "完成镇长考核",
+        title: paper.value?.status === "reopened" ? "补答更新测验题" : "完成章节考试",
         completed: paper.value?.completed ?? false,
         progress: {
           value: paper.value?.locked

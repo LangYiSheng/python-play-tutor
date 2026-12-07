@@ -132,15 +132,20 @@ export function getWorldMap(key: string, runtime?: WorldRuntime | null): WorldMa
     walk_bounds: compiled.walk_bounds,
     render_bounds: compiled.render_bounds,
     camera_mode: "bounded",
-    buildings: compiled.buildings.map((b) => ({
-      id: b.id,
-      object_name: b.object_name,
-      label: b.label,
-      purpose: b.purpose,
-      status: b.core ? "open" : "closed",
-      anchor: { x: b.anchor.x, y: b.anchor.y },
-      ...(b.portal_id ? { portal_id: b.portal_id } : {}),
-    })),
+    buildings: compiled.buildings.map((b) => {
+      const canonical = b.core
+        ? map.buildings.find((item) => item.id === b.id)
+        : undefined;
+      return {
+        id: b.id,
+        object_name: b.object_name,
+        label: canonical?.label ?? b.label,
+        purpose: canonical?.purpose ?? b.purpose,
+        status: b.core ? "open" : "closed",
+        anchor: { x: b.anchor.x, y: b.anchor.y },
+        ...(b.portal_id ? { portal_id: b.portal_id } : {}),
+      };
+    }),
   };
 }
 export function resolveWorldPortals(runtime?: WorldRuntime | null): WorldPortal[] {
