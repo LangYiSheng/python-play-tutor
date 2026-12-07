@@ -5,9 +5,14 @@ import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
 import type { AssessmentAmendmentSummary, Question } from "@/lib/types";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Case, type CodingType, type CodingUsage } from "./types";
+import { Case, type CodingType, type QuestionUsage } from "./types";
 import { editorPayload, questionEditors, type EditorAnswer } from "./editor-registry";
-import { readCodingType, readCodingUsage, readReferenceSolution } from "../../../../shared/codingQuestions";
+import {
+  readCodingType,
+  readCodingUsage,
+  readQuestionUsage,
+  readReferenceSolution,
+} from "../../../../shared/codingQuestions";
 import { interactiveExamples } from "../../../../shared/interactiveExamples";
 import { isInteractiveValue } from "../../../../shared/interactiveValues";
 import { validateInteractiveSource } from "./validate-interactive";
@@ -29,7 +34,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [explanation, setExplanation] = useState(""),
     [difficulty, setDifficulty] = useState(""),
     [codingType, setCodingType] = useState<CodingType | "">(""),
-    [usage, setUsage] = useState<CodingUsage>("both"),
+    [usage, setUsage] = useState<QuestionUsage>("both"),
     [hints, setHints] = useState(""),
     [starterCode, setStarterCode] = useState(""),
     [referenceSolution, setReferenceSolution] = useState(""),
@@ -72,7 +77,13 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
         : "",
     );
     setCodingType(q?.kind === "python" ? readCodingType(q.source) : "");
-    setUsage(q?.kind === "interactive" ? "both" : readCodingUsage(q?.source));
+    setUsage(
+      q?.kind === "interactive"
+        ? "both"
+        : q?.kind === "python"
+          ? readCodingUsage(q?.source)
+          : readQuestionUsage(q?.source),
+    );
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
     setReferenceSolution(q?.kind === "python" ? readReferenceSolution(q.answer) : "");
@@ -154,7 +165,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
       if (kind !== "interactive") {
-        if (usage !== "both") source.usage = usage;
+        const effectiveUsage = kind === "python" && usage === "inserted_page" ? "both" : usage;
+        if (effectiveUsage !== "both") source.usage = effectiveUsage;
         else delete source.usage;
       } else {
         delete source.usage;

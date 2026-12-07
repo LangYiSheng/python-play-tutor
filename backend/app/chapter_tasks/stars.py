@@ -289,7 +289,7 @@ def reading_quiz_slots(db, course_id, teacher_id, material_tasks):
     if not candidates:
         return slots
     eligible = set(db.scalars(
-        eligible_questions(course_id).with_only_columns(Question.id)
+        eligible_questions(course_id, allow_inserted_page_usage=True).with_only_columns(Question.id)
         .join(QuestionSecret, QuestionSecret.question_id == Question.id)
         .where(Question.id.in_(candidates), Question.owner_id.is_(None) | (Question.owner_id == teacher_id),
                Question.kind.in_(("fill", "boolean", "single_choice", "multiple_choice")))

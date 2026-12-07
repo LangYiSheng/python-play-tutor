@@ -6,7 +6,7 @@ from sqlalchemy import String, cast, select
 
 from app.course_content.access import accessible_chapter_ids, authorize_classroom
 from app.models import KnowledgePoint, Material, MaterialChapter, PracticeRound, PracticeRoundItem, Question, QuestionChapter, QuestionKnowledgePoint
-from app.practice_rules import eligible_questions
+from app.practice_rules import practice_eligible_questions
 
 
 Kind = Literal["single_choice", "multiple_choice", "boolean", "fill"]
@@ -32,7 +32,7 @@ def arena_pool(db, user, room, filters=None, *, unlocked_ids=None):
             MaterialChapter.chapter_id.in_(unlocked_ids),
         )
     )
-    stmt = eligible_questions(room.course_id).where(
+    stmt = practice_eligible_questions(db, room.course_id).where(
         Question.kind.in_(ARENA_KINDS),
         Question.id.in_(select(QuestionChapter.question_id).where(QuestionChapter.chapter_id.in_(selected))),
         Question.owner_id.is_(None) | (Question.owner_id == room.teacher_id),

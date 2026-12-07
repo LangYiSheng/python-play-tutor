@@ -27,8 +27,31 @@ class QuestionUsageFields(BaseModel):
     used_in_inserted_page: bool
 
 
+def inserted_page_question_ids(db: Session, course_id: int) -> set[str]:
+    """All question IDs bound to live exercise inserted pages across one course."""
+    rows = db.scalars(
+        select(MaterialInsertedPage.config)
+        .join(Material, Material.id == MaterialInsertedPage.material_id)
+        .where(
+            MaterialInsertedPage.course_instance_id == course_id,
+            MaterialInsertedPage.block_type == "exercise",
+            Material.course_instance_id == course_id,
+            Material.deleted_at.is_(None),
+        )
+    )
+    bound: set[str] = set()
+    for config in rows:
+        if isinstance(config, dict):
+            bound.update(qid for qid in (config.get("question_ids") or ()) if isinstance(qid, str))
+    return bound
+
+
 def chapter_question_bindings(db: Session, course_id: int, chapter_id: int) -> dict[str, set[str]]:
     """Check eligibility against all live bindings without exposing private locations."""
+    chapter_qids = set(db.scalars(select(QuestionChapter.question_id).where(QuestionChapter.chapter_id == chapter_id)))
+    occupied: dict[str, set[str]] = {"assessment": set(), "practice": set(), "inserted_page": set()}
+    if not chapter_qids:
+        return occupied
     rows = db.execute(
         select(ActivityQuestion.question_id, Activity.kind)
         .join(Activity, Activity.id == ActivityQuestion.activity_id)
@@ -37,9 +60,9 @@ def chapter_question_bindings(db: Session, course_id: int, chapter_id: int) -> d
                    select(QuestionChapter.question_id).where(QuestionChapter.chapter_id == chapter_id)
                )).distinct()
     )
-    occupied: dict[str, set[str]] = {"assessment": set(), "practice": set()}
     for qid, kind in rows:
         occupied[kind].add(qid)
+    occupied["inserted_page"] = inserted_page_question_ids(db, course_id) & chapter_qids
     return occupied
 
 

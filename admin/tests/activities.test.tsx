@@ -487,7 +487,7 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   expect(screen.getByText("测验专用")).toBeVisible();
   expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
   expect(screen.getByTitle("已用于随堂练习：变量课件（第 3 页后）")).toHaveTextContent("随堂练习");
-  expect(screen.getByText("已自动排除 1 道本章练习互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 1 道本章练习或随堂练习互斥题目")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -503,7 +503,7 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   expect(screen.queryByRole("checkbox", { name: "已在测验使用的题" })).not.toBeInTheDocument();
   expect(screen.getByText("练习专用")).toBeVisible();
   expect(screen.getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
-  expect(screen.getByText("已自动排除 1 道本章测验互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 1 道本章测验或随堂练习互斥题目")).toBeVisible();
 });
 
 it("explains localized amendment re-issue for Boss assessments and displays amendment_summary toast without clear-records dialog", async () => {

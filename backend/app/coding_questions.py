@@ -12,6 +12,7 @@ from typing import Any
 
 CODING_TYPES = ("fill_code", "debug", "design")
 CODING_USAGES = ("both", "practice", "assessment")
+QUESTION_USAGES = ("both", "practice", "assessment", "inserted_page")
 FORBIDDEN_PUBLIC_SOURCE_KEYS = frozenset({"reference_solution", "alt_solution", "hidden_cases", "answer"})
 
 FILL_START_RE = re.compile(
@@ -395,10 +396,12 @@ def validate_coding_metadata(
         if coding_type not in CODING_TYPES:
             raise ValueError("编程形式必须为 fill_code、debug 或 design")
     if usage is not None:
-        if usage not in CODING_USAGES:
-            raise ValueError("教学用途必须为 both、practice 或 assessment")
-        if kind == "interactive" and usage == "assessment":
-            raise ValueError("交互练习题仅可用于练习活动，不能设为测验专用")
+        if usage not in QUESTION_USAGES:
+            raise ValueError("教学用途必须为 both、practice、assessment 或 inserted_page")
+        if kind == "python" and usage == "inserted_page":
+            raise ValueError("编程题不能设为随堂专用")
+        if kind == "interactive" and usage in {"assessment", "inserted_page"}:
+            raise ValueError("交互练习题仅可用于练习活动，不能设为测验或随堂专用")
 
     if kind != "python":
         return

@@ -12,21 +12,32 @@ Count = Annotated[int, Field(strict=True, ge=0, le=500)]
 KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean": "判断", "fill": "填空", "interactive": "交互练习"}
 
 
-def eligible_questions(course_id):
+def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_page_usage: bool = False):
     bound = (
         select(ActivityQuestion.question_id)
         .join(Activity, Activity.id == ActivityQuestion.activity_id)
         .where(Activity.course_instance_id == course_id, Activity.kind == "assessment", Activity.deleted_at.is_(None))
     )
     usage = Question.source["usage"].as_string()
-    return select(Question).where(
+    disallowed_usages = ("assessment",) if allow_inserted_page_usage else ("assessment", "inserted_page")
+    stmt = select(Question).where(
         Question.course_instance_id == course_id,
         Question.deleted_at.is_(None),
         Question.status == "ready",
         Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "interactive")),
-        usage.is_(None) | (usage != "assessment"),
+        usage.is_(None) | (~usage.in_(disallowed_usages)),
         Question.id.not_in(bound),
     )
+    if exclude_question_ids:
+        stmt = stmt.where(Question.id.not_in(sorted(exclude_question_ids)))
+    return stmt
+
+
+def practice_eligible_questions(db, course_id):
+    """Eligible objective/interactive questions for chapter practice and training arena (excludes assessments and inline exercises)."""
+    from app.question_usages import inserted_page_question_ids
+
+    return eligible_questions(course_id, exclude_question_ids=inserted_page_question_ids(db, course_id))
 
 
 class QuestionShortages(ValueError):
@@ -60,8 +71,8 @@ class PracticeRules(BaseModel):
 
 
 def practice_question_available(kind, status, has_public_samples, usage=None):
-    """Formal browser Python submissions require a nonempty public sample set and cannot be assessment-only."""
-    return status == "ready" and usage != "assessment" and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
+    """Formal browser Python submissions require a nonempty public sample set and cannot be assessment- or inline-only."""
+    return status == "ready" and usage not in {"assessment", "inserted_page"} and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
 
 
 def candidate_pool(db, activity, *, rules=None):
@@ -69,7 +80,7 @@ def candidate_pool(db, activity, *, rules=None):
     rules = rules if rules is not None else activity.content["practice_rules"]
     pool = {goal["knowledge_point_id"]: {} for goal in rules["goals"]}
     rows = db.execute(
-        eligible_questions(activity.course_instance_id)
+        practice_eligible_questions(db, activity.course_instance_id)
         .with_only_columns(QuestionKnowledgePoint.knowledge_point_id, Question.id, Question.kind)
         .select_from(Question)
         .join(QuestionKnowledgePoint, QuestionKnowledgePoint.question_id == Question.id)

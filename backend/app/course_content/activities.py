@@ -30,6 +30,7 @@ from app.models import (
 )
 from app.practice_rules import PracticeRules, allocate_initial, candidate_pool
 from app.progress_reset import PENDING_SUBMISSIONS, delete_rows
+from app.question_usages import inserted_page_question_ids
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
 
 
@@ -423,6 +424,7 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
     assessment_occupied = set(db.scalars(select(ActivityQuestion.question_id).join(Activity).where(
         Activity.course_instance_id == instance_id, Activity.kind == "assessment",
         Activity.deleted_at.is_(None), ActivityQuestion.question_id.in_(question_ids)))) if activity.kind == "practice" else set()
+    inserted_occupied = inserted_page_question_ids(db, instance_id) & set(question_ids) if question_ids else set()
     stale_preview_rounds = []
     if activity.kind == "assessment" and question_ids:
         from app.models import PracticeRoundItem
@@ -445,15 +447,23 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
                 raise HTTPException(422, "练习题型与类别不符，编程练习须配置公开样例")
             if (question.source or {}).get("usage") == "assessment":
                 raise HTTPException(422, "测验专用题目不能选入练习活动")
+            if (question.source or {}).get("usage") == "inserted_page":
+                raise HTTPException(422, "随堂专用题目不能选入练习活动")
             if question_id in assessment_occupied:
                 raise HTTPException(422, "题目已被本章测验使用，不能同时选入练习")
+            if question_id in inserted_occupied:
+                raise HTTPException(422, "题目已被课件随堂练习使用，不能同时选入练习")
         if question.kind == "interactive" and activity.kind != "practice":
             raise HTTPException(422, "交互练习题只能用于练习活动")
         if activity.kind == "assessment":
             if (question.source or {}).get("usage") == "practice":
                 raise HTTPException(422, "练习专用题目不能选入测验活动")
+            if (question.source or {}).get("usage") == "inserted_page":
+                raise HTTPException(422, "随堂专用题目不能选入测验活动")
             if question_id in practice_occupied:
                 raise HTTPException(422, "题目已被本章练习使用，不能同时选入测验")
+            if question_id in inserted_occupied:
+                raise HTTPException(422, "题目已被课件随堂练习使用，不能同时选入测验")
         if question.owner_id not in {None, activity.owner_id}:
             raise HTTPException(403, "题目必须属于活动教师或共享题库")
         if question.status != "ready":

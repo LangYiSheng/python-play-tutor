@@ -239,7 +239,7 @@ export function PaperEditor({candidates, questions, points, selected, courseId, 
     </div>
     {excludedConflictCount > 0 && (
       <p className="text-xs text-muted-foreground">
-        已自动排除 {excludedConflictCount} 道本章{assessment ? "练习" : "测验"}互斥题目
+        已自动排除 {excludedConflictCount} 道本章{assessment ? "练习或随堂练习" : "测验或随堂练习"}互斥题目
       </p>
     )}
     <ScrollArea label="可选题目" key={`${active}:${currentPage}`}><div className="paper-rows divide-y">{pagedVisible.map(q=><QuestionChoice key={q.id} question={q} courseId={courseId}

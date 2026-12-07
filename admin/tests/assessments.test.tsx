@@ -1519,7 +1519,7 @@ it("shows conflict exclusion notice and sends usage=practice for objective pract
     />,
   );
 
-  expect(await screen.findByText("本章另有 3 道就绪题已用于测验，已自动互斥排除。")).toBeVisible();
+  expect(await screen.findByText("本章另有 3 道就绪题已用于测验或随堂练习，已自动互斥排除。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "全选" }));
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
   await user.click(await screen.findByRole("button", { name: /一键 AI 补齐客观题缺口/ }));

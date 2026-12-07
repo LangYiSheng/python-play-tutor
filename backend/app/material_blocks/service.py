@@ -13,7 +13,24 @@ from sqlalchemy.orm import Session
 
 from app.course_content.presentation import public_question
 from app.course_studio.knowledge_service import resolved_point_sources
-from app.models import Chapter, CourseInstance, KnowledgePoint, Material, Question, QuestionChapter, QuestionKnowledgePoint, QuestionSecret, User
+from app.models import (
+    Activity,
+    ActivityQuestion,
+    Chapter,
+    CourseInstance,
+    KnowledgePoint,
+    Material,
+    PracticeRound,
+    PracticeRoundItem,
+    Question,
+    QuestionChapter,
+    QuestionKnowledgePoint,
+    QuestionSecret,
+    TownPreviewStudent,
+    User,
+)
+from app.practice_rules import allocate_initial, candidate_pool
+from app.progress_reset import delete_rows
 from app.question_usages import question_usages
 from app.narration.repository import page_map
 
@@ -139,11 +156,41 @@ class Catalog:
     def question_query(self) -> Select[Question]:
         from app.practice_rules import eligible_questions
 
-        stmt = eligible_questions(self.course_id).join(QuestionSecret).where(Question.kind.in_(c.OBJECTIVE_KINDS))
+        stmt = eligible_questions(self.course_id, allow_inserted_page_usage=True).join(QuestionSecret).where(Question.kind.in_(c.OBJECTIVE_KINDS))
         return stmt.where(Question.owner_id.is_(None) | (Question.owner_id == self.owner_id))
+
+    def selectable_question_query(self, *, keep_ids: Iterable[str] = ()) -> Select[Question]:
+        """Questions eligible for new/edited inline exercise selection (excludes practice-only and practice-bound)."""
+        stmt = self.question_query()
+        keep = set(keep_ids)
+        practice_bound = (
+            select(ActivityQuestion.question_id)
+            .join(Activity, Activity.id == ActivityQuestion.activity_id)
+            .where(
+                Activity.course_instance_id == self.course_id,
+                Activity.kind == "practice",
+                Activity.deleted_at.is_(None),
+            )
+        )
+        usage = Question.source["usage"].as_string()
+        if keep:
+            stmt = stmt.where(
+                Question.id.in_(sorted(keep))
+                | ((usage.is_(None) | (usage != "practice")) & Question.id.not_in(practice_bound))
+            )
+        else:
+            stmt = stmt.where(
+                (usage.is_(None) | (usage != "practice")),
+                Question.id.not_in(practice_bound),
+            )
+        return stmt
 
     def questions(self, ids: Iterable[str]) -> dict[str, Question]:
         stmt = self.question_query()
+        return {q.id: q for chunk in batched(set(ids), 500) for q in self.db.scalars(stmt.where(Question.id.in_(chunk)))}
+
+    def selectable_questions(self, ids: Iterable[str], *, keep_ids: Iterable[str] = ()) -> dict[str, Question]:
+        stmt = self.selectable_question_query(keep_ids=keep_ids)
         return {q.id: q for chunk in batched(set(ids), 500) for q in self.db.scalars(stmt.where(Question.id.in_(chunk)))}
 
     def question_point_ids(self, question_ids: Iterable[str]) -> dict[str, list[int]]:
@@ -173,7 +220,7 @@ class Catalog:
 
     def candidates(self, point_id: int | None, kind: str | None, search: str, limit: int) -> c.Candidates:
         self.point(point_id)
-        stmt = self.question_query()
+        stmt = self.selectable_question_query()
         if kind:
             stmt = stmt.where(Question.kind == kind)
         if term := search.strip():
@@ -274,19 +321,70 @@ class Catalog:
             )
         self.check_page(review)
         ids = data.config.question_ids
-        if set(ids) != self.questions(ids).keys():
-            raise HTTPException(422, "请选择本课程有判题依据的可用客观题")
-        if page is None:
-            page = MaterialInsertedPage(course_instance_id=self.course_id, material_id=self.material.id, created_by=user.id)
-            self.db.add(page)
-        page.after_page_no = data.after_page_no
-        page.sort_order = data.sort_order
-        page.block_type = data.block_type
-        page.title = self.page_title(data)
-        page.knowledge_point_id = data.knowledge_point_id
-        page.review_page_no = review
-        page.config = {"question_ids": ids}
-        self.db.flush()
+        keep_ids = set(page.config.get("question_ids", ())) if page is not None and isinstance(page.config, dict) else set()
+        if set(ids) != self.selectable_questions(ids, keep_ids=keep_ids).keys():
+            raise HTTPException(422, "请选择本课程有判题依据且未用于练习或测验的可用客观题")
+        added = set(ids) - keep_ids
+        stale_preview_rounds: list[str] = []
+        if added:
+            active_rounds = select(PracticeRound.id).where(
+                PracticeRound.mode != "arena",
+                PracticeRound.status == "in_progress",
+                PracticeRound.id.in_(select(PracticeRoundItem.round_id).where(PracticeRoundItem.question_id.in_(added))),
+            )
+            preview_users = select(TownPreviewStudent.student_user_id)
+            if self.db.scalar(active_rounds.where(~PracticeRound.user_id.in_(preview_users)).limit(1)):
+                raise HTTPException(409, "题目已进入学生练习题单，不能选入随堂练习")
+            stale_preview_rounds = list(self.db.scalars(active_rounds.where(PracticeRound.user_id.in_(preview_users))))
+        with self.db.begin_nested():
+            if stale_preview_rounds:
+                delete_rows(self.db, PracticeRound, PracticeRound.id.in_(stale_preview_rounds))
+            if page is None:
+                page = MaterialInsertedPage(course_instance_id=self.course_id, material_id=self.material.id, created_by=user.id)
+                self.db.add(page)
+            page.after_page_no = data.after_page_no
+            page.sort_order = data.sort_order
+            page.block_type = data.block_type
+            page.title = self.page_title(data)
+            page.knowledge_point_id = data.knowledge_point_id
+            page.review_page_no = review
+            page.config = {"question_ids": ids}
+            self.db.flush()
+            if added:
+                chapters = select(QuestionChapter.chapter_id).where(QuestionChapter.question_id.in_(added))
+                points = set(self.db.scalars(select(QuestionKnowledgePoint.knowledge_point_id).where(QuestionKnowledgePoint.question_id.in_(added))))
+                practices = list(
+                    self.db.scalars(
+                        select(Activity).where(
+                            Activity.course_instance_id == self.course_id,
+                            Activity.chapter_id.in_(chapters),
+                            Activity.kind == "practice",
+                            Activity.deleted_at.is_(None),
+                        )
+                    )
+                )
+                for practice in practices:
+                    rules = (practice.content or {}).get("practice_rules")
+                    if rules is None or (practice.content or {}).get("published", True) is False:
+                        continue
+                    goal_kp_ids = [goal["knowledge_point_id"] for goal in rules.get("goals", [])]
+                    if points.isdisjoint(goal_kp_ids):
+                        continue
+                    point_titles = (
+                        {
+                            pt.id: pt.title
+                            for pt in self.db.scalars(select(KnowledgePoint).where(KnowledgePoint.id.in_(goal_kp_ids)))
+                        }
+                        if goal_kp_ids
+                        else {}
+                    )
+                    try:
+                        allocate_initial(rules, candidate_pool(self.db, practice), shuffle=False, point_titles=point_titles)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            409,
+                            f"选入随堂练习会导致已发布知识点练习「{practice.title}」题量不足：{exc}",
+                        ) from exc
         return page
 
     def recommendations(self, size: int, *, randomize: bool = False) -> c.Recommendations:
@@ -303,7 +401,8 @@ class Catalog:
         wanted = set(bound_ids)
         for chunk in batched(point_ids, 500):
             wanted.update(self.db.scalars(select(QuestionKnowledgePoint.question_id).where(QuestionKnowledgePoint.knowledge_point_id.in_(chunk))))
-        rows = sorted(self.questions(wanted).values(), key=lambda q: q.id)
+        rows = sorted(self.selectable_questions(wanted, keep_ids=bound_ids).values(), key=lambda q: q.id)
+        selectable_ids = set(self.selectable_questions(wanted).keys())
         links = self.question_point_ids([q.id for q in rows])
         eligible = self.describe(rows, links)
         used = {qid for qid, question in eligible.items() if question.used_in_inserted_page}
@@ -320,6 +419,8 @@ class Catalog:
             latest_source_chapter.update(self.db.execute(source_chapters.where(QuestionChapter.question_id.in_(chunk))).all())
         by_point: dict[int, list[c.TeacherQuestion]] = defaultdict(list)
         for q in eligible.values():
+            if q.id not in selectable_ids:
+                continue
             for kid in q.knowledge_point_ids:
                 by_point[kid].append(q)
         seg_start_by_kp = {s.knowledge_point_id: s.start_page for s in self.segments}

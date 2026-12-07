@@ -1549,3 +1549,245 @@ def test_activity_assembly_mutual_exclusion_and_conflict_counts(
     assert scoped["conflicts_with_practice"] and not scoped["used_in_assessment"] and scoped["usages"] == []
     private_inventory = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch2, "category": "objective_practice"}, headers=teacher["headers"]).json()
     assert private_inventory["total_ready"] == 0
+
+
+def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_export(
+    client, db, teacher, student, classroom
+):
+    from app.material_blocks.models import MaterialInsertedPage
+    from app.models import ActivityQuestion, ChapterRelease, Material, MaterialChapter
+    from app.practice_rules import candidate_pool
+
+    cid = classroom["course_id"]
+    room_id = classroom["id"]
+    ch1 = db.scalar(
+        select(Chapter.id)
+        .where(Chapter.course_instance_id == cid, Chapter.deleted_at.is_(None))
+        .order_by(Chapter.order_index, Chapter.id)
+    )
+    assert ch1 is not None
+    rel = db.get(ChapterRelease, (room_id, ch1))
+    if rel is None:
+        db.add(ChapterRelease(classroom_id=room_id, chapter_id=ch1, status="published"))
+    else:
+        rel.status = "published"
+    kp_row = KnowledgePoint(course_instance_id=cid, chapter_id=ch1, owner_id=teacher["id"], title="随堂互斥知识点")
+    mat = Material(
+        course_instance_id=cid,
+        owner_id=teacher["id"],
+        stable_id="inline-mutex-mat",
+        title="互斥测试课件",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": 88001, "page_no": 1, "text": "循环和条件判断讲解"}]},
+    )
+    db.add_all([kp_row, mat])
+    db.flush()
+    kp1 = kp_row.id
+    db.add(MaterialChapter(material_id=mat.id, chapter_id=ch1))
+
+    q_free = _seed_question(
+        db, instance_id=cid, owner_id=teacher["id"], qid=f"c{cid}-mutex-free", kind="single_choice", title="自由通用题",
+        prompt="自由通用题干", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], answer="A", source={"difficulty": "易", "usage": "both"},
+    )
+    q_bound_inline = _seed_question(
+        db, instance_id=cid, owner_id=teacher["id"], qid=f"c{cid}-mutex-inline", kind="single_choice", title="挂在随堂的通用题",
+        prompt="挂在随堂的通用题干", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], answer="A", source={"difficulty": "易", "usage": "both"},
+    )
+    q_fixed_prac = _seed_question(
+        db, instance_id=cid, owner_id=teacher["id"], qid=f"c{cid}-mutex-fixed-prac", kind="single_choice", title="固定练习已占题",
+        prompt="固定练习已占题干", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], answer="A", source={"difficulty": "易", "usage": "both"},
+    )
+    q_prac_only = _seed_question(
+        db, instance_id=cid, owner_id=teacher["id"], qid=f"c{cid}-mutex-prac-only", kind="single_choice", title="练习专用题",
+        prompt="练习专用题干", chapter_ids=[ch1], kp_ids=[kp1], options=["A", "B"], answer="A", source={"difficulty": "易", "usage": "practice"},
+    )
+    act_fixed = Activity(
+        id=f"c{cid}-act-fixed-mutex",
+        stable_id="act-fixed-mutex",
+        course_instance_id=cid,
+        chapter_id=ch1,
+        owner_id=teacher["id"],
+        kind="practice",
+        title="既有固定练习",
+        content={"published": True, "required": True, "practice_kind": "objective"},
+    )
+    db.add(act_fixed)
+    db.flush()
+    db.add(ActivityQuestion(activity_id=act_fixed.id, question_id=q_fixed_prac.id, order_index=0))
+    db.commit()
+
+    headers = teacher["headers"]
+    assembly_url = f"/api/teacher/courses/{cid}/course-studio/activity-assembly"
+    inline_url = f"/api/teacher/courses/{cid}/materials/{mat.id}/inserted-pages"
+    act_url = f"/api/teacher/courses/{cid}/activities"
+
+    # 1) Approve-and-insert creates AI question with default usage="inserted_page" and binds q_bound_inline
+    approved = client.post(
+        f"{inline_url}/approve-and-insert",
+        headers=headers,
+        json={
+            "after_page_no": 1,
+            "knowledge_point_id": kp1,
+            "existing_question_ids": [q_bound_inline.id],
+            "approved_questions": [
+                {
+                    "kind": "single_choice",
+                    "title": "随堂新生成题",
+                    "prompt": "随堂新生成题干",
+                    "options": ["对", "错"],
+                    "answer": "对",
+                    "difficulty": "易",
+                    "explanation": "随堂解析",
+                }
+            ],
+        },
+    )
+    assert approved.status_code == 201, approved.text
+    created_qid = approved.json()["created_questions"][0]["id"]
+    page_id = approved.json()["inserted_page"]["id"]
+    created_row = db.get(Question, created_qid)
+    assert created_row is not None and created_row.source.get("usage") == "inserted_page"
+
+    # Question bank usage filter supports usage=inserted_page
+    q_filtered = client.get(
+        f"/api/teacher/courses/{cid}/questions",
+        params={"usage": "inserted_page"},
+        headers=headers,
+    )
+    assert q_filtered.status_code == 200, q_filtered.text
+    assert {item["id"] for item in q_filtered.json()["items"]} == {created_qid}
+
+    # 2) Activity assembly excludes BOTH q_bound_inline (dynamic) and created_qid (usage=inserted_page) from assessment & practice
+    inv_a = client.get(
+        f"{assembly_url}/inventory",
+        params={"chapter_id": ch1, "category": "assessment"},
+        headers=headers,
+    ).json()
+    assert inv_a["excluded_conflict_count"] >= 2  # q_fixed_prac + q_bound_inline
+
+    prev_a = client.post(
+        f"{assembly_url}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1],
+            "quotas": {"single_choice": 5},
+        },
+        headers=headers,
+    ).json()
+    assert {q["id"] for q in prev_a["questions"]} == {q_free.id}
+
+    prev_p = client.post(
+        f"{assembly_url}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "objective_practice",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1],
+            "quotas": {"single_choice": 5},
+        },
+        headers=headers,
+    ).json()
+    picked_p_ids = {q["id"] for q in prev_p["questions"]}
+    assert q_bound_inline.id not in picked_p_ids and created_qid not in picked_p_ids
+    assert {q_free.id, q_fixed_prac.id, q_prac_only.id} == picked_p_ids
+
+    prev_goals = client.post(
+        f"{assembly_url}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "objective_practice",
+            "mode": "goals",
+            "goals": [{"knowledge_point_id": kp1, "total": 4}],
+        },
+        headers=headers,
+    ).json()
+    assert prev_goals["ok"] is False
+    assert prev_goals["goal_rows"][0]["available_ready"] == 3
+
+    # 3) Manual picker candidates & save validation reject inserted-page questions for BOTH assessment and practice
+    cand_rows = {
+        row["id"]: row
+        for row in client.get(f"/api/teacher/courses/{cid}/chapters/{ch1}/question-candidates", headers=headers).json()
+    }
+    assert cand_rows[q_bound_inline.id]["conflicts_with_assessment"] is True
+    assert cand_rows[q_bound_inline.id]["conflicts_with_practice"] is True
+    for kind, bad_qid in (
+        ("assessment", q_bound_inline.id),
+        ("assessment", created_qid),
+        ("practice", q_bound_inline.id),
+        ("practice", created_qid),
+    ):
+        resp = client.post(
+            act_url,
+            headers=headers,
+            json={"id": f"reject-{kind}-{bad_qid[-6:]}", "chapter_id": ch1, "title": "冲突测试", "kind": kind, "question_ids": [bad_qid]},
+        )
+        assert resp.status_code == 422, resp.text
+
+    # 4) Reverse direction: inline exercise picker & save reject practice-bound and practice-only questions
+    inline_cands = {
+        item["id"]
+        for item in client.get(f"{inline_url}/candidate-questions", params={"knowledge_point_id": kp1}, headers=headers).json()["items"]
+    }
+    assert q_fixed_prac.id not in inline_cands and q_prac_only.id not in inline_cands
+    assert created_qid in inline_cands and q_free.id in inline_cands
+    for bad_inline_qid in (q_fixed_prac.id, q_prac_only.id):
+        assert client.post(
+            inline_url,
+            headers=headers,
+            json={"after_page_no": 1, "knowledge_point_id": kp1, "config": {"question_ids": [bad_inline_qid]}},
+        ).status_code == 422
+
+    # 5) Runtime candidate_pool & Training Arena both exclude inline-bound and usage=inserted_page questions
+    kp_activity = Activity(
+        id=f"c{cid}-act-kp-mutex",
+        stable_id="act-kp-mutex",
+        course_instance_id=cid,
+        chapter_id=ch1,
+        owner_id=teacher["id"],
+        kind="practice",
+        title="动态练习池",
+        content={"published": True, "practice_rules": {"goals": [{"knowledge_point_id": kp1, "total": 1, "by_kind": {}}]}},
+    )
+    pool = candidate_pool(db, kp_activity)
+    assert q_bound_inline.id not in pool[kp1] and created_qid not in pool[kp1]
+    assert q_free.id in pool[kp1]
+
+    arena = client.post(
+        "/api/training-arena/sessions",
+        headers=student["headers"],
+        json={"classroom_id": room_id, "chapter_ids": [ch1], "knowledge_point_ids": [kp1], "batch_size": 10},
+    )
+    assert arena.status_code == 200, arena.text
+    arena_qids = {q["id"] for q in arena.json()["questions"]}
+    assert q_bound_inline.id not in arena_qids and created_qid not in arena_qids
+    assert q_free.id in arena_qids
+
+    # 6) Cross-chapter paper export (CourseStudioExam gaps) is unaffected and still counts all objective questions
+    gaps = client.post(
+        f"/api/teacher/courses/{cid}/course-studio/exams/gaps",
+        headers=headers,
+        json={"chapter_ids": [ch1], "sections": [{"type": "single", "count": 5, "scoreEach": 20}]},
+    )
+    assert gaps.status_code == 200, gaps.text
+    assert gaps.json()["byType"][0]["available"] >= 5
+
+    # 7) Dynamic release: deleting the inserted page releases q_bound_inline back to assembly, while created_qid (usage=inserted_page) stays inline-only
+    assert client.delete(f"{inline_url}/{page_id}", headers=headers).status_code == 204
+    assert db.get(MaterialInsertedPage, page_id) is None
+    prev_after = client.post(
+        f"{assembly_url}/preview",
+        json={
+            "chapter_id": ch1,
+            "category": "assessment",
+            "mode": "fixed",
+            "knowledge_point_ids": [kp1],
+            "quotas": {"single_choice": 5},
+        },
+        headers=headers,
+    ).json()
+    assert {q["id"] for q in prev_after["questions"]} == {q_free.id, q_bound_inline.id}
+    assert created_qid not in {q["id"] for q in prev_after["questions"]}

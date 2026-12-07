@@ -27,7 +27,7 @@ from app.models import (
     User,
     now,
 )
-from app.question_usages import chapter_question_bindings, question_usages
+from app.question_usages import chapter_question_bindings, inserted_page_question_ids, question_usages
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
 
 
@@ -143,7 +143,9 @@ def teacher_question_payload(db, question, user):
     return _teacher_questions_payload_batch(db, [question], user)[0]
 
 
-def validate_practice_question_edit(db, question, body, *, used_in_assessment: bool):
+def validate_practice_question_edit(
+    db, question, body, *, used_in_assessment: bool, used_in_inserted_page: bool = False
+):
     """Check assigned work and the prospective bank before mutating a question."""
     from app.models import PracticeRound, PracticeRoundItem
     from app.practice_rules import allocate_initial, candidate_pool, practice_question_available
@@ -153,7 +155,7 @@ def validate_practice_question_edit(db, question, body, *, used_in_assessment: b
     old_points = set(question_knowledge_point_ids(db, question.id))
     old_usage = (question.source or {}).get("usage")
     new_usage = (body.source or {}).get("usage")
-    available = practice_question_available(body.kind, body.status, bool(body.samples)) and new_usage != "assessment"
+    available = practice_question_available(body.kind, body.status, bool(body.samples), new_usage)
     if (body.kind == question.kind and available and old_usage == new_usage
             and old_points.issubset(body.knowledge_point_ids)
             and set(question_chapter_ids(db, question.id)).issubset(body.chapter_ids)):
@@ -176,6 +178,7 @@ def validate_practice_question_edit(db, question, body, *, used_in_assessment: b
             and activity.chapter_id in body.chapter_ids
             and question.owner_id in {None, activity.owner_id}
             and not used_in_assessment
+            and not used_in_inserted_page
         )
         for point, choices in pool.items():
             if eligible and point in body.knowledge_point_ids:
@@ -216,18 +219,41 @@ def stage_question(db, user, question, body):
         raise HTTPException(409, "题目仍被活动引用，请先从活动移除再改为草稿或停用")
     if body.kind == "interactive" and any(activity.kind != "practice" for activity in bound):
         raise HTTPException(409, "交互练习题只能用于练习活动，请先从其他活动移除此题")
+    new_usage = (body.source or {}).get("usage")
+    old_usage = (question.source or {}).get("usage")
     for activity in bound:
         if activity.kind == "practice":
             coding = activity.content.get("practice_kind") == "programming"
             if (body.kind == "python") != coding or (coding and not body.samples):
                 raise HTTPException(409, "题目仍被练习引用，请保留对应题型及编程练习的公开样例")
-            if (body.source or {}).get("usage") == "assessment":
+            if new_usage == "assessment":
                 raise HTTPException(409, "题目仍被练习引用，不能设为测验专用")
-        if activity.kind == "assessment" and (body.source or {}).get("usage") == "practice":
-            raise HTTPException(409, "题目仍被测验引用，不能设为练习专用")
+            if new_usage == "inserted_page":
+                raise HTTPException(409, "题目仍被练习引用，不能设为随堂专用")
+        if activity.kind == "assessment":
+            if new_usage == "practice":
+                raise HTTPException(409, "题目仍被测验引用，不能设为练习专用")
+            if new_usage == "inserted_page":
+                raise HTTPException(409, "题目仍被测验引用，不能设为随堂专用")
     if any(activity.chapter_id not in body.chapter_ids for activity in bound):
         raise HTTPException(409, "题目仍被活动引用，不能移除所用章节")
-    validate_practice_question_edit(db, question, body, used_in_assessment=any(a.kind == "assessment" for a in bound))
+    used_in_inserted_page = (
+        question.id in inserted_page_question_ids(db, question.course_instance_id)
+        if question.kind is not None
+        else False
+    )
+    if used_in_inserted_page:
+        if new_usage == "assessment":
+            raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为测验专用")
+        if new_usage == "practice" and old_usage != "practice":
+            raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为练习专用")
+    validate_practice_question_edit(
+        db,
+        question,
+        body,
+        used_in_assessment=any(a.kind == "assessment" for a in bound),
+        used_in_inserted_page=used_in_inserted_page,
+    )
     modified = False
     if question.content_revision is not None:
         previous = db.get(QuestionSecret, question.id)
@@ -357,6 +383,8 @@ def question_page(
         query = query.where((usage_col == "practice") | (Question.kind == "interactive"))
     elif usage == "assessment":
         query = query.where(usage_col == "assessment")
+    elif usage == "inserted_page":
+        query = query.where(usage_col == "inserted_page")
     meta, window = page_window(
         db,
         query.order_by(
@@ -437,8 +465,15 @@ def chapter_candidates(db, user, course_id, chapter_id):
             by_id[row.id]["knowledge_point_ids"].append(row.knowledge_point_id)
     usage_by_id = question_usages(db, instance_id, user, by_id)
     occupied = chapter_question_bindings(db, instance_id, chapter_id)
-    return [{**row, **usage_by_id[qid], "conflicts_with_practice": qid in occupied["assessment"],
-             "conflicts_with_assessment": qid in occupied["practice"]} for qid, row in by_id.items()]
+    return [
+        {
+            **row,
+            **usage_by_id[qid],
+            "conflicts_with_practice": qid in occupied["assessment"] or qid in occupied["inserted_page"],
+            "conflicts_with_assessment": qid in occupied["practice"] or qid in occupied["inserted_page"],
+        }
+        for qid, row in by_id.items()
+    ]
 
 
 def updated_question_input(db, question, user, body):

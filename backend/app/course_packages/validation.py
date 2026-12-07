@@ -42,7 +42,7 @@ def _bounded(value, depth=0, budget=None):
             raise PackageError("配置不能包含非有限数字")
 
 
-def validate_practice(row, converted, maps):
+def validate_practice(row, converted, maps, *, inserted_qids=()):
     from app.practice_rules import PracticeRules, allocate_initial, practice_question_available
 
     if row["kind"] != "practice" or row["question_ids"] or row["content"].get("practice_kind") == "programming":
@@ -66,9 +66,10 @@ def validate_practice(row, converted, maps):
             and isinstance(activity.get("question_ids"), list)
             for qid in activity["question_ids"]
         }
+        excluded_qids = assessment_qids | set(inserted_qids)
         pool = {point: {} for point in points}
         for question in converted["question"].values():
-            if question["id"] in assessment_qids:
+            if question["id"] in excluded_qids:
                 continue
             available = practice_question_available(
                 question["kind"],
@@ -204,6 +205,13 @@ def validate_bundle(bundle, root):
                 or source["page_no"] not in {page["page_no"] for page in indexed["material"][source["material_id"]]["content"].get("pages", [])}
             ):
                 raise PackageError("题目来源页不存在")
+        inserted_page_qids = {
+            qid
+            for page in data["inserted_pages"]
+            if isinstance(page, dict) and page.get("block_type", "exercise") == "exercise"
+            for qid in (page.get("config") or {}).get("question_ids", ())
+            if isinstance(qid, str)
+        }
         chapter_assessment_qids: dict[str, set[str]] = {}
         chapter_practice_qids: dict[str, set[str]] = {}
         for row in data["activity"]:
@@ -219,7 +227,7 @@ def validate_bundle(bundle, root):
             if content.get("published", True) and not row["question_ids"] and "practice_rules" not in content:
                 raise PackageError("发布的练习和测验至少需要一道题")
             if "practice_rules" in row["content"]:
-                validate_practice(converted["activity"][row["id"]], converted, maps)
+                validate_practice(converted["activity"][row["id"]], converted, maps, inserted_qids=inserted_page_qids)
             if "question_ids" in row["content"]:
                 raise PackageError("活动题集只能声明于结构化question_ids关联")
             if len(set(row["question_ids"])) != len(row["question_ids"]):
@@ -232,10 +240,14 @@ def validate_bundle(bundle, root):
                     raise PackageError("固定编程题须配置至少一个公开样例")
                 if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "assessment":
                     raise PackageError("测验专用题目不能用于练习活动")
+                if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "inserted_page":
+                    raise PackageError("随堂专用题目不能用于练习活动")
                 if question["kind"] == "interactive" and row["kind"] != "practice":
                     raise PackageError("交互练习题只能用于练习活动")
                 if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "practice":
                     raise PackageError("练习专用题目不能用于测验活动")
+                if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "inserted_page":
+                    raise PackageError("随堂专用题目不能用于测验活动")
                 if row["chapter_id"] not in question["chapter_ids"] or question["status"] != "ready":
                     raise PackageError("活动题目必须已就绪并属于当前章节")
             if row["kind"] == "assessment":

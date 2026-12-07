@@ -164,24 +164,28 @@ def _is_eligible_for_category(
     *,
     assessment_occupied: frozenset[str] = frozenset(),
     practice_occupied: frozenset[str] = frozenset(),
+    inserted_page_occupied: frozenset[str] = frozenset(),
 ) -> bool:
     if category == "assessment":
         return (
             record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
-            and record.usage != "practice"
+            and record.usage not in {"practice", "inserted_page"}
             and record.id not in practice_occupied
+            and record.id not in inserted_page_occupied
         )
     if category == "objective_practice":
         return (
             record.kind in OBJECTIVE_SLOTS
-            and record.usage != "assessment"
+            and record.usage not in {"assessment", "inserted_page"}
             and record.id not in assessment_occupied
+            and record.id not in inserted_page_occupied
         )
     return (
         record.kind == "python"
         and record.has_samples
-        and record.usage != "assessment"
+        and record.usage not in {"assessment", "inserted_page"}
         and record.id not in assessment_occupied
+        and record.id not in inserted_page_occupied
     )
 
 
@@ -245,7 +249,7 @@ def _load_chapter_records(
     chapter_id: int,
     *,
     activity_owner_id: int,
-) -> tuple[list[KnowledgePoint], list[_QuestionRecord], frozenset[str], frozenset[str]]:
+) -> tuple[list[KnowledgePoint], list[_QuestionRecord], frozenset[str], frozenset[str], frozenset[str]]:
     points = list(
         db.scalars(
             adapter.visible_query(KnowledgePoint, instance_id, user)
@@ -270,7 +274,7 @@ def _load_chapter_records(
         )
     )
     if not q_rows:
-        return points, [], frozenset(), frozenset()
+        return points, [], frozenset(), frozenset(), frozenset()
 
     seen_qids: set[str] = set()
     unique_questions: list[Question] = []
@@ -325,7 +329,13 @@ def _load_chapter_records(
                 owner_id=q.owner_id,
             )
         )
-    return points, records, frozenset(occupied["assessment"]), frozenset(occupied["practice"])
+    return (
+        points,
+        records,
+        frozenset(occupied["assessment"]),
+        frozenset(occupied["practice"]),
+        frozenset(occupied["inserted_page"]),
+    )
 
 
 def _load_existing_activities(
@@ -691,7 +701,7 @@ def get_inventory(
     course = own_course(db, user, course_id)
     instance_id = course.id
     chapter = adapter.authoring_chapter(db, user, chapter_id, instance_id)
-    points, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+    points, all_records, assessment_occupied, practice_occupied, inserted_page_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -732,6 +742,7 @@ def get_inventory(
             category,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
+            inserted_page_occupied=inserted_page_occupied,
         ):
             if rec.status == "ready":
                 excluded_conflict_count += 1
@@ -820,7 +831,7 @@ def _preview_fixed(
     if body.category == "assessment" and total_requested > MAX_ASSESSMENT_QUESTIONS:
         raise HTTPException(422, "章节测验最多选择 100 道题")
 
-    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+    _, all_records, assessment_occupied, practice_occupied, inserted_page_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -835,6 +846,7 @@ def _preview_fixed(
             body.category,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
+            inserted_page_occupied=inserted_page_occupied,
         ):
             continue
         if not _matches_difficulty(rec, body.difficulty):
@@ -992,7 +1004,7 @@ def _preview_goals(
     goal_kp_set = set(goal_kp_ids)
 
     # Evaluate against the full runtime pool (without difficulty filter) for 100% parity with configure_practice.
-    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+    _, all_records, assessment_occupied, practice_occupied, inserted_page_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -1011,6 +1023,7 @@ def _preview_goals(
             body.category,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
+            inserted_page_occupied=inserted_page_occupied,
         ):
             continue
         matched_kps = [kid for kid in rec.kp_ids if kid in goal_kp_set]
@@ -1231,7 +1244,7 @@ def list_replacement_candidates(
     filter_by_scope = bool(selected_kp_set) or body.include_untagged
     exclude_set = set(body.exclude_question_ids)
 
-    chapter_points, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+    chapter_points, all_records, assessment_occupied, practice_occupied, inserted_page_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -1251,6 +1264,7 @@ def list_replacement_candidates(
             body.category,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
+            inserted_page_occupied=inserted_page_occupied,
         ):
             continue
         if not _matches_slot(rec, body.slot):
@@ -1294,7 +1308,7 @@ def list_scoped_drafts(
             "items": [],
         }
 
-    _, all_records, assessment_occupied, practice_occupied = _load_chapter_records(
+    _, all_records, assessment_occupied, practice_occupied, inserted_page_occupied = _load_chapter_records(
         db,
         user,
         instance_id,
@@ -1310,6 +1324,7 @@ def list_scoped_drafts(
             body.category,
             assessment_occupied=assessment_occupied,
             practice_occupied=practice_occupied,
+            inserted_page_occupied=inserted_page_occupied,
         ):
             continue
         if not _matches_difficulty(rec, body.difficulty):

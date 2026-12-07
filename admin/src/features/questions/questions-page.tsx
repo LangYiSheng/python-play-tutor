@@ -60,7 +60,7 @@ import {
 import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
 import "./questions.css";
-import { codingTypeLabels, codingUsageLabels, kinds, statuses, type CodingType } from "./types";
+import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
 import { useQuestionEditor } from "./use-editor";
 
 type QuestionRow = Pick<
@@ -181,7 +181,7 @@ export function Questions({
     [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
     [sourceFilter, setSourceFilter] = useState("all"),
     [difficultyFilter, setDifficultyFilter] = useState("all"),
-    [usageFilter, setUsageFilter] = useState<"all" | "both" | "practice" | "assessment">("all"),
+    [usageFilter, setUsageFilter] = useState<"all" | QuestionUsage>("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [codingTypeFilter, setCodingTypeFilter] = useState("all"),
     [importCodingOpen, setImportCodingOpen] = useState(false),
@@ -825,13 +825,13 @@ export function Questions({
             aria-label="教学用途"
             value={usageFilter}
             onValueChange={(value) => {
-              setUsageFilter(value as "all" | "both" | "practice" | "assessment");
+              setUsageFilter(value as "all" | QuestionUsage);
               list.firstPage();
               deletion.clear();
             }}
           >
             <option value="all">全部用途</option>
-            {Object.entries(codingUsageLabels).map(([key, value]) => (
+            {Object.entries(questionUsageLabels).map(([key, value]) => (
               <option key={key} value={key}>
                 {value}
               </option>
@@ -1005,6 +1005,11 @@ export function Questions({
                       {q.usage === "practice" && (
                         <Badge variant="outline" className="h-5 border-sky-300 bg-sky-50 px-1.5 text-[11px] text-sky-800">
                           练习专用
+                        </Badge>
+                      )}
+                      {q.usage === "inserted_page" && (
+                        <Badge variant="outline" className="h-5 border-amber-300 bg-amber-50 px-1.5 text-[11px] text-amber-800">
+                          随堂专用
                         </Badge>
                       )}
                     </div>

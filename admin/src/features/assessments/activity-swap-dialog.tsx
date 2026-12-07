@@ -60,6 +60,11 @@ function SwapCandidateRow({
               练习专用
             </Badge>
           )}
+          {candidate.usage === "inserted_page" && (
+            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+              随堂专用
+            </Badge>
+          )}
           {candidate.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
             <Badge key={`${candidate.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
               {kp}

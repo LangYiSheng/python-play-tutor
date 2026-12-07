@@ -18,6 +18,16 @@ export const codingUsageLabels: Record<CodingUsage, string> = {
   assessment: "测验专用",
 };
 
+export const QUESTION_USAGES = ["both", "practice", "assessment", "inserted_page"] as const;
+export type QuestionUsage = (typeof QUESTION_USAGES)[number];
+
+export const questionUsageLabels: Record<QuestionUsage, string> = {
+  both: "通用",
+  practice: "练习专用",
+  assessment: "测验专用",
+  inserted_page: "随堂专用",
+};
+
 export const FILL_START_RE =
   /^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*开始[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$/;
 export const FILL_END_RE =
@@ -47,6 +57,10 @@ export function isCodingUsage(value: unknown): value is CodingUsage {
   return typeof value === "string" && (CODING_USAGES as readonly string[]).includes(value);
 }
 
+export function isQuestionUsage(value: unknown): value is QuestionUsage {
+  return typeof value === "string" && (QUESTION_USAGES as readonly string[]).includes(value);
+}
+
 export function readCodingType(source: Record<string, unknown> | undefined | null): CodingType | "" {
   const raw = source?.coding_type;
   return isCodingType(raw) ? raw : "";
@@ -55,6 +69,11 @@ export function readCodingType(source: Record<string, unknown> | undefined | nul
 export function readCodingUsage(source: Record<string, unknown> | undefined | null): CodingUsage {
   const raw = source?.usage;
   return isCodingUsage(raw) ? raw : "both";
+}
+
+export function readQuestionUsage(source: Record<string, unknown> | undefined | null): QuestionUsage {
+  const raw = source?.usage;
+  return isQuestionUsage(raw) ? raw : "both";
 }
 
 export function readReferenceSolution(answer: unknown): string {

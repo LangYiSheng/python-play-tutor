@@ -1439,7 +1439,7 @@ function ActivityAssemblyInner({
                     )}
                   {(currentInventory.excluded_conflict_count ?? 0) > 0 && (
                     <p className="text-xs text-muted-foreground">
-                      本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习" : "测验"}，已自动互斥排除。
+                      本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习或随堂练习" : "测验或随堂练习"}，已自动互斥排除。
                     </p>
                   )}
                 </>

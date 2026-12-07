@@ -75,7 +75,7 @@ export function PracticeGoalsEditor({
         <legend className="mb-2 text-sm font-medium">本章知识点每轮出题配置</legend>
         {excludedConflictCount > 0 && (
           <p className="mb-2 text-xs text-muted-foreground">
-            已自动排除 {excludedConflictCount} 道本章测验互斥题目
+            已自动排除 {excludedConflictCount} 道本章测验或随堂练习互斥题目
           </p>
         )}
         {rules.goals.length > 1 && (

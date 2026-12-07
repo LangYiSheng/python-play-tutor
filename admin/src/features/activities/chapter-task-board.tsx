@@ -156,15 +156,16 @@ export function ChapterTaskBoard({
     (q) =>
       q.status === "ready" &&
       (editor.kind === "assessment"
-        ? q.kind !== "interactive" && q.usage !== "practice"
+        ? q.kind !== "interactive" && q.usage !== "practice" && q.usage !== "inserted_page"
         : q.usage !== "assessment" &&
+          q.usage !== "inserted_page" &&
           (q.kind === "python") === (editor.practiceKind === "programming") &&
           (q.kind !== "python" || q.has_samples)),
   );
   const candidates = eligibleBeforeConflict.filter((q) =>
     editor.kind === "assessment"
-      ? !(q.conflicts_with_assessment ?? q.used_in_practice)
-      : !(q.conflicts_with_practice ?? q.used_in_assessment),
+      ? !(q.conflicts_with_assessment ?? (q.used_in_practice || q.used_in_inserted_page))
+      : !(q.conflicts_with_practice ?? (q.used_in_assessment || q.used_in_inserted_page)),
   );
   const excludedConflictCount = eligibleBeforeConflict.length - candidates.length;
 
