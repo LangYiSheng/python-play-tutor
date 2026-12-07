@@ -5,7 +5,8 @@ from __future__ import annotations
 import mimetypes
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -62,6 +63,16 @@ def _material_descriptor(item: Any, *, student_view: bool = False) -> tuple[str,
     return key, filename, mime
 
 
+def _content_disposition(disposition: Literal["inline", "attachment"], filename: str) -> str:
+    clean = filename.replace('"', "").replace("\r", "").replace("\n", "").strip() or "file"
+    if all(ord(ch) < 128 for ch in clean):
+        return f'{disposition}; filename="{clean}"'
+    suffix = Path(clean).suffix
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(clean).stem).strip("._") or "file"
+    ascii_name = f"{ascii_stem}{suffix}" if suffix and all(ord(ch) < 128 for ch in suffix) else ascii_stem
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(clean)}'
+
+
 def stream_storage_key(
     key: str,
     request: Request,
@@ -69,6 +80,7 @@ def stream_storage_key(
     filename: str,
     media_type: str | None = None,
     missing_detail: str = "媒体文件缺失",
+    disposition: Literal["inline", "attachment"] = "inline",
 ) -> StreamingResponse:
     adapter = get_storage()
     range_header = request.headers.get("range")
@@ -83,13 +95,12 @@ def stream_storage_key(
             chunk_iter = iter(()) if size == 0 else adapter.chunks(key, start, end)
     except (FileNotFoundError, OSError) as exc:
         raise HTTPException(404, missing_detail) from exc
-    safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Length": str(0 if size == 0 else end - start + 1),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": f'inline; filename="{safe_name}"',
+        "Content-Disposition": _content_disposition(disposition, filename),
     }
     if partial:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"

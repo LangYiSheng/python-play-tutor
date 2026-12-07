@@ -321,6 +321,12 @@ def _completion_message(kind: str, output: dict[str, Any] | None) -> str:
         if updated > 0:
             parts.append(f"更新 {updated} 个")
         return f"已完成：{'，'.join(parts)}" if parts else "已完成：知识点已同步"
+    if kind == "video_export":
+        pages = int(data.get("page_count") or 0)
+        secs = int(data.get("duration_seconds") or 0)
+        mins, rem = divmod(max(0, secs), 60)
+        dur = f"{mins} 分 {rem} 秒" if mins else f"{rem} 秒"
+        return f"已完成：已合成 {pages} 页讲解视频（时长 {dur}）"
     return "任务已完成"
 
 

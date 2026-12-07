@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Eye,
+  Film,
   Headphones,
   HelpCircle,
   ListTodo,
@@ -62,6 +63,7 @@ export function MaterialWorkspace({
   taskRevision,
   onPreview,
   onListen,
+  onOpenVideo,
   onEdit,
   onDelete,
   onRetry,
@@ -86,6 +88,7 @@ export function MaterialWorkspace({
   taskRevision?: number;
   onPreview: (m: Material) => void;
   onListen: (m: Material) => void;
+  onOpenVideo?: (materialId: number) => void;
   onEdit: (m: Material) => void;
   onDelete: (m: Material) => void;
   onRetry?: (m: Material) => void;
@@ -281,6 +284,11 @@ export function MaterialWorkspace({
           {readyNarratable && (
             <Button size="xs" variant="outline" disabled={busy} onClick={() => onListen(material)}>
               <Headphones /> 试听配音
+            </Button>
+          )}
+          {onOpenVideo && material.status === "ready" && (readyNarratable || material.kind === "video") && (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => onOpenVideo(material.id)}>
+              <Film /> 视频与导出
             </Button>
           )}
           <DropdownMenu>

@@ -18,6 +18,7 @@ import {
   Network,
   BookOpen,
   FileQuestionMark,
+  Film,
   List,
   ChevronDown,
   ChevronLeft,
@@ -127,6 +128,9 @@ const KnowledgeGraph = lazyRoute(() =>
 const Courseware = lazyRoute(() =>
   import("@/features/courseware/courseware-page").then((m) => ({ default: m.CoursewarePage })),
 );
+const VideosPage = lazyRoute(() =>
+  import("@/features/videos/videos-page").then((m) => ({ default: m.VideosPage })),
+);
 const Assessments = lazyRoute(() =>
   import("@/features/assessments/assessments-page").then((m) => ({ default: m.AssessmentsPage })),
 );
@@ -185,6 +189,7 @@ const classNav = [
 const contentNav = [
   { key: "content-graph", title: "知识图谱", icon: Network },
   { key: "courseware", title: "章节与课件", icon: BookOpen },
+  { key: "videos", title: "课程视频", icon: Film },
   { key: "assessments", title: "题库与组卷", icon: FileQuestionMark },
   { key: "activities", title: "学习任务", icon: ClipboardList },
 ] as const;
@@ -260,7 +265,7 @@ export default function App() {
 }
 function pageFallback(target: Page) {
   if (target === "content-graph") return <GraphSkeleton />;
-  if (target === "courseware" || target === "activities") return <WorkspaceSkeleton />;
+  if (target === "courseware" || target === "videos" || target === "activities") return <WorkspaceSkeleton />;
   if (
     target === "insights" ||
     target === "details" ||
@@ -912,6 +917,12 @@ function Workbench() {
     pushUrl(pageUrl("courseware", course.id, null, extra));
     setPage("courseware");
   }
+  function openVideoPage(materialId?: number | null) {
+    if (!course || !canLeave()) return;
+    const extra = materialId && materialId > 0 ? { material: String(materialId) } : undefined;
+    pushUrl(pageUrl("videos", course.id, null, extra));
+    setPage("videos");
+  }
   function openQuestionBank(opts?: {
     questionId?: string | null;
     chapterId?: number | null;
@@ -1059,6 +1070,16 @@ function Workbench() {
           routeSearch={routeSearch}
           classrooms={inCourseActive}
           defaultClassroomId={guideClassroomId}
+          onOpenVideo={openVideoPage}
+        />
+      );
+    }
+    if (page === "videos") {
+      return (
+        <VideosPage
+          courseId={course.id}
+          routeSearch={routeSearch}
+          onOpenCourseware={(materialId) => openCoursewarePage(materialId)}
         />
       );
     }
@@ -1238,7 +1259,7 @@ function Workbench() {
           </Button>}
         </header>
         <main className={course && page === "content-graph" ? "main-content graph-main"
-          : course && page === "courseware" ? "main-content courseware-main" : "main-content"}>
+          : course && (page === "courseware" || page === "videos") ? "main-content courseware-main" : "main-content"}>
           <ErrorNotice message={error} />
           <RouteErrorBoundary resetKey={routeBoundaryKey} onBackToCourses={() => navigate("courses")}>
             <Suspense key={`${user.id}:${classPage ? classroomId : courseId}:${page}`} fallback={pageFallback(page)}>

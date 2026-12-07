@@ -569,3 +569,104 @@ class ActivityAssemblyDraftsResponse(BaseModel):
     category: ActivityAssemblyCategory
     total: int
     items: list[ActivityPreviewQuestion]
+
+
+class VideoExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    include_subtitles: bool = True
+    force: bool = False
+
+
+class VideoExportBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    material_ids: list[StrictPositiveInt] | None = Field(default=None, max_length=200)
+    include_subtitles: bool = True
+    force: bool = False
+
+    @field_validator("material_ids")
+    @classmethod
+    def check_material_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        return list(dict.fromkeys(value))
+
+
+class VideoChapterMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    page_no: int
+    title: str = ""
+    start_sec: float = 0.0
+    end_sec: float = 0.0
+    text: str = ""
+
+
+class VideoExportInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ready: bool
+    stale: bool
+    include_subtitles: bool
+    page_count: int
+    total_pages: int
+    duration_seconds: int
+    size_bytes: int
+    chapters: list[VideoChapterMeta]
+    updated_at: str | None = None
+    stream_url: str
+    download_url: str
+    subtitles_url: str
+
+
+class CourseVideoChapter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    title: str
+    order_index: int
+
+
+class CourseVideoItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    material_id: int
+    title: str
+    kind: str
+    source_type: Literal["narrated_deck", "uploaded_video"]
+    status: str
+    chapter_ids: list[int]
+    total_pages: int
+    playable_pages: int
+    accepted_pages: int
+    estimated_seconds: int
+    size_bytes: int
+    export: VideoExportInfo | None = None
+    active_job: JobSnapshot | None = None
+    media_url: str | None = None
+
+
+class CourseVideosResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ffmpeg_available: bool
+    chapters: list[CourseVideoChapter]
+    items: list[CourseVideoItem]
+
+
+class VideoExportTriggerResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    already_current: bool
+    job: JobSnapshot | None = None
+    export: VideoExportInfo | None = None
+
+
+class VideoExportBatchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enqueued: list[JobSnapshot]
+    skipped_ready: int
+    skipped_running: int
+    skipped_unready: int

@@ -106,11 +106,13 @@ export function CoursewarePage({
   routeSearch,
   classrooms,
   defaultClassroomId,
+  onOpenVideo,
 }: {
   courseId: number;
   routeSearch?: string;
   classrooms?: Classroom[];
   defaultClassroomId?: number | null;
+  onOpenVideo?: (materialId: number) => void;
 }) {
   return (
     <CoursewareInner
@@ -119,6 +121,7 @@ export function CoursewarePage({
       routeSearch={routeSearch}
       classrooms={classrooms}
       defaultClassroomId={defaultClassroomId}
+      onOpenVideo={onOpenVideo}
     />
   );
 }
@@ -128,11 +131,13 @@ function CoursewareInner({
   routeSearch,
   classrooms,
   defaultClassroomId,
+  onOpenVideo,
 }: {
   courseId: number;
   routeSearch?: string;
   classrooms?: Classroom[];
   defaultClassroomId?: number | null;
+  onOpenVideo?: (materialId: number) => void;
 }) {
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
@@ -767,6 +772,7 @@ function CoursewareInner({
               taskRevision={taskRev}
               onPreview={previewMaterial}
               onListen={setListening}
+              onOpenVideo={onOpenVideo}
               onEdit={editor.edit}
               onDelete={askDeleteMaterial}
               onRetry={(m) => void retryMaterial(m)}

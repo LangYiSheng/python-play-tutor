@@ -44,6 +44,7 @@ export function StudioTaskDetail({ row, close }: { row: StudioTaskRow; close: ()
     ["created", knowledge ? "新增知识点" : "新增题目"],
     ["updated", "更新知识点"], ["retired", "停用知识点"], ["total_extracted", "抽取知识点"],
     ["skipped", "跳过"], ["failed", "未通过验题"],
+    ["page_count", "合成页数"], ["duration_seconds", "视频时长（秒）"],
   ].filter(([key]) => typeof result[key] === "number");
   const failures = [...new Set([...strings(result.failures), ...strings(result.errors)])];
   const notes = [...new Set([...strings(result.warnings), ...strings(result.notes)])].filter(note => !failures.includes(note));

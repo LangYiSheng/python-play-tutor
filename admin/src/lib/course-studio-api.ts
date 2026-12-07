@@ -70,7 +70,13 @@ export interface KnowledgeOverview {
 export interface CourseStudioJob {
   id: string;
   course_instance_id: number;
-  kind: "knowledge_extract" | "exercises_generate" | "coding_exercises_generate" | "exam_fill_gaps" | string;
+  kind:
+    | "knowledge_extract"
+    | "exercises_generate"
+    | "coding_exercises_generate"
+    | "exam_fill_gaps"
+    | "video_export"
+    | string;
   scope_key: string;
   status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted" | string;
   progress: { done: number; total: number; message: string };
@@ -368,6 +374,71 @@ export interface ActivityAssemblyDraftsResponse {
   items: ActivityPreviewQuestion[];
 }
 
+export interface VideoChapterMeta {
+  page_no: number;
+  title: string;
+  start_sec: number;
+  end_sec: number;
+  text: string;
+}
+
+export interface VideoExportInfo {
+  ready: boolean;
+  stale: boolean;
+  include_subtitles: boolean;
+  page_count: number;
+  total_pages: number;
+  duration_seconds: number;
+  size_bytes: number;
+  chapters: VideoChapterMeta[];
+  updated_at: string | null;
+  stream_url: string;
+  download_url: string;
+  subtitles_url: string;
+}
+
+export interface CourseVideoChapter {
+  id: number;
+  title: string;
+  order_index: number;
+}
+
+export interface CourseVideoItem {
+  material_id: number;
+  title: string;
+  kind: string;
+  source_type: "narrated_deck" | "uploaded_video";
+  status: string;
+  chapter_ids: number[];
+  total_pages: number;
+  playable_pages: number;
+  accepted_pages: number;
+  estimated_seconds: number;
+  size_bytes: number;
+  export: VideoExportInfo | null;
+  active_job: CourseStudioJob | null;
+  media_url: string | null;
+}
+
+export interface CourseVideosResponse {
+  ffmpeg_available: boolean;
+  chapters: CourseVideoChapter[];
+  items: CourseVideoItem[];
+}
+
+export interface VideoExportTriggerResponse {
+  already_current: boolean;
+  job: CourseStudioJob | null;
+  export: VideoExportInfo | null;
+}
+
+export interface VideoExportBatchResponse {
+  enqueued: CourseStudioJob[];
+  skipped_ready: number;
+  skipped_running: number;
+  skipped_unready: number;
+}
+
 const root = (courseId: number) => `/teacher/courses/${courseId}/course-studio`;
 
 async function downloadFrom(path: string, filename: string) {
@@ -534,6 +605,39 @@ export const courseStudioApi = {
       `${root(courseId)}/activity-assembly/drafts`,
       body,
       signal,
+    ),
+  listVideos: (courseId: number, signal?: AbortSignal) =>
+    api.get<CourseVideosResponse>(`${root(courseId)}/videos`, signal),
+  exportMaterialVideo: (
+    courseId: number,
+    materialId: number,
+    opts?: { include_subtitles?: boolean; force?: boolean },
+  ) =>
+    api.post<VideoExportTriggerResponse>(
+      `${root(courseId)}/materials/${materialId}/video/export`,
+      {
+        include_subtitles: opts?.include_subtitles ?? true,
+        force: opts?.force ?? false,
+      },
+    ),
+  exportVideosBatch: (
+    courseId: number,
+    opts?: { material_ids?: number[]; include_subtitles?: boolean; force?: boolean },
+  ) =>
+    api.post<VideoExportBatchResponse>(`${root(courseId)}/videos/export-batch`, {
+      ...(opts?.material_ids ? { material_ids: opts.material_ids } : {}),
+      include_subtitles: opts?.include_subtitles ?? true,
+      force: opts?.force ?? false,
+    }),
+  downloadVideoMp4: (courseId: number, materialId: number, title: string) =>
+    downloadFrom(
+      `${root(courseId)}/materials/${materialId}/video/file?download=1`,
+      `${title}.mp4`,
+    ),
+  downloadVideoSubtitles: (courseId: number, materialId: number, title: string) =>
+    downloadFrom(
+      `${root(courseId)}/materials/${materialId}/video/subtitles`,
+      `${title}.srt`,
     ),
 };
 

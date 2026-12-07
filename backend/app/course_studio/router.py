@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.materials.delivery import stream_storage_key
 from ..auth import require_teacher
 from ..db import get_db
 from ..models import User
@@ -19,6 +21,7 @@ from . import (
     jobs,
     knowledge_service,
     script_export_service,
+    video_export_service,
 )
 from .contracts import (
     ActivityAssemblyCategory,
@@ -31,6 +34,7 @@ from .contracts import (
     ActivityReplacementCandidatesRequest,
     ActivityReplacementCandidatesResponse,
     CodingExerciseGenerateRequest,
+    CourseVideosResponse,
     ExamFillGapsRequest,
     ExamGapsRequest,
     ExamGenerateRequest,
@@ -43,6 +47,10 @@ from .contracts import (
     KnowledgeExtractRequest,
     KnowledgeOverviewResponse,
     PacingPreviewResponse,
+    VideoExportBatchRequest,
+    VideoExportBatchResponse,
+    VideoExportRequest,
+    VideoExportTriggerResponse,
 )
 
 router = APIRouter(prefix="/teacher/courses/{course_id}/course-studio", tags=["course_studio"])
@@ -52,6 +60,7 @@ Teacher = Annotated[User, Depends(require_teacher)]
 knowledge_service.register()
 exercise_service.register()
 exam_service.register()
+video_export_service.register()
 
 
 @router.get("/materials/{material_id}/pacing", response_model=PacingPreviewResponse)
@@ -88,6 +97,87 @@ def export_material(
     return Response(
         content=data,
         media_type=media_type,
+        headers=script_export_service.download_headers(filename),
+    )
+
+
+@router.get("/videos", response_model=CourseVideosResponse)
+def list_course_videos(course_id: int, db: Db, user: Teacher) -> dict[str, Any]:
+    return video_export_service.list_course_videos(db, user, course_id)
+
+
+@router.post("/videos/export-batch", status_code=202, response_model=VideoExportBatchResponse)
+def enqueue_batch_video_export(
+    course_id: int,
+    db: Db,
+    user: Teacher,
+    body: VideoExportBatchRequest | None = None,
+) -> dict[str, Any]:
+    req = body or VideoExportBatchRequest()
+    return video_export_service.enqueue_batch_video_export(
+        db,
+        user,
+        course_id,
+        material_ids=req.material_ids,
+        include_subtitles=req.include_subtitles,
+        force=req.force,
+    )
+
+
+@router.post("/materials/{material_id}/video/export", status_code=202, response_model=VideoExportTriggerResponse)
+def enqueue_material_video_export(
+    course_id: int,
+    material_id: int,
+    db: Db,
+    user: Teacher,
+    body: VideoExportRequest | None = None,
+) -> dict[str, Any]:
+    req = body or VideoExportRequest()
+    return video_export_service.enqueue_material_video_export(
+        db,
+        user,
+        course_id,
+        material_id,
+        include_subtitles=req.include_subtitles,
+        force=req.force,
+    )
+
+
+@router.get("/materials/{material_id}/video/file")
+def stream_material_video_export(
+    course_id: int,
+    material_id: int,
+    request: Request,
+    db: Db,
+    user: Teacher,
+    download: bool = Query(False),
+) -> StreamingResponse:
+    try:
+        storage_key, filename = video_export_service.resolve_video_export_file(db, user, course_id, material_id)
+    finally:
+        if db.in_transaction():
+            db.commit()
+    return stream_storage_key(
+        storage_key,
+        request,
+        filename=filename,
+        media_type="video/mp4",
+        missing_detail="已合成的 MP4 视频文件缺失，请重新合成",
+        disposition="attachment" if download else "inline",
+    )
+
+
+@router.get("/materials/{material_id}/video/subtitles")
+def download_material_video_subtitles(
+    course_id: int,
+    material_id: int,
+    db: Db,
+    user: Teacher,
+) -> Response:
+    data, filename = video_export_service.export_video_subtitles_srt(db, user, course_id, material_id)
+    return Response(
+        content=data,
+        media_type="application/x-subrip; charset=utf-8",
         headers=script_export_service.download_headers(filename),
     )
 
@@ -372,7 +462,7 @@ def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
     chapter_id = payload.pop("chapter_id", None)
     payload.pop("owner_filter_id", None)
     payload.pop("owner_id", None)
-    if job.kind != "exam_fill_gaps" and not isinstance(chapter_id, int):
+    if job.kind not in {"exam_fill_gaps", "video_export"} and not isinstance(chapter_id, int):
         raise HTTPException(409, "缺少原章节信息，请重新配置任务")
     # Enqueue commits this acknowledgment along with the new job after rechecking current inputs.
     job.progress = {**progress, "retried": True}
@@ -388,6 +478,21 @@ def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
             new_job = exercise_service.enqueue_generate_coding_exercises(db, user, course_id, chapter_id, **coding.model_dump())
         elif job.kind == "exam_fill_gaps":
             new_job = exam_service.enqueue_fill_gaps(db, user, course_id, ExamFillGapsRequest.model_validate(payload))
+        elif job.kind == "video_export":
+            mat_id = payload.get("material_id")
+            if not isinstance(mat_id, int) or mat_id <= 0:
+                raise HTTPException(409, "缺少原课件信息，请到课程视频页重新合成")
+            res = video_export_service.enqueue_material_video_export(
+                db,
+                user,
+                course_id,
+                mat_id,
+                include_subtitles=bool(payload.get("include_subtitles", True)),
+                force=True,
+            )
+            if res["job"] is None:
+                raise HTTPException(409, "视频已是最新，无需重试")
+            return res["job"]
         else:
             raise HTTPException(409, "此任务类型不支持重试")
     except ValidationError as exc:

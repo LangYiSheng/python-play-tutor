@@ -160,7 +160,8 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
     if course_id is not None:
         studio = studio.where(CourseInstance.id == course_id)
     studio_kinds = {"knowledge_extract": "AI 知识点抽取", "exercises_generate": "AI 智能出题",
-                    "coding_exercises_generate": "AI 编程出题", "exam_fill_gaps": "AI 试卷补题"}
+                    "coding_exercises_generate": "AI 编程出题", "exam_fill_gaps": "AI 试卷补题",
+                    "video_export": "课件视频合成"}
     if query.strip():
         term = query.strip()
         narration = narration.where(Material.title.icontains(term, autoescape=True))
@@ -198,7 +199,8 @@ def list_tasks(db: Annotated[Session, Depends(get_db)], user: Annotated[User, De
     if studio_ids:
         for job, course_name, chapter_title, requester in db.execute(studio.where(CourseStudioJob.id.in_(studio_ids))
                                                                      .execution_options(include_deleted=True)):
-            rows[("studio", job.id)] = {"source": "studio", "job": serialize_job(job), "title": chapter_title or course_name,
+            mat_title = str((job.payload or {}).get("material_title") or "").strip()
+            rows[("studio", job.id)] = {"source": "studio", "job": serialize_job(job), "title": mat_title or chapter_title or course_name,
                                         "course_name": course_name, "requested_by": requester or "—"}
     return {"items": [rows[key] for key in keys if key in rows], "total": total,
             "counts": {key: counts.get(key, 0) for key in ("running", "done", "failed", "interrupted", "cancelled")}}

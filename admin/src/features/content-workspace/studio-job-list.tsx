@@ -12,6 +12,7 @@ export const KIND_LABELS: Record<string, string> = {
   exercises_generate: "AI 智能出题",
   coding_exercises_generate: "AI 编程出题",
   exam_fill_gaps: "AI 试卷补题",
+  video_export: "课件视频合成",
 };
 
 export const STATUS_LABELS: Record<string, string> = {
@@ -53,6 +54,14 @@ function summaryForDoneJob(job: CourseStudioJob): string {
     if (created > 0) parts.push(`新增 ${created} 个知识点`);
     if (updated > 0) parts.push(`更新 ${updated} 个`);
     return parts.length ? `已完成：${parts.join("，")}` : "已完成：知识点已同步";
+  }
+  if (job.kind === "video_export") {
+    const pages = typeof res.page_count === "number" ? res.page_count : 0;
+    const secs = typeof res.duration_seconds === "number" ? res.duration_seconds : 0;
+    const mins = Math.floor(Math.max(0, secs) / 60);
+    const rem = Math.max(0, secs) % 60;
+    const dur = mins > 0 ? `${mins} 分 ${rem} 秒` : `${rem} 秒`;
+    return pages > 0 ? `已完成：已合成 ${pages} 页讲解视频（时长 ${dur}）` : "已完成：讲解视频已合成";
   }
   return "任务已完成";
 }
