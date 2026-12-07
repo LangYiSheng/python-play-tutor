@@ -36,7 +36,7 @@
         </span>
         <slot name="metadata" />
       </div>
-      <h3 :id="headingId">{{ index + 1 }}. {{ question.title }}</h3>
+      <h3 :id="headingId"><template v-if="!hideIndex">{{ index + 1 }}. </template>{{ question.title }}</h3>
     </header>
     <section v-if="displayPrompt" class="problem-description"><p class="question-prompt">{{ displayPrompt }}</p></section>
     <component
@@ -135,6 +135,7 @@ const props = withDefaults(
   defineProps<{
     question: Question;
     index: number;
+    hideIndex?: boolean;
     answer: AnswerValue;
     code: string;
     paperMode?: boolean;
@@ -155,6 +156,7 @@ const props = withDefaults(
   }>(),
   {
     readOnly: false,
+    hideIndex: false,
     busy: false,
     showSubmit: true,
     isAssessment: false,

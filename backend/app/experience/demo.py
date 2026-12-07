@@ -20,7 +20,14 @@ def set_demo_pass_mode(body: DemoPassInput, request: Request, db: Db, user: Acto
 def reset_activity(body: ResetActivityInput, request: Request, db: Db, user: Actor):
     _, room = guard_teacher_preview(db, user, body.classroom_id, request, mutate=True)
     cleared_scope = {}
-    deleted = reset_student_activity_progress(db, room, user.id, body.activity_id, cleared_scope=cleared_scope)
+    deleted = reset_student_activity_progress(
+        db,
+        room,
+        user.id,
+        body.activity_id,
+        cleared_scope=cleared_scope,
+        clear_question_exposures=True,
+    )
     db.flush()
     world = world_payload(db, user, room.id, commit=False)
     db.commit()

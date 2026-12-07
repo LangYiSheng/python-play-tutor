@@ -332,8 +332,9 @@ describe("assessment and practice presentation", () => {
       expect(consolidation.text()).toContain("继续做巩固题");
       expect(wrapper.get('nav[aria-label="条件判断题目列表"]').findAll(".question-list-title").map((row) => row.text())).toEqual([
         "1. q1",
-        "2. q2",
+        "q2",
       ]);
+      expect(consolidation.get("h3").text()).toBe("q2");
 
       // Answer the inline consolidation item -> settles round and renders settlement card
       await consolidation.get('input[value="true"]').setValue();
@@ -511,23 +512,63 @@ describe("assessment and practice presentation", () => {
         }),
       );
 
-      // Switching to view the depth-1 consolidation item standalone also shows the same-KP fallback badge
+      // Consolidation stays attached to parent Q1 (not a standalone page); Q2 keeps number 2.
       const listButtons = wrapper.get('nav[aria-label="条件判断题目列表"]').findAll("button");
-      await listButtons[1]!.trigger("click");
+      expect(listButtons.map((btn) => btn.get(".question-list-title").text())).toEqual([
+        "1. q1",
+        "q2",
+        "2. 后续原题",
+      ]);
+
+      // Clicking Next on Q1 skips inline consolidation and goes directly to Q2; Prev on Q2 returns directly to Q1.
+      await wrapper.get('.question-footer-actions button:last-child').trigger("click");
       await flushPromises();
-
+      expect(wrapper.get(".practice-question-card h3").text()).toBe("2. 后续原题");
       expect(wrapper.find(".consolidation-followup-card").exists()).toBe(false);
-      expect(wrapper.get(".consolidation-inline-badge").text()).toBe("同知识点巩固 · 第 9 页");
-      expect(wrapper.get(".consolidation-inline-badge").text()).not.toContain("同页巩固");
 
-      // Returning to parent resets focus state -> falls back to parent when both are answered, focusin re-binds consolidation
+      await wrapper.get('.question-footer-actions button:first-child').trigger("click");
+      await flushPromises();
+      expect(wrapper.findAll(".practice-question-card")[0]!.get("h3").text()).toBe("1. q1");
+      expect(wrapper.find(".consolidation-followup-card").exists()).toBe(true);
+
+      // Jump to Q2, then click the consolidation item in the right sidebar -> switches to Q1 and scrolls/focuses inline consolidation!
+      await listButtons[2]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-card h3").text()).toBe("2. 后续原题");
+
+      const scrollSpy = vi.fn();
+      const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = scrollSpy;
+      try {
+        await listButtons[1]!.trigger("click");
+        await flushPromises();
+
+        expect(wrapper.findAll(".practice-question-card")[0]!.get("h3").text()).toBe("1. q1");
+        const focusedConsolidation = wrapper.get(".consolidation-followup-card");
+        expect(focusedConsolidation.get(".consolidation-followup-badge").text()).toBe("同知识点巩固 · 第 9 页");
+        expect(focusedConsolidation.get(".consolidation-followup-badge").text()).not.toContain("同页巩固");
+        expect(scrollSpy).toHaveBeenCalled();
+        expect(listButtons[1]!.attributes("aria-current")).toBe("step");
+        expect(listButtons[0]!.attributes("aria-current")).toBeUndefined();
+        expect(support.props("assistantState")).toMatchObject({
+          question_id: fallbackExtra!.id,
+          round_item_id: 202,
+        });
+      } finally {
+        HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      }
+
+      // Clicking parent Q1 in the sidebar highlights Q1 and binds assistantState back to parent; focusin on consolidation re-binds it.
       await listButtons[0]!.trigger("click");
       await flushPromises();
+      expect(listButtons[0]!.attributes("aria-current")).toBe("step");
+      expect(listButtons[1]!.attributes("aria-current")).toBeUndefined();
       expect(support.props("assistantState")).toMatchObject({
         question_id: first!.id,
         round_item_id: 201,
       });
       await wrapper.get(".consolidation-followup-card").trigger("focusin");
+      expect(listButtons[1]!.attributes("aria-current")).toBe("step");
       expect(support.props("assistantState")).toMatchObject({
         question_id: fallbackExtra!.id,
         round_item_id: 202,
@@ -597,15 +638,181 @@ describe("assessment and practice presentation", () => {
       );
       expect(consolidation.text()).not.toContain("同页巩固");
 
-      // Standalone view of the depth-1 item also avoids false "同页巩固"
+      // Clicking the depth-1 consolidation item in the sidebar keeps it inline on parent Q1 and avoids false "同页巩固"
       const listButtons = wrapper.get('nav[aria-label="条件判断题目列表"]').findAll("button");
       await listButtons[1]!.trigger("click");
       await flushPromises();
 
-      expect(wrapper.get(".consolidation-inline-badge").text()).toBe("同知识点巩固 · 第 5 页");
-      expect(wrapper.get(".consolidation-inline-badge").text()).not.toContain("同页巩固");
+      const inlineAfterClick = wrapper.get(".consolidation-followup-card");
+      expect(inlineAfterClick.get(".consolidation-followup-badge").text()).toBe("同知识点巩固 · 第 5 页");
+      expect(inlineAfterClick.get(".consolidation-followup-badge").text()).not.toContain("同页巩固");
+      expect(listButtons[1]!.attributes("aria-current")).toBe("step");
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it("keeps primary numbering 1..3 across toolbar, quick-jump, auto-advance, and resume focus when consolidation is unanswered", async () => {
+    const { pinia, session } = setup("practice");
+    const activity = await session.activity("test");
+    const q1 = { ...activity.questions[0]!, id: "q1", title: "第一题原题" };
+    const q1Fix = { ...activity.questions[1]!, id: "q1-fix", title: "第一题巩固题" };
+    const q2 = { ...activity.questions[0]!, id: "q2", title: "第二题原题" };
+    const q3 = { ...activity.questions[0]!, id: "q3", title: "第三题原题" };
+    const round = makeRound([
+      {
+        id: 301,
+        position: 0,
+        slot_index: 0,
+        depth: 0,
+        question_id: q1.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 5,
+        status: "wrong",
+        submission_id: "sub-301",
+      },
+      {
+        id: 302,
+        position: 1,
+        slot_index: 0,
+        depth: 1,
+        parent_item_id: 301,
+        question_id: q1Fix.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 5,
+        status: "unanswered",
+        submission_id: null,
+      },
+      {
+        id: 303,
+        position: 2,
+        slot_index: 1,
+        depth: 0,
+        question_id: q2.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 6,
+        status: "unanswered",
+        submission_id: null,
+      },
+      {
+        id: 304,
+        position: 3,
+        slot_index: 2,
+        depth: 0,
+        question_id: q3.id,
+        knowledge_point_id: 7,
+        source_material_id: 30,
+        source_page_no: 7,
+        status: "unanswered",
+        submission_id: null,
+      },
+    ]);
+    vi.mocked(session.activity).mockResolvedValue({
+      ...activity,
+      practice_mode: "knowledge",
+      knowledge_points: [{ id: 7, title: "条件判断" }],
+      questions: [q1, q1Fix, q2, q3],
+      active_round: round,
+      latest_round: null,
+      best_stars: 0,
+      can_restart: false,
+      can_weak_recovery: false,
+      repairable_count: 0,
+      weak_knowledge_points: [],
+    });
+    vi.spyOn(api, "post").mockResolvedValueOnce(
+      result(q1Fix.id, "accepted", {
+        round_settled: false,
+        stars_earned: 0,
+        best_stars: 0,
+      }),
+    );
+
+    const Host = defineComponent({
+      setup: () => () =>
+        h("section", [
+          h("div", { id: "test-consolidation-toolbar" }),
+          h(PracticeWorkspace, {
+            activityId: "test",
+            toolbarTarget: "#test-consolidation-toolbar",
+          }),
+        ]),
+    });
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { plugins: [pinia], stubs: { AssistantPanel: true } },
+    });
+    try {
+      await flushPromises();
+
+      // Re-opening with Q1's consolidation unanswered lands on Q1 (1/3) and scrolls/focuses the consolidation block
+      expect(wrapper.get(".practice-question-location").text()).toContain("1/3");
+      expect(wrapper.findAll(".practice-question-card")[0]!.get("h3").text()).toBe("1. 第一题原题");
+      expect(wrapper.get(".consolidation-followup-card h3").text()).toBe("第一题巩固题");
+      expect(scrollSpy).toHaveBeenCalled();
+
+      // Sidebar keeps 1, unnumbered consolidation, 2, 3 and quick-jump grid uses 1, 1固, 2, 3
+      const listButtons = wrapper.get('nav[aria-label="条件判断题目列表"]').findAll("button");
+      expect(listButtons.map((btn) => btn.get(".question-list-title").text())).toEqual([
+        "1. 第一题原题",
+        "第一题巩固题",
+        "2. 第二题原题",
+        "3. 第三题原题",
+      ]);
+      expect(listButtons[1]!.attributes("aria-current")).toBe("step");
+      expect(
+        wrapper
+          .get('nav[aria-label="题目快速跳转"]')
+          .findAll(".question-jump-grid button")
+          .map((btn) => btn.text()),
+      ).toEqual(["1", "1固", "2", "3"]);
+
+      // Toolbar Next goes directly from 1/3 -> 2/3 -> 3/3; Prev goes 3/3 -> 2/3 -> 1/3
+      await wrapper.get('#test-consolidation-toolbar button[aria-label="下一题"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("2/3");
+      expect(wrapper.get(".practice-question-card h3").text()).toBe("2. 第二题原题");
+      await wrapper.get('#test-consolidation-toolbar button[aria-label="下一题"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("3/3");
+      expect(wrapper.get(".practice-question-card h3").text()).toBe("3. 第三题原题");
+      await wrapper.get('#test-consolidation-toolbar button[aria-label="上一题"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("2/3");
+      await wrapper.get('#test-consolidation-toolbar button[aria-label="上一题"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("1/3");
+
+      // Jumping from Q3 via quick-jump "1固" returns to Q1 and focuses the inline consolidation block
+      await listButtons[3]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("3/3");
+      scrollSpy.mockClear();
+      await wrapper.get('nav[aria-label="题目快速跳转"]').findAll(".question-jump-grid button")[1]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("1/3");
+      expect(wrapper.find(".consolidation-followup-card").exists()).toBe(true);
+      expect(scrollSpy).toHaveBeenCalled();
+
+      // Submitting the inline consolidation correctly with autoAdvancePractice enabled advances directly to Q2 (2/3)
+      const { useUiPreferences } = await import("../src/shared/uiPreferences");
+      useUiPreferences(pinia).autoAdvancePractice = true;
+      const consolidation = wrapper.get(".consolidation-followup-card");
+      await consolidation.get('input[value="true"]').setValue();
+      await consolidation.get(".submission-actions button").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".practice-question-location").text()).toContain("2/3");
+      expect(wrapper.get(".practice-question-card h3").text()).toBe("2. 第二题原题");
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      wrapper.unmount();
+      wrapper.element.remove();
     }
   });
 
@@ -1032,12 +1239,14 @@ describe("assessment and practice presentation", () => {
       expect(groups.map((group) => group.get("progress").element.value)).toEqual([0, 1]);
       expect(wrapper.get(".practice-goal-summary progress").element.getAttribute("max")).toBe("3");
       expect(groups.map((group) => group.findAll(".question-list-title").map((row) => row.text()))).toEqual([
-        ["1. q1", "3. 追加判断"],
+        ["1. q1", "追加判断"],
         ["2. q2"],
       ]);
       expect(groups[0]!.findAll("button")[1]!.get(".question-list-badge").text()).toBe("巩固");
       await groups[0]!.findAll("button")[1]!.trigger("click");
-      expect(wrapper.get(".practice-question-heading").text()).toContain("追加判断");
+      await flushPromises();
+      expect(wrapper.findAll(".practice-question-heading")[0]!.text()).toContain("1. q1");
+      expect(wrapper.get(".consolidation-followup-card .practice-question-heading").text()).toContain("追加判断");
     } finally {
       wrapper.unmount();
     }

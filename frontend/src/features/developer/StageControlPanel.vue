@@ -90,7 +90,7 @@
         <h4 class="game-card-title">
           <GameIcon name="refresh" />确认重置「{{ resetTarget.title }}」的进度？
         </h4>
-        <p>仅清除当前学生在本班该章节的资料阅读、练习与测验记录，其他章节进度保持不变。</p>
+        <p>仅清除当前学生在本班该章节的资料阅读、练习（含已做题目记录）与测验记录，其他章节进度保持不变。</p>
         <div class="developer-actions">
           <button type="button" class="town-primary" :disabled="action.busy" @click="confirmChapterReset">
             {{ action.busy ? "正在重置…" : "确认重置本章" }}

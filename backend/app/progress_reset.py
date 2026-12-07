@@ -16,6 +16,7 @@ from .models import (
     Chapter,
     Classroom,
     ActivityQuestion,
+    KnowledgePoint,
     LearningEvent,
     LearningRecord,
     MaterialChapter,
@@ -25,6 +26,9 @@ from .models import (
     PlayerQuest,
     PracticeRound,
     PracticeRoundItem,
+    QuestionChapter,
+    QuestionExposure,
+    QuestionKnowledgePoint,
     QuestDefinition,
     StoryDefinition,
     StorySession,
@@ -67,6 +71,7 @@ def reset_students_progress(
     *,
     chapter_ids: Sequence[int] | None = None,
     cleared_scope: dict | None = None,
+    clear_question_exposures: bool = False,
     delete_rows=delete_rows,
 ) -> dict[str, int]:
     """Reset full classroom or selected-chapter progress for locked student rows.
@@ -117,6 +122,13 @@ def reset_students_progress(
             deleted[model.__tablename__] = delete_rows(db, model, *conditions)
         if SubmissionPayload.__tablename__ not in deleted:
             deleted[SubmissionPayload.__tablename__] = 0
+        if clear_question_exposures:
+            deleted[QuestionExposure.__tablename__] = delete_rows(
+                db,
+                QuestionExposure,
+                QuestionExposure.user_id.in_(target_uids),
+                QuestionExposure.course_instance_id == classroom.course_id,
+            )
         return deleted
 
     target_chapter_ids = sorted({int(cid) for cid in chapter_ids})
@@ -252,6 +264,34 @@ def reset_students_progress(
     else:
         deleted[StorySession.__tablename__] = 0
 
+    chapter_question_ids: set[str] = set()
+    if clear_question_exposures:
+        chapter_question_ids.update(
+            db.scalars(select(QuestionChapter.question_id).where(QuestionChapter.chapter_id.in_(target_chapter_ids)))
+        )
+        chapter_question_ids.update(
+            db.scalars(
+                select(QuestionKnowledgePoint.question_id)
+                .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+                .where(KnowledgePoint.chapter_id.in_(target_chapter_ids))
+            )
+        )
+        if activity_ids:
+            chapter_question_ids.update(
+                db.scalars(select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id.in_(activity_ids)))
+            )
+            chapter_question_ids.update(
+                db.scalars(
+                    select(PracticeRoundItem.question_id)
+                    .join(PracticeRound, PracticeRound.id == PracticeRoundItem.round_id)
+                    .where(
+                        PracticeRound.user_id.in_(target_uids),
+                        PracticeRound.classroom_id == classroom_id,
+                        PracticeRound.activity_id.in_(activity_ids),
+                    )
+                )
+            )
+
     if activity_ids:
         deleted[LearningRecord.__tablename__] = delete_rows(
             db,
@@ -289,6 +329,19 @@ def reset_students_progress(
     else:
         for model in (LearningRecord, SubmissionPayload, PracticeRound, AssessmentAttempt, Submission):
             deleted[model.__tablename__] = 0
+
+    if clear_question_exposures:
+        deleted[QuestionExposure.__tablename__] = (
+            delete_rows(
+                db,
+                QuestionExposure,
+                QuestionExposure.user_id.in_(target_uids),
+                QuestionExposure.course_instance_id == classroom.course_id,
+                QuestionExposure.question_id.in_(sorted(chapter_question_ids)),
+            )
+            if chapter_question_ids
+            else 0
+        )
 
     # Clear any developer stage override flags when chapters are reset so progression stays consistent.
     deleted[WorldFlag.__tablename__] = delete_rows(
@@ -340,6 +393,7 @@ def reset_student_activity_progress(
     activity_id: str,
     *,
     cleared_scope: dict | None = None,
+    clear_question_exposures: bool = False,
     delete_rows=delete_rows,
 ) -> dict[str, int]:
     """Reset a single practice or assessment activity for one student without touching other chapter data."""
@@ -385,6 +439,44 @@ def reset_student_activity_progress(
             legacy_question_ids=sorted(db.scalars(fixed_questions.except_(other_questions))),
         )
 
+    activity_question_ids: set[str] = set()
+    if clear_question_exposures:
+        activity_question_ids.update(
+            db.scalars(select(ActivityQuestion.question_id).where(ActivityQuestion.activity_id == activity_id))
+        )
+        activity_question_ids.update(
+            db.scalars(
+                select(PracticeRoundItem.question_id)
+                .join(PracticeRound, PracticeRound.id == PracticeRoundItem.round_id)
+                .where(
+                    PracticeRound.user_id == user_id,
+                    PracticeRound.classroom_id == classroom_id,
+                    PracticeRound.activity_id == activity_id,
+                )
+            )
+        )
+        rules = activity.content.get("practice_rules") if isinstance(activity.content, dict) else None
+        goal_kp_ids = (
+            [
+                goal["knowledge_point_id"]
+                for goal in (rules.get("goals") or [])
+                if isinstance(goal, dict) and isinstance(goal.get("knowledge_point_id"), int)
+            ]
+            if isinstance(rules, dict)
+            else []
+        )
+        if goal_kp_ids and activity.chapter_id is not None:
+            activity_question_ids.update(
+                db.scalars(
+                    select(QuestionKnowledgePoint.question_id)
+                    .join(QuestionChapter, QuestionChapter.question_id == QuestionKnowledgePoint.question_id)
+                    .where(
+                        QuestionChapter.chapter_id == activity.chapter_id,
+                        QuestionKnowledgePoint.knowledge_point_id.in_(goal_kp_ids),
+                    )
+                )
+            )
+
     deleted: dict[str, int] = {}
     deleted[TaskStarBest.__tablename__] = delete_rows(
         db, TaskStarBest, TaskStarBest.user_id == user_id, TaskStarBest.classroom_id == classroom_id,
@@ -414,6 +506,18 @@ def reset_student_activity_progress(
         Submission.classroom_id == classroom_id,
         Submission.activity_id == activity_id,
     )
+    if clear_question_exposures:
+        deleted[QuestionExposure.__tablename__] = (
+            delete_rows(
+                db,
+                QuestionExposure,
+                QuestionExposure.user_id == user_id,
+                QuestionExposure.course_instance_id == classroom.course_id,
+                QuestionExposure.question_id.in_(sorted(activity_question_ids)),
+            )
+            if activity_question_ids
+            else 0
+        )
     # Only revoke a milestone supported by the evidence being reset. In particular,
     # replaying a Boss does not revoke a star threshold already earned by other work.
     state = db.get(ChapterProgressState, (user_id, classroom_id, activity.chapter_id))

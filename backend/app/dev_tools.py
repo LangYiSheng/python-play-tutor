@@ -76,7 +76,14 @@ def reset_classroom_progress(body: ResetProgressInput, user: User, db: Session, 
         from .course_content.access import authorize_classroom
         room = authorize_classroom(db, actor, body.classroom_id)
         user_id, classroom_id = actor.id, body.classroom_id
-        deleted = reset_students_progress(db, room, [user_id], chapter_ids=None, delete_rows=delete_rows)
+        deleted = reset_students_progress(
+            db,
+            room,
+            [user_id],
+            chapter_ids=None,
+            clear_question_exposures=True,
+            delete_rows=delete_rows,
+        )
         db.commit()
     except Exception:
         db.rollback()

@@ -25,7 +25,7 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 
 - `User.dev_tools_enabled` is true for a regular student only when the API process explicitly has both `REBORN_ENV=development` and `REBORN_DEV_TOOLS=1`. It is also true for a dedicated teacher preview student, whose session has `town_preview: true`. The capability comes from the server.
 - `POST /dev/progress/reset {classroom_id,confirmed:true}` requires the authenticated student to belong to that classroom and affects only that student's records in that classroom. The body cannot select another user. Explicit confirmation is required; invalid input returns 422, unauthorized role or membership is rejected, and unfinished judge/assistant work returns 409 without clearing progress.
-- 重置返回 `{ok,user_id,classroom_id,deleted}`。仅清理本人在该班的阅读参与、作答、成绩和地图位置。客户端收到成功回执后清除本人该班的阅读位置、草稿和会话恢复指针，再从出生点进入。账号、成员关系、服务端答疑审计和预算记录保留。
+- 重置返回 `{ok,user_id,classroom_id,deleted}`。仅清理本人在该班的阅读参与、作答、成绩、地图位置及对应课程的已见题目曝光记录（`question_exposures`）。客户端收到成功回执后清除本人该班的阅读位置、草稿和会话恢复指针，再从出生点进入。账号、成员关系、服务端答疑审计和预算记录保留。
 - The ordinary `/dev/progress/reset` route is registered only when both explicit development switches are enabled. `POST /teacher-town/progress/reset` accepts the same confirmation and response shape, and authorizes only the teacher preview identity in its bound classroom. This route is available to that identity in production as well.
 
 ## Learning and formal submissions
@@ -234,8 +234,8 @@ GET /teacher/course/packages 返回个人导出及历史共享目录。DELETE /t
 | POST /chapter | 传入 `classroom_id,chapter_id,landmark?`，普通开发账号与教师体验均可跨前置锁直达已开放章，未开放章返回 403。成功时返回最新 `world`。 |
 | POST /warp | 传入 `classroom_id,landmark(south_gate\|crystal_pillar\|east_gate\|library\|workshop\|arena\|mayor_hall),chapter_id?`，在可定位的章节内瞬移至地标或建筑入口，返回最新 `world`。 |
 | POST /demo-pass | 教师体验专用。传入 `classroom_id,enabled`，返回 `demo_pass,world`。通行标志绑定教师后台登录会话，刷新后保留，教师退登后失效。关闭时清除章节直达标志，将处于未开放或未解锁章的角色送回可进入的章节。 |
-| POST /reset-activity | 教师体验专用。传入 `classroom_id,activity_id`，重置已开放章的指定练习或测验，保留资料阅读、其他活动及通行状态。返回 `deleted,cleared_scope,world`，其中 `world` 包含重置后的章节解锁状态。 |
-| POST /reset-chapters | 传入 `classroom_id` 与非空 `chapter_ids`，按指定章节重置本人进度并校对落点。返回最新 `world`、`deleted`，并在 `cleared_scope` 中返回章节、活动、独占资料和可清理的旧题目草稿 ID。待判题或助教进行中返回 409。 |
+| POST /reset-activity | 教师体验专用。传入 `classroom_id,activity_id`，重置已开放章的指定练习或测验（同步清除该活动关联题池/已抽题的 `question_exposures` 已见记录），保留资料阅读、其他活动及通行状态。返回 `deleted,cleared_scope,world`，其中 `world` 包含重置后的章节解锁状态。 |
+| POST /reset-chapters | 传入 `classroom_id` 与非空 `chapter_ids`，按指定章节重置本人进度并校对落点，同时清除所选章节关联题目的 `question_exposures` 已见记录（教师后台批量重置真实学生不清理曝光记录）。返回最新 `world`、`deleted`，并在 `cleared_scope` 中返回章节、活动、独占资料和可清理的旧题目草稿 ID。待判题或助教进行中返回 409。 |
 | POST /open | 传入 `classroom_id,kind,target` 与可选 `chapter_id,page_no,question_no,video_time`。在同一事务中校验目标、同步角色所在章，返回 `workspace,world`。普通开发账号打开已开放但尚未解锁的章节资料时，若无该章直达标志，保留原落点。 |
 | POST /checkpoints | classroom_id、name（1–80字）、client_state（最多256KB）、可选UUID request_id；每班每人20个上限，同request_id重试返回同id。服务端生成体验快照，不接受客户端任务/成绩状态。 |
 | GET /checkpoints/{id}/preview | 核对本人班级和定义指纹，返回 `name,expected`。 |

@@ -119,7 +119,14 @@ def reset_chapters(body: ResetChaptersInput, request: Request, db: Db, user: Act
     room = authorize_classroom(db, user, body.classroom_id)
     try:
         cleared_scope = {}
-        deleted = reset_students_progress(db, room, [user.id], chapter_ids=body.chapter_ids, cleared_scope=cleared_scope)
+        deleted = reset_students_progress(
+            db,
+            room,
+            [user.id],
+            chapter_ids=body.chapter_ids,
+            cleared_scope=cleared_scope,
+            clear_question_exposures=True,
+        )
         payload = world_payload(db, user, body.classroom_id, commit=False)
         db.commit()
     except Exception:

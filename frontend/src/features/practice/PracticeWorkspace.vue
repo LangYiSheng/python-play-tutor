@@ -462,6 +462,7 @@
             ref="consolidationCardEl"
             class="consolidation-followup-card"
             data-consolidation="true"
+            tabindex="-1"
             :aria-label="inlineConsolidationRelation.samePage ? '同页巩固题' : '同知识点巩固题'"
             @focusin="focusedAssistantDraftKey = inlineConsolidationEntry.draftKey"
           >
@@ -486,6 +487,7 @@
               ref="questionCards"
               :question="inlineConsolidationEntry.question"
               :index="inlineConsolidationEntry.index"
+              :hide-index="true"
               :answer="drafts[inlineConsolidationEntry.draftKey]?.answer ?? ''"
               :code="drafts[inlineConsolidationEntry.draftKey]?.code ?? ''"
               :read-only="isEntryReadOnly(inlineConsolidationEntry)"
@@ -565,7 +567,7 @@
       :goals="learningGoals"
       :goals-label="isKnowledgeObjective ? '知识点进度' : undefined"
       :question-outline="questionOutline"
-      :current-question-id="currentEntry?.key"
+      :current-question-id="activeOutlineKey"
       @cite="cite"
       @select-question="selectEntryByKey"
     >
@@ -601,7 +603,7 @@
       <template v-if="isKnowledgeObjective && knowledgeGroups.length" #question-list>
         <PracticeQuestionGroups
           :groups="knowledgeGroups"
-          :current-question-id="currentEntry?.key"
+          :current-question-id="activeOutlineKey"
           @select-question="selectEntryByKey"
         />
       </template>
@@ -721,6 +723,9 @@ interface DisplayEntry {
   index: number;
   question: Question;
   roundItem?: PracticeRoundItemPayload;
+  isInlineConsolidation?: boolean;
+  parentKey?: string;
+  parentPrimaryNumber?: number;
 }
 
 interface AssessmentStatusResponse {
@@ -923,7 +928,7 @@ function presentObjectiveQuestion(q: Question, round: PracticeRoundPayload | nul
   return q;
 }
 
-const displayEntries = computed<DisplayEntry[]>(() => {
+const allEntries = computed<DisplayEntry[]>(() => {
   if (!activity.value) return [];
   if (isAssessment.value) {
     if (!paper.value) return [];
@@ -967,22 +972,52 @@ const displayEntries = computed<DisplayEntry[]>(() => {
   const round = activeDisplayRound.value;
   if (round && round.items.length > 0) {
     const sortedItems = [...round.items].sort((a, b) => a.position - b.position);
-    return sortedItems
-      .map((item, idx): DisplayEntry | null => {
+    const resolvedItems = sortedItems
+      .map((item) => {
         const rawQuestion =
           questionCatalog.value[item.question_id] ??
           activity.value?.questions.find((q) => q.id === item.question_id);
-        if (!rawQuestion) return null;
-        const key = `item:${item.id}`;
+        return rawQuestion ? { item, rawQuestion } : null;
+      })
+      .filter(
+        (pair): pair is { item: PracticeRoundItemPayload; rawQuestion: Question } =>
+          Boolean(pair),
+      );
+    const primaryIndexByItemId = new Map<number, number>();
+    let nextPrimaryIndex = 0;
+    for (const { item } of resolvedItems) {
+      if (item.depth !== 1) {
+        primaryIndexByItemId.set(item.id, nextPrimaryIndex);
+        nextPrimaryIndex += 1;
+      }
+    }
+    return resolvedItems.map(({ item, rawQuestion }): DisplayEntry => {
+      const key = `item:${item.id}`;
+      const parentPrimaryIdx =
+        item.depth === 1 && item.parent_item_id != null
+          ? primaryIndexByItemId.get(item.parent_item_id)
+          : undefined;
+      if (parentPrimaryIdx !== undefined) {
         return {
           key,
           draftKey: key,
-          index: idx,
+          index: parentPrimaryIdx,
           question: presentObjectiveQuestion(rawQuestion, round),
           roundItem: item,
+          isInlineConsolidation: true,
+          parentKey: `item:${item.parent_item_id}`,
+          parentPrimaryNumber: parentPrimaryIdx + 1,
         };
-      })
-      .filter((e): e is DisplayEntry => Boolean(e));
+      }
+      const assignedIdx = primaryIndexByItemId.get(item.id) ?? nextPrimaryIndex++;
+      return {
+        key,
+        draftKey: key,
+        index: assignedIdx,
+        question: presentObjectiveQuestion(rawQuestion, round),
+        roundItem: item,
+      };
+    });
   }
 
   if (latestRound.value?.status === "abandoned") {
@@ -996,6 +1031,10 @@ const displayEntries = computed<DisplayEntry[]>(() => {
     question: q,
   }));
 });
+
+const displayEntries = computed<DisplayEntry[]>(() =>
+  allEntries.value.filter((entry) => !entry.isInlineConsolidation),
+);
 
 const currentEntry = computed(() => displayEntries.value[questionIndex.value]);
 const current = computed(() => currentEntry.value?.question);
@@ -1013,19 +1052,24 @@ const inlineConsolidationEntry = computed<DisplayEntry | null>(() => {
     return null;
   }
   return (
-    displayEntries.value.find(
+    allEntries.value.find(
       (candidate) =>
-        candidate.roundItem?.depth === 1 &&
-        candidate.roundItem.parent_item_id === entry.roundItem!.id,
+        candidate.isInlineConsolidation &&
+        candidate.roundItem?.parent_item_id === entry.roundItem!.id,
     ) ?? null
   );
 });
 
-const nextAfterConsolidationEntry = computed<DisplayEntry | null>(() => {
-  const child = inlineConsolidationEntry.value;
-  if (!child) return null;
-  const childIdx = displayEntries.value.findIndex((e) => e.key === child.key);
-  return childIdx >= 0 ? (displayEntries.value[childIdx + 1] ?? null) : null;
+const nextAfterConsolidationEntry = computed<DisplayEntry | null>(() =>
+  inlineConsolidationEntry.value ? (nextEntry.value ?? null) : null,
+);
+
+const activeOutlineKey = computed(() => {
+  const inline = inlineConsolidationEntry.value;
+  if (inline && focusedAssistantDraftKey.value === inline.draftKey) {
+    return inline.key;
+  }
+  return currentEntry.value?.key;
 });
 
 function consolidationRelation(item: PracticeRoundItemPayload | undefined): {
@@ -1401,7 +1445,7 @@ function outlineState(entry: DisplayEntry): QuestionOutlineState {
 
 const questionOutline = computed<QuestionOutlineItem[]>(() => {
   if (isAssessment.value && !paperHydrated.value) return [];
-  return displayEntries.value.map((entry) => {
+  return allEntries.value.map((entry) => {
     let badge: string | undefined;
     let badgeTone: QuestionOutlineItem["badgeTone"];
     if (entry.roundItem?.depth === 1) {
@@ -1428,10 +1472,15 @@ const questionOutline = computed<QuestionOutlineItem[]>(() => {
     }
     return {
       id: entry.key,
-      index: entry.index + 1,
+      index: entry.isInlineConsolidation ? null : entry.index + 1,
+      jumpLabel: entry.isInlineConsolidation
+        ? entry.parentPrimaryNumber != null
+          ? `${entry.parentPrimaryNumber}固`
+          : "固"
+        : undefined,
       title: entry.question.title,
       kind: entry.question.kind,
-      current: entry.index === questionIndex.value,
+      current: activeOutlineKey.value === entry.key,
       state: outlineState(entry),
       badge,
       badgeTone,
@@ -1456,8 +1505,8 @@ const knowledgeGroups = computed<PracticeRoundGroup[]>(() => {
       questions: QuestionOutlineItem[];
     }
   >();
-  for (let i = 0; i < displayEntries.value.length; i++) {
-    const entry = displayEntries.value[i]!;
+  for (let i = 0; i < allEntries.value.length; i++) {
+    const entry = allEntries.value[i]!;
     const outlineItem = questionOutline.value[i]!;
     const kpId = entry.roundItem?.knowledge_point_id ?? null;
     const key = kpId === null ? "kp-other" : `kp-${kpId}`;
@@ -1764,7 +1813,10 @@ async function switchView(support: boolean) {
     ?.focus({ preventScroll: true });
 }
 
-async function selectEntryByIndex(index: number) {
+async function selectEntryByIndex(
+  index: number,
+  options?: { focusPrimary?: boolean },
+) {
   if (requestBusy.value) return;
   if (index < 0 || index >= displayEntries.value.length) return;
   if (pendingLocalDraft) flushLocalAssessmentDraft();
@@ -1774,6 +1826,9 @@ async function selectEntryByIndex(index: number) {
   const entry = displayEntries.value[index];
   if (compact.value) await switchView(false);
   await nextTick();
+  if (options?.focusPrimary && entry) {
+    focusedAssistantDraftKey.value = entry.draftKey;
+  }
   if (viewMode.value === "paper" && isAssessment.value && entry) {
     Array.from(
       questionRegion.value?.querySelectorAll<HTMLElement>(".practice-question-card") ?? [],
@@ -1786,10 +1841,28 @@ async function selectEntryByIndex(index: number) {
 }
 
 async function selectEntryByKey(key: string) {
+  const matched =
+    allEntries.value.find((entry) => entry.key === key) ??
+    allEntries.value.find((entry) => entry.question.id === key);
+  if (matched?.isInlineConsolidation && matched.parentKey) {
+    if (requestBusy.value) return;
+    const parentIndex = displayEntries.value.findIndex(
+      (entry) => entry.key === matched.parentKey,
+    );
+    if (parentIndex >= 0) {
+      if (pendingLocalDraft) flushLocalAssessmentDraft();
+      showRoundSummary.value = false;
+      questionIndex.value = parentIndex;
+      if (compact.value) await switchView(false);
+      await nextTick();
+      focusConsolidationCard();
+      return;
+    }
+  }
   const index = displayEntries.value.findIndex(
     (entry) => entry.key === key || entry.question.id === key,
   );
-  if (index >= 0) await selectEntryByIndex(index);
+  if (index >= 0) await selectEntryByIndex(index, { focusPrimary: true });
 }
 
 async function openSingleEntry(key: string) {
@@ -1812,13 +1885,13 @@ function focusConsolidationCard() {
     document.documentElement.dataset.reducedMotion === "true" ||
     Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
   el.scrollIntoView?.({
-    block: "nearest",
+    block: "start",
     behavior: reducedMotion ? "auto" : "smooth",
   });
   const firstInput = el.querySelector<HTMLElement>(
     "input:not(:disabled), textarea:not(:disabled), button:not(:disabled)",
   );
-  firstInput?.focus?.({ preventScroll: true });
+  (firstInput ?? el).focus?.({ preventScroll: true });
 }
 
 function syncPaperSelection() {
@@ -1918,7 +1991,7 @@ function restoreEntryDraft(entry: DisplayEntry) {
 }
 
 function ensureAllEntryDrafts() {
-  for (const entry of displayEntries.value) {
+  for (const entry of allEntries.value) {
     if (!drafts.value[entry.draftKey]) {
       restoreEntryDraft(entry);
     }
@@ -2206,6 +2279,7 @@ async function load() {
   draftConflict.value = false;
   results.value = {};
   drafts.value = {};
+  let focusConsolidationAfterLoad = false;
 
   try {
     const loaded = await withGetSignal(signal, () =>
@@ -2338,15 +2412,28 @@ async function load() {
         showRoundSummary.value = true;
         questionIndex.value = 0;
       } else if (currentActive) {
-        const firstUnanswered = displayEntries.value.findIndex(
-          (entry) => entry.roundItem?.status === "unanswered",
-        );
-        questionIndex.value =
-          props.initialQuestion != null
-            ? Math.max(0, Math.min(props.initialQuestion - 1, Math.max(0, displayEntries.value.length - 1)))
-            : firstUnanswered >= 0
-              ? firstUnanswered
-              : 0;
+        if (props.initialQuestion != null) {
+          questionIndex.value = Math.max(
+            0,
+            Math.min(props.initialQuestion - 1, Math.max(0, displayEntries.value.length - 1)),
+          );
+        } else {
+          const firstUnansweredEntry = allEntries.value.find(
+            (entry) => entry.roundItem?.status === "unanswered",
+          );
+          if (firstUnansweredEntry?.isInlineConsolidation && firstUnansweredEntry.parentKey) {
+            const parentIdx = displayEntries.value.findIndex(
+              (entry) => entry.key === firstUnansweredEntry.parentKey,
+            );
+            questionIndex.value = parentIdx >= 0 ? parentIdx : 0;
+            focusConsolidationAfterLoad = parentIdx >= 0;
+          } else {
+            const firstUnansweredIdx = firstUnansweredEntry
+              ? displayEntries.value.findIndex((entry) => entry.key === firstUnansweredEntry.key)
+              : -1;
+            questionIndex.value = firstUnansweredIdx >= 0 ? firstUnansweredIdx : 0;
+          }
+        }
       } else {
         questionIndex.value = 0;
       }
@@ -2360,6 +2447,13 @@ async function load() {
       loading.value = false;
       if (activity.value && (!isAssessment.value || paperHydrated.value)) {
         sessionStorage.setItem(questionPositionKey(), String(questionIndex.value + 1));
+      }
+      if (focusConsolidationAfterLoad) {
+        void nextTick().then(() => {
+          if (currentOwner() && ticket === generation) {
+            focusConsolidationCard();
+          }
+        });
       }
     }
   }
@@ -2506,7 +2600,8 @@ function advanceAfterCorrect(entry: DisplayEntry, result: Submission) {
     !isAssessment.value &&
     result.status === "accepted" &&
     result.mode === "submit" &&
-    currentEntry.value?.key === entry.key &&
+    (currentEntry.value?.key === entry.key ||
+      inlineConsolidationEntry.value?.key === entry.key) &&
     nextEntry.value
   ) {
     void selectEntryByIndex(questionIndex.value + 1);
@@ -2799,7 +2894,7 @@ async function pollQuestion(
     }
     if (drafts.value[draftKey]?.submission_id !== submissionId) return;
     results.value[draftKey] = received;
-    const entry = displayEntries.value.find((e) => e.draftKey === draftKey);
+    const entry = allEntries.value.find((e) => e.draftKey === draftKey);
     if (entry) {
       await handleEntryResult(entry, received, ticket, restoring);
       if (!restoring && currentOwner() && ticket === generation) {

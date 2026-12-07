@@ -177,7 +177,7 @@
       <nav class="support-question-navigation" aria-label="题目快速跳转">
         <div class="question-status-legend"><span v-for="(label, state) in questionStateLabel" :key="state" :data-state="state">{{ label }}</span></div>
         <section v-for="group in questionGroups" :key="group.kind" class="question-jump-group"><h4>{{ questionKindLabel[group.kind] }} <span>{{ group.items.length }} 题</span></h4>
-          <div class="question-jump-grid"><button v-for="question in group.items" :key="question.id" :data-state="question.state ?? 'unanswered'" :aria-label="`${question.index}. ${question.title} · ${questionStateLabel[question.state ?? 'unanswered']}`" :title="`${question.title} · ${questionStateLabel[question.state ?? 'unanswered']}`" :aria-current="question.current || currentQuestionId === question.id ? 'step' : undefined" @click="$emit('selectQuestion', question.id)">{{ question.index }}</button></div>
+          <div class="question-jump-grid"><button v-for="question in group.items" :key="question.id" :data-state="question.state ?? 'unanswered'" :aria-label="`${question.index === null ? (question.jumpLabel ?? '巩固') : `${question.index}.`} ${question.title} · ${questionStateLabel[question.state ?? 'unanswered']}`" :title="`${question.title} · ${questionStateLabel[question.state ?? 'unanswered']}`" :aria-current="question.current || currentQuestionId === question.id ? 'step' : undefined" @click="$emit('selectQuestion', question.id)">{{ question.index === null ? (question.jumpLabel ?? '固') : question.index }}</button></div>
         </section>
       </nav>
     </section>
@@ -362,7 +362,10 @@ function isSlideRowCurrent(row: StructuredOutlineSlideRow): boolean {
 }
 
 const questionGroups = computed(() => {
-  const items = (props.questionOutline ?? []).map((question, index) => ({ ...question, index: question.index ?? index + 1 }));
+  const items = (props.questionOutline ?? []).map((question, index) => ({
+    ...question,
+    index: question.index === undefined ? index + 1 : question.index,
+  }));
   return [...new Set(items.map(question => question.kind ?? 'unknown' as const))].map(kind => ({ kind, items: items.filter(question => (question.kind ?? 'unknown') === kind) }));
 });
 const hasOutline = computed(() => Boolean(props.structuredOutline?.length || props.outline?.length || props.timeOutline?.length));

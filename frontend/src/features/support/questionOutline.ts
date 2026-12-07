@@ -3,7 +3,8 @@ import type { QuestionOutlineState } from "../../shared/types";
 
 export interface QuestionOutlineItem {
   id: string;
-  index?: number;
+  index?: number | null;
+  jumpLabel?: string;
   title: string;
   kind?: QuestionKind;
   state?: QuestionOutlineState;
