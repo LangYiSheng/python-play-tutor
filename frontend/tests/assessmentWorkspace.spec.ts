@@ -2180,4 +2180,51 @@ describe("multiple-choice answers", () => {
     const worldCss = readFileSync(resolve(process.cwd(), "src/features/world/worldUi.css"), "utf8");
     expect(worldCss).toMatch(/\.toast-layer\s*\{[^}]*top:\s*max\(60px[^}]*left:\s*auto;[^}]*transform:\s*none;[^}]*pointer-events:\s*none;/s);
   });
+
+  it("blocks full-paper submission with question number when a fill_code draft violates slot boundaries", async () => {
+    const starter = "x = int(input())\n# === 填空区 1 开始 ===\ny = 0\n# === 填空区 1 结束 ===\nprint(y)\n";
+    const badCode = "x = int(input())\n# === 填空区 1 开始 ===\ny = (x * 2\n# === 填空区 1 结束 ===\nprint(y)\n";
+    const { pinia, session } = setup();
+    const baseActivity = await session.activity("test");
+    vi.mocked(session.activity).mockResolvedValue({
+      ...baseActivity,
+      questions: [
+        {
+          id: "q1",
+          title: "程序填空",
+          kind: "python",
+          prompt: "补全代码",
+          options: [],
+          starter_code: starter,
+          samples: [{ input: "2", output: "4" }],
+          source: { coding_type: "fill_code" },
+        },
+      ],
+    });
+    vi.spyOn(api, "get").mockResolvedValue(
+      paper({
+        question_ids: ["q1"],
+        total: 1,
+        answers: [{ question_id: "q1", answer: null, code: badCode }],
+      }),
+    );
+    const post = vi.spyOn(api, "post");
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
+    });
+    try {
+      await flushPromises();
+      await ackBossBriefing(wrapper);
+      const submitBtn = wrapper.findAll("button").find((b) => b.text() === "提交试卷");
+      expect(submitBtn).toBeDefined();
+      await submitBtn!.trigger("click");
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain("第 1 题无法交卷");
+      expect(wrapper.text()).toContain("未闭合的括号");
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

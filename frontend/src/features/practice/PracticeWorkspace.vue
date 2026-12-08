@@ -649,6 +649,7 @@ import {
   type QuestionDraft,
 } from "../../../../shared/questions";
 import {
+  extractSlotValuesFromCode,
   parseFillTemplate,
   readCodingType,
   validateFillSubmission,
@@ -2967,12 +2968,14 @@ async function submitPaper() {
       question.starter_code?.trim() &&
       !parseFillTemplate(question.starter_code).error
     ) {
-      const fillErrs = validateFillSubmission(
-        question.starter_code,
-        drafts.value[entry.draftKey]?.code ?? "",
-      );
-      if (fillErrs.length) {
-        error.value = `第 ${entry.index + 1} 题「${question.title}」未按填空区要求作答：${fillErrs.join("；")}`;
+      const code = drafts.value[entry.draftKey]?.code ?? "";
+      if (!extractSlotValuesFromCode(question.starter_code, code).ok) {
+        error.value = `第 ${entry.index + 1} 题草稿异常，请进入该题点击「恢复初始代码」后重填`;
+        return;
+      }
+      const fillErrors = validateFillSubmission(question.starter_code, code);
+      if (fillErrors.length > 0) {
+        error.value = `第 ${entry.index + 1} 题无法交卷：${fillErrors[0]}`;
         return;
       }
     }
