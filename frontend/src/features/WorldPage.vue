@@ -119,6 +119,7 @@ import {
   watch,
 } from "vue";
 import { useRouter } from "vue-router";
+import { findActionForCode } from "../../../shared/input/actions";
 import WorldCanvas from "./WorldCanvas.vue";
 import GameHUD from "./GameHUD.vue";
 import DialogueLayer from "./DialogueLayer.vue";
@@ -138,6 +139,7 @@ import {
   type TaskChapter,
 } from "../shared/chapterTasks";
 import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
+import { getActiveKeybindings } from "../shared/studentPreferences";
 import { useUiPreferences } from "../shared/uiPreferences";
 import { resolveWeatherRain } from "../game/world/atmosphere";
 import {
@@ -485,9 +487,24 @@ function worldShortcut(event: KeyboardEvent) {
     !session.world
   )
     return;
-  if (event.key.toLowerCase() === "j" || event.key === "Escape") {
+  if (event.code === "Escape" || event.key === "Escape") {
     event.preventDefault();
-    session.open({ kind: event.key === "Escape" ? "settings" : "journal" });
+    session.open({ kind: "settings" });
+    return;
+  }
+  const action = findActionForCode(getActiveKeybindings().bindings, event.code);
+  if (action === "journal") {
+    event.preventDefault();
+    session.open({ kind: "journal" });
+  } else if (action === "map") {
+    event.preventDefault();
+    session.open({ kind: "map" });
+  } else if (action === "materials") {
+    event.preventDefault();
+    session.open({ kind: "library", scope: "all" });
+  } else if (action === "class") {
+    event.preventDefault();
+    session.open({ kind: "classroom" });
   }
 }
 onMounted(() => {

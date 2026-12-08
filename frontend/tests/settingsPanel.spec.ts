@@ -194,8 +194,17 @@ describe("categorized settings", () => {
     await autoRun.setValue(false);
     expect(runCards.map(card => card.attributes("tabindex"))).toEqual(["-1", "0"]);
 
-    const keycaps = wrapper.findAll(".controls-board kbd").map((el) => el.text());
-    expect(keycaps).toEqual(["W", "A", "S", "D", "Shift", "E", "J", "Esc"]);
+    const primaryKeycaps = [
+      "move.up",
+      "move.left",
+      "move.down",
+      "move.right",
+      "move.pace",
+      "interact",
+      "journal",
+      "system.back",
+    ].map((action) => wrapper.get(`.keybind-table [data-action="${action}"] kbd`).text());
+    expect(primaryKeycaps).toEqual(["W", "A", "S", "D", "Shift", "E", "J", "Esc"]);
 
     expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toEqual({
       textScale: 2,

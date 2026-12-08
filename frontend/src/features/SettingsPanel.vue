@@ -105,7 +105,7 @@ const categories = [
     id: "controls",
     label: "操作方式",
     icon: "compass",
-    lead: "切换移动步速并查看键鼠操作图示。",
+    lead: "自定义按键并切换移动步速。",
   },
   {
     id: "about",

@@ -21,7 +21,7 @@
       <div class="dialogue-heading">
         <p class="eyebrow">{{ speaker }}</p>
       </div>
-      <p class="dialogue-text" :aria-label="line?.text">
+      <p class="dialogue-text" :aria-label="formattedText">
         {{ displayed }}
       </p>
       <div v-if="!typing" class="dialogue-actions">
@@ -29,15 +29,14 @@
           v-for="(choice, index) in typing ? [] : (line?.choices ?? [])"
           :key="choice.id"
           class="dialogue-response"
-
           @click="advance(choice.id)"
         >
           <span class="response-number" aria-hidden="true">{{ index + 1 }}.</span>
-          <span>{{ choice.label }}</span></button
+          <span>{{ formatText(choice.label) }}</span></button
         >
       </div>
       <footer class="dialogue-footer">
-        <span>{{ typing ? "点击显示全文" : line?.choices?.length ? "↑ ↓ 选择 · Enter 确认" : "点击继续 · Enter" }}</span>
+        <span>{{ footerHint }}</span>
         <button class="text-button" @click="close">结束交谈 <kbd>Esc</kbd></button>
       </footer>
     </section>
@@ -48,16 +47,37 @@ import { computed, ref, watch, onBeforeUnmount } from "vue";
 import type { StoryDialogue } from "../shared/types";
 import { useCharacterImage } from "../shared/characterImage";
 import { useModalFocus } from "../shared/modalFocus";
+import {
+  formatKeyText,
+  getActionPrimaryLabel,
+  matchesAction,
+} from "../../../shared/input/actions";
+import { useStudentPreferences } from "../shared/studentPreferences";
 import { useUiPreferences } from "../shared/uiPreferences";
 const props = defineProps<{ line: StoryDialogue }>();
 const emit = defineEmits<{ close: []; advance: [choice?: string] }>();
 const displayed = ref(""), typing = ref(false), imageError = ref(false);
 const panel = ref<HTMLElement>();
 const preferences = useUiPreferences();
+const studentPrefs = useStudentPreferences();
 useModalFocus(panel, () => props.line.id, close);
 const line = computed(() => props.line);
 const speaker = computed(() => line.value?.speaker ?? "小镇互动");
 const portrait = useCharacterImage(computed(() => imageError.value ? undefined : line.value?.portrait));
+function formatText(text: string): string {
+  return formatKeyText(text, studentPrefs.resolvedKeybindings);
+}
+const formattedText = computed(() => formatText(line.value?.text ?? ""));
+const interactKeyLabel = computed(() =>
+  getActionPrimaryLabel(studentPrefs.resolvedKeybindings, "interact", ""),
+);
+const footerHint = computed(() => {
+  if (typing.value) return "点击显示全文";
+  if (line.value?.choices?.length) return "↑ ↓ 选择 · Enter 确认";
+  return interactKeyLabel.value
+    ? `点击继续 · Enter / ${interactKeyLabel.value}`
+    : "点击继续 · Enter";
+});
 let timer: ReturnType<typeof setInterval> | undefined;
 function close() { emit("close"); }
 function continueDialogue() {
@@ -70,7 +90,7 @@ function clickDialogue(event: MouseEvent) {
 }
 function reveal() {
   clearInterval(timer);
-  displayed.value = line.value?.text ?? "";
+  displayed.value = formattedText.value;
   typing.value = false;
 }
 function type() {
@@ -79,7 +99,7 @@ function type() {
   displayed.value = "";
   typing.value = true;
   let i = 0;
-  const text = line.value?.text ?? "";
+  const text = formattedText.value;
   if (preferences.reducedMotion) {
     reveal();
     return;
@@ -90,7 +110,28 @@ function type() {
   }, 20);
 }
 function navigateResponses(event: KeyboardEvent) {
-  if (!['ArrowUp', 'ArrowDown'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (
+    event.isComposing ||
+    event.key === "Process" ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  ) {
+    return;
+  }
+  if (
+    !event.repeat &&
+    event.code &&
+    matchesAction(studentPrefs.resolvedKeybindings, "interact", event.code)
+  ) {
+    if (typing.value || !line.value?.choices?.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      continueDialogue();
+      return;
+    }
+  }
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   const buttons = Array.from(panel.value?.querySelectorAll<HTMLButtonElement>('.dialogue-actions button:not(:disabled)') ?? []);
   if (!buttons.length) return;
   event.preventDefault();
@@ -109,6 +150,11 @@ watch(
   type,
   { immediate: true },
 );
+watch(formattedText, (nextText) => {
+  if (!typing.value) {
+    displayed.value = nextText;
+  }
+});
 onBeforeUnmount(() => {
   clearInterval(timer);
 });

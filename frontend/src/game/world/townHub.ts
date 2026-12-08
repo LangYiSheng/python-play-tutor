@@ -28,6 +28,13 @@ import {
   type TownVillagerMeta,
   type TownWildlifeMeta,
 } from "./townMeta";
+import {
+  isMoveDownPressed,
+  isMoveLeftPressed,
+  isMoveRightPressed,
+  isMoveUpPressed,
+  isPaceModified,
+} from "./keyboard";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import {
   pickAnimalLine,
@@ -2340,15 +2347,15 @@ export class TownHubController implements TownHubSurface {
 
     let vx = 0;
     let vy = 0;
-    if (this.state.pressed.has("w") || this.state.pressed.has("arrowup")) vy -= 1;
-    if (this.state.pressed.has("s") || this.state.pressed.has("arrowdown")) vy += 1;
-    if (this.state.pressed.has("a") || this.state.pressed.has("arrowleft")) vx -= 1;
-    if (this.state.pressed.has("d") || this.state.pressed.has("arrowright")) vx += 1;
+    if (isMoveUpPressed(this.state)) vy -= 1;
+    if (isMoveDownPressed(this.state)) vy += 1;
+    if (isMoveLeftPressed(this.state)) vx -= 1;
+    if (isMoveRightPressed(this.state)) vx += 1;
 
     const manualInput = vx !== 0 || vy !== 0;
-    const shiftHeld = this.state.pressed.has("shift");
+    const paceModified = isPaceModified(this.state);
     const autoWalking = !manualInput && this.subPath.length > 0;
-    const sprinting = autoWalking ? true : this.state.autoRun ? !shiftHeld : shiftHeld;
+    const sprinting = autoWalking ? true : this.state.autoRun ? !paceModified : paceModified;
     const speed = sprinting ? 114 : 84;
     let moving = false;
 

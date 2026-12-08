@@ -25,6 +25,21 @@ class User(Base):
     disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
 
+def default_keybindings():
+    return {"schema": 1, "bindings": {}, "pace_mode": "hold"}
+
+
+class StudentPreference(Base):
+    __tablename__ = "student_preferences"
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    keybindings: Mapped[dict] = mapped_column(JSON, default=default_keybindings)
+    tutorial_versions: Mapped[dict] = mapped_column(JSON, default=dict)
+    tutorials_muted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    last_seen_release_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)

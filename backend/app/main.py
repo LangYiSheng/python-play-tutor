@@ -23,6 +23,7 @@ from app import (
     practice,
     training_arena,
     student_accounts,
+    student_preferences,
 )
 from app.classrooms import router as classrooms
 from app.course_content import router as course_content
@@ -84,7 +85,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
-        if (request.url.path == "/api/teacher/assistant/model" or request.url.path.startswith("/api/teacher/services/")
+        if (request.url.path in {"/api/teacher/assistant/model", "/api/student/preferences"} or request.url.path.startswith("/api/teacher/services/")
                 or request.url.path.startswith(("/api/admin/", "/api/auth/", "/api/assistant/sessions/"))):
             # Avoid reflecting credentials, learner input, or a rejected non-JSON numeric value.
             return JSONResponse(status_code=422, content={"detail": [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]})
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
         curriculum,
         assessments,
         student_accounts,
+        student_preferences,
         classroom_courses,
         course_onboarding,
         course_exchange,

@@ -140,20 +140,37 @@
       </div>
     </aside>
     <nav class="hud-dock" aria-label="小镇菜单">
-      <button data-world-focus @click="session.open({ kind: 'journal' })">
-        <GameIcon name="journal" /><span>任务日志</span><kbd>J</kbd>
+      <button
+        data-world-focus
+        :title="dockTitle('任务日志', 'journal')"
+        @click="session.open({ kind: 'journal' })"
+      >
+        <GameIcon name="journal" /><span>任务日志</span>
       </button>
-      <button @click="session.open({ kind: 'library', scope: 'all' })">
+      <button
+        :title="dockTitle('资料总览', 'materials')"
+        @click="session.open({ kind: 'library', scope: 'all' })"
+      >
         <GameIcon name="book" /><span>资料总览</span>
       </button>
-      <button @click="session.open({ kind: 'map' })">
+      <button
+        :title="dockTitle('地图', 'map')"
+        @click="session.open({ kind: 'map' })"
+      >
         <GameIcon name="compass" /><span>地图</span>
       </button>
-      <button @click="session.open({ kind: 'classroom' })">
+      <button
+        :title="dockTitle('我的班级', 'class')"
+        @click="session.open({ kind: 'classroom' })"
+      >
         <GameIcon name="people" /><span>我的班级</span>
       </button>
-      <button aria-label="打开设置" @click="session.open({ kind: 'settings' })">
-        <GameIcon name="settings" /><span>设置</span><kbd>Esc</kbd>
+      <button
+        :title="dockTitle('设置', 'system.back')"
+        aria-label="打开设置"
+        @click="session.open({ kind: 'settings' })"
+      >
+        <GameIcon name="settings" /><span>设置</span>
       </button>
       <button v-if="canUseDevTools(session.user)" @click="session.open({ kind: 'developer' })">
         <GameIcon name="settings" /><span>开发工具</span>
@@ -163,8 +180,13 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import {
+  getActionPrimaryLabel,
+  type ActionId,
+} from "../../../shared/input/actions";
 import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
+import { useStudentPreferences } from "../shared/studentPreferences";
 import {
   chapterGoals,
   chapterRequirements,
@@ -205,6 +227,12 @@ const RING_CIRCUMFERENCE = Number((2 * Math.PI * RING_RADIUS).toFixed(1));
 
 const props = defineProps<{ blocked?: boolean }>();
 const session = useSession();
+const studentPrefs = useStudentPreferences();
+
+function dockTitle(label: string, action: ActionId): string {
+  const key = getActionPrimaryLabel(studentPrefs.resolvedKeybindings, action, "");
+  return key ? `${label}（${key}）` : label;
+}
 
 const emit = defineEmits<{ guide: [key: NavigationRequest] }>();
 

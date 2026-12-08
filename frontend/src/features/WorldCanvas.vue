@@ -68,7 +68,7 @@
           <span class="world-speech-dot" aria-hidden="true"></span>
           <span class="world-speech-speaker">{{ worldSpeech.speaker }}</span>
         </span>
-        <span class="world-speech-text">{{ worldSpeech.text }}</span>
+        <span class="world-speech-text">{{ formatWorldText(worldSpeech.text) }}</span>
       </button>
     </div>
   </Transition>
@@ -133,22 +133,22 @@
   <div v-show="!paused" class="touch-controls" aria-label="小镇触摸控制">
     <button
       aria-label="向上"
-      @pointerdown="direction('arrowup', true)"
-      @pointerup="direction('arrowup', false)"
-      @pointerleave="direction('arrowup', false)"
-      @pointercancel="direction('arrowup', false)"
-      @lostpointercapture="direction('arrowup', false)"
+      @pointerdown="direction('__touch:move.up', true)"
+      @pointerup="direction('__touch:move.up', false)"
+      @pointerleave="direction('__touch:move.up', false)"
+      @pointercancel="direction('__touch:move.up', false)"
+      @lostpointercapture="direction('__touch:move.up', false)"
     >
       <GameIcon name="arrowUp"/>
     </button>
     <div>
       <button
         aria-label="向左"
-        @pointerdown="direction('arrowleft', true)"
-        @pointerup="direction('arrowleft', false)"
-        @pointerleave="direction('arrowleft', false)"
-        @pointercancel="direction('arrowleft', false)"
-        @lostpointercapture="direction('arrowleft', false)"
+        @pointerdown="direction('__touch:move.left', true)"
+        @pointerup="direction('__touch:move.left', false)"
+        @pointerleave="direction('__touch:move.left', false)"
+        @pointercancel="direction('__touch:move.left', false)"
+        @lostpointercapture="direction('__touch:move.left', false)"
       >
         <GameIcon name="arrowLeft"/></button
       ><button
@@ -159,22 +159,22 @@
         互动</button
       ><button
         aria-label="向右"
-        @pointerdown="direction('arrowright', true)"
-        @pointerup="direction('arrowright', false)"
-        @pointerleave="direction('arrowright', false)"
-        @pointercancel="direction('arrowright', false)"
-        @lostpointercapture="direction('arrowright', false)"
+        @pointerdown="direction('__touch:move.right', true)"
+        @pointerup="direction('__touch:move.right', false)"
+        @pointerleave="direction('__touch:move.right', false)"
+        @pointercancel="direction('__touch:move.right', false)"
+        @lostpointercapture="direction('__touch:move.right', false)"
       >
         <GameIcon name="arrowRight"/>
       </button>
     </div>
     <button
       aria-label="向下"
-      @pointerdown="direction('arrowdown', true)"
-      @pointerup="direction('arrowdown', false)"
-      @pointerleave="direction('arrowdown', false)"
-      @pointercancel="direction('arrowdown', false)"
-      @lostpointercapture="direction('arrowdown', false)"
+      @pointerdown="direction('__touch:move.down', true)"
+      @pointerup="direction('__touch:move.down', false)"
+      @pointerleave="direction('__touch:move.down', false)"
+      @pointercancel="direction('__touch:move.down', false)"
+      @lostpointercapture="direction('__touch:move.down', false)"
     >
       <GameIcon name="arrowDown"/>
     </button>
@@ -194,6 +194,8 @@
   </Transition>
 </template>
 <script setup lang="ts">
+import { formatKeyCode, formatKeyText } from "../../../shared/input/actions";
+import { useStudentPreferences } from "../shared/studentPreferences";
 import { useUiPreferences } from "../shared/uiPreferences";
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, onMounted, onBeforeUnmount, ref, toRaw, watch } from "vue";
@@ -238,6 +240,7 @@ const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
     loadProgress: [value: number, stage: string];
   }>();
 const preferences = useUiPreferences();
+const studentPrefs = useStudentPreferences();
 const session = useSession(),
   root = ref<HTMLElement>(),
   progress = ref(0),
@@ -286,19 +289,33 @@ let pointerMedia: MediaQueryList | undefined;
 function updatePointer() {
   touchInput.value = pointerMedia?.matches ?? false;
 }
-const displayHint = computed(() =>
-  touchInput.value
-    ? hint.value.replace(/^E\s*·\s*/, "互动 · ")
-    : hint.value,
-);
+function formatWorldText(text: string): string {
+  return formatKeyText(text, studentPrefs.resolvedKeybindings);
+}
+const interactHintKey = computed(() => {
+  if (touchInput.value) return "互动";
+  const binding = studentPrefs.resolvedKeybindings.interact;
+  const code = binding.primary ?? binding.secondary;
+  return code ? formatKeyCode(code) : "点击";
+});
 const parsedHint = computed(() => {
-  const text = displayHint.value.trim();
+  const text = hint.value.trim();
   if (!text) return null;
-  const match = /^(E|互动)\s*·\s*(.+)$/.exec(text);
-  if (match) {
-    return { key: match[1]!, label: match[2]! };
+  const placeholderMatch = /^\{key:interact\}\s*·\s*(.+)$/.exec(text);
+  if (placeholderMatch) {
+    return {
+      key: interactHintKey.value,
+      label: formatWorldText(placeholderMatch[1]!),
+    };
   }
-  return { key: "", label: text };
+  const legacyMatch = /^(E|互动)\s*·\s*(.+)$/.exec(text);
+  if (legacyMatch) {
+    return {
+      key: legacyMatch[1] === "互动" ? "互动" : interactHintKey.value,
+      label: formatWorldText(legacyMatch[2]!),
+    };
+  }
+  return { key: "", label: formatWorldText(text) };
 });
 const locationLabel = ref("");
 const locationIcon = ref("");
@@ -995,7 +1012,7 @@ onMounted(async () => {
         emit("interact", id, type);
       },
       hint: (value) => (hint.value = value),
-      notice: (text) => { if (currentContext()) notify(text); },
+      notice: (text) => { if (currentContext()) notify(formatWorldText(text)); },
       speech: (bubble) => { if (currentContext()) worldSpeech.value = bubble; },
       labels: (items) => { if (currentContext()) worldLabels.value = items; },
       debugState: (snapshot) => {
