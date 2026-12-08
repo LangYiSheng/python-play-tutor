@@ -424,6 +424,14 @@ export interface ChapterTravel {
   followUpTarget?: string;
 }
 
+export type SettingsTab =
+  | "account"
+  | "interface"
+  | "learning"
+  | "controls"
+  | "updates"
+  | "about";
+
 export type Workspace =
   | {
       kind: "taskList";
@@ -452,12 +460,8 @@ export type Workspace =
     }
   | { kind: "library"; scope?: "all" | "chapter"; chapter_id?: number }
   | { kind: "journal"; chapter_id?: number }
+  | { kind: "settings"; tab?: SettingsTab }
   | {
-      kind:
-        | "teleport"
-        | "classroom"
-        | "settings"
-        | "map"
-        | "developer";
+      kind: "teleport" | "classroom" | "map" | "developer";
     }
   | null;

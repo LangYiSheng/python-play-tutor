@@ -1,11 +1,11 @@
 import { TablePreferences } from "@/components/management-table";
 import { ClassPicker } from "@/components/class-picker";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
+import brandIconUrl from "@/assets/favicon.svg";
 import { useState, useEffect, Suspense, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bot,
-  GraduationCap,
   Compass,
   School,
   ChartNoAxesCombined,
@@ -1125,7 +1125,7 @@ function Workbench() {
           }}
         >
           <span className="brand-mark">
-            <GraduationCap size={22} />
+            <img src={brandIconUrl} alt="" width={38} height={38} aria-hidden="true" />
           </span>
           <span>
             游戏化Python教学智能体<small>教学工作台</small>

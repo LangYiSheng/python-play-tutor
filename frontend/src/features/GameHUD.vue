@@ -166,12 +166,23 @@
         <GameIcon name="people" /><span>我的班级</span>
       </button>
       <button
-        :title="dockTitle('设置', 'system.back')"
+        :title="dockTitle(hasUnreadRelease ? '设置 · 有新版本记录' : '设置', 'system.back')"
         aria-label="打开设置"
+        :aria-describedby="hasUnreadRelease ? 'hud-settings-unread-desc' : undefined"
         @click="session.open({ kind: 'settings' })"
       >
+        <span
+          v-if="hasUnreadRelease"
+          class="hud-unread-dot"
+          aria-hidden="true"
+        />
         <GameIcon name="settings" /><span>设置</span>
       </button>
+      <span
+        v-if="hasUnreadRelease"
+        id="hud-settings-unread-desc"
+        class="hud-sr-only"
+      >有新版本记录</span>
       <button v-if="canUseDevTools(session.user)" @click="session.open({ kind: 'developer' })">
         <GameIcon name="settings" /><span>开发工具</span>
       </button>
@@ -186,6 +197,7 @@ import {
 } from "../../../shared/input/actions";
 import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
+import { getUnreadReleaseState } from "../shared/releases";
 import { useStudentPreferences } from "../shared/studentPreferences";
 import {
   chapterGoals,
@@ -233,6 +245,11 @@ function dockTitle(label: string, action: ActionId): string {
   const key = getActionPrimaryLabel(studentPrefs.resolvedKeybindings, action, "");
   return key ? `${label}（${key}）` : label;
 }
+
+const hasUnreadRelease = computed(() => {
+  if (studentPrefs.userId !== null && !studentPrefs.loaded) return false;
+  return getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq).hasUnreadBadge;
+});
 
 const emit = defineEmits<{ guide: [key: NavigationRequest] }>();
 

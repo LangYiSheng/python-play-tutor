@@ -42,6 +42,8 @@ from .narration import management as synthesis_management
 from .narration import repository as narration_repository
 from .narration import voice_router as narration_voices
 
+APP_VERSION = "0.1.0"
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -77,11 +79,11 @@ async def lifespan(app):
 def health():
     with SessionLocal() as db:
         db.execute(text("SELECT 1"))
-    return {"status": "ok", "service": "pythontopia-reborn"}
+    return {"status": "ok", "service": "pythontopia-reborn", "version": APP_VERSION}
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="游戏化Python教学智能体", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="游戏化Python教学智能体", version=APP_VERSION, lifespan=lifespan)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):

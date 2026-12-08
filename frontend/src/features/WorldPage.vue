@@ -47,6 +47,55 @@
         :blocked="Boolean(session.workspace || line || busy || traveling || session.resetBusy)"
         :class="{ 'is-entering': entered }"
         @guide="guide" />
+      <Transition name="release-bookmark">
+        <aside
+          v-if="activeL2Notice"
+          class="l2-release-bookmark"
+          role="region"
+          aria-label="版本更新提示"
+        >
+          <span class="l2-release-tag">更新</span>
+          <span class="l2-release-title">{{ activeL2Notice.title }}</span>
+          <button
+            type="button"
+            class="l2-release-view"
+            @click="openReleaseNotice"
+          >
+            查看
+          </button>
+          <button
+            type="button"
+            class="l2-release-close"
+            aria-label="收起更新提示"
+            @click="dismissL2Notice(activeL2Notice.seq)"
+          >
+            <GameIcon name="close" />
+          </button>
+        </aside>
+      </Transition>
+      <aside
+        v-if="entered && !welcome && !session.workspace && staleServerVersion && !staleNoticeDismissed"
+        class="stale-version-pill"
+        role="status"
+        aria-live="polite"
+      >
+        <button
+          type="button"
+          class="stale-version-refresh"
+          @click="reloadForUpdate"
+        >
+          <GameIcon name="refresh" />
+          <span>小镇已更新（v{{ staleServerVersion }}）· 刷新生效</span>
+        </button>
+        <button
+          type="button"
+          class="stale-version-close"
+          aria-label="关闭版本更新提示"
+          @click="staleNoticeDismissed = true"
+        >
+          <GameIcon name="close" />
+        </button>
+      </aside>
       <aside
         v-if="!welcome && showAmendmentBanner && activePendingAmendment"
         class="amendment-banner"
@@ -139,7 +188,14 @@ import {
   type TaskChapter,
 } from "../shared/chapterTasks";
 import { resolveTimePhase, roleChatLabel, roleSmallTalk, type CopyContext } from "../shared/dialogueCopy";
-import { getActiveKeybindings } from "../shared/studentPreferences";
+import {
+  checkServerVersionMismatch,
+  getUnreadReleaseState,
+} from "../shared/releases";
+import {
+  getActiveKeybindings,
+  useStudentPreferences,
+} from "../shared/studentPreferences";
 import { useUiPreferences } from "../shared/uiPreferences";
 import { resolveWeatherRain } from "../game/world/atmosphere";
 import {
@@ -196,6 +252,7 @@ function enterTownDirectly() {
 }
 const session = useSession(),
   preferences = useUiPreferences(),
+  studentPrefs = useStudentPreferences(),
   router = useRouter(),
   loading = ref(true),
   error = ref(""),
@@ -301,6 +358,95 @@ watch(() => session.restartCompleted, () => {
 const line = ref<StoryDialogue>();
 const busy = ref(false);
 const traveling = ref(false);
+const dismissedL2Seqs = ref<number[]>([]);
+const staleServerVersion = ref<string | null>(null);
+const staleNoticeDismissed = ref(false);
+let l2AutoHideTimer: ReturnType<typeof setTimeout> | undefined;
+let versionCheckController: AbortController | undefined;
+let versionChecked = false;
+
+const worldIdle = computed(() =>
+  Boolean(
+    entered.value &&
+      !welcome.value &&
+      !loading.value &&
+      !session.workspace &&
+      !line.value &&
+      !busy.value &&
+      !traveling.value &&
+      !session.resetBusy &&
+      session.world,
+  ),
+);
+
+const unreadReleaseState = computed(() =>
+  getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq),
+);
+
+const activeL2Notice = computed(() => {
+  if (!worldIdle.value || !studentPrefs.loaded) return null;
+  const notice = unreadReleaseState.value.latestL2Notice;
+  if (!notice) return null;
+  if (dismissedL2Seqs.value.includes(notice.seq)) return null;
+  return notice;
+});
+
+function clearL2Timer() {
+  if (l2AutoHideTimer !== undefined) {
+    clearTimeout(l2AutoHideTimer);
+    l2AutoHideTimer = undefined;
+  }
+}
+
+function dismissL2Notice(seq: number) {
+  clearL2Timer();
+  if (!dismissedL2Seqs.value.includes(seq)) {
+    dismissedL2Seqs.value = [...dismissedL2Seqs.value, seq];
+  }
+}
+
+function openReleaseNotice() {
+  if (activeL2Notice.value) {
+    dismissL2Notice(activeL2Notice.value.seq);
+  }
+  session.open({ kind: "settings", tab: "updates" });
+}
+
+function reloadForUpdate() {
+  window.location.reload();
+}
+
+watch(
+  activeL2Notice,
+  (notice) => {
+    clearL2Timer();
+    if (!notice) return;
+    const targetSeq = notice.seq;
+    l2AutoHideTimer = setTimeout(() => {
+      l2AutoHideTimer = undefined;
+      dismissL2Notice(targetSeq);
+    }, 8000);
+  },
+  { immediate: true },
+);
+
+watch(
+  entered,
+  (isEntered) => {
+    if (!isEntered || versionChecked) return;
+    versionChecked = true;
+    versionCheckController?.abort();
+    versionCheckController = new AbortController();
+    void checkServerVersionMismatch(versionCheckController.signal).then((res) => {
+      if (res.stale && res.serverVersion) {
+        staleServerVersion.value = res.serverVersion;
+        staleNoticeDismissed.value = false;
+      }
+    });
+  },
+  { immediate: true },
+);
+
 const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
 let activeTalk: { kind: TaskKind; offer: boolean; offerTasks: boolean; offerArena: boolean; chatted: boolean } | undefined;
@@ -308,7 +454,10 @@ let visitGeneration = 0, lineSequence = 0;
 watch([() => session.classroomId, () => session.user?.id, () => session.currentChapterId, () => session.resetBusy], () => {
   visitGeneration++; visit = undefined; activeTalk = undefined; line.value = undefined; busy.value = false;
 }, { flush: 'sync' });
-watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => { traveling.value = false; }, { flush: "sync" });
+watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => {
+  traveling.value = false;
+  dismissedL2Seqs.value = [];
+}, { flush: "sync" });
 function say(
   kind: TaskKind,
   text: string,
@@ -386,6 +535,9 @@ async function loadWorldData(forceWorld = false) {
   error.value = "";
   try {
     if (forceWorld || !session.world) await session.load();
+    if (session.user && !studentPrefs.loaded && studentPrefs.userId !== session.user.id) {
+      void studentPrefs.load(session.user.id).catch(() => undefined);
+    }
     await session.refreshTasks();
     if (!session.classroomId) endArrival();
   } catch (e) {
@@ -474,6 +626,7 @@ function worldShortcut(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
+    event.key === "Process" ||
     event.repeat ||
     event.ctrlKey ||
     event.metaKey ||
@@ -516,6 +669,8 @@ onMounted(() => {
   window.addEventListener("keydown", worldShortcut);
 });
 onBeforeUnmount(() => {
+  clearL2Timer();
+  versionCheckController?.abort();
   unregisterRestart?.();
   window.removeEventListener("keydown", worldShortcut);
 });
@@ -599,5 +754,177 @@ onBeforeUnmount(() => {
 .amendment-banner-actions button > .game-icon {
   width: 15px;
   height: 15px;
+}
+
+/* L2 非模态顶部像素书签 */
+.l2-release-bookmark {
+  position: absolute;
+  top: max(18px, var(--safe-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(32rem, calc(100% - 32px));
+  padding: 6px 10px 6px 8px;
+  border: 2px solid #284b43;
+  border-radius: 6px;
+  background: #fbf5e9;
+  color: #513b28;
+  box-shadow:
+    0 8px 20px rgba(10, 26, 20, 0.3),
+    inset 0 0 0 1px rgba(230, 190, 118, 0.65);
+  font-size: 0.84375rem;
+}
+
+.l2-release-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #284b43;
+  color: #f6df9e;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.l2-release-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.l2-release-view {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid #284b43;
+  border-radius: 5px;
+  background: #284b43;
+  color: #fff6e2;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.l2-release-view:hover {
+  background: #335c52;
+}
+
+.l2-release-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #7c6b55;
+  cursor: pointer;
+}
+
+.l2-release-close:hover {
+  background: #ede0c4;
+  color: #513b28;
+}
+
+.l2-release-close > .game-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.release-bookmark-enter-active,
+.release-bookmark-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.release-bookmark-enter-from,
+.release-bookmark-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -10px);
+}
+
+/* 页面版本过期轻提示 */
+.stale-version-pill {
+  position: absolute;
+  top: max(62px, calc(var(--safe-top, 0px) + 56px));
+  right: max(var(--safe-right, 0px), clamp(20px, 3vw, 64px));
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 10px;
+  border: 1px solid rgba(230, 190, 118, 0.75);
+  border-radius: 999px;
+  background: rgba(251, 245, 233, 0.96);
+  color: #284b43;
+  box-shadow: 0 6px 18px rgba(7, 20, 15, 0.3);
+  font-size: 0.78125rem;
+}
+
+.stale-version-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: #284b43;
+  font-size: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.stale-version-refresh:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.stale-version-refresh > .game-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.stale-version-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #7c6b55;
+  cursor: pointer;
+}
+
+.stale-version-close:hover {
+  background: #ede0c4;
+  color: #513b28;
+}
+
+.stale-version-close > .game-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-bookmark-enter-active,
+  .release-bookmark-leave-active {
+    transition: none;
+  }
+}
+</style>
+
+<style>
+html[data-reduced-motion="true"] .release-bookmark-enter-active,
+html[data-reduced-motion="true"] .release-bookmark-leave-active {
+  transition: none;
 }
 </style>

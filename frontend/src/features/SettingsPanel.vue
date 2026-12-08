@@ -19,11 +19,23 @@
             :aria-selected="selected === category.id"
             aria-controls="settings-category-panel"
             :tabindex="selected === category.id ? 0 : -1"
+            :title="
+              category.id === 'updates' && hasUnreadRelease
+                ? '版本与更新（有新的版本记录）'
+                : undefined
+            "
             @click="selected = category.id"
             @keydown="moveTab($event, category.id)"
           >
             <GameIcon :name="category.icon" />
-            <span>{{ category.label }}</span>
+            <span class="settings-tab-label">{{ category.label }}</span>
+            <em
+              v-if="category.id === 'updates' && hasUnreadRelease"
+              class="settings-tab-new-pill"
+              aria-hidden="true"
+            >
+              新
+            </em>
             <GameIcon name="chevron" />
           </button>
         </nav>
@@ -47,16 +59,13 @@
         <AppearanceSettingsTab v-else-if="selected === 'interface'" />
         <LearningAudioSettingsTab v-else-if="selected === 'learning'" />
         <ControlsSettingsTab v-else-if="selected === 'controls'" />
+        <section v-else-if="selected === 'updates'" class="settings-updates" aria-label="版本与更新">
+          <LicenseContent releases-only :unread-seq="highlightedUnreadSeq" />
+        </section>
         <section v-else class="settings-about" aria-label="关于青松学镇">
           <div class="about-hero">
             <div class="about-emblem" aria-hidden="true">
-              <svg viewBox="0 0 48 48" fill="none">
-                <rect width="48" height="48" rx="12" fill="#284b43" />
-                <path d="M24 9 L14 23 H20 L12 34 H36 L28 23 H34 Z" fill="#689a7e" />
-                <path d="M24 12 L17 22 H21.5 L15.5 32 H32.5 L26.5 22 H31 Z" fill="#9bc09f" opacity="0.55" />
-                <rect x="22" y="34" width="4" height="6" rx="1" fill="#e6be76" />
-                <circle cx="35.5" cy="12.5" r="2.6" fill="#e6be76" />
-              </svg>
+              <img :src="brandIconUrl" alt="" width="48" height="48" />
             </div>
             <div class="about-brand-copy">
               <div class="about-brand-row">
@@ -66,7 +75,7 @@
               <p>面向高校 Python 初学者的游戏化学习世界，整合课件阅读、互动练习、代码实战与角色答疑。</p>
             </div>
           </div>
-          <LicenseContent />
+          <LicenseContent :show-releases="false" :course-info="courseInfoLine" />
         </section>
       </main>
     </div>
@@ -74,13 +83,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import GameIcon from "../shared/GameIcon.vue";
+import { getUnreadReleaseState, LATEST_RELEASE_SEQ } from "../shared/releases";
+import { useSession } from "../shared/session";
+import { useStudentPreferences } from "../shared/studentPreferences";
+import type { SettingsTab } from "../shared/types";
 import LicenseContent from "./LicenseContent.vue";
 import AccountSettingsTab from "./settings/AccountSettingsTab.vue";
 import AppearanceSettingsTab from "./settings/AppearanceSettingsTab.vue";
 import LearningAudioSettingsTab from "./settings/LearningAudioSettingsTab.vue";
 import ControlsSettingsTab from "./settings/ControlsSettingsTab.vue";
+
+const brandIconUrl = `${import.meta.env.BASE_URL}favicon.svg`;
 
 const categories = [
   {
@@ -108,16 +123,78 @@ const categories = [
     lead: "自定义按键并切换移动步速。",
   },
   {
+    id: "updates",
+    label: "版本与更新",
+    icon: "clock",
+    lead: "查看当前版本号与小镇更新记录。",
+  },
+  {
     id: "about",
     label: "关于",
     icon: "leaf",
-    lead: "查看青松学镇项目说明、素材许可与课程来源。",
+    lead: "查看青松学镇课程信息、美术与音频署名及开源组件。",
   },
 ] as const;
 
-type Category = (typeof categories)[number]["id"];
+type Category = SettingsTab;
 
-const selected = ref<Category>("account");
+const session = useSession();
+const studentPrefs = useStudentPreferences();
+
+const courseInfoLine = computed(() => {
+  if (session.classroomId == null) return "";
+  const classroom = session.classes.find((item) => item.id === session.classroomId) ?? null;
+  const courseName = classroom?.course_name?.trim();
+  if (!classroom || !courseName) return "";
+  const teacherSuffix = classroom.teacher_name?.trim()
+    ? ` · ${classroom.teacher_name.trim()}`
+    : "";
+  return `当前课程：${courseName}（${classroom.name}${teacherSuffix}）`;
+});
+
+function initialTab(): Category {
+  const ws = session.workspace;
+  if (ws?.kind === "settings" && ws.tab) return ws.tab;
+  return "account";
+}
+
+const selected = ref<Category>(initialTab());
+const highlightedUnreadSeq = ref<number | undefined>(undefined);
+
+const unreadState = computed(() =>
+  getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq),
+);
+const hasUnreadRelease = computed(() => {
+  if (studentPrefs.userId !== null && !studentPrefs.loaded) return false;
+  return unreadState.value.hasUnreadBadge;
+});
+
+function acknowledgeUpdatesTab() {
+  highlightedUnreadSeq.value = studentPrefs.lastSeenReleaseSeq;
+  if (getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq).unreadCount > 0) {
+    void studentPrefs.markReleaseSeen(LATEST_RELEASE_SEQ);
+  }
+}
+
+watch(
+  () => (session.workspace?.kind === "settings" ? session.workspace.tab : undefined),
+  (tab) => {
+    if (tab && tab !== selected.value) {
+      selected.value = tab;
+    }
+  },
+);
+
+watch(
+  selected,
+  (tab) => {
+    if (tab === "updates") {
+      acknowledgeUpdatesTab();
+    }
+  },
+  { immediate: true },
+);
+
 const currentCategory = computed(
   () => categories.find((category) => category.id === selected.value)!,
 );
@@ -157,6 +234,34 @@ async function moveTab(event: KeyboardEvent, id: Category) {
   height: 16px;
   margin-left: auto;
   opacity: 0.65;
+}
+
+.settings-tab-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-tab-new-pill {
+  font-style: normal;
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border: 1px solid #d7b162;
+  border-radius: 999px;
+  background: #f8e9c4;
+  color: #70490f;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.settings-updates {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .settings-content {
@@ -209,10 +314,11 @@ async function moveTab(event: KeyboardEvent, id: Category) {
   line-height: 0;
 }
 
-.about-emblem svg {
+.about-emblem img {
   display: block;
   width: 100%;
   height: 100%;
+  image-rendering: pixelated;
 }
 
 .about-brand-copy {

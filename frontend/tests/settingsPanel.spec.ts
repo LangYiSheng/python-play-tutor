@@ -4,7 +4,9 @@ import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { nextTick } from "vue";
 import SettingsPanel from "../src/features/SettingsPanel.vue";
+import { APP_VERSION, LATEST_RELEASE_SEQ } from "../src/shared/releases";
 import { useSession } from "../src/shared/session";
+import { useStudentPreferences } from "../src/shared/studentPreferences";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
 
@@ -56,16 +58,22 @@ async function panel(role = "student", options: { townPreview?: boolean } = {}) 
 }
 
 describe("categorized settings", () => {
-  it("opens account first with organized 5-tab sidebar and about license details", async () => {
+  it("opens account first with organized 6-tab sidebar, dedicated updates tab, and clean about tab", async () => {
     const { wrapper } = await panel();
+    const studentPrefs = useStudentPreferences();
     const tabs = wrapper.findAll('[role="tab"]');
-    expect(tabs.map((tab) => tab.text())).toEqual([
+    expect(tabs.map((tab) => tab.get(".settings-tab-label").text())).toEqual([
       "账户",
       "画面与氛围",
       "学习与声音",
       "操作方式",
+      "版本与更新",
       "关于",
     ]);
+    const updatesPill = tabs[4]!.find(".settings-tab-new-pill");
+    expect(updatesPill.exists()).toBe(true);
+    expect(updatesPill.text()).toBe("新");
+    expect(tabs[5]!.find(".settings-tab-new-pill").exists()).toBe(false);
     expect(tabs[0]!.attributes("aria-selected")).toBe("true");
     expect(wrapper.find('[role="tabpanel"]').text()).toContain("97972435969354");
     expect(wrapper.text()).toContain("学生");
@@ -77,12 +85,38 @@ describe("categorized settings", () => {
     expect(wrapper.find('a[href="/teacher/"]').exists()).toBe(false);
     expect(wrapper.findAll(".password-form input")).toHaveLength(3);
 
+    // 1. Dedicated 版本与更新 tab marks releases seen and shows timeline
     await tabs[4]!.trigger("click");
-    expect(wrapper.find('[role="tabpanel"]').text()).toContain("青松学镇");
-    expect(wrapper.find('[role="tabpanel"]').text()).toContain("Super Retro World");
-    expect(wrapper.find('[role="tabpanel"]').text()).toContain("Alethicode");
-    expect(wrapper.find('a[href*="LICENSE-ART.md"]').attributes("target")).toBe("_blank");
+    await nextTick();
+    const updatesText = wrapper.find('[role="tabpanel"]').text();
+    expect(updatesText).toContain(`v${APP_VERSION}`);
+    expect(updatesText).toContain("欢迎来到青松学镇");
+    expect(studentPrefs.lastSeenReleaseSeq).toBe(LATEST_RELEASE_SEQ);
+    expect(tabs[4]!.find(".settings-tab-new-pill").exists()).toBe(false);
+    expect(wrapper.find(".release-entry.is-unread .release-unread-badge").exists()).toBe(true);
+
+    // 2. 关于 tab focuses on brand, credits, and open-source components without duplicate changelog
+    await tabs[5]!.trigger("click");
+    await nextTick();
+    const aboutText = wrapper.find('[role="tabpanel"]').text();
+    expect(aboutText).toContain("青松学镇");
+    expect(aboutText).toContain("Super Retro World");
+    expect(aboutText).toContain("开源组件");
+    expect(wrapper.find('a[href$="assets/pixel/LICENSE.md"]').exists()).toBe(true);
+    expect(wrapper.find(".release-timeline").exists()).toBe(false);
+    expect(aboutText).not.toContain("版本与更新记录");
     expect(wrapper.find('a[href="/credits"]').exists()).toBe(false);
+  });
+
+  it("opens directly to the requested updates tab from session workspace", async () => {
+    const session = useSession();
+    session.open({ kind: "settings", tab: "updates" });
+    const { wrapper } = await panel();
+    await nextTick();
+    expect(wrapper.get("#settings-tab-updates").attributes("aria-selected")).toBe("true");
+    expect(wrapper.find('[role="tabpanel"]').text()).toContain(`v${APP_VERSION}`);
+    expect(wrapper.find(".release-timeline").exists()).toBe(true);
+    expect(useStudentPreferences().lastSeenReleaseSeq).toBe(LATEST_RELEASE_SEQ);
   });
 
   it("hides password form for town_preview accounts and supports password change for regular users", async () => {
@@ -235,7 +269,7 @@ describe("categorized settings", () => {
     expect(restored.audioEnabled).toBe(false);
   });
 
-  it("moves keyboard focus across all 5 category tabs", async () => {
+  it("moves keyboard focus across all 6 category tabs", async () => {
     const { wrapper } = await panel();
     await wrapper.get("#settings-tab-account").trigger("keydown", { key: "ArrowDown" });
     await nextTick();
@@ -250,7 +284,11 @@ describe("categorized settings", () => {
     await nextTick();
     expect(document.activeElement?.id).toBe("settings-tab-controls");
 
-    await wrapper.get("#settings-tab-controls").trigger("keydown", { key: "End" });
+    await wrapper.get("#settings-tab-controls").trigger("keydown", { key: "ArrowDown" });
+    await nextTick();
+    expect(document.activeElement?.id).toBe("settings-tab-updates");
+
+    await wrapper.get("#settings-tab-updates").trigger("keydown", { key: "End" });
     await nextTick();
     expect(document.activeElement?.id).toBe("settings-tab-about");
 

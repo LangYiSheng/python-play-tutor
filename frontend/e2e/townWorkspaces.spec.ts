@@ -2,6 +2,14 @@ import { provisionStudent, visitLibrary } from "./studentAccount";
 import { importCourse } from "./courseFixture";
 import { test, expect, type APIRequestContext, type Page, type APIResponse, type TestInfo } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CURRENT_APP_VERSION = readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../VERSION"),
+  "utf8",
+).trim();
 
 interface ClassInfo { id: number; name: string; join_code: string; }
 interface Identity { access_token: string; user: { id: number; name: string; student_id: string }; }
@@ -235,7 +243,9 @@ test("categorized settings update the real music player and keep about informati
   test.setTimeout(150_000);
   const setup = await prepare(request, "设置");
   await enter(page, setup.identity, setup.first, true);
-  await page.getByRole("button", { name: "打开设置", exact: true }).click();
+  const settingsButton = page.getByRole("button", { name: "打开设置", exact: true });
+  await expect(settingsButton).toHaveAttribute("aria-describedby", "hud-settings-unread-desc");
+  await settingsButton.click();
   const panel = workspace(page);
   await expect(panel.getByRole("heading", { level: 2, name: "设置", exact: true })).toBeVisible();
   await expect(panel.locator("h2")).toHaveCount(1);
@@ -284,9 +294,12 @@ test("categorized settings update the real music player and keep about informati
     await scale.locator('[data-value="1"]').click();
     await page.setViewportSize(baselineViewport);
   }
+  await panel.getByRole("tab", { name: "版本与更新", exact: true }).click();
+  await expect(panel.getByRole("tabpanel")).toContainText(`v${CURRENT_APP_VERSION}`);
+  await expect(panel.getByRole("tabpanel")).toContainText("版本与更新记录");
   await panel.getByRole("tab", { name: "关于", exact: true }).click();
   await expect(panel.getByRole("tabpanel")).toContainText("Super Retro World");
-  await expect(panel.getByRole("tabpanel")).toContainText("Alethicode");
+  await expect(panel.getByRole("tabpanel")).not.toContainText("版本与更新记录");
   await expect(panel.locator('a[href="/credits"]')).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "班级与课程", exact: true })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "已开放材料", exact: true })).toHaveCount(0);
@@ -301,5 +314,6 @@ test("categorized settings update the real music player and keep about informati
   await sameCanvas(page);
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+  await expect(settingsButton).not.toHaveAttribute("aria-describedby", "hud-settings-unread-desc");
   await noModelCalls(request, setup.student);
 });
