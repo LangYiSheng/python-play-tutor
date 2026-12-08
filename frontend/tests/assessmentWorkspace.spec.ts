@@ -1270,6 +1270,8 @@ describe("assessment and practice presentation", () => {
       global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
     });
     await flushPromises();
+    expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+    await ackBossBriefing(wrapper);
     await wrapper.findAll("button").find((button) => button.text() === "试卷模式")!.trigger("click");
     expect(wrapper.find(".programming-paper-summary").exists()).toBe(true);
     expect(wrapper.findComponent({ name: "ProgrammingQuestion" }).exists()).toBe(false);
@@ -1284,7 +1286,7 @@ describe("assessment and practice presentation", () => {
     wrapper.unmount();
   });
 
-  it("mounts and reopens a cached Boss workspace with briefing remembered and toolbar in the same render", async () => {
+  it("mounts and reopens a draft Boss workspace showing the pre-exam briefing every time and toolbar in the same render", async () => {
     const { pinia } = setup();
     vi.spyOn(api, "get").mockResolvedValue(paper());
     const warn = vi.spyOn(console, "warn");
@@ -1307,12 +1309,10 @@ describe("assessment and practice presentation", () => {
       });
       try {
         await flushPromises();
-        if (visit === 0) {
-          expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
-          await ackBossBriefing(wrapper);
-        } else {
-          expect(wrapper.find(".boss-briefing-card").exists()).toBe(false);
-        }
+        expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+        await ackBossBriefing(wrapper);
+        expect(wrapper.find(".boss-briefing-card").exists()).toBe(false);
+        expect(sessionStorage.getItem("boss-ack:1:2:test")).toBeNull();
         expect(wrapper.get("#test-practice-toolbar .practice-navigation").exists()).toBe(true);
         expect(wrapper.findAll("#test-mode-toolbar button")).toHaveLength(1);
         expect(wrapper.find(".practice-heading .assessment-mode-toggle").exists()).toBe(false);
@@ -1355,6 +1355,7 @@ describe("assessment and practice presentation", () => {
       expect(wrapper.find(".assessment-score").exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(1850);
       await flushPromises();
+      await ackBossBriefing(wrapper);
       expect(wrapper.get('input[value="true"]').attributes("disabled")).toBeUndefined();
       await wrapper.findAll("button").find((button) => button.text().includes("下一题"))!.trigger("click");
       expect(wrapper.get('input[value="false"]').element).toHaveProperty("checked", false);
@@ -1767,6 +1768,8 @@ it("keeps submission below goals and disables it while public samples are runnin
     global: { plugins: [pinia], stubs: { CodeEditor: true, AssistantPanel: true } },
   });
   await flushPromises();
+  expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+  await ackBossBriefing(wrapper);
   expect(wrapper.find(".assessment-actions button").exists()).toBe(false);
   expect(wrapper.text()).toContain("已作答 1 / 2 题");
   wrapper.getComponent({ name: "ProgrammingQuestion" }).vm.$emit("update:code", "print(2)");
@@ -1871,6 +1874,8 @@ describe("multiple-choice answers", () => {
       global: { plugins: [pinia], stubs: { AssistantPanel: true } },
     });
     await flushPromises();
+    expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+    await ackBossBriefing(wrapper);
     expect(wrapper.findAll('input[type="checkbox"]:checked')).toHaveLength(2);
     await wrapper.findAll("button").find((button) => button.text() === "试卷模式")!.trigger("click");
     expect(wrapper.findAll('input[type="checkbox"]:checked')).toHaveLength(2);

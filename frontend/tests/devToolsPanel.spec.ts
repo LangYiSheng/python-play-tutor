@@ -210,7 +210,7 @@ describe("developer workspace", () => {
     await wrapper.get(".developer-confirm .town-primary").trigger("click");
     expect(restart).toHaveBeenCalledTimes(1);
     finish(true); await flushPromises();
-    expect(wrapper.get('[role="status"]').text()).toBe("当前学生在本班的全部进度已重置。");
+    expect(wrapper.get('[role="status"]').text()).toBe("当前学生在本班的全部学习进度已重置。");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
   });
 

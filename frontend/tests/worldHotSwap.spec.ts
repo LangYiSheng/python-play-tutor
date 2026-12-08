@@ -19,6 +19,17 @@ const gameMockState = vi.hoisted(() => ({
       portalId: string,
       source: { map_key: string; tile_x: number; tile_y: number; direction: string },
     ) => Promise<unknown>;
+    speech?: (
+      bubble: {
+        id: string;
+        speaker?: string;
+        text: string;
+        kind: "villager" | "animal" | "prop" | "building";
+        screenX: number;
+        screenY: number;
+        tailOffsetX: number;
+      } | null,
+    ) => void;
   } | null,
 }));
 
@@ -392,5 +403,44 @@ describe("WorldCanvas hot-swap relocation", () => {
     expect(resolvedReachable[targetIdx]).toBe(0);
     // Original cached bundle must NOT have been mutated in place
     expect(navGrid[targetIdx]).not.toBe(9);
+  });
+
+  it("emits anyInteract once per ambient speech bubble so world_intro completes on outdoor micro-interactions", async () => {
+    const session = useSession();
+    session.world = makeWorld(1, 28, 38);
+    const wrapper = mount(WorldCanvas, {
+      props: { paused: false },
+      attachTo: document.body,
+    });
+    await flushPromises();
+
+    const speech = gameMockState.lastCallbacks?.speech;
+    expect(speech).toBeTypeOf("function");
+
+    const makeBubble = (
+      id: string,
+      overrides: Partial<NonNullable<Parameters<NonNullable<typeof speech>>[0]>> = {},
+    ) => ({
+      id,
+      speaker: "小禾",
+      text: "今天风真舒服。",
+      kind: "villager" as const,
+      screenX: 100,
+      screenY: 120,
+      tailOffsetX: 0,
+      ...overrides,
+    });
+
+    speech!(makeBubble("speech-1"));
+    // Camera reposition re-emits the same bubble id -> must not emit duplicate anyInteract
+    speech!(makeBubble("speech-1", { screenX: 112 }));
+    // Dismissing speech does not emit
+    speech!(null);
+    expect(wrapper.emitted("anyInteract")).toHaveLength(1);
+
+    // Another ambient interaction emits again
+    speech!(makeBubble("speech-2", { speaker: "橘猫", text: "喵~", kind: "animal", screenX: 200, screenY: 140 }));
+    expect(wrapper.emitted("anyInteract")).toHaveLength(2);
+    wrapper.unmount();
   });
 });

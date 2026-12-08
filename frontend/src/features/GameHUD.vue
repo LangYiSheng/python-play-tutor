@@ -33,6 +33,7 @@
       v-if="showTracker"
       ref="tracker"
       class="quest-tracker hud-b-wrap"
+      data-tutorial-target="hud-tracker"
       :class="[
         `st-${hudState}`,
         {
@@ -40,6 +41,7 @@
           'is-boss-ready': hudState === 'boss_ready',
           'is-amendment': hudState === 'amendment',
           'is-cleared': hudState === 'cleared',
+          'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_tracker',
           'quest-tracker--status': !primaryAction,
         },
       ]"
@@ -142,8 +144,10 @@
     <nav class="hud-dock" aria-label="小镇菜单">
       <button
         data-world-focus
+        data-tutorial-target="hud-dock-journal"
+        :class="{ 'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_journal_entry' }"
         :title="dockTitle('任务日志', 'journal')"
-        @click="session.open({ kind: 'journal' })"
+        @click="openJournalFromDock"
       >
         <GameIcon name="journal" /><span>任务日志</span>
       </button>
@@ -199,6 +203,7 @@ import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
 import { getUnreadReleaseState } from "../shared/releases";
 import { useStudentPreferences } from "../shared/studentPreferences";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import {
   chapterGoals,
   chapterRequirements,
@@ -240,6 +245,7 @@ const RING_CIRCUMFERENCE = Number((2 * Math.PI * RING_RADIUS).toFixed(1));
 const props = defineProps<{ blocked?: boolean }>();
 const session = useSession();
 const studentPrefs = useStudentPreferences();
+const tutorialGuide = useTutorialGuide();
 
 function dockTitle(label: string, action: ActionId): string {
   const key = getActionPrimaryLabel(studentPrefs.resolvedKeybindings, action, "");
@@ -589,6 +595,9 @@ const checklistItems = computed<ChecklistItem[]>(() => {
 
 function toggleDrawer(event: MouseEvent) {
   if (!hasDrawer.value) return;
+  if (tutorialGuide.activeModuleId === "hud_tracker") {
+    tutorialGuide.completeModule("hud_tracker");
+  }
   drawerTrigger = event.currentTarget as HTMLElement;
   drawerOpen.value = !drawerOpen.value;
 }
@@ -615,6 +624,9 @@ watch(drawerOpen, (open, _, onCleanup) => {
 
 function triggerPrimaryAction() {
   if (!primaryAction.value) return;
+  if (tutorialGuide.activeModuleId === "hud_tracker") {
+    tutorialGuide.completeModule("hud_tracker");
+  }
   drawerOpen.value = false;
   emit("guide", primaryAction.value.request);
 }
@@ -630,6 +642,13 @@ function selectChecklistItem(item: ChecklistItem) {
 
 function openFullJournal() {
   drawerOpen.value = false;
+  session.open({ kind: "journal" });
+}
+
+function openJournalFromDock() {
+  if (tutorialGuide.activeModuleId === "hud_journal_entry") {
+    tutorialGuide.completeModule("hud_journal_entry");
+  }
   session.open({ kind: "journal" });
 }
 

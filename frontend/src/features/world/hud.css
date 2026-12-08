@@ -813,6 +813,21 @@
     inset 0 1px 2px rgba(7, 20, 15, 0.28);
 }
 
+.quest-tracker.is-tutorial-focus .hud-b-ring-box {
+  border-color: #7ee3ab;
+}
+
+.quest-tracker.is-tutorial-focus .hud-b-strip {
+  border-color: rgba(126, 227, 171, 0.78);
+}
+
+.hud-dock button.is-tutorial-focus > .game-icon {
+  border-color: #7ee3ab;
+  box-shadow:
+    0 6px 18px rgba(7, 20, 15, 0.38),
+    0 0 0 2px rgba(126, 227, 171, 0.34);
+}
+
 .hud-unread-dot {
   position: absolute;
   top: 2px;

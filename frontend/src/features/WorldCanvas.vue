@@ -234,6 +234,7 @@ import {
 const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
   emit = defineEmits<{
     interact: [target: string, type: "npc" | "object"];
+    anyInteract: [];
     position: [player: Player];
     traveling: [active: boolean];
     ready: [view: { x: number; y: number; zoom: number; map: string }];
@@ -248,6 +249,7 @@ const session = useSession(),
   hint = ref(""),
   worldLabels = ref<WorldLabelItem[]>([]),
   worldSpeech = ref<WorldSpeechBubble | null>(null);
+let lastSpeechId: string | null = null;
 
 function reportLoadProgress(value: number, stage?: string) {
   const safe = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
@@ -1009,11 +1011,20 @@ onMounted(async () => {
         )
           return;
         interactionGeneration++;
+        emit("anyInteract");
         emit("interact", id, type);
       },
       hint: (value) => (hint.value = value),
       notice: (text) => { if (currentContext()) notify(formatWorldText(text)); },
-      speech: (bubble) => { if (currentContext()) worldSpeech.value = bubble; },
+      speech: (bubble) => {
+        if (!currentContext()) return;
+        worldSpeech.value = bubble;
+        const nextId = bubble?.id ?? null;
+        if (nextId !== null && nextId !== lastSpeechId) {
+          emit("anyInteract");
+        }
+        lastSpeechId = nextId;
+      },
       labels: (items) => { if (currentContext()) worldLabels.value = items; },
       debugState: (snapshot) => {
         if (!currentContext()) return;
@@ -1126,6 +1137,7 @@ watch(
     if (v) {
       worldLabels.value = [];
       worldSpeech.value = null;
+      lastSpeechId = null;
     }
     snapshotMapPosition();
     game?.setPaused(v);
@@ -1163,6 +1175,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onDebugHotkey);
   worldLabels.value = [];
   worldSpeech.value = null;
+  lastSpeechId = null;
   setMapDebugTelemetry(null);
   if (!canUseDevTools(session.user)) resetMapDebug();
   disposed = true;

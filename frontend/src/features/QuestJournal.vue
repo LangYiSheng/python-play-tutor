@@ -1,7 +1,7 @@
 <template>
   <section class="story-journal">
     <div v-if="session.taskChapters.length" class="journal-book">
-      <aside class="journal-index">
+      <aside class="journal-index" data-tutorial-target="journal-tasks">
         <GamePanelHeader icon="journal" title="章节任务" />
         <nav class="quest-directory" aria-label="章节任务">
           <section
@@ -97,7 +97,8 @@
             <button
               type="button"
               class="town-secondary"
-              @click="session.guideTo({ target: nextStarLine.npcKey, chapterId: selected.id })"
+              data-tutorial-target="journal-guide-btn"
+              @click="guideToNextStar"
             >
               <span>自动带路</span><GameIcon name="compass" />
             </button>
@@ -206,6 +207,21 @@
       </section>
     </div>
     <p v-else class="town-empty">当前班级还没有开放章节。</p>
+    <TutorialSpotlight
+      module-id="journal"
+      target='[data-tutorial-target="journal-tasks"]'
+      placement="right"
+      :action-label="hasJournalGuideNext ? '下一步' : '知道了'"
+      :active="session.taskChapters.length > 0"
+    />
+    <TutorialSpotlight
+      module-id="journal_guide"
+      target='[data-tutorial-target="journal-guide-btn"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="showJournalGuide"
+    />
   </section>
 </template>
 <script setup lang="ts">
@@ -214,7 +230,9 @@ import GamePanelHeader from "../shared/GamePanelHeader.vue";
 import StarRating from "../shared/StarRating.vue";
 import { computed, ref } from "vue";
 import GameIcon from "../shared/GameIcon.vue";
+import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
 import { useSession } from "../shared/session";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import {
   chapterGoals,
   chapterStarSummary,
@@ -237,6 +255,7 @@ type JournalFilter = "all" | "not_max" | "recoverable";
 
 const props = defineProps<{ initialChapterId?: number }>();
 const session = useSession();
+const tutorialGuide = useTutorialGuide();
 const filter = ref<JournalFilter>("all");
 const goals = computed(() => chapterGoals(session.taskChapters, session.world?.npcs));
 const chapterId = ref(
@@ -377,6 +396,31 @@ const nextStarLine = computed<{ text: string; npcKey: string } | null>(() => {
   };
 });
 
+const hasJournalGuideNext = computed(() =>
+  Boolean(
+    nextStarLine.value &&
+      selectedUnlocked.value &&
+      tutorialGuide.resolveModule("journal_guide") !== null,
+  ),
+);
+
+const showJournalGuide = computed(() =>
+  Boolean(
+    nextStarLine.value &&
+      selectedUnlocked.value &&
+      (tutorialGuide.getModuleStatus("journal").seen ||
+        tutorialGuide.forcedModuleId === "journal_guide"),
+  ),
+);
+
+function guideToNextStar() {
+  if (!nextStarLine.value || !selected.value) return;
+  if (tutorialGuide.activeModuleId === "journal_guide") {
+    tutorialGuide.completeModule("journal_guide");
+  }
+  session.guideTo({ target: nextStarLine.value.npcKey, chapterId: selected.value.id });
+}
+
 function track(goal: ReturnType<typeof chapterGoals>[number]) {
   if (!session.isChapterUnlocked(goal.chapter.id)) return;
   chapterId.value = goal.chapter.id;
@@ -384,7 +428,7 @@ function track(goal: ReturnType<typeof chapterGoals>[number]) {
 }
 </script>
 <style scoped>
-.story-journal { display:flex; flex:1; min-width:0; min-height:0; color:var(--game-ink); }
+.story-journal { display:flex; flex-direction:column; gap:10px; flex:1; min-width:0; min-height:0; color:var(--game-ink); }
 .journal-book { display:grid; grid-template-columns:minmax(290px,28%) minmax(0,1fr); gap:var(--game-gap); flex:1; min-width:0; min-height:0; }
 .journal-index,.journal-detail-panel { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:1px solid var(--game-line); border-radius:var(--game-radius); background:var(--game-paper); }
 .quest-directory,.quest-detail { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }

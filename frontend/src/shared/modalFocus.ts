@@ -101,6 +101,15 @@ export function useModalFocus(
     } else if (event.key === "Tab") {
       const scope = activeFullscreenRoot(panel.value) ?? panel.value;
       const items = focusableControls(scope);
+      // Include any visible tutorial spotlight popover rendered outside the modal container.
+      const externalSpotlights = Array.from(
+        document.querySelectorAll<HTMLElement>(".tutorial-spotlight-popover"),
+      ).filter((el) => !scope.contains(el));
+      for (const popover of externalSpotlights) {
+        for (const ctrl of focusableControls(popover)) {
+          if (!items.includes(ctrl)) items.push(ctrl);
+        }
+      }
       const index = items.indexOf(document.activeElement as HTMLElement);
       if (
         !items.length ||
@@ -117,7 +126,13 @@ export function useModalFocus(
   function focusin(event: FocusEvent) {
     if (state() && panel.value && event.target instanceof Node) {
       const scope = activeFullscreenRoot(panel.value) ?? panel.value;
-      if (!scope.contains(event.target)) {
+      if (
+        !scope.contains(event.target) &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest(".tutorial-spotlight-popover")
+        )
+      ) {
         (focusableControls(scope)[0] ?? scope)?.focus({ preventScroll: true });
       }
     }

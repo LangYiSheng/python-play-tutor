@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useSession } from "../src/shared/session";
+import { useStudentPreferences } from "../src/shared/studentPreferences";
 import { api } from "../src/shared/api";
 import type { World } from "../src/shared/types";
 
@@ -131,5 +132,24 @@ describe("development replay orchestration", () => {
     await expect(session.switchClassroom(5)).rejects.toThrow("正在重新开始");
     prepared.resolve();
     expect(await restarting).toBe(true);
+  });
+  it("preserves account-level tutorials and keybindings on classroom progress reset", async () => {
+    const session = context();
+    const prefs = useStudentPreferences();
+    prefs.userId = 7;
+    prefs.keybindings = {
+      schema: 1,
+      bindings: { interact: { primary: "KeyF", secondary: null } },
+      pace_mode: "toggle",
+    };
+    prefs.tutorialVersions = { world_welcome: 1, world_intro: 1 };
+    prefs.tutorialsMuted = true;
+    prefs.lastSeenReleaseSeq = 1;
+    vi.spyOn(api, "post").mockResolvedValue({ ok: true, user_id: 7, classroom_id: 4 });
+    expect(await session.restartCurrentClassroom()).toBe(true);
+    expect(prefs.tutorialVersions).toEqual({ world_welcome: 1, world_intro: 1 });
+    expect(prefs.tutorialsMuted).toBe(true);
+    expect(prefs.keybindings.bindings.interact?.primary).toBe("KeyF");
+    expect(prefs.lastSeenReleaseSeq).toBe(1);
   });
 });

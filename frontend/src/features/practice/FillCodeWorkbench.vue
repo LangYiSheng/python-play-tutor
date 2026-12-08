@@ -137,6 +137,7 @@
           <section
             class="fill-slot-card"
             :class="{ 'is-focused': focusedSlot === idx }"
+            :data-tutorial-target="idx === 0 ? 'coding-first-slot' : undefined"
             :style="slotIndentStyle(slot.baseIndent)"
             :aria-label="`填空 ${slot.id}`"
           >

@@ -15,6 +15,7 @@
       v-if="isWorkspaceFullscreen && sidebarCollapsed && !compact"
       type="button"
       class="lesson-fullscreen-sidebar-expand"
+      data-tutorial-target="sidebar-expand"
       aria-label="展开学习支持"
       title="展开右侧学习支持栏（学习目标 / 快速跳转 / 助教）"
       @click="sidebar.expand()"
@@ -35,6 +36,7 @@
         课程内容
       </button>
       <button
+        data-tutorial-target="compact-goals-switch"
         :aria-pressed="showAssistant"
         aria-controls="lesson-assistant-region"
         @click="switchView(true)"
@@ -165,6 +167,7 @@
           <component
             :is="InlineExerciseCard"
             v-if="lessonFlow.activeExercise.value"
+            data-tutorial-target="inline-exercise"
             :material-id="material.id"
             :classroom-id="session.classroomId"
             :chapter-id="insertedPagesChapterId ?? null"
@@ -203,6 +206,22 @@
           />
         </template>
       </LessonMaterial>
+      <TutorialSpotlight
+        module-id="reading"
+        :target="readingTutorialTarget"
+        :placement="readingTutorialPlacement"
+        action-label="知道了"
+        :active="Boolean(material && material.status === 'ready' && !loading && !stageOverlayActive)"
+      />
+      <TutorialSpotlight
+        module-id="exercise"
+        variant="inline"
+        :priority="80"
+        target='[data-tutorial-target="inline-exercise"]'
+        placement="right"
+        action-label="知道了"
+        :active="Boolean(material && lessonFlow.activeExercise.value)"
+      />
     </section>
     <LearningSupportPanel
       v-if="material"
@@ -268,6 +287,7 @@ import type { AnswerValue } from "../../../../shared/questions";
 import type { AssistantState } from "../../shared/assistantState";
 import { useSession } from "../../shared/session";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { isAbortError, notify } from "../../shared/api";
 import { isBossTask, taskStars } from "../../shared/chapterTasks";
 import { celebrateStarUp } from "../../shared/starCelebration";
@@ -353,6 +373,18 @@ const showAssistant = ref(false);
 const compact = ref(false);
 const sidebar = useWorkspaceSidebar();
 const sidebarCollapsed = sidebar.collapsed;
+const readingTutorialTarget = computed<string[]>(() =>
+  sidebarCollapsed.value
+    ? ['[data-tutorial-target="sidebar-expand"]']
+    : [
+        '[data-tutorial-target="reading-goal-card"]',
+        '[data-tutorial-target="support-goal-card"]',
+        '[data-tutorial-target="compact-goals-switch"]',
+      ],
+);
+const readingTutorialPlacement = computed<"left" | "bottom">(() =>
+  sidebarCollapsed.value ? "bottom" : "left",
+);
 const splitLayoutRef = ref<InstanceType<typeof LearningSplitLayout>>();
 const nativeWorkspaceFullscreen = ref(false);
 const isWorkspaceFullscreenFallback = ref(false);

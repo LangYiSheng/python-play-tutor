@@ -120,7 +120,7 @@ const categories = [
     id: "controls",
     label: "操作方式",
     icon: "compass",
-    lead: "自定义按键并切换移动步速。",
+    lead: "自定义按键、切换步速与管理新手引导。",
   },
   {
     id: "updates",

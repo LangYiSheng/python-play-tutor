@@ -102,7 +102,7 @@
       </div>
     </section>
     <Teleport :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
-      <div v-if="!readOnly || judging" class="coding-actions">
+      <div v-if="!readOnly || judging" class="coding-actions" data-tutorial-target="coding-actions">
         <button v-if="judging" class="judging-action" disabled><GameIcon name="spinner" class="is-spinning" />正在判题…</button>
         <template v-else>
           <button :disabled="!hasAnswer || Boolean(pendingMode)" @click="runSamples()"><GameIcon name="play" />运行公开样例</button>

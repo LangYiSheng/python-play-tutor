@@ -2,6 +2,7 @@
   <nav
     v-if="chapter || activeTask || knowledgePoints?.length"
     class="activity-reading-goals"
+    :data-tutorial-target="!activeTask ? 'reading-goal-card' : undefined"
     :aria-label="chapter?.title || activeTask?.title || fallbackTitle || '学习目标'"
   >
     <header v-if="chapter" class="activity-reading-summary">
@@ -23,6 +24,7 @@
     <section
       v-if="activeTask"
       class="chapter-goal-current-card"
+      data-tutorial-target="reading-goal-card"
       aria-label="当前阅读资料"
     >
       <div class="chapter-goal-current-head">

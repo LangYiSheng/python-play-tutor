@@ -32,11 +32,12 @@
           >
             <GameIcon name="arrowLeft"/> 返回{{ previousTitle }} <kbd>Esc</kbd></button
           >
-          <button v-if="sidebarCollapsed && hasSidebar" class="workspace-sidebar-expand" type="button" :disabled="session.resetBusy" aria-expanded="false" @click="sidebar.expand()"><GameIcon name="panelOpen" />展开侧边栏</button>
+          <button v-if="sidebarCollapsed && hasSidebar" class="workspace-sidebar-expand" data-tutorial-target="sidebar-expand" type="button" :disabled="session.resetBusy" aria-expanded="false" @click="sidebar.expand()"><GameIcon name="panelOpen" />展开侧边栏</button>
           <div v-if="session.workspace.kind === 'practice'" id="assessment-mode-toolbar"></div>
         <button
           class="return-to-town"
           :class="{ 'is-goal-completed': currentGoalCompleted }"
+          :data-tutorial-target="currentGoalCompleted ? 'goal-completed-btn' : undefined"
           :aria-label="currentGoalCompleted ? '目标已完成，返回小镇' : '关闭当前工作区'"
           :disabled="session.resetBusy"
           @click="close"
@@ -90,6 +91,15 @@
       <DeveloperWorkspace v-else-if="session.workspace.kind === 'developer' && canUseDevTools(session.user)" />
       <p v-else class="town-section" role="alert">当前功能不可用。</p>
     </section>
+    <TutorialSpotlight
+      v-if="goalDoneModuleId"
+      :module-id="goalDoneModuleId"
+      target='[data-tutorial-target="goal-completed-btn"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="currentGoalCompleted"
+    />
   </div>
 </template>
 <script setup lang="ts">
@@ -98,9 +108,11 @@ import { useSession } from "../shared/session";
 import { useModalFocus } from "../shared/modalFocus";
 import {notify} from "../shared/api";
 import ChapterActivityList from "./ChapterActivityList.vue";
-import { taskRoles } from "../shared/chapterTasks";
+import { taskRoles, type TaskKind } from "../shared/chapterTasks";
 import GameIcon from "../shared/GameIcon.vue";
 import WorkspaceLoadState from "../shared/WorkspaceLoadState.vue";
+import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
+import { useTutorialGuide, type TutorialModuleId } from "../shared/tutorialGuide";
 import "./townWorkspaces.css";
 import "./gameDesign.css";
 import QuestJournal from "./QuestJournal.vue";
@@ -121,6 +133,7 @@ const TrainingArenaWorkspace = lazyWorkspace(() => import("./practice/TrainingAr
 const MapWorkspace = lazyWorkspace(() => import("./MapWorkspace.vue"));
 const DeveloperWorkspace = lazyWorkspace(() => import("./developer/DeveloperWorkspace.vue"));
 const session = useSession(),
+  tutorialGuide = useTutorialGuide(),
   emit = defineEmits<{ close: []; complete: [] }>(),
   panel = ref<HTMLElement>();
 const sidebar = createWorkspaceSidebar(() => panel.value), sidebarCollapsed = sidebar.collapsed;
@@ -165,16 +178,16 @@ const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
   workspaceTitle(session.previousWorkspace),
 );
-const currentGoalCompleted = computed(() => {
+const currentGoalTaskKind = computed<TaskKind | null>(() => {
   const ws = session.workspace;
-  if (!ws) return false;
+  if (!ws) return null;
   if (ws.kind === "material") {
     const activeMaterialId = activeMaterialState.value?.materialId ?? ws.material_id;
     const activeChapterId = activeMaterialState.value
       ? activeMaterialState.value.chapterId
       : ws.chapter_id;
     if (activeMaterialState.value && activeChapterId === undefined) {
-      return false;
+      return null;
     }
     const chapters =
       activeChapterId !== undefined
@@ -184,18 +197,39 @@ const currentGoalCompleted = computed(() => {
       const task = chapter.tasks.find(
         (item) => item.kind === "reading" && item.material_id === activeMaterialId,
       );
-      if (task) return Boolean(task.completed);
+      if (task) return task.completed ? "reading" : null;
     }
-    return false;
+    return null;
   }
   if (ws.kind === "practice") {
     for (const chapter of session.taskChapters) {
       const task = chapter.tasks.find((item) => item.activity_id === ws.activity_id);
-      if (task) return Boolean(task.completed);
+      if (task) {
+        if (!task.completed || task.reopened) return null;
+        if (practiceKind.value === "assessment" || task.kind === "assessment") {
+          return "assessment";
+        }
+        return task.kind;
+      }
     }
-    return false;
+    return null;
   }
-  return false;
+  return null;
+});
+const currentGoalCompleted = computed(() => currentGoalTaskKind.value !== null);
+const goalDoneModuleId = computed<TutorialModuleId | null>(() => {
+  switch (currentGoalTaskKind.value) {
+    case "reading":
+      return "goal_done_reading";
+    case "objective":
+      return "goal_done_exercise";
+    case "programming":
+      return "goal_done_coding";
+    case "assessment":
+      return "goal_done_assessment";
+    default:
+      return null;
+  }
 });
 async function back() {
   try { await session.flushParticipation(); session.back(); await session.refreshTasks(); }
@@ -203,6 +237,12 @@ async function back() {
 }
 function close() {
   if (session.resetBusy) return;
+  if (
+    goalDoneModuleId.value &&
+    tutorialGuide.activeModuleId === goalDoneModuleId.value
+  ) {
+    tutorialGuide.completeModule(goalDoneModuleId.value);
+  }
   emit("close");
 }
 useModalFocus(

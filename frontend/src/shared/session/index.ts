@@ -29,6 +29,7 @@ import { mediaCache } from "../mediaCache";
 import { pdfCache } from "../pdfCache";
 import { clearStarCelebration } from "../starCelebration";
 import { useStudentPreferences } from "../studentPreferences";
+import { useTutorialGuide } from "../tutorialGuide";
 
 // The session owns identity and classroom. Feature coordinators receive these
 // refs explicitly; they never create competing stores or initialize each other.
@@ -59,6 +60,7 @@ export const useSession = defineStore("session", () => {
   const navigation = createWorkspaceNavigation(user, classroomId);
   const position = createWorldPosition(user, classroomId, world);
   const studentPreferences = useStudentPreferences();
+  const tutorialGuide = useTutorialGuide();
   let participation: ((stop?: boolean) => Promise<void>) | undefined;
   let authEpoch = 0;
   let taskGeneration = 0;
@@ -481,6 +483,7 @@ export const useSession = defineStore("session", () => {
       drafts.value = {};
       navigation.clearHistory();
       position.clearMapPosition();
+      tutorialGuide.resetSession();
     },
   });
   function invalidateRequests() {
@@ -617,6 +620,7 @@ export const useSession = defineStore("session", () => {
       if (prevUserId !== undefined && nextUserId !== prevUserId) {
         authEpoch++;
         studentPreferences.resetForLogout();
+        tutorialGuide.resetSession();
       }
       readingUpdates.clear();
       clearStarCelebration();
@@ -683,6 +687,7 @@ export const useSession = defineStore("session", () => {
     tasksPendingAmendment.value = null; tasksAmendmentKnown.value = false; amendmentRelocated.value = false;
     navigationTarget.value = null;
     studentPreferences.resetForLogout();
+    tutorialGuide.resetSession();
     api.setToken(null);
   }
   return {

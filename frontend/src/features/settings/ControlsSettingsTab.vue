@@ -373,6 +373,101 @@
         </div>
       </div>
     </section>
+
+    <!-- 新手引导管理 -->
+    <section
+      class="settings-block settings-block--divider tutorial-settings-section"
+      aria-labelledby="heading-tutorial-guide"
+    >
+      <div class="keybind-head">
+        <div>
+          <h4 id="heading-tutorial-guide">新手引导</h4>
+          <p class="setting-description">
+            控制小镇与学习工作区中的操作提示，也可随时重置或重看。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="keybind-reset-all tutorial-reset-all-btn"
+          @click="resetAllTutorials"
+        >
+          <GameIcon name="reset" />
+          <span>重置全部引导</span>
+        </button>
+      </div>
+
+      <div class="settings-switch-row">
+        <label for="settings-tutorials-muted" class="setting-copy">
+          <strong>不再显示新手引导</strong>
+          <span class="setting-description">开启后跳过所有未看提示，之后仍可随时重置或重看单个场景。</span>
+        </label>
+        <span class="game-switch">
+          <input
+            id="settings-tutorials-muted"
+            :checked="studentPrefs.tutorialsMuted"
+            type="checkbox"
+            role="switch"
+            @change="onToggleTutorialsMuted"
+          />
+          <span class="game-switch-track" aria-hidden="true"></span>
+        </span>
+      </div>
+
+      <p
+        v-if="tutorialStatusNote"
+        class="tutorial-settings-status"
+        role="status"
+        aria-live="polite"
+      >
+        {{ tutorialStatusNote }}
+      </p>
+
+      <details class="tutorial-modules-details">
+        <summary class="tutorial-modules-summary">
+          <span class="tutorial-modules-summary-title">按场景管理与重看</span>
+          <span class="tutorial-modules-summary-meta">
+            <span>{{ seenTutorialCount }} / {{ TUTORIAL_MODULES.length }} 已看</span>
+            <GameIcon name="chevronDown" class="tutorial-details-chevron" />
+          </span>
+        </summary>
+        <ul class="tutorial-modules-list">
+          <li
+            v-for="mod in TUTORIAL_MODULES"
+            :key="mod.id"
+            class="tutorial-module-row"
+            :data-tutorial-row="mod.id"
+          >
+            <div class="tutorial-module-info">
+              <strong>{{ mod.title }}</strong>
+              <span
+                class="tutorial-module-state"
+                :class="tutorialStatusClass(mod.id)"
+              >
+                {{ tutorialStatusText(mod.id) }}
+              </span>
+            </div>
+            <div class="tutorial-module-actions">
+              <button
+                v-if="mod.replayableInWorld"
+                type="button"
+                class="tutorial-action-replay"
+                @click="replayTutorialInWorld(mod.id)"
+              >
+                立即重看
+              </button>
+              <button
+                type="button"
+                class="tutorial-action-reset"
+                :disabled="!tutorialGuide.getModuleStatus(mod.id).seen"
+                @click="resetSingleTutorial(mod.id)"
+              >
+                重置
+              </button>
+            </div>
+          </li>
+        </ul>
+      </details>
+    </section>
   </div>
 </template>
 
@@ -397,12 +492,20 @@ import {
 } from "../../../../shared/input/actions";
 import GameIcon from "../../shared/GameIcon.vue";
 import KeyCap from "../../shared/KeyCap.vue";
+import { useSession } from "../../shared/session";
 import { useStudentPreferences } from "../../shared/studentPreferences";
+import {
+  TUTORIAL_MODULES,
+  useTutorialGuide,
+  type TutorialModuleId,
+} from "../../shared/tutorialGuide";
 import { useUiPreferences } from "../../shared/uiPreferences";
 import { handleRadioGroupKeydown } from "./radioKeyNav";
 
 const preferences = useUiPreferences();
 const studentPrefs = useStudentPreferences();
+const tutorialGuide = useTutorialGuide();
+const session = useSession();
 
 const rebindableActions = ACTION_DEFINITIONS.filter(
   (item): item is RebindableActionDefinition => !item.readonly,
@@ -425,10 +528,63 @@ const undoBanner = ref<{
   previousConfig: KeybindingConfig;
 } | null>(null);
 const confirmResetAll = ref(false);
+const tutorialStatusNote = ref("");
 
 let shakeTimer: ReturnType<typeof setTimeout> | undefined;
 let errorTimer: ReturnType<typeof setTimeout> | undefined;
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
+let tutorialNoteTimer: ReturnType<typeof setTimeout> | undefined;
+
+function isTutorialSeenCurrent(moduleId: TutorialModuleId): boolean {
+  const status = tutorialGuide.getModuleStatus(moduleId);
+  return status.seenVersion >= status.currentVersion;
+}
+
+const seenTutorialCount = computed(
+  () =>
+    TUTORIAL_MODULES.filter((mod) => isTutorialSeenCurrent(mod.id))
+      .length,
+);
+
+function setTutorialNote(message: string) {
+  tutorialStatusNote.value = message;
+  if (tutorialNoteTimer) clearTimeout(tutorialNoteTimer);
+  tutorialNoteTimer = setTimeout(() => {
+    tutorialStatusNote.value = "";
+  }, 4000);
+}
+
+function tutorialStatusText(moduleId: TutorialModuleId): string {
+  return isTutorialSeenCurrent(moduleId) ? "已看" : "未看";
+}
+
+function tutorialStatusClass(moduleId: TutorialModuleId): string {
+  return isTutorialSeenCurrent(moduleId) ? "is-seen" : "is-unseen";
+}
+
+function onToggleTutorialsMuted(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  void studentPrefs.setTutorialsMuted(checked);
+  setTutorialNote(
+    checked ? "已关闭后续新手引导提示。" : "已重新开启新手引导提示。",
+  );
+}
+
+async function resetAllTutorials() {
+  setTutorialNote("已重置全部引导记录，再次进入对应场景时会重新提示。");
+  await tutorialGuide.resetAll();
+}
+
+async function resetSingleTutorial(moduleId: TutorialModuleId) {
+  const mod = TUTORIAL_MODULES.find((item) => item.id === moduleId);
+  setTutorialNote(`已重置「${mod?.title ?? moduleId}」，下次进入对应场景时会再次提示。`);
+  await tutorialGuide.resetModule(moduleId);
+}
+
+function replayTutorialInWorld(moduleId: TutorialModuleId) {
+  tutorialGuide.requestReplay(moduleId);
+  session.open(null);
+}
 
 const paceVerb = computed(() =>
   studentPrefs.paceMode === "toggle" ? "按一下" : "按住",
@@ -660,6 +816,7 @@ onBeforeUnmount(() => {
   if (shakeTimer) clearTimeout(shakeTimer);
   if (errorTimer) clearTimeout(errorTimer);
   if (undoTimer) clearTimeout(undoTimer);
+  if (tutorialNoteTimer) clearTimeout(tutorialNoteTimer);
 });
 </script>
 
@@ -1265,6 +1422,163 @@ onBeforeUnmount(() => {
   color: var(--game-muted);
   font-size: var(--game-caption-size);
   line-height: 1.45;
+}
+
+/* 新手引导管理区块 */
+.tutorial-settings-status {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #b8cca9;
+  border-radius: var(--game-control-radius);
+  background: #eaf2e3;
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+}
+
+.tutorial-modules-details {
+  border: 1px solid #dfd2b9;
+  border-radius: var(--game-radius);
+  background: var(--game-paper-raised);
+  overflow: hidden;
+}
+
+.tutorial-modules-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+  background: #f6efe1;
+  color: var(--game-forest);
+  font-size: var(--game-label-size);
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tutorial-modules-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tutorial-modules-summary:hover {
+  background: #f0e7d4;
+}
+
+.tutorial-modules-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--game-muted);
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tutorial-details-chevron {
+  width: 15px;
+  height: 15px;
+  transition: transform 0.16s ease;
+}
+
+.tutorial-modules-details[open] .tutorial-details-chevron {
+  transform: rotate(180deg);
+}
+
+.tutorial-modules-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid #e5d8c0;
+}
+
+.tutorial-module-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid #ece2cf;
+}
+
+.tutorial-module-row:last-child {
+  border-bottom: none;
+}
+
+.tutorial-module-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tutorial-module-info > strong {
+  color: var(--game-ink);
+  font-size: var(--game-label-size);
+  font-weight: 600;
+}
+
+.tutorial-module-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tutorial-module-state.is-seen {
+  background: #e6efe0;
+  color: var(--game-forest);
+}
+
+.tutorial-module-state.is-unseen {
+  background: #efe6d4;
+  color: #776449;
+}
+
+.tutorial-module-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tutorial-action-replay,
+.tutorial-action-reset {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tutorial-action-replay {
+  border: 1px solid var(--game-forest);
+  background: var(--game-forest);
+  color: #fff6e2;
+}
+
+.tutorial-action-replay:hover {
+  background: #335c52;
+}
+
+.tutorial-action-reset {
+  border: 1px solid #cfc0a2;
+  background: #fffdf8;
+  color: #5c513e;
+}
+
+.tutorial-action-reset:hover:not(:disabled) {
+  border-color: var(--game-forest);
+  color: var(--game-forest);
+}
+
+.tutorial-action-reset:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (max-width: 720px) {

@@ -42,7 +42,8 @@
         @ready="onWorldReady"
         @traveling="traveling = $event"
         @position="positionChanged"
-        @interact="interact" /><GameHUD
+        @interact="interact"
+        @any-interact="onAnyWorldInteract" /><GameHUD
         v-if="!welcome"
         :blocked="Boolean(session.workspace || line || busy || traveling || session.resetBusy)"
         :class="{ 'is-entering': entered }"
@@ -96,6 +97,15 @@
           <GameIcon name="close" />
         </button>
       </aside>
+      <TutorialOverlay
+        v-if="!welcome"
+        :world-idle="worldIdle"
+        :hud-tracker-eligible="hudTrackerEligible"
+      />
+      <ChapterClearStamp
+        v-if="!welcome"
+        :world-idle="worldIdle"
+      />
       <aside
         v-if="!welcome && showAmendmentBanner && activePendingAmendment"
         class="amendment-banner"
@@ -173,6 +183,8 @@ import WorldCanvas from "./WorldCanvas.vue";
 import GameHUD from "./GameHUD.vue";
 import DialogueLayer from "./DialogueLayer.vue";
 import OverlayHost from "./OverlayHost.vue";
+import TutorialOverlay from "./tutorial/TutorialOverlay.vue";
+import ChapterClearStamp from "./tutorial/ChapterClearStamp.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
 import { api, notify } from "../shared/api";
@@ -196,6 +208,7 @@ import {
   getActiveKeybindings,
   useStudentPreferences,
 } from "../shared/studentPreferences";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import { useUiPreferences } from "../shared/uiPreferences";
 import { resolveWeatherRain } from "../game/world/atmosphere";
 import {
@@ -253,6 +266,7 @@ function enterTownDirectly() {
 const session = useSession(),
   preferences = useUiPreferences(),
   studentPrefs = useStudentPreferences(),
+  tutorialGuide = useTutorialGuide(),
   router = useRouter(),
   loading = ref(true),
   error = ref(""),
@@ -358,6 +372,7 @@ watch(() => session.restartCompleted, () => {
 const line = ref<StoryDialogue>();
 const busy = ref(false);
 const traveling = ref(false);
+const introOrigin = ref<{ map_key: string; tile_x: number; tile_y: number } | null>(null);
 const dismissedL2Seqs = ref<number[]>([]);
 const staleServerVersion = ref<string | null>(null);
 const staleNoticeDismissed = ref(false);
@@ -378,6 +393,11 @@ const worldIdle = computed(() =>
       session.world,
   ),
 );
+
+const hudTrackerEligible = computed(() => {
+  if (tutorialGuide.forcedModuleId === "hud_tracker") return true;
+  return tutorialGuide.getModuleStatus("world_intro").seen;
+});
 
 const unreadReleaseState = computed(() =>
   getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq),
@@ -431,6 +451,23 @@ watch(
 );
 
 watch(
+  () => Boolean(welcome.value || loading.value || session.resetBusy),
+  (paused) => tutorialGuide.setPaused("world_loading", paused),
+  { immediate: true },
+);
+watch(
+  () => Boolean(line.value),
+  (active) => {
+    tutorialGuide.setPaused("dialogue", active);
+  },
+  { immediate: true },
+);
+watch(
+  () => Boolean(traveling.value),
+  (active) => tutorialGuide.setPaused("traveling", active),
+  { immediate: true },
+);
+watch(
   entered,
   (isEntered) => {
     if (!isEntered || versionChecked) return;
@@ -447,6 +484,48 @@ watch(
   { immediate: true },
 );
 
+function checkIntroMovement(player: Player | null | undefined) {
+  if (!player || !worldIdle.value || tutorialGuide.worldIntroSteps.moved) return;
+  if (tutorialGuide.activeModuleId !== "world_intro") return;
+  if (!introOrigin.value) {
+    introOrigin.value = {
+      map_key: player.map_key,
+      tile_x: player.tile_x,
+      tile_y: player.tile_y,
+    };
+    return;
+  }
+  const movedMap = player.map_key !== introOrigin.value.map_key;
+  const dist =
+    Math.abs(player.tile_x - introOrigin.value.tile_x) +
+    Math.abs(player.tile_y - introOrigin.value.tile_y);
+  if (movedMap || dist >= 2) {
+    tutorialGuide.markWorldMoved();
+  }
+}
+
+watch(
+  () => tutorialGuide.activeModuleId === "world_intro",
+  (active) => {
+    if (!active) {
+      introOrigin.value = null;
+      return;
+    }
+    const current = session.mapPosition ?? session.world?.player;
+    introOrigin.value = current
+      ? {
+          map_key: current.map_key,
+          tile_x: current.tile_x,
+          tile_y: current.tile_y,
+        }
+      : null;
+  },
+  { immediate: true },
+);
+
+watch(() => session.mapPosition, (pos) => {
+  checkIntroMovement(pos);
+});
 const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
 let activeTalk: { kind: TaskKind; offer: boolean; offerTasks: boolean; offerArena: boolean; chatted: boolean } | undefined;
@@ -456,6 +535,7 @@ watch([() => session.classroomId, () => session.user?.id, () => session.currentC
 }, { flush: 'sync' });
 watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => {
   traveling.value = false;
+  introOrigin.value = null;
   dismissedL2Seqs.value = [];
 }, { flush: "sync" });
 function say(
@@ -508,6 +588,47 @@ function advanceDialogue(choice?: string) {
   session.open(visit.kind === "reading" ? { kind: "library", scope: "chapter", chapter_id: chapterId }
     : { kind: "taskList", category: visit.kind, chapter_id: chapterId });
 }
+let knownClearedScope = "";
+const knownChapterCleared = new Map<number, boolean>();
+
+watch(
+  () => [session.user?.id ?? null, session.classroomId ?? null, session.tasksLoaded, session.taskChapters] as const,
+  ([uid, cid, loaded, chapters]) => {
+    if (uid == null || cid == null || !loaded) {
+      knownClearedScope = "";
+      knownChapterCleared.clear();
+      return;
+    }
+    const scope = `${uid}:${cid}`;
+    if (knownClearedScope !== scope) {
+      knownClearedScope = scope;
+      knownChapterCleared.clear();
+      for (const ch of chapters) {
+        knownChapterCleared.set(ch.id, Boolean(chapterStarSummary(ch)?.chapterCleared));
+      }
+      return;
+    }
+    for (const ch of chapters) {
+      const wasCleared = knownChapterCleared.get(ch.id);
+      const nowCleared = Boolean(chapterStarSummary(ch)?.chapterCleared);
+      if (wasCleared === false && nowCleared) {
+        const nextChapter = session.orderedChapters.find(
+          (item) =>
+            item.order_index > ch.order_index &&
+            session.isChapterUnlocked(item.id),
+        );
+        tutorialGuide.triggerChapterClear({
+          chapterTitle: ch.title,
+          nextChapterTitle: nextChapter?.title,
+          hasNextChapter: Boolean(nextChapter),
+        });
+      }
+      knownChapterCleared.set(ch.id, nowCleared);
+    }
+  },
+  { immediate: true },
+);
+
 async function closeWorkspace() {
   if (busy.value) return;
   const generation = visitGeneration;
@@ -599,9 +720,18 @@ async function guide(key: NavigationRequest) {
 }
 function positionChanged(player: Player) {
   if (session.world) session.world.player = player;
+  checkIntroMovement(player);
+}
+function onAnyWorldInteract() {
+  if (tutorialGuide.activeModuleId === "world_intro") {
+    tutorialGuide.markWorldInteracted();
+  }
 }
 async function interact(target: string, type: "npc" | "object") {
   if (busy.value || session.workspace) return;
+  if (tutorialGuide.activeModuleId === "world_intro") {
+    tutorialGuide.markWorldInteracted();
+  }
   if (type === "object") {
     if (target === "teleport_shrine") session.open({ kind: "teleport" });
     return;
@@ -648,6 +778,9 @@ function worldShortcut(event: KeyboardEvent) {
   const action = findActionForCode(getActiveKeybindings().bindings, event.code);
   if (action === "journal") {
     event.preventDefault();
+    if (tutorialGuide.activeModuleId === "hud_journal_entry") {
+      tutorialGuide.completeModule("hud_journal_entry");
+    }
     session.open({ kind: "journal" });
   } else if (action === "map") {
     event.preventDefault();
@@ -671,6 +804,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearL2Timer();
   versionCheckController?.abort();
+  tutorialGuide.setPaused("world_loading", false);
+  tutorialGuide.setPaused("dialogue", false);
+  tutorialGuide.setPaused("traveling", false);
   unregisterRestart?.();
   window.removeEventListener("keydown", worldShortcut);
 });

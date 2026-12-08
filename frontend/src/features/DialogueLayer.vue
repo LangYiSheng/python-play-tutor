@@ -29,6 +29,7 @@
           v-for="(choice, index) in typing ? [] : (line?.choices ?? [])"
           :key="choice.id"
           class="dialogue-response"
+          :data-tutorial-target="index === 0 ? 'dialogue-first-choice' : undefined"
           @click="advance(choice.id)"
         >
           <span class="response-number" aria-hidden="true">{{ index + 1 }}.</span>
@@ -40,6 +41,14 @@
         <button class="text-button" @click="close">结束交谈 <kbd>Esc</kbd></button>
       </footer>
     </section>
+    <TutorialSpotlight
+      module-id="dialogue_choice"
+      target='[data-tutorial-target="dialogue-first-choice"]'
+      placement="top"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="Boolean(!typing && (line?.choices?.length ?? 0) > 0)"
+    />
   </div>
 </template>
 <script setup lang="ts">
@@ -53,13 +62,16 @@ import {
   matchesAction,
 } from "../../../shared/input/actions";
 import { useStudentPreferences } from "../shared/studentPreferences";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import { useUiPreferences } from "../shared/uiPreferences";
+import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
 const props = defineProps<{ line: StoryDialogue }>();
 const emit = defineEmits<{ close: []; advance: [choice?: string] }>();
 const displayed = ref(""), typing = ref(false), imageError = ref(false);
 const panel = ref<HTMLElement>();
 const preferences = useUiPreferences();
 const studentPrefs = useStudentPreferences();
+const tutorialGuide = useTutorialGuide();
 useModalFocus(panel, () => props.line.id, close);
 const line = computed(() => props.line);
 const speaker = computed(() => line.value?.speaker ?? "小镇互动");
@@ -142,6 +154,9 @@ function navigateResponses(event: KeyboardEvent) {
 }
 async function advance(choice?: string) {
   if (typing.value) { reveal(); return; }
+  if (choice !== undefined && tutorialGuide.activeModuleId === "dialogue_choice") {
+    tutorialGuide.completeModule("dialogue_choice");
+  }
   emit("advance", choice);
 }
 // Start after the complete prop update, including a new round on the same node.
