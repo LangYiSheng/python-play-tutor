@@ -69,6 +69,7 @@ const EMPTY_LIGHTING: VillageLighting = {
   phase: "day",
   veilColor: 0x000000,
   veilAlpha: 0,
+  shadowCutoutAlpha: 0,
   skyTintColor: 0x000000,
   skyTintAlpha: 0,
   rainVeilColor: 0x354a5c,

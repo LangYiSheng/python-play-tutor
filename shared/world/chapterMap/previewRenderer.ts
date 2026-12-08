@@ -2,6 +2,16 @@ import {
   SRW_ATLAS_MANIFEST_URL,
   withWorldAssetVersion,
 } from "../srwAssets.config";
+import {
+  collectDoubleLampProps,
+  computeShadowCutouts,
+  isDoubleHeadedLamp,
+  NIGHT_BASE_VEIL_RGBA,
+  NIGHT_SHADOW_CUTOUT_ALPHA,
+  resolveLightRenderSpec,
+  type NightLightInput,
+  type NightWindowInput,
+} from "./nightLighting";
 import type {
   AtlasManifestLike,
   ChapterMapBounds,
@@ -693,48 +703,147 @@ export async function renderChapterMapPreview(
   drawables.sort((a, b) => a.depth - b.depth);
   for (const item of drawables) item.draw();
 
-  // 9. Optional night lighting veil, warm glowing windows, and lamp/crystal glows
+  // 9. Optional night lighting: shared two-layer carved cutout + soft ground pools + crisp emitter cores
   if (timeOfDay === "night") {
-    ctx.fillStyle = "rgba(26, 47, 77, 0.50)";
-    ctx.fillRect(bounds.x * TILE, bounds.y * TILE, bounds.width * TILE, bounds.height * TILE);
-    ctx.fillStyle = "rgba(16, 32, 58, 0.08)";
-    ctx.fillRect(bounds.x * TILE, bounds.y * TILE, bounds.width * TILE, bounds.height * TILE);
+    const bx = bounds.x * TILE;
+    const by = bounds.y * TILE;
+    const bw = bounds.width * TILE;
+    const bh = bounds.height * TILE;
 
-    for (const b of townMeta.buildings ?? []) {
-      for (const win of b.windows ?? []) {
-        ctx.fillStyle = "rgba(255, 204, 102, 0.92)";
-        ctx.fillRect(win.x, win.y, win.w, win.h);
-        ctx.fillStyle = "rgba(255, 242, 198, 0.96)";
-        ctx.fillRect(win.x + 1, win.y + 1, Math.max(1, win.w - 2), Math.max(1, win.h - 2));
-        const cx = win.x + win.w / 2;
-        const cy = win.y + win.h / 2 + 2;
-        const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, 15);
-        grad.addColorStop(0, "rgba(255, 224, 145, 0.38)");
-        grad.addColorStop(1, "rgba(255, 224, 145, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(cx - 15, cy - 15, 30, 30);
+    const drawElliptical = (
+      x: number,
+      y: number,
+      rx: number,
+      ry: number,
+      stops: [number, string][],
+      blend: GlobalCompositeOperation = "screen",
+    ) => {
+      if (rx <= 0.5 || ry <= 0.5) return;
+      ctx.save();
+      ctx.globalCompositeOperation = blend;
+      ctx.translate(x, y);
+      if (rx !== ry) ctx.scale(1, ry / rx);
+      const grad = ctx.createRadialGradient(0, 0, 0.3, 0, 0, rx);
+      for (const [offset, color] of stops) grad.addColorStop(offset, color);
+      ctx.fillStyle = grad;
+      ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    };
+
+    const allWindows: NightWindowInput[] = (townMeta.buildings ?? []).flatMap(
+      (b: { windows?: NightWindowInput[] }) => b.windows ?? [],
+    );
+    const allLights: NightLightInput[] = townMeta.lights ?? [];
+
+    // Layer A: uniform moonlit base veil
+    ctx.fillStyle = NIGHT_BASE_VEIL_RGBA;
+    ctx.fillRect(bx, by, bw, bh);
+
+    // Layer B: carved shadow cutout lifted around lamps & windows
+    const cutoutCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
+    const cutoutScale = 0.5;
+    const vctx = cutoutCanvas ? cutoutCanvas.getContext("2d") : null;
+    if (cutoutCanvas && vctx) {
+      cutoutCanvas.width = Math.max(1, Math.ceil(bw * cutoutScale));
+      cutoutCanvas.height = Math.max(1, Math.ceil(bh * cutoutScale));
+      vctx.fillStyle = `rgba(14, 30, 62, ${NIGHT_SHADOW_CUTOUT_ALPHA})`;
+      vctx.fillRect(0, 0, cutoutCanvas.width, cutoutCanvas.height);
+      vctx.globalCompositeOperation = "destination-out";
+
+      const cutouts = computeShadowCutouts(allLights, allWindows);
+      for (const hole of cutouts.lights) {
+        const cx = (hole.x - bx) * cutoutScale;
+        const cy = (hole.y - by) * cutoutScale;
+        const r = Math.max(1, hole.radius * cutoutScale);
+        const grad = vctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.45, `rgba(0, 0, 0, ${hole.peak * 0.56})`);
+        grad.addColorStop(0.78, `rgba(0, 0, 0, ${hole.peak * 0.18})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        vctx.fillStyle = grad;
+        vctx.fillRect(cx - r, cy - r, r * 2, r * 2);
       }
+      for (const hole of cutouts.windows) {
+        const cx = (hole.x - bx) * cutoutScale;
+        const cy = (hole.y - by) * cutoutScale;
+        const r = Math.max(1, hole.radius * cutoutScale);
+        const grad = vctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.55, `rgba(0, 0, 0, ${hole.peak * 0.42})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        vctx.fillStyle = grad;
+        vctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      vctx.globalCompositeOperation = "source-over";
+      ctx.drawImage(cutoutCanvas, bx, by, bw, bh);
+    } else {
+      ctx.fillStyle = "rgba(14, 30, 62, 0.14)";
+      ctx.fillRect(bx, by, bw, bh);
     }
 
-    for (const l of townMeta.lights ?? []) {
-      const r = Number(l.radius) * 1.05;
-      const alpha = Math.min(0.85, Number(l.alpha ?? 0.6));
-      const grad = ctx.createRadialGradient(l.x, l.y, 1, l.x, l.y, r);
-      if (l.kind === "arcane") {
-        grad.addColorStop(0, `rgba(168, 238, 250, ${alpha * 0.72})`);
-        grad.addColorStop(0.45, `rgba(104, 208, 232, ${alpha * 0.30})`);
-        grad.addColorStop(1, "rgba(72, 168, 196, 0)");
-      } else if (l.kind === "fire") {
-        grad.addColorStop(0, `rgba(255, 206, 118, ${alpha * 0.80})`);
-        grad.addColorStop(0.45, `rgba(248, 152, 68, ${alpha * 0.36})`);
-        grad.addColorStop(1, "rgba(220, 110, 48, 0)");
-      } else {
-        grad.addColorStop(0, `rgba(255, 224, 145, ${alpha * 0.72})`);
-        grad.addColorStop(0.45, `rgba(255, 198, 102, ${alpha * 0.32})`);
-        grad.addColorStop(1, "rgba(242, 168, 72, 0)");
+    // Warm windows (amber glass + gentle sill spill)
+    for (const win of allWindows) {
+      ctx.fillStyle = "rgba(246, 194, 92, 0.78)";
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+      ctx.fillStyle = "rgba(255, 240, 190, 0.86)";
+      ctx.fillRect(win.x + 1, win.y + 1, Math.max(1, win.w - 2), Math.max(1, win.h - 2));
+      drawElliptical(win.x + win.w / 2, win.y + win.h / 2 + 2, 22, 22, [
+        [0, "rgba(255, 202, 108, 0.17)"],
+        [0.48, "rgba(242, 174, 78, 0.07)"],
+        [1, "rgba(242, 174, 78, 0)"],
+      ]);
+    }
+
+    const doubleLampProps = collectDoubleLampProps(townMeta.props);
+
+    // Wide soft ground pools + crisp physical emitter cores (shared spec with Phaser runtime)
+    for (const light of allLights) {
+      const spec = resolveLightRenderSpec(light, isDoubleHeadedLamp(light, doubleLampProps));
+      if (spec.intensity <= 0) continue;
+
+      const { pool } = spec;
+      const poolStops: [number, string][] =
+        pool.kind === "arcane"
+          ? [
+              [0, `rgba(62, 218, 255, ${pool.alphaScale * 0.92})`],
+              [0.42, `rgba(42, 186, 230, ${pool.alphaScale * 0.42})`],
+              [0.78, `rgba(32, 148, 198, ${pool.alphaScale * 0.11})`],
+              [1, "rgba(32, 148, 198, 0)"],
+            ]
+          : pool.kind === "fire"
+            ? [
+                [0, `rgba(255, 138, 38, ${pool.alphaScale * 0.92})`],
+                [0.42, `rgba(238, 102, 28, ${pool.alphaScale * 0.42})`],
+                [0.78, `rgba(204, 78, 22, ${pool.alphaScale * 0.13})`],
+                [1, "rgba(204, 78, 22, 0)"],
+              ]
+            : [
+                [0, `rgba(255, 186, 72, ${pool.alphaScale * 0.9})`],
+                [0.45, `rgba(244, 156, 52, ${pool.alphaScale * 0.4})`],
+                [0.78, `rgba(222, 132, 42, ${pool.alphaScale * 0.12})`],
+                [1, "rgba(222, 132, 42, 0)"],
+              ];
+      drawElliptical(pool.x, pool.y, pool.radius, pool.radius, poolStops, "screen");
+
+      for (const em of spec.emitters) {
+        if (em.alphaScale <= 0) continue;
+        const [r, g, b] = em.rgb;
+        const peak = em.alphaScale * (em.role === "core" ? 0.94 : 0.92);
+        const midStop = em.role === "core" ? 0.55 : 0.5;
+        const mid = em.alphaScale * (em.role === "core" ? 0.42 : 0.4);
+        drawElliptical(
+          em.x,
+          em.y,
+          em.rx,
+          em.ry,
+          [
+            [0, `rgba(${r}, ${g}, ${b}, ${peak})`],
+            [midStop, `rgba(${r}, ${g}, ${b}, ${mid})`],
+            [1, `rgba(${r}, ${g}, ${b}, 0)`],
+          ],
+          em.blend,
+        );
       }
-      ctx.fillStyle = grad;
-      ctx.fillRect(l.x - r, l.y - r, r * 2, r * 2);
     }
   }
 

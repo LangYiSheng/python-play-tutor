@@ -1,8 +1,16 @@
 import { chapterResidents, chapterResidentTextures } from "./chapterResidents";
 import Phaser from "phaser";
 import {
+  collectDoubleLampProps,
+  computeShadowCutouts,
   drawHorizontalBridgeRail,
   drawVerticalBridgeDeckAndRails,
+  isDoubleHeadedLamp,
+  NIGHT_BASE_VEIL_HEX,
+  NIGHT_SHADOW_CUTOUT_HEX,
+  NIGHT_WINDOW_INNER_COLOR,
+  NIGHT_WINDOW_PANE_COLOR,
+  resolveLightRenderSpec,
   type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
 import { SRW_TILESET_KEY } from "../config/srwAssets.config";
@@ -90,6 +98,11 @@ interface RuntimeOccluder {
   alpha: number;
 }
 
+interface RuntimeLampEmitter {
+  image: Phaser.GameObjects.Image;
+  alphaScale: number;
+}
+
 interface RuntimeLampGlow {
   x: number;
   y: number;
@@ -98,7 +111,8 @@ interface RuntimeLampGlow {
   flicker: number;
   alwaysOn?: boolean;
   pool: Phaser.GameObjects.Image;
-  core: Phaser.GameObjects.Image;
+  poolAlphaScale: number;
+  emitters: RuntimeLampEmitter[];
   phase: number;
 }
 
@@ -573,6 +587,7 @@ export class TownHubController implements TownHubSurface {
   private chimneyTimers: { x: number; y: number; nextAt: number }[] = [];
 
   private veilRect!: Phaser.GameObjects.Rectangle;
+  private shadowCutoutImage: Phaser.GameObjects.Image | null = null;
   private skyTintRect!: Phaser.GameObjects.Rectangle;
   private rainVeilRect!: Phaser.GameObjects.Rectangle;
   private waterGlintGraphics!: Phaser.GameObjects.Graphics;
@@ -654,6 +669,7 @@ export class TownHubController implements TownHubSurface {
     }));
     this.groundFrameIdx = 0;
     this.groundAnimTimer = 0;
+    this.shadowCutoutImage = null;
     this.debugStaticDirty = true;
     this.lastDebugPlayerX = Number.NaN;
     this.lastDebugPlayerY = Number.NaN;
@@ -694,6 +710,7 @@ export class TownHubController implements TownHubSurface {
     this.loopSprites = [];
     this.chimneyTimers = [];
     this.groundImage = null;
+    this.shadowCutoutImage = null;
   }
 
   private resolveManifestTexture(url: string): string {
@@ -701,42 +718,46 @@ export class TownHubController implements TownHubSurface {
   }
 
   private createLightTextures() {
-    const makeRadial = (key: string, stops: [number, string][]) => {
+    const makeRadial = (key: string, size: number, stops: [number, string][]) => {
       if (this.scene.textures.exists(key)) return;
-      const size = 128;
       const tex = this.scene.textures.createCanvas(key, size, size);
       if (!tex) return;
       const ctx = tex.getContext();
       const half = size / 2;
-      const grad = ctx.createRadialGradient(half, half, 1, half, half, half - 2);
+      const grad = ctx.createRadialGradient(half, half, 0.5, half, half, half - 1);
       for (const [offset, color] of stops) grad.addColorStop(offset, color);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
       tex.refresh();
     };
 
-    makeRadial("town_glow_amber", [
-      [0.0, "rgba(255, 224, 145, 0.74)"],
-      [0.26, "rgba(255, 198, 102, 0.38)"],
-      [0.58, "rgba(242, 168, 72, 0.13)"],
-      [1.0, "rgba(242, 168, 72, 0.0)"],
+    makeRadial("town_glow_amber", 128, [
+      [0.0, "rgba(255, 186, 72, 0.90)"],
+      [0.45, "rgba(244, 156, 52, 0.40)"],
+      [0.78, "rgba(222, 132, 42, 0.12)"],
+      [1.0, "rgba(222, 132, 42, 0.0)"],
     ]);
-    makeRadial("town_glow_fire", [
-      [0.0, "rgba(255, 206, 118, 0.80)"],
-      [0.3, "rgba(248, 152, 68, 0.42)"],
-      [0.64, "rgba(220, 110, 48, 0.14)"],
-      [1.0, "rgba(220, 110, 48, 0.0)"],
+    makeRadial("town_glow_fire", 128, [
+      [0.0, "rgba(255, 138, 38, 0.92)"],
+      [0.42, "rgba(238, 102, 28, 0.42)"],
+      [0.78, "rgba(204, 78, 22, 0.13)"],
+      [1.0, "rgba(204, 78, 22, 0.0)"],
     ]);
-    makeRadial("town_glow_arcane", [
-      [0.0, "rgba(168, 238, 250, 0.68)"],
-      [0.32, "rgba(104, 208, 232, 0.30)"],
-      [0.65, "rgba(72, 168, 196, 0.10)"],
-      [1.0, "rgba(72, 168, 196, 0.0)"],
+    makeRadial("town_glow_arcane", 128, [
+      [0.0, "rgba(62, 218, 255, 0.92)"],
+      [0.42, "rgba(42, 186, 230, 0.42)"],
+      [0.78, "rgba(32, 148, 198, 0.11)"],
+      [1.0, "rgba(32, 148, 198, 0.0)"],
     ]);
-    makeRadial("town_glow_core", [
-      [0.0, "rgba(255, 245, 205, 0.92)"],
-      [0.38, "rgba(255, 220, 138, 0.36)"],
-      [1.0, "rgba(255, 210, 120, 0.0)"],
+    makeRadial("town_glow_bulb_halo", 64, [
+      [0.0, "rgba(255, 255, 255, 0.92)"],
+      [0.5, "rgba(255, 255, 255, 0.40)"],
+      [1.0, "rgba(255, 255, 255, 0.0)"],
+    ]);
+    makeRadial("town_glow_core", 64, [
+      [0.0, "rgba(255, 255, 255, 0.94)"],
+      [0.55, "rgba(255, 255, 255, 0.42)"],
+      [1.0, "rgba(255, 255, 255, 0.0)"],
     ]);
   }
 
@@ -1261,7 +1282,8 @@ export class TownHubController implements TownHubSurface {
           .setDepth(5036);
         const spill = this.scene.add
           .image(win.x + win.w / 2, win.y + win.h / 2 + 2, "town_glow_amber")
-          .setDisplaySize(30, 24)
+          .setDisplaySize(44, 44)
+          .setBlendMode(Phaser.BlendModes.SCREEN)
           .setAlpha(0)
           .setDepth(5045);
         this.windowGlows.push({
@@ -1714,6 +1736,54 @@ export class TownHubController implements TownHubSurface {
     this.lastMapReportY = py;
   }
 
+  private bakeShadowCutoutTexture(rx: number, ry: number, rw: number, rh: number): string | null {
+    const shadowKey = `town_baked_shadow_${this.scene.bakedTownSerial}`;
+    if (!this.scene.textures.exists(shadowKey)) {
+      const scale = 0.5;
+      const cw = Math.max(1, Math.ceil(rw * scale));
+      const ch = Math.max(1, Math.ceil(rh * scale));
+      const tex = this.scene.textures.createCanvas(shadowKey, cw, ch);
+      if (!tex) return null;
+      this.scene.bakedTownTextureKeys.push(shadowKey);
+      const ctx = tex.getContext();
+      ctx.fillStyle = NIGHT_SHADOW_CUTOUT_HEX;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = "destination-out";
+
+      const allWindows = this.meta.buildings.flatMap((b) => b.windows);
+      const cutouts = computeShadowCutouts(this.meta.lights, allWindows);
+
+      for (const hole of cutouts.lights) {
+        const cx = (hole.x - rx) * scale;
+        const cy = (hole.y - ry) * scale;
+        const r = Math.max(1, hole.radius * scale);
+        const grad = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.45, `rgba(0, 0, 0, ${hole.peak * 0.56})`);
+        grad.addColorStop(0.78, `rgba(0, 0, 0, ${hole.peak * 0.18})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+
+      for (const hole of cutouts.windows) {
+        const cx = (hole.x - rx) * scale;
+        const cy = (hole.y - ry) * scale;
+        const r = Math.max(1, hole.radius * scale);
+        const grad = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.55, `rgba(0, 0, 0, ${hole.peak * 0.42})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+
+      ctx.globalCompositeOperation = "source-over";
+      tex.refresh();
+    }
+    return shadowKey;
+  }
+
   private buildAtmosphereAndEffects() {
     const rb = this.meta.renderBounds;
     const rx = rb.x * TILE;
@@ -1722,9 +1792,19 @@ export class TownHubController implements TownHubSurface {
     const rh = rb.height * TILE;
 
     this.veilRect = this.scene.add
-      .rectangle(rx, ry, rw, rh, 0x1a2f4d, 0)
+      .rectangle(rx, ry, rw, rh, NIGHT_BASE_VEIL_HEX, 0)
       .setOrigin(0, 0)
       .setDepth(5000);
+    const shadowKey = this.bakeShadowCutoutTexture(rx, ry, rw, rh);
+    if (shadowKey) {
+      this.shadowCutoutImage = this.scene.add
+        .image(rx, ry, shadowKey)
+        .setOrigin(0, 0)
+        .setDisplaySize(rw, rh)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(5002);
+    }
     this.skyTintRect = this.scene.add
       .rectangle(rx, ry, rw, rh, 0xe89852, 0)
       .setOrigin(0, 0)
@@ -1735,29 +1815,39 @@ export class TownHubController implements TownHubSurface {
       .setDepth(5010);
     this.scene.shade = this.veilRect;
 
+    const doubleLampProps = collectDoubleLampProps(this.meta.props);
+
     for (const l of this.meta.lights) {
-      const texKey =
-        l.kind === "arcane"
+      const spec = resolveLightRenderSpec(l, isDoubleHeadedLamp(l, doubleLampProps));
+      const poolTex =
+        spec.pool.kind === "arcane"
           ? "town_glow_arcane"
-          : l.kind === "fire"
+          : spec.pool.kind === "fire"
             ? "town_glow_fire"
             : "town_glow_amber";
       const pool = this.scene.add
-        .image(l.x, l.y, texKey)
-        .setDisplaySize(l.radius * 2.1, l.radius * 2.1)
+        .image(spec.pool.x, spec.pool.y, poolTex)
+        .setDisplaySize(spec.pool.radius * 2, spec.pool.radius * 2)
+        .setBlendMode(Phaser.BlendModes.SCREEN)
         .setAlpha(0)
         .setDepth(5050);
-      const core = this.scene.add
-        .image(l.x, l.y, "town_glow_core")
-        .setDisplaySize(l.radius * 0.72, l.radius * 0.72)
-        .setBlendMode(Phaser.BlendModes.ADD)
-        .setTint(l.kind === "arcane" ? 0x9ceeff : 0xffdf99)
-        .setAlpha(0)
-        .setDepth(5055);
+
+      const emitters: RuntimeLampEmitter[] = spec.emitters.map((em) => ({
+        image: this.scene.add
+          .image(em.x, em.y, em.role === "core" ? "town_glow_core" : "town_glow_bulb_halo")
+          .setDisplaySize(em.rx * 2, em.ry * 2)
+          .setBlendMode(em.blend === "lighter" ? Phaser.BlendModes.ADD : Phaser.BlendModes.SCREEN)
+          .setTint(em.tintHex)
+          .setAlpha(0)
+          .setDepth(em.depth),
+        alphaScale: em.alphaScale,
+      }));
+
       this.lampGlows.push({
         ...l,
         pool,
-        core,
+        poolAlphaScale: spec.pool.alphaScale,
+        emitters,
         phase: (l.x * 0.11 + l.y * 0.07) % (Math.PI * 2),
       });
     }
@@ -1871,6 +1961,9 @@ export class TownHubController implements TownHubSurface {
 
   applyAtmosphere(atmosphere: VillageLighting, raining: boolean) {
     this.veilRect?.setFillStyle(atmosphere.veilColor, atmosphere.veilAlpha);
+    this.shadowCutoutImage
+      ?.setAlpha(atmosphere.shadowCutoutAlpha)
+      .setVisible(atmosphere.shadowCutoutAlpha > 0.001);
     this.skyTintRect?.setFillStyle(atmosphere.skyTintColor, atmosphere.skyTintAlpha);
     this.rainVeilRect?.setFillStyle(atmosphere.rainVeilColor, atmosphere.rainVeilAlpha);
     this.scene.cameras.main.setBackgroundColor(atmosphere.bgHex);
@@ -2754,16 +2847,19 @@ export class TownHubController implements TownHubSurface {
       const flick = this.state.reducedMotion
         ? 1
         : 1 - l.flicker + l.flicker * (0.5 + 0.5 * Math.sin(time * 0.0048 + l.phase));
-      l.pool.setAlpha(l.alpha * base * flick);
-      l.core.setAlpha(Math.min(0.42, l.alpha * 0.42) * base * flick);
+      const intensity = base * flick;
+      l.pool.setAlpha(l.poolAlphaScale * intensity);
+      for (const em of l.emitters) {
+        em.image.setAlpha(em.alphaScale * intensity);
+      }
     }
 
     for (const wg of this.windowGlows) {
       const wFlick = this.state.reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(time * 0.003 + wg.phase);
       const wAlpha = atm.windowGlow * wFlick;
-      wg.pane.setFillStyle(0xffcb66, wAlpha * 0.92);
-      wg.inner.setFillStyle(0xfff2c6, wAlpha * 0.96);
-      wg.spill.setAlpha(wAlpha * 0.46);
+      wg.pane.setFillStyle(NIGHT_WINDOW_PANE_COLOR, wAlpha * 0.78);
+      wg.inner.setFillStyle(NIGHT_WINDOW_INNER_COLOR, wAlpha * 0.86);
+      wg.spill.setAlpha(wAlpha * 0.19);
     }
 
     const wg = this.waterGlintGraphics;

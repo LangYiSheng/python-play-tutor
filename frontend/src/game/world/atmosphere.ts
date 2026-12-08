@@ -26,6 +26,8 @@ export interface VillageLighting {
   veilColor: number;
   /** V2 storybook NORMAL-blend atmospheric veil opacity. */
   veilAlpha: number;
+  /** Carved shadow cutout layer opacity (0 during bright daytime/indoors). */
+  shadowCutoutAlpha: number;
   /** Secondary warm dawn/dusk/night sky glaze colour. */
   skyTintColor: number;
   /** Secondary sky glaze opacity. */
@@ -50,14 +52,15 @@ interface LightingKey extends Omit<VillageLighting, "phase" | "rainVeilColor" | 
 
 const NIGHT: Omit<VillageLighting, "phase" | "rainVeilColor" | "rainVeilAlpha" | "bgHex"> = {
   shadeColor: 0x17233d,
-  shadeAlpha: 0.38,
+  shadeAlpha: 0.34,
   glowAlpha: 1,
   dustAlpha: 0,
   fireflyAlpha: 0.85,
-  veilColor: 0x1a2f4d,
-  veilAlpha: 0.54,
+  veilColor: 0x162e56,
+  veilAlpha: 0.26,
+  shadowCutoutAlpha: 0.2,
   skyTintColor: 0x10203a,
-  skyTintAlpha: 0.08,
+  skyTintAlpha: 0,
   lampGlow: 1.0,
   windowGlow: 0.96,
   petalAlpha: 0.14,
@@ -71,6 +74,7 @@ const DAWN: Omit<VillageLighting, "phase" | "rainVeilColor" | "rainVeilAlpha" | 
   fireflyAlpha: 0.12,
   veilColor: 0xf4c085,
   veilAlpha: 0.16,
+  shadowCutoutAlpha: 0.04,
   skyTintColor: 0xffe2b2,
   skyTintAlpha: 0.06,
   lampGlow: 0.24,
@@ -86,6 +90,7 @@ const DAY: Omit<VillageLighting, "phase" | "rainVeilColor" | "rainVeilAlpha" | "
   fireflyAlpha: 0,
   veilColor: 0x000000,
   veilAlpha: 0,
+  shadowCutoutAlpha: 0,
   skyTintColor: 0x000000,
   skyTintAlpha: 0,
   lampGlow: 0,
@@ -100,7 +105,8 @@ const DUSK: Omit<VillageLighting, "phase" | "rainVeilColor" | "rainVeilAlpha" | 
   dustAlpha: 0.08,
   fireflyAlpha: 0.34,
   veilColor: 0xb6605d,
-  veilAlpha: 0.27,
+  veilAlpha: 0.24,
+  shadowCutoutAlpha: 0.07,
   skyTintColor: 0xe89852,
   skyTintAlpha: 0.1,
   lampGlow: 0.66,
@@ -117,6 +123,7 @@ const INDOOR: VillageLighting = {
   phase: "day",
   veilColor: 0x3a2b1f,
   veilAlpha: 0,
+  shadowCutoutAlpha: 0,
   skyTintColor: 0x000000,
   skyTintAlpha: 0,
   rainVeilColor: 0x2e2a26,
@@ -208,6 +215,8 @@ function mixKey(
     phase,
     veilColor: mixVeilColor(from.veilColor, from.veilAlpha, to.veilColor, to.veilAlpha, amount),
     veilAlpha: from.veilAlpha + (to.veilAlpha - from.veilAlpha) * amount,
+    shadowCutoutAlpha:
+      from.shadowCutoutAlpha + (to.shadowCutoutAlpha - from.shadowCutoutAlpha) * amount,
     skyTintColor: mixVeilColor(
       from.skyTintColor,
       from.skyTintAlpha,
@@ -234,6 +243,7 @@ function withRain(lighting: VillageLighting, indoor: boolean): VillageLighting {
       glowAlpha: 0,
       dustAlpha: lighting.dustAlpha * 0.4,
       fireflyAlpha: 0,
+      shadowCutoutAlpha: 0,
       rainVeilAlpha: 0,
       lampGlow: 0,
       windowGlow: 0,
@@ -248,8 +258,11 @@ function withRain(lighting: VillageLighting, indoor: boolean): VillageLighting {
     glowAlpha: lighting.glowAlpha * 0.9,
     dustAlpha: 0,
     fireflyAlpha: lighting.fireflyAlpha * 0.35,
-    rainVeilColor: night ? 0x1d3145 : 0x385063,
-    rainVeilAlpha: night ? 0.14 : 0.18,
+    shadowCutoutAlpha: night
+      ? Math.min(0.28, lighting.shadowCutoutAlpha + 0.05)
+      : lighting.shadowCutoutAlpha,
+    rainVeilColor: night ? 0x142a52 : 0x385063,
+    rainVeilAlpha: night ? 0.08 : 0.18,
     lampGlow: Math.max(lighting.lampGlow, 0.42),
     windowGlow: Math.max(lighting.windowGlow, 0.52),
     petalAlpha: lighting.petalAlpha * 0.25,
