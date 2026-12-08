@@ -15,6 +15,7 @@ import {
   endArrival,
   backdropReady,
   backdropRetrySeq,
+  registerBackdropCanvas,
   resourceError,
 } from "../app/arrival";
 const backdrop = ref<HTMLElement>();
@@ -50,6 +51,7 @@ async function paintBackdrop() {
   }
 }
 onMounted(() => {
+  registerBackdropCanvas(canvas.value ?? null, bounds);
   void paintBackdrop();
 });
 watch(backdropRetrySeq, () => {
@@ -81,6 +83,7 @@ onBeforeUnmount(() => {
   controller?.abort();
   flight?.cancel();
   reveal?.cancel();
+  registerBackdropCanvas(null, null);
   backdropReady.value = false;
 });
 </script>
