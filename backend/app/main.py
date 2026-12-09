@@ -43,7 +43,7 @@ from .narration import management as synthesis_management
 from .narration import repository as narration_repository
 from .narration import voice_router as narration_voices
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.1"
 
 
 @asynccontextmanager
