@@ -22,7 +22,11 @@
           </template>
         </GamePanelHeader>
         <div class="mirror-body">
-          <div class="mirror-stage" :class="{ 'is-previewing': hasUnsavedPreview }">
+          <div
+            class="mirror-stage"
+            :class="{ 'is-previewing': hasUnsavedPreview }"
+            data-tutorial-target="market-tailor-stage"
+          >
             <span v-if="previewTitleObj" class="mirror-title-badge">
               <GameIcon name="award" />
               <span>{{ previewTitleObj.name }}</span>
@@ -369,6 +373,13 @@
         </div>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="market_tailor"
+      target='[data-tutorial-target="market-tailor-stage"]'
+      placement="right"
+      action-label="知道了"
+      :active="!loading && !loadError"
+    />
   </section>
 </template>
 
@@ -376,6 +387,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import { useUiPreferences } from "../../shared/uiPreferences";

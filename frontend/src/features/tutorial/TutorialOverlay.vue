@@ -107,7 +107,7 @@
       placement="bottom"
       :action-label="hudTrackerActionLabel"
       :complete-on-target-click="true"
-      :active="worldIdle && hudTrackerEligible"
+      :active="worldIdle && !inMarket && hudTrackerEligible"
     />
 
     <!-- Step 4: 左下角任务日志入口（形态 A 浮动指向气泡） -->
@@ -117,7 +117,62 @@
       placement="top"
       action-label="知道了"
       :complete-on-target-click="true"
-      :active="worldIdle && hudJournalEligible"
+      :active="worldIdle && !inMarket && hudJournalEligible"
+    />
+
+    <!-- Step 5: 首次获得松果指引（形态 A 浮动指向气泡） -->
+    <TutorialSpotlight
+      module-id="hud_pinecone_intro"
+      target='[data-tutorial-target="hud-pinecone"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="worldIdle && !inMarket && showsPineconeBalance(session)"
+    />
+
+    <!-- 首次进入松荫集欢迎卡（轻量悬浮卡，无全屏暗罩、与 world_welcome 风格统一） -->
+    <Transition name="tutorial-card">
+      <aside
+        v-if="showMarketWelcome && activeDisplay"
+        class="tutorial-welcome-card"
+        role="region"
+        aria-label="欢迎来到松荫集"
+        data-tutorial-module="market_welcome"
+      >
+        <div class="tutorial-world-head">
+          <span class="tutorial-world-emblem" aria-hidden="true">
+            <GameIcon name="sparkles" />
+          </span>
+          <div class="tutorial-world-title-row">
+            <strong>欢迎来到松荫集</strong>
+            <span v-if="activeDisplay.isUpdateNotice" class="tutorial-pill-update">
+              {{ activeDisplay.badgeLabel ?? "操作有更新" }}
+            </span>
+          </div>
+        </div>
+
+        <p class="tutorial-world-body">{{ activeDisplay.body }}</p>
+
+        <div class="tutorial-welcome-actions">
+          <button
+            type="button"
+            class="tutorial-btn-ok"
+            @click="tutorialGuide.completeModule('market_welcome')"
+          >
+            开始逛松荫集
+          </button>
+        </div>
+      </aside>
+    </Transition>
+
+    <!-- 进入学子小屋入口指引（形态 A 浮动指向气泡） -->
+    <TutorialSpotlight
+      module-id="market_cottage_entry"
+      target='[data-tutorial-target="hud-cottage-decor"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="worldIdle && inCottage"
     />
   </div>
 </template>
@@ -125,6 +180,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { formatKeyText } from "../../../../shared/input/actions";
+import { isMarketMap } from "../../game/config/worldConfig";
+import { showsPineconeBalance } from "../market/useMarketTravel";
 import GameIcon from "../../shared/GameIcon.vue";
 import KeyCap from "../../shared/KeyCap.vue";
 import { useSession } from "../../shared/session";
@@ -141,16 +198,24 @@ const session = useSession();
 const tutorialGuide = useTutorialGuide();
 const studentPrefs = useStudentPreferences();
 
-function useIdleCandidate(moduleId: TutorialModuleId) {
+const inMarket = computed(() => isMarketMap(session.world?.player.map_key));
+const inCottage = computed(
+  () => session.world?.player.map_key === "market_cottage",
+);
+
+function useIdleCandidate(
+  moduleId: TutorialModuleId,
+  eligible: () => boolean = () => props.worldIdle,
+) {
   const token = ref<string | null>(null);
   let unregister: (() => void) | null = null;
   watch(
-    () => props.worldIdle,
-    (idle) => {
+    eligible,
+    (active) => {
       unregister?.();
       unregister = null;
       token.value = null;
-      if (!idle) return;
+      if (!active) return;
       const reg = tutorialGuide.registerCandidate(moduleId);
       token.value = reg.token;
       unregister = reg.unregister;
@@ -166,11 +231,23 @@ function useIdleCandidate(moduleId: TutorialModuleId) {
   );
 }
 
-const showWorldWelcome = useIdleCandidate("world_welcome");
-const showWorldIntro = useIdleCandidate("world_intro");
+const showWorldWelcome = useIdleCandidate(
+  "world_welcome",
+  () => props.worldIdle && !inMarket.value,
+);
+const showWorldIntro = useIdleCandidate(
+  "world_intro",
+  () => props.worldIdle && !inMarket.value,
+);
+const showMarketWelcome = useIdleCandidate(
+  "market_welcome",
+  () => props.worldIdle && inMarket.value,
+);
 
 const activeDisplay = computed(() =>
-  showWorldWelcome.value || showWorldIntro.value ? tutorialGuide.activeDisplay : null,
+  showWorldWelcome.value || showWorldIntro.value || showMarketWelcome.value
+    ? tutorialGuide.activeDisplay
+    : null,
 );
 
 const currentCourseName = computed(

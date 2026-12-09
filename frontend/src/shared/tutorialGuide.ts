@@ -7,10 +7,26 @@ export type TutorialModuleId =
   | "world_intro"
   | "hud_tracker"
   | "hud_journal_entry"
+  | "hud_pinecone_intro"
+  | "market_welcome"
+  | "market_cottage_entry"
+  | "market_plaza_bounty"
+  | "market_plaza_ranking"
+  | "market_plaza_photo"
+  | "market_pets"
+  | "market_zen"
+  | "market_tailor"
+  | "market_gallery"
+  | "market_cottage_buy"
+  | "market_cottage_preset"
+  | "market_cottage_save"
   | "journal"
   | "journal_guide"
   | "dialogue_choice"
   | "library_pick"
+  | "library_overview"
+  | "arena_start"
+  | "arena_continue"
   | "reading"
   | "exercise"
   | "coding"
@@ -107,6 +123,87 @@ export const TUTORIAL_MODULES: readonly TutorialModuleDefinition[] = [
     replayableInWorld: true,
   },
   {
+    id: "hud_pinecone_intro",
+    title: "松果奖励与松荫集",
+    version: 1,
+    body: "右上角是你的松果余额：完成学习任务每新增获得 1 颗星，就会自动奖励 20 松果。通关第 1 章全部内容后，就能经由青松郡大地图或传送晶柱前往「松荫集」，用松果解锁装扮、伴宠与小屋家具。",
+    replayableInWorld: true,
+  },
+  {
+    id: "market_welcome",
+    title: "欢迎来到松荫集",
+    version: 1,
+    body: "欢迎来到松荫集！这里是学子们交流与休整的生活街区：广场看板可看悬赏、星星榜与班级合影，周边还有松荫衣装铺、伴宠小院、禅卷书摊、松荫书院和你的专属学子小屋。",
+    replayableInWorld: true,
+  },
+  {
+    id: "market_cottage_entry",
+    title: "学子小屋布置",
+    version: 1,
+    body: "欢迎回到专属学子小屋！点击右上角「装修小屋」按钮即可自由布置家具，走到画廊展板前还能打开学子展馆装裱得意代码。",
+    replayableInWorld: true,
+  },
+  {
+    id: "market_plaza_bounty",
+    title: "薄弱点悬赏",
+    version: 1,
+    body: "这里汇总了已开放章节中尚未满星的任务，每补获 1 颗新星可再领 +20 松果，点击条目即可直达对应章节补星。",
+  },
+  {
+    id: "market_plaza_ranking",
+    title: "星星排行榜",
+    version: 1,
+    body: "这里展示本班同学在已开放章节累计获得的星星总数与排名，支持按姓名搜索，方便随时对照进度。",
+  },
+  {
+    id: "market_plaza_photo",
+    title: "班级合影墙",
+    version: 1,
+    body: "本班同学会穿着各自搭配的装束、称号与随行伴宠出现在合影墙上，点选任意同学即可近距离查看装扮。",
+  },
+  {
+    id: "market_pets",
+    title: "伴宠小院",
+    version: 1,
+    body: "可以用松果领养可爱的随行伴宠并切换出战；领养后在下方用 Python 赋值语句（如 pet_name = \"小松\"）就能给它起名。",
+  },
+  {
+    id: "market_zen",
+    title: "禅卷书摊",
+    version: 1,
+    body: "消耗松果可逐卷解锁《Python 之禅》19 卷，每卷都有优雅写法与反例对照；集齐全部 19 卷即可获授「Pythonista」称号。",
+  },
+  {
+    id: "market_tailor",
+    title: "松荫衣装铺",
+    version: 1,
+    body: "右侧可挑选装束、天然植物染色与已解锁称号，左侧试衣镜会实时预览朝向和行走效果，试穿满意后再购买或保存穿戴。",
+  },
+  {
+    id: "market_gallery",
+    title: "学子展馆",
+    version: 1,
+    body: "在「代码装裱」页可以把正式通过的编程代码装入暖木相框并记录心得，切换到「学习纪念物」还能陈列你的成长奖章。",
+  },
+  {
+    id: "market_cottage_buy",
+    title: "挑选与购买家具",
+    version: 1,
+    body: "下方抽屉按分类展示全部家具：已拥有的点选即可摆放到地板或北墙，未拥有的可以直接用松果购买并立即布置。",
+  },
+  {
+    id: "market_cottage_preset",
+    title: "一键主题预设",
+    version: 1,
+    body: "上方可选择「一键主题预设」直接预览整套风格方案，暂未拥有的家具会以金色虚影显示并支持一键补齐购买。",
+  },
+  {
+    id: "market_cottage_save",
+    title: "保存布置与草稿",
+    version: 1,
+    body: "布置满意后点「保存布置」正式生效；未保存的调整也会自动保存为本地草稿，中途离开或下次回来都能继续编辑。",
+  },
+  {
     id: "journal",
     title: "任务日志说明",
     version: 1,
@@ -130,6 +227,24 @@ export const TUTORIAL_MODULES: readonly TutorialModuleDefinition[] = [
     title: "选择阅读资料",
     version: 1,
     body: "点选一份课件资料，就能进入阅读与学习。",
+  },
+  {
+    id: "library_overview",
+    title: "资料总览与书卷阅读角",
+    version: 1,
+    body: "这里汇总了全部已开放章节的课件与参考资料，左侧可按章节切换目录，上方支持按关键词搜索，随时翻阅复习。",
+  },
+  {
+    id: "arena_start",
+    title: "无限训练场·开始抽题",
+    version: 1,
+    body: "在左侧按章节、题型、知识点或难度选好条件后，点「开始抽题」即可抽取 5 道热身题。训练场仅供自由巩固，不计星星也不产出松果。",
+  },
+  {
+    id: "arena_continue",
+    title: "无限训练场·继续抽题",
+    version: 1,
+    body: "做完本批题目或还想继续加练时，点「继续抽下一批」即可无缝续题；也可以在左侧调整筛选条件后重新抽题。",
   },
   {
     id: "reading",
@@ -222,12 +337,28 @@ const DEFAULT_PRIORITIES: Readonly<Record<TutorialModuleId, number>> = {
   coding: 76,
   coding_fill: 74,
   journal: 72,
+  library_overview: 74,
   library_pick: 72,
+  arena_start: 74,
+  arena_continue: 72,
+  market_cottage_buy: 78,
+  market_cottage_preset: 76,
+  market_cottage_save: 74,
+  market_plaza_bounty: 72,
+  market_plaza_ranking: 72,
+  market_plaza_photo: 72,
+  market_pets: 72,
+  market_zen: 72,
+  market_tailor: 72,
+  market_gallery: 72,
   journal_guide: 70,
   reading: 70,
   assessment: 68,
   world_welcome: 65,
+  market_welcome: 65,
+  market_cottage_entry: 62,
   world_intro: 60,
+  hud_pinecone_intro: 58,
   hud_tracker: 55,
   hud_journal_entry: 50,
 };

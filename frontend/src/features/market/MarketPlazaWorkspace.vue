@@ -83,15 +83,20 @@
               </button>
             </section>
 
-            <div v-if="!bountyItems.length" class="town-empty plaza-empty">
+            <div
+              v-if="!bountyItems.length"
+              class="town-empty plaza-empty"
+              data-tutorial-target="market-plaza-bounty"
+            >
               <GameIcon name="sparkles" />
               <p>太棒了！你在已开放章节的所有任务均已达成满星，目前没有待补星悬赏。</p>
             </div>
             <ul v-else class="bounty-list">
               <li
-                v-for="item in bountyItems"
+                v-for="(item, index) in bountyItems"
                 :key="item.task_id"
                 class="bounty-card"
+                :data-tutorial-target="index === 0 ? 'market-plaza-bounty' : undefined"
               >
                 <span class="bounty-kind-icon" aria-hidden="true">
                   <GameIcon :name="taskKindIcon(item.kind)" />
@@ -209,7 +214,11 @@
               </div>
             </section>
 
-            <div class="plaza-toolbar" aria-label="排行榜搜索与人数统计">
+            <div
+              class="plaza-toolbar"
+              data-tutorial-target="market-plaza-ranking"
+              aria-label="排行榜搜索与人数统计"
+            >
               <form class="plaza-search-form" @submit.prevent="submitRankingSearch">
                 <GameIcon name="search" class="plaza-search-icon" />
                 <input
@@ -372,7 +381,7 @@
             </button>
           </div>
           <template v-else-if="photoWall">
-            <section class="wall-control-bar">
+            <section class="wall-control-bar" data-tutorial-target="market-plaza-photo">
                 <div class="wall-control-copy">
                   <div class="wall-control-title-row">
                     <strong>在班级合影墙展示我的形象</strong>
@@ -562,6 +571,27 @@
         </div>
       </div>
     </section>
+    <TutorialSpotlight
+      module-id="market_plaza_bounty"
+      target='[data-tutorial-target="market-plaza-bounty"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="activeTab === 'bounty' && !bountyLoading && !bountyError && Boolean(bounties)"
+    />
+    <TutorialSpotlight
+      module-id="market_plaza_ranking"
+      target='[data-tutorial-target="market-plaza-ranking"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="activeTab === 'ranking' && !rankingLoading && !rankingError && Boolean(ranking)"
+    />
+    <TutorialSpotlight
+      module-id="market_plaza_photo"
+      target='[data-tutorial-target="market-plaza-photo"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="activeTab === 'photoWall' && !wallLoading && !wallError && Boolean(photoWall)"
+    />
   </section>
 </template>
 
@@ -579,6 +609,7 @@ import ChapterNumber from "../../shared/ChapterNumber.vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import StarRating from "../../shared/StarRating.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import {

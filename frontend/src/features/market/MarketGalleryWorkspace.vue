@@ -13,7 +13,12 @@
     </div>
     <section v-else class="market-card gallery-shell-card">
       <GamePanelHeader :tabs="true">
-        <div class="gallery-tabs" role="tablist" aria-label="学子展馆展区">
+        <div
+          class="gallery-tabs"
+          role="tablist"
+          aria-label="学子展馆展区"
+          data-tutorial-target="market-gallery-tabs"
+        >
           <button
             type="button"
             role="tab"
@@ -389,6 +394,13 @@
         </div>
       </div>
     </section>
+    <TutorialSpotlight
+      module-id="market_gallery"
+      target='[data-tutorial-target="market-gallery-tabs"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="!loading && !loadError"
+    />
   </section>
 </template>
 
@@ -396,6 +408,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import { randomUUID } from "../../shared/uuid";

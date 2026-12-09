@@ -25,6 +25,10 @@ export function resolveMarketUnlocked(
   );
 }
 
+export function showsPineconeBalance(session: ReturnType<typeof useSession>): boolean {
+  return Boolean(session.world && (resolveMarketUnlocked(session) || (session.wallet?.balance ?? 0) > 0));
+}
+
 export function useMarketTravel() {
   const session = useSession();
   const busy = ref(false);

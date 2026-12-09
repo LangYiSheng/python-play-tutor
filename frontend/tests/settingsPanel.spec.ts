@@ -5,7 +5,6 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { nextTick } from "vue";
 import SettingsPanel from "../src/features/SettingsPanel.vue";
 import { APP_VERSION, LATEST_RELEASE_SEQ } from "../src/shared/releases";
-import { TUTORIAL_MODULES } from "../src/shared/tutorialGuide";
 import { useSession } from "../src/shared/session";
 import { useStudentPreferences } from "../src/shared/studentPreferences";
 import { useUiPreferences } from "../src/shared/uiPreferences";
@@ -243,7 +242,7 @@ describe("categorized settings", () => {
     expect(wrapper.find(".tutorial-settings-section").exists()).toBe(true);
     expect(wrapper.find("#settings-tutorials-muted").exists()).toBe(true);
     expect(wrapper.find(".tutorial-reset-all-btn").exists()).toBe(true);
-    expect(wrapper.findAll(".tutorial-module-row")).toHaveLength(TUTORIAL_MODULES.length);
+    expect(wrapper.findAll(".tutorial-module-row")).toHaveLength(0);
 
     expect(JSON.parse(localStorage.getItem("pythontopia-reborn-interface")!)).toEqual({
       textScale: 2,

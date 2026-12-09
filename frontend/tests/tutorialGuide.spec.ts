@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h, nextTick } from "vue";
+import { routerKey } from "vue-router";
+import { endArrival } from "../src/app/arrival";
 import {
   resolveTutorialDisplay,
   TUTORIAL_MODULE_MAP,
@@ -18,6 +20,7 @@ import TutorialSpotlight from "../src/features/tutorial/TutorialSpotlight.vue";
 import ChapterClearStamp from "../src/features/tutorial/ChapterClearStamp.vue";
 import ControlsSettingsTab from "../src/features/settings/ControlsSettingsTab.vue";
 import GameHUD from "../src/features/GameHUD.vue";
+import WorldPage from "../src/features/WorldPage.vue";
 import QuestJournal from "../src/features/QuestJournal.vue";
 import DialogueLayer from "../src/features/DialogueLayer.vue";
 import LibraryWorkspace from "../src/features/LibraryWorkspace.vue";
@@ -73,16 +76,32 @@ function mockRect(
 }
 
 describe("tutorialGuide registry & version evolution pure logic", () => {
-  it("defines all 18 full-chain tutorial modules completely", () => {
+  it("defines all 34 full-chain tutorial modules completely", () => {
     const expectedIds: TutorialModuleId[] = [
       "world_welcome",
       "world_intro",
       "hud_tracker",
       "hud_journal_entry",
+      "hud_pinecone_intro",
+      "market_welcome",
+      "market_cottage_entry",
+      "market_plaza_bounty",
+      "market_plaza_ranking",
+      "market_plaza_photo",
+      "market_pets",
+      "market_zen",
+      "market_tailor",
+      "market_gallery",
+      "market_cottage_buy",
+      "market_cottage_preset",
+      "market_cottage_save",
       "journal",
       "journal_guide",
       "dialogue_choice",
       "library_pick",
+      "library_overview",
+      "arena_start",
+      "arena_continue",
       "reading",
       "exercise",
       "coding",
@@ -105,6 +124,9 @@ describe("tutorialGuide registry & version evolution pure logic", () => {
     expect(TUTORIAL_MODULE_MAP.world_intro.replayableInWorld).toBe(true);
     expect(TUTORIAL_MODULE_MAP.hud_tracker.replayableInWorld).toBe(true);
     expect(TUTORIAL_MODULE_MAP.hud_journal_entry.replayableInWorld).toBe(true);
+    expect(TUTORIAL_MODULE_MAP.hud_pinecone_intro.replayableInWorld).toBe(true);
+    expect(TUTORIAL_MODULE_MAP.market_welcome.replayableInWorld).toBe(true);
+    expect(TUTORIAL_MODULE_MAP.market_cottage_entry.replayableInWorld).toBe(true);
     expect(TUTORIAL_MODULE_MAP.dialogue_choice.allowedPauseReasons).toEqual(["dialogue"]);
     expect(TUTORIAL_MODULE_MAP.exercise.variants?.inline?.body).toContain("随堂练");
     expect(TUTORIAL_MODULE_MAP.exercise.variants?.objective?.body).toContain("赢取星星");
@@ -693,46 +715,27 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     host.unmount();
   });
 
-  it("manages tutorial mute, binary 已看/未看 status without version codes, single reset, reset all, and world_welcome replay", async () => {
+  it("manages tutorial mute and reset all in ControlsSettingsTab without per-scene list", async () => {
     const prefs = useStudentPreferences();
     const guide = useTutorialGuide();
-    const session = useSession();
-    session.open({ kind: "settings", tab: "controls" });
     guide.completeModule("world_welcome");
     guide.completeModule("journal");
 
     const wrapper = mount(ControlsSettingsTab, { attachTo: document.body });
-    const modulesText = wrapper.get(".tutorial-modules-list").text();
-    expect(modulesText).not.toMatch(/v\d+/i);
-    expect(wrapper.findAll(".tutorial-module-row")).toHaveLength(TUTORIAL_MODULES.length);
-    expect(wrapper.get('[data-tutorial-row="world_welcome"] .tutorial-module-state').text()).toBe(
-      "已看",
-    );
-    expect(wrapper.get('[data-tutorial-row="reading"] .tutorial-module-state').text()).toBe(
-      "未看",
-    );
+    expect(wrapper.find(".tutorial-modules-details").exists()).toBe(false);
+    expect(wrapper.find(".tutorial-modules-list").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("按场景管理与重看");
+    expect(wrapper.text()).not.toContain("重看单个场景");
 
-    const prevVersion = TUTORIAL_MODULE_MAP.journal.version;
-    TUTORIAL_MODULE_MAP.journal.version = prevVersion + 1;
-    try {
-      const upgradedWrapper = mount(ControlsSettingsTab, { attachTo: document.body });
-      expect(
-        upgradedWrapper.get('[data-tutorial-row="journal"] .tutorial-module-state').text(),
-      ).toBe("未看");
-      expect(upgradedWrapper.get(".tutorial-modules-list").text()).not.toMatch(/v\d+/i);
-      upgradedWrapper.unmount();
-    } finally {
-      TUTORIAL_MODULE_MAP.journal.version = prevVersion;
-    }
-
-    await wrapper
-      .get('[data-tutorial-row="journal"] .tutorial-action-reset')
-      .trigger("click");
+    await wrapper.get("#settings-tutorials-muted").setValue(true);
     await flushPromises();
-    expect(prefs.tutorialVersions).toEqual({ world_welcome: 1 });
-    expect(wrapper.get('[data-tutorial-row="journal"] .tutorial-module-state').text()).toBe(
-      "未看",
-    );
+    expect(prefs.tutorialsMuted).toBe(true);
+    expect(wrapper.get(".tutorial-settings-status").text()).toContain("已关闭后续新手引导提示");
+
+    await wrapper.get("#settings-tutorials-muted").setValue(false);
+    await flushPromises();
+    expect(prefs.tutorialsMuted).toBe(false);
+    expect(wrapper.get(".tutorial-settings-status").text()).toContain("已重新开启新手引导提示");
 
     await wrapper.get("#settings-tutorials-muted").setValue(true);
     await flushPromises();
@@ -744,14 +747,273 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     expect(prefs.tutorialsMuted).toBe(false);
     expect(wrapper.get(".tutorial-settings-status").text()).toContain("已重置全部引导");
 
-    // Replay world_welcome closes settings workspace and activates forced replay
-    await wrapper
-      .get('[data-tutorial-row="world_welcome"] .tutorial-action-replay')
-      .trigger("click");
-    expect(guide.forcedModuleId).toBe("world_welcome");
-    expect(session.workspace).toBeNull();
-
     wrapper.unmount();
+  });
+
+  it("shows hud_pinecone_intro pointing at the HUD pinecone pill when first earning pinecones in town and completes on click", async () => {
+    const session = useSession();
+    const prefs = useStudentPreferences();
+    const guide = useTutorialGuide();
+    session.user = { id: 7, name: "小林", student_id: "0001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      current_chapter_id: 1,
+      default_role: null,
+      player: { map_key: "town_hub", tile_x: 10, tile_y: 10, direction: "down" },
+      npcs: [],
+      flags: [],
+      chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+      wallet: { balance: 0, total_earned: 0, total_spent: 0 },
+      market: { unlocked: false, enabled: false },
+    };
+    guide.completeModule("world_welcome");
+    guide.completeModule("world_intro");
+    guide.completeModule("hud_tracker");
+    guide.completeModule("hud_journal_entry");
+
+    const hud = mount(GameHUD, { attachTo: document.body });
+    const overlay = mount(TutorialOverlay, {
+      props: { worldIdle: true, hudTrackerEligible: true },
+      attachTo: document.body,
+    });
+    try {
+      await nextTick();
+      expect(hud.find('[data-tutorial-target="hud-pinecone"]').exists()).toBe(false);
+      expect(document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]')).toBeNull();
+
+      // First star awards 20 pinecones
+      session.world.wallet = { balance: 20, total_earned: 20, total_spent: 0 };
+      await flushPromises();
+      await nextTick();
+
+      const pill = hud.get('[data-tutorial-target="hud-pinecone"]');
+      expect(pill.classes()).toContain("hud-pinecone-pill");
+      expect(pill.classes()).toContain("is-tutorial-focus");
+
+      const bubble = document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]');
+      expect(bubble).not.toBeNull();
+      expect(bubble?.textContent).toContain("松果余额");
+      expect(bubble?.querySelector(".tutorial-spotlight-dismiss")?.textContent?.trim()).toBe(
+        "知道了",
+      );
+
+      await pill.trigger("click");
+      await nextTick();
+      expect(prefs.tutorialVersions.hud_pinecone_intro).toBe(1);
+      expect(document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]')).toBeNull();
+      expect(pill.classes()).not.toContain("is-tutorial-focus");
+      expect(pill.classes()).toContain("is-open");
+    } finally {
+      overlay.unmount();
+      hud.unmount();
+    }
+  });
+
+  it("shows market_welcome on first visit to market_hub without triggering town onboarding modules", async () => {
+    const session = useSession();
+    const prefs = useStudentPreferences();
+    session.user = { id: 7, name: "小林", student_id: "0001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      current_chapter_id: null,
+      default_role: null,
+      player: { map_key: "market_hub", tile_x: 24, tile_y: 32, direction: "up" },
+      npcs: [],
+      flags: [],
+      chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+      wallet: { balance: 120, total_earned: 120, total_spent: 0 },
+      market: { unlocked: true, enabled: true, in_market: true },
+    };
+
+    const hud = mount(GameHUD, { attachTo: document.body });
+    const overlay = mount(TutorialOverlay, {
+      props: { worldIdle: true, hudTrackerEligible: true },
+      attachTo: document.body,
+    });
+    try {
+      await nextTick();
+
+      const welcomeCard = overlay.get('[data-tutorial-module="market_welcome"]');
+      expect(welcomeCard.text()).toContain("欢迎来到松荫集");
+      expect(welcomeCard.text()).toContain(TUTORIAL_MODULE_MAP.market_welcome.body);
+      expect(welcomeCard.findAll("button").map((b) => b.text().trim())).toEqual([
+        "开始逛松荫集",
+      ]);
+
+      expect(overlay.find('[data-tutorial-module="world_welcome"]').exists()).toBe(false);
+      expect(overlay.find('[data-tutorial-module="world_intro"]').exists()).toBe(false);
+      expect(document.body.querySelector('[data-tutorial-module="hud_tracker"]')).toBeNull();
+      expect(document.body.querySelector('[data-tutorial-module="hud_journal_entry"]')).toBeNull();
+      expect(document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]')).toBeNull();
+
+      await welcomeCard.get("button").trigger("click");
+      await nextTick();
+      expect(prefs.tutorialVersions.market_welcome).toBe(1);
+      expect(overlay.find('[data-tutorial-module="market_welcome"]').exists()).toBe(false);
+      expect(overlay.find('[data-tutorial-module="world_welcome"]').exists()).toBe(false);
+      expect(overlay.find('[data-tutorial-module="world_intro"]').exists()).toBe(false);
+      expect(document.body.querySelector('[data-tutorial-module="hud_tracker"]')).toBeNull();
+      expect(document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]')).toBeNull();
+      session.world!.player.map_key = "town_hub";
+      session.world!.wallet = { balance: 0, total_spent: 120, total_earned: 120 };
+      await nextTick();
+      expect(overlay.find('[data-tutorial-module="world_welcome"]').exists()).toBe(true);
+      useTutorialGuide().completeModule("world_welcome");
+      useTutorialGuide().completeModule("world_intro");
+      await flushPromises();
+      expect(hud.get('[data-tutorial-target="hud-pinecone"]').text()).toContain("0");
+      expect(document.body.querySelector('[data-tutorial-module="hud_pinecone_intro"]')).not.toBeNull();
+    } finally {
+      overlay.unmount();
+      hud.unmount();
+    }
+  });
+
+  it("chains market_welcome -> market_cottage_entry pointing at 装修小屋 in market_cottage", async () => {
+    const session = useSession();
+    const prefs = useStudentPreferences();
+    session.user = { id: 7, name: "小林", student_id: "0001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      current_chapter_id: null,
+      default_role: null,
+      player: { map_key: "market_cottage", tile_x: 9, tile_y: 10, direction: "up" },
+      npcs: [],
+      flags: [],
+      chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+      wallet: { balance: 120, total_earned: 120, total_spent: 0 },
+      market: { unlocked: true, enabled: true, in_market: true },
+    };
+
+    const hud = mount(GameHUD, { attachTo: document.body });
+    const overlay = mount(TutorialOverlay, {
+      props: { worldIdle: true, hudTrackerEligible: false },
+      attachTo: document.body,
+    });
+    try {
+      await nextTick();
+
+      // Priority 65 (market_welcome) runs before priority 62 (market_cottage_entry)
+      const welcomeCard = overlay.get('[data-tutorial-module="market_welcome"]');
+      expect(
+        document.body.querySelector('[data-tutorial-module="market_cottage_entry"]'),
+      ).toBeNull();
+
+      await welcomeCard.get("button").trigger("click");
+      await flushPromises();
+      await nextTick();
+      expect(prefs.tutorialVersions.market_welcome).toBe(1);
+
+      const decorBtn = hud.get('[data-tutorial-target="hud-cottage-decor"]');
+      expect(decorBtn.classes()).toContain("hud-cottage-decor-btn");
+      expect(decorBtn.classes()).toContain("is-tutorial-focus");
+
+      const cottageBubble = document.body.querySelector(
+        '[data-tutorial-module="market_cottage_entry"]',
+      );
+      expect(cottageBubble).not.toBeNull();
+      expect(cottageBubble?.textContent).toContain("装修小屋");
+      expect(cottageBubble?.querySelector(".tutorial-spotlight-dismiss")?.textContent?.trim()).toBe(
+        "知道了",
+      );
+
+      await decorBtn.trigger("click");
+      await nextTick();
+      expect(prefs.tutorialVersions.market_cottage_entry).toBe(1);
+      expect(session.workspace).toEqual({ kind: "marketCottage" });
+      expect(
+        document.body.querySelector('[data-tutorial-module="market_cottage_entry"]'),
+      ).toBeNull();
+    } finally {
+      overlay.unmount();
+      hud.unmount();
+    }
+  });
+
+  it("updates wallet via session.refreshTasks() on WorldPage closeWorkspace and returns to idle cleanly", async () => {
+    const session = useSession();
+    session.user = { id: 7, name: "小林", student_id: "0001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      current_chapter_id: 1,
+      default_role: null,
+      player: { map_key: "town_hub", tile_x: 10, tile_y: 10, direction: "down" },
+      npcs: [],
+      flags: [],
+      chapters: [{ id: 1, title: "第一章", order_index: 1, available: true }],
+      wallet: { balance: 0, total_earned: 0, total_spent: 0 },
+      market: { unlocked: false, enabled: false },
+    };
+    session.open({ kind: "material", material_id: 101, chapter_id: 1 });
+
+    let tasksCallCount = 0;
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path === "/chapter-tasks?classroom_id=2") {
+        tasksCallCount += 1;
+        return {
+          chapters: [
+            makeTaskChapter({
+              id: 1,
+              title: "第一章",
+              order_index: 1,
+              earned_stars: tasksCallCount > 1 ? 1 : 0,
+              tasks: [
+                makeChapterTask({
+                  id: "reading:1:101",
+                  kind: "reading",
+                  material_id: 101,
+                  title: "初识 Python",
+                  completed: tasksCallCount > 1,
+                  stars: tasksCallCount > 1 ? 1 : 0,
+                }),
+              ],
+            }),
+          ],
+          wallet:
+            tasksCallCount > 1
+              ? { balance: 20, total_earned: 20, total_spent: 0 }
+              : { balance: 0, total_earned: 0, total_spent: 0 },
+        } as never;
+      }
+      return {} as never;
+    });
+
+    const canvasStub = defineComponent({
+      name: "WorldCanvas",
+      emits: ["ready"],
+      template: "<div />",
+    });
+    const wrapper = shallowMount(WorldPage, {
+      global: {
+        provide: { [routerKey as symbol]: {} },
+        stubs: { WorldCanvas: canvasStub },
+      },
+    });
+    try {
+      await flushPromises();
+      wrapper.getComponent(canvasStub).vm.$emit("ready", { x: 0, y: 0, zoom: 1 });
+      await nextTick();
+      wrapper.getComponent({ name: "ArrivalWelcome" }).vm.$emit("enter-direct");
+      await nextTick();
+
+      expect(session.world?.wallet?.balance).toBe(0);
+      expect(wrapper.getComponent(TutorialOverlay).props("worldIdle")).toBe(false);
+
+      wrapper.getComponent({ name: "OverlayHost" }).vm.$emit("close");
+      await flushPromises();
+      await nextTick();
+
+      expect(session.workspace).toBeNull();
+      expect(session.world?.wallet).toEqual({
+        balance: 20,
+        total_earned: 20,
+        total_spent: 0,
+      });
+      expect(wrapper.getComponent(TutorialOverlay).props("worldIdle")).toBe(true);
+    } finally {
+      wrapper.unmount();
+      endArrival();
+    }
   });
 
   it("removes keycap badges from HUD dock buttons while preserving shortcut titles, tutorial target, and settings unread dot", async () => {

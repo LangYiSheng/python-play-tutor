@@ -20,7 +20,12 @@
             ref="pineconeTrigger"
             type="button"
             class="hud-pinecone-pill"
-            :class="{ 'is-locked': !marketUnlocked, 'is-open': pineconeOpen }"
+            data-tutorial-target="hud-pinecone"
+            :class="{
+              'is-locked': !marketUnlocked,
+              'is-open': pineconeOpen,
+              'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_pinecone_intro',
+            }"
             :aria-expanded="pineconeOpen"
             aria-controls="hud-pinecone-popover"
             :aria-label="`松果余额 ${pineconeBalance}，查看松果获取与使用说明`"
@@ -102,6 +107,8 @@
             v-if="showCottageDecorShortcut"
             type="button"
             class="hud-cottage-decor-btn"
+            data-tutorial-target="hud-cottage-decor"
+            :class="{ 'is-tutorial-focus': tutorialGuide.activeModuleId === 'market_cottage_entry' }"
             aria-label="进入小屋装修模式"
             @click="openCottageDecor"
           >
@@ -335,7 +342,7 @@ import {
 } from "../shared/chapterTasks";
 import { canUseDevTools } from "../shared/devTools";
 import type { NavigationRequest } from "../shared/types";
-import { resolveMarketUnlocked } from "./market/useMarketTravel";
+import { resolveMarketUnlocked, showsPineconeBalance } from "./market/useMarketTravel";
 
 type HudVisualState =
   | "collecting"
@@ -860,9 +867,7 @@ const pineconeOpen = computed(
     (pineconePinned.value || pineconeHovered.value || pineconeFocused.value),
 );
 
-const walletInfo = computed(
-  () => session.world?.wallet ?? session.world?.market?.wallet ?? null,
-);
+const walletInfo = computed(() => session.wallet);
 const pineconeBalance = computed(() => walletInfo.value?.balance ?? 0);
 const pineconeTotalEarned = computed(
   () => walletInfo.value?.total_earned ?? pineconeBalance.value,
@@ -870,9 +875,7 @@ const pineconeTotalEarned = computed(
 const pineconeTotalSpent = computed(() => walletInfo.value?.total_spent ?? 0);
 
 const marketUnlocked = computed(() => resolveMarketUnlocked(session));
-const showPineconePill = computed(
-  () => Boolean(session.world) && (marketUnlocked.value || pineconeBalance.value > 0),
-);
+const showPineconePill = computed(() => showsPineconeBalance(session));
 
 function closePineconeCard(dismiss = false) {
   pineconePinned.value = false;
@@ -904,6 +907,9 @@ function onPineconeFocusOut(event: FocusEvent) {
 }
 
 function togglePineconeCard() {
+  if (tutorialGuide.activeModuleId === "hud_pinecone_intro") {
+    tutorialGuide.completeModule("hud_pinecone_intro");
+  }
   if (pineconePinned.value) {
     closePineconeCard(true);
     return;
@@ -914,6 +920,9 @@ function togglePineconeCard() {
 
 function openCottageDecor() {
   if (props.blocked || session.workspace) return;
+  if (tutorialGuide.activeModuleId === "market_cottage_entry") {
+    tutorialGuide.completeModule("market_cottage_entry");
+  }
   drawerOpen.value = false;
   closePineconeCard(false);
   session.open({ kind: "marketCottage" });
@@ -1245,6 +1254,14 @@ watch(
   height: 14px;
   color: #f3ca6e;
   flex-shrink: 0;
+}
+
+.hud-pinecone-pill.is-tutorial-focus,
+.hud-cottage-decor-btn.is-tutorial-focus {
+  border-color: #7ee3ab;
+  box-shadow:
+    0 6px 18px rgba(7, 20, 15, 0.38),
+    0 0 0 2px rgba(126, 227, 171, 0.34);
 }
 
 .resident-name-row {

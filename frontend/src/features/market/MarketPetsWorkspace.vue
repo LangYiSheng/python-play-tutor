@@ -23,7 +23,7 @@
         </GamePanelHeader>
 
         <div class="pet-stage-body">
-          <div class="courtyard-stage">
+          <div class="courtyard-stage" data-tutorial-target="market-pets-stage">
             <span
               v-if="displayPetName"
               class="pet-name-bubble"
@@ -237,6 +237,13 @@
         </div>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="market_pets"
+      target='[data-tutorial-target="market-pets-stage"]'
+      placement="right"
+      action-label="知道了"
+      :active="!loading && !loadError"
+    />
   </section>
 </template>
 
@@ -244,6 +251,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import { useUiPreferences } from "../../shared/uiPreferences";

@@ -35,7 +35,10 @@
           </template>
         </GamePanelHeader>
         <main ref="content" class="chapter-main-body town-content library-content" :aria-busy="loading">
-          <div class="town-toolbar library-toolbar">
+          <div
+            class="town-toolbar library-toolbar"
+            :data-tutorial-target="props.scope === 'all' ? 'library-overview-bar' : undefined"
+          >
             <div class="library-search">
               <GameIcon name="search" class="library-search-icon" />
               <input v-model="query" type="search" aria-label="搜索资料" placeholder="搜索资料名称或章节" autocomplete="off" @input="resetScroll"/>
@@ -114,6 +117,13 @@
         </main>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="library_overview"
+      target='[data-tutorial-target="library-overview-bar"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="Boolean(props.scope === 'all' && !loading && !error)"
+    />
     <TutorialSpotlight
       module-id="library_pick"
       target='[data-tutorial-target="library-first-material"]'

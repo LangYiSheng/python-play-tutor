@@ -18,7 +18,7 @@
           title="19 卷轴目录"
           :detail="`已藏 ${collectedCount}/${totalCount} 卷`"
         />
-        <div class="zen-progress-box">
+        <div class="zen-progress-box" data-tutorial-target="market-zen-stage">
           <div class="zen-progress-head">
             <strong>Pythonista 荣誉进度</strong>
             <span>{{ collectedCount }} / {{ totalCount }} 卷</span>
@@ -203,6 +203,13 @@
         </p>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="market_zen"
+      target='[data-tutorial-target="market-zen-stage"]'
+      placement="right"
+      action-label="知道了"
+      :active="!loading && !loadError"
+    />
   </section>
 </template>
 
@@ -210,6 +217,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import {

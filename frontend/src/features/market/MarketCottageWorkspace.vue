@@ -51,7 +51,11 @@
           </button>
         </div>
 
-        <div v-if="presets.length" class="editor-preset-picker">
+        <div
+          v-if="presets.length"
+          class="editor-preset-picker"
+          data-tutorial-target="cottage-preset-picker"
+        >
           <GameSelect
             v-model="selectedPresetKey"
             class="editor-preset-select"
@@ -86,6 +90,7 @@
         <button
           type="button"
           class="editor-save-btn"
+          data-tutorial-target="cottage-save-btn"
           :disabled="loading || saving || batchBusy || Boolean(loadError) || !layoutLoaded"
           @click="submitLayout()"
         >
@@ -252,6 +257,7 @@
       v-if="!loading && !loadError"
       class="editor-drawer"
       :class="{ 'is-collapsed': drawerCollapsed }"
+      data-tutorial-target="cottage-drawer"
       aria-label="家具仓库与商店抽屉"
     >
       <div class="drawer-header">
@@ -275,7 +281,7 @@
             type="button"
             class="drawer-filter-pill"
             :aria-pressed="ownedOnly"
-            @click="ownedOnly = !ownedOnly"
+            @click="toggleOwnedFilter"
           >
             仅看已拥有
           </button>
@@ -575,6 +581,30 @@
         </footer>
       </div>
     </div>
+
+    <TutorialSpotlight
+      module-id="market_cottage_buy"
+      target='[data-tutorial-target="cottage-drawer"]'
+      placement="top"
+      :action-label="cottageBuyActionLabel"
+      :active="cottageTutorialReady"
+    />
+    <TutorialSpotlight
+      module-id="market_cottage_preset"
+      target='[data-tutorial-target="cottage-preset-picker"]'
+      placement="bottom"
+      :action-label="cottagePresetActionLabel"
+      :complete-on-target-click="true"
+      :active="showCottagePresetTutorial"
+    />
+    <TutorialSpotlight
+      module-id="market_cottage_save"
+      target='[data-tutorial-target="cottage-save-btn"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="showCottageSaveTutorial"
+    />
   </section>
 </template>
 
@@ -591,7 +621,9 @@ import GameIcon from "../../shared/GameIcon.vue";
 import GameSelect from "../../shared/GameSelect.vue";
 import { ApiError, notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
+import { useTutorialGuide } from "../../shared/tutorialGuide";
 import { randomUUID } from "../../shared/uuid";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { isTextFocus } from "../../game/pathfinding";
 import { withWorldAssetVersion } from "../../game/config/srwAssets.config";
 import {
@@ -633,6 +665,7 @@ const emit = defineEmits<{
 }>();
 
 const session = useSession();
+const tutorialGuide = useTutorialGuide();
 
 const MAX_HISTORY = 30;
 const pineconeCoinUrl = "/assets/pixel/props/market/pinecone_coin.png";
@@ -907,6 +940,41 @@ const hasLocalEscapeLayer = computed(() =>
   ),
 );
 
+const cottageTutorialReady = computed(
+  () => !loading.value && !loadError.value && layoutLoaded.value &&
+    !batchConfirmOpen.value && !conflictOpen.value && !exitConfirmOpen.value,
+);
+
+const showCottagePresetTutorial = computed(
+  () =>
+    cottageTutorialReady.value &&
+    presets.value.length > 0 &&
+    (tutorialGuide.getModuleStatus("market_cottage_buy").seen ||
+      tutorialGuide.forcedModuleId === "market_cottage_preset"),
+);
+
+const showCottageSaveTutorial = computed(
+  () =>
+    cottageTutorialReady.value &&
+    (tutorialGuide.forcedModuleId === "market_cottage_save" ||
+      (presets.value.length === 0
+        ? tutorialGuide.getModuleStatus("market_cottage_buy").seen
+        : tutorialGuide.getModuleStatus("market_cottage_preset").seen)),
+);
+
+const cottageBuyActionLabel = computed(() => {
+  const hasNext =
+    presets.value.length > 0
+      ? tutorialGuide.resolveModule("market_cottage_preset") !== null ||
+        tutorialGuide.resolveModule("market_cottage_save") !== null
+      : tutorialGuide.resolveModule("market_cottage_save") !== null;
+  return hasNext ? "下一步" : "知道了";
+});
+
+const cottagePresetActionLabel = computed(() =>
+  tutorialGuide.resolveModule("market_cottage_save") !== null ? "下一步" : "知道了",
+);
+
 function nextInstanceId(itemId: string): string {
   instanceCounter += 1;
   return `${itemId}:local_${instanceCounter}`;
@@ -1016,8 +1084,20 @@ function framePreviewStyle(item: CottageFurnitureMeta): CSSProperties {
   };
 }
 
+function markFurnitureGuideSeen() {
+  if (tutorialGuide.shouldShowModule("market_cottage_buy")) {
+    tutorialGuide.completeModule("market_cottage_buy");
+  }
+}
+
+function toggleOwnedFilter() {
+  ownedOnly.value = !ownedOnly.value;
+  markFurnitureGuideSeen();
+}
+
 function selectCategory(cat: CategoryFilter) {
   activeCategory.value = cat;
+  markFurnitureGuideSeen();
   if (drawerCollapsed.value) {
     drawerCollapsed.value = false;
   }
@@ -1038,6 +1118,7 @@ function togglePlaceItem(item: CottageFurnitureMeta) {
     actionError.value = `「${item.name}」已全部摆放在房间里，可增购或先收回一件。`;
     return;
   }
+  markFurnitureGuideSeen();
   placingItemId.value = item.id;
   placingVariant.value = item.variants[0]?.id ?? null;
 }
@@ -1065,6 +1146,7 @@ async function buyAndSelectFurniture(item: CottageFurnitureMeta) {
     actionError.value = `${item.name}最多可拥有 ${item.max_owned} 件。`;
     return;
   }
+  markFurnitureGuideSeen();
   if (wallet.value.balance < item.price) {
     actionError.value = `松果不足，购买「${item.name}」还差 ${item.price - wallet.value.balance} 松果。`;
     return;
@@ -1180,6 +1262,12 @@ function cancelActiveTool() {
 function onPresetSelected(key: string) {
   const preset = presets.value.find((p) => p.key === key);
   if (!preset) return;
+  if (
+    tutorialGuide.activeModuleId === "market_cottage_preset" ||
+    tutorialGuide.shouldShowModule("market_cottage_preset")
+  ) {
+    tutorialGuide.completeModule("market_cottage_preset");
+  }
   applyPresetPreview(preset);
 }
 
@@ -1388,6 +1476,12 @@ async function submitLayout(overrideVersion?: number) {
   if (!cid || saving.value || batchBusy.value || !layoutLoaded.value || Boolean(loadError.value)) {
     return;
   }
+  if (
+    tutorialGuide.activeModuleId === "market_cottage_save" ||
+    tutorialGuide.shouldShowModule("market_cottage_save")
+  ) {
+    tutorialGuide.completeModule("market_cottage_save");
+  }
   const gen = contextGen;
   saving.value = true;
   actionError.value = "";
@@ -1529,6 +1623,9 @@ function discardAndExit() {
 }
 
 function keepDraftAndExit() {
+  if (tutorialGuide.shouldShowModule("market_cottage_save")) {
+    tutorialGuide.completeModule("market_cottage_save");
+  }
   exitConfirmOpen.value = false;
   persistDraftLocally();
   notify("未保存草稿已暂存，下次进入装修模式将自动恢复。");
