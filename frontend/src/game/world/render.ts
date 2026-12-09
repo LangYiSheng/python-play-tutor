@@ -471,7 +471,8 @@ export function buildWorld(
             ? 0.92
             : 0.55,
         )
-        .setDepth(target.y + 4);
+        // Floor exit indicator: above rugs/threshold/edit grid (<=0.85), below characters and pets (>=2.4).
+        .setDepth(1);
       arrow.setInteractive({
         useHandCursor: true,
         hitArea: new Phaser.Geom.Rectangle(

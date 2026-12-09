@@ -1135,6 +1135,14 @@ describe("Market workspaces mounted in OverlayHost", () => {
     const finalBlocker = validatePlacement({ item_id: "furn_wood_chair", x: 16, y: 5 }, wallRow, catalog);
     expect(finalBlocker.valid).toBe(false);
     expect(finalBlocker.reason).toContain("通道");
+    // Enclosing (9,4) and (9,3) from sides & south leaves no walkable detour across north wall y=2
+    const galleryArch = [
+      { instanceId: "r1", item_id: "furn_wood_chair", variant: null, x: 8, y: 3 },
+      { instanceId: "r2", item_id: "furn_wood_chair", variant: null, x: 8, y: 4 },
+      { instanceId: "r3", item_id: "furn_wood_chair", variant: null, x: 10, y: 3 },
+      { instanceId: "r4", item_id: "furn_wood_chair", variant: null, x: 10, y: 4 },
+    ];
+    expect(validatePlacement({ item_id: "furn_wood_chair", x: 9, y: 5 }, galleryArch, catalog).valid).toBe(false);
   });
 
   it("MarketCottageWorkspace runs click-through live decoration mode, undo/redo, variant cycle, presets with confirmation, and 409/422 handling", async () => {

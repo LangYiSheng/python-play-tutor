@@ -944,7 +944,13 @@ function makeMarketHub() {
   return { map, meta };
 }
 
-function buildIndoorRoom(key, plankBase, buildLayout, requiredPoints, { framingDepth = -10, exitDepth = -9 } = {}) {
+function buildIndoorRoom(
+  key,
+  plankBase,
+  buildLayout,
+  requiredPoints,
+  { framingDepth = -10, exitDepth = -9, minWalkableY = 2 } = {},
+) {
   const room = cloneMap("library", key);
   room.layers = room.layers.filter((l) => l.name !== "reading_rug");
   const rw = room.width;
@@ -970,7 +976,7 @@ function buildIndoorRoom(key, plankBase, buildLayout, requiredPoints, { framingD
   const collision = layerOf(room, "collision").data.map((_, index) => {
     const x = index % rw;
     const y = Math.floor(index / rw);
-    return Number(x === 0 || x === rw - 1 || y < 2 || y === rh - 1);
+    return Number(x === 0 || x === rw - 1 || y < minWalkableY || y === rh - 1);
   });
   layerOf(room, "collision").data = collision;
 
@@ -1167,6 +1173,7 @@ const buildCottageRoom = () =>
       [9, 11],
       [9, 12],
     ],
+    { minWalkableY: 3 },
   );
 
 const { map: marketHub, meta } = makeMarketHub();

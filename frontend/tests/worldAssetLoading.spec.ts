@@ -5,8 +5,25 @@ import {
   preloadWorld,
   textureKey,
 } from "../src/game/world/assets";
-import { PlayerVisualsController } from "../src/game/world/playerVisuals";
+import { CottageDecorController } from "../src/game/world/cottageDecor";
+import {
+  PlayerVisualsController,
+  ensureCharacterWalkAnims,
+} from "../src/game/world/playerVisuals";
 import type { WorldSceneSurface, WorldState } from "../src/game/world/types";
+
+vi.mock("phaser", () => ({
+  default: {
+    BlendModes: { ADD: 1 },
+    Math: {
+      Easing: {
+        Quadratic: { Out: () => 0 },
+        Cubic: { Out: () => 0 },
+        Sine: { InOut: () => 0 },
+      },
+    },
+  },
+}));
 
 function createFakeLoaderScene(initialMapKey = "town_hub") {
   const existingTextures = new Set<string>();
@@ -456,5 +473,97 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     expect(totalLoads).toBe(19);
     expect(maxInFlight).toBeLessThanOrEqual(6);
     expect(maxInFlight).toBeGreaterThanOrEqual(2);
+  });
+
+  it("creates symmetric 4-frame indoor walk animations and stops retrying failed cottage textures", () => {
+    const { scene, existingTextures, queuedImages, setLoading, emit } =
+      createFakeLoaderScene("market_cottage");
+    existingTextures.add("chara_0");
+
+    const createdAnims: Array<{ key: string; frames: Array<{ frame: number }> }> = [];
+    (scene.anims.create as ReturnType<typeof vi.fn>).mockImplementation(
+      (cfg: { key: string; frames: Array<{ frame: number }> }) => {
+        createdAnims.push(cfg);
+      },
+    );
+    ensureCharacterWalkAnims(scene as unknown as Phaser.Scene, "chara_0");
+    const indoorDown = createdAnims.find((a) => a.key === "chara_0-0");
+    const indoorUp = createdAnims.find((a) => a.key === "chara_0-3");
+    expect(indoorDown?.frames.map((f) => f.frame)).toEqual([0, 1, 2, 1]);
+    expect(indoorUp?.frames.map((f) => f.frame)).toEqual([9, 10, 11, 10]);
+
+    const addedImages: string[] = [];
+    Object.assign(scene, {
+      width: 18,
+      height: 14,
+      collision: new Array(18 * 14).fill(0),
+      game: { canvas: {} },
+      add: {
+        image: vi.fn((_x: number, _y: number, key: string) => {
+          addedImages.push(key);
+          const img = {
+            scene: {},
+            setOrigin: vi.fn().mockReturnThis(),
+            setDepth: vi.fn().mockReturnThis(),
+            setDisplaySize: vi.fn().mockReturnThis(),
+            setInteractive: vi.fn().mockReturnThis(),
+            on: vi.fn().mockReturnThis(),
+            destroy: vi.fn(() => {
+              (img as { scene: unknown }).scene = null;
+            }),
+          };
+          return img;
+        }),
+      },
+      tweens: { killTweensOf: vi.fn() },
+    });
+
+    // Wall frame assets are already loaded; only the furniture assets below are missing.
+    existingTextures.add(textureKey("/assets/pixel/props/market/code_frame_empty.png"));
+    existingTextures.add(textureKey("/assets/pixel/props/market/code_frame_filled.png"));
+
+    const state = makeBaseState();
+    const controller = new CottageDecorController(scene, state, scene.collision.slice());
+    scene.cottageDecor = controller;
+
+    const decorV1 = {
+      layout: {
+        version: 1,
+        items: [
+          { item_id: "furn_side_table", x: 4, y: 6 },
+          { item_id: "furn_plant_pine_l", x: 2, y: 7 },
+        ],
+      },
+      placements: {},
+      frames: [],
+      trophies: [],
+    };
+    controller.render(decorV1);
+    expect(scene.load.start).toHaveBeenCalledTimes(1);
+    expect(queuedImages.length).toBe(2);
+
+    // Simulate both furniture textures failing to load: must NOT re-queue or re-render in a loop.
+    setLoading(false);
+    emit("complete");
+    expect(scene.load.start).toHaveBeenCalledTimes(1);
+    expect(scene.queuedTextures.size).toBe(0);
+
+    // A brand-new decor payload allows retrying once; if one succeeds and one fails,
+    // the succeeded asset renders once and the failed asset is not re-queued.
+    const decorV2 = {
+      ...decorV1,
+      layout: { ...decorV1.layout, version: 2 },
+    };
+    controller.render(decorV2);
+    expect(scene.load.start).toHaveBeenCalledTimes(2);
+    existingTextures.add(textureKey("/assets/pixel/props/super-retro-world/town/table_wood.png"));
+    setLoading(false);
+    emit("complete");
+    expect(scene.load.start).toHaveBeenCalledTimes(2);
+    expect(
+      addedImages.includes(textureKey("/assets/pixel/props/super-retro-world/town/table_wood.png")),
+    ).toBe(true);
+
+    controller.destroy();
   });
 });

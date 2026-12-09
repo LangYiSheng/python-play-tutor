@@ -227,6 +227,7 @@ export class CottageDecorController implements CottageEditorHost {
   private reloadBound = false;
   private loadCompleteHandler: (() => void) | null = null;
   private pendingMissingUrls = new Set<string>();
+  private failedAssetUrls = new Set<string>();
   private destroyed = false;
 
   private editActive = false;
@@ -256,23 +257,31 @@ export class CottageDecorController implements CottageEditorHost {
   }
 
   render(decor?: CottageDecorState | null): void {
+    if (decor !== this.latestDecor) {
+      this.failedAssetUrls.clear();
+    }
     this.latestDecor = decor;
+    this.renderCurrent();
+  }
+
+  private renderCurrent(): void {
     if (this.state.destroyed || this.scene.mapKey !== "market_cottage") return;
 
-    this.renderWallGallery(decor);
+    this.renderWallGallery(this.latestDecor);
 
     if (this.editActive && this.editSnapshot) {
       this.renderEditContents(this.editSnapshot);
       return;
     }
 
-    const items = layoutItemsFromDecor(decor);
+    const items = layoutItemsFromDecor(this.latestDecor);
     this.renderFurnitureItems(items, this.catalogMap, false);
     this.syncCollision(items, this.catalogMap);
   }
 
   enterEditMode(snapshot: CottageEditorSnapshot): void {
     if (this.state.destroyed || this.scene.mapKey !== "market_cottage") return;
+    this.failedAssetUrls.clear();
     const wasEdit = this.editActive;
     this.editActive = true;
     this.editSnapshot = snapshot;
@@ -525,25 +534,37 @@ export class CottageDecorController implements CottageEditorHost {
   private queueMissingTextures(missingUrls: Set<string>): void {
     if (missingUrls.size === 0 || this.state.destroyed || this.destroyed) return;
     let queued = false;
+    let waitingForPending = false;
     for (const url of missingUrls) {
+      if (this.failedAssetUrls.has(url)) continue;
       this.pendingMissingUrls.add(url);
-      if (this.scene.queuedTextures.has(url)) continue;
+      if (this.scene.queuedTextures.has(url)) {
+        waitingForPending = true;
+        continue;
+      }
       this.scene.queuedTextures.add(url);
       this.scene.load.image(textureKey(url), withWorldAssetVersion(url));
       queued = true;
     }
-    if ((queued || this.scene.load.isLoading()) && !this.reloadBound) {
+    if ((queued || (waitingForPending && this.scene.load.isLoading())) && !this.reloadBound) {
       this.reloadBound = true;
       const onComplete = () => {
         this.reloadBound = false;
         this.loadCompleteHandler = null;
-        for (const url of this.pendingMissingUrls) {
-          if (!this.scene.textures.exists(textureKey(url))) {
+        const trackedUrls = [...this.pendingMissingUrls];
+        this.pendingMissingUrls.clear();
+        let loadedAny = false;
+        for (const url of trackedUrls) {
+          if (this.scene.textures.exists(textureKey(url))) {
+            this.failedAssetUrls.delete(url);
+            loadedAny = true;
+          } else {
             this.scene.queuedTextures.delete(url);
+            this.failedAssetUrls.add(url);
           }
         }
-        this.pendingMissingUrls.clear();
         if (
+          !loadedAny ||
           this.destroyed ||
           this.state.destroyed ||
           this.scene.mapKey !== "market_cottage" ||
@@ -551,12 +572,7 @@ export class CottageDecorController implements CottageEditorHost {
         ) {
           return;
         }
-        if (this.editActive && this.editSnapshot) {
-          this.renderWallGallery(this.latestDecor);
-          this.renderEditContents(this.editSnapshot);
-        } else {
-          this.render(this.latestDecor);
-        }
+        this.renderCurrent();
       };
       this.loadCompleteHandler = onComplete;
       this.scene.load.once("complete", onComplete);
@@ -1529,6 +1545,7 @@ export class CottageDecorController implements CottageEditorHost {
       }
     }
     this.pendingMissingUrls.clear();
+    this.failedAssetUrls.clear();
     this.unbindEditPointerHandlers();
     this.stopCameraTween();
     this.unbindBridge?.();

@@ -214,3 +214,139 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     game.headlessStep(0, 0);
   }
 }, 20_000);
+
+it("keeps indoor cottage walking animation continuous across tiles, stops cleanly on walls/pause, and layers exit arrow beneath player", async () => {
+  installHeadlessAssets();
+  const { default: Phaser } = await import("phaser");
+  vi.spyOn(Phaser.Textures.CanvasTexture.prototype, "refresh").mockReturnThis();
+  const { createTownScene } = await import("../src/game/world/scene");
+  const chapters = [1].map((id) => ({ id, title: String(id), order_index: id, available: true }));
+  const player = { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "down" };
+  const state: WorldState = {
+    runtime: { stageContext: stageContextFor(1, chapters) },
+    npcs: [],
+    paused: false,
+    destroyed: false,
+    reducedMotion: true,
+    autoRun: true,
+    drifting: false,
+    driftStart: 0,
+    flags: [],
+    pressed: new Set(),
+    timeOverride: "day",
+    weatherOverride: "clear",
+    sfx: new TownSfx(),
+    debugConfig: { enabled: false, colliders: false, routes: false, anchors: false },
+  };
+  let scene!: TownScene;
+  const Scene = createTownScene(
+    player,
+    state,
+    {
+      position: vi.fn(),
+      interact: vi.fn(),
+      transition: vi.fn(),
+      chapterTravel: vi.fn(),
+      hint: vi.fn(),
+      progress: vi.fn(),
+      error: (message) => {
+        throw new Error(message);
+      },
+    },
+    (value) => {
+      scene = value;
+    },
+  );
+  class LocalCottageTown extends Scene {
+    preload() {
+      const json = this.load.json.bind(this.load);
+      vi.spyOn(this.load, "json").mockImplementation((key, url) =>
+        json(key, JSON.parse(readFileSync(assetPath(String(url)), "utf8"))),
+      );
+      super.preload();
+    }
+  }
+  const game = new Phaser.Game({
+    type: Phaser.HEADLESS,
+    width: 1024,
+    height: 768,
+    banner: false,
+    scene: LocalCottageTown,
+    audio: { noAudio: true },
+    loader: { imageLoadType: "HTMLImageElement" },
+  });
+  try {
+    await vi.waitFor(() => expect(scene?.townHub).toBeTruthy(), { timeout: 5000 });
+    game.loop.sleep();
+
+    const cottagePos = { map_key: "market_cottage", tile_x: 9, tile_y: 6, direction: "up" };
+    await scene.prepareMapAssets(cottagePos);
+    scene.changeMap(cottagePos);
+
+    // North wall gallery strip y=2 must be blocked, y=3 remains walkable, and exit arrow sits beneath player.
+    expect(scene.blocked(9, 2)).toBe(true);
+    expect(scene.blocked(9, 3)).toBe(false);
+    expect(scene.portalMarkers).toHaveLength(1);
+    expect(scene.portalMarkers[0]!.image.depth).toBe(1);
+    expect(scene.portalMarkers[0]!.image.depth).toBeLessThan(scene.player.depth);
+
+    // Indoor walk animation uses symmetric 4-frame stride cycle.
+    const upAnim = scene.anims.get("chara_0-3");
+    expect(upAnim?.frames.map((f) => Number(f.frame.name))).toEqual([9, 10, 11, 10]);
+
+    // Continuous multi-tile walk must NOT snap back to standing frame between tiles.
+    // Advance Date.now alongside game.headlessStep so Phaser's TweenManager and AnimationState both step deterministically.
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const stepLoop = (deltaMs: number) => {
+      now += deltaMs;
+      game.headlessStep(now, deltaMs);
+    };
+
+    const setFrameSpy = vi.spyOn(scene.player, "setFrame");
+    const observedFrames = new Set<number>();
+    state.pressed.add("w");
+    stepLoop(16);
+    expect(scene.tileY).toBe(5);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    expect(scene.player.anims.timeScale).toBe(1.25);
+    expect(setFrameSpy).not.toHaveBeenCalled();
+
+    // Advance across two full 96ms sprint tiles (y=6 -> 5 -> 4 -> 3) and verify stride frames progress smoothly.
+    for (let i = 0; i < 16; i += 1) {
+      stepLoop(16);
+      observedFrames.add(Number(scene.player.frame.name));
+    }
+    expect(scene.tileY).toBe(3);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    expect(setFrameSpy).not.toHaveBeenCalled();
+    expect([...observedFrames].sort((a, b) => a - b)).toEqual([9, 10, 11]);
+
+    // Let y=3 step finish and keep holding "w" against blocked north wall y=2:
+    // animation must stop cleanly, reset timeScale, and settle onto standing frame 10.
+    for (let i = 0; i < 10; i += 1) {
+      stepLoop(16);
+    }
+    expect(scene.tileY).toBe(3);
+    expect(scene.player.anims.isPlaying).toBe(false);
+    expect(scene.player.anims.timeScale).toBe(1);
+    expect(setFrameSpy).toHaveBeenLastCalledWith(10);
+
+    // Walk south once then pause: animation must stop and reset timeScale + standing frame.
+    state.pressed.clear();
+    state.pressed.add("s");
+    stepLoop(16);
+    expect(scene.tileY).toBe(4);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    setFrameSpy.mockClear();
+
+    state.paused = true;
+    stepLoop(16);
+    expect(scene.player.anims.isPlaying).toBe(false);
+    expect(scene.player.anims.timeScale).toBe(1);
+    expect(setFrameSpy).toHaveBeenLastCalledWith(1);
+  } finally {
+    game.destroy(true);
+    game.headlessStep(0, 0);
+  }
+}, 20_000);

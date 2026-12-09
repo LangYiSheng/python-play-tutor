@@ -939,6 +939,17 @@ def test_market_walkability_and_travel_guards(db: Session, client: TestClient, s
         json={"classroom_id": cid, "map_key": "market_cottage", "tile_x": 5, "tile_y": 7, "direction": "up"},
         headers=headers,
     ).status_code == 422
+    # North wall gallery row y=2 is non-walkable in market_cottage, while y=3 directly in front is walkable.
+    assert client.put(
+        "/api/world/position",
+        json={"classroom_id": cid, "map_key": "market_cottage", "tile_x": 9, "tile_y": 2, "direction": "up"},
+        headers=headers,
+    ).status_code == 422
+    assert client.put(
+        "/api/world/position",
+        json={"classroom_id": cid, "map_key": "market_cottage", "tile_x": 9, "tile_y": 3, "direction": "up"},
+        headers=headers,
+    ).status_code == 200
 
 
 def test_market_migration_downgrade_safety(tmp_path: Path, db: Session, student: dict, classroom: dict) -> None:

@@ -607,6 +607,7 @@ export function createTownScene(
         if (this.player.depth !== nextDepth) {
           this.player.setDepth(nextDepth);
         }
+        this.player.anims.timeScale = 1;
         this.player.anims.stop();
         this.player.setFrame(row * 3 + 1);
         this.playerVisuals?.resetTrail();
@@ -972,7 +973,10 @@ export function createTownScene(
 
       if (state.paused || isTextFocus(document.activeElement)) {
         this.path = [];
+        this.player.anims.timeScale = 1;
         this.player.anims.stop();
+        const row = DIRECTION_ROWS[this.direction] ?? 0;
+        this.player.setFrame(row * 3 + 1);
         return;
       }
       if (this.busy || this.transitioning) return;
@@ -1012,8 +1016,12 @@ export function createTownScene(
       this.direction =
         dy < 0 ? "UP" : dy > 0 ? "DOWN" : dx < 0 ? "LEFT" : "RIGHT";
       const row = DIRECTION_ROWS[this.direction]!;
-      this.player.setFrame(row * 3 + 1);
-      if (this.blocked(this.tileX + dx, this.tileY + dy)) return;
+      if (this.blocked(this.tileX + dx, this.tileY + dy)) {
+        this.player.anims.timeScale = 1;
+        this.player.anims.stop();
+        this.player.setFrame(row * 3 + 1);
+        return;
+      }
       this.tileX += dx;
       this.tileY += dy;
       this.busy = true;

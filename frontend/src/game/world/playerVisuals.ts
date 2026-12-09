@@ -195,6 +195,7 @@ export function ensureCharacterWalkAnims(
           { key: texKey, frame: row * 3 + 0 },
           { key: texKey, frame: row * 3 + 1 },
           { key: texKey, frame: row * 3 + 2 },
+          { key: texKey, frame: row * 3 + 1 },
         ],
         frameRate: 8,
         repeat: -1,

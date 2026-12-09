@@ -10,6 +10,7 @@ import type {
 export const COTTAGE_ROOM_MIN_X = 1;
 export const COTTAGE_ROOM_MAX_X = 16;
 export const COTTAGE_ROOM_MIN_Y = 2;
+export const COTTAGE_WALKABLE_MIN_Y = 3;
 export const COTTAGE_ROOM_MAX_Y = 12;
 export const COTTAGE_MAX_ITEMS = 40;
 
@@ -314,7 +315,12 @@ export function checkCottageWalkway(blockedCells: ReadonlySet<string>): boolean 
       { x: cur.x, y: cur.y + 1 },
     ];
     for (const next of neighbors) {
-      if (!isRoomCell(next.x, next.y)) continue;
+      if (
+        !isRoomCell(next.x, next.y) ||
+        next.y < COTTAGE_WALKABLE_MIN_Y
+      ) {
+        continue;
+      }
       const key = cellKey(next.x, next.y);
       if (blockedCells.has(key) || reached.has(key)) continue;
       reached.add(key);
