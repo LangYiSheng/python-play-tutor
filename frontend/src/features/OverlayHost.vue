@@ -2,17 +2,36 @@
   <div
     v-if="session.workspace"
     class="overlay-host game-workspace"
+    :class="{ 'is-cottage-editor': isCottageEditor }"
     role="dialog"
-    aria-modal="true"
-    :aria-label="session.workspace.kind === 'map' ? '地图工作区' : '游戏工作区'"
+    :aria-modal="isCottageEditor ? 'false' : 'true'"
+    :aria-label="
+      session.workspace.kind === 'map'
+        ? '地图工作区'
+        : isCottageEditor
+          ? '小屋装修模式'
+          : '游戏工作区'
+    "
   >
     <section
       ref="panel"
       class="workspace-shell"
-      :class="[`workspace-${session.workspace.kind}`, { 'workspace-compact': !['material', 'practice', 'arena', 'map', 'teleport'].includes(session.workspace.kind) }]"
+      :class="[
+        `workspace-${session.workspace.kind}`,
+        {
+          'workspace-compact': ![
+            'material',
+            'practice',
+            'arena',
+            'map',
+            'teleport',
+            'marketCottage',
+          ].includes(session.workspace.kind),
+        },
+      ]"
       tabindex="-1"
     >
-      <header class="workspace-topbar">
+      <header v-if="!isCottageEditor" class="workspace-topbar">
         <div class="game-workspace-title"><GameIcon :name="icon"/><h2>{{ title }}</h2></div>
         <div v-if="session.workspace.kind === 'practice'" id="practice-toolbar" class="practice-toolbar"></div>
         <div class="workspace-actions">
@@ -88,6 +107,35 @@
         v-else-if="session.workspace.kind === 'classroom'"
       /><SettingsPanel v-else-if="session.workspace.kind === 'settings'" />
       <DeveloperWorkspace v-else-if="session.workspace.kind === 'developer' && canUseDevTools(session.user)" />
+      <MarketTailorWorkspace
+        v-else-if="session.workspace.kind === 'marketTailor'"
+        @market-changed="emit('marketChanged', $event)"
+      />
+      <MarketPetsWorkspace
+        v-else-if="session.workspace.kind === 'marketPets'"
+        @market-changed="emit('marketChanged', $event)"
+      />
+      <MarketCottageWorkspace
+        v-else-if="session.workspace.kind === 'marketCottage'"
+        @market-changed="emit('marketChanged', $event)"
+        @close="close"
+      />
+      <MarketGalleryWorkspace
+        v-else-if="session.workspace.kind === 'marketGallery'"
+        :initial-tab="session.workspace.initialTab"
+        @market-changed="emit('marketChanged', $event)"
+      />
+      <MarketZenWorkspace
+        v-else-if="session.workspace.kind === 'marketZen'"
+        @market-changed="emit('marketChanged', $event)"
+      />
+      <MarketPlazaWorkspace
+        v-else-if="session.workspace.kind === 'marketPlaza'"
+        :initial-tab="session.workspace.initialTab"
+        @market-changed="emit('marketChanged', $event)"
+        @navigate-chapter="emit('navigateChapter', $event)"
+        @open-arena="emit('openArena')"
+      />
       <p v-else class="town-section" role="alert">当前功能不可用。</p>
     </section>
   </div>
@@ -110,6 +158,17 @@ import TeleportWorkspace from "./TeleportWorkspace.vue";
 import LibraryWorkspace from "./LibraryWorkspace.vue";
 import ClassroomPanel from "./ClassroomPanel.vue";
 import SettingsPanel from "./SettingsPanel.vue";
+import MarketTailorWorkspace from "./market/MarketTailorWorkspace.vue";
+import MarketPetsWorkspace from "./market/MarketPetsWorkspace.vue";
+import MarketCottageWorkspace from "./market/MarketCottageWorkspace.vue";
+import MarketGalleryWorkspace from "./market/MarketGalleryWorkspace.vue";
+import MarketZenWorkspace from "./market/MarketZenWorkspace.vue";
+import MarketPlazaWorkspace from "./market/MarketPlazaWorkspace.vue";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+  MarketWallet,
+} from "../shared/marketTypes";
 import { canUseDevTools } from "../shared/devTools";
 import { createWorkspaceSidebar, provideWorkspaceSidebar } from "../shared/workspaceSidebar";
 function lazyWorkspace(loader: () => Promise<{ default: Component }>) {
@@ -121,7 +180,13 @@ const TrainingArenaWorkspace = lazyWorkspace(() => import("./practice/TrainingAr
 const MapWorkspace = lazyWorkspace(() => import("./MapWorkspace.vue"));
 const DeveloperWorkspace = lazyWorkspace(() => import("./developer/DeveloperWorkspace.vue"));
 const session = useSession(),
-  emit = defineEmits<{ close: []; complete: [] }>(),
+  emit = defineEmits<{
+    close: [];
+    complete: [];
+    marketChanged: [payload: { wallet?: MarketWallet; appearance?: MarketAppearance; cottageDecor?: CottageDecorState }];
+    navigateChapter: [chapterId: number];
+    openArena: [];
+  }>(),
   panel = ref<HTMLElement>();
 const sidebar = createWorkspaceSidebar(() => panel.value), sidebarCollapsed = sidebar.collapsed;
 const practiceKind = ref("practice");
@@ -140,6 +205,7 @@ watch(
 );
 provideWorkspaceSidebar(sidebar);
 const hasSidebar = computed(() => session.workspace && ["material", "practice"].includes(session.workspace.kind));
+const isCottageEditor = computed(() => session.workspace?.kind === "marketCottage");
 watch(() => session.workspace?.kind, () => { sidebarCollapsed.value = false; subviewBack.value = null; }, { flush: "sync" });
 const titles = {
     material: "资料阅读",
@@ -151,6 +217,12 @@ const titles = {
     classroom: "我的班级",
     settings: "设置",
     developer: "开发工具",
+    marketTailor: "松荫衣装铺",
+    marketPets: "伴宠小院",
+    marketCottage: "小屋装修",
+    marketGallery: "学子展馆",
+    marketZen: "Python 之禅收藏馆",
+    marketPlaza: "松荫集广场看板",
   };
 function workspaceTitle(workspace?: Workspace) {
   if (!workspace) return "";
@@ -160,7 +232,7 @@ function workspaceTitle(workspace?: Workspace) {
 }
 const title = computed(() => session.workspace?.kind === "practice" && practiceKind.value === "assessment"
   ? "章节考试" : workspaceTitle(session.workspace));
-const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings" } as const;
+const icons = { teleport: "compass", taskList: "practice", material: "book", practice: "practice", arena: "infinity", journal: "journal", library: "book", map: "compass", classroom: "people", settings: "settings", developer: "settings", marketTailor: "sparkles", marketPets: "leaf", marketCottage: "building", marketGallery: "award", marketZen: "book", marketPlaza: "trophy" } as const;
 const icon = computed(() => icons[session.workspace!.kind]);
 const previousTitle = computed(() =>
   workspaceTitle(session.previousWorkspace),
@@ -217,6 +289,25 @@ useModalFocus(
     if (session.canGoBack) void back();
     else close();
   },
-  () => session.workspace?.kind !== "map",
+  () =>
+    session.workspace?.kind !== "map" &&
+    session.workspace?.kind !== "marketCottage",
 );
 </script>
+
+<style scoped>
+.overlay-host.is-cottage-editor {
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+
+.overlay-host.is-cottage-editor > .workspace-shell.workspace-marketCottage {
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  pointer-events: none;
+}
+</style>

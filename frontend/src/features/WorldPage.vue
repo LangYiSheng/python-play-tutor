@@ -75,7 +75,12 @@
       <DialogueLayer
         v-if="line" :line="line" @advance="advanceDialogue" @close="dismissDialogue"
         />
-      <OverlayHost @close="closeWorkspace" @complete="closeWorkspace"
+      <OverlayHost
+        @close="closeWorkspace"
+        @complete="closeWorkspace"
+        @market-changed="onMarketChanged"
+        @navigate-chapter="onNavigateChapterFromMarket"
+        @open-arena="onOpenArenaFromMarket"
     /></template>
     <section v-else-if="!loading" class="arrival-page">
 
@@ -115,6 +120,7 @@ import {
   nextTick,
   onMounted,
   onBeforeUnmount,
+  provide,
   ref,
   watch,
 } from "vue";
@@ -125,8 +131,17 @@ import DialogueLayer from "./DialogueLayer.vue";
 import OverlayHost from "./OverlayHost.vue";
 import GameIcon from "../shared/GameIcon.vue";
 import { useSession } from "../shared/session";
-import { api, notify } from "../shared/api";
-import type { NavigationRequest, Player, StoryDialogue } from "../shared/types";
+import { ApiError, api, notify } from "../shared/api";
+import { travelMarket } from "../shared/marketApi";
+import type { MarketChangedPayload, MarketTravelResponse } from "../shared/marketTypes";
+import type { NavigationRequest, Player, StoryDialogue, World } from "../shared/types";
+import { isMarketMap } from "../game/config/worldConfig";
+import {
+  clearActiveSceneSync,
+  syncActiveCottageDecor,
+  syncActivePlayerAppearance,
+} from "../game/world/activeSceneSync";
+import { clearUserCottageDrafts } from "../game/world/cottageEditorBridge";
 import { isTextFocus } from "../game/pathfinding";
 import {
   chapterStarSummary,
@@ -302,11 +317,25 @@ const traveling = ref(false);
 const chapterTasks = () => session.currentTaskChapter ? [session.currentTaskChapter] : [];
 let visit: { kind: TaskKind; before: TaskChapter[] } | undefined;
 let activeTalk: { kind: TaskKind; offer: boolean; offerTasks: boolean; offerArena: boolean; chatted: boolean } | undefined;
-let visitGeneration = 0, lineSequence = 0;
+let visitGeneration = 0, lineSequence = 0, marketTravelGeneration = 0;
+let pageUnmounted = false;
+watch(
+  () => session.user?.id,
+  (nextId, prevId) => {
+    if (prevId != null && nextId !== prevId) {
+      clearUserCottageDrafts(prevId);
+      clearActiveSceneSync();
+    }
+  },
+  { flush: "sync" },
+);
 watch([() => session.classroomId, () => session.user?.id, () => session.currentChapterId, () => session.resetBusy], () => {
   visitGeneration++; visit = undefined; activeTalk = undefined; line.value = undefined; busy.value = false;
 }, { flush: 'sync' });
-watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => { traveling.value = false; }, { flush: "sync" });
+watch([() => session.classroomId, () => session.user?.id, () => session.resetBusy], () => {
+  marketTravelGeneration++;
+  traveling.value = false;
+}, { flush: "sync" });
 function say(
   kind: TaskKind,
   text: string,
@@ -419,9 +448,12 @@ async function join() {
   }
 }
 async function logout() {
+  const uid = session.user?.id;
   try {
     await api.post("/auth/logout", {});
   } finally {
+    if (uid != null) clearUserCottageDrafts(uid);
+    clearActiveSceneSync();
     sessionStorage.removeItem("reborn-arrival");
     session.reset();
     await router.push("/");
@@ -446,11 +478,189 @@ async function guide(key: NavigationRequest) {
 function positionChanged(player: Player) {
   if (session.world) session.world.player = player;
 }
+watch(
+  () => session.world,
+  (world) => {
+    syncActivePlayerAppearance(
+      world?.appearance ?? world?.market?.appearance ?? null,
+    );
+    syncActiveCottageDecor(
+      world?.cottage_decor ?? world?.market?.cottage_decor ?? null,
+    );
+  },
+  { immediate: true },
+);
+
+async function handleMarketTravel(
+  direction: "enter" | "return",
+  options?: { chapterId?: number },
+): Promise<MarketTravelResponse | null> {
+  if (busy.value || traveling.value || session.resetBusy || pageUnmounted) return null;
+  const uid = session.user?.id;
+  const classroomId = session.classroomId;
+  if (!classroomId || !session.world) return null;
+  const generation = ++marketTravelGeneration;
+  const isTravelCurrent = () =>
+    !pageUnmounted &&
+    generation === marketTravelGeneration &&
+    session.user?.id === uid &&
+    session.classroomId === classroomId &&
+    !session.resetBusy;
+  busy.value = true;
+  try {
+    await canvas.value?.flushSaves();
+    if (!isTravelCurrent() || !session.world) return null;
+    const mapRevision =
+      session.world.chapter_map?.map_revision ??
+      session.world.player.map_revision;
+    const chapterId =
+      options?.chapterId ??
+      (direction === "enter" ? (session.currentChapterId ?? undefined) : undefined);
+    const result = await travelMarket(classroomId, direction, {
+      ...(mapRevision !== undefined ? { map_revision: mapRevision } : {}),
+      ...(chapterId !== undefined ? { chapter_id: chapterId } : {}),
+    });
+    if (!isTravelCurrent()) return null;
+    session.open(null);
+    line.value = undefined;
+    visit = undefined;
+    activeTalk = undefined;
+    session.world = result.world;
+    session.setMapPosition(result.player);
+    syncActivePlayerAppearance(
+      result.world.appearance ?? result.world.market?.appearance ?? null,
+    );
+    syncActiveCottageDecor(
+      result.world.cottage_decor ?? result.world.market?.cottage_decor ?? null,
+    );
+    return result;
+  } catch (failure) {
+    if (!isTravelCurrent()) return null;
+    notify(
+      failure instanceof Error
+        ? failure.message
+        : direction === "enter"
+          ? "暂时无法前往松荫集，请重试。"
+          : "暂时无法返回章节小镇，请重试。",
+    );
+    if (!(failure instanceof ApiError && failure.status < 500)) {
+      try {
+        const fresh = await api.get<World>(`/world?classroom_id=${classroomId}`);
+        if (isTravelCurrent()) {
+          session.world = fresh;
+          session.setMapPosition(fresh.player);
+          syncActivePlayerAppearance(
+            fresh.appearance ?? fresh.market?.appearance ?? null,
+          );
+          syncActiveCottageDecor(
+            fresh.cottage_decor ?? fresh.market?.cottage_decor ?? null,
+          );
+        }
+      } catch {
+        // Reconciliation is best-effort after an uncertain network/5xx failure.
+      }
+    }
+    return null;
+  } finally {
+    if (!pageUnmounted && generation === marketTravelGeneration) {
+      busy.value = false;
+    }
+  }
+}
+
+provide("marketTravel", handleMarketTravel);
+
+function onMarketChanged(payload: MarketChangedPayload) {
+  if (session.world) {
+    if (payload.wallet) {
+      session.world.wallet = payload.wallet;
+      if (session.world.market) session.world.market.wallet = payload.wallet;
+    }
+    if (payload.appearance) {
+      session.world.appearance = payload.appearance;
+      if (session.world.market) {
+        session.world.market.appearance = payload.appearance;
+      }
+    }
+    if (payload.cottageDecor) {
+      session.world.cottage_decor = payload.cottageDecor;
+      if (session.world.market) {
+        session.world.market.cottage_decor = payload.cottageDecor;
+      }
+    }
+  }
+  if (payload.appearance !== undefined) {
+    syncActivePlayerAppearance(payload.appearance);
+  }
+  if (payload.cottageDecor !== undefined) {
+    syncActiveCottageDecor(payload.cottageDecor);
+  }
+}
+
+async function onNavigateChapterFromMarket(chapterId: number) {
+  if (!session.isChapterUnlocked(chapterId)) {
+    notify(session.chapterLockReason(chapterId));
+    return;
+  }
+  if (isMarketMap(session.world?.player.map_key)) {
+    const result = await handleMarketTravel("return", { chapterId });
+    if (!result) return;
+    if (result.world.current_chapter_id !== chapterId) {
+      await guide({ target: "", chapterId, travelMode: "map_teleport" });
+    }
+    return;
+  }
+  await guide({ target: "", chapterId, travelMode: "map_teleport" });
+}
+
+function onOpenArenaFromMarket() {
+  session.open({
+    kind: "arena",
+    chapter_id: session.currentChapterId ?? undefined,
+  });
+}
+
 async function interact(target: string, type: "npc" | "object") {
   if (busy.value || session.workspace) return;
   if (type === "object") {
-    if (target === "teleport_shrine") session.open({ kind: "teleport" });
-    return;
+    switch (target) {
+      case "teleport_shrine":
+      case "market_shrine":
+        session.open({ kind: "teleport" });
+        return;
+      case "market_pet_yard":
+        session.open({ kind: "marketPets" });
+        return;
+      case "market_zen_stall":
+        session.open({ kind: "marketZen" });
+        return;
+      case "market_bounty_board":
+        session.open({ kind: "marketPlaza", initialTab: "bounty" });
+        return;
+      case "market_star_ranking":
+        session.open({ kind: "marketPlaza", initialTab: "ranking" });
+        return;
+      case "market_photo_wall":
+        session.open({ kind: "marketPlaza", initialTab: "photoWall" });
+        return;
+      case "market_tailor_counter":
+        session.open({ kind: "marketTailor" });
+        return;
+      case "market_academy_library":
+        session.open({ kind: "library", scope: "all" });
+        return;
+      case "market_academy_arena":
+        session.open({ kind: "arena" });
+        return;
+      case "market_cottage_decor":
+        session.open({ kind: "marketCottage" });
+        return;
+      case "market_cottage_frames":
+        session.open({ kind: "marketGallery", initialTab: "frames" });
+        return;
+      default:
+        return;
+    }
   }
   const kind = taskKinds.find(kind => taskRoles[kind].key === target);
   if (!kind) return;
@@ -499,6 +709,9 @@ onMounted(() => {
   window.addEventListener("keydown", worldShortcut);
 });
 onBeforeUnmount(() => {
+  pageUnmounted = true;
+  marketTravelGeneration++;
+  clearActiveSceneSync();
   unregisterRestart?.();
   window.removeEventListener("keydown", worldShortcut);
 });

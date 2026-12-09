@@ -91,6 +91,7 @@ async function canvas() {
     setRuntime: vi.fn(),
     setStageContext: vi.fn(),
     travelChapter: vi.fn(),
+    relocateWorld: vi.fn(),
     setPlayer: vi.fn(),
     direction: vi.fn(),
     interact: vi.fn(),
@@ -563,5 +564,77 @@ describe("world place titles", () => {
     expect(mapDebug.enabled).toBe(false);
     expect(mapDebug.telemetry).toBeNull();
     expect(wrapper.find(".world-debug-badge").exists()).toBe(false);
+  });
+
+  it("uses inline source fast-path for market transitions when idle, preserves saves on rejection, and chains guide after relocation", async () => {
+    const requestSpy = vi.spyOn(api, "request").mockResolvedValue(undefined);
+    const cottage = {
+      ...world(),
+      player: { map_key: "market_cottage", tile_x: 9, tile_y: 12, direction: "up" },
+    };
+    const postSpy = vi
+      .spyOn(api, "post")
+      .mockResolvedValueOnce({ player: cottage.player, world: cottage });
+
+    const session = useSession();
+    session.world = {
+      ...world(),
+      player: { map_key: "market_hub", tile_x: 38, tile_y: 17, direction: "up" },
+    };
+    const { callbacks, wrapper, handle } = await canvas();
+
+    // Idle save pump: inline source skips PUT /world/position and sends source_* inside POST /world/transition
+    const result = await callbacks.transition("market_cottage_door", {
+      map_key: "market_hub",
+      tile_x: 38,
+      tile_y: 17,
+      direction: "up",
+    });
+    expect(result).toEqual(cottage.player);
+    expect(requestSpy).not.toHaveBeenCalled();
+    expect(postSpy).toHaveBeenCalledWith("/world/transition", {
+      classroom_id: 1,
+      portal_id: "market_cottage_door",
+      source_map_key: "market_hub",
+      source_tile_x: 38,
+      source_tile_y: 17,
+      source_direction: "up",
+    });
+
+    // When a save is already in flight, transition waits for the save pump instead of skipping PUT
+    const pendingSave = deferred<void>();
+    requestSpy.mockReturnValueOnce(pendingSave.promise);
+    postSpy.mockRejectedValueOnce(new ApiError(422, "门未对准"));
+    callbacks.position({ map_key: "market_cottage", tile_x: 9, tile_y: 11, direction: "down" });
+    await flushPromises();
+    const pendingDoor = callbacks.transition("market_cottage_exit", {
+      map_key: "market_cottage",
+      tile_x: 9,
+      tile_y: 12,
+      direction: "down",
+    });
+    await flushPromises();
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    pendingSave.resolve();
+    expect(await pendingDoor).toBeNull();
+    expect(requestSpy).toHaveBeenCalledTimes(2);
+    expect(postSpy).toHaveBeenLastCalledWith("/world/transition", {
+      classroom_id: 1,
+      portal_id: "market_cottage_exit",
+    });
+
+    // Chaining guide() immediately after external relocation waits for relocateWorld() to finish first
+    const relocDone = deferred<void>();
+    vi.mocked(handle.relocateWorld!).mockReturnValueOnce(relocDone.promise);
+    session.world = {
+      ...world(),
+      player: { map_key: "market_hub", tile_x: 24, tile_y: 32, direction: "up" },
+    };
+    await nextTick();
+    (wrapper.vm as unknown as { guide(target: string): void }).guide("market_pet_yard");
+    expect(handle.guide).not.toHaveBeenCalled();
+    relocDone.resolve();
+    await flushPromises();
+    expect(handle.guide).toHaveBeenCalledWith("market_pet_yard");
   });
 });

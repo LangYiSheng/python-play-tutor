@@ -209,7 +209,7 @@ import type {
 import { useSession } from "../shared/session";
 import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
-import { getWorldMap, stageContextFor } from "../game/config/worldConfig";
+import { getWorldMap, isMarketMap, stageContextFor } from "../game/config/worldConfig";
 import { chapterMapSignature } from "../game/world/chapterMapRuntime";
 import { seasonForChapter } from "../game/world/transition/seasons";
 import type { TravelStatus } from "../game/world/transition/seasonalWindTransition";
@@ -406,6 +406,7 @@ function direction(key: string, down: boolean) {
   game?.direction(key, down);
 }
 let transitionTask: Promise<Player | null> = Promise.resolve(null);
+let activeRelocation: Promise<void> | null = null;
 async function drainSaves() {
   while (pumpingSaves || latestPendingPlayer) {
     const saving = drainSaveLoop;
@@ -891,16 +892,37 @@ onMounted(async () => {
       transition: (portalId, source) => {
         const task = (async () => {
         if (!currentContext()) return null;
-        const confirmStatus = await confirmSourcePosition(source);
-        if (confirmStatus === "relocated") {
-          return session.world ? { ...session.world.player, relocated: true } : null;
+        const sourceSnapshot = normalizePlayer(source);
+        const sourceKey = JSON.stringify(sourceSnapshot);
+        const inlineMarketSource =
+          isMarketMap(sourceSnapshot.map_key) &&
+          (!session.world || sourceSnapshot.map_key === session.world.player.map_key) &&
+          !lastSaveError &&
+          !pumpingSaves;
+        if (inlineMarketSource) {
+          if (rejectedSaveEpoch === worldEpoch && rejectedSaveKey === sourceKey) {
+            return null;
+          }
+        } else {
+          const confirmStatus = await confirmSourcePosition(source);
+          if (confirmStatus === "relocated") {
+            return session.world ? { ...session.world.player, relocated: true } : null;
+          }
+          if (confirmStatus !== "confirmed") return null;
         }
-        if (confirmStatus !== "confirmed") return null;
         try {
           const result = await api.post<WorldTransitionResponse>("/world/transition", {
             classroom_id: contextClassroomId,
             portal_id: portalId,
             ...currentChapterSyncMeta(),
+            ...(inlineMarketSource
+              ? {
+                  source_map_key: sourceSnapshot.map_key,
+                  source_tile_x: sourceSnapshot.tile_x,
+                  source_tile_y: sourceSnapshot.tile_y,
+                  source_direction: sourceSnapshot.direction,
+                }
+              : {}),
           });
           if (!currentContext()) return null;
           worldEpoch++;
@@ -1087,7 +1109,10 @@ watch(() => session.world, (world, prev) => {
     session.setMapPosition(world.player);
     if (game?.relocateWorld) {
       game.setStageContext(stageContext.value);
-      void game.relocateWorld(world);
+      const reloc = Promise.resolve(game.relocateWorld(world)).finally(() => {
+        if (activeRelocation === reloc) activeRelocation = null;
+      });
+      activeRelocation = reloc;
       return;
     }
   }
@@ -1158,8 +1183,26 @@ onBeforeUnmount(() => {
 watch(() => Boolean(props.welcomeDrift) && !preferences.reducedMotion, value => game?.setWelcomeDrift?.(value));
 function guide(request: NavigationRequest) {
   if (!currentContext() || props.paused || session.resetBusy) return;
-  root.value?.focus({ preventScroll: true });
-  game?.guide(request);
+  const expectedEpoch = worldEpoch;
+  const expectedMap = session.world?.player.map_key;
+  const runGuide = () => {
+    if (
+      !currentContext() ||
+      props.paused ||
+      session.resetBusy ||
+      worldEpoch !== expectedEpoch ||
+      (expectedMap && session.world?.player.map_key !== expectedMap)
+    ) {
+      return;
+    }
+    root.value?.focus({ preventScroll: true });
+    game?.guide(request);
+  };
+  if (activeRelocation) {
+    void activeRelocation.then(runGuide);
+    return;
+  }
+  runGuide();
 }
 defineExpose({ guide, travelChapter: (options: ChapterTravel) => game?.travelChapter(options), flushSaves });
 </script>
