@@ -1,6 +1,14 @@
-import Phaser from "phaser";
+import type Phaser from "phaser";
 import { applyDyePixels, isNeutralDyeSpec } from "../../shared/dyePixels";
 import type { MarketAppearance } from "../../shared/marketTypes";
+import { fromWorldCanvas } from "../pointerBoundary";
+import {
+  pickPetCelebrationLine,
+  pickPetEntryLine,
+  pickPetIdleLine,
+  pickPetTapLine,
+  type PetCelebrationEvent,
+} from "./petCopy";
 import type { WorldSceneSurface, WorldState } from "./types";
 
 const DIR_ROWS: Record<string, number> = {
@@ -70,36 +78,20 @@ const PET_DEFAULT_NAMES: Record<string, string> = {
   bird3: "金冠信雀",
 };
 
-const PET_ROOM_QUOTES: Record<string, readonly string[]> = {
-  mayor_hall: [
-    "稳住节奏，平时练过的都派得上用场！",
-    "镇长考场气氛好认真，我就在一旁陪你。",
-  ],
-  library: [
-    "书香真好闻，翻一页讲义就多一分底气。",
-    "慢慢看，把概念理顺最省力啦。",
-  ],
-  workshop: [
-    "每做对一道小题，思维就更锋利一点！",
-    "遇到卡壳别急，换个角度再读一遍题干。",
-  ],
-  arena: [
-    "写代码像搭积木，先跑通最小样例吧！",
-    "报错信息都是线索，我们一行一行看。",
-  ],
-  market_hub: [
-    "松荫集真热闹呀，风里都是松果香！",
-    "逛完集市别忘了回小屋看看摆设哦。",
-  ],
-  market_cottage: [
-    "回到自己的小屋最放松啦，暖烘烘的！",
-    "墙上的代码画框挂得真气派呀。",
-  ],
-};
-
-// Module-level cooldown across room transitions so pet chatter feels natural and never spammy.
+// Module-level cooldowns across room transitions so pet chatter feels warm and never spammy.
 let lastPetBubbleAt = 0;
-const PET_BUBBLE_COOLDOWN_MS = 22_000;
+let lastPetTapAt = 0;
+const PET_ENTRY_COOLDOWN_MS = 20_000;
+const PET_TAP_COOLDOWN_MS = 2_800;
+const PET_IDLE_DELAY_MS = 28_000;
+const PET_IDLE_COOLDOWN_MS = 35_000;
+const PET_HOP_DURATION_MS = 300;
+const PET_HOP_HEIGHT_PX = 5;
+
+export function resetPetInteractionTimers(): void {
+  lastPetBubbleAt = 0;
+  lastPetTapAt = 0;
+}
 
 export type AppearanceInput = MarketAppearance & {
   sprite_key?: string | null;
@@ -307,6 +299,13 @@ export class PlayerVisualsController {
   private petShadow: Phaser.GameObjects.Ellipse | null = null;
   private petRow = 0;
   private petKey: string | null = null;
+  private petBaseX = 0;
+  private petBaseY = 0;
+  private hopElapsedMs = 0;
+  private hopCyclesLeft = 0;
+  private idleElapsedMs = 0;
+  private lastPlayerX = Number.NaN;
+  private lastPlayerY = Number.NaN;
   private trail: { x: number; y: number }[] = [];
   private speechTimer?: Phaser.Time.TimerEvent;
   private readonly indoor: boolean;
@@ -383,6 +382,13 @@ export class PlayerVisualsController {
     if (this.petSprite && this.petSprite.scene) {
       const row = DIR_ROWS[this.scene.direction] ?? 0;
       this.petRow = row;
+      this.petBaseX = startX;
+      this.petBaseY = startY;
+      this.hopElapsedMs = 0;
+      this.hopCyclesLeft = 0;
+      this.idleElapsedMs = 0;
+      this.lastPlayerX = player.x;
+      this.lastPlayerY = player.y;
       this.petSprite.setPosition(startX, startY);
       this.petSprite.anims.stop();
       this.petSprite.setFrame(row * 3 + 1);
@@ -427,6 +433,10 @@ export class PlayerVisualsController {
 
     this.petKey = nextKey;
     this.petRow = row;
+    this.petBaseX = x;
+    this.petBaseY = y;
+    this.hopElapsedMs = 0;
+    this.hopCyclesLeft = 0;
     this.petShadow = this.scene.add
       .ellipse(x, y - 1, 9, 3, 0x1e3025, 0.22)
       .setDepth(0);
@@ -436,23 +446,123 @@ export class PlayerVisualsController {
       .setDepth(0);
     this.petSprite.setAlpha(this.dimAlpha);
     this.petShadow.setAlpha(0.22 * this.dimAlpha);
+    if (typeof this.petSprite.setInteractive === "function") {
+      this.petSprite.setInteractive({ useHandCursor: true });
+      this.petSprite.on(
+        "pointerdown",
+        fromWorldCanvas(this.scene.game?.canvas, () => {
+          this.petTap();
+        }),
+      );
+    }
     this.syncPetDepth();
   }
 
   private syncPetDepth(): void {
     if (!this.petSprite || !this.petSprite.scene) return;
-    const py = this.petSprite.y;
+    const py = this.petBaseY;
     const spriteDepth = this.indoor ? (py - 12) / 16 + 2.9 : py;
     const shadowDepth = this.indoor ? spriteDepth - 0.5 : py - 0.1;
     if (this.petSprite.depth !== spriteDepth) {
       this.petSprite.setDepth(spriteDepth);
     }
     if (this.petShadow && this.petShadow.scene) {
-      this.petShadow.setPosition(this.petSprite.x, py - 1);
+      this.petShadow.setPosition(this.petBaseX, py - 1);
       if (this.petShadow.depth !== shadowDepth) {
         this.petShadow.setDepth(shadowDepth);
       }
     }
+  }
+
+  private startHop(cycles = 1): void {
+    if (this.state.reducedMotion || cycles <= 0) return;
+    this.hopCyclesLeft = Math.max(this.hopCyclesLeft, cycles);
+    if (this.hopElapsedMs <= 0) {
+      this.hopElapsedMs = 0.01;
+    }
+  }
+
+  private currentHopOffset(delta: number): number {
+    if (this.state.reducedMotion || this.hopCyclesLeft <= 0) {
+      this.hopElapsedMs = 0;
+      this.hopCyclesLeft = 0;
+      return 0;
+    }
+    this.hopElapsedMs += Math.max(0, delta);
+    while (this.hopElapsedMs >= PET_HOP_DURATION_MS && this.hopCyclesLeft > 0) {
+      this.hopElapsedMs -= PET_HOP_DURATION_MS;
+      this.hopCyclesLeft -= 1;
+    }
+    if (this.hopCyclesLeft <= 0) {
+      this.hopElapsedMs = 0;
+      return 0;
+    }
+    const progress = this.hopElapsedMs / PET_HOP_DURATION_MS;
+    return Math.sin(progress * Math.PI) * PET_HOP_HEIGHT_PX;
+  }
+
+  private speakAbovePet(text: string, durationMs = 3600): void {
+    if (!text || !this.petSprite || !this.petSprite.scene) return;
+    const pet = this.petSprite;
+    const speaker = this.resolved.petName || "伴学小宠";
+    this.scene.showSpeech({
+      speaker,
+      text,
+      kind: "animal",
+      wx: this.petBaseX,
+      wy: this.petBaseY - 22,
+      durationMs,
+      follow: () => (pet.scene ? { wx: this.petBaseX, wy: this.petBaseY - 22 } : null),
+    });
+  }
+
+  private petTap(): void {
+    if (
+      this.state.destroyed ||
+      this.state.paused ||
+      this.scene.transitioning ||
+      !this.petSprite ||
+      !this.petSprite.scene ||
+      !this.petKey
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastPetTapAt < PET_TAP_COOLDOWN_MS) return;
+    lastPetTapAt = now;
+    lastPetBubbleAt = now;
+    this.idleElapsedMs = 0;
+    if (this.speechTimer) {
+      this.speechTimer.remove();
+      this.speechTimer = undefined;
+    }
+    this.startHop(1);
+    const line = pickPetTapLine(this.petKey);
+    this.speakAbovePet(line, 3200);
+  }
+
+  celebrate(event: PetCelebrationEvent): boolean {
+    if (
+      this.state.destroyed ||
+      this.state.paused ||
+      this.scene.transitioning ||
+      !this.petSprite ||
+      !this.petSprite.scene ||
+      !this.petKey
+    ) {
+      return false;
+    }
+    if (this.speechTimer) {
+      this.speechTimer.remove();
+      this.speechTimer = undefined;
+    }
+    const now = Date.now();
+    lastPetBubbleAt = now;
+    this.idleElapsedMs = 0;
+    this.startHop(event.kind === "chapter_clear" ? 2 : 1);
+    const line = pickPetCelebrationLine(event, this.petKey);
+    this.speakAbovePet(line, 4200);
+    return true;
   }
 
   private updatePet(delta: number): void {
@@ -469,8 +579,8 @@ export class PlayerVisualsController {
     }
 
     // Walk backward along player's trail to find point ~20px behind the player
-    let targetX = this.petSprite.x;
-    let targetY = this.petSprite.y;
+    let targetX = this.petBaseX;
+    let targetY = this.petBaseY;
     const followDist = 20;
     let acc = 0;
     let found = false;
@@ -493,24 +603,22 @@ export class PlayerVisualsController {
     }
 
     // If somehow too far (e.g., teleported), snap closer smoothly
-    const distToPlayer = Math.hypot(px - this.petSprite.x, py - this.petSprite.y);
+    const distToPlayer = Math.hypot(px - this.petBaseX, py - this.petBaseY);
     if (distToPlayer > 110) {
       this.resetTrail();
       return;
     }
 
-    const dx = targetX - this.petSprite.x;
-    const dy = targetY - this.petSprite.y;
+    const dx = targetX - this.petBaseX;
+    const dy = targetY - this.petBaseY;
     const dist = Math.hypot(dx, dy);
     const dt = Math.min(0.05, Math.max(0.001, delta / 1000));
 
     if (dist > 1.2 && !this.state.paused && !this.scene.transitioning) {
       const speed = Math.min(132, Math.max(46, dist * 4.5));
       const step = Math.min(dist, speed * dt);
-      this.petSprite.setPosition(
-        this.petSprite.x + (dx / dist) * step,
-        this.petSprite.y + (dy / dist) * step,
-      );
+      this.petBaseX += (dx / dist) * step;
+      this.petBaseY += (dy / dist) * step;
       const row =
         Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 2 : 1) : dy >= 0 ? 0 : 3;
       this.petRow = row;
@@ -526,7 +634,41 @@ export class PlayerVisualsController {
       this.petSprite.setFrame(this.petRow * 3 + 1);
     }
 
+    const hopOffset = this.currentHopOffset(delta);
+    this.petSprite.setPosition(this.petBaseX, this.petBaseY - hopOffset);
     this.syncPetDepth();
+
+    // Gentle low-frequency idle chatter when standing still in open world
+    if (this.state.paused || this.scene.transitioning || this.state.destroyed) {
+      this.idleElapsedMs = 0;
+      this.lastPlayerX = px;
+      this.lastPlayerY = py;
+      return;
+    }
+    const playerMoved =
+      Number.isNaN(this.lastPlayerX) ||
+      Math.hypot(px - this.lastPlayerX, py - this.lastPlayerY) >= 1.5;
+    this.lastPlayerX = px;
+    this.lastPlayerY = py;
+    if (playerMoved || dist > 1.2) {
+      this.idleElapsedMs = 0;
+      return;
+    }
+    this.idleElapsedMs += Math.max(0, delta);
+    if (this.idleElapsedMs >= PET_IDLE_DELAY_MS) {
+      this.idleElapsedMs = 0;
+      const now = Date.now();
+      if (now - lastPetBubbleAt >= PET_IDLE_COOLDOWN_MS) {
+        lastPetBubbleAt = now;
+        const line = pickPetIdleLine({
+          mapKey: this.scene.mapKey,
+          petKey: this.petKey,
+          phase: this.scene.atmosphere?.phase,
+          raining: this.scene.raining,
+        });
+        this.speakAbovePet(line, 3600);
+      }
+    }
   }
 
   private maybeSchedulePetBubble(): void {
@@ -535,16 +677,20 @@ export class PlayerVisualsController {
       this.speechTimer = undefined;
     }
     if (!this.petSprite || !this.petKey) return;
-    const quotes = PET_ROOM_QUOTES[this.scene.mapKey];
-    if (!quotes || !quotes.length) return;
     const now = Date.now();
-    if (now - lastPetBubbleAt < PET_BUBBLE_COOLDOWN_MS) return;
-    // Occasional gentle encouragement (~45% chance on room entry; zero LLM calls)
-    if (Math.random() > 0.45) return;
+    if (now - lastPetBubbleAt < PET_ENTRY_COOLDOWN_MS) return;
+    // Occasional gentle greeting (~55% chance on entering any area; zero LLM calls)
+    if (Math.random() > 0.55) return;
+
+    const line = pickPetEntryLine({
+      mapKey: this.scene.mapKey,
+      petKey: this.petKey,
+      phase: this.scene.atmosphere?.phase,
+      raining: this.scene.raining,
+    });
+    if (!line) return;
 
     lastPetBubbleAt = now;
-    const line = quotes[Math.floor(Math.random() * quotes.length)]!;
-    const speaker = this.resolved.petName || "伴学小宠";
     this.speechTimer = this.scene.time.delayedCall(650, () => {
       this.speechTimer = undefined;
       if (
@@ -556,16 +702,7 @@ export class PlayerVisualsController {
       ) {
         return;
       }
-      const pet = this.petSprite;
-      this.scene.showSpeech({
-        speaker,
-        text: line,
-        kind: "animal",
-        wx: pet.x,
-        wy: pet.y - 22,
-        durationMs: 3600,
-        follow: () => (pet.scene ? { wx: pet.x, wy: pet.y - 22 } : null),
-      });
+      this.speakAbovePet(line, 3600);
     });
   }
 

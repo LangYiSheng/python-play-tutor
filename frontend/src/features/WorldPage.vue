@@ -202,7 +202,9 @@ import {
   clearActiveSceneSync,
   syncActiveCottageDecor,
   syncActivePlayerAppearance,
+  triggerActivePetCelebration,
 } from "../game/world/activeSceneSync";
+import type { PetCelebrationEvent } from "../game/world/petCopy";
 import { clearUserCottageDrafts } from "../game/world/cottageEditorBridge";
 import { isTextFocus } from "../game/pathfinding";
 import {
@@ -618,6 +620,24 @@ function advanceDialogue(choice?: string) {
 }
 let knownClearedScope = "";
 const knownChapterCleared = new Map<number, boolean>();
+let knownTotalEarnedStars = 0;
+const pendingPetCelebration = ref<PetCelebrationEvent | null>(null);
+let petCelebrationTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearPetCelebrationTimer() {
+  if (petCelebrationTimer !== undefined) {
+    clearTimeout(petCelebrationTimer);
+    petCelebrationTimer = undefined;
+  }
+}
+
+function sumEarnedStars(chapters: readonly TaskChapter[]): number {
+  let total = 0;
+  for (const ch of chapters) {
+    total += chapterStarSummary(ch)?.earned ?? 0;
+  }
+  return total;
+}
 
 watch(
   () => [session.user?.id ?? null, session.classroomId ?? null, session.tasksLoaded, session.taskChapters] as const,
@@ -625,21 +645,30 @@ watch(
     if (uid == null || cid == null || !loaded) {
       knownClearedScope = "";
       knownChapterCleared.clear();
+      knownTotalEarnedStars = 0;
+      pendingPetCelebration.value = null;
+      clearPetCelebrationTimer();
       return;
     }
     const scope = `${uid}:${cid}`;
+    const totalStars = sumEarnedStars(chapters);
     if (knownClearedScope !== scope) {
       knownClearedScope = scope;
       knownChapterCleared.clear();
       for (const ch of chapters) {
         knownChapterCleared.set(ch.id, Boolean(chapterStarSummary(ch)?.chapterCleared));
       }
+      knownTotalEarnedStars = totalStars;
+      pendingPetCelebration.value = null;
+      clearPetCelebrationTimer();
       return;
     }
+    let newlyCleared = false;
     for (const ch of chapters) {
       const wasCleared = knownChapterCleared.get(ch.id);
       const nowCleared = Boolean(chapterStarSummary(ch)?.chapterCleared);
       if (wasCleared === false && nowCleared) {
+        newlyCleared = true;
         const nextChapter = session.orderedChapters.find(
           (item) =>
             item.order_index > ch.order_index &&
@@ -653,6 +682,32 @@ watch(
       }
       knownChapterCleared.set(ch.id, nowCleared);
     }
+    const starsDelta = totalStars - knownTotalEarnedStars;
+    knownTotalEarnedStars = totalStars;
+    if (newlyCleared) {
+      pendingPetCelebration.value = { kind: "chapter_clear" };
+    } else if (starsDelta > 0 && pendingPetCelebration.value?.kind !== "chapter_clear") {
+      pendingPetCelebration.value = {
+        kind: "star_gain",
+        starsGained: (pendingPetCelebration.value?.starsGained ?? 0) + starsDelta,
+      };
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [worldIdle, pendingPetCelebration],
+  ([idle, queued]) => {
+    clearPetCelebrationTimer();
+    if (!idle || !queued) return;
+    const event = queued;
+    petCelebrationTimer = setTimeout(() => {
+      petCelebrationTimer = undefined;
+      if (!worldIdle.value) return;
+      pendingPetCelebration.value = null;
+      triggerActivePetCelebration(event);
+    }, 280);
   },
   { immediate: true },
 );
@@ -1031,6 +1086,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   pageUnmounted = true;
   marketTravelGeneration++;
+  clearPetCelebrationTimer();
   clearActiveSceneSync();
   clearL2Timer();
   versionCheckController?.abort();

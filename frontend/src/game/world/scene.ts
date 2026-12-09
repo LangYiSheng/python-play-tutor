@@ -65,10 +65,16 @@ import {
   registerActiveSceneSync,
   syncActiveCottageDecor,
   syncActivePlayerAppearance,
+  triggerActivePetCelebration,
   unregisterActiveSceneSync,
 } from "./activeSceneSync";
+import type { PetCelebrationEvent } from "./petCopy";
 
-export { syncActiveCottageDecor, syncActivePlayerAppearance };
+export {
+  syncActiveCottageDecor,
+  syncActivePlayerAppearance,
+  triggerActivePetCelebration,
+};
 
 const DIRECTION_ROWS: Record<string, number> = {
   DOWN: 0,
@@ -228,6 +234,9 @@ export function createTownScene(
       }
       if (pendingSync.cottageDecor !== undefined) {
         state.cottageDecor = pendingSync.cottageDecor;
+      }
+      if (pendingSync.petCelebration) {
+        this.pendingPetCelebration = pendingSync.petCelebration;
       }
       const cleanupScene = () => {
         input.pluginEvents.off(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs);
@@ -423,6 +432,7 @@ export function createTownScene(
 
     private pendingAppearanceSync = false;
     private pendingCottageDecorSync = false;
+    private pendingPetCelebration: PetCelebrationEvent | null = null;
 
     setPlayerAppearance(appearance: MarketAppearance | null) {
       state.appearance = appearance;
@@ -451,6 +461,18 @@ export function createTownScene(
       this.cottageDecor?.render(decor);
     }
 
+    triggerPetCelebration(event: PetCelebrationEvent) {
+      if (state.destroyed) return;
+      if (this.transitioning || state.paused || !this.playerVisuals) {
+        this.pendingPetCelebration = event;
+        return;
+      }
+      this.pendingPetCelebration = null;
+      if (!this.playerVisuals.celebrate(event)) {
+        this.pendingPetCelebration = event;
+      }
+    }
+
     flushPendingVisualSync() {
       if (state.destroyed || this.transitioning) return;
       if (this.pendingAppearanceSync) {
@@ -464,6 +486,11 @@ export function createTownScene(
         if (this.mapKey === "market_cottage") {
           this.cottageDecor?.render(state.cottageDecor ?? null);
         }
+      }
+      if (this.pendingPetCelebration && !state.paused && this.playerVisuals) {
+        const queued = this.pendingPetCelebration;
+        this.pendingPetCelebration = null;
+        this.playerVisuals.celebrate(queued);
       }
     }
 

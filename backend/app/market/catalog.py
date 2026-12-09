@@ -37,14 +37,14 @@ DYES = [
     ("apricot_coral", "杏桃橘", 50, 12, 1.18, 1.06, "#e07b4f"),
 ]
 PETS = [
-    ("pet_fox", "fox1", "赤尾小狐", 180),
-    ("pet_cat_orange", "cat1", "橘纹书猫", 140),
-    ("pet_cat_ink", "cat3", "墨雪灵猫", 160),
-    ("pet_cat_calico", "cat_extra", "三花团子", 160),
-    ("pet_bunny_snow", "bunny1", "雪耳绒兔", 120),
-    ("pet_bunny_chestnut", "bunny2", "松栗小兔", 120),
-    ("pet_bird_jade", "bird1", "青羽翠雀", 140),
-    ("pet_bird_gold", "bird3", "金冠信雀", 200),
+    ("pet_fox", "fox1", "赤尾小狐", 180, "蓬松大尾巴总在风里晃，爱陪你钻研巧妙的代码写法。"),
+    ("pet_cat_orange", "cat1", "橘纹书猫", 140, "最喜欢趴在讲义旁晒暖阳，看你写题时会轻轻打呼噜。"),
+    ("pet_cat_ink", "cat3", "墨雪灵猫", 160, "步子轻巧又沉静，偏爱工整清爽的缩进和变量名。"),
+    ("pet_cat_calico", "cat_extra", "三花团子", 160, "软乎乎的粘人小跟班，一听见拿星就开心地蹭过来。"),
+    ("pet_bunny_snow", "bunny1", "雪耳绒兔", 120, "耳朵一动一动很认真，解出难题时会高兴得原地蹦跳。"),
+    ("pet_bunny_chestnut", "bunny2", "松栗小兔", 120, "元气满满的松果小管家，最期待和你一起装点学子小屋。"),
+    ("pet_bird_jade", "bird1", "青羽翠雀", 140, "落在肩旁清脆报喜，总在你敲完代码时第一个拍拍翅膀。"),
+    ("pet_bird_gold", "bird3", "金冠信雀", 200, "带着一点小神气的林间信使，专程为你见证每一次通关。"),
 ]
 SRW_PROPS = "/assets/pixel/props/super-retro-world/"
 FARMING_ATLAS = "/assets/pixel/tilesets/super-retro-world/farming_source.png"
@@ -140,7 +140,7 @@ TROPHIES = [
 
 CATALOG: dict[str, list[dict[str, Any]]] = {
     "outfits": [dict(id=i, name=n, price=p, sprite=s) for i, s, n, p in OUTFITS],
-    "pets": [dict(id=i, name=n, price=p, sprite=s) for i, s, n, p in PETS],
+    "pets": [dict(id=i, name=n, price=p, sprite=s, description=desc) for i, s, n, p, desc in PETS],
     "dyes": [dict(id=i, name=n, price=p, hue=h, sat=s, light=light, swatch=swatch) for i, n, p, h, s, light, swatch in DYES],
     "furniture": FURNITURE,
     "scrolls": ZEN_SCROLLS,
@@ -168,7 +168,7 @@ def catalog_payload(owned: set[str], titles: list[str], equipped_title: str | No
                 rows.append(dict(id=item_id, name=item["name"], price=item["price"], category=category,
                                  owned=False, description="", order_index=index))
                 continue
-            row = dict(item, category=category, owned=is_owned, description=item.get("condition", ""))
+            row = dict(item, category=category, owned=is_owned, description=item.get("description") or item.get("condition", ""))
             if group in ("outfits", "pets"):
                 folder = "characters" if group == "outfits" else "animals"
                 row.update(sprite_key=item["sprite"], sprite_url=f"{SPRITES}{folder}/{item['sprite']}.png", frame_width=16, frame_height=20)

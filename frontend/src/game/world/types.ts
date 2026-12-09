@@ -20,6 +20,7 @@ import type {
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type { PlayerVisualsController } from "./playerVisuals";
 import type { CottageDecorController } from "./cottageDecor";
+import type { PetCelebrationEvent } from "./petCopy";
 
 export interface TownCustomPropMeta {
   id: string;
@@ -321,6 +322,7 @@ export interface WorldSceneSurface extends Phaser.Scene {
   setPlayerAppearance?(appearance: MarketAppearance | null): void;
   setCottageDecor?(decor: CottageDecorState | null): void;
   refreshCottageDecor?(decor: CottageDecorState | null): void;
+  triggerPetCelebration?(event: PetCelebrationEvent): void;
   flushPendingVisualSync?(): void;
   waitForRender?(frames?: number): Promise<void>;
   prewarmChapterBundle?(p: NonNullable<ChapterTravelPreview["prewarm"]>): void;
