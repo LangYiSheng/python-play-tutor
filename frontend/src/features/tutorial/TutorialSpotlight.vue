@@ -1,5 +1,5 @@
 <template>
-  <Teleport :to="teleportTarget">
+  <Teleport :key="teleportTargetKey" :to="teleportTarget">
     <Transition name="tutorial-spotlight">
       <div
         v-if="visible && activeDisplay"
@@ -51,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { formatKeyText } from "../../../../shared/input/actions";
 import GameIcon from "../../shared/GameIcon.vue";
 import { useStudentPreferences } from "../../shared/studentPreferences";
@@ -103,16 +103,65 @@ const targetFound = ref(false);
 const targetRect = ref<TargetSnapshot | null>(null);
 const bubbleSize = ref({ width: 324, height: 132 });
 
-function resolveTeleportTarget(targetEl: HTMLElement | null): string | HTMLElement {
-  if (typeof document === "undefined") return "body";
-  if (document.fullscreenElement instanceof HTMLElement) {
+const portalElementKeys = new WeakMap<HTMLElement, number>();
+let nextPortalElementKey = 1;
+
+function getTeleportTargetKey(target: string | HTMLElement): string {
+  if (typeof target === "string") return `selector:${target}`;
+  let id = portalElementKeys.get(target);
+  if (id === undefined) {
+    id = nextPortalElementKey++;
+    portalElementKeys.set(target, id);
+  }
+  return `el:${id}`;
+}
+
+const teleportTargetKey = computed(() => getTeleportTargetKey(teleportTarget.value));
+
+function getActiveFullscreenRoot(): HTMLElement | null {
+  if (typeof document === "undefined" || typeof HTMLElement === "undefined") return null;
+  if (
+    document.fullscreenElement instanceof HTMLElement &&
+    document.fullscreenElement.isConnected
+  ) {
     return document.fullscreenElement;
   }
-  const container = targetEl?.closest<HTMLElement>(
-    '[data-fullscreen-active="true"], .workspace-shell, [aria-modal="true"]',
-  );
-  if (container && container.isConnected) {
-    return container;
+  const fallback = document.querySelector<HTMLElement>('[data-fullscreen-active="true"]');
+  return fallback && fallback.isConnected ? fallback : null;
+}
+
+function findDirectPortal(container: HTMLElement | null): HTMLElement | null {
+  if (!container || !container.isConnected || typeof HTMLElement === "undefined") return null;
+  for (const child of Array.from(container.children)) {
+    if (child instanceof HTMLElement && child.hasAttribute("data-tutorial-portal")) {
+      return child;
+    }
+  }
+  return null;
+}
+
+function resolveTeleportTarget(targetEl: HTMLElement | null): string | HTMLElement {
+  if (typeof document === "undefined" || typeof HTMLElement === "undefined") return "body";
+  const fullscreenRoot = getActiveFullscreenRoot();
+  if (fullscreenRoot) {
+    const portal = findDirectPortal(fullscreenRoot);
+    if (portal) return portal;
+    if (
+      document.fullscreenElement instanceof HTMLElement &&
+      document.fullscreenElement === fullscreenRoot
+    ) {
+      return fullscreenRoot;
+    }
+  }
+  let node: HTMLElement | null = targetEl;
+  while (node) {
+    if (
+      node.matches?.('[data-fullscreen-active="true"], .workspace-shell, [aria-modal="true"]')
+    ) {
+      const portal = findDirectPortal(node);
+      if (portal) return portal;
+    }
+    node = node.parentElement;
   }
   return "body";
 }
@@ -121,6 +170,7 @@ let unregister: (() => void) | null = null;
 let targetResizeObserver: ResizeObserver | null = null;
 let bubbleResizeObserver: ResizeObserver | null = null;
 let mutationObserver: MutationObserver | null = null;
+let fullscreenScopeObserver: MutationObserver | null = null;
 let observedTargetEl: HTMLElement | null = null;
 let boundClickTargetEl: HTMLElement | null = null;
 let rafId = 0;
@@ -146,12 +196,27 @@ function isJsdomEnvironment(): boolean {
   );
 }
 
+function isBlockedByFullscreenScope(): boolean {
+  const fullscreenRoot = getActiveFullscreenRoot();
+  if (!fullscreenRoot || targetSelectors.value.length === 0) return false;
+  return !targetSelectors.value.some((selector) =>
+    Boolean(fullscreenRoot.querySelector(selector)),
+  );
+}
+
 function syncRegistration() {
+  if (isUnmounted) return;
+  const blocked = !props.active || isBlockedByFullscreenScope();
+  if (blocked) {
+    unregister?.();
+    unregister = null;
+    myToken.value = null;
+    return;
+  }
   unregister?.();
   unregister = null;
   myToken.value = null;
 
-  if (!props.active) return;
   const reg = tutorialGuide.registerCandidate(props.moduleId, {
     priority: props.priority,
     variant: props.variant,
@@ -160,11 +225,44 @@ function syncRegistration() {
   unregister = reg.unregister;
 }
 
+function onFullscreenScopeChange() {
+  if (isUnmounted) return;
+  const shouldBeBlocked = !props.active || isBlockedByFullscreenScope();
+  const isRegistered = myToken.value !== null;
+  if (shouldBeBlocked === isRegistered) {
+    syncRegistration();
+  }
+  if (isActiveSlot.value) {
+    scheduleMeasure();
+  }
+}
+
 watch(
-  [() => props.moduleId, () => props.variant, () => props.priority, () => props.active],
+  [
+    () => props.moduleId,
+    () => props.variant,
+    () => props.priority,
+    () => props.active,
+    () => targetSelectors.value.join("\0"),
+  ],
   syncRegistration,
   { immediate: true, flush: "sync" },
 );
+
+onMounted(() => {
+  if (typeof document !== "undefined") {
+    document.addEventListener("fullscreenchange", onFullscreenScopeChange);
+  }
+  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+    fullscreenScopeObserver = new MutationObserver(onFullscreenScopeChange);
+    fullscreenScopeObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-fullscreen-active"],
+    });
+  }
+  onFullscreenScopeChange();
+});
 
 const isActiveSlot = computed(
   () =>
@@ -270,9 +368,10 @@ function findVisibleTarget(): { el: HTMLElement; rect: TargetSnapshot | null } |
   const jsdom = isJsdomEnvironment();
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+  const searchRoot: Document | HTMLElement = getActiveFullscreenRoot() ?? document;
 
   for (const selector of targetSelectors.value) {
-    const el = document.querySelector<HTMLElement>(selector);
+    const el = searchRoot.querySelector<HTMLElement>(selector);
     if (!el || !isElementVisible(el)) continue;
 
     const raw = el.getBoundingClientRect();
@@ -352,6 +451,13 @@ function measureNow() {
     detachTargetClick();
     targetFound.value = false;
     targetRect.value = null;
+    if (
+      typeof HTMLElement !== "undefined" &&
+      teleportTarget.value instanceof HTMLElement &&
+      !teleportTarget.value.isConnected
+    ) {
+      teleportTarget.value = "body";
+    }
     startMissingTargetPoll();
     return;
   }
@@ -431,6 +537,7 @@ watch(
     if (!active) {
       targetFound.value = false;
       targetRect.value = null;
+      teleportTarget.value = "body";
       return;
     }
     measureNow();
@@ -453,7 +560,15 @@ watch(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["data-tutorial-target", "hidden", "inert", "style", "class", "open"],
+        attributeFilter: [
+          "data-tutorial-target",
+          "data-fullscreen-active",
+          "hidden",
+          "inert",
+          "style",
+          "class",
+          "open",
+        ],
       });
     }
   },
@@ -589,9 +704,11 @@ function dismiss() {
     typeof document !== "undefined" &&
     Boolean(popoverEl.value && document.activeElement && popoverEl.value.contains(document.activeElement));
   const restoreHost =
+    getActiveFullscreenRoot() ??
     observedTargetEl?.closest<HTMLElement>(
       '[data-fullscreen-active="true"], .workspace-shell, [aria-modal="true"]',
-    ) ?? null;
+    ) ??
+    null;
   tutorialGuide.completeModule(props.moduleId);
   if (activeWasInside) {
     void nextTick(() => {
@@ -605,6 +722,11 @@ function dismiss() {
 onBeforeUnmount(() => {
   isUnmounted = true;
   measureGeneration++;
+  if (typeof document !== "undefined") {
+    document.removeEventListener("fullscreenchange", onFullscreenScopeChange);
+  }
+  fullscreenScopeObserver?.disconnect();
+  fullscreenScopeObserver = null;
   unregister?.();
   detachObservers();
 });

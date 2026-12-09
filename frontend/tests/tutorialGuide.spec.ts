@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { nextTick } from "vue";
+import { defineComponent, h, nextTick } from "vue";
 import {
   resolveTutorialDisplay,
   TUTORIAL_MODULE_MAP,
@@ -25,6 +25,8 @@ import ChapterGoals from "../src/features/ChapterGoals.vue";
 import OverlayHost from "../src/features/OverlayHost.vue";
 import FillCodeWorkbench from "../src/features/practice/FillCodeWorkbench.vue";
 import PracticeWorkspace from "../src/features/practice/PracticeWorkspace.vue";
+import LearningSplitLayout from "../src/features/support/LearningSplitLayout.vue";
+import { createWorkspaceSidebar, provideWorkspaceSidebar } from "../src/shared/workspaceSidebar";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import { makeChapterTask, makeTaskChapter } from "./chapterTaskFixtures";
 
@@ -33,9 +35,24 @@ vi.mock("../src/features/practice/monaco", async () => {
   return createFakeMonacoModule();
 });
 
-vi.mock("../src/features/learning/LessonWorkspace.vue", () => ({
-  default: { name: "LessonWorkspace", template: "<div class='stub-lesson-workspace' />" },
-}));
+vi.mock("../src/features/learning/LessonWorkspace.vue", async () => {
+  const { defineComponent: defComp, h: createVNode } = await import("vue");
+  return {
+    __esModule: true,
+    default: defComp({
+      name: "LessonWorkspace",
+      props: { materialId: { type: Number, default: 0 } },
+      setup(props) {
+        return () =>
+          createVNode(
+            "div",
+            { class: "stub-lesson-workspace", "data-material-id": String(props.materialId) },
+            `Lesson ${props.materialId}`,
+          );
+      },
+    }),
+  };
+});
 
 function mockRect(
   el: HTMLElement,
@@ -829,10 +846,13 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     const modal = document.createElement("section");
     modal.className = "workspace-shell";
     modal.setAttribute("aria-modal", "true");
+    const portal = document.createElement("div");
+    portal.setAttribute("data-tutorial-portal", "");
     const target = document.createElement("button");
     target.setAttribute("data-tutorial-target", "library-first-material");
     mockRect(target);
     modal.appendChild(target);
+    modal.appendChild(portal);
     document.body.appendChild(modal);
 
     const spot = mount(TutorialSpotlight, {
@@ -845,8 +865,335 @@ describe("useTutorialGuide store & full-chain UI integration", () => {
     });
     await flushPromises();
     await nextTick();
-    expect(modal.querySelector(".tutorial-spotlight-popover")).not.toBeNull();
+    expect(portal.querySelector(".tutorial-spotlight-popover")).not.toBeNull();
     spot.unmount();
+
+    // A bare container without an explicit [data-tutorial-portal] safely falls back to document.body.
+    portal.remove();
+    const fallbackSpot = mount(TutorialSpotlight, {
+      props: {
+        moduleId: "library_pick",
+        target: '[data-tutorial-target="library-first-material"]',
+        active: true,
+      },
+      attachTo: modal,
+    });
+    await flushPromises();
+    await nextTick();
+    expect(modal.querySelector(".tutorial-spotlight-popover")).toBeNull();
+    expect(document.body.querySelector(".tutorial-spotlight-popover")).not.toBeNull();
+    fallbackSpot.unmount();
     modal.remove();
+  });
+
+  it("switches from LibraryWorkspace to LessonWorkspace inside real OverlayHost without NotFoundError whether library_pick is active or dismissed first", async () => {
+    const session = useSession();
+    const prefs = useStudentPreferences();
+    session.user = { id: 1, name: "测试同学", student_id: "20260001", role: "student" };
+    session.classroomId = 2;
+    session.world = {
+      default_role: null,
+      player: { map_key: "town_hub", tile_x: 1, tile_y: 1, direction: "down" },
+      npcs: [],
+      flags: [],
+      unlocked_chapter_ids: [1],
+      chapters: [{ id: 1, order_index: 1, title: "第 1 章", available: true }],
+    };
+    session.taskChapters = [
+      makeTaskChapter({
+        id: 1,
+        order_index: 1,
+        title: "第 1 章",
+        tasks: [
+          makeChapterTask({
+            id: "reading:1:101",
+            kind: "reading",
+            material_id: 101,
+            title: "Python 起步",
+            completed: true,
+            stars: 3,
+            max_stars: 3,
+          }),
+        ],
+      }),
+    ];
+    prefs.userId = 1;
+    prefs.loaded = true;
+    prefs.tutorialVersions = {};
+
+    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
+      if (path.startsWith("/library")) {
+        return [
+          {
+            id: 101,
+            chapter_id: 1,
+            title: "Python 起步",
+            kind: "pdf",
+            status: "ready",
+            pages: [],
+          },
+          {
+            id: 102,
+            chapter_id: 1,
+            title: "变量与类型",
+            kind: "pdf",
+            status: "ready",
+            pages: [],
+          },
+        ] as never;
+      }
+      if (path.startsWith("/chapter-tasks")) {
+        return { chapters: session.taskChapters } as never;
+      }
+      return {} as never;
+    });
+
+    const vueErrors: unknown[] = [];
+    session.open({ kind: "library", scope: "chapter", chapter_id: 1 });
+    const host = mount(OverlayHost, {
+      attachTo: document.body,
+      global: {
+        config: {
+          errorHandler: (err) => {
+            vueErrors.push(err);
+          },
+        },
+      },
+    });
+
+    try {
+      await flushPromises();
+      await nextTick();
+
+      const shell = host.get(".workspace-shell").element as HTMLElement;
+      const portal = shell.querySelector<HTMLElement>(":scope > [data-tutorial-portal]");
+      expect(portal).not.toBeNull();
+      expect(shell.classList.contains("workspace-compact")).toBe(true);
+      expect(portal!.querySelector('[data-tutorial-module="library_pick"]')).not.toBeNull();
+
+      // Path A: click material card directly while library_pick is active in the portal
+      await host.get('[data-tutorial-target="library-first-material"]').trigger("click");
+      await vi.waitFor(() => {
+        expect(host.find(".stub-lesson-workspace").exists()).toBe(true);
+      });
+      await flushPromises();
+      await nextTick();
+
+      expect(vueErrors).toEqual([]);
+      expect(shell.classList.contains("workspace-material")).toBe(true);
+      expect(shell.classList.contains("workspace-compact")).toBe(false);
+      expect(host.find(".stub-lesson-workspace").exists()).toBe(true);
+      expect(host.get(".stub-lesson-workspace").attributes("data-material-id")).toBe("101");
+
+      // Material A -> Material B replace inside the same OverlayHost
+      session.replace({ kind: "material", material_id: 102, chapter_id: 1 });
+      await flushPromises();
+      await nextTick();
+      expect(vueErrors).toEqual([]);
+      expect(host.get(".stub-lesson-workspace").attributes("data-material-id")).toBe("102");
+
+      // Round-trip back to LibraryWorkspace restores compact class cleanly
+      await host.get(".workspace-back").trigger("click");
+      await flushPromises();
+      await nextTick();
+      expect(vueErrors).toEqual([]);
+      expect(shell.classList.contains("workspace-library")).toBe(true);
+      expect(shell.classList.contains("workspace-compact")).toBe(true);
+
+      // Path B: reset library_pick, dismiss bubble first, THEN click material card
+      prefs.tutorialVersions = {};
+      await flushPromises();
+      await nextTick();
+      expect(portal!.querySelector('[data-tutorial-module="library_pick"]')).not.toBeNull();
+      const dismissBtn = portal!.querySelector<HTMLButtonElement>(".tutorial-spotlight-dismiss");
+      expect(dismissBtn).not.toBeNull();
+      dismissBtn!.click();
+      await flushPromises();
+      await nextTick();
+
+      await host.get('[data-tutorial-target="library-first-material"]').trigger("click");
+      await flushPromises();
+      await nextTick();
+      expect(vueErrors).toEqual([]);
+      expect(shell.classList.contains("workspace-material")).toBe(true);
+      expect(shell.classList.contains("workspace-compact")).toBe(false);
+      expect(host.find(".stub-lesson-workspace").exists()).toBe(true);
+    } finally {
+      host.unmount();
+    }
+  });
+
+  it("switches away from multi-spotlight QuestJournal inside real OverlayHost without NotFoundError", async () => {
+    const session = useSession();
+    const prefs = useStudentPreferences();
+    session.user = { id: 1, name: "测试同学", student_id: "20260001", role: "student" };
+    session.classroomId = 2;
+    session.taskChapters = [
+      makeTaskChapter({
+        id: 1,
+        order_index: 1,
+        title: "第 1 章",
+        tasks: [
+          makeChapterTask({
+            id: "r1",
+            kind: "reading",
+            material_id: 101,
+            title: "Python 起步",
+            stars: 0,
+            max_stars: 3,
+          }),
+        ],
+      }),
+    ];
+    prefs.userId = 1;
+    prefs.loaded = true;
+    prefs.tutorialVersions = {};
+
+    const vueErrors: unknown[] = [];
+    session.open({ kind: "journal", chapter_id: 1 });
+    const host = mount(OverlayHost, {
+      attachTo: document.body,
+      global: {
+        config: {
+          errorHandler: (err) => {
+            vueErrors.push(err);
+          },
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      await nextTick();
+      const portal = host.get(".workspace-shell > [data-tutorial-portal]").element as HTMLElement;
+      expect(portal.querySelector('[data-tutorial-module="journal"]')).not.toBeNull();
+
+      // Dismiss first spotlight so the second QuestJournal spotlight (journal_guide) also mounts into the portal
+      portal.querySelector<HTMLButtonElement>(".tutorial-spotlight-dismiss")?.click();
+      await flushPromises();
+      await nextTick();
+      expect(portal.querySelector('[data-tutorial-module="journal_guide"]')).not.toBeNull();
+
+      // Now switch workspace to material inside the same OverlayHost
+      session.navigate({ kind: "material", material_id: 101, chapter_id: 1 });
+      await flushPromises();
+      await nextTick();
+      expect(vueErrors).toEqual([]);
+      expect(host.html()).toContain("stub-lesson-workspace");
+      expect(host.get(".workspace-shell").classes()).toContain("workspace-material");
+      expect(host.find(".stub-lesson-workspace").exists()).toBe(true);
+    } finally {
+      host.unmount();
+    }
+  });
+
+  it("scopes targets and portal into LearningSplitLayout during fullscreen, hides outer topbar spotlights, and survives sidebar collapse", async () => {
+    const prefs = useStudentPreferences();
+    prefs.userId = 1;
+    prefs.loaded = true;
+    prefs.tutorialVersions = {};
+
+    const vueErrors: unknown[] = [];
+    const Harness = defineComponent({
+      props: {
+        fullscreen: { type: Boolean, default: true },
+        collapsed: { type: Boolean, default: true },
+      },
+      setup(props) {
+        const sidebar = createWorkspaceSidebar(() => document.body);
+        sidebar.collapsed.value = props.collapsed;
+        provideWorkspaceSidebar(sidebar);
+        return { sidebar };
+      },
+      render() {
+        return h("section", { class: "workspace-shell", "aria-modal": "true" }, [
+          h("header", { class: "workspace-topbar" }, [
+            h("button", {
+              id: "outer-expand",
+              "data-tutorial-target": "sidebar-expand",
+            }, "外层展开"),
+            h("button", {
+              id: "outer-goal-done",
+              "data-tutorial-target": "goal-completed-btn",
+            }, "目标已完成"),
+          ]),
+          h(
+            LearningSplitLayout,
+            {
+              "data-fullscreen-active": this.fullscreen ? "true" : undefined,
+            },
+            {
+              default: () => [
+                h("div", { class: "lesson-content" }, [
+                  h("button", {
+                    id: "inner-expand",
+                    "data-tutorial-target": "sidebar-expand",
+                  }, "全屏展开"),
+                ]),
+                h(TutorialSpotlight, {
+                  moduleId: "reading",
+                  target: '[data-tutorial-target="sidebar-expand"]',
+                  active: true,
+                }),
+              ],
+            },
+          ),
+          h(TutorialSpotlight, {
+            moduleId: "goal_done_reading",
+            target: '[data-tutorial-target="goal-completed-btn"]',
+            active: true,
+          }),
+          h("div", { class: "tutorial-portal", "data-tutorial-portal": "" }),
+        ]);
+      },
+    });
+
+    const wrapper = mount(Harness, {
+      attachTo: document.body,
+      global: {
+        config: {
+          errorHandler: (err) => {
+            vueErrors.push(err);
+          },
+        },
+      },
+    });
+    try {
+      mockRect(wrapper.get("#outer-expand").element as HTMLElement, {
+        top: 16, left: 600, right: 700, bottom: 48, width: 100, height: 32,
+      });
+      mockRect(wrapper.get("#outer-goal-done").element as HTMLElement, {
+        top: 16, left: 720, right: 860, bottom: 48, width: 140, height: 32,
+      });
+      mockRect(wrapper.get("#inner-expand").element as HTMLElement, {
+        top: 24, left: 900, right: 1000, bottom: 56, width: 100, height: 32,
+      });
+
+      await flushPromises();
+      await nextTick();
+
+      const layoutPortal = wrapper.get(".learning-layout > [data-tutorial-portal]").element as HTMLElement;
+      const shellPortal = wrapper.get(".workspace-shell > [data-tutorial-portal]").element as HTMLElement;
+      // Fullscreen active: reading spotlight mounts inside LearningSplitLayout's dedicated portal,
+      // and outer topbar goal_done_reading is suppressed until exiting fullscreen.
+      expect(layoutPortal.querySelector('[data-tutorial-module="reading"]')).not.toBeNull();
+      expect(shellPortal.querySelector('[data-tutorial-module="goal_done_reading"]')).toBeNull();
+
+      // Toggling sidebar divider v-if inside LearningSplitLayout while spotlight is active throws no errors
+      wrapper.vm.sidebar.collapsed.value = false;
+      await flushPromises();
+      await nextTick();
+      expect(wrapper.find(".learning-divider").exists()).toBe(true);
+      expect(vueErrors).toEqual([]);
+
+      // Dismiss reading spotlight and exit fullscreen -> outer topbar goal_done_reading activates in shell portal
+      layoutPortal.querySelector<HTMLButtonElement>(".tutorial-spotlight-dismiss")?.click();
+      await wrapper.setProps({ fullscreen: false });
+      await flushPromises();
+      await nextTick();
+      expect(shellPortal.querySelector('[data-tutorial-module="goal_done_reading"]')).not.toBeNull();
+      expect(vueErrors).toEqual([]);
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

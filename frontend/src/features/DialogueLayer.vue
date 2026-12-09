@@ -49,6 +49,7 @@
       :complete-on-target-click="true"
       :active="Boolean(!typing && (line?.choices?.length ?? 0) > 0)"
     />
+    <div class="tutorial-portal" data-tutorial-portal></div>
   </div>
 </template>
 <script setup lang="ts">
@@ -177,6 +178,14 @@ onBeforeUnmount(() => {
 
 <style scoped src="./world/dialogueUi.css"></style>
 <style>
+.dialogue-layer > .tutorial-portal {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
 html[data-reduced-motion="true"] .dialogue-layer .dialogue-actions {
   animation: none;
 }

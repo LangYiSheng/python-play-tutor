@@ -90,6 +90,7 @@
       /><SettingsPanel v-else-if="session.workspace.kind === 'settings'" />
       <DeveloperWorkspace v-else-if="session.workspace.kind === 'developer' && canUseDevTools(session.user)" />
       <p v-else class="town-section" role="alert">当前功能不可用。</p>
+      <div class="tutorial-portal" data-tutorial-portal></div>
     </section>
     <TutorialSpotlight
       v-if="goalDoneModuleId"
