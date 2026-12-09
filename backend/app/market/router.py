@@ -6,13 +6,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy.orm import Session
 
+from app import assistant_settings
 from app.auth import current_user
 from app.course_content.access import authorize_classroom
 from app.db import get_db
 from app.market import service
-from app.market.models import CottageCodeFrame
+from app.market.catalog import CATALOG
+from app.market.models import CottageCodeFrame, UserMarketProfile
+from app.market.pet_name import moderate_pet_name, parse_pet_name
 from app.models import User
-from app.teaching.world.fixed import ChapterWorld, load_chapter_world
+from app.teaching.world.fixed import ChapterWorld, load_chapter_world, resolve_chapter_world
 
 router = APIRouter(prefix="/market", tags=["market"])
 Database = Annotated[Session, Depends(get_db)]
@@ -113,8 +116,32 @@ def purchase(body: PurchaseInput, db: Database, user: Viewer) -> dict[str, Any]:
 
 @router.post("/appearance")
 def appearance(body: AppearanceInput, db: Database, user: Viewer) -> dict[str, Any]:
+    fields = body.model_dump(exclude_unset=True, exclude={"classroom_id"})
+    if "pet_name_statement" in fields:
+        if user.role != "student":
+            raise HTTPException(403, "请使用学生或教师体验身份进入松荫集")
+        parsed_name = parse_pet_name(fields["pet_name_statement"])
+        room = authorize_classroom(db, user, body.classroom_id)
+        preview_state = resolve_chapter_world(db, user, room, None)
+        service.require_unlocked(preview_state)
+        profile = db.get(UserMarketProfile, (user.id, room.id))
+        target_pet = fields["pet_id"] if "pet_id" in fields else (profile.pet_id if profile else None)
+        if not target_pet:
+            raise HTTPException(422, "请先选一只伴宠")
+        if "pet_id" in fields and (
+            target_pet not in service.owned_items(preview_state)
+            or not any(item["id"] == target_pet for item in CATALOG["pets"])
+        ):
+            raise HTTPException(422, "请先选用已拥有的对应商品")
+        if profile is None or profile.pet_name != parsed_name:
+            # Release any read transaction before the outbound moderation request.
+            config = assistant_settings.configuration(db)
+            db.rollback()
+            moderate_pet_name(parsed_name, config)
+        fields.pop("pet_name_statement")
+        fields["pet_name"] = parsed_name
     state = learner(db, user, body.classroom_id)
-    service.change_appearance(state, body.model_dump(exclude_unset=True, exclude={"classroom_id"}))
+    service.change_appearance(state, fields)
     return finish(state)
 
 

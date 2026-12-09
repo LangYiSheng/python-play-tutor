@@ -380,6 +380,9 @@ def change_appearance(state: ChapterWorld, fields: Mapping[str, Any]) -> None:
         if not changes.get("pet_id", profile.pet_id if profile else None):
             raise HTTPException(422, "请先选一只伴宠")
         changes["pet_name"] = parse_pet_name(changes.pop("pet_name_statement"))
+    elif "pet_name" in changes:
+        if not changes.get("pet_id", profile.pet_id if profile else None):
+            raise HTTPException(422, "请先选一只伴宠")
     if "photo_wall_visible" in changes:
         if changes["photo_wall_visible"] is None:
             raise HTTPException(422, "请选择是否加入合影墙")

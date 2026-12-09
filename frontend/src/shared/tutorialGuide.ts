@@ -165,7 +165,7 @@ export const TUTORIAL_MODULES: readonly TutorialModuleDefinition[] = [
     id: "market_pets",
     title: "伴宠小院",
     version: 1,
-    body: "可以用松果领养可爱的随行伴宠并切换出战；领养后在下方用 Python 赋值语句（如 pet_name = \"小松\"）就能给它起名。",
+    body: "可以用松果领养可爱的随行伴宠并切换出战；领养后在下方用 Python 赋值语句（如 name = \"团子\"）就能给它起名。",
   },
   {
     id: "market_zen",

@@ -2,10 +2,12 @@
 import ast
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 from threading import Barrier
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -13,12 +15,13 @@ from PIL import Image
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app import assistant_settings
 from app.chapter_maps import geometry
 from app.chapter_tasks.stars import save_best
-from app.market import service
+from app.market import router as market_router, service
 from app.market.catalog import CATALOG
 from app.market.models import CottageLayout, CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile
-from app.market.pet_name import parse_pet_name
+from app.market.pet_name import clear_moderation_cache, parse_pet_name
 from app.models import (
     Activity, AssessmentAttempt, Chapter, ChapterProgressState, ChapterRelease, Classroom, Membership, PlayerPosition, Question,
     Submission, TaskStarBest, User, now,
@@ -70,8 +73,11 @@ def test_star_gain_and_reconciliation(db: Session, client: TestClient, classroom
     assert db.scalar(select(func.count()).select_from(CurrencyLedger)) == 6
 
 
-def test_lock_purchase_appearance_cottage_and_scrolls(db: Session, client: TestClient, classroom: dict, student: dict) -> None:
+def test_lock_purchase_appearance_cottage_and_scrolls(
+    db: Session, client: TestClient, classroom: dict, student: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     uid, cid, headers = student["id"], classroom["id"], student["headers"]
+    monkeypatch.setattr(market_router, "moderate_pet_name", lambda name, config: None)
 
     def post(route: str, **fields: Any) -> Any:
         return client.post("/api/" + route, headers=headers, json={"classroom_id": cid, **fields})
@@ -119,6 +125,7 @@ def test_lock_purchase_appearance_cottage_and_scrolls(db: Session, client: TestC
     ("name = ''", "12"), ("name = 'abcdefghijklm'", "12"), ("name = 'a\\nb'", "控制字符"),
     ("name = 'a\\0b'", "控制字符"), ("name = f'{1}'", "引号"), ("name = str(1)", "引号"),
     ("name = a = '团子'", "一条"), ("name = '团子'; pass", "一条"),
+    ("name = '团子😀'", "仅支持"), ("name = '<b>团子</b>'", "仅支持"),
 ])
 def test_invalid_literal_pet_names(statement: str, detail: str) -> None:
     with pytest.raises(HTTPException) as error:
@@ -1018,3 +1025,111 @@ def test_chapter_tasks_returns_synced_wallet_idempotently(
     assert teacher_resp.status_code == 200, teacher_resp.text
     assert teacher_resp.json().get("wallet") is None
     assert db.scalar(select(func.count()).select_from(CurrencyLedger).filter_by(user_id=teacher["id"], classroom_id=cid)) == 0
+
+
+def test_pet_name_llm_moderation_allow_reject_cache_and_fail_closed(
+    db: Session, client: TestClient, classroom: dict, student: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid, cid, headers = student["id"], classroom["id"], student["headers"]
+    clear_moderation_cache()
+    calls: list[dict[str, Any]] = []
+    outcomes: list[Any] = []
+
+    class FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> "FakeClient":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def post(self, url: str, *, headers: dict[str, str], json: dict[str, Any]) -> Any:
+            calls.append({"url": url, "headers": headers, "json": json})
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            status_code, body = outcome
+            return httpx.Response(status_code, json=body) if isinstance(body, dict) else httpx.Response(status_code, text=body)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+
+    def post_appearance(**fields: Any) -> Any:
+        return client.post("/api/market/appearance", headers=headers, json={"classroom_id": cid, **fields})
+
+    # Locked student cannot invoke LLM moderation.
+    db.add(Activity(id="mod-lock-boss", chapter_id=179, kind="assessment", title="测验", content={"published": True}))
+    db.commit()
+    assert post_appearance(pet_name_statement='name = "团子"').status_code == 403
+    assert len(calls) == 0
+
+    mark_first_chapter_cleared(db, uid, cid)
+    add_stars(db, uid, cid, tasks=10)
+    db.add(UserMarketItem(user_id=uid, classroom_id=cid, item_id="pet_bunny_snow", quantity=1))
+    db.commit()
+
+    # Student without an equipped/selected pet is rejected with 422 before calling LLM.
+    assert post_appearance(pet_name_statement='name = "团子"').status_code == 422
+    assert len(calls) == 0
+
+    # Equipping a pet without naming does NOT require LLM configuration.
+    monkeypatch.setattr(
+        assistant_settings,
+        "configuration",
+        lambda _db=None, **kw: {"base_url": "https://llm.example/v1", "api_key": "", "model": ""},
+    )
+    assert post_appearance(pet_id="pet_bunny_snow").status_code == 200
+    assert len(calls) == 0
+
+    # Unconfigured LLM fails closed with 503 when attempting to set a pet name.
+    unconfigured = post_appearance(pet_name_statement='name = "团子"')
+    assert unconfigured.status_code == 503 and "未配置" in unconfigured.json()["detail"]
+    assert len(calls) == 0
+
+    # Configure LLM and verify allowed name -> 200, JSON data isolation, and cache reuse.
+    monkeypatch.setattr(
+        assistant_settings,
+        "configuration",
+        lambda _db=None, **kw: {"base_url": "https://llm.example/v1/", "api_key": "sk-test", "model": "fast-chat"},
+    )
+    outcomes.append((200, {"choices": [{"message": {"content": '{"ok": true}'}}]}))
+    ok_resp = post_appearance(pet_name_statement='name = "Mochi"')
+    assert ok_resp.status_code == 200, ok_resp.text
+    assert ok_resp.json()["appearance"]["pet_name"] == "Mochi"
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://llm.example/v1/chat/completions"
+    assert calls[0]["headers"] == {"Authorization": "Bearer sk-test"}
+    assert "reasoning_effort" not in calls[0]["json"]
+    assert json.loads(calls[0]["json"]["messages"][1]["content"]) == {"pet_name": "Mochi"}
+
+    # Resubmitting identical name skips moderation completely (0 new calls).
+    assert post_appearance(pet_name_statement='name = "Mochi"').status_code == 200
+    assert len(calls) == 1
+
+    # Case/NFKC equivalent name hits LRU cache (0 new calls).
+    assert post_appearance(pet_name_statement='name = "mochi"').status_code == 200
+    assert len(calls) == 1
+
+    # Blocked name returns 422 friendly message (including markdown-fenced JSON) and caches rejection.
+    outcomes.append((200, {"choices": [{"message": {"content": '```json\n{"ok": false}\n```'}}]}))
+    blocked = post_appearance(pet_name_statement='name = "坏蛋名字"')
+    assert blocked.status_code == 422 and "友善可爱" in blocked.json()["detail"]
+    assert len(calls) == 2
+    assert post_appearance(pet_name_statement='name = "坏蛋名字"').status_code == 422
+    assert len(calls) == 2
+
+    # Transient timeout / HTTP 500 / malformed JSON fail closed with 503 and are NOT cached.
+    outcomes.extend([
+        httpx.ReadTimeout("timeout"),
+        (500, {"error": "server error"}),
+        (200, {"choices": [{"message": {"content": "not-json"}}]}),
+        (200, {"choices": [{"message": {"content": '{"ok": "yes"}'}}]}),
+        (200, {"choices": [{"message": {"content": '{"ok": true}'}}]}),
+    ])
+    for _ in range(4):
+        assert post_appearance(pet_name_statement='name = "糯米团"').status_code == 503
+    recovered = post_appearance(pet_name_statement='name = "糯米团"')
+    assert recovered.status_code == 200 and recovered.json()["appearance"]["pet_name"] == "糯米团"
+    assert len(calls) == 7
+    clear_moderation_cache()
