@@ -13,9 +13,11 @@ import httpx
 
 ALLOWED_PET_NAME_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9 _·\-~]+$")
 JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")
-MODERATION_TIMEOUT = httpx.Timeout(6.0, connect=3.0)
+MODERATION_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
+MODERATION_MAX_TOKENS = 512
 MODERATION_CACHE_MAX = 512
 REJECT_MESSAGE = "这个名字不太适合在校园里使用，换一个更友善可爱的名字吧"
+UPSTREAM_SAFETY_MARKERS = ("content exists risk", "content_filter", "data_inspection_failed")
 MODERATION_SYSTEM_PROMPT = (
     "你是高校课堂宠物昵称安全审核器。仅判断用户输入 JSON 中的 pet_name 是否适合高校班级展示。"
     "若包含脏话、低俗色情、暴力违禁、涉政敏感、人身攻击、广告引流或明显恶意谐音，返回 {\"ok\": false}；"
@@ -75,7 +77,29 @@ def _extract_content_text(data: Any) -> str | None:
     return None
 
 
+def _is_upstream_safety_block(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        if choices[0].get("finish_reason") == "content_filter":
+            return True
+        message = choices[0].get("message")
+        if isinstance(message, dict) and message.get("refusal"):
+            return True
+    return False
+
+
+def _is_http_safety_error(response: httpx.Response) -> bool:
+    if response.status_code != 400:
+        return False
+    text = response.text.lower()
+    return any(marker in text for marker in UPSTREAM_SAFETY_MARKERS)
+
+
 def _parse_verdict(data: Any) -> bool | None:
+    if _is_upstream_safety_block(data):
+        return False
     text = _extract_content_text(data)
     if not text:
         return None
@@ -129,7 +153,7 @@ def moderate_pet_name(name: str, config: Mapping[str, Any]) -> None:
     payload = {
         "model": model,
         "temperature": 0,
-        "max_tokens": 64,
+        "max_tokens": MODERATION_MAX_TOKENS,
         "messages": [
             {"role": "system", "content": MODERATION_SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps({"pet_name": name}, ensure_ascii=False)},
@@ -145,6 +169,9 @@ def moderate_pet_name(name: str, config: Mapping[str, Any]) -> None:
     except httpx.HTTPError:
         raise HTTPException(503, "伴宠昵称审核服务暂时不可用，请稍后再试") from None
 
+    if _is_http_safety_error(response):
+        _cache_set(cache_key, False)
+        raise HTTPException(422, REJECT_MESSAGE)
     if response.status_code != 200:
         raise HTTPException(503, "伴宠昵称审核服务暂不可用，请稍后再试")
     try:

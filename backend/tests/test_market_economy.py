@@ -1119,6 +1119,15 @@ def test_pet_name_llm_moderation_allow_reject_cache_and_fail_closed(
     assert post_appearance(pet_name_statement='name = "坏蛋名字"').status_code == 422
     assert len(calls) == 2
 
+    # Upstream safety filter (content_filter / refusal / HTTP 400 Content Exists Risk) rejects with 422.
+    outcomes.extend([
+        (200, {"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]}),
+        (400, {"error": {"message": "Content Exists Risk"}}),
+    ])
+    assert post_appearance(pet_name_statement='name = "违禁词一"').status_code == 422
+    assert post_appearance(pet_name_statement='name = "违禁词二"').status_code == 422
+    assert len(calls) == 4
+
     # Transient timeout / HTTP 500 / malformed JSON fail closed with 503 and are NOT cached.
     outcomes.extend([
         httpx.ReadTimeout("timeout"),
@@ -1131,5 +1140,6 @@ def test_pet_name_llm_moderation_allow_reject_cache_and_fail_closed(
         assert post_appearance(pet_name_statement='name = "糯米团"').status_code == 503
     recovered = post_appearance(pet_name_statement='name = "糯米团"')
     assert recovered.status_code == 200 and recovered.json()["appearance"]["pet_name"] == "糯米团"
-    assert len(calls) == 7
+    assert len(calls) == 9
+    assert calls[0]["json"]["max_tokens"] == 512
     clear_moderation_cache()
