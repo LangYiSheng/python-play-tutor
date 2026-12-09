@@ -28,6 +28,7 @@ import { createExperienceCoordinator } from "./experience";
 import { mediaCache } from "../mediaCache";
 import { pdfCache } from "../pdfCache";
 import { clearStarCelebration } from "../starCelebration";
+import { isMarketMap } from "../../game/config/worldConfig";
 
 // The session owns identity and classroom. Feature coordinators receive these
 // refs explicitly; they never create competing stores or initialize each other.
@@ -342,6 +343,7 @@ export const useSession = defineStore("session", () => {
   });
   const currentChapterId = computed(() => {
     if (!world.value) return null;
+    if (isMarketMap(world.value.player.map_key)) return null;
     const raw = world.value.current_chapter_id === undefined
       ? orderedChapters.value[0]?.id ?? null : world.value.current_chapter_id;
     if (!orderedChapters.value.length) return tasksLoaded.value ? null : raw;

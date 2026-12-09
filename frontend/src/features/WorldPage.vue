@@ -469,6 +469,24 @@ async function guide(key: NavigationRequest) {
     notify(session.chapterLockReason(key.chapterId));
     return;
   }
+  if (
+    typeof key !== "string" &&
+    key.chapterId != null &&
+    isMarketMap(session.world?.player.map_key)
+  ) {
+    const result = await handleMarketTravel("return", { chapterId: key.chapterId });
+    if (!result || result.relocated) return;
+    const followTarget = key.target?.trim();
+    if (!followTarget && result.world.current_chapter_id === key.chapterId) return;
+    const currentCanvas = canvas.value;
+    await nextTick();
+    if (currentCanvas === canvas.value && !session.workspace && !session.resetBusy) {
+      currentCanvas?.guide(
+        result.world.current_chapter_id === key.chapterId ? followTarget : key,
+      );
+    }
+    return;
+  }
   session.open(null);
   line.value = undefined; visit = undefined;
   const currentCanvas = canvas.value;
@@ -604,7 +622,7 @@ async function onNavigateChapterFromMarket(chapterId: number) {
   }
   if (isMarketMap(session.world?.player.map_key)) {
     const result = await handleMarketTravel("return", { chapterId });
-    if (!result) return;
+    if (!result || result.relocated) return;
     if (result.world.current_chapter_id !== chapterId) {
       await guide({ target: "", chapterId, travelMode: "map_teleport" });
     }

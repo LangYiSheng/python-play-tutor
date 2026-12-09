@@ -612,8 +612,9 @@ const otherChapter = computed(
   () =>
     !isViewingMarket.value &&
     viewingChapterId.value != null &&
-    session.currentChapterId != null &&
-    viewingChapterId.value !== session.currentChapterId,
+    (inMarket.value ||
+      (session.currentChapterId != null &&
+        viewingChapterId.value !== session.currentChapterId)),
 );
 
 const isPreviewMode = computed(() => {
@@ -2206,7 +2207,7 @@ async function handleTeleportChapter(chapterId: number) {
   if (inMarket.value) {
     const result = await leaveMarket(chapterId);
     if (!result) return;
-    if (result.world.current_chapter_id !== chapterId) {
+    if (!result.relocated && result.world.current_chapter_id !== chapterId) {
       session.teleportToChapter(chapterId, "map_teleport");
     }
     return;
@@ -2262,7 +2263,7 @@ async function handleGoPlace(place: TownPlaceItem) {
   }
   if (inMarket.value && viewingChapterId.value != null) {
     const res = await leaveMarket(viewingChapterId.value);
-    if (!res) return;
+    if (!res || res.relocated) return;
     session.guideTo(
       res.world.current_chapter_id !== viewingChapterId.value
         ? { target: place.targetId, chapterId: viewingChapterId.value }
@@ -2715,6 +2716,7 @@ function onVisibilityChange() {
 watch(
   () => session.currentChapterId,
   (nextId, prevId) => {
+    if (inMarket.value) return;
     if (
       nextId !== prevId &&
       viewingTarget.value?.kind === "chapter" &&

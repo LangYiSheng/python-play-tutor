@@ -86,28 +86,29 @@
             </div>
           </div>
         </div>
-        <small
-          v-if="inMarket"
-          class="hud-current-chapter is-market"
-          :title="`当前位于 · ${marketLocationTitle}`"
-        >
-          <GameIcon name="sparkles" class="hud-chapter-icon" />
-          <span class="hud-chapter-index">松荫集</span>
-          <template v-if="marketSubLocation">
-            <span class="hud-chapter-sep" aria-hidden="true">·</span>
-            <span class="hud-chapter-title">{{ marketSubLocation }}</span>
-          </template>
-        </small>
-        <button
-          v-if="showCottageDecorShortcut"
-          type="button"
-          class="hud-cottage-decor-btn"
-          aria-label="进入小屋装修模式"
-          @click="openCottageDecor"
-        >
-          <GameIcon name="building" class="hud-cottage-decor-icon" />
-          <span>装修小屋</span>
-        </button>
+        <template v-if="inMarket">
+          <small
+            class="hud-current-chapter is-market"
+            :title="`当前位于 · ${marketLocationTitle}`"
+          >
+            <GameIcon name="sparkles" class="hud-chapter-icon" />
+            <span class="hud-chapter-index">松荫集</span>
+            <template v-if="marketSubLocation">
+              <span class="hud-chapter-sep" aria-hidden="true">·</span>
+              <span class="hud-chapter-title">{{ marketSubLocation }}</span>
+            </template>
+          </small>
+          <button
+            v-if="showCottageDecorShortcut"
+            type="button"
+            class="hud-cottage-decor-btn"
+            aria-label="进入小屋装修模式"
+            @click="openCottageDecor"
+          >
+            <GameIcon name="building" class="hud-cottage-decor-icon" />
+            <span>装修小屋</span>
+          </button>
+        </template>
         <small
           v-else-if="session.currentChapter"
           class="hud-current-chapter"
@@ -417,6 +418,7 @@ const noOpenChapters = computed(() =>
 );
 
 const showTracker = computed(() =>
+  !inMarket.value &&
   Boolean(
     tracked.value ||
       nextChapterGuidance.value ||

@@ -1304,11 +1304,36 @@ describe("Market workspaces mounted in OverlayHost", () => {
     unbindHost();
   });
 
-  it("GameHUD shows the cottage decorate shortcut only inside market_cottage when no workspace is open", async () => {
+  it("GameHUD hides the chapter quest tracker and clears currentChapterId inside market maps, while showing the cottage shortcut only in market_cottage", async () => {
     const session = useSession();
     session.open(null);
+    session.taskChapters = [
+      {
+        id: 10,
+        title: "变量与表达式",
+        order_index: 1,
+        completed: false,
+        earned_stars: 1,
+        threshold_stars: 3,
+        tasks: [
+          {
+            id: "t-read",
+            title: "课件阅读",
+            kind: "reading",
+            stars: 1,
+            max_stars: 3,
+            required: true,
+            completed: false,
+            current: 1,
+            total: 3,
+            unit: "页",
+          },
+        ],
+      },
+    ];
     session.world = {
       default_role: null,
+      current_chapter_id: null,
       player: { map_key: "market_hub", tile_x: 20, tile_y: 12, direction: "down" },
       npcs: [],
       chapters: [{ id: 10, order_index: 1, title: "变量与表达式", available: true }],
@@ -1320,6 +1345,8 @@ describe("Market workspaces mounted in OverlayHost", () => {
     const hud = mount(GameHUD, { global: { plugins: [pinia] } });
     mounted.push(hud);
     await flushPromises();
+    expect(session.currentChapterId).toBeNull();
+    expect(hud.find(".quest-tracker").exists()).toBe(false);
     expect(hud.find(".hud-cottage-decor-btn").exists()).toBe(false);
 
     session.world = {
@@ -1336,12 +1363,25 @@ describe("Market workspaces mounted in OverlayHost", () => {
       },
     };
     await flushPromises();
+    expect(session.currentChapterId).toBeNull();
+    expect(hud.find(".quest-tracker").exists()).toBe(false);
     const btn = hud.get(".hud-stage-corner .hud-cottage-decor-btn");
     expect(btn.text()).toContain("装修小屋");
     expect(hud.get(".resident-badge .resident-title-pill").text()).toContain("青松行者");
 
     await btn.trigger("click");
     expect(session.workspace).toEqual({ kind: "marketCottage" });
+
+    // Leaving market back to a chapter town restores currentChapterId and top-left quest tracker
+    session.open(null);
+    session.world = {
+      ...session.world,
+      current_chapter_id: 10,
+      player: { map_key: "town_hub", tile_x: 20, tile_y: 20, direction: "down" },
+    };
+    await flushPromises();
+    expect(session.currentChapterId).toBe(10);
+    expect(hud.find(".quest-tracker").exists()).toBe(true);
   });
 
   it("MarketGalleryWorkspace paginates and searches by title while always requesting latest passed submission per question", async () => {

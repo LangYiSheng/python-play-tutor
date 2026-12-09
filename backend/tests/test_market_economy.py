@@ -161,13 +161,25 @@ def test_market_travel_and_indoor_portals(db: Session, client: TestClient, stude
     restored = travel("return")
     assert restored["current_chapter_id"] == 180
     assert {k: restored["player"][k] for k in ("map_key", "tile_x", "tile_y", "direction")} == dict(map_key="library", tile_x=6, tile_y=5, direction="left")
+    # Entering from Ch2 and returning with explicit chapter_id=179 lands DIRECTLY in Ch1 in one request (no bounce through Ch2).
+    travel("enter")
+    assert client.post("/api/world/market-travel", json={"classroom_id": cid, "direction": "return", "chapter_id": 999999}, headers=headers).status_code == 404
+    direct_ch1 = client.post("/api/world/market-travel", json={"classroom_id": cid, "direction": "return", "chapter_id": 179}, headers=headers)
+    assert direct_ch1.status_code == 200, direct_ch1.text
+    direct_body = direct_ch1.json()
+    landing = geometry(db.get(Chapter, 179))["shrine_landing"]
+    assert direct_body["current_chapter_id"] == 179
+    assert direct_body["world"]["current_chapter_id"] == 179
+    assert all(direct_body["player"][k] == v for k, v in landing.items())
+    # Move back to Ch2 and test paused-chapter anchor fallback.
+    db.merge(PlayerPosition(user_id=uid, classroom_id=cid, chapter_id=180, map_key="library", tile_x=6, tile_y=5, direction="left"))
+    db.commit()
     travel("enter")
     release = db.get(ChapterRelease, (cid, 180))
     release.status = "paused"
     db.commit()
     fallback = travel("return")
     assert fallback["current_chapter_id"] == 179
-    landing = geometry(db.get(Chapter, 179))["shrine_landing"]
     assert all(fallback["player"][k] == v for k, v in landing.items())
     travel("enter")
     anchor = db.get(PlayerMarketAnchor, (uid, cid))

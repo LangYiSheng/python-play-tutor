@@ -229,18 +229,31 @@ def market_travel(body: MarketTravelInput, db: Session, user: User) -> dict[str,
             payload = world_payload(db, user, body.classroom_id, state=state)
             return {"player": payload["player"], "world": payload, "market": payload["market"],
                     "current_chapter_id": payload["current_chapter_id"], "relocated": payload["relocated"]}
-        target = next((ch for ch in state.released if anchor and ch.id == anchor.chapter_id and ch.id in state.unlocked), None)
-        if target is None:
-            target = state.released[0] if state.released else None
+        if body.chapter_id is not None:
+            target = next((ch for ch in state.released if ch.id == body.chapter_id), None)
+            if target is None:
+                raise HTTPException(404, "目标章节不存在或尚未开放")
+            if target.id not in state.unlocked and target.id != state.override:
+                blocker = state.blockers.get(target.id)
+                if blocker is not None:
+                    raise HTTPException(422, f"请先完成第 {blocker.order_index} 章「{blocker.title}」的全部必做任务，再进入此章")
+                raise HTTPException(422, "请先完成前置章节必做任务，再进入此章")
             land(position, target, geometry(target)["shrine_landing"])
-        elif anchor.map_key == "town_hub" and (
-            (anchor.map_revision is not None and anchor.map_revision != target.map_revision)
-            or not outdoor_reachable(target, anchor.tile_x, anchor.tile_y)
-        ):
-            land(position, target, geometry(target)["shrine_landing"])
+            if state.override is not None and target.id != state.override:
+                set_stage_override(db, user.id, body.classroom_id, None)
         else:
-            position.chapter_id, position.map_revision = target.id, target.map_revision
-            position.map_key, position.tile_x, position.tile_y, position.direction = anchor.map_key, anchor.tile_x, anchor.tile_y, anchor.direction
+            target = next((ch for ch in state.released if anchor and ch.id == anchor.chapter_id and ch.id in state.unlocked), None)
+            if target is None:
+                target = state.released[0] if state.released else None
+                land(position, target, geometry(target)["shrine_landing"])
+            elif anchor.map_key == "town_hub" and (
+                (anchor.map_revision is not None and anchor.map_revision != target.map_revision)
+                or not outdoor_reachable(target, anchor.tile_x, anchor.tile_y)
+            ):
+                land(position, target, geometry(target)["shrine_landing"])
+            else:
+                position.chapter_id, position.map_revision = target.id, target.map_revision
+                position.map_key, position.tile_x, position.tile_y, position.direction = anchor.map_key, anchor.tile_x, anchor.tile_y, anchor.direction
         state.chapter = target
         if not state.demo_pass and state.pending and (not target or target.id != state.pending["chapter_id"]):
             state.chapter = next(ch for ch in state.released if ch.id == state.pending["chapter_id"])

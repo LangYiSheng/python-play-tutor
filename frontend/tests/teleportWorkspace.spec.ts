@@ -479,20 +479,17 @@ it("removes legacy market bars and renders native locked & unlocked 松荫集 is
   await returnBtn.trigger("click");
   expect(marketTravel).toHaveBeenCalledWith("return", undefined);
 
-  // Choosing a non-origin chapter from market_shrine (entryMode="teleport") uses map_teleport after leaving market
+  // Inside market_hub, session.currentChapterId is decoupled (null) and choosing Ch1 teleports directly in 1 call (no Ch2 bounce!)
+  expect(session.currentChapterId).toBeNull();
   session.world.unlocked_chapter_ids = [1, 2];
   marketTravel.mockResolvedValueOnce({
-    player: { map_key: "town_hub", tile_x: 12, tile_y: 12, direction: "down" },
-    world: { ...session.world, current_chapter_id: 2, player: { map_key: "town_hub", tile_x: 12, tile_y: 12, direction: "down" } },
+    player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "down" },
+    world: { ...session.world, current_chapter_id: 1, player: { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "down" } },
   });
   await wrapper.get('[aria-label="选择第 1 章 序章基础"]').trigger("click");
   await nextTick();
   await wrapper.get('[aria-label="所选章节详情"] button.primary').trigger("click");
   await flushPromises();
   expect(marketTravel).toHaveBeenLastCalledWith("return", { chapterId: 1 });
-  expect(session.navigationTarget).toEqual({
-    target: "",
-    chapterId: 1,
-    travelMode: "map_teleport",
-  });
+  expect(session.navigationTarget).toBeNull();
 });
