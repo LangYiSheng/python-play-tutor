@@ -124,6 +124,72 @@
       "render_bounds": { "x": 0, "y": 0, "width": 18, "height": 14 },
       "camera_mode": "centered",
       "buildings": []
+    },
+    "market_hub": {
+      "label": "松荫集",
+      "width": 48,
+      "height": 36,
+      "renderer": "tiled",
+      "asset": "/assets/maps/market_hub.json",
+      "camera_mode": "bounded",
+      "buildings": [
+        {
+          "id": "market_academy",
+          "object_name": "building_market_academy",
+          "label": "松荫书院",
+          "purpose": "在书院阅读讲义，到演练桌练习编程。",
+          "status": "open",
+          "anchor": { "x": 24, "y": 6 },
+          "portal_id": "market_academy_door"
+        },
+        {
+          "id": "market_tailor",
+          "object_name": "building_market_tailor",
+          "label": "松荫衣装铺",
+          "purpose": "试穿书生袍，挑选布料与染色。",
+          "status": "open",
+          "anchor": { "x": 10, "y": 17 },
+          "portal_id": "market_tailor_door"
+        },
+        {
+          "id": "market_cottage",
+          "object_name": "building_market_cottage",
+          "label": "学子小屋",
+          "purpose": "布置自己的书房，装裱代码与学习纪念品。",
+          "status": "open",
+          "anchor": { "x": 38, "y": 17 },
+          "portal_id": "market_cottage_door"
+        }
+      ],
+      "walk_bounds": { "x": 0, "y": 0, "width": 48, "height": 36 },
+      "render_bounds": { "x": -12, "y": -10, "width": 72, "height": 56 }
+    },
+    "market_academy": {
+      "label": "松荫书院",
+      "width": 18,
+      "height": 14,
+      "renderer": "tiled",
+      "asset": "/assets/maps/market_academy.json",
+      "camera_mode": "centered",
+      "buildings": []
+    },
+    "market_tailor": {
+      "label": "松荫衣装铺",
+      "width": 18,
+      "height": 14,
+      "renderer": "tiled",
+      "asset": "/assets/maps/market_tailor.json",
+      "camera_mode": "centered",
+      "buildings": []
+    },
+    "market_cottage": {
+      "label": "学子小屋",
+      "width": 18,
+      "height": 14,
+      "renderer": "tiled",
+      "asset": "/assets/maps/market_cottage.json",
+      "camera_mode": "centered",
+      "buildings": []
     }
   },
   "interactions": {
@@ -147,6 +213,83 @@
       "map_key": "town_hub",
       "tile_x": 54,
       "tile_y": 27
+    },
+    "market_shrine": {
+      "label": "往返晶柱",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 24,
+      "tile_y": 10
+    },
+    "market_pet_yard": {
+      "label": "伴宠小院",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 36,
+      "tile_y": 27
+    },
+    "market_zen_stall": {
+      "label": "书卷摊",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 8,
+      "tile_y": 26
+    },
+    "market_bounty_board": {
+      "label": "悬赏栏",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 16,
+      "tile_y": 29
+    },
+    "market_star_ranking": {
+      "label": "青松星榜",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 32,
+      "tile_y": 29
+    },
+    "market_photo_wall": {
+      "label": "班级合影墙",
+      "kind": "object",
+      "map_key": "market_hub",
+      "tile_x": 20,
+      "tile_y": 27
+    },
+    "market_tailor_counter": {
+      "label": "衣装铺柜台",
+      "kind": "object",
+      "map_key": "market_tailor",
+      "tile_x": 9,
+      "tile_y": 7
+    },
+    "market_academy_library": {
+      "label": "书院阅读角",
+      "kind": "object",
+      "map_key": "market_academy",
+      "tile_x": 5,
+      "tile_y": 6
+    },
+    "market_academy_arena": {
+      "label": "书院演练桌",
+      "kind": "object",
+      "map_key": "market_academy",
+      "tile_x": 13,
+      "tile_y": 6
+    },
+    "market_cottage_decor": {
+      "label": "装修小屋",
+      "kind": "object",
+      "map_key": "market_cottage",
+      "tile_x": 9,
+      "tile_y": 11
+    },
+    "market_cottage_frames": {
+      "label": "学子展馆",
+      "kind": "object",
+      "map_key": "market_cottage",
+      "tile_x": 9,
+      "tile_y": 4
     }
   },
   "portal_marker": { "asset": "/assets/pixel/ui/portal-chevron-up.png", "width": 8, "height": 8 },
@@ -224,6 +367,63 @@
       "action_label": "离开小镇图书馆，返回小镇",
       "from": { "map_key": "library", "tile_x": 9, "tile_y": 12, "radius": 2 },
       "to": { "map_key": "town_hub", "tile_x": 12, "tile_y": 23, "direction": "down" },
+      "required_flags": [],
+      "blocked_message": ""
+    },
+    {
+      "id": "market_academy_door",
+      "label": "松荫书院入口",
+      "action_label": "进入松荫书院",
+      "from": { "map_key": "market_hub", "tile_x": 24, "tile_y": 6, "radius": 2 },
+      "to": { "map_key": "market_academy", "tile_x": 9, "tile_y": 11, "direction": "up" },
+      "required_flags": [],
+      "blocked_message": "",
+      "building_id": "market_academy"
+    },
+    {
+      "id": "market_academy_exit",
+      "label": "返回松荫集",
+      "action_label": "离开松荫书院，返回集市",
+      "from": { "map_key": "market_academy", "tile_x": 9, "tile_y": 12, "radius": 2 },
+      "to": { "map_key": "market_hub", "tile_x": 24, "tile_y": 7, "direction": "down" },
+      "required_flags": [],
+      "blocked_message": ""
+    },
+    {
+      "id": "market_tailor_door",
+      "label": "松荫衣装铺入口",
+      "action_label": "进入松荫衣装铺",
+      "from": { "map_key": "market_hub", "tile_x": 10, "tile_y": 17, "radius": 2 },
+      "to": { "map_key": "market_tailor", "tile_x": 9, "tile_y": 11, "direction": "up" },
+      "required_flags": [],
+      "blocked_message": "",
+      "building_id": "market_tailor"
+    },
+    {
+      "id": "market_tailor_exit",
+      "label": "返回松荫集",
+      "action_label": "离开松荫衣装铺，返回集市",
+      "from": { "map_key": "market_tailor", "tile_x": 9, "tile_y": 12, "radius": 2 },
+      "to": { "map_key": "market_hub", "tile_x": 10, "tile_y": 18, "direction": "down" },
+      "required_flags": [],
+      "blocked_message": ""
+    },
+    {
+      "id": "market_cottage_door",
+      "label": "学子小屋入口",
+      "action_label": "进入学子小屋",
+      "from": { "map_key": "market_hub", "tile_x": 38, "tile_y": 17, "radius": 2 },
+      "to": { "map_key": "market_cottage", "tile_x": 9, "tile_y": 11, "direction": "up" },
+      "required_flags": [],
+      "blocked_message": "",
+      "building_id": "market_cottage"
+    },
+    {
+      "id": "market_cottage_exit",
+      "label": "返回松荫集",
+      "action_label": "离开学子小屋，返回集市",
+      "from": { "map_key": "market_cottage", "tile_x": 9, "tile_y": 12, "radius": 2 },
+      "to": { "map_key": "market_hub", "tile_x": 38, "tile_y": 18, "direction": "down" },
       "required_flags": [],
       "blocked_message": ""
     }

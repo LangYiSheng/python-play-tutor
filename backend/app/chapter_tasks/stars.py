@@ -71,11 +71,15 @@ def save_best(db, user_id, classroom_id, chapter_id, key, kind, stars, accuracy=
     if stars and (
         row is None or stars > row.best_stars or (stars == row.best_stars and accuracy is not None and accuracy > (row.best_accuracy or 0))
     ):
+        previous = row.best_stars if row else 0
         if row is None:
             row = TaskStarBest(user_id=user_id, classroom_id=classroom_id, chapter_id=chapter_id, task_key=key, task_kind=kind)
             db.add(row)
         row.best_stars, row.best_accuracy, row.best_evidence_id = stars, accuracy, evidence
         db.flush()
+        if stars > previous:
+            from app.market.service import award_star_coins
+            award_star_coins(db, user_id, classroom_id, chapter_id, key, previous, stars)
     return row.best_stars if row else 0
 
 

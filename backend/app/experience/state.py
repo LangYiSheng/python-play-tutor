@@ -76,11 +76,14 @@ def own_rows(db, model, user, classroom_id):
 
 
 def snapshot(db, user, classroom_id):
+    from app.market.models import PlayerMarketAnchor
     from app.teaching.world.fixed import dev_override_chapter_id
 
     return {
         "player_positions": [{key: getattr(row, key) for key in POSITION_FIELDS}
                              for row in own_rows(db, PlayerPosition, user, classroom_id)],
+        "player_market_anchors": [{key: getattr(row, key) for key in POSITION_FIELDS}
+                                  for row in own_rows(db, PlayerMarketAnchor, user, classroom_id)],
         "stage_override": dev_override_chapter_id(db, user, classroom_id, None),
     }
 

@@ -5,6 +5,7 @@ from app.db import Base
 from app import models, integration_models, course_exchange_models, deletion_models, platform_roles  # noqa: F401 -- register migration metadata
 from app.course_studio import models as course_studio_models  # noqa: F401 -- register course_studio tables
 from app.material_blocks import models as material_block_models  # noqa: F401 -- register inline exercise tables
+from app.market import models as market_models  # noqa: F401 -- register market tables
 from app.narration import models as narration_models  # noqa: F401 -- register narration table
 
 target_metadata = Base.metadata

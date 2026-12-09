@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .integration_models import AssistantCall, SubmissionPayload
 from .material_blocks.models import MaterialExerciseAttempt
+from .market.models import CottageCodeFrame, CottageLayout, CottagePlacement, CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile
 from .models import (
     Activity,
     TaskStarBest, ChapterProgressState,
@@ -45,7 +46,8 @@ def delete_rows(db: Session, model, *conditions) -> int:
         round_ids = select(PracticeRound.id).where(*conditions)
         db.execute(delete(PracticeRoundItem).where(PracticeRoundItem.round_id.in_(round_ids)))
     # World serialization in this transaction may still hold a loaded star or unlock row.
-    synchronize = "fetch" if model in (TaskStarBest, ChapterProgressState) else False
+    synchronize = "fetch" if model in (TaskStarBest, ChapterProgressState, CottageCodeFrame, CottageLayout, CottagePlacement,
+                                       CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile) else False
     result = db.execute(delete(model).where(*conditions).execution_options(synchronize_session=synchronize))
     return int(result.rowcount or 0)
 
@@ -98,6 +100,8 @@ def reset_students_progress(
         )
         submission_ids = [submission_id for submission_id, _ in statuses]
         deleted: dict[str, int] = {}
+        for model in (CottageCodeFrame, CottageLayout, CottagePlacement, PlayerMarketAnchor, UserMarketItem, UserMarketProfile, CurrencyLedger):
+            deleted[model.__tablename__] = delete_rows(db, model, model.user_id.in_(target_uids), model.classroom_id == classroom_id)
         for entry in (
             (MaterialExerciseAttempt, (MaterialExerciseAttempt.user_id.in_(target_uids), MaterialExerciseAttempt.classroom_id == classroom_id)),
             (LearningEvent, (LearningEvent.user_id.in_(target_uids), LearningEvent.classroom_id == classroom_id)),
@@ -300,6 +304,11 @@ def reset_students_progress(
             LearningRecord.classroom_id == classroom_id,
             LearningRecord.activity_id.in_(activity_ids),
         )
+        deleted[CottageCodeFrame.__tablename__] = (
+            delete_rows(db, CottageCodeFrame, CottageCodeFrame.submission_id.in_(submission_ids))
+            if submission_ids
+            else 0
+        )
         deleted[SubmissionPayload.__tablename__] = (
             delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
             if submission_ids
@@ -327,7 +336,7 @@ def reset_students_progress(
             Submission.activity_id.in_(activity_ids),
         )
     else:
-        for model in (LearningRecord, SubmissionPayload, PracticeRound, AssessmentAttempt, Submission):
+        for model in (LearningRecord, CottageCodeFrame, SubmissionPayload, PracticeRound, AssessmentAttempt, Submission):
             deleted[model.__tablename__] = 0
 
     if clear_question_exposures:
@@ -354,6 +363,11 @@ def reset_students_progress(
 
     db.flush()
 
+    from .market.catalog import MARKET_MAPS
+    from .market.service import first_chapter_cleared, prune_invalid_titles
+
+    prune_invalid_titles(db, classroom, target_uids)
+
     # Reconcile player positions: if a student stood in a reset chapter or a chapter that is now locked,
     # return them cleanly to the spawn point of their highest unlocked (or current reset) chapter.
     from .chapter_tasks.service import open_chapters
@@ -372,12 +386,16 @@ def reset_students_progress(
             continue
         unlocked_ids, _ = chapter_unlock_status(db, student, classroom, chapters)
         unlocked_set = set(unlocked_ids)
-        effective_chapter_id = position.chapter_id if position.chapter_id is not None else (chapters[0].id if chapters else None)
-        if effective_chapter_id not in target_chapter_set:
-            if effective_chapter_id in unlocked_set:
+        if position.map_key in MARKET_MAPS:
+            if demo_pass_enabled(db, student, classroom_id) or first_chapter_cleared(db, uid, classroom):
                 continue
-            if position.chapter_id in open_ids and demo_pass_enabled(db, student, classroom_id):
-                continue
+        else:
+            effective_chapter_id = position.chapter_id if position.chapter_id is not None else (chapters[0].id if chapters else None)
+            if effective_chapter_id not in target_chapter_set:
+                if effective_chapter_id in unlocked_set:
+                    continue
+                if position.chapter_id in open_ids and demo_pass_enabled(db, student, classroom_id):
+                    continue
         chapter_id = resolve_player_chapter(chapters, position, unlocked_ids)
         active = next((ch for ch in chapters if ch.id == chapter_id), None)
         land(position, active, geometry(active)["spawn"])
@@ -494,6 +512,11 @@ def reset_student_activity_progress(
         deleted[model.__tablename__] = delete_rows(
             db, model, model.user_id == user_id, model.classroom_id == classroom_id, model.activity_id == activity_id,
         )
+    deleted[CottageCodeFrame.__tablename__] = (
+        delete_rows(db, CottageCodeFrame, CottageCodeFrame.submission_id.in_(submission_ids))
+        if submission_ids
+        else 0
+    )
     deleted[SubmissionPayload.__tablename__] = (
         delete_rows(db, SubmissionPayload, SubmissionPayload.submission_id.in_(submission_ids))
         if submission_ids
@@ -535,4 +558,7 @@ def reset_student_activity_progress(
             db.delete(state)
             deleted[ChapterProgressState.__tablename__] = 1
     db.flush()
+    from .market.service import prune_invalid_titles
+
+    prune_invalid_titles(db, classroom, [user_id])
     return deleted

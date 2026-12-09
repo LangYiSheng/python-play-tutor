@@ -1,0 +1,2678 @@
+{
+  "version": 1.1,
+  "tiledversion": "1.10",
+  "type": "map",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 18,
+  "height": 14,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "infinite": false,
+  "nextlayerid": 6,
+  "nextobjectid": 47,
+  "properties": [
+    {
+      "name": "mapKey",
+      "type": "string",
+      "value": "market_academy"
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "value": "松荫书院"
+    }
+  ],
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "name": "srw_farming_original",
+      "tilewidth": 16,
+      "tileheight": 16,
+      "tilecount": 8960,
+      "columns": 112,
+      "image": "../pixel/tilesets/super-retro-world/farming_source.png",
+      "imagewidth": 1792,
+      "imageheight": 1280,
+      "margin": 0,
+      "spacing": 0
+    }
+  ],
+  "layers": [
+    {
+      "id": 1,
+      "name": "ground",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": true,
+      "data": [
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932,
+        4933,
+        4930,
+        4930,
+        4931,
+        4930,
+        4930,
+        4932
+      ]
+    },
+    {
+      "id": 2,
+      "name": "walls",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": true,
+      "data": [
+        1528,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1530,
+        1640,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1642,
+        1752,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1754,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        859,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        861
+      ]
+    },
+    {
+      "id": 4,
+      "name": "collision",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": false,
+      "data": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "id": 5,
+      "name": "furniture",
+      "type": "objectgroup",
+      "x": 0,
+      "y": 0,
+      "opacity": 1,
+      "visible": true,
+      "draworder": "topdown",
+      "objects": [
+        {
+          "id": 1,
+          "name": "timber_framing",
+          "type": "prop",
+          "x": 0,
+          "y": 0,
+          "width": 288,
+          "height": 224,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/teaching-rooms/timber-framing.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -12
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "library_reading_mat",
+          "type": "prop",
+          "x": 32,
+          "y": 133,
+          "width": 80,
+          "height": 43,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/demonstration-mat.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -9
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "name": "arena_instructor_mat",
+          "type": "prop",
+          "x": 176,
+          "y": 69,
+          "width": 80,
+          "height": 43,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/demonstration-mat.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -9
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "west_window_glass",
+          "type": "prop",
+          "x": 30,
+          "y": 12,
+          "width": 24,
+          "height": 15,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1668
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 120
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 24
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 15
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "name": "west_window_left_curtain",
+          "type": "prop",
+          "x": 24,
+          "y": 10,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1618
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.6
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": "west_window_right_curtain",
+          "type": "prop",
+          "x": 51,
+          "y": 10,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1636
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.6
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "name": "east_window_glass",
+          "type": "prop",
+          "x": 240,
+          "y": 12,
+          "width": 24,
+          "height": 15,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1668
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 120
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 24
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 15
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "name": "east_window_left_curtain",
+          "type": "prop",
+          "x": 234,
+          "y": 10,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1618
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.6
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "name": "east_window_right_curtain",
+          "type": "prop",
+          "x": 261,
+          "y": 10,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1636
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.6
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "name": "district_map",
+          "type": "prop",
+          "x": 68,
+          "y": 5,
+          "width": 32,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1584
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 580
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 24
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.5
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "name": "academy_clock",
+          "type": "prop",
+          "x": 137,
+          "y": 14,
+          "width": 14,
+          "height": 14,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1681
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 600
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 14
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 14
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.5
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "name": "academy_slate",
+          "type": "prop",
+          "x": 176,
+          "y": 10,
+          "width": 48,
+          "height": 28,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/teaching-slate.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.8
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "name": "academy_shelf_1",
+          "type": "prop",
+          "x": 16,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 576
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.05
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "name": "academy_shelf_1_books_upper",
+          "type": "prop",
+          "x": 16,
+          "y": 32,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "name": "academy_shelf_1_books_lower",
+          "type": "prop",
+          "x": 16,
+          "y": 48,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "name": "academy_shelf_2",
+          "type": "prop",
+          "x": 48,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 576
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.05
+            },
+            {
+              "name": "interaction_id",
+              "type": "string",
+              "value": "market_academy_library"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "name": "academy_shelf_2_books_upper",
+          "type": "prop",
+          "x": 48,
+          "y": 32,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "name": "academy_shelf_2_books_lower",
+          "type": "prop",
+          "x": 48,
+          "y": 48,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "name": "academy_shelf_3",
+          "type": "prop",
+          "x": 80,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 576
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.05
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "name": "academy_shelf_3_books_upper",
+          "type": "prop",
+          "x": 80,
+          "y": 32,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "name": "academy_shelf_3_books_lower",
+          "type": "prop",
+          "x": 80,
+          "y": 48,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "name": "academy_shelf_4",
+          "type": "prop",
+          "x": 112,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 576
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.05
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "name": "academy_shelf_4_books_upper",
+          "type": "prop",
+          "x": 112,
+          "y": 32,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 24,
+          "name": "academy_shelf_4_books_lower",
+          "type": "prop",
+          "x": 112,
+          "y": 48,
+          "width": 32,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1696
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 560
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 4.25
+            }
+          ]
+        },
+        {
+          "id": 25,
+          "name": "west_archive_shelf",
+          "type": "prop",
+          "x": 16,
+          "y": 80,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1552
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 608
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "divider_plant_n",
+          "type": "prop",
+          "x": 144,
+          "y": 39,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_05.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "reading_table",
+          "type": "prop",
+          "x": 32,
+          "y": 124,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1616
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 520
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 48
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 36
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "reading_book_l",
+          "type": "prop",
+          "x": 36,
+          "y": 135,
+          "width": 23,
+          "height": 11,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/books/book_07.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 10.5
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "name": "reading_book_r",
+          "type": "prop",
+          "x": 60,
+          "y": 134,
+          "width": 13,
+          "height": 13,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/books/book_02.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 10.5
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "name": "reading_teacup",
+          "type": "prop",
+          "x": 66,
+          "y": 129,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1760
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 528
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 10.6
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "name": "reading_stool_l",
+          "type": "prop",
+          "x": 32,
+          "y": 160,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1552
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 512
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "name": "reading_stool_r",
+          "type": "prop",
+          "x": 64,
+          "y": 160,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1552
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 512
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "name": "reading_bench_s",
+          "type": "prop",
+          "x": 48,
+          "y": 184,
+          "width": 48,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/mayor-hall/waiting-bench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 34,
+          "name": "sw_academy_plant",
+          "type": "prop",
+          "x": 16,
+          "y": 167,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_01.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 35,
+          "name": "library_lamp_table",
+          "type": "prop",
+          "x": 112,
+          "y": 144,
+          "width": 16,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 640
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            }
+          ]
+        },
+        {
+          "id": 36,
+          "name": "arena_supplies_cab",
+          "type": "prop",
+          "x": 240,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1728
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 640
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "name": "workbench_r1_l",
+          "type": "prop",
+          "x": 160,
+          "y": 92,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/student-workbench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "interaction_id",
+              "type": "string",
+              "value": "market_academy_arena"
+            }
+          ]
+        },
+        {
+          "id": 38,
+          "name": "chair_r1_l",
+          "type": "prop",
+          "x": 176,
+          "y": 128,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 592
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "name": "workbench_r1_r",
+          "type": "prop",
+          "x": 224,
+          "y": 92,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/student-workbench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 40,
+          "name": "chair_r1_r",
+          "type": "prop",
+          "x": 240,
+          "y": 128,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 592
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 41,
+          "name": "workbench_r2_l",
+          "type": "prop",
+          "x": 160,
+          "y": 156,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/student-workbench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "name": "chair_r2_l",
+          "type": "prop",
+          "x": 176,
+          "y": 192,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 592
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 43,
+          "name": "workbench_r2_r",
+          "type": "prop",
+          "x": 224,
+          "y": 156,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/practice-hall/student-workbench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "name": "chair_r2_r",
+          "type": "prop",
+          "x": 240,
+          "y": 192,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 592
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "name": "se_academy_plant",
+          "type": "prop",
+          "x": 256,
+          "y": 183,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_03.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 46,
+          "name": "exit_door",
+          "type": "prop",
+          "x": 128,
+          "y": 208,
+          "width": 48,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/teaching-rooms/threshold.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -11
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

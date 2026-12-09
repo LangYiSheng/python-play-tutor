@@ -32,6 +32,7 @@ from app.course_packages.cleanup import cleanup_worker
 from app.materials import router as storage
 from app.chapter_tasks import router as chapter_tasks
 from app.teaching.world import router as world
+from app.market import router as market
 
 from . import assistant_settings, content_deletions, judge_management, course_studio, narration, service_settings
 from .config import CORS_ORIGINS, dev_tools_enabled, process_role
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
         course_content,
         content_review,
         world,
+        market,
         chapter_tasks,
         practice,
         training_arena,
