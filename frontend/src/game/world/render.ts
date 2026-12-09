@@ -10,7 +10,7 @@ import {
   resolveWorldPortals,
   worldConfig,
 } from "../config/worldConfig";
-import { drawTileLayers, mapTextureUrls } from "../config/worldRender";
+import { drawTileLayers } from "../config/worldRender";
 import { lightingAt, resolveWeatherRain } from "./atmosphere";
 import {
   hasMissingTownMetaTextures,
@@ -18,14 +18,197 @@ import {
   textureKey,
 } from "./assets";
 import { resolveActiveTownMap } from "./chapterMapRuntime";
+import { CottageDecorController } from "./cottageDecor";
 import { createEffectObjects, createLampGlow } from "./effects";
 import { resolveEffectiveTimeOverride } from "./environment";
+import {
+  PlayerVisualsController,
+  resolvePlayerTextureKey,
+} from "./playerVisuals";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { TownHubController } from "./townHub";
 import { followPlayer } from "./transition/cinematic";
-import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
+import type {
+  MarketTownMeta,
+  WorldCallbacks,
+  WorldSceneSurface,
+  WorldState,
+} from "./types";
+
+const DIRECTION_ROWS: Record<string, number> = {
+  DOWN: 0,
+  LEFT: 1,
+  RIGHT: 2,
+  UP: 3,
+};
+
+interface IndoorMarketNpcSpec {
+  spriteKey: string;
+  tileX: number;
+  tileY: number;
+  direction: "down" | "left" | "right" | "up";
+  interactionId: string;
+}
+
+const INDOOR_MARKET_NPCS: Record<string, readonly IndoorMarketNpcSpec[]> = {
+  market_tailor: [
+    {
+      spriteKey: "chara_22",
+      tileX: 9,
+      tileY: 5,
+      direction: "down",
+      interactionId: "market_tailor_counter",
+    },
+  ],
+  market_academy: [
+    {
+      spriteKey: "chara_23",
+      tileX: 5,
+      tileY: 5,
+      direction: "down",
+      interactionId: "market_academy_library",
+    },
+    {
+      spriteKey: "chara_25",
+      tileX: 13,
+      tileY: 5,
+      direction: "down",
+      interactionId: "market_academy_arena",
+    },
+  ],
+};
+
+function normalizeMarketTownMeta(
+  raw: MarketTownMeta,
+  runtime: WorldState["runtime"],
+): MarketTownMeta {
+  const cfg = getWorldMap("market_hub", runtime);
+  return {
+    ...raw,
+    label: cfg.label,
+    buildings: raw.buildings.map((b) => {
+      const match = cfg.buildings.find((item) => item.id === b.id);
+      if (!match) return b;
+      return {
+        ...b,
+        label: match.label,
+        purpose: match.purpose,
+      };
+    }),
+  };
+}
 
 const buildSequenceByScene = new WeakMap<WorldSceneSurface, number>();
+
+function ensureIndoorGroundTexture(
+  scene: WorldSceneSurface,
+  mapKey: string,
+  runtime: WorldState["runtime"],
+): string | null {
+  const groundKey = `${mapKey}-ground`;
+  if (scene.textures.exists(groundKey)) return groundKey;
+  const data = scene.renderMaps.get(mapKey);
+  if (!data) return null;
+  const tilesetUrls = [...new Set(data.tilesets.map((ts) => ts.imageUrl))];
+  if (tilesetUrls.some((url) => !scene.textures.exists(textureKey(url)))) return null;
+  const config = getWorldMap(mapKey, runtime);
+  const bounds = mapRenderBounds(config);
+  const ground = scene.textures.createCanvas(
+    groundKey,
+    bounds.width * 16,
+    bounds.height * 16,
+  );
+  if (!ground) throw new Error("无法创建地图纹理");
+  try {
+    const context = ground.getContext();
+    context.translate(-bounds.x * 16, -bounds.y * 16);
+    const images = new Map(
+      tilesetUrls.map((url) => [
+        url,
+        scene.textures.get(textureKey(url)).getSourceImage() as HTMLImageElement,
+      ]),
+    );
+    drawTileLayers(context, data, images);
+    ground.refresh();
+    return groundKey;
+  } catch (error) {
+    if (scene.textures.exists(groundKey)) {
+      scene.textures.remove(groundKey);
+    }
+    throw error;
+  }
+}
+
+export function scheduleMarketCottagePrewarm(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  delayMs = 180,
+): void {
+  if (
+    state.destroyed ||
+    scene.mapKey !== "market_hub" ||
+    scene.textures.exists("market_cottage-ground") ||
+    !scene.renderMaps.has("market_cottage")
+  ) {
+    return;
+  }
+  const runPrewarm = () => {
+    if (
+      state.destroyed ||
+      scene.mapKey !== "market_hub" ||
+      scene.textures.exists("market_cottage-ground")
+    ) {
+      return;
+    }
+    if (scene.transitioning) {
+      // Wait for relocate/entrance animation to settle before prewarming.
+      scheduleMarketCottagePrewarm(scene, state, 220);
+      return;
+    }
+    const cottageData = scene.renderMaps.get("market_cottage");
+    if (!cottageData) return;
+    const urls = [...new Set(cottageData.tilesets.map((ts) => ts.imageUrl))];
+    const images: HTMLImageElement[] = [];
+    for (const url of urls) {
+      const key = textureKey(url);
+      if (!scene.textures.exists(key)) return;
+      const source = scene.textures.get(key).getSourceImage() as
+        | HTMLImageElement
+        | undefined;
+      if (source) images.push(source);
+    }
+    const bake = () => {
+      if (
+        state.destroyed ||
+        scene.transitioning ||
+        scene.mapKey !== "market_hub"
+      ) {
+        return;
+      }
+      try {
+        ensureIndoorGroundTexture(scene, "market_cottage", state.runtime);
+      } catch {
+        // Best-effort idle prewarm; failed canvas is removed and entering will bake on demand.
+      }
+    };
+    const decodes = images
+      .map((img) =>
+        typeof img.decode === "function" ? img.decode().catch(() => undefined) : null,
+      )
+      .filter((promise): promise is Promise<undefined> => promise !== null);
+    if (decodes.length) {
+      void Promise.all(decodes).then(bake);
+    } else {
+      bake();
+    }
+  };
+  const timer = setTimeout(() => {
+    state.lifetime?.removeEventListener("abort", cancel);
+    runPrewarm();
+  }, delayMs);
+  const cancel = () => clearTimeout(timer);
+  state.lifetime?.addEventListener("abort", cancel, { once: true });
+}
 
 export function buildWorld(
   scene: WorldSceneSurface,
@@ -35,12 +218,18 @@ export function buildWorld(
   const buildSeq = (buildSequenceByScene.get(scene) ?? 0) + 1;
   buildSequenceByScene.set(scene, buildSeq);
 
-  const isOutdoorTown =
+  const isTownHub =
     scene.mapKey === "town_hub" &&
     Boolean(scene.townMeta) &&
     Boolean(scene.atlasManifest);
+  const isMarketHub =
+    scene.mapKey === "market_hub" &&
+    Boolean(scene.marketMeta) &&
+    Boolean(scene.atlasManifest);
+  const isOutdoorTown = isTownHub || isMarketHub;
+
   let resolvedTown: ReturnType<typeof resolveActiveTownMap> | null = null;
-  if (isOutdoorTown && scene.townMeta && scene.atlasManifest) {
+  if (isTownHub && scene.townMeta && scene.atlasManifest) {
     const fixedTiledMap = scene.cache.json.get("world-map-town_hub") as
       | GeneratedTiledMap
       | undefined;
@@ -53,38 +242,59 @@ export function buildWorld(
         fixedTownMeta: scene.townMeta,
         fixedTiledMap,
       });
-      const queued = queueTownMetaTextures(
-        scene,
-        resolvedTown.townMeta,
-        scene.atlasManifest,
-      );
-      if (
-        queued ||
-        (scene.load.isLoading() &&
-          hasMissingTownMetaTextures(
-            scene,
-            resolvedTown.townMeta,
-            scene.atlasManifest,
-          ))
-      ) {
-        scene.load.once("complete", () => {
-          if (
-            !state.destroyed &&
-            buildSequenceByScene.get(scene) === buildSeq &&
-            scene.mapKey === "town_hub"
-          ) {
-            scene.build();
-          }
-        });
-        if (!scene.load.isLoading()) {
-          scene.load.start();
+    }
+  } else if (isMarketHub && scene.marketMeta && scene.atlasManifest) {
+    const fixedMarketMap = scene.cache.json.get("world-map-market_hub") as
+      | GeneratedTiledMap
+      | undefined;
+    if (fixedMarketMap) {
+      resolvedTown = {
+        isProcedural: false,
+        signature: "market_hub",
+        townMeta: normalizeMarketTownMeta(scene.marketMeta, state.runtime),
+        tiledMap: fixedMarketMap,
+        compiled: null,
+      };
+    }
+  }
+
+  if (isOutdoorTown && resolvedTown && scene.atlasManifest) {
+    const queued = queueTownMetaTextures(
+      scene,
+      resolvedTown.townMeta,
+      scene.atlasManifest,
+    );
+    if (
+      queued ||
+      (scene.load.isLoading() &&
+        hasMissingTownMetaTextures(
+          scene,
+          resolvedTown.townMeta,
+          scene.atlasManifest,
+        ))
+    ) {
+      const targetMapKey = scene.mapKey;
+      scene.load.once("complete", () => {
+        if (
+          !state.destroyed &&
+          buildSequenceByScene.get(scene) === buildSeq &&
+          scene.mapKey === targetMapKey
+        ) {
+          scene.build();
         }
-        return;
+      });
+      if (!scene.load.isLoading()) {
+        scene.load.start();
       }
+      return;
     }
   }
 
   scene.tweens.killAll();
+  scene.playerVisuals?.destroy();
+  scene.playerVisuals = null;
+  scene.cottageDecor?.destroy();
+  scene.cottageDecor = null;
   scene.townHub?.destroy();
   scene.townHub = null;
   scene.busy = false;
@@ -110,10 +320,12 @@ export function buildWorld(
   callbacks.hint("");
 
   if (resolvedTown && scene.atlasManifest) {
-    state.runtime = {
-      ...state.runtime,
-      compiledMap: resolvedTown.compiled,
-    };
+    if (scene.mapKey === "town_hub") {
+      state.runtime = {
+        ...state.runtime,
+        compiledMap: resolvedTown.compiled,
+      };
+    }
     const meta = resolvedTown.townMeta;
     const now = new Date();
     const raining = resolveWeatherRain(now, state.weatherOverride);
@@ -121,7 +333,7 @@ export function buildWorld(
     scene.width = meta.width;
     scene.height = meta.height;
     scene.collision = meta.navGrid.map((code) => (code === 9 ? 1 : 0));
-    scene.objects = mapTargets("town_hub", state.runtime).flatMap(
+    scene.objects = mapTargets(scene.mapKey, state.runtime).flatMap(
       (target) =>
         target.points?.map((point) => ({ ...target, ...point })) ?? [target],
     );
@@ -167,6 +379,9 @@ export function buildWorld(
       scene.save();
     }
     scene.emitLabels(true);
+    if (scene.mapKey === "market_hub") {
+      scheduleMarketCottagePrewarm(scene, state);
+    }
     return;
   }
 
@@ -182,7 +397,7 @@ export function buildWorld(
   );
   const data = scene.renderMaps.get(scene.mapKey);
   if (!data) throw new Error("地图素材尚未准备好。");
-  scene.collision = data.collision;
+  scene.collision = data.collision.slice();
 
   const now = new Date();
   const raining = !indoor && resolveWeatherRain(now, state.weatherOverride);
@@ -196,27 +411,8 @@ export function buildWorld(
   // Indoor maps (library / mayor_hall / workshop / arena): preserve classic grid room rendering
   // with crisp DOM labels (no pixelated Phaser.Text).
   const bounds = mapRenderBounds(config);
-  const groundKey = `${scene.mapKey}-ground`;
-  if (!scene.textures.exists(groundKey)) {
-    const ground = scene.textures.createCanvas(
-      groundKey,
-      bounds.width * 16,
-      bounds.height * 16,
-    );
-    if (!ground) throw new Error("无法创建地图纹理");
-    const context = ground.getContext();
-    context.translate(-bounds.x * 16, -bounds.y * 16);
-    const images = new Map(
-      mapTextureUrls(data).map((url) => [
-        url,
-        scene.textures
-          .get(textureKey(url))
-          .getSourceImage() as HTMLImageElement,
-      ]),
-    );
-    drawTileLayers(context, data, images);
-    ground.refresh();
-  }
+  const groundKey = ensureIndoorGroundTexture(scene, scene.mapKey, state.runtime);
+  if (!groundKey) throw new Error("地图素材尚未准备好。");
   scene.add
     .image(bounds.x * 16, bounds.y * 16, groundKey)
     .setOrigin(0)
@@ -224,6 +420,7 @@ export function buildWorld(
 
   for (const prop of data.props) {
     const key = textureKey(prop.textureUrl);
+    if (!scene.textures.exists(key)) continue;
     const texture = scene.textures.get(key);
     const frameKey = prop.frame
       ? `crop:${prop.frame.x}:${prop.frame.y}:${prop.frame.width}:${prop.frame.height}`
@@ -327,6 +524,40 @@ export function buildWorld(
     });
   });
 
+  // Render friendly shopkeeper / academy mentor sprites in market indoor rooms
+  const indoorMarketNpcs = INDOOR_MARKET_NPCS[scene.mapKey] ?? [];
+  for (const spec of indoorMarketNpcs) {
+    if (!scene.textures.exists(spec.spriteKey)) continue;
+    const baseRow = Math.max(
+      0,
+      ["down", "left", "right", "up"].indexOf(spec.direction),
+    );
+    scene.add
+      .ellipse(spec.tileX * 16 + 8, spec.tileY * 16 + 11, 10, 3.5, 0x0a1712, 0.2)
+      .setDepth(spec.tileY + 2);
+    const sp = scene.add
+      .sprite(spec.tileX * 16 + 8, spec.tileY * 16 + 12, spec.spriteKey, baseRow * 3 + 1)
+      .setOrigin(0.5, 1)
+      .setDepth(spec.tileY + 3)
+      .setInteractive({ useHandCursor: true });
+    sp.on(
+      "pointerdown",
+      fromWorldCanvas(scene.game.canvas, () => {
+        if (!state.paused) scene.approach(spec.interactionId);
+      }),
+    );
+  }
+
+  // Real-time cottage furniture, trophies, and 3 north-wall code frames
+  if (scene.mapKey === "market_cottage") {
+    scene.cottageDecor = new CottageDecorController(
+      scene,
+      state,
+      data.collision.slice(),
+    );
+    scene.cottageDecor.render(state.cottageDecor);
+  }
+
   // Safe spawn check for indoor rooms too (e.g. if a saved point is somehow blocked)
   const roomEntry = resolveWorldPortals(state.runtime).find(
     (p) => p.to.map_key === scene.mapKey,
@@ -345,27 +576,20 @@ export function buildWorld(
     }
   }
 
+  const playerTex = resolvePlayerTextureKey(scene, state.appearance);
+  const startRow = DIRECTION_ROWS[scene.direction] ?? 0;
   scene.player = scene.add
-    .sprite(scene.tileX * 16 + 8, scene.tileY * 16 + 12, "chara_0", 1)
+    .sprite(
+      scene.tileX * 16 + 8,
+      scene.tileY * 16 + 12,
+      playerTex,
+      startRow * 3 + 1,
+    )
     .setOrigin(0.5, 1)
     .setDepth(scene.tileY + 3);
+  scene.playerVisuals = new PlayerVisualsController(scene, state, true);
+  scene.playerVisuals.attach();
   callbacks.mapPosition?.(scene.mapPosition());
-  for (const name of ["chara_0"]) {
-    for (let d = 0; d < 4; d++) {
-      const key = `${name}-${d}`;
-      if (!scene.anims.exists(key)) {
-        scene.anims.create({
-          key,
-          frames: scene.anims.generateFrameNumbers(name, {
-            start: d * 3,
-            end: d * 3 + 2,
-          }),
-          frameRate: 8,
-          repeat: -1,
-        });
-      }
-    }
-  }
 
   scene.shade = scene.add
     .rectangle(
@@ -392,5 +616,6 @@ export function buildWorld(
   );
   scene.resize();
   createEffectObjects(scene, indoor);
+  scene.cottageDecor?.attachEditorBridge();
   scene.emitLabels(true);
 }

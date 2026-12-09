@@ -316,6 +316,9 @@ function collectPreviewUrls(
     const animUrl = manifest.anims?.[a.animKey]?.url;
     if (animUrl) optional.add(String(animUrl));
   }
+  for (const cp of townMeta.customProps ?? []) {
+    if (cp.texture) optional.add(String(cp.texture));
+  }
   if (includeSurround) {
     for (const st of townMeta.surroundTrees ?? []) {
       const treeUrl = manifest.props?.[st.spriteKey]?.url;
@@ -503,6 +506,43 @@ export async function renderChapterMapPreview(
       ctx.fill();
     }
   }
+  const resolvedCustomProps: Array<{
+    img: HTMLImageElement;
+    w: number;
+    h: number;
+    anchorX: number;
+    anchorY: number;
+    drawX: number;
+    drawY: number;
+    depth: number;
+  }> = [];
+  for (const cp of townMeta.customProps ?? []) {
+    const img = cp.texture ? images.get(String(cp.texture)) : undefined;
+    if (!img) continue;
+    const w = Number(cp.width) || img.naturalWidth || img.width || TILE;
+    const h = Number(cp.height) || img.naturalHeight || img.height || TILE;
+    const hasTile = typeof cp.tileX === "number" && typeof cp.tileY === "number";
+    const anchorX = hasTile ? Number(cp.tileX) * TILE + 8 : Number(cp.x ?? 0) + w / 2;
+    const anchorY = hasTile ? (Number(cp.tileY) + 1) * TILE : Number(cp.y ?? 0) + h;
+    const drawX = Math.round(anchorX - w / 2);
+    const drawY = Math.round(anchorY - h);
+    resolvedCustomProps.push({
+      img,
+      w,
+      h,
+      anchorX,
+      anchorY,
+      drawX,
+      drawY,
+      depth: Number(cp.depthY ?? drawY + h),
+    });
+  }
+  for (const cp of resolvedCustomProps) {
+    const rx = Math.max(8, Math.min(24, Math.round(cp.w * 0.42)));
+    ctx.beginPath();
+    ctx.ellipse(Math.round(cp.anchorX + 2), Math.round(cp.anchorY - 1), rx, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 7. Bridge decks & back rails
   for (const br of townMeta.bridges ?? []) {
@@ -620,7 +660,7 @@ export async function renderChapterMapPreview(
     drawables.push({
       depth: Number(p.depthY ?? p.y),
       draw: () => {
-        if (p.id === "teleport_shrine") {
+        if (p.id === "teleport_shrine" || p.id === "market_shrine") {
           const sy = p.y - 2;
           ctx.save();
           ctx.fillStyle = "rgba(53, 105, 103, 0.45)";
@@ -662,6 +702,15 @@ export async function renderChapterMapPreview(
           am.frameHeight,
         );
         ctx.restore();
+      },
+    });
+  }
+
+  for (const cp of resolvedCustomProps) {
+    drawables.push({
+      depth: cp.depth,
+      draw: () => {
+        ctx.drawImage(cp.img, cp.drawX, cp.drawY, cp.w, cp.h);
       },
     });
   }

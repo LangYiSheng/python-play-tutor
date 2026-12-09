@@ -1,5 +1,9 @@
 import type Phaser from "phaser";
 import type { ChapterMapConfig } from "../../../../shared/world/chapterMap";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+} from "../../shared/marketTypes";
 import type { ChapterTravel, NavigationRequest, Npc, Player, World } from "../../shared/types";
 import type {
   WorldPortal,
@@ -14,6 +18,22 @@ import type {
   VillageLighting,
 } from "./atmosphere";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
+import type { PlayerVisualsController } from "./playerVisuals";
+import type { CottageDecorController } from "./cottageDecor";
+
+export interface TownCustomPropMeta {
+  id: string;
+  texture: string;
+  tileX: number;
+  tileY: number;
+  width: number;
+  height: number;
+  interactionId?: string;
+}
+
+export type MarketTownMeta = TownMeta & {
+  customProps?: TownCustomPropMeta[];
+};
 import type { TownSfx } from "./townAudio";
 import type { SeasonKey } from "./transition/seasons";
 import type {
@@ -110,6 +130,8 @@ export interface WorldHandle {
   setFlags(flags: string[]): void;
   setRuntime(runtime: WorldRuntime): void;
   setPlayer(player: Player): void;
+  setPlayerAppearance?(appearance: MarketAppearance | null): void;
+  setCottageDecor?(decor: CottageDecorState | null): void;
   relocateWorld?(world: World): Promise<void>;
   direction(key: string, down: boolean): void;
   interact(): void;
@@ -151,6 +173,8 @@ export interface WorldState {
   npcs: Npc[];
   flags: string[];
   runtime?: WorldRuntime;
+  appearance?: MarketAppearance | null;
+  cottageDecor?: CottageDecorState | null;
   paused: boolean;
   destroyed: boolean;
   reducedMotion: boolean;
@@ -260,7 +284,10 @@ export interface WorldSceneSurface extends Phaser.Scene {
   queuedTextures: Set<string>;
   atlasManifest: SrwAtlasManifest | null;
   townMeta: TownMeta | null;
+  marketMeta: MarketTownMeta | null;
   townHub: TownHubSurface | null;
+  playerVisuals: PlayerVisualsController | null;
+  cottageDecor: CottageDecorController | null;
   activeTownMapSig: string;
   bakedTownSig: string;
   bakedTownSerial: number;
@@ -291,6 +318,10 @@ export interface WorldSceneSurface extends Phaser.Scene {
   blocked(x: number, y: number): boolean;
   travelChapter(options: ChapterTravel): Promise<void>;
   prepareMapAssets?(player?: Player): Promise<void>;
+  setPlayerAppearance?(appearance: MarketAppearance | null): void;
+  setCottageDecor?(decor: CottageDecorState | null): void;
+  refreshCottageDecor?(decor: CottageDecorState | null): void;
+  flushPendingVisualSync?(): void;
   waitForRender?(frames?: number): Promise<void>;
   prewarmChapterBundle?(p: NonNullable<ChapterTravelPreview["prewarm"]>): void;
   changeMap(player: Player, fade?: boolean): void;

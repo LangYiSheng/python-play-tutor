@@ -82,7 +82,7 @@ export class WorldInteractions {
           meta.width,
           meta.height,
           meta.navGrid,
-          2,
+          Math.max(2, target.radius),
         );
         if (!goal) continue;
         const path = findRoadWeightedPath(
@@ -115,6 +115,13 @@ export class WorldInteractions {
       preferredPoint,
     );
     if (!reachable) {
+      if (scene.mapKey === "market_cottage" && key === "market_cottage_decor") {
+        scene.path = [];
+        scene.pendingTarget = null;
+        scene.save();
+        callbacks.interact("market_cottage_decor", "object");
+        return;
+      }
       callbacks.error("暂时无法走到门前，请换个位置再试。");
       return;
     }
@@ -300,6 +307,7 @@ export class WorldInteractions {
           );
         } finally {
           scene.transitioning = false;
+          scene.flushPendingVisualSync?.();
           if (state.pendingRelocation && !state.destroyed) {
             scene.cameras.main.fadeEffect.reset();
             await relocateChapterWorld(scene, state, callbacks, state.pendingRelocation);

@@ -55,6 +55,69 @@ export interface WorldInteraction {
   map_key?: string; tile_x?: number; tile_y?: number; points?: InteractionPoint[];
 }
 export const worldConfig = definition as WorldDefinition;
+export const MARKET_MAPS = new Set<string>([
+  "market_hub",
+  "market_tailor",
+  "market_academy",
+  "market_cottage",
+]);
+export function isMarketMap(mapKey?: string | null): boolean {
+  return Boolean(mapKey && MARKET_MAPS.has(mapKey));
+}
+
+const MARKET_MAP_LABELS: Record<string, string> = {
+  market_hub: worldConfig.maps.market_hub?.label ?? "松荫集",
+  market_tailor: worldConfig.maps.market_tailor?.label ?? "松荫衣装铺",
+  market_academy: worldConfig.maps.market_academy?.label ?? "松荫书院",
+  market_cottage: worldConfig.maps.market_cottage?.label ?? "学子小屋",
+};
+
+const MARKET_BUILDING_LABELS: Record<string, { label: string; purpose: string }> =
+  Object.fromEntries(
+    (worldConfig.maps.market_hub?.buildings ?? []).map((b) => [
+      b.id,
+      { label: b.label, purpose: b.purpose },
+    ]),
+  );
+
+const MARKET_INTERACTION_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(worldConfig.interactions)
+    .filter(([key]) => key.startsWith("market_"))
+    .map(([key, item]) => [key, item.label]),
+);
+
+const MARKET_INTERACTION_HINTS: Record<string, string> = {
+  market_shrine: "使用往返晶柱",
+  market_pet_yard: "探望伴宠小院",
+  market_zen_stall: "翻阅 Python 之禅",
+  market_bounty_board: "查看悬赏委托",
+  market_star_ranking: "查看星光榜",
+  market_photo_wall: "查看班级合影墙",
+  market_tailor_counter: "逛松荫衣装铺",
+  market_academy_library: "打开资料总览",
+  market_academy_arena: "进入无限训练场",
+  market_cottage_decor: "布置学子小屋",
+  market_cottage_frames: "装裱精选代码",
+};
+
+const MARKET_PORTAL_LABELS: Record<string, { label: string; action_label: string }> = {
+  market_academy_door: { label: "松荫书院入口", action_label: "进入松荫书院" },
+  market_academy_exit: { label: "返回松荫集", action_label: "离开松荫书院，返回松荫集" },
+  market_tailor_door: { label: "青松裁缝铺入口", action_label: "进入青松裁缝铺" },
+  market_tailor_exit: { label: "返回松荫集", action_label: "离开青松裁缝铺，返回松荫集" },
+  market_cottage_door: { label: "学子小屋入口", action_label: "进入学子小屋" },
+  market_cottage_exit: { label: "返回松荫集", action_label: "离开学子小屋，返回松荫集" },
+};
+
+function isGarbledLabel(text?: string | null): boolean {
+  if (!text) return true;
+  const trimmed = text.trim();
+  return !trimmed || /^\?+$/.test(trimmed);
+}
+
+export function marketLabelOr(raw: string | undefined, fallback: string): string {
+  return isGarbledLabel(raw) ? fallback : raw!;
+}
 export interface WorldStageContext {
   chapterId: number | null;
   orderIndex: number;
@@ -117,8 +180,24 @@ export interface WorldTarget extends Tile {
   points?: Tile[];
 }
 export function getWorldMap(key: string, runtime?: WorldRuntime | null): WorldMapConfig {
-  const map = worldConfig.maps[key];
-  if (!map) throw new Error("地图配置不存在，请重新进入小镇。");
+  const rawMap = worldConfig.maps[key];
+  if (!rawMap) throw new Error("地图配置不存在，请重新进入小镇。");
+  if (isMarketMap(key)) {
+    return {
+      ...rawMap,
+      label: marketLabelOr(rawMap.label, MARKET_MAP_LABELS[key] ?? rawMap.label),
+      buildings: rawMap.buildings.map((b) => {
+        const fb = MARKET_BUILDING_LABELS[b.id];
+        if (!fb) return b;
+        return {
+          ...b,
+          label: marketLabelOr(b.label, fb.label),
+          purpose: marketLabelOr(b.purpose, fb.purpose),
+        };
+      }),
+    };
+  }
+  const map = rawMap;
   if (key !== "town_hub") return map;
   const compiled = activeCompiledTownMap(runtime);
   if (!compiled) return map;
@@ -149,9 +228,18 @@ export function getWorldMap(key: string, runtime?: WorldRuntime | null): WorldMa
   };
 }
 export function resolveWorldPortals(runtime?: WorldRuntime | null): WorldPortal[] {
+  const basePortals = worldConfig.portals.map((portal) => {
+    const fb = MARKET_PORTAL_LABELS[portal.id];
+    if (!fb) return portal;
+    return {
+      ...portal,
+      label: marketLabelOr(portal.label, fb.label),
+      action_label: marketLabelOr(portal.action_label, fb.action_label),
+    };
+  });
   const compiled = activeCompiledTownMap(runtime);
-  if (!compiled) return worldConfig.portals;
-  return worldConfig.portals.map((portal) => {
+  if (!compiled) return basePortals;
+  return basePortals.map((portal) => {
     if (portal.from.map_key === "town_hub" && portal.building_id) {
       const building = compiled.buildings.find(
         (b) => b.id === portal.building_id || b.portal_id === portal.id,
@@ -195,7 +283,12 @@ export function mapCameraBounds(map: WorldMapConfig): WorldBounds | null {
   return map.camera_mode === "centered" ? null : mapRenderBounds(map);
 }
 export function portalAvailable(portal: WorldPortal, flags: readonly string[], runtime?: WorldRuntime | null) {
-  if (runtime?.building_access && portal.building_id) return runtime.building_access[portal.building_id]?.can_enter === true;
+  if (runtime?.building_access && portal.building_id) {
+    if (isMarketMap(portal.to.map_key) && !(portal.building_id in runtime.building_access)) {
+      return portal.required_flags.every(flag => flags.includes(flag));
+    }
+    return runtime.building_access[portal.building_id]?.can_enter === true;
+  }
   return portal.required_flags.every(flag => flags.includes(flag));
 }
 export function portalBlockedMessage(portal: WorldPortal, runtime?: WorldRuntime | null) {
@@ -238,7 +331,10 @@ export function mapTargets(mapKey: string, runtime?: WorldRuntime | null): World
     if (!points.length || targets.has(id)) continue;
     const building = buildings.find(candidate => candidate.id === (item.building_id ?? id));
     if (building?.portal_id && targets.has(building.portal_id)) continue;
-    targets.set(id, { id, map_key: mapKey, x: points[0]!.tile_x, y: points[0]!.tile_y, label: item.label, kind: item.kind, radius: 2, building,
+    const label = MARKET_INTERACTION_LABELS[id]
+      ? marketLabelOr(item.label, MARKET_INTERACTION_LABELS[id]!)
+      : item.label;
+    targets.set(id, { id, map_key: mapKey, x: points[0]!.tile_x, y: points[0]!.tile_y, label, kind: item.kind, radius: 2, building,
       points: points.length > 1 ? points.map(point => ({ x: point.tile_x, y: point.tile_y })) : undefined });
   }
   for (const building of buildings) {
@@ -288,13 +384,14 @@ export function buildingMessage(building: WorldBuilding) {
 export function worldTargetHint(target: WorldTarget, flags: readonly string[], runtime?: WorldRuntime | null) {
   const stage = runtime?.stageContext;
   if (target.id === "teleport_shrine") return "打开章节传送";
+  if (MARKET_INTERACTION_HINTS[target.id]) return MARKET_INTERACTION_HINTS[target.id]!;
   if (target.id === "chapter_entry") return stage?.hasPrev ? "返回上一章" : "";
   if (target.id === "chapter_exit") {
     const gate = gateEdgeName(activeCompiledTownMap(runtime)?.stage_points.exit.edge, "东门");
     return stage?.hasNext ? (stage.exitUnlocked ? "前往下一章" : `查看${gate}出口`) : "";
   }
   if (target.kind === "npc") return "交谈";
-  if (target.portal) return portalAvailable(target.portal, flags, runtime) ? (/返回|离开/.test(target.portal.action_label) ? "返回" : "进入") : "";
+  if (target.portal) return portalAvailable(target.portal, flags, runtime) ? (/返回|离开/.test(target.portal.action_label) || target.portal.id.endsWith("_exit") ? "返回" : "进入") : "";
   if (target.building) return "";
   return "查看";
 }

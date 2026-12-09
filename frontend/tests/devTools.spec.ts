@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canUseDevTools, clearClassroomCaches } from "../src/shared/devTools";
+import {
+  clearUserCottageDrafts,
+  cottageDraftStorageKey,
+  saveCottageDraft,
+} from "../src/game/world/cottageEditorBridge";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 
@@ -11,11 +16,20 @@ describe("classroom cache reset", () => {
     const retainedLocal = ["draft:7:20:q1", "draft:70:2:q1", "pythontopia-reborn-interface", "classroom:7"];
     for (const key of [...removedSession, ...retainedSession]) sessionStorage.setItem(key, `value:${key}`);
     for (const key of [...removedLocal, ...retainedLocal]) localStorage.setItem(key, `value:${key}`);
+    saveCottageDraft(7, 2, { baseVersion: 1, presetKey: null, items: [], updatedAt: 1 });
+    saveCottageDraft(7, 20, { baseVersion: 1, presetKey: null, items: [], updatedAt: 1 });
+    saveCottageDraft(70, 2, { baseVersion: 1, presetKey: null, items: [], updatedAt: 1 });
     expect(clearClassroomCaches(7, 2)).toEqual({ failedStorage: false });
     for (const key of removedSession) expect(sessionStorage.getItem(key)).toBeNull();
     for (const key of removedLocal) expect(localStorage.getItem(key)).toBeNull();
+    expect(localStorage.getItem(cottageDraftStorageKey(7, 2))).toBeNull();
     for (const key of retainedSession) expect(sessionStorage.getItem(key)).toBe(`value:${key}`);
     for (const key of retainedLocal) expect(localStorage.getItem(key)).toBe(`value:${key}`);
+    expect(localStorage.getItem(cottageDraftStorageKey(7, 20))).not.toBeNull();
+    expect(localStorage.getItem(cottageDraftStorageKey(70, 2))).not.toBeNull();
+    clearUserCottageDrafts(7);
+    expect(localStorage.getItem(cottageDraftStorageKey(7, 20))).toBeNull();
+    expect(localStorage.getItem(cottageDraftStorageKey(70, 2))).not.toBeNull();
     expect(clearClassroomCaches(7, 2)).toEqual({ failedStorage: false });
   });
 

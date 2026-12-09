@@ -5,6 +5,12 @@ import type {
   ChapterMapMode,
   ChapterMapWorldPayload,
 } from "../../../shared/world/chapterMap";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+  MarketOverview,
+  MarketWallet,
+} from "./marketTypes";
 
 export interface User {
   id: number;
@@ -119,6 +125,10 @@ export interface World {
   building_access?: Record<string, BuildingAccess>;
   building_unlock?: string[];
   chapter_map?: ChapterMapWorldPayload | null;
+  market?: MarketOverview | null;
+  wallet?: MarketWallet | null;
+  appearance?: MarketAppearance | null;
+  cottage_decor?: CottageDecorState | null;
 }
 
 export interface BuildingAccess {
@@ -452,6 +462,12 @@ export type Workspace =
     }
   | { kind: "library"; scope?: "all" | "chapter"; chapter_id?: number }
   | { kind: "journal"; chapter_id?: number }
+  | { kind: "marketTailor" }
+  | { kind: "marketPets" }
+  | { kind: "marketCottage" }
+  | { kind: "marketGallery"; initialTab?: "frames" | "trophies" }
+  | { kind: "marketZen" }
+  | { kind: "marketPlaza"; initialTab?: "bounty" | "ranking" | "photoWall" }
   | {
       kind:
         | "teleport"

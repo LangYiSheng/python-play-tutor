@@ -1,5 +1,9 @@
 import Phaser from "phaser";
 import type { GeneratedTiledMap } from "../../../../shared/world/chapterMap";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+} from "../../shared/marketTypes";
 import type { Npc, Player } from "../../shared/types";
 import { findPath, isTextFocus } from "../pathfinding";
 import { startedOnWorldCanvas } from "../pointerBoundary";
@@ -15,6 +19,7 @@ import type { RenderMap } from "../config/worldRender";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
 import {
   ensureIndoorSprites,
+  ensureMarketHubAssets,
   ensureTownMetaTextures,
   preloadWorld,
   queueCharacterSprites,
@@ -23,17 +28,20 @@ import {
   getOrBuildChapterMapBundle,
   resolveActiveTownMap,
 } from "./chapterMapRuntime";
+import type { CottageDecorController } from "./cottageDecor";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
 import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
 import type { ChapterTravel } from "../../shared/types";
 import { takeRelocation, travelChapter } from "./chapterTravel";
 import { WorldInteractions } from "./interactions";
+import type { PlayerVisualsController } from "./playerVisuals";
 import { buildWorld } from "./render";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { projectSpeechBubble, speechDurationMs } from "./speechProjection";
 import type { SrwAtlasManifest, TownMeta } from "./townMeta";
 import type {
   ChapterTravelPreview,
+  MarketTownMeta,
   PortalMarker,
   TownHubSurface,
   WorldCallbacks,
@@ -45,6 +53,15 @@ import type {
   WorldSpeechRequest,
   WorldState,
 } from "./types";
+
+import {
+  registerActiveSceneSync,
+  syncActiveCottageDecor,
+  syncActivePlayerAppearance,
+  unregisterActiveSceneSync,
+} from "./activeSceneSync";
+
+export { syncActiveCottageDecor, syncActivePlayerAppearance };
 
 const DIRECTION_ROWS: Record<string, number> = {
   DOWN: 0,
@@ -116,7 +133,10 @@ export function createTownScene(
     queuedTextures = new Set<string>();
     atlasManifest: SrwAtlasManifest | null = null;
     townMeta: TownMeta | null = null;
+    marketMeta: MarketTownMeta | null = null;
     townHub: TownHubSurface | null = null;
+    playerVisuals: PlayerVisualsController | null = null;
+    cottageDecor: CottageDecorController | null = null;
     activeTownMapSig = "";
     bakedTownSig = "";
     bakedTownSerial = 0;
@@ -194,8 +214,23 @@ export function createTownScene(
         }
       };
       input.pluginEvents.on(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs);
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
-        input.pluginEvents.off(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs));
+      const pendingSync = registerActiveSceneSync(this);
+      if (pendingSync.appearance !== undefined) {
+        state.appearance = pendingSync.appearance;
+      }
+      if (pendingSync.cottageDecor !== undefined) {
+        state.cottageDecor = pendingSync.cottageDecor;
+      }
+      const cleanupScene = () => {
+        input.pluginEvents.off(Phaser.Input.Events.PRE_UPDATE, discardDestroyedInputs);
+        this.playerVisuals?.destroy();
+        this.playerVisuals = null;
+        this.cottageDecor?.destroy();
+        this.cottageDecor = null;
+        unregisterActiveSceneSync(this);
+      };
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanupScene);
+      this.events.once(Phaser.Scenes.Events.DESTROY, cleanupScene);
       ready(this);
       const relocation = takeRelocation(state);
       if (relocation) this.changeMap(relocation);
@@ -263,6 +298,10 @@ export function createTownScene(
     }
 
     resize() {
+      if (this.cottageDecor?.isEditMode()) {
+        this.cottageDecor.onResize();
+        return;
+      }
       this.cameras.main.setZoom(
         Math.min(
           3,
@@ -347,6 +386,9 @@ export function createTownScene(
 
     async prepareMapAssets(player?: Player) {
       const targetMap = player?.map_key ?? this.mapKey;
+      if (targetMap === "market_hub") {
+        return ensureMarketHubAssets(this, state);
+      }
       if (targetMap !== "town_hub") return ensureIndoorSprites(this, state, targetMap);
       if (!this.townMeta || !this.atlasManifest) {
         return;
@@ -369,6 +411,52 @@ export function createTownScene(
         resolved.townMeta,
         this.atlasManifest,
       );
+    }
+
+    private pendingAppearanceSync = false;
+    private pendingCottageDecorSync = false;
+
+    setPlayerAppearance(appearance: MarketAppearance | null) {
+      state.appearance = appearance;
+      if (state.destroyed || !this.player) return;
+      if (this.transitioning) {
+        this.pendingAppearanceSync = true;
+        return;
+      }
+      this.pendingAppearanceSync = false;
+      this.playerVisuals?.applyAppearance(appearance);
+    }
+
+    setCottageDecor(decor: CottageDecorState | null) {
+      this.refreshCottageDecor(decor);
+    }
+
+    refreshCottageDecor(decor: CottageDecorState | null) {
+      state.cottageDecor = decor;
+      if (state.destroyed) return;
+      if (this.transitioning) {
+        this.pendingCottageDecorSync = true;
+        return;
+      }
+      this.pendingCottageDecorSync = false;
+      if (this.mapKey !== "market_cottage") return;
+      this.cottageDecor?.render(decor);
+    }
+
+    flushPendingVisualSync() {
+      if (state.destroyed || this.transitioning) return;
+      if (this.pendingAppearanceSync) {
+        this.pendingAppearanceSync = false;
+        if (this.player) {
+          this.playerVisuals?.applyAppearance(state.appearance ?? null);
+        }
+      }
+      if (this.pendingCottageDecorSync) {
+        this.pendingCottageDecorSync = false;
+        if (this.mapKey === "market_cottage") {
+          this.cottageDecor?.render(state.cottageDecor ?? null);
+        }
+      }
     }
 
     waitForRender(frames = 2): Promise<void> {
@@ -431,7 +519,7 @@ export function createTownScene(
       this.pendingTarget = null;
       this.build();
       if (fade && !state.reducedMotion && !state.destroyed) {
-        this.cameras.main.fadeIn(220, 6, 12, 10);
+        this.cameras.main.fadeIn(140, 6, 12, 10);
       }
       if (this.travelTarget) {
         const finalTarget = this.travelTarget;
@@ -490,6 +578,7 @@ export function createTownScene(
         }
         this.player.anims.stop();
         this.player.setFrame(row * 3 + 1);
+        this.playerVisuals?.resetTrail();
         this.cameras.main.centerOn(this.player.x, this.player.y - 10);
         callbacks.mapPosition?.(this.mapPosition());
         if (safe.adjusted) this.save();
@@ -501,12 +590,12 @@ export function createTownScene(
     beginMapTransition() {
       this.clearSpeech();
       if (state.reducedMotion || state.destroyed) return;
-      this.cameras.main.fadeOut(140, 6, 12, 10);
+      this.cameras.main.fadeOut(90, 6, 12, 10);
     }
 
     abortMapTransition() {
       if (state.reducedMotion || state.destroyed) return;
-      this.cameras.main.fadeIn(160, 6, 12, 10);
+      this.cameras.main.fadeIn(120, 6, 12, 10);
     }
 
     refreshPortalMarkers() {
@@ -721,13 +810,17 @@ export function createTownScene(
         ) {
           this.cachedPortalObjRef = this.objects;
           this.cachedPortalAnchors = this.objects
-            .filter((o) => o.portal)
+            .filter(
+              (o) =>
+                o.portal ||
+                (o.kind === "object" && !o.building && o.id !== "market_cottage_decor"),
+            )
             .map((o) => ({
-              id: `portal-${o.id}`,
-              text: o.portal!.label,
-              kind: "portal" as const,
+              id: o.portal ? `portal-${o.id}` : `obj-${o.id}`,
+              text: o.portal ? o.portal.label : o.label,
+              kind: o.portal ? ("portal" as const) : ("npc" as const),
               wx: o.x * 16 + 8,
-              wy: o.y * 16 - 4,
+              wy: o.portal ? o.y * 16 - 4 : o.y * 16 - 14,
               targetKey: o.id,
             }));
         }
@@ -823,6 +916,8 @@ export function createTownScene(
 
       // Indoor maps: classic tile-grid movement + effects + debug telemetry if enabled
       updateEffects(this, state, time);
+      this.playerVisuals?.update(delta);
+      this.cottageDecor?.update(time);
       if (!state.paused && time - this.hintAt >= 100) {
         this.hintAt = time;
         this.refreshHint();
@@ -893,7 +988,8 @@ export function createTownScene(
       this.busy = true;
       puffDust(this, this.tileX, this.tileY, state.reducedMotion);
       this.player.anims.timeScale = sprinting ? 1.25 : 1;
-      this.player.play(`chara_0-${row}`, true);
+      const indoorPrefix = this.playerVisuals?.indoorAnimPrefix ?? "chara_0-";
+      this.player.play(`${indoorPrefix}${row}`, true);
       const nextDepth = this.tileY + 3;
       if (this.player.depth !== nextDepth) {
         this.player.setDepth(nextDepth);
