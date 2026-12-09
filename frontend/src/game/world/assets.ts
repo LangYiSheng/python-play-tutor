@@ -1,5 +1,7 @@
-import { chapterResidentTextures } from "./chapterResidents";
+import type Phaser from "phaser";
+import type { CottageDecorState, MarketAppearance } from "../../shared/marketTypes";
 import { api } from "../../shared/api";
+import type { GeneratedTiledMap } from "../../../../shared/world/chapterMap";
 import { worldConfig } from "../config/worldConfig";
 import { mapTextureUrls, parseRenderMap } from "../config/worldRender";
 import {
@@ -15,9 +17,18 @@ import {
   SRW_WATER_ANIM_URL,
   withWorldAssetVersion,
 } from "../config/srwAssets.config";
-import type Phaser from "phaser";
-import { getOrBuildChapterMapBundle } from "./chapterMapRuntime";
-import { COTTAGE_PRELOAD_ASSETS } from "./cottageDecor";
+import {
+  getOrBuildChapterMapBundle,
+  resolveActiveTownMap,
+} from "./chapterMapRuntime";
+import { chapterResidentTextures } from "./chapterResidents";
+import {
+  buildCatalogMap,
+  layoutItemsFromDecor,
+  normalizeCottageAssetUrl,
+  resolveFurnitureAsset,
+} from "./cottageEditorBridge";
+import { resolveAppearanceData } from "./playerVisuals";
 import { TOWN_HUB_META_URL, type SrwAtlasManifest, type TownMeta } from "./townMeta";
 import type {
   MarketTownMeta,
@@ -30,40 +41,195 @@ export const textureKey = (url: string) => `world-image:${url}`;
 export const SRW_WATER_ANIM_KEY = "srw_water_anim";
 export const MARKET_HUB_META_URL = "/assets/maps/market_hub_meta.json" as const;
 
-const MARKET_PROP_URLS = [
-  "/assets/pixel/props/market/bounty_board.png",
+const SRW_CHARA_KEY_SET = new Set<string>(SRW_CHARA_KEYS);
+const COTTAGE_WALL_ASSETS = [
   "/assets/pixel/props/market/code_frame_empty.png",
   "/assets/pixel/props/market/code_frame_filled.png",
-  "/assets/pixel/props/market/cottage_bookshelf.png",
-  "/assets/pixel/props/market/cottage_desk.png",
-  "/assets/pixel/props/market/cottage_lamp.png",
-  "/assets/pixel/props/market/cottage_rug.png",
-  "/assets/pixel/props/market/dye_vats.png",
-  "/assets/pixel/props/market/photo_wall_board.png",
-  "/assets/pixel/props/market/pinecone_coin.png",
-  "/assets/pixel/props/market/scroll_stand.png",
-  "/assets/pixel/props/market/star_stele.png",
-  "/assets/pixel/props/market/tailor_mannequin.png",
-  "/assets/pixel/props/market/tailor_mirror.png",
-  "/assets/pixel/props/market/tailor_rack_a.png",
-  "/assets/pixel/props/market/tailor_rack_b.png",
   "/assets/pixel/props/market/trophy_diploma.png",
   "/assets/pixel/props/market/trophy_medal.png",
   "/assets/pixel/props/market/trophy_zen_box.png",
 ] as const;
 
-const ALL_PRELOAD_CHARAS = Array.from(
-  new Set([
-    ...SRW_CHARA_KEYS,
-    "chara_5",
-    "chara_13",
-    "chara_15",
-    "chara_8",
-    "chara_19",
-    "chara_11",
-    ...chapterResidentTextures,
-  ]),
-);
+const INDOOR_MARKET_CHARAS: Readonly<Record<string, readonly string[]>> = {
+  market_tailor: ["chara_22"],
+  market_academy: ["chara_23", "chara_25"],
+};
+
+function charaQueueToken(key: string): string {
+  return `chara:${key}`;
+}
+
+function sharedQueueToken(key: string): string {
+  return `shared:${key}`;
+}
+
+function jsonQueueToken(key: string): string {
+  return `json:${key}`;
+}
+
+function clearFailedQueueEntry(scene: WorldSceneSurface, fileKey: string): void {
+  scene.queuedTextures.delete(fileKey);
+  if (fileKey.startsWith("world-image:")) {
+    scene.queuedTextures.delete(fileKey.slice("world-image:".length));
+  }
+  scene.queuedTextures.delete(charaQueueToken(fileKey));
+  scene.queuedTextures.delete(sharedQueueToken(fileKey));
+  scene.queuedTextures.delete(jsonQueueToken(fileKey));
+}
+
+export function queueCharaSprite(
+  scene: WorldSceneSurface,
+  charaKey: string,
+  retryMissing = false,
+): boolean {
+  if (!SRW_CHARA_KEY_SET.has(charaKey) || scene.textures.exists(charaKey)) {
+    return false;
+  }
+  const token = charaQueueToken(charaKey);
+  if (scene.queuedTextures.has(token) && !retryMissing) return false;
+  scene.queuedTextures.add(token);
+  scene.load.spritesheet(
+    charaKey,
+    withWorldAssetVersion(
+      `/assets/pixel/sprites/super-retro-world/characters/${charaKey}.png`,
+    ),
+    SRW_CHARA_FRAME,
+  );
+  return true;
+}
+
+function queueAnimalSprite(
+  scene: WorldSceneSurface,
+  animalKey: string,
+  retryMissing = false,
+): boolean {
+  const spec = (
+    SRW_ANIMALS as Readonly<
+      Record<string, { url: string; frameWidth: number; frameHeight: number }>
+    >
+  )[animalKey];
+  if (!spec || scene.textures.exists(animalKey)) return false;
+  const token = sharedQueueToken(animalKey);
+  if (scene.queuedTextures.has(token) && !retryMissing) return false;
+  scene.queuedTextures.add(token);
+  scene.load.spritesheet(animalKey, withWorldAssetVersion(spec.url), {
+    frameWidth: spec.frameWidth,
+    frameHeight: spec.frameHeight,
+  });
+  return true;
+}
+
+function queueAppearanceTextures(
+  scene: WorldSceneSurface,
+  appearance?: MarketAppearance | null,
+  retryMissing = false,
+): boolean {
+  let queued = queueCharaSprite(scene, "chara_0", retryMissing);
+  const resolved = resolveAppearanceData(appearance);
+  if (resolved.baseSpriteKey !== "chara_0") {
+    queued = queueCharaSprite(scene, resolved.baseSpriteKey, retryMissing) || queued;
+  }
+  if (resolved.petSpriteKey) {
+    queued = queueAnimalSprite(scene, resolved.petSpriteKey, retryMissing) || queued;
+  }
+  return queued;
+}
+
+function queueOutdoorSharedSprites(
+  scene: WorldSceneSurface,
+  includeFarmers: boolean,
+  retryMissing = false,
+): boolean {
+  let queued = false;
+  const queueImage = (key: string, url: string) => {
+    if (scene.textures.exists(key)) return;
+    const token = sharedQueueToken(key);
+    if (scene.queuedTextures.has(token) && !retryMissing) return;
+    scene.queuedTextures.add(token);
+    scene.load.image(key, withWorldAssetVersion(url));
+    queued = true;
+  };
+  const queueSheet = (
+    key: string,
+    spec: { url: string; frameWidth: number; frameHeight: number },
+  ) => {
+    if (scene.textures.exists(key)) return;
+    const token = sharedQueueToken(key);
+    if (scene.queuedTextures.has(token) && !retryMissing) return;
+    scene.queuedTextures.add(token);
+    scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
+      frameWidth: spec.frameWidth,
+      frameHeight: spec.frameHeight,
+    });
+    queued = true;
+  };
+
+  queueImage(SRW_TILESET_KEY, SRW_TILESET_URL);
+  queueImage(SRW_WATER_ANIM_KEY, SRW_WATER_ANIM_URL);
+  for (const [key, spec] of Object.entries(SRW_DOORS)) queueSheet(key, spec);
+  for (const [key, spec] of Object.entries(SRW_ANIMS)) queueSheet(key, spec);
+  if (includeFarmers) {
+    for (const [key, spec] of Object.entries(SRW_FARMERS)) queueSheet(key, spec);
+  }
+  for (const [key, spec] of Object.entries(SRW_ANIMALS)) queueSheet(key, spec);
+  return queued;
+}
+
+function queueIndoorMarketCharas(
+  scene: WorldSceneSurface,
+  mapKey: string,
+  retryMissing = false,
+): boolean {
+  let queued = false;
+  for (const key of INDOOR_MARKET_CHARAS[mapKey] ?? []) {
+    if (queueCharaSprite(scene, key, retryMissing)) queued = true;
+  }
+  return queued;
+}
+
+function collectPlacedCottageUrls(decor?: CottageDecorState | null): string[] {
+  const urls = new Set<string>(COTTAGE_WALL_ASSETS);
+  if (!decor) return Array.from(urls);
+  const catalog = buildCatalogMap();
+  for (const item of layoutItemsFromDecor(decor)) {
+    const spec = catalog[item.item_id];
+    if (!spec) continue;
+    const asset = resolveFurnitureAsset(spec, item.variant);
+    urls.add(normalizeCottageAssetUrl(asset.url));
+  }
+  return Array.from(urls);
+}
+
+function queueImageUrls(
+  scene: WorldSceneSurface,
+  urls: Iterable<string>,
+  retryMissing = false,
+): boolean {
+  let queued = false;
+  for (const url of urls) {
+    const key = textureKey(url);
+    if (scene.textures.exists(key)) continue;
+    if (scene.queuedTextures.has(url) && !retryMissing) continue;
+    scene.queuedTextures.add(url);
+    scene.load.image(key, withWorldAssetVersion(url));
+    queued = true;
+  }
+  return queued;
+}
+
+function queueJsonAsset(
+  scene: WorldSceneSurface,
+  cacheKey: string,
+  url: string,
+  retryMissing = false,
+): boolean {
+  if (scene.cache.json.exists(cacheKey)) return false;
+  const token = jsonQueueToken(cacheKey);
+  if (scene.queuedTextures.has(token) && !retryMissing) return false;
+  scene.queuedTextures.add(token);
+  scene.load.json(cacheKey, withWorldAssetVersion(url));
+  return true;
+}
 
 export function queueTownMetaTextures(
   scene: WorldSceneSurface,
@@ -97,6 +263,10 @@ export function queueTownMetaTextures(
   }
   for (const v of meta.villagers ?? []) {
     if (scene.textures.exists(v.spriteKey)) continue;
+    if (SRW_CHARA_KEY_SET.has(v.spriteKey)) {
+      if (queueCharaSprite(scene, v.spriteKey, retryMissing)) queued = true;
+      continue;
+    }
     const cm = manifest.characters?.[v.spriteKey];
     if (!cm || (scene.queuedTextures.has(cm.url) && !previouslyQueued?.delete(cm.url))) continue;
     scene.queuedTextures.add(cm.url);
@@ -133,7 +303,7 @@ export function hasMissingTownMetaTextures(
     if (missingUrl(manifest.props[st.spriteKey]?.url)) return true;
   }
   for (const v of meta.villagers ?? []) {
-    if (!scene.textures.exists(v.spriteKey) && manifest.characters?.[v.spriteKey]) {
+    if (!scene.textures.exists(v.spriteKey) && (SRW_CHARA_KEY_SET.has(v.spriteKey) || manifest.characters?.[v.spriteKey])) {
       return true;
     }
   }
@@ -156,15 +326,16 @@ function waitForTextures(
   state: WorldState,
   queued: boolean,
   hasMissing: () => boolean,
+  errorMessage = "新章节地图素材未能加载",
 ) {
   if (!queued && !hasMissing()) return Promise.resolve();
-  if (!queued && !scene.load.isLoading()) return Promise.reject(new Error("新章节地图素材未能加载"));
+  if (!queued && !scene.load.isLoading()) return Promise.reject(new Error(errorMessage));
   return new Promise<void>((resolve, reject) => {
     const finish = () => {
       state.lifetime?.removeEventListener("abort", finish);
       scene.load.off("complete", finish);
       if (!state.destroyed && hasMissing()) {
-        reject(new Error("新章节地图素材未能加载"));
+        reject(new Error(errorMessage));
       } else resolve();
     };
     state.lifetime?.addEventListener("abort", finish, { once: true });
@@ -175,12 +346,48 @@ function waitForTextures(
   });
 }
 
+async function ensureJsonBatch(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  entries: ReadonlyArray<{ key: string; url: string }>,
+): Promise<void> {
+  if (state.destroyed) return;
+  const retryMissing = !scene.load.isLoading();
+  let queued = false;
+  for (const entry of entries) {
+    if (queueJsonAsset(scene, entry.key, entry.url, retryMissing)) {
+      queued = true;
+    }
+  }
+  await waitForTextures(
+    scene,
+    state,
+    queued,
+    () => entries.some((entry) => !scene.cache.json.exists(entry.key)),
+    "地图配置素材未能加载",
+  );
+}
+
+function ensureParsedRenderMap(
+  scene: WorldSceneSurface,
+  mapKey: string,
+  assetUrl: string,
+) {
+  const existing = scene.renderMaps.get(mapKey);
+  if (existing) return existing;
+  const raw = scene.cache.json.get(`world-map-${mapKey}`);
+  if (!raw) return null;
+  const parsed = parseRenderMap(raw, assetUrl);
+  scene.renderMaps.set(mapKey, parsed);
+  return parsed;
+}
+
 export function preloadWorld(
   scene: WorldSceneSurface,
   state: WorldState,
   callbacks: WorldCallbacks,
 ) {
-  if (worldConfig.portal_marker) {
+  if (worldConfig.portal_marker && !scene.textures.exists("portal-marker")) {
     scene.load.image(
       "portal-marker",
       withWorldAssetVersion(worldConfig.portal_marker.asset),
@@ -192,112 +399,103 @@ export function preloadWorld(
       withWorldAssetVersion("/assets/pixel/effects/light/glow_soft.png"),
     );
   }
-  for (const key of ALL_PRELOAD_CHARAS) {
-    if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(
-        key,
-        withWorldAssetVersion(
-          `/assets/pixel/sprites/super-retro-world/characters/${key}.png`,
-        ),
-        SRW_CHARA_FRAME,
-      );
-    }
-  }
-  for (const url of new Set([...MARKET_PROP_URLS, ...COTTAGE_PRELOAD_ASSETS])) {
-    const key = textureKey(url);
-    if (!scene.textures.exists(key) && !scene.queuedTextures.has(url)) {
-      scene.queuedTextures.add(url);
-      scene.load.image(key, withWorldAssetVersion(url));
-    }
-  }
-  if (!scene.textures.exists(SRW_TILESET_KEY)) {
-    scene.load.image(SRW_TILESET_KEY, withWorldAssetVersion(SRW_TILESET_URL));
-  }
-  if (!scene.textures.exists(SRW_WATER_ANIM_KEY)) {
-    scene.load.image(
-      SRW_WATER_ANIM_KEY,
-      withWorldAssetVersion(SRW_WATER_ANIM_URL),
-    );
-  }
-  for (const [key, spec] of Object.entries(SRW_DOORS)) {
-    if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
-        frameWidth: spec.frameWidth,
-        frameHeight: spec.frameHeight,
-      });
-    }
-  }
-  for (const [key, spec] of Object.entries(SRW_ANIMS)) {
-    if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
-        frameWidth: spec.frameWidth,
-        frameHeight: spec.frameHeight,
-      });
-    }
-  }
-  for (const [key, spec] of Object.entries(SRW_FARMERS)) {
-    if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
-        frameWidth: spec.frameWidth,
-        frameHeight: spec.frameHeight,
-      });
-    }
-  }
-  for (const [key, spec] of Object.entries(SRW_ANIMALS)) {
-    if (!scene.textures.exists(key)) {
-      scene.load.spritesheet(key, withWorldAssetVersion(spec.url), {
-        frameWidth: spec.frameWidth,
-        frameHeight: spec.frameHeight,
-      });
-    }
-  }
 
-  const queueInitialTownTextures = () => {
+  queueAppearanceTextures(scene, state.appearance);
+
+  const initialMapKey = scene.mapKey;
+  const isInitialTown = initialMapKey === "town_hub";
+  const isInitialMarket = initialMapKey === "market_hub";
+
+  const queueInitialOutdoorTextures = () => {
     const manifest = scene.atlasManifest;
     if (!manifest) return;
-    const chapterMap = state.runtime?.chapterMap;
-    if (chapterMap?.map_mode === "procedural" && chapterMap.map_config) {
-      const orderIndex = state.runtime?.stageContext?.orderIndex ?? 2;
-      const bundle = getOrBuildChapterMapBundle(
-        {
-          chapterId: chapterMap.chapter_id,
-          mapRevision: chapterMap.map_revision,
-          chapterIndex: orderIndex >= 2 ? orderIndex : 2,
-          config: chapterMap.map_config,
-        },
-        manifest,
-      );
-      queueTownMetaTextures(scene, bundle.townMeta as unknown as TownMeta, manifest);
-    }
-    if (scene.townMeta) {
-      queueTownMetaTextures(scene, scene.townMeta, manifest);
-    }
-    if (scene.marketMeta) {
+    if (isInitialTown) {
+      const chapterMap = state.runtime?.chapterMap;
+      if (chapterMap?.map_mode === "procedural" && chapterMap.map_config) {
+        const orderIndex = state.runtime?.stageContext?.orderIndex ?? 2;
+        const bundle = getOrBuildChapterMapBundle(
+          {
+            chapterId: chapterMap.chapter_id,
+            mapRevision: chapterMap.map_revision,
+            chapterIndex: orderIndex >= 2 ? orderIndex : 2,
+            config: chapterMap.map_config,
+          },
+          manifest,
+        );
+        queueTownMetaTextures(scene, bundle.townMeta as unknown as TownMeta, manifest);
+      } else if (scene.townMeta) {
+        queueTownMetaTextures(scene, scene.townMeta, manifest);
+      }
+    } else if (isInitialMarket && scene.marketMeta) {
       queueTownMetaTextures(scene, scene.marketMeta, manifest);
     }
   };
 
-  scene.load.json("srw-atlas-manifest", withWorldAssetVersion(SRW_ATLAS_MANIFEST_URL));
-  scene.load.once("filecomplete-json-srw-atlas-manifest", () => {
-    scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
-    queueInitialTownTextures();
-  });
-
-  scene.load.json("town-hub-meta", withWorldAssetVersion(TOWN_HUB_META_URL));
-  scene.load.once("filecomplete-json-town-hub-meta", () => {
-    scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
-    queueInitialTownTextures();
-  });
-
-  if (worldConfig.maps.market_hub) {
-    scene.load.json("market-hub-meta", withWorldAssetVersion(MARKET_HUB_META_URL));
-    scene.load.once("filecomplete-json-market-hub-meta", () => {
-      scene.marketMeta = scene.cache.json.get("market-hub-meta") as MarketTownMeta;
-      queueInitialTownTextures();
+  if (queueJsonAsset(scene, "srw-atlas-manifest", SRW_ATLAS_MANIFEST_URL)) {
+    scene.load.once("filecomplete-json-srw-atlas-manifest", () => {
+      scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
+      queueInitialOutdoorTextures();
     });
+  } else if (!scene.atlasManifest && scene.cache.json.exists("srw-atlas-manifest")) {
+    scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
   }
 
-  queueCharacterSprites(scene, state);
+  if (isInitialTown) {
+    queueOutdoorSharedSprites(scene, true);
+    const orderIndex = state.runtime?.stageContext?.orderIndex ?? 1;
+    if (orderIndex >= 2) {
+      for (const residentKey of chapterResidentTextures) {
+        queueCharaSprite(scene, residentKey);
+      }
+    }
+    if (queueJsonAsset(scene, "town-hub-meta", TOWN_HUB_META_URL)) {
+      scene.load.once("filecomplete-json-town-hub-meta", () => {
+        scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
+        queueInitialOutdoorTextures();
+      });
+    } else if (!scene.townMeta && scene.cache.json.exists("town-hub-meta")) {
+      scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
+    }
+    const townCfg = worldConfig.maps.town_hub;
+    if (townCfg?.asset) {
+      queueJsonAsset(scene, "world-map-town_hub", townCfg.asset);
+    }
+  } else if (isInitialMarket) {
+    queueOutdoorSharedSprites(scene, false);
+    if (queueJsonAsset(scene, "market-hub-meta", MARKET_HUB_META_URL)) {
+      scene.load.once("filecomplete-json-market-hub-meta", () => {
+        scene.marketMeta = scene.cache.json.get("market-hub-meta") as MarketTownMeta;
+        queueInitialOutdoorTextures();
+      });
+    } else if (!scene.marketMeta && scene.cache.json.exists("market-hub-meta")) {
+      scene.marketMeta = scene.cache.json.get("market-hub-meta") as MarketTownMeta;
+    }
+    const marketCfg = worldConfig.maps.market_hub;
+    if (marketCfg?.asset) {
+      queueJsonAsset(scene, "world-map-market_hub", marketCfg.asset);
+    }
+  } else {
+    // Indoor spawn: load only this room's Tiled JSON, tilesets/props, NPCs, and placed cottage decor.
+    const cfg = worldConfig.maps[initialMapKey];
+    if (cfg?.renderer === "tiled" && cfg.asset) {
+      const cacheKey = `world-map-${initialMapKey}`;
+      if (queueJsonAsset(scene, cacheKey, cfg.asset)) {
+        scene.load.once(`filecomplete-json-${cacheKey}`, () => {
+          const map = ensureParsedRenderMap(scene, initialMapKey, cfg.asset!);
+          if (map) queueImageUrls(scene, mapTextureUrls(map));
+        });
+      } else {
+        const map = ensureParsedRenderMap(scene, initialMapKey, cfg.asset);
+        if (map) queueImageUrls(scene, mapTextureUrls(map));
+      }
+    }
+    queueIndoorMarketCharas(scene, initialMapKey);
+    if (initialMapKey === "market_cottage") {
+      queueImageUrls(scene, collectPlacedCottageUrls(state.cottageDecor));
+    }
+  }
+
+  queueCharacterSprites(scene, state, initialMapKey);
   callbacks.progress(0.06, "正在读取青松学镇地图与素材清单…");
   scene.load.on("progress", (n: number) => {
     const clamped = Number.isFinite(n) ? Math.max(0, Math.min(0.95, n)) : 0;
@@ -312,70 +510,166 @@ export function preloadWorld(
   scene.load.once("complete", () => {
     callbacks.progress(0.96, "正在布置青松学镇场景…");
   });
-  scene.load.on("loaderror", (file: Phaser.Loader.File) =>
-    callbacks.error(`素材未能加载：${file.key}`),
-  );
-  for (const [mapKey, config] of Object.entries(worldConfig.maps)) {
-    if (config.renderer !== "tiled" || !config.asset) continue;
-    const cacheKey = `world-map-${mapKey}`;
-    scene.load.json(cacheKey, withWorldAssetVersion(config.asset));
-    scene.load.once(`filecomplete-json-${cacheKey}`, () => {
-      const map = parseRenderMap(scene.cache.json.get(cacheKey), config.asset!);
-      scene.renderMaps.set(mapKey, map);
-      for (const url of mapTextureUrls(map)) {
-        if (!scene.queuedTextures.has(url)) {
-          scene.queuedTextures.add(url);
-          scene.load.image(textureKey(url), withWorldAssetVersion(url));
-        }
-      }
-    });
-  }
+  scene.load.on("loaderror", (file: Phaser.Loader.File) => {
+    clearFailedQueueEntry(scene, file.key);
+    callbacks.error(`素材未能加载：${file.key}`);
+  });
 }
 
-export function ensureMarketHubAssets(
+export async function ensureTownHubAssets(
   scene: WorldSceneSurface,
   state: WorldState,
 ): Promise<void> {
-  if (state.destroyed || !scene.atlasManifest) return Promise.resolve();
-  if (!scene.marketMeta) {
-    const cached = scene.cache.json.get("market-hub-meta") as
-      | MarketTownMeta
-      | undefined;
-    if (cached) scene.marketMeta = cached;
+  if (state.destroyed) return;
+  const townCfg = worldConfig.maps.town_hub;
+  const jsonEntries: { key: string; url: string }[] = [
+    { key: "srw-atlas-manifest", url: SRW_ATLAS_MANIFEST_URL },
+    { key: "town-hub-meta", url: TOWN_HUB_META_URL },
+  ];
+  if (townCfg?.asset) {
+    jsonEntries.push({ key: "world-map-town_hub", url: townCfg.asset });
   }
-  if (!scene.marketMeta) return Promise.resolve();
-  return ensureTownMetaTextures(
-    scene,
-    state,
-    scene.marketMeta,
-    scene.atlasManifest,
-  );
-}
+  await ensureJsonBatch(scene, state, jsonEntries);
+  if (state.destroyed) return;
 
-export function ensureIndoorSprites(scene: WorldSceneSurface, state: WorldState, mapKey: string) {
-  const npcKeys = state.npcs.filter(npc => npc.map_key === mapKey).map(npc => textureKey(npc.sprite.url));
-  const mapData = scene.renderMaps.get(mapKey);
-  const tilesetUrls = mapData ? [...new Set(mapData.tilesets.map(ts => ts.imageUrl))] : [];
-  const tilesetKeys = tilesetUrls.map(url => textureKey(url));
-  if (!scene.load.isLoading()) {
-    for (const key of npcKeys) if (!scene.textures.exists(key)) scene.queuedTextures.delete(key);
-    for (const url of tilesetUrls) if (!scene.textures.exists(textureKey(url))) scene.queuedTextures.delete(url);
+  if (!scene.atlasManifest) {
+    scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
   }
-  let queued = queueCharacterSprites(scene, state, mapKey);
-  for (const url of tilesetUrls) {
-    const key = textureKey(url);
-    if (scene.textures.exists(key) || scene.queuedTextures.has(url)) continue;
-    scene.queuedTextures.add(url);
-    scene.load.image(key, withWorldAssetVersion(url));
-    queued = true;
+  if (!scene.townMeta) {
+    scene.townMeta = scene.cache.json.get("town-hub-meta") as TownMeta;
   }
-  return waitForTextures(
+  const fixedTiledMap = scene.cache.json.get("world-map-town_hub") as
+    | GeneratedTiledMap
+    | undefined;
+  if (!scene.atlasManifest || !scene.townMeta || !fixedTiledMap) return;
+
+  const resolved = resolveActiveTownMap({
+    chapterMap: state.runtime?.chapterMap,
+    chapterOrderIndex: state.runtime?.stageContext?.orderIndex,
+    chapterTitle: state.runtime?.stageContext?.title,
+    manifest: scene.atlasManifest,
+    fixedTownMeta: scene.townMeta,
+    fixedTiledMap,
+  });
+
+  const retryMissing = !scene.load.isLoading();
+  let queued = queueOutdoorSharedSprites(scene, true, retryMissing);
+  queued = queueAppearanceTextures(scene, state.appearance, retryMissing) || queued;
+  const orderIndex = state.runtime?.stageContext?.orderIndex ?? 1;
+  if (orderIndex >= 2) {
+    for (const residentKey of chapterResidentTextures) {
+      queued = queueCharaSprite(scene, residentKey, retryMissing) || queued;
+    }
+  }
+  queued =
+    queueTownMetaTextures(scene, resolved.townMeta, scene.atlasManifest, retryMissing) ||
+    queued;
+  queued = queueCharacterSprites(scene, state, "town_hub") || queued;
+
+  await waitForTextures(
     scene,
     state,
     queued,
     () =>
-      npcKeys.some(key => !scene.textures.exists(key)) ||
-      tilesetKeys.some(key => !scene.textures.exists(key)),
+      !scene.textures.exists(SRW_TILESET_KEY) ||
+      !scene.textures.exists(SRW_WATER_ANIM_KEY) ||
+      hasMissingTownMetaTextures(scene, resolved.townMeta, scene.atlasManifest),
+  );
+}
+
+export async function ensureMarketHubAssets(
+  scene: WorldSceneSurface,
+  state: WorldState,
+): Promise<void> {
+  if (state.destroyed) return;
+  const marketCfg = worldConfig.maps.market_hub;
+  const jsonEntries: { key: string; url: string }[] = [
+    { key: "srw-atlas-manifest", url: SRW_ATLAS_MANIFEST_URL },
+    { key: "market-hub-meta", url: MARKET_HUB_META_URL },
+  ];
+  if (marketCfg?.asset) {
+    jsonEntries.push({ key: "world-map-market_hub", url: marketCfg.asset });
+  }
+  await ensureJsonBatch(scene, state, jsonEntries);
+  if (state.destroyed) return;
+
+  if (!scene.atlasManifest) {
+    scene.atlasManifest = scene.cache.json.get("srw-atlas-manifest") as SrwAtlasManifest;
+  }
+  if (!scene.marketMeta) {
+    scene.marketMeta = scene.cache.json.get("market-hub-meta") as MarketTownMeta;
+  }
+  if (!scene.atlasManifest || !scene.marketMeta) return;
+
+  const retryMissing = !scene.load.isLoading();
+  let queued = queueOutdoorSharedSprites(scene, false, retryMissing);
+  queued = queueAppearanceTextures(scene, state.appearance, retryMissing) || queued;
+  queued =
+    queueTownMetaTextures(scene, scene.marketMeta, scene.atlasManifest, retryMissing) ||
+    queued;
+  queued = queueCharacterSprites(scene, state, "market_hub") || queued;
+
+  await waitForTextures(
+    scene,
+    state,
+    queued,
+    () =>
+      !scene.textures.exists(SRW_TILESET_KEY) ||
+      !scene.textures.exists(SRW_WATER_ANIM_KEY) ||
+      hasMissingTownMetaTextures(scene, scene.marketMeta, scene.atlasManifest),
+  );
+}
+
+export async function ensureIndoorSprites(
+  scene: WorldSceneSurface,
+  state: WorldState,
+  mapKey: string,
+): Promise<void> {
+  if (state.destroyed) return;
+  const cfg = worldConfig.maps[mapKey];
+  if (cfg?.renderer === "tiled" && cfg.asset && !scene.renderMaps.has(mapKey)) {
+    const cacheKey = `world-map-${mapKey}`;
+    await ensureJsonBatch(scene, state, [{ key: cacheKey, url: cfg.asset }]);
+    if (state.destroyed) return;
+    ensureParsedRenderMap(scene, mapKey, cfg.asset);
+  }
+
+  const mapData = scene.renderMaps.get(mapKey);
+  const mapUrls = mapData ? mapTextureUrls(mapData) : [];
+  const cottageUrls =
+    mapKey === "market_cottage"
+      ? collectPlacedCottageUrls(state.cottageDecor)
+      : [];
+  const allImageUrls = Array.from(new Set([...mapUrls, ...cottageUrls]));
+  const npcKeys = state.npcs
+    .filter((npc) => npc.map_key === mapKey)
+    .map((npc) => textureKey(npc.sprite.url));
+  const shopkeeperKeys = INDOOR_MARKET_CHARAS[mapKey] ?? [];
+  const retryMissing = !scene.load.isLoading();
+
+  if (retryMissing) {
+    for (const key of npcKeys) {
+      if (!scene.textures.exists(key)) scene.queuedTextures.delete(key);
+    }
+    for (const url of allImageUrls) {
+      if (!scene.textures.exists(textureKey(url))) scene.queuedTextures.delete(url);
+    }
+  }
+
+  let queued = queueCharacterSprites(scene, state, mapKey);
+  queued = queueImageUrls(scene, allImageUrls, retryMissing) || queued;
+  queued = queueIndoorMarketCharas(scene, mapKey, retryMissing) || queued;
+  queued = queueAppearanceTextures(scene, state.appearance, retryMissing) || queued;
+
+  await waitForTextures(
+    scene,
+    state,
+    queued,
+    () =>
+      (Boolean(cfg?.renderer === "tiled" && cfg.asset) && !scene.renderMaps.has(mapKey)) ||
+      npcKeys.some((key) => !scene.textures.exists(key)) ||
+      allImageUrls.some((url) => !scene.textures.exists(textureKey(url))) ||
+      shopkeeperKeys.some((key) => !scene.textures.exists(key)),
   );
 }
 

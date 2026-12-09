@@ -10,14 +10,12 @@ import { fromWorldCanvas, startedOnWorldCanvas } from "../pointerBoundary";
 import { lightingAt } from "./atmosphere";
 import { textureKey } from "./assets";
 import {
-  COTTAGE_FARMING_ATLAS,
   COTTAGE_GALLERY_WALL_POINTS,
   COTTAGE_RESERVED_POINTS,
   COTTAGE_ROOM_MAX_X,
   COTTAGE_ROOM_MAX_Y,
   COTTAGE_ROOM_MIN_X,
   COTTAGE_ROOM_MIN_Y,
-  DEFAULT_COTTAGE_FURNITURE_CATALOG,
   buildCatalogMap,
   cellKey,
   cottageEditorBridge,
@@ -97,26 +95,6 @@ const HIT_LAYER_ORDER: readonly CottageLayer[] = [
   "furniture",
   "floor",
 ];
-
-function collectPreloadUrls(): string[] {
-  const urls = new Set<string>([
-    COTTAGE_FARMING_ATLAS,
-    `${MARKET_ASSET_BASE}code_frame_empty.png`,
-    `${MARKET_ASSET_BASE}code_frame_filled.png`,
-    `${MARKET_ASSET_BASE}trophy_diploma.png`,
-    `${MARKET_ASSET_BASE}trophy_medal.png`,
-    `${MARKET_ASSET_BASE}trophy_zen_box.png`,
-  ]);
-  for (const item of DEFAULT_COTTAGE_FURNITURE_CATALOG) {
-    urls.add(normalizeCottageAssetUrl(item.asset));
-    for (const v of item.variants) {
-      urls.add(normalizeCottageAssetUrl(v.asset));
-    }
-  }
-  return Array.from(urls);
-}
-
-export const COTTAGE_PRELOAD_ASSETS: readonly string[] = collectPreloadUrls();
 
 interface PlacedVisualEntry {
   item: CottageDraftItem;

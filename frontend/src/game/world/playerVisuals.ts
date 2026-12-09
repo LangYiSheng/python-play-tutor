@@ -1,6 +1,12 @@
 import type Phaser from "phaser";
 import { applyDyePixels, isNeutralDyeSpec } from "../../shared/dyePixels";
 import type { MarketAppearance } from "../../shared/marketTypes";
+import {
+  SRW_ANIMALS,
+  SRW_CHARA_FRAME,
+  SRW_CHARA_KEYS,
+  withWorldAssetVersion,
+} from "../config/srwAssets.config";
 import { fromWorldCanvas } from "../pointerBoundary";
 import {
   pickPetCelebrationLine,
@@ -310,6 +316,9 @@ export class PlayerVisualsController {
   private speechTimer?: Phaser.Time.TimerEvent;
   private readonly indoor: boolean;
   private dimAlpha = 1;
+  private destroyed = false;
+  private pendingTextureReloadHandler: (() => void) | null = null;
+  private pendingTextureRetryKeys = new Set<string>();
 
   constructor(
     private readonly scene: WorldSceneSurface,
@@ -366,6 +375,75 @@ export class PlayerVisualsController {
     }
 
     this.rebuildPet();
+    this.ensureAppearanceTexturesLoaded();
+  }
+
+  private ensureAppearanceTexturesLoaded(): void {
+    if (this.destroyed || this.state.destroyed || !this.scene.load) return;
+    const baseKey = this.resolved.baseSpriteKey;
+    const petKey = this.resolved.petSpriteKey;
+    const needBase =
+      Boolean(baseKey) &&
+      SRW_CHARA_KEYS.includes(baseKey) &&
+      !this.scene.textures.exists(baseKey);
+    const petSpec = petKey
+      ? (
+          SRW_ANIMALS as Readonly<
+            Record<string, { url: string; frameWidth: number; frameHeight: number }>
+          >
+        )[petKey]
+      : undefined;
+    const needPet = Boolean(petKey && petSpec && !this.scene.textures.exists(petKey));
+    if (!needBase && !needPet) return;
+
+    const queuedSet = this.scene.queuedTextures;
+    let queued = false;
+    if (needBase && !this.pendingTextureRetryKeys.has(baseKey)) {
+      const token = `chara:${baseKey}`;
+      if (!queuedSet?.has(token)) {
+        queuedSet?.add(token);
+        this.scene.load.spritesheet(
+          baseKey,
+          withWorldAssetVersion(
+            `/assets/pixel/sprites/super-retro-world/characters/${baseKey}.png`,
+          ),
+          SRW_CHARA_FRAME,
+        );
+        queued = true;
+      }
+      this.pendingTextureRetryKeys.add(baseKey);
+    }
+    if (needPet && petKey && petSpec && !this.pendingTextureRetryKeys.has(petKey)) {
+      const token = `shared:${petKey}`;
+      if (!queuedSet?.has(token)) {
+        queuedSet?.add(token);
+        this.scene.load.spritesheet(petKey, withWorldAssetVersion(petSpec.url), {
+          frameWidth: petSpec.frameWidth,
+          frameHeight: petSpec.frameHeight,
+        });
+        queued = true;
+      }
+      this.pendingTextureRetryKeys.add(petKey);
+    }
+
+    if ((queued || this.scene.load.isLoading()) && !this.pendingTextureReloadHandler) {
+      const onComplete = () => {
+        this.pendingTextureReloadHandler = null;
+        if (this.destroyed || this.state.destroyed) return;
+        const latest = resolveAppearanceData(this.state.appearance);
+        if (
+          (latest.baseSpriteKey && this.scene.textures.exists(latest.baseSpriteKey)) ||
+          (latest.petSpriteKey && this.scene.textures.exists(latest.petSpriteKey))
+        ) {
+          this.applyAppearance(this.state.appearance);
+        }
+      };
+      this.pendingTextureReloadHandler = onComplete;
+      this.scene.load.once("complete", onComplete);
+      if (!this.scene.load.isLoading()) {
+        this.scene.load.start();
+      }
+    }
   }
 
   resetTrail(): void {
@@ -719,6 +797,12 @@ export class PlayerVisualsController {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    if (this.pendingTextureReloadHandler && this.scene.load) {
+      this.scene.load.off("complete", this.pendingTextureReloadHandler);
+      this.pendingTextureReloadHandler = null;
+    }
+    this.pendingTextureRetryKeys.clear();
     this.destroyPet();
     this.trail = [];
   }

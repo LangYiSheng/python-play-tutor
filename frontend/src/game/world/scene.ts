@@ -1,5 +1,4 @@
 import Phaser from "phaser";
-import type { GeneratedTiledMap } from "../../../../shared/world/chapterMap";
 import type {
   CottageDecorState,
   MarketAppearance,
@@ -20,14 +19,11 @@ import { phaseLabel, type VillageLighting } from "./atmosphere";
 import {
   ensureIndoorSprites,
   ensureMarketHubAssets,
-  ensureTownMetaTextures,
+  ensureTownHubAssets,
   preloadWorld,
   queueCharacterSprites,
 } from "./assets";
-import {
-  getOrBuildChapterMapBundle,
-  resolveActiveTownMap,
-} from "./chapterMapRuntime";
+import { getOrBuildChapterMapBundle } from "./chapterMapRuntime";
 import type { CottageDecorController } from "./cottageDecor";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
 import { applyCurrentAtmosphere, updateEnvironment } from "./environment";
@@ -211,8 +207,8 @@ export function createTownScene(
       preloadWorld(this, state, callbacks);
     }
 
-    queueCharacterSprites() {
-      return queueCharacterSprites(this, state);
+    queueCharacterSprites(mapKey?: string) {
+      return queueCharacterSprites(this, state, mapKey);
     }
 
     create() {
@@ -250,8 +246,26 @@ export function createTownScene(
       this.events.once(Phaser.Scenes.Events.DESTROY, cleanupScene);
       ready(this);
       const relocation = takeRelocation(state);
-      if (relocation) this.changeMap(relocation);
-      else this.build();
+      if (relocation && relocation.map_key !== this.mapKey) {
+        this.build();
+        void this.prepareMapAssets(relocation)
+          .then(() => {
+            if (!state.destroyed && !this.transitioning) {
+              this.changeMap(relocation);
+            }
+          })
+          .catch((error) => {
+            if (!state.destroyed) {
+              callbacks.error(
+                error instanceof Error ? error.message : "地图资源加载失败",
+              );
+            }
+          });
+      } else if (relocation) {
+        this.changeMap(relocation);
+      } else {
+        this.build();
+      }
       this.input.on(
         "pointerdown",
         (p: Phaser.Input.Pointer, objects: Phaser.GameObjects.GameObject[]) => {
@@ -406,28 +420,10 @@ export function createTownScene(
       if (targetMap === "market_hub") {
         return ensureMarketHubAssets(this, state);
       }
-      if (targetMap !== "town_hub") return ensureIndoorSprites(this, state, targetMap);
-      if (!this.townMeta || !this.atlasManifest) {
-        return;
+      if (targetMap === "town_hub") {
+        return ensureTownHubAssets(this, state);
       }
-      const fixedTiledMap = this.cache.json.get("world-map-town_hub") as
-        | GeneratedTiledMap
-        | undefined;
-      if (!fixedTiledMap) return;
-      const resolved = resolveActiveTownMap({
-        chapterMap: state.runtime?.chapterMap,
-        chapterOrderIndex: state.runtime?.stageContext?.orderIndex,
-        chapterTitle: state.runtime?.stageContext?.title,
-        manifest: this.atlasManifest,
-        fixedTownMeta: this.townMeta,
-        fixedTiledMap,
-      });
-      await ensureTownMetaTextures(
-        this,
-        state,
-        resolved.townMeta,
-        this.atlasManifest,
-      );
+      return ensureIndoorSprites(this, state, targetMap);
     }
 
     private pendingAppearanceSync = false;

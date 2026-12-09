@@ -327,6 +327,30 @@ function renderMapToContext(
   context.restore();
 }
 
+const MAX_CONCURRENT_PREVIEW_IMAGE_LOADS = 6;
+
+async function loadPreviewImagesBounded(
+  urls: readonly string[],
+  assetHref: (path: string) => string,
+  signal: AbortSignal | undefined,
+  callerEpoch: number,
+): Promise<Map<string, HTMLImageElement>> {
+  const images = new Map<string, HTMLImageElement>();
+  if (!urls.length) return images;
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_PREVIEW_IMAGE_LOADS, urls.length);
+  const runWorker = async () => {
+    while (nextIndex < urls.length) {
+      if (signal?.aborted) throw mapPreviewAbortError();
+      const url = urls[nextIndex++]!;
+      const img = await loadPreviewImage(assetHref(url), signal, callerEpoch);
+      images.set(url, img);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return images;
+}
+
 export async function paintMapPreview(
   canvas: HTMLCanvasElement,
   mapKey: string,
@@ -358,12 +382,11 @@ export async function paintMapPreview(
   }
 
   const map = await loadParsedPreviewMap(config.asset, assetHref, signal);
-  const images = new Map(
-    await Promise.all(
-      mapTextureUrls(map).map(
-        async (url) => [url, await loadPreviewImage(assetHref(url), signal, requestEpoch)] as const,
-      ),
-    ),
+  const images = await loadPreviewImagesBounded(
+    mapTextureUrls(map),
+    assetHref,
+    signal,
+    requestEpoch,
   );
   if (signal?.aborted) return;
   const context = canvas.getContext("2d");

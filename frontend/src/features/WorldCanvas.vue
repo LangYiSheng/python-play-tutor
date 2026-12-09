@@ -1066,6 +1066,10 @@ onMounted(async () => {
     },
     preferences.reducedMotion,
     stageContext.value,
+    {
+      appearance: session.world.appearance ?? session.world.market?.appearance ?? null,
+      cottageDecor: session.world.cottage_decor ?? session.world.market?.cottage_decor ?? null,
+    },
   );
   game.setPaused(props.paused);
   game.setAutoRun?.(preferences.autoRun);
