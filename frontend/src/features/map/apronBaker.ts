@@ -140,12 +140,13 @@ export function bakeFarFieldF(params: {
   Ay: number;
   gateConfigs: readonly GateConfig[];
   seedHash: number;
+  isolated?: boolean;
 }): {
   fCanvas: HTMLCanvasElement | null;
   BF: { x0: number; y0: number; x1: number; y1: number };
   fireflies: { tx: number; ty: number }[];
 } {
-  const { W, H, theme, cacheKey, Ax, Ay, gateConfigs, seedHash } = params;
+  const { W, H, theme, cacheKey, Ax, Ay, gateConfigs, seedHash, isolated = false } = params;
   const spec = TOWN_THEME_PALETTES[theme] ?? TOWN_THEME_PALETTES.spring_academy;
   const BF = { x0: -Ax, y0: -Ay, x1: W + Ax, y1: H + Ay };
   const RT = { x0: 0, y0: 0, x1: W, y1: H };
@@ -157,6 +158,7 @@ export function bakeFarFieldF(params: {
     rotDeg,
     features: null,
     themeBias: theme,
+    isolated,
   });
 
   if (typeof document === "undefined") {
@@ -178,24 +180,26 @@ export function bakeFarFieldF(params: {
   const hazeCfg = { d1: 14, d2: 22, baseTier: spec.isNight ? 3 : 0 };
   rasterizeTerrainToBuf(fieldF, buf, 0, hazeCfg);
 
-  for (const gc of gateConfigs) {
-    if (gc.mode === "hidden" || !gc.roadPath) continue;
-    const { exitPt, dir } = gc.roadPath;
-    let px = (exitPt.x - BF.x0) * 8 + 4;
-    let py = (exitPt.y - BF.y0) * 8 + 4;
-    const isLocked = gc.mode === "locked";
-    const coreCol = gc.passed ? U32.railPassed : U32.railOpen;
-    let step = 0;
-    while (px >= -4 && px < pw + 4 && py >= -4 && py < ph + 4 && step < 4000) {
-      if (isLocked) {
-        if (((step >> 1) & 1) === 0) fillRectPx(buf, pw, ph, px - 1, py - 1, 2, 2, U32.railLocked);
-      } else {
-        fillRectPx(buf, pw, ph, px - 2, py - 2, 5, 5, U32.railShoulder);
-        fillRectPx(buf, pw, ph, px - 1, py - 1, 3, 3, coreCol);
+  if (!isolated) {
+    for (const gc of gateConfigs) {
+      if (gc.mode === "hidden" || !gc.roadPath) continue;
+      const { exitPt, dir } = gc.roadPath;
+      let px = (exitPt.x - BF.x0) * 8 + 4;
+      let py = (exitPt.y - BF.y0) * 8 + 4;
+      const isLocked = gc.mode === "locked";
+      const coreCol = gc.passed ? U32.railPassed : U32.railOpen;
+      let step = 0;
+      while (px >= -4 && px < pw + 4 && py >= -4 && py < ph + 4 && step < 4000) {
+        if (isLocked) {
+          if (((step >> 1) & 1) === 0) fillRectPx(buf, pw, ph, px - 1, py - 1, 2, 2, U32.railLocked);
+        } else {
+          fillRectPx(buf, pw, ph, px - 2, py - 2, 5, 5, U32.railShoulder);
+          fillRectPx(buf, pw, ph, px - 1, py - 1, 3, 3, coreCol);
+        }
+        px += dir.dx;
+        py += dir.dy;
+        step++;
       }
-      px += dir.dx;
-      py += dir.dy;
-      step++;
     }
   }
 
@@ -210,6 +214,7 @@ export function bakeNearApronN(params: {
   edgeSample: EdgeSampleResult;
   gateConfigs: readonly GateConfig[];
   seedHash: number;
+  isolated?: boolean;
 }): {
   nStrips: {
     top: NearApronStrip;
@@ -219,7 +224,7 @@ export function bakeNearApronN(params: {
   } | null;
   signposts: TownSignpostPos[];
 } {
-  const { W, H, theme, edgeSample, gateConfigs, seedHash } = params;
+  const { W, H, theme, edgeSample, gateConfigs, seedHash, isolated = false } = params;
   const spec = TOWN_THEME_PALETTES[theme] ?? TOWN_THEME_PALETTES.spring_academy;
   const trees = getTreeBank()[theme] ?? getTreeBank().spring_academy;
 
@@ -241,22 +246,24 @@ export function bakeNearApronN(params: {
     return mx >= 0 && mx < gw && my >= 0 && my < gh ? metaGrid[my * gw + mx]! : 0;
   };
 
-  for (const gc of gateConfigs) {
-    if (gc.mode === "hidden" || !gc.roadPath) continue;
-    for (const rt of gc.roadPath.tiles) {
-      setMeta(rt.tx, rt.ty, 3);
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let ox = -1; ox <= 1; ox++) setMeta(rt.tx + ox, rt.ty + oy, 2);
+  if (!isolated) {
+    for (const gc of gateConfigs) {
+      if (gc.mode === "hidden" || !gc.roadPath) continue;
+      for (const rt of gc.roadPath.tiles) {
+        setMeta(rt.tx, rt.ty, 3);
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) setMeta(rt.tx + ox, rt.ty + oy, 2);
+        }
+        if (gc.mode === "locked" && rt.step === 3) setMeta(rt.tx, rt.ty, 4);
       }
-      if (gc.mode === "locked" && rt.step === 3) setMeta(rt.tx, rt.ty, 4);
+      signposts.push({
+        kind: gc.kind,
+        x: gc.roadPath.signpost.x,
+        y: gc.roadPath.signpost.y,
+        mode: gc.mode,
+      });
+      setMeta(gc.roadPath.signpost.x, gc.roadPath.signpost.y, 2);
     }
-    signposts.push({
-      kind: gc.kind,
-      x: gc.roadPath.signpost.x,
-      y: gc.roadPath.signpost.y,
-      mode: gc.mode,
-    });
-    setMeta(gc.roadPath.signpost.x, gc.roadPath.signpost.y, 2);
   }
 
   if (typeof document === "undefined") {

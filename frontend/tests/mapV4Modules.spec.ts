@@ -69,17 +69,17 @@ describe("v4 region layout solver and camera invariants", () => {
         const vpH = 680;
         const layout = solveRegionLayout(chapters, vpW, vpH, dpr, "test-seed");
         expect(layout.nodes).toHaveLength(count);
-        expect(layout.nodeCentroid.x).toBeGreaterThanOrEqual(layout.R.x0);
-        expect(layout.nodeCentroid.x).toBeLessThanOrEqual(layout.R.x1);
-        expect(layout.nodeCentroid.y).toBeGreaterThanOrEqual(layout.R.y0);
-        expect(layout.nodeCentroid.y).toBeLessThanOrEqual(layout.R.y1);
+        expect(layout.nodeCentroid.x).toBeGreaterThanOrEqual(layout.RWithMarket.x0);
+        expect(layout.nodeCentroid.x).toBeLessThanOrEqual(layout.RWithMarket.x1);
+        expect(layout.nodeCentroid.y).toBeGreaterThanOrEqual(layout.RWithMarket.y0);
+        expect(layout.nodeCentroid.y).toBeLessThanOrEqual(layout.RWithMarket.y1);
 
         const route = buildRouteGeometry(layout);
         expect(route.segments).toHaveLength(Math.max(0, count - 1));
 
         const devW = vpW * dpr;
         const devH = vpH * dpr;
-        const B = computeBakingBox(layout.R, devW, devH, dpr);
+        const B = computeBakingBox(layout.RWithMarket, devW, devH, dpr);
         const stops = getAllowedRegionStops(layout.S, dpr);
 
         for (const s of stops) {
@@ -89,7 +89,7 @@ describe("v4 region layout solver and camera invariants", () => {
             [9999, 9999],
           ] as const) {
             const cam = { cx, cy, s };
-            const tf = clampRegionCamera(cam, layout.R, B, devW, devH);
+            const tf = clampRegionCamera(cam, layout.RWithMarket, B, devW, devH);
             expect(tf.invariantOk).toBe(true);
             expect(tf.ox).toBeLessThanOrEqual(0);
             expect(tf.oy).toBeLessThanOrEqual(0);
@@ -113,8 +113,8 @@ describe("v4 region layout solver and camera invariants", () => {
       const baseline = solveRegionLayout(chapters, 1150, 756, 1, "qingsong-1");
       const baseRoute = buildRouteGeometry(baseline);
       const baseFeatures = createRegionFeatures(baseline, baseRoute, chapters);
-      const baseB = computeBakingBox(baseline.R, 1150, 756, 1);
-      const baseField = classifyTerrainGrid(baseB, baseline.R, {
+      const baseB = computeBakingBox(baseline.RWithMarket, 1150, 756, 1);
+      const baseField = classifyTerrainGrid(baseB, baseline.RWithMarket, {
         mode: "region",
         seedHash: baseline.seedHash,
         rotDeg: baseFeatures.rotDeg,
@@ -138,16 +138,17 @@ describe("v4 region layout solver and camera invariants", () => {
         expect(next.dy).toBe(baseline.dy);
         expect(next.nodes).toEqual(baseline.nodes);
         expect(next.R).toEqual(baseline.R);
+        expect(next.RWithMarket).toEqual(baseline.RWithMarket);
         expect(next.emptyCorner).toEqual(baseline.emptyCorner);
         expect(next.nodeCentroid).toEqual(baseline.nodeCentroid);
-        expect(next.S).toBe(pickRegionDefaultStop(next.R, vpW, vpH, dpr));
+        expect(next.S).toBe(pickRegionDefaultStop(next.RWithMarket, vpW, vpH, dpr));
 
         const nextRoute = buildRouteGeometry(next);
         expect(nextRoute.segments).toEqual(baseRoute.segments);
 
         const nextFeatures = createRegionFeatures(next, nextRoute, chapters);
-        const nextB = computeBakingBox(next.R, vpW * dpr, vpH * dpr, dpr);
-        const nextField = classifyTerrainGrid(nextB, next.R, {
+        const nextB = computeBakingBox(next.RWithMarket, vpW * dpr, vpH * dpr, dpr);
+        const nextField = classifyTerrainGrid(nextB, next.RWithMarket, {
           mode: "region",
           seedHash: next.seedHash,
           rotDeg: nextFeatures.rotDeg,
@@ -155,9 +156,9 @@ describe("v4 region layout solver and camera invariants", () => {
           themeBias: null,
         });
 
-        // Every tile inside the region content box R must be identical regardless of viewport size or DPR
-        for (let ty = baseline.R.y0; ty < baseline.R.y1; ty++) {
-          for (let tx = baseline.R.x0; tx < baseline.R.x1; tx++) {
+        // Every tile inside RWithMarket (chapters + market clearing) must be identical across viewports/DPRs
+        for (let ty = baseline.RWithMarket.y0; ty < baseline.RWithMarket.y1; ty++) {
+          for (let tx = baseline.RWithMarket.x0; tx < baseline.RWithMarket.x1; tx++) {
             const baseIdx = (ty - baseB.y0) * baseField.Bw + (tx - baseB.x0);
             const nextIdx = (ty - nextB.y0) * nextField.Bw + (tx - nextB.x0);
             expect(nextField.grid[nextIdx]).toBe(baseField.grid[baseIdx]);

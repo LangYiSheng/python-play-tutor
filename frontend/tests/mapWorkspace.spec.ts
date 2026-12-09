@@ -2,14 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
-import { THEME_MAP } from "../../shared/world/chapterMap";
+import { THEME_MAP, clearChapterPreviewCache, renderChapterMapPreview } from "../../shared/world/chapterMap";
+import { bakeNearApronN, buildGateConfigs } from "../src/features/map/apronBaker";
+import { buildFallbackEdgeSample } from "../src/features/map/edgeSampler";
 import MapWorkspace from "../src/features/MapWorkspace.vue";
 import {
   computeFittedMapSize,
   computeFittedMapWidth,
   computeMarkerEdgeClasses,
 } from "../src/features/mapTargets";
-import { clearTownPreviewCache } from "../src/features/map/townCache";
+import { clearTownPreviewCache, isOutdoorMapKey } from "../src/features/map/townCache";
 import OverlayHost from "../src/features/OverlayHost.vue";
 import GameHUD from "../src/features/GameHUD.vue";
 import { useSession } from "../src/shared/session";
@@ -18,6 +20,10 @@ import { api } from "../src/shared/api";
 
 vi.mock("../src/game/config/worldRender", () => ({
   paintMapPreview: vi.fn(async () => undefined),
+}));
+
+vi.mock("../src/features/market/MarketCottageWorkspace.vue", () => ({
+  default: defineComponent({ render: () => null }),
 }));
 
 const FORBIDDEN_THEME_LABELS = [
@@ -70,6 +76,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount();
   clearTownPreviewCache();
+  clearChapterPreviewCache();
   await nextTick();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -472,5 +479,279 @@ describe("the map previews places and navigates only on request", () => {
     await flushPromises();
     expect(session.workspace).toEqual({ kind: "journal" });
     expect(host.get(".game-workspace-title h2").text()).toBe("任务日志");
+  });
+
+  function stubMarketPreviewAssets(
+    customProps: Array<{ id: string; texture: string; tileX: number; tileY: number; width: number; height: number }> = [],
+  ) {
+    const fakeManifest = {
+      tileset: { url: "/assets/tiles.png", columns: 32, single: { grass: 0 } },
+      waterAnim: { url: "/assets/water.png", masks: {} },
+      houses: {},
+      props: {},
+      doors: {},
+      anims: {},
+    };
+    const fakeMarketTiled = {
+      width: 40,
+      height: 32,
+      tilewidth: 16,
+      tileheight: 16,
+      layers: [{ name: "ground", data: new Array(40 * 32).fill(0) }],
+    };
+    const fakeMarketMeta = {
+      width: 40,
+      height: 32,
+      buildings: [],
+      props: [],
+      animProps: [],
+      bridges: [],
+      customProps,
+      navGrid: new Array(40 * 32).fill(1),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const href = String(url);
+        const body = href.includes("market_hub_meta")
+          ? fakeMarketMeta
+          : href.includes("market_hub.json")
+            ? fakeMarketTiled
+            : fakeManifest;
+        return { ok: true, json: async () => body } as Response;
+      }),
+    );
+    class InstantImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 64;
+      naturalHeight = 64;
+      width = 64;
+      height = 64;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", InstantImage);
+  }
+
+  it("previews 松荫集 detailed map with all 3 buildings, 6 plaza landmarks, isolated apron, and enter-and-go actions", async () => {
+    expect(isOutdoorMapKey("town_hub")).toBe(true);
+    expect(isOutdoorMapKey("market_hub")).toBe(true);
+    expect(isOutdoorMapKey("market_tailor")).toBe(false);
+    expect(isOutdoorMapKey("library")).toBe(false);
+
+    // Non-empty gateConfigs produce signposts normally, while isolated:true suppresses them
+    const edgeSample = buildFallbackEdgeSample(40, 32, "fixed_hub", {
+      exit: { edge: "east", x: 39, y: 16, spawnX: 38, spawnY: 16 },
+    });
+    const gateConfigs = buildGateConfigs(40, 32, edgeSample, {
+      entry: { mode: "hidden", passed: false, neighbor: null, lockReason: "" },
+      exit: { mode: "open", passed: false, neighbor: null, lockReason: "" },
+    });
+    const normalApron = bakeNearApronN({
+      W: 40,
+      H: 32,
+      theme: "fixed_hub",
+      edgeSample,
+      gateConfigs,
+      seedHash: 42,
+      isolated: false,
+    });
+    expect(normalApron.signposts.length).toBeGreaterThan(0);
+
+    const isolatedApron = bakeNearApronN({
+      W: 40,
+      H: 32,
+      theme: "fixed_hub",
+      edgeSample,
+      gateConfigs,
+      seedHash: 42,
+      isolated: true,
+    });
+    expect(isolatedApron.signposts).toEqual([]);
+
+    stubMarketPreviewAssets([
+      { id: "market_bounty_board", texture: "/assets/bounty.png", tileX: 16, tileY: 11, width: 36, height: 32 },
+    ]);
+
+    const session = useSession();
+    session.world!.current_chapter_id = 1;
+    session.world!.unlocked_chapter_ids = [1];
+    session.world!.chapters = [{ id: 1, order_index: 1, title: "序章", available: true }];
+    session.world!.market = { enabled: true, unlocked: true } as typeof session.world.market;
+
+    const marketTravel = vi.fn(async () => ({
+      player: { map_key: "market_hub", tile_x: 20, tile_y: 6, direction: "down" },
+      world: {
+        ...session.world!,
+        player: { map_key: "market_hub", tile_x: 20, tile_y: 6, direction: "down" },
+      },
+    }));
+
+    const wrapper = mount(MapWorkspace, {
+      attachTo: document.body,
+      global: { provide: { marketTravel } },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    // Switch to 青松郡 region map -> click 松荫集 -> click 查看松荫集
+    await wrapper.get('[aria-label="返回青松郡地区图"]').trigger("click");
+    await flushPromises();
+    await wrapper.get(".region-marker--market").trigger("click");
+    await nextTick();
+    await wrapper.get('[aria-label="松荫集详情"] button.primary').trigger("click");
+    await flushPromises();
+
+    // Breadcrumb shows 青松郡 › 松荫集 with NO chapter star chip
+    expect(wrapper.get(".crumb-title").text()).toBe("松荫集");
+    expect(wrapper.find(".star-chip").exists()).toBe(false);
+    expect(wrapper.find(".map-player").exists()).toBe(false);
+
+    // All 3 market buildings + all 6 plaza landmarks exist in sidebar list
+    const expectedIds = [
+      "market_academy",
+      "market_tailor",
+      "market_cottage",
+      "market_shrine",
+      "market_pet_yard",
+      "market_zen_stall",
+      "market_bounty_board",
+      "market_star_ranking",
+      "market_photo_wall",
+    ];
+    for (const id of expectedIds) {
+      expect(wrapper.find(`.place-row[data-target="${id}"]`).exists()).toBe(true);
+    }
+    expect(wrapper.find('[data-target="chapter_entry"]').exists()).toBe(false);
+    expect(wrapper.find('[data-target="chapter_exit"]').exists()).toBe(false);
+
+    // Select a plaza landmark -> click 进入松荫集并前往
+    await wrapper.get('.place-row[data-target="market_pet_yard"]').trigger("click");
+    await nextTick();
+    await wrapper.get('[aria-label="进入松荫集并前往"]').trigger("click");
+    await flushPromises();
+    expect(marketTravel).toHaveBeenCalledWith("enter", undefined);
+    expect(session.navigationTarget).toBe("market_pet_yard");
+  });
+
+  it("opens directly on 松荫集 detailed map when player is in market_hub with return bar and direct pathfinding", async () => {
+    stubMarketPreviewAssets();
+
+    const session = useSession();
+    session.world!.current_chapter_id = 1;
+    session.world!.unlocked_chapter_ids = [1];
+    session.world!.chapters = [{ id: 1, order_index: 1, title: "序章", available: true }];
+    session.world!.player = { map_key: "market_hub", tile_x: 20, tile_y: 6, direction: "down" };
+    session.world!.market = {
+      enabled: true,
+      unlocked: true,
+      in_market: true,
+      return_chapter_id: 1,
+    } as typeof session.world.market;
+
+    const marketTravel = vi.fn(async () => null);
+    const wrapper = mount(MapWorkspace, {
+      attachTo: document.body,
+      global: { provide: { marketTravel } },
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    // Opens directly into 松荫集 detail map with player dot & top return bar
+    expect(wrapper.get(".crumb-title").text()).toBe("松荫集");
+    expect(wrapper.get(".map-player").exists()).toBe(true);
+    const returnBar = wrapper.get('[aria-label="松荫集往返"]');
+    expect(returnBar.text()).toContain("返回第 1 章");
+
+    // Clicking a place shows direct 前往 button and triggers guideTo
+    await wrapper.get('.place-row[data-target="market_tailor"]').trigger("click");
+    await nextTick();
+    await wrapper.get('[aria-label="前往所选目标"]').trigger("click");
+    expect(session.navigationTarget).toBe("market_tailor");
+    expect(session.workspace).toBeNull();
+  });
+
+  it("renders customProps sorted by y+h with soft ground ellipse shadows in previewRenderer", async () => {
+    const drawOrder: string[] = [];
+    const ellipses: [number, number][] = [];
+    const fakeCtx = {
+      imageSmoothingEnabled: true,
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      ellipse: vi.fn((x: number, y: number) => {
+        ellipses.push([x, y]);
+      }),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      drawImage: vi.fn((img: { tag?: string }) => {
+        if (img?.tag) drawOrder.push(img.tag);
+      }),
+    };
+    const fakeCanvas = {
+      width: 640,
+      height: 512,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+
+    class TaggedImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      tag = "";
+      naturalWidth = 32;
+      naturalHeight = 32;
+      width = 32;
+      height = 32;
+      set src(val: string) {
+        this.tag = val;
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", TaggedImage);
+
+    await renderChapterMapPreview(fakeCanvas, {
+      tiledMap: {
+        width: 4,
+        height: 4,
+        tilewidth: 16,
+        tileheight: 16,
+        layers: [{ name: "ground", data: new Array(16).fill(0) }],
+      },
+      townMeta: {
+        width: 4,
+        height: 4,
+        buildings: [],
+        props: [],
+        animProps: [],
+        bridges: [],
+        customProps: [
+          { id: "south", texture: "/assets/south.png", tileX: 2, tileY: 3, width: 32, height: 32 },
+          { id: "north", texture: "/assets/north.png", tileX: 1, tileY: 1, width: 32, height: 32 },
+        ],
+      },
+      manifest: {
+        tileset: { url: "/assets/tiles.png", columns: 32, single: { grass: 0 } },
+        waterAnim: { url: "/assets/water.png", masks: {} },
+        houses: {},
+        props: {},
+        doors: {},
+        anims: {},
+      },
+      assetHref: (p) => p,
+    });
+
+    const customDraws = drawOrder.filter((t) => t === "/assets/north.png" || t === "/assets/south.png");
+    expect(customDraws).toEqual(["/assets/north.png", "/assets/south.png"]);
+    expect(ellipses.length).toBeGreaterThanOrEqual(2);
   });
 });

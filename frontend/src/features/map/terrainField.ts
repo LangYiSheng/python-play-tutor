@@ -1,6 +1,9 @@
-import { REGION_TILE } from "./layoutSolver";
+import { MARKET_HALF_H, MARKET_HALF_W, REGION_TILE } from "./layoutSolver";
 import {
   BAYER4,
+  MARKET_CAMPFIRE_6X6,
+  MARKET_PINE_7X8,
+  MARKET_TENT_8X8,
   PAL_TIERS,
   U32,
   WINDMILL_5X7,
@@ -13,6 +16,7 @@ import {
 import { TILE_ID, getTileSetC } from "./tilesetC";
 import type {
   EmptyCorner,
+  MarketNode,
   RegionChapterItem,
   RegionLayout,
   RegionRoute,
@@ -41,6 +45,15 @@ export interface InterBandSpec {
   gapIdx: number;
 }
 
+export interface MarketIslandSpec {
+  cx: number;
+  cy: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
 export interface RegionFeatures {
   R: TileBox;
   seedHash: number;
@@ -50,6 +63,7 @@ export interface RegionFeatures {
   stamps: StampMeta[];
   emptyCorner: EmptyCorner | null;
   route: RegionRoute;
+  marketIsland: MarketIslandSpec | null;
 }
 
 export interface StampProp {
@@ -69,6 +83,20 @@ export interface TerrainFieldResult {
   crystals: { tx: number; ty: number }[];
   windmills: { tx: number; ty: number }[];
   isNight: boolean;
+  marketIsland: MarketIslandSpec | null;
+}
+
+export function createMarketIsland(marketNode: MarketNode | null): MarketIslandSpec | null {
+  if (!marketNode) return null;
+  const { x: cx, y: cy } = marketNode;
+  return {
+    cx,
+    cy,
+    x0: cx - MARKET_HALF_W,
+    x1: cx + MARKET_HALF_W,
+    y0: cy - MARKET_HALF_H,
+    y1: cy + MARKET_HALF_H,
+  };
 }
 
 export interface HazeConfig {
@@ -122,7 +150,8 @@ export function createRegionFeatures(
   });
 
   const rotDeg = (seedHash % 41) - 20;
-  return { R, seedHash, rotDeg, riverMidY, interBands, stamps, emptyCorner, route };
+  const marketIsland = createMarketIsland(layout.marketNode);
+  return { R, seedHash, rotDeg, riverMidY, interBands, stamps, emptyCorner, route, marketIsland };
 }
 
 export function classifyTerrainGrid(
@@ -134,6 +163,7 @@ export function classifyTerrainGrid(
     rotDeg: number;
     features: RegionFeatures | null;
     themeBias: RegionThemeId | null;
+    isolated?: boolean;
   },
 ): TerrainFieldResult {
   const Bw = B.x1 - B.x0;
@@ -141,7 +171,8 @@ export function classifyTerrainGrid(
   const total = Bw * Bh;
   const grid = new Uint8Array(total);
   const distArr = new Float32Array(total);
-  const { mode, seedHash, rotDeg, features, themeBias } = opts;
+  const { mode, seedHash, rotDeg, features, themeBias, isolated = false } = opts;
+  const chapterR = features?.R ?? R;
   const rcx = (R.x0 + R.x1) * 0.5;
   const rcy = (R.y0 + R.y1) * 0.5;
   const isNight = themeBias === "starlit_woods";
@@ -162,8 +193,8 @@ export function classifyTerrainGrid(
     for (let gx = 0; gx < Bw; gx++) {
       const tx = B.x0 + gx;
       let base = riverMidY;
-      if (tx < R.x0 + 4) base += (R.x0 + 4 - tx) * 0.52;
-      else if (tx > R.x1 - 4) base -= (tx - (R.x1 - 4)) * 0.25;
+      if (tx < chapterR.x0 + 4) base += (chapterR.x0 + 4 - tx) * 0.52;
+      else if (tx > chapterR.x1 - 4) base -= (tx - (chapterR.x1 - 4)) * 0.25;
       riverColY[gx] = base + Math.sin(tx * 0.22 + riverPhase) * 1.4;
     }
   }
@@ -208,7 +239,15 @@ export function classifyTerrainGrid(
       const dp = d + pert;
       let tile: number = n1 > 0.52 ? TILE_ID.GRASS_1 : TILE_ID.GRASS_0;
 
-      if (isTownF && themeBias) {
+      if (isTownF && isolated) {
+        if (dp <= 4.5) {
+          tile = n1 > 0.52 ? TILE_ID.GRASS_1 : TILE_ID.GRASS_0;
+        } else if (n1 > 0.34 || dp > 7.5) {
+          tile = TILE_ID.FOREST;
+        } else {
+          tile = n2 > 0.5 ? TILE_ID.GRASS_2 : TILE_ID.GRASS_1;
+        }
+      } else if (isTownF && themeBias) {
         if (themeBias === "fixed_hub") {
           if (a >= 230 && a <= 325)
             tile = n2 > 0.72 ? TILE_ID.FOREST : n1 > 0.5 ? TILE_ID.GRASS_1 : TILE_ID.GRASS_0;
@@ -305,7 +344,7 @@ export function classifyTerrainGrid(
         }
       }
 
-      if (hasRiver && riverColY && tx <= R.x1 + 10) {
+      if (hasRiver && riverColY && tx <= chapterR.x1 + 10) {
         const ry = riverColY[gx]!;
         if (ty >= ry - 0.5 && ty <= ry + 1.45) tile = TILE_ID.WATER;
       }
@@ -374,8 +413,8 @@ export function classifyTerrainGrid(
     }
 
     if (hasRiver && riverColY) {
-      const gxStart = Math.max(0, R.x0 - 2 - B.x0);
-      const gxEnd = Math.min(Bw, R.x1 + 10 - B.x0);
+      const gxStart = Math.max(0, chapterR.x0 - 2 - B.x0);
+      const gxEnd = Math.min(Bw, chapterR.x1 + 10 - B.x0);
       for (let gx = gxStart; gx < gxEnd; gx++) {
         const ry = Math.round(riverColY[gx]!);
         for (let dy = 0; dy <= 1; dy++) {
@@ -387,10 +426,10 @@ export function classifyTerrainGrid(
 
     for (const band of interBands) {
       if (band.kind === "lakes") {
-        const span = R.x1 - R.x0;
+        const span = chapterR.x1 - chapterR.x0;
         const lakeCount = span >= 34 ? 3 : 2;
         for (let k = 0; k < lakeCount; k++) {
-          const lx = Math.round(R.x0 + (k + 0.5) * (span / lakeCount));
+          const lx = Math.round(chapterR.x0 + (k + 0.5) * (span / lakeCount));
           const ly = band.midY;
           for (let oy = -1; oy <= 1; oy++) {
             for (let ox = -2; ox <= 1; ox++) {
@@ -403,7 +442,7 @@ export function classifyTerrainGrid(
           }
         }
       } else {
-        for (let tx = R.x0 + 2; tx < R.x1 - 2; tx++) {
+        for (let tx = chapterR.x0 + 2; tx < chapterR.x1 - 2; tx++) {
           for (let oy = -1; oy <= 1; oy++) {
             const gx = tx - B.x0;
             const gy = band.midY + oy - B.y0;
@@ -417,7 +456,13 @@ export function classifyTerrainGrid(
       }
     }
 
-    if (emptyCorner) {
+    const marketBlocksCorner =
+      features.marketIsland !== null &&
+      emptyCorner !== null &&
+      Math.abs(emptyCorner.x - features.marketIsland.cx) <= MARKET_HALF_W + 3 &&
+      Math.abs(emptyCorner.y - features.marketIsland.cy) <= MARKET_HALF_H + 3;
+
+    if (emptyCorner && !marketBlocksCorner) {
       const pick = seedHash % 3;
       const tId = pick === 0 ? TILE_ID.WATER : pick === 1 ? TILE_ID.HILL : TILE_ID.FOREST;
       for (let oy = -2; oy <= 2; oy++) {
@@ -521,9 +566,121 @@ export function classifyTerrainGrid(
         }
       }
     }
+
+    // Stamp detached woodland market clearing (natural grass ring + 9x7 chamfered PLAZA courtyard, no water moat)
+    if (features.marketIsland) {
+      const mi = features.marketIsland;
+      for (let dy = -MARKET_HALF_H; dy <= MARKET_HALF_H; dy++) {
+        for (let dx = -MARKET_HALF_W; dx <= MARKET_HALF_W; dx++) {
+          const tx = mi.cx + dx;
+          const ty = mi.cy + dy;
+          const gx = tx - B.x0;
+          const gy = ty - B.y0;
+          if (gx < 0 || gx >= Bw || gy < 0 || gy >= Bh) continue;
+          const idx = gy * Bw + gx;
+          distArr[idx] = 0;
+          const onOuterRing = Math.abs(dx) === MARKET_HALF_W || Math.abs(dy) === MARKET_HALF_H;
+          const onInnerChamfer = Math.abs(dx) === MARKET_HALF_W - 1 && Math.abs(dy) === MARKET_HALF_H - 1;
+          if (onOuterRing || onInnerChamfer) {
+            grid[idx] = ((tx + ty) & 1) === 0 ? TILE_ID.GRASS_1 : TILE_ID.GRASS_0;
+          } else {
+            grid[idx] = TILE_ID.PLAZA;
+          }
+        }
+      }
+    }
   }
 
-  return { B, Bw, Bh, grid, distArr, stampProps, fireflies, crystals, windmills, isNight };
+  return {
+    B,
+    Bw,
+    Bh,
+    grid,
+    distArr,
+    stampProps,
+    fireflies,
+    crystals,
+    windmills,
+    isNight,
+    marketIsland: !isTownF && features ? features.marketIsland : null,
+  };
+}
+
+function drawMarketIslandDetails(
+  buf: Uint32Array,
+  pw: number,
+  ph: number,
+  B: { x0: number; y0: number },
+  island: MarketIslandSpec,
+): void {
+  const { cx, cy } = island;
+  const tentCmap: Record<string, number> = {
+    k: U32.ink,
+    w: U32.marketTentCream,
+    W: U32.marketTentCreamDk,
+    r: U32.marketTentRed,
+    R: U32.marketTentRedDk,
+    b: U32.bridgeRail,
+  };
+  // 2 cream-white / vermilion striped market tents
+  for (const dx of [-3, 3]) {
+    const px = (cx + dx - B.x0) * REGION_TILE;
+    const py = (cy - 2 - B.y0) * REGION_TILE;
+    drawAscii(buf, pw, ph, px, py, MARKET_TENT_8X8, tentCmap);
+  }
+  // 1 green pine tree on SW quadrant
+  drawAscii(
+    buf,
+    pw,
+    ph,
+    (cx - 3 - B.x0) * REGION_TILE,
+    (cy + 2 - B.y0) * REGION_TILE,
+    MARKET_PINE_7X8,
+    {
+      k: U32.ink,
+      h: U32.marketPineHi,
+      m: U32.marketPineMid,
+      d: U32.marketPineDk,
+      t: U32.marketTrunk,
+    },
+  );
+  // Plaza well / campfire hearth on SE quadrant
+  drawAscii(
+    buf,
+    pw,
+    ph,
+    (cx + 3 - B.x0) * REGION_TILE + 1,
+    (cy + 2 - B.y0) * REGION_TILE + 1,
+    MARKET_CAMPFIRE_6X6,
+    {
+      k: U32.ink,
+      s: U32.steleHi,
+      b: U32.bridgeRail,
+      f: U32.marketFireMid,
+      c: U32.marketFireCore,
+    },
+  );
+  // Warm orange lantern accents flanking the plaza
+  const lanterns: readonly [number, number][] = [
+    [-2, -1],
+    [2, -1],
+    [-2, 1],
+    [2, 1],
+  ];
+  for (const [dx, dy] of lanterns) {
+    const lx = (cx + dx - B.x0) * REGION_TILE + 3;
+    const ly = (cy + dy - B.y0) * REGION_TILE + 2;
+    setPx(buf, pw, ph, lx, ly - 1, U32.ink);
+    setPx(buf, pw, ph, lx + 1, ly - 1, U32.ink);
+    setPx(buf, pw, ph, lx - 1, ly, U32.ink);
+    setPx(buf, pw, ph, lx, ly, U32.marketLanternCore);
+    setPx(buf, pw, ph, lx + 1, ly, U32.marketLanternGlow);
+    setPx(buf, pw, ph, lx + 2, ly, U32.ink);
+    setPx(buf, pw, ph, lx, ly + 1, U32.marketLanternGlow);
+    setPx(buf, pw, ph, lx + 1, ly + 1, U32.marketLanternGlow);
+    setPx(buf, pw, ph, lx, ly + 2, U32.ink);
+    setPx(buf, pw, ph, lx + 1, ly + 2, U32.ink);
+  }
 }
 
 function isWaterTile(t: number): boolean {
@@ -690,6 +847,10 @@ export function rasterizeTerrainToBuf(
       H: U32.bridgeDeck,
       W: U32.pedestal,
     });
+  }
+
+  if (field.marketIsland) {
+    drawMarketIslandDetails(buf, pw, ph, field.B, field.marketIsland);
   }
 
   return waterTmp.subarray(0, waterCnt);

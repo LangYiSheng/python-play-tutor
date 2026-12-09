@@ -51,18 +51,34 @@
             type="button"
             class="idx-pill"
             :class="{
-              'is-current': ch.id === currentChapterId,
+              'is-current': !inMarket && ch.id === currentChapterId,
               'is-done': ch.completed,
               'is-retry': ch.pendingRetry,
               'is-locked': !ch.unlocked,
-              'is-selected': ch.id === selectedChapterId,
+              'is-selected': selectedTarget?.kind === 'chapter' && selectedTarget.id === ch.id,
             }"
             :title="`第 ${ch.order} 章 · ${ch.title}`"
             :aria-label="`定位第 ${ch.order} 章 ${ch.title}`"
-            :aria-pressed="ch.id === selectedChapterId"
+            :aria-pressed="selectedTarget?.kind === 'chapter' && selectedTarget.id === ch.id"
             @click="$emit('select-chapter', ch.id)"
           >
             {{ ch.order }}
+          </button>
+          <span class="idx-sep" aria-hidden="true" />
+          <button
+            type="button"
+            class="idx-pill idx-pill--market"
+            :class="{
+              'is-current': inMarket,
+              'is-locked': !marketUnlocked,
+              'is-selected': selectedTarget?.kind === 'market',
+            }"
+            title="松荫集 · 生活区"
+            aria-label="定位松荫集"
+            :aria-pressed="selectedTarget?.kind === 'market'"
+            @click="$emit('select-market')"
+          >
+            集
           </button>
         </div>
         <button
@@ -75,7 +91,7 @@
           <GameIcon name="chevron" />
         </button>
       </div>
-      <template v-else-if="view === 'town' && townStarChip">
+      <template v-else-if="view === 'town' && !isViewingMarket && townStarChip">
         <span class="star-chip" :title="`本章星数 ${townStarChip}`">
           <GameIcon name="star" />
           <span>{{ townStarChip }}</span>
@@ -113,7 +129,7 @@
         <button
           type="button"
           class="tb-btn"
-          :disabled="currentChapterId == null"
+          :disabled="!inMarket && currentChapterId == null"
           @click="$emit('focus-here')"
         >
           <GameIcon name="crosshair" />
@@ -123,7 +139,7 @@
       <template v-else>
         <button v-if="isOutdoor" type="button" class="tb-btn" @click="$emit('fit-all')">
           <GameIcon name="maximize" />
-          <span>全镇</span>
+          <span>{{ isViewingMarket ? "全图" : "全镇" }}</span>
         </button>
         <button
           type="button"
@@ -143,13 +159,16 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
-import type { MapViewKind, RegionChapterItem } from "./types";
+import type { MapTarget, MapViewKind, RegionChapterItem } from "./types";
 
 const props = defineProps<{
   view: MapViewKind;
   chapters: readonly RegionChapterItem[];
   currentChapterId: number | null;
-  selectedChapterId: number | null;
+  selectedTarget: MapTarget | null;
+  inMarket: boolean;
+  marketUnlocked: boolean;
+  isViewingMarket: boolean;
   canOpenRegion: boolean;
   townBreadcrumbTitle: string;
   isPreview: boolean;
@@ -164,6 +183,7 @@ const props = defineProps<{
 defineEmits<{
   "open-region": [];
   "select-chapter": [chapterId: number];
+  "select-market": [];
   zoom: [delta: -1 | 1];
   "fit-all": [];
   "focus-here": [];
@@ -190,14 +210,18 @@ watch(
   },
 );
 
-watch(stripEl, (el) => {
-  ro?.disconnect();
-  if (el && typeof ResizeObserver !== "undefined") {
-    ro = new ResizeObserver(checkOverflow);
-    ro.observe(el);
-  }
-  checkOverflow();
-}, { flush: "post" });
+watch(
+  stripEl,
+  (el) => {
+    ro?.disconnect();
+    if (el && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(checkOverflow);
+      ro.observe(el);
+    }
+    checkOverflow();
+  },
+  { flush: "post" },
+);
 
 onBeforeUnmount(() => {
   ro?.disconnect();

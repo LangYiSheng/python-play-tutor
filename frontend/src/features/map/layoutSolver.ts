@@ -3,6 +3,7 @@ import type {
   EmptyCorner,
   LayoutNode,
   LayoutPattern,
+  MarketNode,
   RegionCameraState,
   RegionCameraTransform,
   RegionLayout,
@@ -18,11 +19,21 @@ export const STAMP_H = 7;
 export const LOOP_PAD = 4;
 export const LABEL_PAD = 2;
 
+export const MARKET_W = 11;
+export const MARKET_H = 9;
+export const MARKET_HALF_W = 5;
+export const MARKET_HALF_H = 4;
+export const MARKET_EXCLUSION_PAD = 2;
+const MARKET_EDGE_GAP = 3;
+const MARKET_FALLBACK_LEFT_EXPAND = 14;
+
 // Canonical design viewport for deterministic world topology & chapter placement.
 // Keeping geography independent of live window size ensures the county never morphs across screens or resizes.
 const CANONICAL_VP_W = 1150;
 const CANONICAL_VP_H = 756;
 const CANONICAL_DPR = 1;
+const CANONICAL_MAX_VW = CANONICAL_VP_W / (REGION_TILE * 2);
+const CANONICAL_MAX_VH = CANONICAL_VP_H / (REGION_TILE * 2);
 
 const DX_RANGE: readonly [number, number] = [10, 18];
 const DY_RANGE: readonly [number, number] = [8, 14];
@@ -305,19 +316,18 @@ export function solveRegionLayout(
     }
   }
 
-  let sumX = 0;
-  let sumY = 0;
-  for (const nd of nodes) {
-    sumX += nd.x + 0.5;
-    sumY += nd.y + 0.5;
-  }
-  const nodeCentroid = { x: sumX / n, y: sumY / n };
-  const liveS = pickRegionDefaultStop(R, safeW, safeH, safeDpr);
+  const seedHash = hashStr(seedStr);
+  const prelimRoute = buildRouteGeometry({ nodes, p });
+  const marketNode = placeMarketNode({ nodes, R, emptyCorner }, prelimRoute);
+  const RWithMarket = marketNode ? unionTileBox(R, getMarketTileBox(marketNode)) : R;
+
+  const nodeCentroid = { x: RWithMarket.cx, y: RWithMarket.cy };
+  const liveS = pickRegionDefaultStop(RWithMarket, safeW, safeH, safeDpr);
   const liveCss = liveS / safeDpr;
   const actualVw = safeW / (REGION_TILE * liveCss);
   const actualVh = safeH / (REGION_TILE * liveCss);
-  const actualFw = R.w / actualVw;
-  const actualFh = R.h / actualVh;
+  const actualFw = RWithMarket.w / actualVw;
+  const actualFh = RWithMarket.h / actualVh;
 
   return {
     ...chosen,
@@ -330,13 +340,192 @@ export function solveRegionLayout(
     pan: actualFw > 0.84 || actualFh > 0.84,
     nodes,
     R,
+    marketNode,
+    RWithMarket,
     emptyCorner,
     nodeCentroid,
-    seedHash: hashStr(seedStr),
+    seedHash,
   };
 }
 
-function buildSegmentTiles(a: LayoutNode, b: LayoutNode, layout: RegionLayout): TilePoint[] {
+export function getMarketTileBox(pt: Pick<TilePoint, "x" | "y">): TileBox {
+  const x0 = pt.x - MARKET_HALF_W;
+  const x1 = pt.x + MARKET_HALF_W + 1;
+  const y0 = pt.y - MARKET_HALF_H - LABEL_PAD;
+  const y1 = pt.y + MARKET_HALF_H + 1;
+  return {
+    x0,
+    x1,
+    y0,
+    y1,
+    w: x1 - x0,
+    h: y1 - y0,
+    cx: (x0 + x1) * 0.5,
+    cy: (y0 + y1) * 0.5,
+  };
+}
+
+function unionTileBox(a: TileBox, b: TileBox): TileBox {
+  const x0 = Math.min(a.x0, b.x0);
+  const x1 = Math.max(a.x1, b.x1);
+  const y0 = Math.min(a.y0, b.y0);
+  const y1 = Math.max(a.y1, b.y1);
+  return {
+    x0,
+    x1,
+    y0,
+    y1,
+    w: x1 - x0,
+    h: y1 - y0,
+    cx: (x0 + x1) * 0.5,
+    cy: (y0 + y1) * 0.5,
+  };
+}
+
+function isValidMarketCandidate(
+  mx: number,
+  my: number,
+  layout: Pick<RegionLayout, "nodes" | "R">,
+  route: RegionRoute,
+  checkViewport: boolean,
+): boolean {
+  const ex0 = mx - (MARKET_HALF_W + MARKET_EXCLUSION_PAD);
+  const ex1 = mx + (MARKET_HALF_W + MARKET_EXCLUSION_PAD);
+  const ey0 = my - (MARKET_HALF_H + MARKET_EXCLUSION_PAD);
+  const ey1 = my + (MARKET_HALF_H + MARKET_EXCLUSION_PAD);
+
+  // Hard constraint 1: Chebyshev distance >= 3 from routeTileSet ∪ shoulderTileSet
+  // (equivalent to zero route/shoulder tiles inside the 15x13 exclusion zone).
+  for (let ty = ey0; ty <= ey1; ty++) {
+    for (let tx = ex0; tx <= ex1; tx++) {
+      const key = `${tx},${ty}`;
+      if (route.routeTileSet.has(key) || route.shoulderTileSet.has(key)) {
+        return false;
+      }
+    }
+  }
+
+  // Hard constraint 2: No overlap with any chapter stamp (9x7 vs 11x9 occupancy box).
+  const stampHalfW = Math.floor(STAMP_W / 2);
+  const stampHalfH = Math.floor(STAMP_H / 2);
+  for (const nd of layout.nodes) {
+    if (
+      Math.abs(mx - nd.x) <= MARKET_HALF_W + stampHalfW &&
+      Math.abs(my - nd.y) <= MARKET_HALF_H + stampHalfH
+    ) {
+      return false;
+    }
+  }
+
+  // Hard constraint 3: No overlap with steleTile.
+  if (route.steleTile) {
+    if (
+      route.steleTile.x >= mx - MARKET_HALF_W - 1 &&
+      route.steleTile.x <= mx + MARKET_HALF_W + 1 &&
+      route.steleTile.y >= my - MARKET_HALF_H - 1 &&
+      route.steleTile.y <= my + MARKET_HALF_H + 1
+    ) {
+      return false;
+    }
+  }
+
+  // Hard constraint 4: Merged RWithMarket fits inside canonical viewport.
+  if (checkViewport) {
+    const merged = unionTileBox(layout.R, getMarketTileBox({ x: mx, y: my }));
+    if (merged.w > CANONICAL_MAX_VW || merged.h > CANONICAL_MAX_VH) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function placeMarketNode(
+  layout: Pick<RegionLayout, "nodes" | "R" | "emptyCorner">,
+  route: RegionRoute,
+): MarketNode | null {
+  if (!layout.nodes.length) return null;
+  const ch1 = layout.nodes[0]!;
+  const { R, emptyCorner } = layout;
+
+  // 1. Try emptyCorner center first when available
+  if (emptyCorner) {
+    if (isValidMarketCandidate(emptyCorner.x, emptyCorner.y, layout, route, true)) {
+      return {
+        x: emptyCorner.x,
+        y: emptyCorner.y,
+      };
+    }
+  }
+
+  // 2. Try 8 compass directions outside R (3 tiles clearance from R's edges)
+  const xW = R.x0 - MARKET_EDGE_GAP - MARKET_HALF_W;
+  const xE = R.x1 - 1 + MARKET_EDGE_GAP + MARKET_HALF_W;
+  const yN = R.y0 - MARKET_EDGE_GAP - MARKET_HALF_H;
+  const yS = R.y1 - 1 + MARKET_EDGE_GAP + MARKET_HALF_H;
+  const xMid = Math.round(R.cx);
+  const yMid = Math.round(R.cy);
+
+  interface MarketCandidate {
+    x: number;
+    y: number;
+    dirPenalty: number;
+  }
+
+  const candidates: MarketCandidate[] = [
+    { x: xW, y: yS, dirPenalty: 0 },
+    { x: xE, y: yS, dirPenalty: 0.5 },
+    { x: xMid, y: yS, dirPenalty: 1.8 },
+    { x: xW, y: yMid, dirPenalty: 2.0 },
+    { x: xE, y: yMid, dirPenalty: 2.6 },
+    { x: xW, y: yN, dirPenalty: 4.0 },
+    { x: xE, y: yN, dirPenalty: 4.5 },
+    { x: xMid, y: yN, dirPenalty: 5.0 },
+  ];
+
+  // For wider chapter spans, also include south-edge SW/SE slots that keep total width compact
+  if (R.w >= 18) {
+    candidates.push(
+      { x: R.x0 + MARKET_HALF_W, y: yS, dirPenalty: 0.2 },
+      { x: R.x1 - 1 - MARKET_HALF_W, y: yS, dirPenalty: 0.7 },
+    );
+  }
+
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const cand of candidates) {
+    if (!isValidMarketCandidate(cand.x, cand.y, layout, route, true)) continue;
+    const distCh1 = Math.hypot(cand.x - ch1.x, cand.y - ch1.y);
+    const distPenalty = Math.abs(distCh1 - 16) * 0.18;
+    const merged = unionTileBox(R, getMarketTileBox(cand));
+    const stopAfter = pickRegionDefaultStop(merged, CANONICAL_VP_W, CANONICAL_VP_H, CANONICAL_DPR);
+    const zoomPenalty = (4 - stopAfter) * 1.6;
+    const score = cand.dirPenalty + distPenalty + zoomPenalty;
+    if (!best || score < best.score) {
+      best = { x: cand.x, y: cand.y, score };
+    }
+  }
+
+  if (best) {
+    return {
+      x: best.x,
+      y: best.y,
+    };
+  }
+
+  // 3. Deterministic fallback: expand left by 14 tiles (left edge at R.x0 - 14)
+  const fallbackX = R.x0 - MARKET_FALLBACK_LEFT_EXPAND + MARKET_HALF_W;
+  const fallbackY = ch1.y;
+  return {
+    x: fallbackX,
+    y: fallbackY,
+  };
+}
+
+function buildSegmentTiles(
+  a: LayoutNode,
+  b: LayoutNode,
+  layout: Pick<RegionLayout, "p">,
+): TilePoint[] {
   const pts: TilePoint[] = [];
   const pushPt = (x: number, y: number) => {
     const last = pts[pts.length - 1];
@@ -405,7 +594,7 @@ function buildSegmentTiles(a: LayoutNode, b: LayoutNode, layout: RegionLayout): 
   return pts;
 }
 
-export function buildRouteGeometry(layout: RegionLayout): RegionRoute {
+export function buildRouteGeometry(layout: Pick<RegionLayout, "nodes" | "p">): RegionRoute {
   const segments: RouteSegment[] = [];
   const routeTileSet = new Set<string>();
   const shoulderTileSet = new Set<string>();

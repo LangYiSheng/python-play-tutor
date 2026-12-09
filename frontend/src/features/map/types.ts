@@ -11,6 +11,13 @@ export type RegionThemeId = "fixed_hub" | ChapterMapThemeId;
 export type MapEntryMode = "map" | "teleport";
 export type MapViewKind = "region" | "town";
 
+export interface MarketNode {
+  x: number;
+  y: number;
+}
+
+export type MapTarget = { kind: "chapter"; id: number } | { kind: "market" };
+
 export interface ChapterTaskBreakdownRow {
   kind: TaskKind;
   label: string;
@@ -94,6 +101,8 @@ export interface RegionLayout {
   score: number;
   nodes: LayoutNode[];
   R: TileBox;
+  marketNode: MarketNode | null;
+  RWithMarket: TileBox;
   emptyCorner: EmptyCorner | null;
   nodeCentroid: { x: number; y: number };
   seedHash: number;
@@ -292,12 +301,12 @@ export interface TownPlaceItem {
   key: string;
   id: string;
   targetId: string;
-  kind: "building" | "shrine" | "gate" | "person" | "exit";
+  kind: "building" | "shrine" | "gate" | "person" | "exit" | "landmark";
   label: string;
   purpose: string;
   anchor: TilePoint;
   spawn?: TilePoint;
-  icon: "book" | "practice" | "code" | "shield" | "sparkles" | "building" | "people" | "compass" | "arrowLeft" | "arrowRight" | "arrowUp" | "arrowDown" | "lock";
+  icon: "book" | "practice" | "code" | "shield" | "sparkles" | "building" | "people" | "compass" | "arrowLeft" | "arrowRight" | "arrowUp" | "arrowDown" | "lock" | "star" | "trophy" | "award" | "leaf" | "journal" | "list";
   status: VenueStatus;
   badgeText: string;
   badgeIcon?: "check" | "lock" | "alertCircle" | "shield" | "star";

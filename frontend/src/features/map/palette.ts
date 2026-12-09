@@ -11,6 +11,16 @@ export function packRgb(r: number, g: number, b: number): number {
     : ((rr << 24) | (gg << 16) | (bb << 8) | 255) >>> 0;
 }
 
+export function packRgba(r: number, g: number, b: number, a: number): number {
+  const rr = r & 255;
+  const gg = g & 255;
+  const bb = b & 255;
+  const aa = a & 255;
+  return IS_LE
+    ? ((aa << 24) | (bb << 16) | (gg << 8) | rr) >>> 0
+    : ((rr << 24) | (gg << 16) | (bb << 8) | aa) >>> 0;
+}
+
 export function hexToRgb(hex: string): [number, number, number] {
   const v = Number.parseInt(hex.slice(1), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
@@ -129,6 +139,22 @@ export const U32 = {
   signHi: packHex("#e5bd8f"),
   fenceHi: packHex("#9c6d44"),
   fenceDk: packHex("#5c3f28"),
+  marketPedBorder: packHex("#c98a3a"),
+  marketPedFill: packHex("#f3e2bf"),
+  marketBadgeFill: packHex("#c97d2e"),
+  marketLockedVeil: packRgba(142, 136, 124, 138),
+  marketTentRed: packHex("#c84b3a"),
+  marketTentRedDk: packHex("#9e3528"),
+  marketTentCream: packHex("#fbf5e9"),
+  marketTentCreamDk: packHex("#e6d8be"),
+  marketLanternGlow: packHex("#f59e3d"),
+  marketLanternCore: packHex("#ffd98a"),
+  marketPineHi: packHex("#6aa36e"),
+  marketPineMid: packHex("#4f8a5a"),
+  marketPineDk: packHex("#2e5a3e"),
+  marketTrunk: packHex("#6b4c33"),
+  marketFireMid: packHex("#f07c38"),
+  marketFireCore: packHex("#ffd166"),
 } as const;
 
 export interface TownThemeVisualPalette {
@@ -374,7 +400,7 @@ export function drawGoldenLBrackets(
   }
 }
 
-export const GLYPHS_7X7: Record<RegionThemeId | "lock", readonly string[]> = {
+export const GLYPHS_7X7: Record<RegionThemeId | "lock" | "lantern", readonly string[]> = {
   fixed_hub: [
     "...#...",
     "..###..",
@@ -438,7 +464,47 @@ export const GLYPHS_7X7: Record<RegionThemeId | "lock", readonly string[]> = {
     "###.###",
     "#######",
   ],
+  lantern: [
+    "..###..",
+    ".#####.",
+    "##.#.##",
+    "##.#.##",
+    ".#####.",
+    "..###..",
+    "...#...",
+  ],
 };
+
+export const MARKET_TENT_8X8: readonly string[] = [
+  ".kkkkkk.",
+  "kwrwrwrk",
+  "kwrwrwrk",
+  "kWRWRWRk",
+  "kkkkkkkk",
+  "k..bb..k",
+  "k..bb..k",
+  ".kkkkkk.",
+];
+
+export const MARKET_PINE_7X8: readonly string[] = [
+  "...k...",
+  "..khk..",
+  ".khhmk.",
+  "..kdk..",
+  ".khhmk.",
+  "khhmmdk",
+  "..ktk..",
+  "..kkk..",
+];
+
+export const MARKET_CAMPFIRE_6X6: readonly string[] = [
+  "..fc..",
+  ".fccf.",
+  ".kffk.",
+  "ksbbks",
+  "kssssk",
+  ".kkkk.",
+];
 
 export const SIGNPOST_10X9: readonly string[] = [
   ".kkkkkkkk.",
