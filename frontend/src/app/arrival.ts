@@ -6,6 +6,60 @@ export interface ArrivalCamera {
   zoom: number;
   map: string;
 }
+export interface BackdropBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface ProjectedBackdropPoint {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+let backdropCanvas: HTMLCanvasElement | null = null;
+let backdropBounds: BackdropBounds | null = null;
+export function registerBackdropCanvas(
+  canvas: HTMLCanvasElement | null,
+  bounds: BackdropBounds | null,
+) {
+  if (!canvas || !bounds) {
+    backdropCanvas = null;
+    backdropBounds = null;
+    return;
+  }
+  backdropCanvas = canvas;
+  backdropBounds = { ...bounds };
+}
+export function projectBackdropTile(
+  tileX: number,
+  tileY: number,
+): ProjectedBackdropPoint | null {
+  if (
+    !backdropCanvas ||
+    !backdropBounds ||
+    backdropBounds.width <= 0 ||
+    backdropBounds.height <= 0
+  ) {
+    return null;
+  }
+  const rect = backdropCanvas.getBoundingClientRect();
+  if (
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return null;
+  }
+  return {
+    x: rect.left + ((tileX - backdropBounds.x) / backdropBounds.width) * rect.width,
+    y: rect.top + ((tileY - backdropBounds.y) / backdropBounds.height) * rect.height,
+    width: rect.width,
+    height: rect.height,
+  };
+}
 export const arrivalActive = ref(false);
 export const arrivalCamera = ref<ArrivalCamera | null>(null);
 export const arrivalFinished = ref(false);

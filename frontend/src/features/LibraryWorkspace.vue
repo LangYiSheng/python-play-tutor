@@ -61,6 +61,7 @@
                   <ChapterContentCard
                     v-for="material in group.courseware"
                     :key="material.id"
+                    :data-tutorial-target="isFirstMaterialCard(group.id, material.id) ? 'library-first-material' : undefined"
                     :title="material.title"
                     icon="book"
                     :badge="coursewareBadge(group.tasks.get(material.id), material)"
@@ -94,6 +95,7 @@
                   <ChapterContentCard
                     v-for="material in group.references"
                     :key="material.id"
+                    :data-tutorial-target="isFirstMaterialCard(group.id, material.id) ? 'library-first-material' : undefined"
                     :title="material.title"
                     :icon="material.kind === 'video' ? 'video' : 'book'"
                     badge="参考资料"
@@ -112,6 +114,14 @@
         </main>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="library_pick"
+      target='[data-tutorial-target="library-first-material"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="Boolean(!loading && !error && firstMaterialTarget)"
+    />
   </section>
 </template>
 <script setup lang="ts">
@@ -129,12 +139,14 @@ import GameIcon from "../shared/GameIcon.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { api, isAbortError, withGetSignal } from "../shared/api";
 import { useSession } from "../shared/session";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import type { Material } from "../shared/types";
+import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
 
 type ChapterSelection = "all" | number;
 interface SavedView { query?: string; chapter?: ChapterSelection; scroll?: number; }
 const props = defineProps<{ scope?: "all" | "chapter"; chapterId?: number }>();
-const session = useSession(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
+const session = useSession(), tutorialGuide = useTutorialGuide(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
 const query = ref(""), chapter = ref<ChapterSelection>("all");
 const kindLabels: Record<string, string> = { text: "参考文本", pdf: "PDF 课件", presentation: "演示课件", video: "参考视频" };
 let ownerKey = "", generation = 0, disposed = false, scrollPosition = 0, loadController: AbortController | undefined;
@@ -247,6 +259,31 @@ const filteredChapters = computed(() =>
     .filter(group => group.materials.length),
 );
 const filteredCount = computed(() => new Set(filteredChapters.value.flatMap(group => group.materials.map(material => material.id))).size);
+const firstMaterialTarget = computed<{ chapterId: number; materialId: number } | null>(() => {
+  for (const group of filteredChapters.value) {
+    const candidate =
+      group.courseware.find((m) => m.status === "ready") ?? group.courseware[0];
+    if (candidate) {
+      return { chapterId: group.id, materialId: candidate.id };
+    }
+  }
+  if (query.value.trim()) {
+    for (const group of filteredChapters.value) {
+      const candidate =
+        group.references.find((m) => m.status === "ready") ?? group.references[0];
+      if (candidate) {
+        return { chapterId: group.id, materialId: candidate.id };
+      }
+    }
+  }
+  return null;
+});
+function isFirstMaterialCard(chapterId: number, materialId: number): boolean {
+  return (
+    firstMaterialTarget.value?.chapterId === chapterId &&
+    firstMaterialTarget.value?.materialId === materialId
+  );
+}
 function duration(material: Material) {
   const seconds = material.duration_seconds;
   if (material.kind !== "video" || typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return "";
@@ -264,7 +301,13 @@ function saveView() {
 function resetScroll() { scrollPosition = 0; if (content.value) content.value.scrollTop = 0; }
 function selectChapter(id: ChapterSelection) { chapter.value = id; resetScroll(); }
 function clearFilters() { query.value = ""; chapter.value = "all"; resetScroll(); }
-function open(material: Material, chapterId: number) { saveView(); session.navigate({ kind: "material", material_id: material.id, chapter_id: chapterId }); }
+function open(material: Material, chapterId: number) {
+  if (tutorialGuide.activeModuleId === "library_pick") {
+    tutorialGuide.completeModule("library_pick");
+  }
+  saveView();
+  session.navigate({ kind: "material", material_id: material.id, chapter_id: chapterId });
+}
 watch([query, chapter], saveView, { flush: "post" });
 watch(chapters, (list) => {
   if (!loading.value && chapter.value !== "all" && !list.some((item) => item.id === chapter.value)) {

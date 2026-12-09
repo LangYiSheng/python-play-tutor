@@ -3390,7 +3390,7 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
       messages: [
         `第 ${chapterIndex} 章《${topic.title}》· 地貌主题【${themeSpec.name}】（尺幅 ${W}×${H}，种子 ${seed}）。`,
         `学习建议：${topic.summary} 四座核心场馆与邻里民居已由外环石板街串联，点击小地图或名牌即可沿路寻路。`,
-        `跨章通行：在广场与「传送晶柱」互动可直达任意章节，走到本章出入口按 E 也可无缝连走切换！`,
+        `跨章通行：在广场与「传送晶柱」互动可直达任意章节，走到本章出入口按 {key:interact} 也可无缝连走切换！`,
       ],
     },
   });
@@ -3863,7 +3863,7 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
 
     const noteParts = [`小院已接入外环街巷（门前锚点 ${b.anchor.x}, ${b.anchor.y}）`];
     if (placedMail) {
-      noteParts.push(`院口${b.yardFeatures.mailboxColor}可走近按 E 阅读邻里明信片`);
+      noteParts.push(`院口${b.yardFeatures.mailboxColor}可走近按 {key:interact} 阅读邻里明信片`);
     } else if (placedLamp || placedFurniture.length > 0) {
       noteParts.push(`可步入小院近观${[placedLamp ? '院灯' : '', ...placedFurniture].filter(Boolean).join('与')}`);
     }
@@ -4724,7 +4724,7 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
       lines: [
         `我刚从【${fromB.label}】沿着环街散步去【${toB.label}】，第 ${chapterIndex} 章《${topic.title}》越琢磨越有趣！`,
         '要是想快速跳去别的章节，直接去广场点那根发光的传送晶柱就行啦！',
-        '每户邻居家的院子都藏着编程小贴士，走近门口按 E 就能串门看看。',
+        '每户邻居家的院子都藏着编程小贴士，走近门口按 {key:interact} 就能串门看看。',
       ],
     });
   }

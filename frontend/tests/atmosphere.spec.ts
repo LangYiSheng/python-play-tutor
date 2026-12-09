@@ -6,6 +6,13 @@ import {
   resolveWeatherRain,
   type VillageLighting,
 } from "../src/game/world/atmosphere";
+import {
+  collectDoubleLampProps,
+  computeShadowCutouts,
+  isDoubleHeadedLamp,
+  resolveLightIntensity,
+  resolveLightRenderSpec,
+} from "../../shared/world/chapterMap/nightLighting";
 
 const at = (hour: number, minute = 0, day = 2) =>
   new Date(2026, 3, day, hour, minute, 0);
@@ -16,6 +23,10 @@ function expectAlphaInRange(lighting: VillageLighting) {
     lighting.glowAlpha,
     lighting.dustAlpha,
     lighting.fireflyAlpha,
+    lighting.veilAlpha,
+    lighting.shadowCutoutAlpha,
+    lighting.skyTintAlpha,
+    lighting.rainVeilAlpha,
   ]) {
     expect(value).toBeGreaterThanOrEqual(0);
     expect(value).toBeLessThanOrEqual(1);
@@ -32,13 +43,22 @@ describe("town lighting", () => {
     expectAlphaInRange(lighting);
   });
 
-  it("turns on the night grade, lamps and fireflies after 20:00", () => {
+  it("turns on the balanced two-layer night grade, lamps and fireflies after 20:00", () => {
     const lighting = lightingAt(at(22));
     expect(lighting.shadeAlpha).toBeGreaterThan(0.25);
+    expect(lighting.veilAlpha).toBeGreaterThan(0.2);
+    expect(lighting.veilAlpha).toBeLessThan(0.35);
+    expect(lighting.shadowCutoutAlpha).toBeCloseTo(0.2, 5);
+    expect(lighting.skyTintAlpha).toBe(0);
     expect(lighting.glowAlpha).toBeGreaterThan(0.7);
     expect(lighting.fireflyAlpha).toBeGreaterThan(0.4);
     expect(lighting.dustAlpha).toBe(0);
     expectAlphaInRange(lighting);
+
+    const rainyNight = lightingAt(at(22), { rain: true });
+    expect(rainyNight.shadowCutoutAlpha).toBeCloseTo(0.25, 5);
+    expect(rainyNight.rainVeilAlpha).toBeLessThanOrEqual(0.1);
+    expectAlphaInRange(rainyNight);
   });
 
   it("interpolates dawn and dusk instead of jumping between states", () => {
@@ -51,6 +71,7 @@ describe("town lighting", () => {
     const beforeDusk = lightingAt(at(19, 59));
     const afterDusk = lightingAt(at(20, 1));
     expect(Math.abs(beforeDusk.shadeAlpha - afterDusk.shadeAlpha)).toBeLessThan(0.02);
+    expect(Math.abs(beforeDusk.shadowCutoutAlpha - afterDusk.shadowCutoutAlpha)).toBeLessThan(0.02);
     expectAlphaInRange(dawn);
     expectAlphaInRange(beforeDusk);
     expectAlphaInRange(afterDusk);
@@ -75,6 +96,7 @@ describe("town lighting", () => {
 
     const indoorRain = lightingAt(at(22), { indoor: true, rain: true });
     expect(indoorRain.glowAlpha).toBe(0);
+    expect(indoorRain.shadowCutoutAlpha).toBe(0);
     expectAlphaInRange(indoorRain);
   });
 
@@ -133,5 +155,60 @@ describe("town weather and overrides", () => {
     expect(resolveWeatherRain(rainyDate, "auto")).toBe(true);
     expect(resolveWeatherRain(clearDate, "rain")).toBe(true);
     expect(resolveWeatherRain(rainyDate, "clear")).toBe(false);
+  });
+});
+
+describe("shared night lighting spec & shadow cutouts", () => {
+  it("respects per-light alpha including alpha=0 and scales intensity within the same kind", () => {
+    const off = resolveLightRenderSpec({ x: 100, y: 100, radius: 48, alpha: 0, kind: "lamp" });
+    expect(off.intensity).toBe(0);
+    expect(off.pool.alphaScale).toBe(0);
+    expect(off.emitters.every((e) => e.alphaScale === 0)).toBe(true);
+
+    const dimCrystal = resolveLightRenderSpec({ x: 50, y: 50, radius: 20, alpha: 0.36, kind: "arcane" });
+    const brightCrystal = resolveLightRenderSpec({ x: 50, y: 50, radius: 20, alpha: 0.56, kind: "arcane" });
+    expect(resolveLightIntensity({ x: 0, y: 0, radius: 20, alpha: 0.36, kind: "arcane" })).toBeLessThan(
+      resolveLightIntensity({ x: 0, y: 0, radius: 20, alpha: 0.56, kind: "arcane" }),
+    );
+    expect(dimCrystal.pool.alphaScale).toBeLessThan(brightCrystal.pool.alphaScale);
+    expect(dimCrystal.emitters[0]!.alphaScale).toBeLessThan(brightCrystal.emitters[0]!.alphaScale);
+    // Both runtime and preview share small crystal halo + core emitters.
+    expect(dimCrystal.emitters.map((e) => e.role)).toEqual(["halo", "core"]);
+  });
+
+  it("distinguishes double-headed lamps, single lamps, tall shrine crystals, and fires", () => {
+    const doubleProps = collectDoubleLampProps([
+      { spriteKey: "lamp_01", x: 360, y: 352 },
+      { spriteKey: "lamp_03", x: 328, y: 224 },
+    ]);
+    expect(isDoubleHeadedLamp({ x: 360, y: 334, kind: "lamp" }, doubleProps)).toBe(true);
+    expect(isDoubleHeadedLamp({ x: 328, y: 206, kind: "lamp" }, doubleProps)).toBe(false);
+
+    const doubleLamp = resolveLightRenderSpec({ x: 360, y: 334, radius: 48, alpha: 0.7, kind: "lamp" }, true);
+    expect(doubleLamp.emitters).toHaveLength(4);
+    expect(new Set(doubleLamp.emitters.map((e) => e.x))).toEqual(new Set([355.5, 364.5]));
+
+    const singleLamp = resolveLightRenderSpec({ x: 328, y: 206, radius: 48, alpha: 0.7, kind: "lamp" }, false);
+    expect(singleLamp.emitters).toHaveLength(2);
+
+    const shrine = resolveLightRenderSpec({ x: 520, y: 330, radius: 48, alpha: 0.56, kind: "arcane" });
+    expect(shrine.emitters).toHaveLength(3); // base rune halo + tall body halo + facet core
+    expect(shrine.emitters.some((e) => e.y > 340 && e.rx > e.ry)).toBe(true);
+    expect(shrine.emitters.some((e) => e.role === "core" && e.ry > e.rx)).toBe(true);
+  });
+
+  it("computes shadow cutouts omitting zero-alpha lights and preserving window holes", () => {
+    const cutouts = computeShadowCutouts(
+      [
+        { x: 200, y: 200, radius: 48, alpha: 0.7, kind: "lamp" },
+        { x: 400, y: 400, radius: 48, alpha: 0, kind: "lamp" },
+      ],
+      [{ x: 100, y: 120, w: 4, h: 5 }],
+    );
+    expect(cutouts.lights).toHaveLength(1);
+    expect(cutouts.lights[0]!.radius).toBeCloseTo(48 * 1.48, 3);
+    expect(cutouts.lights[0]!.peak).toBeGreaterThan(0.7);
+    expect(cutouts.windows).toHaveLength(1);
+    expect(cutouts.windows[0]!.x).toBe(102);
   });
 });

@@ -165,10 +165,10 @@ export class WorldInteractions {
 
     let hint = "";
     if (target) {
-      hint = `E · ${worldTargetHint(target, state.flags, state.runtime)}`;
+      hint = `{key:interact} · ${worldTargetHint(target, state.flags, state.runtime)}`;
     } else if (active && scene.townHub) {
       const micro = scene.townHub.findNearestMicroTarget();
-      if (micro) hint = `E · ${micro.actionLabel}`;
+      if (micro) hint = `{key:interact} · ${micro.actionLabel}`;
     }
 
     if (hint !== scene.lastHint) {

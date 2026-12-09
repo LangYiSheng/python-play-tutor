@@ -439,11 +439,11 @@ def test_market_relocates_for_pending_amendment(client: TestClient, db: Session,
 
 
 def test_market_upgrade_and_concurrent_spending(tmp_path: Path, db: Session, student: dict, classroom: dict) -> None:
-    # Copy the isolated course fixture and remove only market tables to model yesterday's schema.
+    # Copy the isolated course fixture and drop post-fd261205aa01 tables to model upgrading from fd261205aa01.
     _, url, engine = _clone_fixture_sqlite(tmp_path, db, "pre-market.sqlite")
     uid, cid = student["id"], classroom["id"]
     with engine.begin() as conn:
-        for table in ("currency_ledger", "user_market_profiles", "user_market_items",
+        for table in ("student_preferences", "currency_ledger", "user_market_profiles", "user_market_items",
                       "player_market_anchors", "cottage_code_frames", "cottage_placements", "cottage_layouts"):
             conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
         conn.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)")

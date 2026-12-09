@@ -220,8 +220,13 @@ export function useLessonSource(context: LessonSourceContext) {
       restorePosition(true);
       await loadMedia(request);
     } catch (cause) {
-      if (current(request) && !controller.signal.aborted && !isAbortError(cause))
-        error.value = cause instanceof Error ? cause.message : "课程读取失败";
+      if (current(request) && !controller.signal.aborted) {
+        error.value = isAbortError(cause)
+          ? "课程加载中断，请重试"
+          : cause instanceof Error
+            ? cause.message
+            : "课程读取失败";
+      }
     } finally {
       if (current(request)) {
         loading.value = false;

@@ -18,7 +18,7 @@
       <span class="game-select-value">{{ selected?.label ?? placeholder }}</span>
       <GameIcon name="chevronDown" class="game-select-arrow" :class="{ 'is-open': open }" />
     </button>
-    <Teleport :to="host ?? 'body'" :disabled="!host">
+    <Teleport :key="host ? 'workspace' : 'body'" :to="host ?? 'body'" :disabled="!host">
       <div v-if="open" ref="portal" class="game-select-portal">
         <div :id="listId" ref="menu" class="game-select-menu" role="listbox" :aria-label="accessibleName" :style="menuStyle" @mousedown.prevent>
           <div

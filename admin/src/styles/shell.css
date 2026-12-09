@@ -59,11 +59,15 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  background: #202c23;
-  color: #fff;
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  line-height: 0;
+}
+.brand-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
 }
 .class-picker {
   display: flex;

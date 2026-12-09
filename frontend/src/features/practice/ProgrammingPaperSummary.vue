@@ -22,7 +22,7 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-import { codingTypeLabels, parseFillTemplate, readCodingType, validateFillSubmission } from '../../../../shared/codingQuestions';
+import { codingTypeLabels, extractSlotValuesFromCode, parseFillTemplate, readCodingType } from '../../../../shared/codingQuestions';
 import GameIcon from '../../shared/GameIcon.vue';
 import type { Question, Submission } from '../../shared/types';
 import type { AssistantFeedback } from '../../shared/assistantState';
@@ -50,8 +50,9 @@ const outcome = computed(() => {
   }
   if (props.readOnly) return '等待正式判题';
   if (readCodingType(props.question.source) === 'fill_code' && props.question.starter_code?.trim() && !parseFillTemplate(props.question.starter_code).error) {
-    const fillErrs = validateFillSubmission(props.question.starter_code, props.code);
-    if (fillErrs.length) return `填空区框架已被修改，请进入单题恢复`;
+    if (!extractSlotValuesFromCode(props.question.starter_code, props.code).ok) {
+      return '草稿异常，请进入该题点击「恢复初始代码」后重填';
+    }
   }
   const run = props.feedback?.local_run;
   if (!run || run.question_id !== props.question.id) return '尚未运行公开样例';

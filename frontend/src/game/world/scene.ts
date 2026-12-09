@@ -35,6 +35,13 @@ import type { ChapterTravel } from "../../shared/types";
 import { takeRelocation, travelChapter } from "./chapterTravel";
 import { WorldInteractions } from "./interactions";
 import type { PlayerVisualsController } from "./playerVisuals";
+import {
+  isMoveDownPressed,
+  isMoveLeftPressed,
+  isMoveRightPressed,
+  isMoveUpPressed,
+  isPaceModified,
+} from "./keyboard";
 import { buildWorld } from "./render";
 import { resolveSafeSpawn } from "./safeSpawn";
 import { projectSpeechBubble, speechDurationMs } from "./speechProjection";
@@ -79,6 +86,7 @@ const EMPTY_LIGHTING: VillageLighting = {
   phase: "day",
   veilColor: 0x000000,
   veilAlpha: 0,
+  shadowCutoutAlpha: 0,
   skyTintColor: 0x000000,
   skyTintAlpha: 0,
   rainVeilColor: 0x354a5c,
@@ -948,10 +956,10 @@ export function createTownScene(
       this.glanceAtPlayer();
       let dx = 0;
       let dy = 0;
-      if (state.pressed.has("arrowup") || state.pressed.has("w")) dy = -1;
-      else if (state.pressed.has("arrowdown") || state.pressed.has("s")) dy = 1;
-      else if (state.pressed.has("arrowleft") || state.pressed.has("a")) dx = -1;
-      else if (state.pressed.has("arrowright") || state.pressed.has("d")) dx = 1;
+      if (isMoveUpPressed(state)) dy = -1;
+      else if (isMoveDownPressed(state)) dy = 1;
+      else if (isMoveLeftPressed(state)) dx = -1;
+      else if (isMoveRightPressed(state)) dx = 1;
       const manualInput = dx !== 0 || dy !== 0;
       if (manualInput) {
         this.path = [];
@@ -976,8 +984,8 @@ export function createTownScene(
         }
         return;
       }
-      const shiftHeld = state.pressed.has("shift");
-      const sprinting = !manualInput ? true : state.autoRun ? !shiftHeld : shiftHeld;
+      const paceModified = isPaceModified(state);
+      const sprinting = !manualInput ? true : state.autoRun ? !paceModified : paceModified;
       this.direction =
         dy < 0 ? "UP" : dy > 0 ? "DOWN" : dx < 0 ? "LEFT" : "RIGHT";
       const row = DIRECTION_ROWS[this.direction]!;

@@ -36,6 +36,7 @@ from app.models import (
     PlayerQuest,
     PracticeRound,
     StorySession,
+    StudentPreference,
     Submission,
     User,
     WorldFlag,
@@ -171,6 +172,66 @@ def test_reset_is_atomic_scoped_and_repeatable(dev_client, db, student, teacher,
     assert {npc["key"] for npc in world["npcs"]} == {"librarian", "professor", "coach", "mayor"}
     assert counts(db) == {model.__tablename__: 3 if model is ChapterProgressState else 2 for model in RESET_MODELS}
     assert dev_client.get("/api/auth/me", headers=student["headers"]).status_code == 200
+
+
+def test_full_reset_is_classroom_scoped_and_preserves_account_preferences(dev_client, db, student, teacher, classroom):
+    cid = classroom["id"]
+    other_classroom = Classroom(name="另一个体验班", course=empty_course(teacher["id"]), join_code=uuid4().hex[:20])
+    other_student = User(student_id="46844559636384", name="其他同学", role="student", password_hash="unused-test-only")
+    db.add_all([other_classroom, other_student])
+    db.flush()
+    db.add_all([
+        Membership(user_id=student["id"], classroom_id=other_classroom.id),
+        Membership(user_id=other_student.id, classroom_id=cid),
+    ])
+    custom_bindings = {
+        "schema": 1,
+        "bindings": {"interact": {"primary": "KeyF", "secondary": None}},
+        "pace_mode": "toggle",
+    }
+    db.add_all([
+        StudentPreference(
+            user_id=student["id"],
+            keybindings=custom_bindings,
+            tutorial_versions={"world_welcome": 1, "world_intro": 1, "coding": 1},
+            tutorials_muted=True,
+            last_seen_release_seq=1,
+            revision=3,
+        ),
+        StudentPreference(
+            user_id=other_student.id,
+            keybindings=custom_bindings,
+            tutorial_versions={"world_welcome": 1},
+            tutorials_muted=False,
+            last_seen_release_seq=1,
+            revision=1,
+        ),
+    ])
+    db.commit()
+    target_submission = add_progress(db, student["id"], cid)
+    other_class_submission = add_progress(db, student["id"], other_classroom.id)
+    other_student_submission = add_progress(db, other_student.id, cid)
+
+    response = dev_client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=student["headers"])
+    assert response.status_code == 200, response.text
+    assert "tutorials_reset" not in response.json()
+
+    db.expire_all()
+    assert db.get(Submission, target_submission) is None
+    assert db.get(Submission, other_class_submission) is not None
+    assert db.get(Submission, other_student_submission) is not None
+
+    # Account-level preferences (tutorials, keybindings, release seq) stay untouched across classrooms.
+    pref = db.get(StudentPreference, student["id"])
+    assert pref is not None
+    assert pref.tutorial_versions == {"world_welcome": 1, "world_intro": 1, "coding": 1}
+    assert pref.tutorials_muted is True
+    assert pref.keybindings == custom_bindings
+    assert pref.last_seen_release_seq == 1
+    assert pref.revision == 3
+
+    other_pref = db.get(StudentPreference, other_student.id)
+    assert other_pref is not None and other_pref.tutorial_versions == {"world_welcome": 1}
 
 
 @pytest.mark.parametrize("status", sorted(dev_tools.PENDING_SUBMISSIONS))

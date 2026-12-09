@@ -8,12 +8,12 @@
     </dl>
     <section class="developer-reset" aria-labelledby="developer-reset-title">
       <h4 id="developer-reset-title" class="game-card-title"><GameIcon name="refresh" />重置学生关卡进度</h4>
-      <p class="developer-help">可按指定章节清除，或一键清空本班全部任务、阅读进度、练习与测验记录；账户、班级关系与界面偏好会保留。</p>
+      <p class="developer-help">可按指定章节清除，或一键清空本班全部任务、阅读进度、练习与测验记录；账户、班级关系、按键与新手引导等账号级偏好会保留（如需重看引导，可在设置 → 操作方式中重置）。</p>
 
       <div class="developer-scope-toggle" role="radiogroup" aria-label="重置范围">
         <label class="developer-radio">
           <input v-model="scope" type="radio" value="all" :disabled="action.busy" />
-          <span>全部重置（清空本班所有章节与位置）</span>
+          <span>全部重置（清空本班所有章节进度与位置）</span>
         </label>
         <label class="developer-radio">
           <input v-model="scope" type="radio" value="chapters" :disabled="action.busy || !chapters.length" />
@@ -43,7 +43,7 @@
       <p v-if="!classroom" class="developer-help">请先选择已加入的班级。</p>
       <section v-if="confirming" class="developer-confirm" aria-labelledby="developer-reset-confirm-title">
         <h4 id="developer-reset-confirm-title">确认重置“{{ session.user?.name }}”的进度？</h4>
-        <p v-if="scope === 'all'">作用班级：{{ classroom?.name }}。本学生在此班级的全部进度和成绩将被清除，此操作无法撤销。</p>
+        <p v-if="scope === 'all'">作用班级：{{ classroom?.name }}。本学生在此班级的全部进度与成绩将被清除，此操作无法撤销。</p>
         <p v-else>作用班级：{{ classroom?.name }}。将仅清除已选 {{ selectedChapterIds.length }} 个章节的学习与测验记录，此操作无法撤销。</p>
         <div class="developer-actions">
           <button type="button" class="town-primary" :disabled="action.busy" @click="restart">
@@ -110,7 +110,7 @@ function restart() {
     if (current()) {
       action.message = scope.value === "chapters"
         ? `已重置所选 ${selectedChapterIds.value.length} 个章节的进度。`
-        : "当前学生在本班的全部进度已重置。";
+        : "当前学生在本班的全部学习进度已重置。";
     }
   });
 }

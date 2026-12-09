@@ -11,8 +11,8 @@
     </GamePanelHeader>
     <section :id="`${panelId}-goals`" class="support-goals" role="tabpanel" :aria-labelledby="`${panelId}-goals-tab`" tabindex="0" :hidden="tab !== 'goals'" :inert="tab !== 'goals'">
       <slot name="goals">
-      <p v-if="!goals.length" class="support-goals-empty">按照当前资料或题目，完成本次学习。</p>
-      <nav v-else :aria-label="goals.some(goal => goal.pageNo) ? '本章阅读目标' : '本次学习目标'">
+      <p v-if="!goals.length" class="support-goals-empty" data-tutorial-target="support-goal-card">按照当前资料或题目，完成本次学习。</p>
+      <nav v-else data-tutorial-target="support-goal-card" :aria-label="goals.some(goal => goal.pageNo) ? '本章阅读目标' : '本次学习目标'">
       <ol class="support-goal-list">
         <li v-for="(goal, index) in goals" :key="`${index}-${goal.title}`" :class="{ 'is-complete': goal.completed, 'single-goal': goals.length === 1 }">
           <span v-if="goals.length > 1" class="support-goal-marker" aria-hidden="true"><GameIcon v-if="goal.completed" name="check" /><template v-else>{{ index + 1 }}</template></span>

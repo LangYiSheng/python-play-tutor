@@ -120,8 +120,8 @@
 
         <ul class="boss-rules-list">
           <li><GameIcon name="award" /><span><strong>成绩计入课程正式记录</strong>：按整数百分制（向下取整）评定，考核本身不计星。</span></li>
-          <li><GameIcon name="lock" /><span><strong>仅有一次交卷机会</strong>：全部题目答完统一交卷锁卷，不支持学生主动重考。</span></li>
-          <li><GameIcon name="alertCircle" /><span><strong>考场禁用 AI 助教</strong>：请独立审题与作答，代码题由服务器隔离判题。</span></li>
+          <li><GameIcon name="lock" /><span><strong>仅有一次交卷机会</strong>：全部题目答完统一交卷锁卷，交卷后不可修改，不支持学生主动重考。</span></li>
+          <li><GameIcon name="alertCircle" /><span><strong>考场禁用 AI 助教</strong>：请独立审题与作答，代码题由系统通过独立判题服务评测（含隐藏测试用例）。</span></li>
         </ul>
 
         <section class="boss-checklist-box" aria-label="备战检查">
@@ -367,6 +367,11 @@
         <template v-for="entry in visibleEntries" :key="entry.key">
           <PracticeQuestionCard
             ref="questionCards"
+            :data-tutorial-target="
+              isObjectivePractice && viewMode === 'single' && entry.key === currentEntry?.key
+                ? 'objective-practice'
+                : undefined
+            "
             :question="entry.question"
             :paper-mode="isAssessment && viewMode === 'paper'"
             :toolbar-target="actionTarget"
@@ -545,6 +550,29 @@
         </button>
       </div>
       <p v-else-if="!loading && activity" class="learning-empty">这个活动还没有可作答的题目，请联系老师。</p>
+
+      <TutorialSpotlight
+        module-id="exercise"
+        variant="objective"
+        :target="objectiveTutorialTarget"
+        :placement="objectiveTutorialPlacement"
+        action-label="知道了"
+        :active="Boolean(isObjectivePractice && !loading && !showRoundSummary && displayEntries.length > 0)"
+      />
+      <TutorialSpotlight
+        module-id="coding"
+        target='[data-tutorial-target="coding-actions"]'
+        placement="bottom"
+        :action-label="codingHasFillNext ? '下一步' : '知道了'"
+        :active="Boolean(isProgrammingPractice && !isAssessment && !loading && displayEntries.length > 0)"
+      />
+      <TutorialSpotlight
+        module-id="coding_fill"
+        target='[data-tutorial-target="coding-first-slot"]'
+        placement="left"
+        action-label="知道了"
+        :active="Boolean(isProgrammingPractice && !isAssessment && !loading && displayEntries.length > 0 && isCurrentFillCodeQuestion)"
+      />
     </section>
 
     <LearningSupportPanel
@@ -572,7 +600,12 @@
       @select-question="selectEntryByKey"
     >
       <template #goals>
-        <section v-if="!isAssessment" class="practice-goal-summary" aria-label="活动星级与进度">
+        <section
+          v-if="!isAssessment"
+          class="practice-goal-summary"
+          data-tutorial-target="practice-goal-card"
+          aria-label="活动星级与进度"
+        >
           <div class="practice-goal-heading">
             <strong>{{ activity.title }}</strong>
             <StarRating :stars="bestStars" :max="3" size="md" show-label />
@@ -649,6 +682,7 @@ import {
   type QuestionDraft,
 } from "../../../../shared/questions";
 import {
+  extractSlotValuesFromCode,
   parseFillTemplate,
   readCodingType,
   validateFillSubmission,
@@ -660,6 +694,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { api, ApiError, isAbortError, notify, withGetSignal } from "../../shared/api";
 import { useUiPreferences } from "../../shared/uiPreferences";
 import { useSession } from "../../shared/session";
+import { useTutorialGuide } from "../../shared/tutorialGuide";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import {
   chapterStarSummary,
   formatStarsText,
@@ -748,6 +784,7 @@ const props = defineProps<{
 const emit = defineEmits<{ complete: []; activityKind: [kind: string] }>();
 
 const session = useSession();
+const tutorialGuide = useTutorialGuide();
 const { collapsed: sidebarCollapsed } = useWorkspaceSidebar();
 const preferences = useUiPreferences();
 
@@ -772,8 +809,8 @@ const startingRound = ref(false);
 const roundRestartNotice = ref("");
 const ROUND_UPDATED_MESSAGE = "题单已更新，已为你开启新一轮";
 
-// Boss pre-exam briefing state
-const bossAckConfirmed = ref(false);
+// Boss pre-exam briefing state (local per mount / activity switch; never skipped via sessionStorage)
+const bossBriefingAck = ref(false);
 const bossAckChecked = ref(false);
 
 const drafts = ref<Record<string, Draft>>({});
@@ -1216,14 +1253,10 @@ function entryBusy(entry: DisplayEntry): boolean {
   );
 }
 
-const bossAckStorageKey = computed(
-  () => `boss-ack:${contextUserId}:${contextClassroomId}:${props.activityId}`,
-);
-
 const showBossBriefing = computed(() => {
   if (!isAssessment.value || !paperHydrated.value || !paper.value) return false;
   if (paper.value.status !== "draft" || paper.value.locked) return false;
-  return !bossAckConfirmed.value;
+  return !bossBriefingAck.value;
 });
 
 const bossChecklist = computed<AssessmentPreparationChecklist>(() => {
@@ -1251,12 +1284,8 @@ const bossChecklist = computed<AssessmentPreparationChecklist>(() => {
 
 function confirmBossBriefing() {
   if (!bossAckChecked.value) return;
-  bossAckConfirmed.value = true;
-  try {
-    sessionStorage.setItem(bossAckStorageKey.value, "1");
-  } catch {
-    /* Optional storage */
-  }
+  bossBriefingAck.value = true;
+  tutorialGuide.completeModule("assessment");
 }
 
 function returnToPrepare() {
@@ -1320,6 +1349,33 @@ const showObjectiveFooter = computed(
 );
 const isCodeQuestion = computed(
   () => current.value && questionType(current.value.kind).execution === "python",
+);
+const isCurrentFillCodeQuestion = computed(() => {
+  const q = current.value;
+  if (!q || q.kind !== "python") return false;
+  if (readCodingType(q.source) !== "fill_code") return false;
+  const starter = q.starter_code?.trim();
+  if (!starter) return false;
+  const parsed = parseFillTemplate(starter);
+  return !parsed.error && Boolean(parsed.template);
+});
+const codingHasFillNext = computed(() =>
+  Boolean(
+    isCurrentFillCodeQuestion.value &&
+      tutorialGuide.resolveModule("coding_fill") !== null,
+  ),
+);
+const objectiveTutorialTarget = computed<string[]>(() =>
+  sidebarCollapsed.value
+    ? ['[data-tutorial-target="objective-practice"]']
+    : [
+        '[data-tutorial-target="practice-goal-card"]',
+        '[data-tutorial-target="reading-goal-card"]',
+        '[data-tutorial-target="objective-practice"]',
+      ],
+);
+const objectiveTutorialPlacement = computed<"left" | "right">(() =>
+  sidebarCollapsed.value || compact.value ? "right" : "left",
 );
 
 const questionCards = ref<InstanceType<typeof PracticeQuestionCard>[]>([]);
@@ -2238,7 +2294,7 @@ async function load() {
   showRoundSummary.value = false;
   focusedAssistantDraftKey.value = null;
   roundRestartNotice.value = "";
-  bossAckConfirmed.value = false;
+  bossBriefingAck.value = false;
   bossAckChecked.value = false;
   lastStatusSignature = "";
   pendingStatusSignature = "";
@@ -2323,21 +2379,6 @@ async function load() {
         paperSubmissionPending.value = Boolean(pendingPaper);
       }
       if (local?.mode === "paper") viewMode.value = "paper";
-
-      // Determine Boss pre-exam briefing state (skip if already acked, or has existing saved answers, or not draft)
-      const hasSavedDraft = saved.answers.some(
-        (a) =>
-          (a.answer !== undefined && a.answer !== null && a.answer !== "" && (!Array.isArray(a.answer) || a.answer.length > 0)) ||
-          Boolean(a.code?.trim()),
-      );
-      let previouslyAcked = false;
-      try {
-        previouslyAcked = sessionStorage.getItem(bossAckStorageKey.value) === "1";
-      } catch {
-        /* ignore */
-      }
-      bossAckConfirmed.value =
-        saved.status !== "draft" || saved.locked || hasSavedDraft || previouslyAcked;
 
       paperHydrated.value = true;
       if (saved.status === "reopened") {
@@ -2967,12 +3008,14 @@ async function submitPaper() {
       question.starter_code?.trim() &&
       !parseFillTemplate(question.starter_code).error
     ) {
-      const fillErrs = validateFillSubmission(
-        question.starter_code,
-        drafts.value[entry.draftKey]?.code ?? "",
-      );
-      if (fillErrs.length) {
-        error.value = `第 ${entry.index + 1} 题「${question.title}」未按填空区要求作答：${fillErrs.join("；")}`;
+      const code = drafts.value[entry.draftKey]?.code ?? "";
+      if (!extractSlotValuesFromCode(question.starter_code, code).ok) {
+        error.value = `第 ${entry.index + 1} 题草稿异常，请进入该题点击「恢复初始代码」后重填`;
+        return;
+      }
+      const fillErrors = validateFillSubmission(question.starter_code, code);
+      if (fillErrors.length > 0) {
+        error.value = `第 ${entry.index + 1} 题无法交卷：${fillErrors[0]}`;
         return;
       }
     }
@@ -3379,6 +3422,15 @@ watch(
   },
   { flush: "sync" },
 );
+watch(
+  () =>
+    Boolean(
+      isAssessment.value &&
+        (!paperHydrated.value || !paper.value?.locked || !paper.value?.completed),
+    ),
+  (examActive) => tutorialGuide.setPaused("assessment", examActive),
+  { immediate: true },
+);
 watch(sidebarCollapsed, (value) => {
   if (value) showAssistant.value = false;
 });
@@ -3394,6 +3446,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  tutorialGuide.setPaused("assessment", false);
   browserSubmission?.abort();
   readController?.abort();
   clearTimeout(saveTimer);

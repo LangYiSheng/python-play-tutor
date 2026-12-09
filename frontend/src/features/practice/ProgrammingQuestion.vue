@@ -23,18 +23,25 @@
     <div class="coding-divider coding-divider-horizontal"><div class="pane-resize-handle" role="separator" tabindex="0" aria-label="调整代码与用例高度" aria-orientation="horizontal" :aria-valuenow="editorHeight" :aria-valuemin="25" :aria-valuemax="75" @pointerdown="startResize($event, 'height')" @pointermove="resize" @pointerup="finishResize" @pointercancel="finishResize" @lostpointercapture="finishResize" @keydown="resizeKeys($event, 'height')" @dblclick="resetSize('height')"><span></span></div></div>
     <section class="coding-pane coding-source" aria-label="代码编辑器">
       <GamePanelHeader class="coding-pane-title" title="代码" icon="code" :detail="editorDetail">
-        <template v-if="canResetCode" #actions>
-          <button type="button" class="coding-reset-btn" title="恢复为本题初始代码" @click="resetStarterCode">
+        <template v-if="canToggleFillPreview || canResetCode" #actions>
+          <button
+            v-if="canToggleFillPreview"
+            type="button"
+            class="coding-reset-btn coding-preview-btn"
+            :aria-pressed="fillPreviewOpen"
+            :title="fillPreviewOpen ? '返回代码槽继续编辑' : '查看完整程序代码'"
+            @click="fillPreviewOpen = !fillPreviewOpen"
+          >
+            <GameIcon :name="fillPreviewOpen ? 'practice' : 'code'" />
+            <span>{{ fillPreviewOpen ? '返回代码槽' : '查看完整代码' }}</span>
+          </button>
+          <button v-if="canResetCode" type="button" class="coding-reset-btn" title="恢复为本题初始代码" @click="resetStarterCode">
             <GameIcon name="refresh" /><span>恢复初始代码</span>
           </button>
         </template>
       </GamePanelHeader>
-      <div v-if="!readOnly && fillErrors.length" class="coding-skeleton-alert" role="alert">
-        <span>{{ fillErrors[0] }}</span>
-        <button type="button" class="coding-reset-inline" @click="resetStarterCode">恢复初始代码</button>
-      </div>
-      <p v-else-if="!readOnly && isFillCode" class="coding-skeleton-hint">程序填空：请保留「# === 填空区 开始/结束 ===」两行注释和其余框架代码，只替换中间高亮区域的占位语句。</p>
       <pre v-if="readOnly || pendingMode || busy" class="question-readonly-code">{{ code }}</pre>
+      <FillCodeWorkbench v-else-if="useFillWorkbench" v-model:preview-open="fillPreviewOpen" :starter-code="question.starter_code ?? ''" :model-value="code" @update:model-value="$emit('update:code', $event)" />
       <CodeEditor v-else :model-value="code" :highlight-fill-slots="isFillCode" @update:model-value="$emit('update:code', $event)" />
     </section>
     <section class="coding-pane coding-tests" aria-label="用例与结果">
@@ -95,7 +102,7 @@
       </div>
     </section>
     <Teleport :to="toolbarTarget || 'body'" :disabled="!toolbarTarget">
-      <div v-if="!readOnly || judging" class="coding-actions">
+      <div v-if="!readOnly || judging" class="coding-actions" data-tutorial-target="coding-actions">
         <button v-if="judging" class="judging-action" disabled><GameIcon name="spinner" class="is-spinning" />正在判题…</button>
         <template v-else>
           <button :disabled="!hasAnswer || Boolean(pendingMode)" @click="runSamples()"><GameIcon name="play" />运行公开样例</button>
@@ -107,7 +114,7 @@
 </template>
 <script setup lang="ts">
 import type { AnswerValue } from "../../../../shared/questions";
-import { codingTypeLabels, parseFillTemplate, readCodingType, validateFillSubmission } from "../../../../shared/codingQuestions";
+import { codingTypeLabels, extractSlotValuesFromCode, parseFillTemplate, readCodingType, validateFillSubmission } from "../../../../shared/codingQuestions";
 import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
@@ -119,6 +126,7 @@ import { outputDiff, visibleDiffText } from "./outputDiff";
 import type { Question, Submission, SubmissionStatus } from "../../shared/types";
 import { pendingSubmissionStates, submissionStatusName } from "./practicePresentation";
 const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
+const FillCodeWorkbench = defineAsyncComponent(() => import("./FillCodeWorkbench.vue"));
 const props = withDefaults(defineProps<{ question: Question; index: number; answer: AnswerValue; code: string; readOnly?: boolean; busy?: boolean; showSubmit?: boolean; pendingMode?: 'submit'; toolbarTarget?: string; result?: Submission; assistantFeedback?: AssistantFeedback; showTrialStarHint?: boolean; amendmentTag?: 'added' | 'modified' | 'locked' | null; isAssessment?: boolean; sourceMaterialId?: number | null; sourcePageNo?: number | null }>(), { readOnly: false, busy: false, showSubmit: true, showTrialStarHint: false, amendmentTag: null, isAssessment: false });
 const emit = defineEmits<{ runningChange: [running: boolean]; "update:answer": [value: string]; "update:code": [value: string]; submit: [mode: "submit", runSample?: RunPythonSample]; assistantFeedback: [feedback: AssistantFeedback] }>();
 const workbench = ref<HTMLElement>();
@@ -181,9 +189,17 @@ const difficultyLabel = computed(() => {
 });
 const editorDetail = computed(() => codingType.value ? `Python · ${codingTypeLabels[codingType.value]}` : 'Python · 标准输入输出');
 const isFillCode = computed(() => codingType.value === 'fill_code' && Boolean(props.question.starter_code?.trim()) && !parseFillTemplate(props.question.starter_code ?? '').error);
-const fillErrors = computed(() => isFillCode.value ? validateFillSubmission(props.question.starter_code ?? '', props.code) : []);
+const useFillWorkbench = computed(() => isFillCode.value && Boolean(parseFillTemplate(props.question.starter_code ?? '').template) && !props.readOnly && !props.pendingMode && !props.busy);
+const fillExtraction = computed(() => isFillCode.value ? extractSlotValuesFromCode(props.question.starter_code ?? '', props.code) : null);
+const isBrokenFillDraft = computed(() => Boolean(fillExtraction.value && !fillExtraction.value.ok));
+const fillPreviewOpen = ref(false);
+const canToggleFillPreview = computed(() => useFillWorkbench.value && !isBrokenFillDraft.value && fillExtraction.value?.lossless !== false);
 const canResetCode = computed(() => !props.readOnly && !props.pendingMode && !props.busy && !running.value && Boolean(props.question.starter_code?.trim()) && props.code !== props.question.starter_code);
+watch(isBrokenFillDraft, (broken) => {
+  if (broken) fillPreviewOpen.value = false;
+});
 function resetStarterCode() {
+  fillPreviewOpen.value = false;
   emit('update:code', props.question.starter_code ?? '');
   localResults.value = [];
   latestRun.value = undefined;
@@ -192,11 +208,20 @@ function resetStarterCode() {
   if (!props.result) tab.value = 'cases';
 }
 function submitCode() {
-  if (fillErrors.value.length) {
-    resultSource.value = 'local';
-    tab.value = 'results';
-    runError.value = `请仅在填空区标记内作答：${fillErrors.value.join('；')}`;
-    return;
+  if (isFillCode.value) {
+    if (isBrokenFillDraft.value) {
+      resultSource.value = 'local';
+      tab.value = 'results';
+      runError.value = '当前草稿异常，请点击「恢复初始代码」后重填';
+      return;
+    }
+    const fillErrors = validateFillSubmission(props.question.starter_code ?? '', props.code);
+    if (fillErrors.length > 0) {
+      resultSource.value = 'local';
+      tab.value = 'results';
+      runError.value = fillErrors[0]!;
+      return;
+    }
   }
   submitClick = { started: performance.now(), previousId: props.result?.id };
   submissionTime.value = undefined;
@@ -251,6 +276,7 @@ let pythonRunner: ReturnType<typeof createPythonRunner> | undefined;
 function getPythonRunner() { return pythonRunner ??= createPythonRunner(props.question.samples.length); }
 onMounted(() => { if (!props.readOnly && props.question.samples.length) getPythonRunner(); });
 watch(() => props.question.id, () => {
+  fillPreviewOpen.value = false;
   runVersion++; running.value=false; emit('runningChange', false);
   controller?.abort(); pythonRunner?.dispose(); pythonRunner = undefined;
   localResults.value=[]; runError.value=''; runStopped.value=false; latestRun.value=undefined;
@@ -261,10 +287,10 @@ watch(() => props.question.id, () => {
 });
 async function runSamples() {
   if (running.value || props.busy || props.readOnly) return;
-  if (fillErrors.value.length) {
+  if (isBrokenFillDraft.value) {
     resultSource.value = 'local';
     tab.value = 'results';
-    runError.value = `请仅在填空区标记内作答：${fillErrors.value.join('；')}`;
+    runError.value = '当前草稿异常，请点击「恢复初始代码」后重填。';
     return;
   }
   const started = performance.now();
@@ -302,3 +328,10 @@ const resultDetail = computed(() => {
 });
 const resultExplanation = computed(() => props.result?.feedback.explanation?.trim() ?? "");
 </script>
+<style scoped>
+.coding-preview-btn[aria-pressed="true"] {
+  background: #e5efe8;
+  border-color: var(--game-forest, #284b43);
+  color: var(--game-forest, #284b43);
+}
+</style>

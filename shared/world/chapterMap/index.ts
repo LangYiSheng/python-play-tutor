@@ -39,6 +39,29 @@ export {
 };
 
 export {
+  collectDoubleLampProps,
+  computeShadowCutouts,
+  isDoubleHeadedLamp,
+  NIGHT_BASE_VEIL_HEX,
+  NIGHT_BASE_VEIL_RGBA,
+  NIGHT_SHADOW_CUTOUT_ALPHA,
+  NIGHT_SHADOW_CUTOUT_HEX,
+  NIGHT_WINDOW_INNER_COLOR,
+  NIGHT_WINDOW_PANE_COLOR,
+  normalizeNightLightKind,
+  resolveLightIntensity,
+  resolveLightRenderSpec,
+  type NightEmitterSpec,
+  type NightLightInput,
+  type NightLightKind,
+  type NightLightRenderSpec,
+  type NightPoolSpec,
+  type NightPropAnchor,
+  type NightWindowInput,
+  type ShadowCutoutCircle,
+} from "./nightLighting";
+
+export {
   clearChapterPreviewCache,
   drawHorizontalBridgeRail,
   drawVerticalBridgeDeckAndRails,

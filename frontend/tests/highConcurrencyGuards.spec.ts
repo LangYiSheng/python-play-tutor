@@ -1785,6 +1785,13 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     );
     await flushPromises();
 
+    // Acknowledge Boss pre-exam briefing shown on draft entry
+    if (hydrated.find(".boss-briefing-card").exists()) {
+      await hydrated.get(".boss-ack-checkbox input").setValue(true);
+      await hydrated.get(".boss-briefing-actions button.primary").trigger("click");
+      await flushPromises();
+    }
+
     // Currently on q2; check boolean False option
     await hydrated.get('input[value="false"]').setValue();
 

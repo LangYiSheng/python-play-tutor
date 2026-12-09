@@ -21,6 +21,7 @@
         @dblclick="reset"
       ><span aria-hidden="true"></span></div>
     </div>
+    <div class="tutorial-portal" data-tutorial-portal></div>
   </div>
 </template>
 <script setup lang="ts">
@@ -74,5 +75,6 @@ defineExpose({ rootElement: layout });
 .game-workspace .learning-layout.is-sidebar-collapsed > .learning-support { display: none !important; }
 .game-workspace .learning-layout.is-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
 .game-workspace .learning-layout.is-sidebar-collapsed > :is(.lesson-content, .practice-content) { grid-column: 1; }
+.learning-layout > .tutorial-portal { position: fixed; width: 0; height: 0; overflow: visible; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .game-workspace .learning-resize-handle > span { transition: none; } }
 </style>

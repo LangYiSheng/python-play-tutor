@@ -14,6 +14,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public payload?: unknown,
   ) {
     super(message);
   }
@@ -54,8 +55,10 @@ export const api = {
     const res = await fetch(`/api${path}`, { ...init, headers });
     if (!res.ok) {
       let detail = res.statusText;
+      let payload: unknown;
       try {
         const body = await res.json();
+        payload = body;
         detail =
           typeof body?.detail === "string"
             ? body.detail
@@ -70,7 +73,7 @@ export const api = {
       if (init.signal?.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
-      throw new ApiError(res.status, detail);
+      throw new ApiError(res.status, detail, payload);
     }
     if (res.status === 204) return undefined as T;
     return res.json() as Promise<T>;

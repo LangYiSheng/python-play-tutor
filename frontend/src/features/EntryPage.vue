@@ -50,7 +50,8 @@
         <p class="muted arrival-note">学生账号由教师提供。</p>
       </template>
       <div class="arrival-footer">
-        <RouterLink to="/credits">素材许可与来源</RouterLink>
+        <RouterLink to="/credits">关于与更新</RouterLink>
+        <span class="arrival-version">v{{ APP_VERSION }}</span>
       </div>
     </section>
 
@@ -63,6 +64,7 @@ import { useRouter, RouterLink } from "vue-router";
 import { api } from "../shared/api";
 import { useSession } from "../shared/session";
 import type { User } from "../shared/types";
+import { APP_VERSION } from "../shared/releases";
 import PasswordForm from "./PasswordForm.vue";
 const student_id = ref(""),
   password = ref(""),
@@ -131,3 +133,16 @@ async function submit() {
   }
 }
 </script>
+<style scoped>
+.arrival-footer {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.arrival-version {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: rgba(214, 222, 208, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+</style>
