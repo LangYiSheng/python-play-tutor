@@ -958,3 +958,63 @@ def test_market_migration_downgrade_safety(tmp_path: Path, db: Session, student:
         pos = session.get(PlayerPosition, (uid, cid))
         assert (pos.chapter_id, pos.map_key, pos.tile_x, pos.tile_y, pos.direction) == (179, "library", 6, 5, "left")
     engine.dispose()
+
+
+def test_chapter_tasks_returns_synced_wallet_idempotently(
+    db: Session, client: TestClient, classroom: dict, student: dict, teacher: dict
+) -> None:
+    uid, cid = student["id"], classroom["id"]
+    headers = student["headers"]
+    scope = {"classroom_id": cid}
+
+    initial = client.get("/api/chapter-tasks", params=scope, headers=headers)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["wallet"] == {
+        "balance": 0,
+        "total_earned": 0,
+        "total_spent": 0,
+        "coins_per_star": 20,
+    }
+
+    # Unsynced stars in TaskStarBest are reconciled and returned immediately by GET /api/chapter-tasks.
+    add_stars(db, uid, cid, tasks=1)
+    for _ in range(2):
+        after_unsynced = client.get("/api/chapter-tasks", params=scope, headers=headers)
+        assert after_unsynced.status_code == 200, after_unsynced.text
+        wallet = after_unsynced.json()["wallet"]
+        assert wallet["balance"] == 60
+        assert wallet["total_earned"] == 60
+        assert wallet["total_spent"] == 0
+    assert db.scalar(select(func.count()).select_from(CurrencyLedger).filter_by(user_id=uid, classroom_id=cid)) == 3
+
+    # Additional stars earned via save_best are reflected right away without duplicate minting.
+    save_best(db, uid, cid, 179, "ch1-live-coin", "coding", 2, accuracy=80)
+    db.commit()
+    for _ in range(2):
+        after_save = client.get("/api/chapter-tasks", params=scope, headers=headers)
+        assert after_save.status_code == 200, after_save.text
+        wallet = after_save.json()["wallet"]
+        assert wallet["balance"] == 100
+        assert wallet["total_earned"] == 100
+    assert db.scalar(select(func.count()).select_from(CurrencyLedger).filter_by(user_id=uid, classroom_id=cid)) == 5
+
+    # Demo-pass preview student also commits synced star coins and receives wallet.
+    preview = client.post(f"/api/teacher/classrooms/{cid}/town-session", headers=teacher["headers"]).json()
+    p_headers = {"Authorization": "Bearer " + preview["access_token"]}
+    p_uid = preview["user"]["id"]
+    client.post("/api/teacher-town/experience/demo-pass", json={**scope, "enabled": True}, headers=p_headers).raise_for_status()
+    add_stars(db, p_uid, cid, tasks=1)
+    for _ in range(2):
+        demo_resp = client.get("/api/chapter-tasks", params=scope, headers=p_headers)
+        assert demo_resp.status_code == 200, demo_resp.text
+        body = demo_resp.json()
+        assert body["demo_pass"] is True
+        assert body["wallet"]["balance"] == 60
+        assert body["wallet"]["total_earned"] == 60
+    assert db.scalar(select(func.count()).select_from(CurrencyLedger).filter_by(user_id=p_uid, classroom_id=cid)) == 3
+
+    # Non-student role (teacher) does not mint coins or fail.
+    teacher_resp = client.get("/api/chapter-tasks", params=scope, headers=teacher["headers"])
+    assert teacher_resp.status_code == 200, teacher_resp.text
+    assert teacher_resp.json().get("wallet") is None
+    assert db.scalar(select(func.count()).select_from(CurrencyLedger).filter_by(user_id=teacher["id"], classroom_id=cid)) == 0

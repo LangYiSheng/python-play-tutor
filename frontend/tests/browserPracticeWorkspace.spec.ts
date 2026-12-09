@@ -54,6 +54,21 @@ it.each(['unmount','account'])('does not send an old browser result after %s', a
   if(reason!=='unmount') wrapper.unmount();
 });
 
+it.each([false, true])('reconciles a star receipt after closing only for its owning account (switch = %s)', async switched => {
+  const {wrapper,session} = await setup();
+  vi.mocked(evaluateBrowserSubmission).mockResolvedValue(cases);
+  let settle!: (value: unknown) => void;
+  vi.spyOn(api, 'post').mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+  const refresh = vi.spyOn(session, 'refreshTasks').mockResolvedValue();
+  wrapper.findComponent({name:'ProgrammingQuestion'}).vm.$emit('submit','submit');
+  await flushPromises();
+  wrapper.unmount();
+  if (switched) session.user = null;
+  settle({ id: 'receipt', mode: 'submit', status: 'accepted', best_stars: 1 });
+  await flushPromises();
+  expect(refresh).toHaveBeenCalledTimes(switched ? 0 : 1);
+});
+
 it('resolves a saved pre-upgrade request without running or changing its evidence', async () => {
   const pending={key:'legacy-request',mode:'submit',answer:'',code:'print(input())'};
   localStorage.setItem('draft:1:2:python',JSON.stringify({answer:'',code:pending.code,pending}));

@@ -182,6 +182,7 @@ describe("developer workspace", () => {
     await wrapper.get(".developer-reset > button").trigger("click");
     expect(restart).not.toHaveBeenCalled();
     expect(wrapper.get(".developer-confirm").text()).toContain("确认重置“小林”的进度？");
+    expect(wrapper.get(".developer-confirm").text()).toContain("本学生账号的引导记录也会清空");
     await wrapper.get(".developer-confirm .town-secondary").trigger("click");
     expect(wrapper.find(".developer-confirm").exists()).toBe(false);
 

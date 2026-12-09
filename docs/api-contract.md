@@ -24,11 +24,13 @@ All routes use /api. JSON fields use snake_case. Bearer session authentication i
 ## Development and preview progress reset
 
 - `User.dev_tools_enabled` is true for a regular student only when the API process explicitly has both `REBORN_ENV=development` and `REBORN_DEV_TOOLS=1`. It is also true for a dedicated teacher preview student, whose session has `town_preview: true`. The capability comes from the server.
-- `POST /dev/progress/reset {classroom_id,confirmed:true}` requires the authenticated student to belong to that classroom and affects only that student's records in that classroom. The body cannot select another user. Explicit confirmation is required; invalid input returns 422, unauthorized role or membership is rejected, and unfinished judge/assistant work returns 409 without clearing progress.
-- 重置返回 `{ok,user_id,classroom_id,deleted}`。仅清理本人在该班的阅读参与、作答、成绩、地图位置及对应课程的已见题目曝光记录（`question_exposures`）。客户端收到成功回执后清除本人该班的阅读位置、草稿和会话恢复指针，再从出生点进入。账号、成员关系、服务端答疑审计和预算记录保留。
+- `POST /dev/progress/reset {classroom_id,confirmed:true}` requires the authenticated student to belong to that classroom. The body cannot select another user. Explicit confirmation is required. Invalid input returns 422, unauthorized role or membership is rejected, and unfinished judge/assistant work returns 409 without clearing progress.
+- 全部重置返回 `{ok,user_id,classroom_id,deleted,preferences}`。事务清理本人在该班的关卡、松荫集进度及课程已见题目记录，并重置本人账号的引导进度与静音开关。`preferences` 为重置后的账号偏好快照，保留键位和版本已读记录。客户端收到成功回执后清除本人该班的阅读位置、草稿和会话恢复指针，再从出生点进入。账号、成员关系、服务端答疑审计和预算记录保留。
 - The ordinary `/dev/progress/reset` route is registered only when both explicit development switches are enabled. `POST /teacher-town/progress/reset` accepts the same confirmation and response shape, and authorizes only the teacher preview identity in its bound classroom. This route is available to that identity in production as well.
 
 ## Learning and formal submissions
+
+- 学生调用 `GET /chapter-tasks` 时，响应中的 `wallet` 返回该班补齐升星奖励后的松果余额、累计获得与累计支出。学生端据此在退出活动时更新余额。
 
 - 无限训练场的 `GET /training-arena/options?classroom_id=…` 返回本人的可选章节与知识点，含教师体验的演示通行或单章直达授权。`POST /training-arena/sessions` 的 `chapter_ids` 省略或为空时使用全部已解锁章，显式选章时知识点须属于所选章节。抽题、续抽、判题与助教都会重新核对题目及来源课件的可访问范围；旧题单失效时，选项接口返回 `active_session: null` 和空题目列表。
 

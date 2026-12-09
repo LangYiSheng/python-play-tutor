@@ -71,6 +71,7 @@ export interface ChapterTasksResponse {
   pending_amendment?: PendingAmendment | null;
   chapters: import("./chapterTasks").TaskChapter[];
   player_position?: Player & { chapter_id: number | null };
+  wallet?: MarketWallet;
 }
 
 export interface StoryDialogue {

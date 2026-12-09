@@ -414,6 +414,8 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
   const paceMode = computed<PaceMode>(() => keybindings.value.pace_mode);
 
   let generation = 0;
+  let loadSequence = 0;
+  let resetPause: symbol | null = null;
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
   let confirmedSnapshot: StudentPreferencesSnapshot = defaultSnapshot();
   let inFlight: PendingChanges | null = null;
@@ -448,6 +450,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
   }
 
   function resetMemoryToDefaults() {
+    resetPause = null;
     loaded.value = false;
     userId.value = null;
     confirmedSnapshot = defaultSnapshot();
@@ -469,6 +472,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
   }
 
   async function drainPendingQueue(): Promise<void> {
+    if (resetPause) return;
     if (flushPromise) {
       await flushPromise;
       if (hasPending(pending) && userId.value !== null) {
@@ -491,6 +495,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
 
     const runner = (async () => {
       while (
+        !resetPause &&
         hasPending(pending) &&
         reqGen === generation &&
         userId.value === targetUserId
@@ -517,7 +522,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
             return;
           }
           inFlight = null;
-          if (sanitized) confirmedSnapshot = sanitized;
+          if (sanitized && sanitized.revision >= confirmedSnapshot.revision) confirmedSnapshot = sanitized;
           recomputeEffective(true);
         } catch (error) {
           if (reqGen !== generation || userId.value !== targetUserId) {
@@ -559,7 +564,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
                   return;
                 }
                 inFlight = null;
-                if (sanitized) confirmedSnapshot = sanitized;
+                if (sanitized && sanitized.revision >= confirmedSnapshot.revision) confirmedSnapshot = sanitized;
                 recomputeEffective(true);
                 continue;
               }
@@ -625,18 +630,18 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
       if (cached) confirmedSnapshot = cached;
       pending = readPendingCache(nextUserId);
       recomputeEffective(false);
-    } else {
-      generation += 1;
     }
 
     const reqGen = generation;
+    const sequence = ++loadSequence;
+    const snapshotAtRequest = confirmedSnapshot;
     try {
       const remote = await api.get<StudentPreferencesSnapshot>(
         "/student/preferences",
       );
-      if (reqGen !== generation || userId.value !== nextUserId) return;
+      if (reqGen !== generation || sequence !== loadSequence || userId.value !== nextUserId) return;
       const sanitized = sanitizeSnapshot(remote);
-      if (sanitized) {
+      if (sanitized && (confirmedSnapshot === snapshotAtRequest || sanitized.revision >= confirmedSnapshot.revision)) {
         confirmedSnapshot = sanitized;
         recomputeEffective(true);
       }
@@ -646,7 +651,7 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
     } catch {
       // Silently fall back to cached/default preferences so gameplay is never blocked.
     } finally {
-      if (reqGen === generation && userId.value === nextUserId) {
+      if (reqGen === generation && sequence === loadSequence && userId.value === nextUserId) {
         loaded.value = true;
       }
     }
@@ -694,6 +699,28 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
     await queueMutation({ tutorialsMuted: Boolean(muted) });
   }
 
+  function pauseForTutorialReset() {
+    const token = Symbol();
+    resetPause = token;
+    clearFlushTimer();
+    return {
+      settled: flushPromise,
+      resume() {
+        if (resetPause !== token) return;
+        resetPause = null;
+        if (hasPending(pending)) void drainPendingQueue();
+      },
+    };
+  }
+
+  function applyTutorialReset(snapshot: StudentPreferencesSnapshot) {
+    ++loadSequence;
+    confirmedSnapshot = snapshot;
+    pending = { ...emptyPending(), keybindings: pending.keybindings, lastSeenReleaseSeq: pending.lastSeenReleaseSeq };
+    loaded.value = true;
+    recomputeEffective();
+  }
+
   async function markReleaseSeen(seq: number): Promise<void> {
     const safeSeq = Math.max(0, Math.trunc(seq));
     const nextSeq = Math.max(lastSeenReleaseSeq.value, safeSeq);
@@ -717,6 +744,8 @@ export const useStudentPreferences = defineStore("student-preferences", () => {
     setPaceMode,
     markTutorialSeen,
     resetTutorials,
+    pauseForTutorialReset,
+    applyTutorialReset,
     setTutorialsMuted,
     markReleaseSeen,
   };

@@ -43,6 +43,7 @@ export const useSession = defineStore("session", () => {
   );
   const world = ref<World | null>(null),
     trackedQuest = ref("");
+  const wallet = computed(() => world.value?.wallet ?? world.value?.market?.wallet);
   const drafts = ref<Record<string, string>>({}),
     audioEnabled = ref(false);
   const canJoinClassroom = computed(() => user.value?.role === "student" && !user.value.town_preview);
@@ -396,6 +397,12 @@ export const useSession = defineStore("session", () => {
         .join(",");
       taskChapters.value = data.chapters;
       tasksLoaded.value = true;
+      if (data.wallet && world.value) {
+        world.value.wallet = data.wallet;
+        if (world.value.market) {
+          world.value.market.wallet = data.wallet;
+        }
+      }
       if ("pending_amendment" in data) {
         tasksPendingAmendment.value = data.pending_amendment ?? null;
         tasksAmendmentKnown.value = true;
@@ -471,6 +478,7 @@ export const useSession = defineStore("session", () => {
     classroomId,
     world,
     invalidateRequests,
+    preferences: studentPreferences,
     resetClientState() {
       readingUpdates.clear();
       clearStarCelebration();
@@ -723,7 +731,7 @@ export const useSession = defineStore("session", () => {
     registerRestartPreparation: experience.registerRestartPreparation,
     prepareExperience: experience.prepareExperience,
     restartCurrentClassroom: experience.restartCurrentClassroom,
-    applyWorldMutation, demoPass,
+    applyWorldMutation, demoPass, wallet,
     load,
     refresh,
     canJoinClassroom,

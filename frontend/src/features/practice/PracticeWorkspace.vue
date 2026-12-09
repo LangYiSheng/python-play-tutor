@@ -2585,7 +2585,12 @@ async function submitEntry(
           browser_cases: pending.browser_cases,
         };
     const received = await trackMutation(api.post<Submission>("/submissions", body));
-    if (!currentOwner() || ticket !== generation) return;
+    if (!currentOwner() || ticket !== generation) {
+      if (ownerActive() && typeof received.best_stars === "number") {
+        await session.refreshTasks({ force: true });
+      }
+      return;
+    }
 
     results.value[draftKey] = received;
     draft.submission_id = received.id;
@@ -3048,7 +3053,10 @@ async function submitPaper() {
         ...assessmentQuestionRevisionsPayload(),
       }),
     );
-    if (!currentOwner() || ticket !== generation) return;
+    if (!currentOwner() || ticket !== generation) {
+      if (ownerActive() && saved.completed) await session.refreshTasks({ force: true });
+      return;
+    }
     lastStatusSignature = computeLockedPaperSignature(saved);
     pendingStatusSignature = "";
     pendingFullPaperRefresh = false;

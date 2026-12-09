@@ -8,6 +8,7 @@ import {
   type ExperienceClientState,
 } from "../devTools";
 import type { Classroom, User, World } from "../types";
+import type { StudentPreferencesSnapshot, useStudentPreferences } from "../studentPreferences";
 
 interface ExperienceContext {
   user: Ref<User | null>;
@@ -16,6 +17,7 @@ interface ExperienceContext {
   world: Ref<World | null>;
   invalidateRequests: () => void;
   resetClientState: () => void;
+  preferences: Pick<ReturnType<typeof useStudentPreferences>, "pauseForTutorialReset" | "applyTutorialReset">;
 }
 
 export function createExperienceCoordinator({
@@ -25,6 +27,7 @@ export function createExperienceCoordinator({
   world,
   invalidateRequests,
   resetClientState,
+  preferences,
 }: ExperienceContext) {
   let restartGeneration = 0;
   const restartPreparations = new Set<() => Promise<void>>();
@@ -65,8 +68,10 @@ export function createExperienceCoordinator({
       classroomId.value === classroom &&
       api.token() === token;
     resetBusy.value = true;
+    const fullReset = path === "/dev/progress/reset" || path === "/teacher-town/progress/reset";
+    const prefSync = fullReset ? preferences.pauseForTutorialReset() : null;
     try {
-      await Promise.all([...restartPreparations].map((prepare) => prepare()));
+      await Promise.all([prefSync?.settled, ...[...restartPreparations].map((prepare) => prepare())]);
       if (!current()) return false;
       invalidateRequests();
       world.value = null;
@@ -77,6 +82,7 @@ export function createExperienceCoordinator({
         classroom_id: number;
         cleared_scope?: ClearedChapterScope;
         client_state?: ExperienceClientState;
+        preferences?: StudentPreferencesSnapshot;
       }>(
         path,
         experience?.body ?? { classroom_id: classroom, confirmed: true },
@@ -91,7 +97,7 @@ export function createExperienceCoordinator({
       try {
         const cleanup = result.cleared_scope
           ? clearChapterCaches(owner, classroom, result.cleared_scope)
-          : !experience ? clearClassroomCaches(owner, classroom) : undefined;
+          : fullReset ? clearClassroomCaches(owner, classroom) : undefined;
         if (cleanup?.failedStorage)
           notify(
             "学习记录已重置，本机缓存未能完全清除；请清除本站缓存后重新进入。",
@@ -101,6 +107,7 @@ export function createExperienceCoordinator({
           "学习记录已重置，本机缓存未能完全清除；请清除本站缓存后重新进入。",
         );
       }
+      if (fullReset && result.preferences) preferences.applyTutorialReset(result.preferences);
       resetClientState();
       restartCompleted.value++;
       return true;
@@ -109,6 +116,7 @@ export function createExperienceCoordinator({
       world.value = previousWorld;
       throw error;
     } finally {
+      prefSync?.resume();
       if (current()) resetBusy.value = false;
     }
   }

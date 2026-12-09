@@ -133,23 +133,42 @@ describe("development replay orchestration", () => {
     prepared.resolve();
     expect(await restarting).toBe(true);
   });
-  it("preserves account-level tutorials and keybindings on classroom progress reset", async () => {
+  it("resets tutorial progress while preserving keybindings and release seq on full classroom reset", async () => {
     const session = context();
     const prefs = useStudentPreferences();
-    prefs.userId = 7;
-    prefs.keybindings = {
-      schema: 1,
-      bindings: { interact: { primary: "KeyF", secondary: null } },
-      pace_mode: "toggle",
+    const original = {
+      keybindings: { schema: 1, bindings: { interact: { primary: "KeyF", secondary: null } }, pace_mode: "toggle" },
+      tutorial_versions: { world_welcome: 1 }, tutorials_muted: true, last_seen_release_seq: 1, revision: 3,
     };
-    prefs.tutorialVersions = { world_welcome: 1, world_intro: 1 };
-    prefs.tutorialsMuted = true;
-    prefs.lastSeenReleaseSeq = 1;
-    vi.spyOn(api, "post").mockResolvedValue({ ok: true, user_id: 7, classroom_id: 4 });
-    expect(await session.restartCurrentClassroom()).toBe(true);
-    expect(prefs.tutorialVersions).toEqual({ world_welcome: 1, world_intro: 1 });
-    expect(prefs.tutorialsMuted).toBe(true);
+    const delayedLoad = deferred<typeof original>();
+    vi.spyOn(api, "get").mockResolvedValueOnce(original).mockReturnValueOnce(delayedLoad.promise);
+    await prefs.load(7);
+    const oldPatch = deferred<typeof original>();
+    const receipt = { ...original, tutorial_versions: {}, tutorials_muted: false, revision: 5 };
+    const patch = vi.spyOn(api, "request").mockReturnValueOnce(oldPatch.promise)
+      .mockResolvedValueOnce({ ...receipt, last_seen_release_seq: 2, revision: 6 });
+    const writing = prefs.markTutorialSeen("coding", 1);
+    const loading = prefs.load(7);
+    const post = vi.spyOn(api, "post").mockResolvedValue({ ok: true, user_id: 7, classroom_id: 4, preferences: receipt });
+    const resetting = session.restartCurrentClassroom();
+    await prefs.markReleaseSeen(2);
+    await prefs.markTutorialSeen("reading", 1);
+    expect(post).not.toHaveBeenCalled();
+    oldPatch.resolve({ ...original, revision: 4 });
+    await writing;
+    expect(await resetting).toBe(true);
+    delayedLoad.resolve(original);
+    await loading;
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(patch.mock.calls[1]?.[1]?.body))).toEqual({ expected_revision: 5, last_seen_release_seq: 2 });
+    expect(prefs.tutorialVersions).toEqual({});
+    expect(prefs.tutorialsMuted).toBe(false);
     expect(prefs.keybindings.bindings.interact?.primary).toBe("KeyF");
-    expect(prefs.lastSeenReleaseSeq).toBe(1);
+    expect(prefs.lastSeenReleaseSeq).toBe(2);
+    expect(prefs.revision).toBe(6);
+    expect(JSON.parse(localStorage.getItem("pythontopia-student-prefs:7")!)).toMatchObject({
+      tutorial_versions: {}, tutorials_muted: false, revision: 6,
+    });
+    expect(localStorage.getItem("pythontopia-student-prefs-pending:7")).toBeNull();
   });
 });

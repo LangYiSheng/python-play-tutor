@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 from .auth import current_user, preview_classroom
 from .config import dev_tools_enabled
 from .db import get_db
-from .models import Membership, TownPreviewStudent, User
+from .models import Membership, StudentPreference, TownPreviewStudent, User
 from .progress_reset import PENDING_SUBMISSIONS as PENDING_SUBMISSIONS, delete_rows, reset_students_progress
+from .student_preferences import snapshot as preference_snapshot
 
 router = APIRouter(prefix="/dev", tags=["development"])
 preview_router = APIRouter(prefix="/teacher-town", tags=["town preview"])
@@ -84,8 +85,15 @@ def reset_classroom_progress(body: ResetProgressInput, user: User, db: Session, 
             clear_question_exposures=True,
             delete_rows=delete_rows,
         )
+        pref = db.get(StudentPreference, user_id, populate_existing=True)
+        if pref is not None and (pref.tutorial_versions or pref.tutorials_muted):
+            pref.tutorial_versions = {}
+            pref.tutorials_muted = False
+            pref.revision += 1
+            db.flush()
+        preferences = preference_snapshot(pref)
         db.commit()
     except Exception:
         db.rollback()
         raise
-    return {"ok": True, "user_id": user_id, "classroom_id": classroom_id, "deleted": deleted}
+    return {"ok": True, "user_id": user_id, "classroom_id": classroom_id, "deleted": deleted, "preferences": preferences}
