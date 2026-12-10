@@ -1,5 +1,17 @@
-# Test sources must be configured before application module constants are loaded.
+# Test sources and hermetic env must be configured before application module constants are loaded.
 # ruff: noqa: E402
+import os
+
+_PRESERVED_REBORN_ENV = frozenset({
+    "REBORN_TEST_DATABASE_URL",
+    "REBORN_LIVE_GO_JUDGE_URL",
+    "REBORN_GO_JUDGE_AUTH_TOKEN",
+    "REBORN_COURSE_ROOT",
+})
+for _env_key in [k for k in os.environ if k.startswith("REBORN_") and k not in _PRESERVED_REBORN_ENV]:
+    os.environ.pop(_env_key, None)
+os.environ.setdefault("REBORN_DATABASE_URL", "sqlite:///:memory:")
+
 from course_fixtures import create_test_class
 import pytest
 from source_fixtures import configure_test_sources
@@ -138,8 +150,13 @@ def run_jobs(db):
     return drive
 
 
+_STUDENT_PASSWORD_HASH = hash_password("student-password-123")
+_ADMIN_PASSWORD_HASH = hash_password("staff-admin-password")
+_TEACHER_PASSWORD_HASH = hash_password("teacher-password-123")
+
+
 def make_student_account(db, student_id, name):
-    row = User(student_id=student_id, name=name, role="student", password_hash=hash_password("student-password-123"))
+    row = User(student_id=student_id, name=name, role="student", password_hash=_STUDENT_PASSWORD_HASH)
     db.add(row)
     db.commit()
     token = issue(db, row)["access_token"]
@@ -153,7 +170,7 @@ def student(db):
 
 @pytest.fixture
 def admin_account(db):
-    row = User(student_id="000001", name="管理员", role="admin", password_hash=hash_password("staff-admin-password"))
+    row = User(student_id="000001", name="管理员", role="admin", password_hash=_ADMIN_PASSWORD_HASH)
     db.add(row)
     db.flush()
     return {"id": row.id, "headers": {"Authorization": "Bearer " + issue(db, row)["access_token"]}}
@@ -161,7 +178,7 @@ def admin_account(db):
 
 @pytest.fixture
 def teacher(db):
-    row = User(student_id="1748881331821", name="教师", role="teacher", password_hash=hash_password("teacher-password-123"))
+    row = User(student_id="1748881331821", name="教师", role="teacher", password_hash=_TEACHER_PASSWORD_HASH)
     db.add(row)
     db.commit()
     token = issue(db, row)["access_token"]

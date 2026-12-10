@@ -180,10 +180,6 @@ def create_upload_tempdir(prefix: str, owned_tempdirs: list[Path] | None = None)
     return path
 
 
-def remove_upload_tempdir(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
-
-
 def cleanup_upload_tempdirs(owned_tempdirs: list[Path]) -> None:
     while owned_tempdirs:
         path = owned_tempdirs.pop()
