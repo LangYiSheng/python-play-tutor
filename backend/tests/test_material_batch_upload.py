@@ -54,7 +54,7 @@ def test_batch_upload_files_and_zip_archive(client, db, teacher, student, classr
         f"/api/teacher/courses/{course_id}/materials/upload-batch",
         files=[
             ("files", ("ch1-slides.pdf", VALID_PDF, "application/pdf")),
-            ("files", ("ch1-notes.md", "# 第一章笔记\n变量赋值".encode("utf-8"), "text/markdown")),
+            ("files", ("ch1-notes.md", "# 第一章笔记\n变量赋值".encode(), "text/markdown")),
             ("files", ("unsupported.exe", b"MZ", "application/octet-stream")),
         ],
         data={"chapter_ids": json.dumps([chapter.id])},
@@ -76,7 +76,7 @@ def test_batch_upload_files_and_zip_archive(client, db, teacher, student, classr
     archive = _make_zip(
         [
             ("slides/01_intro.pdf", VALID_PDF, False),
-            ("讲义/第一章变量.md", "# 变量与命名".encode("utf-8"), True),
+            ("讲义/第一章变量.md", "# 变量与命名".encode(), True),
             ("__MACOSX/slides/._01_intro.pdf", VALID_PDF, False),
             ("slides/cover.jpg", b"\xff\xd8\xff", False),
         ]

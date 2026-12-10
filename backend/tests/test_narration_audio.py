@@ -114,6 +114,8 @@ def test_students_stream_only_approved_audio(client, db, classroom, teacher, stu
 def test_audio_service_reports_stale_as_unavailable(db, classroom):
     class Material:
         id = 4242
-        content = {"pages": [{"id": 1, "page_no": 1, "text": "正文"}]}
+
+        def __init__(self) -> None:
+            self.content = {"pages": [{"id": 1, "page_no": 1, "text": "正文"}]}
 
     assert audio.current_audio(db, Material(), 1) is None

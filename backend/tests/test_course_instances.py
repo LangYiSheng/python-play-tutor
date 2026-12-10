@@ -3,7 +3,7 @@ from course_fixtures import empty_course
 from app.models import MaterialChapter
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 import pytest
 from sqlalchemy import func, select
@@ -68,7 +68,7 @@ def test_same_teacher_classes_get_independent_content_and_idempotent_clone(db):
 
 def test_existing_learning_evidence_is_remapped_without_regrading(db):
     _, student, alpha, beta = classes(db)
-    stamp = datetime(2025, 1, 2, tzinfo=timezone.utc)
+    stamp = datetime(2025, 1, 2, tzinfo=UTC)
     submission = Submission(id="saved-submission", user_id=student.id, classroom_id=alpha.id, activity_id="ch1-practice",
         question_id="ch1-abstraction", idempotency_key="unchanged-key", status="dispatch_unknown", answer="keep answer",
         judge_token="test-only-token", updated_at=stamp, feedback={"score": 100})

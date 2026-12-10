@@ -2,12 +2,12 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 
 from .question_types import question_type
 
 
-def assessment_answered(question, answer, code):
+def assessment_answered(question: Any, answer: Any, code: str | None) -> bool:
     if question.kind == "python" and (code or "").strip() == (question.starter_code or "").strip():
         return False
     return question_type(question.kind).complete(question, answer, code)
@@ -19,7 +19,7 @@ PENDING = {"prepared", "dispatching", "queued", "running"}
 GRADED_WRONG = GRADED - ACCEPTED
 
 
-def grade_status(statuses, total):
+def grade_status(statuses: Sequence[str | None], total: int) -> Literal["graded", "attention", "grading"]:
     if total and len(statuses) == total and all(status in GRADED for status in statuses):
         return "graded"
     if any(status not in GRADED | PENDING for status in statuses):

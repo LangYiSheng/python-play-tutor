@@ -43,7 +43,7 @@ def snapshot(material: Material, job: NarrationJob | NarrationRun | None, *, can
     request = raw_request if isinstance(raw_request, dict) else {}
     running = bool(job and repository.job_running(job))
     status = repository.displayed_status(job)
-    if running and (cancel_requested or isinstance(job, NarrationRun) and job.cancel_requested_at):
+    if running and (cancel_requested or (isinstance(job, NarrationRun) and job.cancel_requested_at)):
         status = "cancelling"
     operation = request.get("operation", "")
     retryable = _can_retry(status, progress, operation)

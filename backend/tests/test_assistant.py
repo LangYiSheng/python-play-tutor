@@ -1,9 +1,11 @@
 import json
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 from app import assistant
 from app.integration_models import AssistantCall, AssistantModelSettings, AssistantSession
 from app.models import Material
+from datetime import UTC
 
 
 def create_session(client, student, classroom, activity=None):
@@ -238,10 +240,8 @@ def test_cancel_request_enforces_owner_and_cancels_active_task(client, db, stude
         result = await asyncio.to_thread(assistant.cancel, row.id, db.get(User, student["id"]), db)
         assert result["ok"] is True
         try:
-            await task
-            assert False
-        except asyncio.CancelledError:
-            pass
+            with pytest.raises(asyncio.CancelledError):
+                await task
         finally:
             assistant._active_tasks.pop(row.id, None)
 
@@ -249,7 +249,7 @@ def test_cancel_request_enforces_owner_and_cancels_active_task(client, db, stude
 
 
 def test_stale_assistant_call_after_database_outage_does_not_lock_session_forever(client, db, student, classroom):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from app.models import User
 
     sid = create_session(client, student, classroom).json()["id"]
@@ -259,7 +259,7 @@ def test_stale_assistant_call_after_database_outage_does_not_lock_session_foreve
         classroom_id=classroom["id"],
         session_id=sid,
         status="running",
-        created_at=datetime.now(timezone.utc) - timedelta(minutes=3),
+        created_at=datetime.now(UTC) - timedelta(minutes=3),
     )
     db.add(interrupted)
     db.commit()

@@ -5,6 +5,7 @@ from app.narration import repository
 
 from test_narration import url
 from test_narration_generation import doc_material
+from datetime import UTC
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +60,7 @@ def test_a_running_job_blocks_other_endpoints(client, db, classroom, teacher, mo
 
 
 def test_a_stale_job_can_be_taken_over(db, classroom):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.models import Material
     from app.narration.models import NarrationJob
@@ -68,8 +69,8 @@ def test_a_stale_job_can_be_taken_over(db, classroom):
     db.add(material)
     db.flush()
     stale = NarrationJob(material_id=material.id, kind="generate", status="running",
-                         started_at=datetime.now(timezone.utc) - timedelta(hours=1),
-                         heartbeat_at=datetime.now(timezone.utc) - timedelta(hours=1))
+                         started_at=datetime.now(UTC) - timedelta(hours=1),
+                         heartbeat_at=datetime.now(UTC) - timedelta(hours=1))
     db.add(stale)
     db.commit()
 

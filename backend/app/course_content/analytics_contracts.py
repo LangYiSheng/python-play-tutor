@@ -1,5 +1,5 @@
 """Response contracts for course analytics. Rates are percentages."""
-from typing import Generic, Literal, TypedDict, TypeVar
+from typing import Literal, TypedDict
 
 MIN_SAMPLE = 5
 
@@ -10,10 +10,9 @@ Scene = Literal["learning", "practice"]
 SceneFilter = Literal["all", "learning", "practice"]
 MistakeInclude = Literal["all", "points", "questions"]
 MistakeSort = Literal["unresolved", "first_pass", "correction", "wrong_submissions"]
-T = TypeVar("T")
 
 
-class Page(TypedDict, Generic[T]):
+class Page[T](TypedDict):
     total: int
     page: int
     size: int

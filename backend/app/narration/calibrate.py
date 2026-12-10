@@ -444,7 +444,7 @@ def advance(db: Session, material: Material, row: NarrationCalibration, items: l
                     material_title, prepared[0][2], prepared[0][3], settings
                 )
                 outcomes.append((reply, out_retries, need_shrink, None))
-            except BaseException as exc:  # noqa: BLE001
+            except BaseException as exc:
                 outcomes.append((None, 0, False, exc))
         else:
             with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
@@ -456,10 +456,10 @@ def advance(db: Session, material: Material, row: NarrationCalibration, items: l
                     try:
                         reply, out_retries, need_shrink = fut.result()
                         outcomes.append((reply, out_retries, need_shrink, None))
-                    except BaseException as exc:  # noqa: BLE001
+                    except BaseException as exc:
                         outcomes.append((None, 0, False, exc))
 
-        for (win_idx, group, _, _, shrunk), (reply, out_retries, need_shrink, err) in zip(prepared, outcomes):
+        for (win_idx, group, _, _, shrunk), (reply, out_retries, need_shrink, err) in zip(prepared, outcomes, strict=True):
             if err is not None:
                 repository.check_cancel(db, material.id)
                 raise err

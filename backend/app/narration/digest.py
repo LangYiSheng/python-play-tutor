@@ -233,7 +233,7 @@ def call_window(
     model_name = str(reply.get("model") or "")
     try:
         return parse(reply, page_nos), spent, model_name
-    except ValueError:
+    except ValueError as exc:
         if not per_page or len(page_nos) <= 1:
             raise
         found = _extract_found(reply)
@@ -262,7 +262,7 @@ def call_window(
                     ],
                 )
             )
-            raise ValueError(f"整理结果页码与输入不一致：{detail}")
+            raise ValueError(f"整理结果页码与输入不一致：{detail}") from exc
         return [_clean(found[page_no], page_no) for page_no in page_nos], spent, model_name
 
 

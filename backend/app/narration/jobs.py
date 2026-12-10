@@ -117,7 +117,7 @@ def run(db: Session, material_id: int) -> bool:
             raise ValueError("未知的后台任务类型")
     except repository.CancellationRequested:
         repository.release(db, material_id, status="cancelled", message="任务已取消，已保存的结果可继续使用")
-    except BaseException as exc:  # noqa: BLE001 -- 一个任务失败不能拖垮 worker
+    except BaseException as exc:
         db.rollback()
         message = str(exc) if isinstance(exc, (LookupError, ValueError, RuntimeError)) else "任务未完成，请查看错误后重试"
         repository.release(db, material_id, status="failed", message=message or "任务未完成")
@@ -147,7 +147,7 @@ def _run_in_session(material_id: int) -> None:
     with SessionLocal() as session:
         try:
             run(session, material_id)
-        except Exception:  # noqa: BLE001 -- 线程里的异常必须自己消化，否则静默消失
+        except Exception:
             log.exception("narration job %s crashed", material_id)
 
 

@@ -1,11 +1,12 @@
 """Resolve material-scoped content and edit inserted pages under the course lock."""
 
 from collections import defaultdict
+from collections.abc import Iterable, Set as AbstractSet
 from functools import cached_property
 from itertools import batched
 import random
 import re
-from typing import AbstractSet, Iterable, TypeVar
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import Select, func, select, update
@@ -37,9 +38,6 @@ from app.narration.repository import page_map
 from . import contracts as c
 from .models import MaterialExerciseAttempt, MaterialInsertedPage
 
-T = TypeVar("T", bound=c.Request)
-
-
 _EXERCISE_TITLE_SUFFIX_RE = re.compile(r"\s*[·•\-—]?\s*随堂(?:练习|检验|测验)?$")
 
 
@@ -47,7 +45,7 @@ def _title_stem(title: str) -> str:
     return _EXERCISE_TITLE_SUFFIX_RE.sub("", (title or "").strip()).strip()
 
 
-def validate(model: type[T], data: dict[str, object]) -> T:
+def validate[T: c.Request](model: type[T], data: dict[str, object]) -> T:
     from pydantic import ValidationError
 
     try:
@@ -153,13 +151,13 @@ class Catalog:
                 )
         return sorted(sections, key=lambda s: (s.start_page, s.knowledge_point_id))
 
-    def question_query(self) -> Select[Question]:
+    def question_query(self) -> Select[Any]:
         from app.practice_rules import eligible_questions
 
         stmt = eligible_questions(self.course_id, allow_inserted_page_usage=True).join(QuestionSecret).where(Question.kind.in_(c.OBJECTIVE_KINDS))
-        return stmt.where(Question.owner_id.is_(None) | (Question.owner_id == self.owner_id))
+        return cast(Select[Any], stmt.where(Question.owner_id.is_(None) | (Question.owner_id == self.owner_id)))
 
-    def selectable_question_query(self, *, keep_ids: Iterable[str] = ()) -> Select[Question]:
+    def selectable_question_query(self, *, keep_ids: Iterable[str] = ()) -> Select[Any]:
         """Questions eligible for new/edited inline exercise selection (excludes practice-only and practice-bound)."""
         stmt = self.question_query()
         keep = set(keep_ids)
@@ -264,6 +262,7 @@ class Catalog:
         return data.title.strip() or (f"{point.title} · 随堂练习" if point else f"第 {data.after_page_no} 页随堂练习")
 
     def resolve_batch_target(self, item: c.RecommendedPage | c.Approve, saved_ids: set[int]) -> MaterialInsertedPage | None:
+        target: MaterialInsertedPage | None = None
         if item.inserted_page_id is not None:
             target = self.page(item.inserted_page_id)
             if target.block_type != "exercise":
@@ -414,9 +413,9 @@ class Catalog:
         source_chapters = (select(QuestionChapter.question_id, func.max(Chapter.order_index))
                            .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
                            .where(Chapter.course_instance_id == self.course_id).group_by(QuestionChapter.question_id))
-        latest_source_chapter = {}
-        for chunk in batched(foreign_source_ids, 500):
-            latest_source_chapter.update(self.db.execute(source_chapters.where(QuestionChapter.question_id.in_(chunk))).all())
+        latest_source_chapter: dict[str, int] = {}
+        for id_chunk in batched(foreign_source_ids, 500):
+            latest_source_chapter.update(self.db.execute(source_chapters.where(QuestionChapter.question_id.in_(id_chunk))).all())
         by_point: dict[int, list[c.TeacherQuestion]] = defaultdict(list)
         for q in eligible.values():
             if q.id not in selectable_ids:

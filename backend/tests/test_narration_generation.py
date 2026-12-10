@@ -165,7 +165,9 @@ def test_students_cannot_generate(client, db, classroom, teacher, student, calls
 
 def test_render_refuses_a_material_without_pdf_source(db):
     class Fake:
-        content = {}
         storage_key = "materials/x.mp4"
+
+        def __init__(self) -> None:
+            self.content: dict[str, object] = {}
 
     assert render.render_page(Fake(), 1) is None

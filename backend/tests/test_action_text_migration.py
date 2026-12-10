@@ -1,6 +1,6 @@
 """One-time prompt cleanup preserves graph links, sessions and teaching evidence."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -58,7 +58,7 @@ def test_migration_updates_definitions_once_and_preserves_session_and_receipts(t
     with engine.begin() as connection:
         # Foreign key enforcement is off only in this raw, isolated migration fixture.
         connection.execute(instances.insert(), {"id": 7, "classroom_id": 99, "package_id": "test", "name": "测试", "package_version": "1",
-                                               "revision": 4, "created_at": datetime.now(timezone.utc)})
+                                               "revision": 4, "created_at": datetime.now(UTC)})
         connection.execute(stories.insert(), [{"id": "prompt", "course_instance_id": 7, "content": content()},
                                              {"id": "label", "course_instance_id": 7, "content": content("打开图书馆")}])
         connection.execute(sessions.insert(), {"id": "resume", "user_id": 1, "classroom_id": 99, "story_id": "prompt", "node_id": "start",

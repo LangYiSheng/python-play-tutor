@@ -2,7 +2,7 @@ from course_fixtures import create_test_class
 from conftest import stage_server_submission
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 
 import httpx
@@ -36,7 +36,7 @@ def adapter_with_outputs(outputs):
 
 
 def test_date_range_consistent_counts_records_events_and_live_queue(client, db, teacher, classroom, submission):
-    since = datetime(2026, 11, 13, 16, tzinfo=timezone.utc)
+    since = datetime(2026, 11, 13, 16, tzinfo=UTC)
     until = since + timedelta(days=1)
     original = db.get(Submission, submission)
     original.created_at, original.status = since, "prepared"

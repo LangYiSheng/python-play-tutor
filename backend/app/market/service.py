@@ -162,7 +162,7 @@ def appearance(profile: UserMarketProfile | None) -> dict[str, Any]:
     return {
         "outfit_id": outfit_id, "sprite_key": sprite, "outfit_sprite_key": sprite, "outfit_sprite_url": f"{SPRITES}characters/{sprite}.png",
         "dye_id": dye_id, "dye": dye, **{f"dye_{k}": v for k, v in dye.items()},
-        "pet_id": profile.pet_id if profile else None, "pet_name": profile.pet_name if pet else None,
+        "pet_id": profile.pet_id if profile else None, "pet_name": profile.pet_name if profile and pet else None,
         "pet_sprite_key": pet, "pet_sprite_url": f"{SPRITES}animals/{pet}.png" if pet else None,
         "title_id": profile.title_id if profile else None,
         "title_label": ITEMS[profile.title_id]["name"] if profile and profile.title_id else None,

@@ -172,8 +172,10 @@ def validate_fill_submission(starter_code: str, submitted_code: str) -> list[str
 
 def extract_reference_solution(answer: Any) -> str:
     """Read private reference_solution stored inside QuestionSecret.answer, if any."""
-    if isinstance(answer, dict) and isinstance(answer.get("reference_solution"), str):
-        return answer["reference_solution"]
+    if isinstance(answer, dict):
+        solution = answer.get("reference_solution")
+        if isinstance(solution, str):
+            return solution
     return ""
 
 

@@ -301,7 +301,7 @@ def commit_synthesized_page(
                 try:
                     db.rollback()
                     rollback_ok = True
-                except Exception:  # noqa: BLE001
+                except Exception:
                     rollback_ok = False
             else:
                 rollback_ok = True

@@ -363,7 +363,7 @@ def test_large_class_ranking(db: Session, client: TestClient, student: dict, cla
         assert result["my_entry"] == result["my_rank"] == mine and result["my_page"] == 4
         assert len(result["entries"]) == 20 and "balance" not in str(result)
     entries = [entry for result in pages for entry in result["entries"]]
-    assert [entry["user_id"] for entry in entries] == large_roster[1:71] + [uid] + large_roster[71:]
+    assert [entry["user_id"] for entry in entries] == [*large_roster[1:71], uid, *large_roster[71:]]
     assert [entry["rank"] for entry in entries] == [1] * 40 + [41] * 31 + [72] * 49
     found = ranking(q="  学103  ", page_size=12)
     assert (found["q"], found["total"], found["total_students"], found["total_pages"]) == ("学103", 1, 120, 1)
@@ -558,8 +558,8 @@ def test_quantity_limits_and_batch_rollback(db: Session, client: TestClient, stu
     for key, expected in [("first", 1), ("first", 1), ("second", 2)]:
         assert post("purchase", key, item_id=chair).json()["owned_quantities"][chair] == expected
     batch = [dict(item_id=chair, count=2), dict(item_id=chair, count=2)]
-    assert post("purchase-batch", "batch", items=batch + [dict(item_id="furn_stool", count=1)]).status_code == 409
-    assert service.wallet(db, uid, cid)["balance"] == 120
+    assert post("purchase-batch", "batch", items=[*batch, dict(item_id="furn_stool", count=1)]).status_code == 409
+    assert ledger.wallet(db, uid, cid)["balance"] == 120
     assert post("purchase-batch", "batch", items=batch).json()["owned_quantities"][chair] == 6
     assert post("purchase-batch", "batch", items=[dict(item_id=chair, count=4)]).json()["wallet"]["balance"] == 0
     assert post("purchase-batch", "batch", items=[dict(item_id=chair, count=3)]).status_code == 409

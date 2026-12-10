@@ -403,7 +403,7 @@ class ActivityAssemblyPreviewRequest(BaseModel):
     seed: Annotated[int, Field(strict=True)] | None = None
 
     @model_validator(mode="after")
-    def coding_uses_fixed_questions(self):
+    def coding_uses_fixed_questions(self) -> ActivityAssemblyPreviewRequest:
         if self.category == "programming_practice" and self.mode != "fixed":
             raise ValueError("编程练习仅支持固定题单")
         return self

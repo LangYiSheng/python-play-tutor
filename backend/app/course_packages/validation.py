@@ -254,7 +254,7 @@ def validate_bundle(bundle, root):
                 chapter_assessment_qids.setdefault(row["chapter_id"], set()).update(row["question_ids"])
             elif row["kind"] == "practice":
                 chapter_practice_qids.setdefault(row["chapter_id"], set()).update(row["question_ids"])
-        for chapter_id, assessment_qids in chapter_assessment_qids.items():
+        for assessment_qids in chapter_assessment_qids.values():
             if assessment_qids & set().union(*chapter_practice_qids.values()):
                 raise PackageError("同一课程内测验与练习不能共用相同题目")
         from collections import Counter

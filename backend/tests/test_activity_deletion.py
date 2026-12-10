@@ -85,7 +85,7 @@ def test_chapter_cascade_preserves_shared_bank_and_history(client, db, teacher, 
     assert plan['affected_students'] == 1
     assert {'material', 'question', 'history'} <= {r['kind'] for r in plan['preserve']}
     assert confirm(client, teacher, classroom, plan).status_code == 200
-    for r, saved in zip(records, original):
+    for r, saved in zip(records, original, strict=True):
         db.refresh(r)
         assert {c.name: getattr(r, c.name) for c in r.__table__.columns} == saved
     assert db.scalar(select(Chapter).where(Chapter.id == chapter.id)) is None

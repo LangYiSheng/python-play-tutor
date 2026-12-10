@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from typing import ClassVar
 import yaml
 from yaml.tokens import AliasToken, AnchorToken
 
@@ -77,7 +78,7 @@ class PackageError(ValueError):
 
 class ManifestLoader(yaml.SafeLoader):
     # Preserve ISO timestamps as strings without changing the global SafeLoader.
-    yaml_implicit_resolvers = {
+    yaml_implicit_resolvers: ClassVar[dict[str, list[tuple[str, object]]]] = {
         key: [(tag, pattern) for tag, pattern in values if tag != "tag:yaml.org,2002:timestamp"]
         for key, values in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }

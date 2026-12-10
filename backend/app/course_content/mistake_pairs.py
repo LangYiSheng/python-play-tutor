@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TypeVar, cast
+from typing import cast
 
 from sqlalchemy import DateTime, Select, String, case, cast as sa_cast, func, literal, select
 from sqlalchemy.orm import Session
@@ -19,7 +19,6 @@ from .analytics_scope import RoomScope, formal_students
 
 SOURCES: tuple[Source, ...] = ("inline", "practice", "assessment")
 SOURCE_RANK: dict[Source, int] = {"inline": 0, "practice": 1, "assessment": 2}
-K = TypeVar("K")
 
 
 def positive_page(value: object) -> int | None:
@@ -71,7 +70,7 @@ class PairState:
     sources: set[Source] = field(default_factory=set)
 
 
-def merge_pair(bucket: dict[K, PairState], key: K, row: ContextRow) -> PairState:
+def merge_pair[K](bucket: dict[K, PairState], key: K, row: ContextRow) -> PairState:
     rank = SOURCE_RANK[row.source]
     first_key = (row.first_at, rank, row.first_seq, row.ctx)
     last_key = (row.last_at, rank, row.last_seq, row.ctx)

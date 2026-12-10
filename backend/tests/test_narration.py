@@ -1,6 +1,7 @@
 """Page narration: teacher review state, staleness after a re-upload, and student visibility."""
 from course_fixtures import create_test_class
 from conftest import make_material
+from datetime import UTC
 
 
 def pages(*texts):
@@ -119,11 +120,11 @@ def test_deleting_a_draft_removes_it_from_the_list(client, db, classroom, teache
 
 
 def test_job_state_exposes_percent_position_and_progress_unit(client, db, classroom, teacher):
-    from datetime import datetime, timezone
+    from datetime import datetime
     from app.narration.models import NarrationJob
 
     material = material_fixture(db, classroom, ["第一页", "第二页", "第三页", "第四页", "第五页"])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     db.add(
         NarrationJob(
             material_id=material.id,

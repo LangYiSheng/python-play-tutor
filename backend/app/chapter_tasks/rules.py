@@ -1,8 +1,10 @@
 """Validate portable reading requirements and evaluate the actual material evidence."""
+from collections.abc import Mapping
 from fractions import Fraction
+from typing import Any
 
 
-def validate_rule(rule, material, task_role="required"):
+def validate_rule(rule: Any, material: Any, task_role: str = "required") -> None:
     if not isinstance(rule, dict) or set(rule) - {"scope", "start_page", "end_page", "count", "minimum_seconds"}:
         raise ValueError("资料任务点条件无效")
     for key in ("minimum_seconds", "start_page", "end_page", "count"):
@@ -29,16 +31,15 @@ def validate_rule(rule, material, task_role="required"):
         raise ValueError("阅读条件与范围不匹配")
 
 
-def reading_task(link, material, evidence):
+def reading_task(link: Any, material: Any, evidence: Mapping[str, Any]) -> dict[str, Any]:
     rule = link.rule or {}
-    seconds = rule.get("minimum_seconds", 0)
-    page_total = page_count = 0
-    visited_pages = []
-    visited_page_ids = []
+    seconds = int(rule.get("minimum_seconds", 0))
+    visited_pages: list[int] = []
+    visited_page_ids: list[Any] = []
     pages = material.content.get("pages", [])
     scope = rule.get("scope", None if seconds else "all")
     valid = {p["id"] for p in pages if scope != "range" or rule["start_page"] <= p["page_no"] <= rule["end_page"]}
-    page_total = (rule.get("count") if scope == "count" else len(valid)) if scope else 0
+    page_total = int(rule.get("count") or 0) if scope == "count" else (len(valid) if scope else 0)
     visited = set(evidence.get("pages", []))
     for p in sorted((p for p in pages if p["id"] in visited), key=lambda p: p["page_no"]):
         visited_pages.append(p["page_no"])
@@ -55,7 +56,8 @@ def reading_task(link, material, evidence):
             "read_count": page_count, "read_total": page_total, "seconds": int(elapsed), "required_seconds": seconds,
             "page_id": evidence.get("page_id"), "visited_pages": visited_pages, "visited_page_ids": visited_page_ids}
 
-def reading_next_star_hint(task, stars, material_status):
+
+def reading_next_star_hint(task: Mapping[str, Any], stars: int, material_status: str) -> str | None:
     if stars >= 3 or material_status != "ready":
         return None
     if task["read_count"] < task["read_total"] or task["seconds"] < task["required_seconds"]:
@@ -68,7 +70,7 @@ def reading_next_star_hint(task, stars, material_status):
     return None
 
 
-def reading_ratio(task):
+def reading_ratio(task: Mapping[str, Any]) -> Fraction:
     ratios = [Fraction(task["read_count"], task["read_total"])] if task["read_total"] else []
     if task["required_seconds"]:
         ratios.append(Fraction(str(task["seconds"])) / task["required_seconds"])

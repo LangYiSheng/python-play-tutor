@@ -19,7 +19,7 @@ def completion_predicate(condition):
         return any(completion_predicate(child) for child in value)
     if key == "any":
         return all(completion_predicate(child) for child in value)
-    return key == "activity_completed" or key in {"chapter", "quest", "goal"} and value.get("status") == "complete" or key == "goal_complete"
+    return key == "activity_completed" or (key in {"chapter", "quest", "goal"} and value.get("status") == "complete") or key == "goal_complete"
 
 
 @lru_cache(maxsize=128)

@@ -60,7 +60,7 @@ def _import_course(db, source=None, *, content_root=None):
         load(name) for name in ("course_chapter", "course_document", "course_page", "course_kc", "course_example", "course_problem")
     ]
     counts = dict(zip(("documents", "pages", "chapters", "knowledge_points", "examples", "problems"),
-                      map(len, (docs, pages, chapters, kcs, examples, problems))))
+                      map(len, (docs, pages, chapters, kcs, examples, problems)), strict=True))
     if not chapters:
         raise ValueError("课程包必须至少包含一个章节")
     content = load_content(Path(content_root)) if content_root is not None else load_content()
@@ -93,7 +93,7 @@ def _import_course(db, source=None, *, content_root=None):
         QuestDefinition.owner_id.is_(None), QuestDefinition.chapter_id.in_(chapter_ids))) if item.id not in current_quests}
     current_stories = {item["id"] for item in content["stories"]}
     for story in db.scalars(select(StoryDefinition).where(StoryDefinition.chapter_id.in_(chapter_ids))):
-        if story.quest_id in retired_quests or story.quest_id is None and story.id not in current_stories:
+        if story.quest_id in retired_quests or (story.quest_id is None and story.id not in current_stories):
             db.delete(story)
     for item in db.scalars(select(QuestDefinition).where(QuestDefinition.id.in_(retired_quests))):
         db.delete(item)

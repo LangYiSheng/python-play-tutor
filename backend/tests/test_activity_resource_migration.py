@@ -1,6 +1,6 @@
 """Upgrade existing resource requirements and checkpoints without resetting evidence."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -21,7 +21,7 @@ def test_existing_activity_progress_and_valid_checkpoint_survive(tmp_path):
     metadata.reflect(engine)
     tables = metadata.tables
     with engine.begin() as db:
-        db.execute(tables["course_instances"].insert().values(id=1, classroom_id=1, package_id="migration", name="保留课程", package_version="1", revision=1, created_at=datetime.now(timezone.utc)))
+        db.execute(tables["course_instances"].insert().values(id=1, classroom_id=1, package_id="migration", name="保留课程", package_version="1", revision=1, created_at=datetime.now(UTC)))
         for table in tables.values():
             if "course_instance_id" in table.c:
                 db.execute(table.update().values(course_instance_id=1))
@@ -37,7 +37,7 @@ def test_existing_activity_progress_and_valid_checkpoint_survive(tmp_path):
         saved = {"activity_progress": [deepcopy(progress)], "client_state": {"draft": "keep"}, "quests": []}
         for name, fingerprint in [("valid", migration._definition_hash(db, instance, False)), ("obsolete", "already-invalid")]:
             db.execute(tables["experience_checkpoints"].insert().values(id=name, user_id=2, classroom_id=cid, name=name,
-                snapshot=saved, definition_hash=fingerprint, created_at=datetime.now(timezone.utc)))
+                snapshot=saved, definition_hash=fingerprint, created_at=datetime.now(UTC)))
         before = db.execute(sa.select(tables["submissions"])).mappings().all()
     migrate(path, "e51b92fa60c3")
     migrate(path, "e51b92fa60c3")

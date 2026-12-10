@@ -48,7 +48,7 @@ def _compute_definition_hash(db, classroom_id):
                MaterialChapter.rule, MaterialChapter.order_index).join(Material)
         .where(Material.course_instance_id == course_id).order_by(MaterialChapter.chapter_id, MaterialChapter.material_id))]
     result["releases"] = [
-        dict((c.name, getattr(row, c.name)) for c in ChapterRelease.__table__.columns)
+        {c.name: getattr(row, c.name) for c in ChapterRelease.__table__.columns}
         for row in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id == classroom_id).order_by(ChapterRelease.chapter_id))
     ]
     result["revision"] = db.get(CourseInstance, course_id).revision

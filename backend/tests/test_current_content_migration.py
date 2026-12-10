@@ -1,6 +1,6 @@
 """Upgrade a populated versioned database without losing learner history."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import os
 from uuid import uuid4
 
@@ -59,7 +59,7 @@ def test_collapse_versions_preserves_grades_and_merges_reading_history(existing_
             "npc_key": "fixture-npc", "node_id": "read", "status": "waiting", "revision": 3, "pending_activity_id": "historic-lesson", "pending_activity_version": 1,
             "return_mapping": {"completed": "done"}, "receipts": [{"response": {"activity": {"id": "historic-lesson", "version": 1}}}]})
         connection.execute(t["assistant_sessions"].insert(), {"id": "saved-assistant", "user_id": 2, "classroom_id": 1, "activity_id": "historic-lesson",
-            "version": 1, "material_id": 186, "material_version": 1, "messages": [{"role": "assistant", "references": [{"material_id": 186, "version": 1, "page_no": 1}]}], "created_at": datetime.now(timezone.utc)})
+            "version": 1, "material_id": 186, "material_version": 1, "messages": [{"role": "assistant", "references": [{"material_id": 186, "version": 1, "page_no": 1}]}], "created_at": datetime.now(UTC)})
     engine.dispose()
     migrate(url, "upgrade", "c34d851ae60b")
     engine = engine_factory()

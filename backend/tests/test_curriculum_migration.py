@@ -2,7 +2,7 @@
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 import subprocess
 import sys
@@ -59,7 +59,7 @@ def populate_baseline(engine):
         return json.loads((source / (name + ".json")).read_text(encoding="utf-8-sig"))
 
     chapters, kcs, documents, pages = [load(name) for name in ("course_chapter", "course_kc", "course_document", "course_page")]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with engine.begin() as connection:
         connection.execute(
             tables["users"].insert(),

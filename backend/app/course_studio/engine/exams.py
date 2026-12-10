@@ -38,7 +38,7 @@ EXAM_STYLES = (
 
 
 def _round_score(val: float) -> int | float:
-    return int(round(val)) if abs(val - round(val)) < 1e-6 else round(val, 1)
+    return round(val) if abs(val - round(val)) < 1e-6 else round(val, 1)
 
 
 def _point_titles(q: dict[str, Any]) -> list[str]:
@@ -73,7 +73,7 @@ def normalize_sections(raw_sections: Any) -> list[dict[str, Any]]:
 def _required_pool_count(count: int, ab_mode: bool, max_overlap_rate: float) -> int:
     if not ab_mode:
         return count
-    overlap_cap = min(count, int(math.floor(count * max(0.0, min(1.0, max_overlap_rate)) + 1e-9)))
+    overlap_cap = min(count, math.floor(count * max(0.0, min(1.0, max_overlap_rate)) + 1e-9))
     return count + max(0, count - overlap_cap)
 
 
@@ -89,7 +89,7 @@ def compute_gaps(
 ) -> dict[str, Any]:
     """Calculate per-question-type inventory and shortages for a blueprint."""
     ch_set = {str(c) for c in chapters}
-    avail_by_type: dict[str, int] = {k: 0 for k in TYPE_ORDER}
+    avail_by_type: dict[str, int] = dict.fromkeys(TYPE_ORDER, 0)
     seen_stems: set[str] = set()
     for q in pool:
         if ch_set and str(q.get("chapter") or "") not in ch_set:
@@ -134,7 +134,7 @@ blueprint_gaps = compute_gaps
 
 
 def _allocate_quotas(total: int, chapters: Sequence[str], avail: dict[str, int], weights: dict[str, float]) -> dict[str, int]:
-    alloc = {c: 0 for c in chapters}
+    alloc = dict.fromkeys(chapters, 0)
     remaining = int(total)
     active = [c for c in chapters if avail.get(c, 0) > 0]
     while remaining > 0 and active:
@@ -142,7 +142,7 @@ def _allocate_quotas(total: int, chapters: Sequence[str], avail: dict[str, int],
         raw = {c: remaining * (max(0.01, float(weights.get(c, 1.0))) / w_sum) for c in active}
         progressed = False
         for c in active:
-            add = min(avail[c] - alloc[c], int(math.floor(raw[c])))
+            add = min(avail[c] - alloc[c], math.floor(raw[c]))
             if add > 0:
                 alloc[c] += add
                 remaining -= add
@@ -281,7 +281,7 @@ def compute_exam_stats(exam: dict[str, Any], total_course_kps: int = 0) -> dict[
         overlap_rate = round(overlap_count / max(len(va_qs), len(vb_qs), 1), 4)
 
     all_kps = {
-        f"{str(q.get('chapter') or '')}::{str(kp).strip()}"
+        f"{q.get('chapter') or ''!s}::{str(kp).strip()}"
         for qs in (va_qs, vb_qs)
         for q in qs
         for kp in (q.get("knowledge_points") or [])
@@ -569,8 +569,11 @@ def apply_exam_patch(
             idx = next((i for i, q in enumerate(qs) if q.get("uid") == uid), -1)
             if idx < 0:
                 raise ValueError("未找到题目")
+            raw_score = patch.get("score")
+            if raw_score is None:
+                raise ValueError("分值必须是数字")
             try:
-                sc = float(patch.get("score"))
+                sc = float(raw_score)
             except (TypeError, ValueError) as exc:
                 raise ValueError("分值必须是数字") from exc
             if sc <= 0 or sc > 100:

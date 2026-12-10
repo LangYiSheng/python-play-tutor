@@ -1,6 +1,7 @@
 """Stage formal submissions and expose their public grading evidence."""
 
 from collections.abc import Sequence
+from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ from app.interactive_practice import interactive_feedback, validate_receipt
 from app.question_types import answer_value, grade_answer, question_type
 
 
-def question_explanation(question) -> str:
+def question_explanation(question: Any) -> str:
     """Return student-facing explanation stored in question.source, if any."""
     source = getattr(question, "source", None)
     if not isinstance(source, dict):
@@ -20,7 +21,7 @@ def question_explanation(question) -> str:
     return str(source.get("explanation") or "").strip()
 
 
-def format_objective_answer(question, secret) -> str:
+def format_objective_answer(question: Any, secret: Any) -> str:
     """Format an objective question's reference answer for locked post-hand-in review."""
     if not question or not secret:
         return ""
@@ -43,7 +44,7 @@ def format_objective_answer(question, secret) -> str:
     return str(raw or "").strip()
 
 
-def public_submission(row: Submission, *, extra_feedback: dict | None = None) -> dict:
+def public_submission(row: Submission, *, extra_feedback: dict[str, Any] | None = None) -> dict[str, Any]:
     feedback = {**(row.feedback or {}), **extra_feedback} if extra_feedback else row.feedback
     return {
         "id": row.id,
@@ -65,7 +66,7 @@ def stage_submission(
     classroom_id: int,
     activity: Activity,
     question: Question,
-    answer: dict | list | str | bool | None,
+    answer: dict[str, Any] | list[Any] | str | bool | None,
     code: str | None,
     key: str,
     mode: str,
@@ -89,7 +90,7 @@ def stage_submission(
         code=code,
     )
     is_python = False
-    cases: list = []
+    cases: list[dict[str, Any]] = []
     public_count = 0
     if question.kind == "interactive":
         if activity.kind != "practice":
@@ -100,6 +101,8 @@ def stage_submission(
             validate_receipt(answer)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        if not isinstance(answer, dict):
+            raise HTTPException(422, "交互练习回执格式无效")
         if secret.answer is None:
             raise HTTPException(503, "交互练习题尚未配置私有目标")
         row.status, detail = interactive_feedback(answer, secret.answer)

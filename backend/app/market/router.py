@@ -1,6 +1,6 @@
 """Student market and classroom photo wall routes."""
 from collections import Counter
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -93,7 +93,7 @@ class FrameInput(ClassroomInput):
 def learner(db: Session, user: User, classroom_id: int) -> ChapterWorld:
     if user.role != "student":
         raise HTTPException(403, "请使用学生或教师体验身份进入松荫集")
-    return load_chapter_world(db, user, classroom_id)
+    return cast(ChapterWorld, load_chapter_world(db, user, classroom_id))
 
 
 def finish(state: ChapterWorld) -> dict[str, Any]:

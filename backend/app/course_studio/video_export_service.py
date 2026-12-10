@@ -102,7 +102,7 @@ def _safe_delete_key(key: str | None) -> None:
         return
     try:
         get_storage().delete(key)
-    except Exception:  # noqa: BLE001 -- best-effort cleanup of superseded/staged MP4
+    except Exception:
         log.warning("Failed to clean up video export key %s", key, exc_info=True)
 
 
@@ -113,7 +113,7 @@ def _storage_exists(key: str | None) -> bool:
         return get_storage().size(key) > 0
     except (FileNotFoundError, OSError):
         return False
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -370,8 +370,8 @@ def _prepare_slide_canvas(
             sw, sh = slide.size
             if sw > 0 and sh > 0:
                 scale = min(VIDEO_WIDTH / sw, VIDEO_HEIGHT / sh)
-                nw = max(2, int(round(sw * scale)))
-                nh = max(2, int(round(sh * scale)))
+                nw = max(2, round(sw * scale))
+                nh = max(2, round(sh * scale))
                 resized = slide if (nw == sw and nh == sh) else slide.resize((nw, nh), Image.Resampling.LANCZOS)
                 canvas.paste(resized, ((VIDEO_WIDTH - nw) // 2, (VIDEO_HEIGHT - nh) // 2))
     else:
@@ -405,8 +405,8 @@ def _render_subtitle_on_canvas(
     font = _load_thread_font(font_path, 27)
     measure_stroke = 4
     line_metrics = []
-    max_w = 0
-    total_h = 0
+    max_w: float = 0
+    total_h: float = 0
     line_gap = 8
     for ln in lines:
         bbox = draw.textbbox((0, 0), ln, font=font, stroke_width=measure_stroke)
@@ -417,11 +417,11 @@ def _render_subtitle_on_canvas(
         total_h += h
     total_h += line_gap * (len(lines) - 1)
     bottom_margin = 26
-    start_y = max(24, VIDEO_HEIGHT - bottom_margin - total_h)
-    sample_x0 = max(0, (VIDEO_WIDTH - max_w) // 2 - 16)
-    sample_x1 = min(VIDEO_WIDTH, max(sample_x0 + 1, (VIDEO_WIDTH + max_w) // 2 + 16))
-    sample_y0 = max(0, start_y - 8)
-    sample_y1 = min(VIDEO_HEIGHT, max(sample_y0 + 1, start_y + total_h + 8))
+    start_y: float = max(24, VIDEO_HEIGHT - bottom_margin - total_h)
+    sample_x0 = int(max(0, (VIDEO_WIDTH - max_w) // 2 - 16))
+    sample_x1 = int(min(VIDEO_WIDTH, max(sample_x0 + 1, (VIDEO_WIDTH + max_w) // 2 + 16)))
+    sample_y0 = int(max(0, start_y - 8))
+    sample_y1 = int(min(VIDEO_HEIGHT, max(sample_y0 + 1, start_y + total_h + 8)))
     avg_luma = ImageStat.Stat(base_canvas.crop((sample_x0, sample_y0, sample_x1, sample_y1)).convert("L")).mean[0]
     if avg_luma >= 140.0:
         text_fill = (17, 24, 39)
@@ -518,7 +518,7 @@ def _normalize_audio_to_wav(
                         break
                     dst.writeframes(chunk)
                     frames += len(chunk) // (channels * sampwidth)
-                pad_frames = int(round(pad_seconds * rate))
+                pad_frames = round(pad_seconds * rate)
                 if pad_frames > 0:
                     dst.writeframes(b"\x00" * (pad_frames * channels * sampwidth))
                     frames += pad_frames
@@ -768,10 +768,10 @@ def synthesize_lecture_mp4(
         try:
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
                 compose_futures = [pool.submit(_compose_one, idx, entry) for idx, entry in enumerate(playable_entries)]
-                for fut in as_completed(compose_futures):
+                for compose_fut in as_completed(compose_futures):
                     if check_cancel is not None:
                         check_cancel()
-                    idx, page_frames = fut.result()
+                    idx, page_frames = compose_fut.result()
                     frames_by_idx[idx] = page_frames
                     completed_pages += 1
                     if on_page is not None and (completed_pages == total or completed_pages % 4 == 0 or total <= 10):

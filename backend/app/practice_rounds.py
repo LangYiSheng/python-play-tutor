@@ -297,7 +297,7 @@ def _question_fingerprints(db, qids):
 
 
 def alternative(db, course_id, item, pool, excluded, goal, *, allowed_material_ids=None):
-    choices = [q for q in db.scalars(select(Question).where(Question.id.in_(set(pool.get(item.knowledge_point_id, {})) - excluded)))]
+    choices = list(db.scalars(select(Question).where(Question.id.in_(set(pool.get(item.knowledge_point_id, {})) - excluded))))
     if not choices:
         return None
     rng.shuffle(choices)

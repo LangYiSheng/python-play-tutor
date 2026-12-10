@@ -222,8 +222,8 @@ def test_header_and_student_count_limits() -> None:
     with pytest.raises(ValueError, match="每次导入最多500名学生"):
         parse_table("学生.xlsx", workbook_rows(prefix + [student_row] * 500 + [[]] * 10 + [student_row]))
     with pytest.raises(ValueError, match="每次导入1–500名学生"):
-        parse_table("学生.xlsx", workbook_rows(prefix + [[]]))
-    for rows in [[["说明"]] + prefix, [["说明"] + header], [["学号/姓名"]]]:
+        parse_table("学生.xlsx", workbook_rows([*prefix, []]))
+    for rows in [[["说明"], *prefix], [["说明", *header]], [["学号/姓名"]]]:
         with pytest.raises(ValueError, match="未找到同时包含「学号」和「姓名」的表头列"):
             parse_table("学生.xlsx", workbook_rows(rows))
     with pytest.raises(ValueError, match="表格不能包含公式"):

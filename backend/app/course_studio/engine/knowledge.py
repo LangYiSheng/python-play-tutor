@@ -478,7 +478,7 @@ def extract_knowledge_points(
     existing_titles: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Run in-memory AI knowledge-point extraction on a chapter's pages."""
-    norm_pages = [
+    norm_pages: list[dict[str, Any]] = [
         {
             "page_no": int(p.get("page_no") or p.get("index") or idx),
             "text": str(p.get("text") or p.get("raw_text") or ""),
@@ -526,7 +526,7 @@ def extract_knowledge_points(
             break
         except ValueError as exc:
             problem = f"模型回复不是合法结构（{exc}）"
-            messages = messages[:2] + [{"role": "user", "content": "上一次回复缺少 sections 数组。请仅输出合法 JSON 对象。"}]
+            messages = [*messages[:2], {"role": "user", "content": "上一次回复缺少 sections 数组。请仅输出合法 JSON 对象。"}]
 
     if parsed_sections is None:
         raise llm_mod.LLMFailed(problem or "模型没有返回知识点")

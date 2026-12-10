@@ -244,7 +244,7 @@ def estimate_seconds(text: str, chars_per_min: float = CHARS_PER_MIN) -> float:
 
 def format_time(seconds: float) -> str:
     """Format seconds as M:SS."""
-    total = max(0, int(round(seconds)))
+    total = max(0, round(seconds))
     return f"{total // 60}:{total % 60:02d}"
 
 
@@ -299,7 +299,7 @@ def allocate_page_budgets(
             share[i] = limit[i]
             remaining -= limit[i]
             free.discard(i)
-    out = [max(min_page, int(round(x))) for x in share]
+    out = [max(min_page, round(x)) for x in share]
 
     over = sum(out) - total_budget
     if over > 0:
@@ -386,7 +386,7 @@ def _declared_major_for_slides(raw_texts: Sequence[str], labels: Sequence[str]) 
         return None
 
     cover_majors: set[str] = set()
-    for raw, lbl in zip(raw_texts, labels):
+    for raw, lbl in zip(raw_texts, labels, strict=True):
         if lbl or len(re.sub(r"\s", "", raw)) > 120:
             continue
         m = _CHAPTER_MAJOR_RE.search(raw)
@@ -420,7 +420,7 @@ def assign_sections(slides: Sequence[Any], level: int = 2) -> list[tuple[str, li
     order: list[str] = []
     buckets: dict[str, list[Any]] = {}
     current = ""
-    for s, label in zip(slides, labels):
+    for s, label in zip(slides, labels, strict=True):
         if label:
             current = label
         elif not current:
@@ -808,7 +808,7 @@ def audit(
         shares, fill_level = fill_minutes([min(float(section_minutes), needs[key]) for key in real], available)
     else:
         shares, fill_level = [min(float(section_minutes), needs[key]) for key in real], float("inf")
-    targets = dict(zip(real, shares))
+    targets = dict(zip(real, shares, strict=True))
     effective = min(float(section_minutes), fill_level)
 
     content = plan = 0.0
@@ -845,7 +845,7 @@ def audit(
                 for s in members
             ),
         )
-        for slide, budget in zip(members, budgets):
+        for slide, budget in zip(members, budgets, strict=True):
             slide.char_budget = budget
             text = _slide_text(slide)
             chars = count_spoken_chars(text)
@@ -980,9 +980,6 @@ __all__ = [
     "PAGE_KIND_MAX_CHARS",
     "PAUSE_MARK",
     "PAUSE_SECONDS",
-    "PacingPage",
-    "PacingReport",
-    "PageTiming",
     "SCRIPT_STYLE_DEFAULT_PRESET",
     "SCRIPT_STYLE_MAX_CHARS",
     "SCRIPT_STYLE_PRESETS",
@@ -990,11 +987,14 @@ __all__ = [
     "SECTION_RE",
     "SECTION_TARGET_MINUTES",
     "SQUEEZE_RATIO",
-    "SectionTiming",
     "THIN_PAGE_BUDGET",
     "TRANSITION_SECONDS",
     "UNLABELED_MINUTES",
     "UNLABELED_SECTION",
+    "PacingPage",
+    "PacingReport",
+    "PageTiming",
+    "SectionTiming",
     "allocate_page_budgets",
     "assign_sections",
     "audit",

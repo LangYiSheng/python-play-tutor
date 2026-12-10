@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ def test_populated_clean_break(tmp_path, monkeypatch, partial_paper):
     cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
     command.upgrade(cfg, "fc261203aa01")
     engine = sa.create_engine(url)
-    stamp = datetime.now(timezone.utc)
+    stamp = datetime.now(UTC)
     with engine.begin() as conn:
         meta = sa.MetaData()
         meta.reflect(conn)

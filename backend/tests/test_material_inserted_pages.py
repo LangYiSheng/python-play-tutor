@@ -374,7 +374,7 @@ def test_recommendation_pool_and_random_ties(ex: Example, monkeypatch: pytest.Mo
 
     # Exercise both ends of each tie without depending on the process RNG.
     for index, first_two in ((0, ["inline-f", "inline-m"]), (-1, ["inline-s", "inline-other"])):
-        monkeypatch.setattr("app.material_blocks.service.random.choice", lambda bucket: bucket[index])
+        monkeypatch.setattr("app.material_blocks.service.random.choice", lambda bucket, idx=index: bucket[idx])
         rolled = preview(questions_per_page=2, randomize=True)
         assert [q["id"] for q in rolled["recommended_questions"]] == first_two
         assert rolled["candidate_questions"] == full["candidate_questions"]
@@ -1052,7 +1052,7 @@ def test_per_question_source_page_rag_alignment_and_anti_spoiler_recommendations
     )
     assert approved.status_code == 201, approved.text
     body = approved.json()
-    q1_id, q2_id = [q["id"] for q in body["created_questions"]]
+    _q1_id, q2_id = [q["id"] for q in body["created_questions"]]
     assert [q["source_page_no"] for q in body["created_questions"]] == [1, 2]
     page_id = body["inserted_page"]["id"]
 

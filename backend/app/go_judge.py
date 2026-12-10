@@ -1,9 +1,11 @@
 """Python-only remote sandbox; grading and durable queue stay in our backend."""
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import os
 import time
+from typing import Any
 
 import httpx
 
@@ -13,7 +15,7 @@ from .judge import JudgeNotDispatched, JudgeResult, JudgeSubmissionUnknown, Judg
 JUDGE_HTTP_LIMITS = httpx.Limits(max_connections=8, max_keepalive_connections=4)
 
 
-def create_judge_http_client(*, transport=None) -> httpx.AsyncClient:
+def create_judge_http_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=15,
         limits=JUDGE_HTTP_LIMITS,
@@ -23,27 +25,34 @@ def create_judge_http_client(*, transport=None) -> httpx.AsyncClient:
 
 
 class GoJudgeAdapter:
-    def __init__(self, base_url: str | None = None, transport=None, *, client: httpx.AsyncClient | None = None):
+    def __init__(
+        self,
+        base_url: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
         self.base_url = (base_url if base_url is not None else os.getenv("REBORN_GO_JUDGE_URL", "")).rstrip("/")
         self.transport = transport
         self.client = client
-        self.diagnostics: list[dict] = []
+        self.diagnostics: list[dict[str, Any]] = []
 
     @asynccontextmanager
-    async def _borrow_client(self):
+    async def _borrow_client(self) -> AsyncIterator[httpx.AsyncClient]:
         if self.client is not None and self.transport is None:
             yield self.client
             return
         async with create_judge_http_client(transport=self.transport) as owned_client:
             yield owned_client
 
-    async def execute(self, code: str, cases: list[dict], public_count: int = 0) -> JudgeResult:
+    async def execute(self, code: str, cases: list[dict[str, Any]], public_count: int = 0) -> JudgeResult:
         self.diagnostics = []
         if not self.base_url:
             raise JudgeUnavailable("go-judge 未配置，正式判题不可用；仍可在浏览器运行公开样例")
         if not 1 <= len(cases) <= 20 or not 0 <= public_count <= len(cases):
             raise JudgeUnavailable("测试用例配置无效")
-        states, samples = [], []
+        states: list[str] = []
+        samples: list[dict[str, Any]] = []
         start = time.monotonic()
         headers = {"Authorization": "Bearer " + os.getenv("REBORN_GO_JUDGE_AUTH_TOKEN", "")}
         run_url = f"{self.base_url}/run"

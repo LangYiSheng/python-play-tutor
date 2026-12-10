@@ -645,7 +645,8 @@ def normalize_question(
     if stem_issue:
         return None, stem_issue
 
-    options_raw = raw.get("options") if isinstance(raw.get("options"), dict) else {}
+    raw_options = raw.get("options")
+    options_raw: dict[str, Any] = raw_options if isinstance(raw_options, dict) else {}
     options = {str(k).strip().lower()[:1]: str(v).strip() for k, v in options_raw.items() if str(v).strip()}
     answer: Any
 
@@ -926,7 +927,7 @@ def _generate_kind(
             raise
         except ValueError as exc:
             last = f"{TYPE_LABELS[kind]}：模型回复结构异常（{exc}）"
-            messages = messages[:2] + [{"role": "user", "content": "上一次回复格式不正确。请仅输出包含 questions 数组的 JSON。"}]
+            messages = [*messages[:2], {"role": "user", "content": "上一次回复格式不正确。请仅输出包含 questions 数组的 JSON。"}]
             continue
         except Exception as exc:
             if collected:
@@ -997,7 +998,8 @@ def _generate_kind(
                 if hint_lines
                 else ""
             )
-            messages = messages[:2] + [
+            messages = [
+                *messages[:2],
                 {
                     "role": "user",
                     "content": (
@@ -1335,31 +1337,47 @@ def generate_by_point_quotas(
         rejected_dup_stems: list[str] = []
         last_err = ""
 
-        def _fits_kp_ceiling(title_candidate: str, page_val: int) -> bool:
-            ceil = max_page_by_title.get(title_candidate, 0)
+        def _fits_kp_ceiling(
+            title_candidate: str,
+            page_val: int,
+            _max_page_by_title: dict[str, int] = max_page_by_title,
+        ) -> bool:
+            ceil = _max_page_by_title.get(title_candidate, 0)
             return not ceil or not page_val or page_val <= ceil
 
-        def _commit_question(q: dict[str, Any], matched_title: str, q_page: int, *, track_template: bool = True) -> None:
-            q_fp = _question_fp(q, k)
+        def _commit_question(
+            q: dict[str, Any],
+            matched_title: str,
+            q_page: int,
+            *,
+            track_template: bool = True,
+            _k: str = k,
+            _rem_quota: dict[str, int] = rem_quota,
+            _batch_template_counts: dict[str, int] = batch_template_counts,
+            _title_by_key: dict[str, str] = title_by_key,
+            _batch_out: list[dict[str, Any]] = batch_out,
+            _fits: Any = _fits_kp_ceiling,
+        ) -> None:
+            q_fp = _question_fp(q, _k)
             seen_pool.append(q_fp)
-            rem_quota[matched_title] -= 1
+            _rem_quota[matched_title] -= 1
             if track_template:
                 tpl = opening_template_key(q["question"])
                 if tpl:
-                    batch_template_counts[tpl] = batch_template_counts.get(tpl, 0) + 1
+                    _batch_template_counts[tpl] = _batch_template_counts.get(tpl, 0) + 1
             secondary: list[str] = []
             for pt in q["knowledge_points"]:
-                canonical = title_by_key.get(squeeze_text(pt))
+                canonical = _title_by_key.get(squeeze_text(pt))
                 if canonical == matched_title or pt == matched_title:
                     continue
-                if canonical is not None and not _fits_kp_ceiling(canonical, q_page):
+                if canonical is not None and not _fits(canonical, q_page):
                     continue
                 secondary.append(pt)
             q["knowledge_points"] = [matched_title, *secondary][:MAX_LINKED_POINTS]
             avoid_entries.append(
                 {
                     "stem": q["question"],
-                    "kind": k,
+                    "kind": _k,
                     "title": str(q.get("title") or ""),
                     "options": q.get("options"),
                     "answer": q.get("answer"),
@@ -1368,46 +1386,57 @@ def generate_by_point_quotas(
             )
             item = {"id": uuid.uuid4().hex[:10], **q, "reviewed": False, "created_at": now_str}
             out.append(item)
-            batch_out.append(item)
+            _batch_out.append(item)
 
-        def _assign_candidates(candidates: Sequence[dict[str, Any]], *, track_template: bool = True) -> tuple[int, int]:
+        def _assign_candidates(
+            candidates: Sequence[dict[str, Any]],
+            *,
+            track_template: bool = True,
+            _k: str = k,
+            _title_by_key: dict[str, str] = title_by_key,
+            _rem_quota: dict[str, int] = rem_quota,
+            _fallback_order: list[str] = fallback_order,
+            _pages_by_title: dict[str, set[int]] = pages_by_title,
+            _fits: Any = _fits_kp_ceiling,
+            _commit: Any = _commit_question,
+        ) -> tuple[int, int]:
             added = 0
             unassigned = 0
             deferred: list[dict[str, Any]] = []
             # Pass 1: satisfy explicit KP matches first so untagged/overflow items never steal their slots.
             for q in candidates:
-                q_fp = _question_fp(q, k)
-                if _is_duplicate_in_pool(q_fp, k, seen_pool):
+                q_fp = _question_fp(q, _k)
+                if _is_duplicate_in_pool(q_fp, _k, seen_pool):
                     continue
                 q_page = int(q.get("page") or 0)
-                explicit_titles = (title_by_key.get(squeeze_text(pt)) for pt in q["knowledge_points"])
+                explicit_titles = (_title_by_key.get(squeeze_text(pt)) for pt in q["knowledge_points"])
                 matched_title = next(
-                    (t for t in explicit_titles if t and rem_quota[t] > 0 and _fits_kp_ceiling(t, q_page)),
+                    (t for t in explicit_titles if t and _rem_quota[t] > 0 and _fits(t, q_page)),
                     None,
                 )
                 if matched_title is not None:
-                    _commit_question(q, matched_title, q_page, track_template=track_template)
+                    _commit(q, matched_title, q_page, track_template=track_template)
                     added += 1
                 else:
                     deferred.append(q)
             # Pass 2: assign remaining items strictly within a KP's own pages, preferring narrower page sets.
             for q in deferred:
-                q_fp = _question_fp(q, k)
-                if _is_duplicate_in_pool(q_fp, k, seen_pool):
+                q_fp = _question_fp(q, _k)
+                if _is_duplicate_in_pool(q_fp, _k, seen_pool):
                     continue
                 q_page = int(q.get("page") or 0)
                 matched_title = next(
                     (
                         t
-                        for t in fallback_order
-                        if rem_quota[t] > 0 and (not q_page or not pages_by_title[t] or q_page in pages_by_title[t])
+                        for t in _fallback_order
+                        if _rem_quota[t] > 0 and (not q_page or not _pages_by_title[t] or q_page in _pages_by_title[t])
                     ),
                     None,
                 )
                 if matched_title is None:
                     unassigned += 1
                     continue
-                _commit_question(q, matched_title, q_page, track_template=track_template)
+                _commit(q, matched_title, q_page, track_template=track_template)
                 added += 1
             return added, unassigned
 
@@ -1490,7 +1519,8 @@ def generate_by_point_quotas(
                         else ""
                     )
                     missing_block = "\n".join(missing_lines)
-                    messages = messages[:2] + [
+                    messages = [
+                        *messages[:2],
                         {
                             "role": "user",
                             "content": (
@@ -1501,7 +1531,7 @@ def generate_by_point_quotas(
                             ),
                         }
                     ]
-            except Exception as exc:  # noqa: BLE001 -- preserve earlier batches on transient LLM failure
+            except Exception as exc:
                 if type(exc).__name__ == "JobCancelled":
                     raise
                 last_err = str(exc)
@@ -1602,7 +1632,6 @@ def export_xuexitong_rows(questions: Sequence[dict[str, Any]], catalog_name: str
     rows: list[list[str]] = [list(XUEXITONG_COLUMNS)]
     for q in _sorted_questions(questions):
         qtype = canonical_type(str(q.get("type") or ""))
-        options = q.get("options") if isinstance(q.get("options"), dict) else {}
         opt_cells = [""] * 8
         if qtype == "fill_blank":
             blanks = _blank_answers(q)
@@ -1619,8 +1648,10 @@ def export_xuexitong_rows(questions: Sequence[dict[str, Any]], catalog_name: str
         elif qtype == "true_false":
             opt_cells[0], opt_cells[1], opt_count = "正确", "错误", "2"
         else:
+            raw_opts_cell = q.get("options")
+            opts_map: dict[str, Any] = raw_opts_cell if isinstance(raw_opts_cell, dict) else {}
             for idx, k in enumerate("abcdefgh"):
-                opt_cells[idx] = str(options.get(k) or "").strip()
+                opt_cells[idx] = str(opts_map.get(k) or "").strip()
             count = sum(1 for v in opt_cells if v)
             opt_count = str(count) if count else ""
         raw_tags = q.get("tags")
@@ -1699,10 +1730,11 @@ def export_xuexitong_txt(questions: Sequence[dict[str, Any]], *, preserve_order:
             lines = [f"{idx}.【简答题】{stem}", f"答案：{_short_answer(q)}"]
         else:
             label = TYPE_LABELS.get(qtype, "单选题")
-            options = q.get("options") if isinstance(q.get("options"), dict) else {}
+            raw_opts_txt = q.get("options")
+            options_txt: dict[str, Any] = raw_opts_txt if isinstance(raw_opts_txt, dict) else {}
             lines = [f"{idx}.【{label}】{stem}"]
             for k in "abcdefgh":
-                val = str(options.get(k) or "").strip()
+                val = str(options_txt.get(k) or "").strip()
                 if val:
                     lines.append(f"{k.upper()}. {val}")
             ans_letters = "".join(a.upper() for a in _letters(q.get("answer")))
@@ -1731,8 +1763,9 @@ def validate_xuexitong_export(questions: Sequence[dict[str, Any]], *, preserve_o
             if stem_issue:
                 warnings.append(f"第 {idx} 题可能不完整：{stem_issue}")
         if qtype in ("single", "multiple"):
-            options = q.get("options") if isinstance(q.get("options"), dict) else {}
-            present = [k for k in "abcdefgh" if str(options.get(k) or "").strip()]
+            raw_opts_val = q.get("options")
+            options_val: dict[str, Any] = raw_opts_val if isinstance(raw_opts_val, dict) else {}
+            present = [k for k in "abcdefgh" if str(options_val.get(k) or "").strip()]
             expected = list("abcdefgh"[: len(present)])
             if len(present) < 2 or present != expected:
                 errors.append(f"第 {idx} 题缺少有效选项（仅有 {','.join(k.upper() for k in present) or '无'}）")
@@ -1768,7 +1801,10 @@ def validate_xuexitong_export(questions: Sequence[dict[str, Any]], *, preserve_o
                     warnings.append(f"第 {idx} 题答案解析偏简略（仅 {len(exp_text)} 字）")
                 elif exp_issue:
                     warnings.append(f"第 {idx} 题解析异常：{exp_issue}")
-            opts_dict = q.get("options") if isinstance(q.get("options"), dict) else {}
+            raw_opts_py = q.get("options")
+            opts_dict: dict[str, str] = (
+                {str(k): str(v) for k, v in raw_opts_py.items()} if isinstance(raw_opts_py, dict) else {}
+            )
             ans_for_py = xuexitong_answer(q).lower() if qtype == "true_false" else q.get("answer")
             py_issue = verify_python_objective_question(stem, qtype, opts_dict, ans_for_py)
             if py_issue:

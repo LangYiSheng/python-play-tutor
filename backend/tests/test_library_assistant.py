@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from sqlalchemy import select, text, func
 from sqlalchemy.orm import sessionmaker
 from app import assistant
@@ -74,8 +74,8 @@ def test_upgrade_clears_old_assistant_sessions_and_calls(tmp_path):
     populate_baseline(engine)
     migrate(url, 'upgrade', 'a91c7d20e648')
     with engine.begin() as c:
-        c.execute(text("INSERT INTO assistant_sessions (id,user_id,classroom_id,activity_id,material_id,messages,created_at) VALUES ('saved',2,1,'historic-lesson',186,'[]',:now)"), {'now': datetime.now(timezone.utc)})
-        c.execute(text("INSERT INTO assistant_calls (id,user_id,classroom_id,session_id,status,model_calls,tokens,elapsed_ms,created_at) VALUES ('saved-call',2,1,'saved','complete',1,12,50,:now)"), {'now': datetime.now(timezone.utc)})
+        c.execute(text("INSERT INTO assistant_sessions (id,user_id,classroom_id,activity_id,material_id,messages,created_at) VALUES ('saved',2,1,'historic-lesson',186,'[]',:now)"), {'now': datetime.now(UTC)})
+        c.execute(text("INSERT INTO assistant_calls (id,user_id,classroom_id,session_id,status,model_calls,tokens,elapsed_ms,created_at) VALUES ('saved-call',2,1,'saved','complete',1,12,50,:now)"), {'now': datetime.now(UTC)})
     migrate(url, 'upgrade', 'head')
     migrate(url, 'check')
     with engine.begin() as c:

@@ -5,29 +5,30 @@ Python execution remain in the submission services. Never default unknown kinds
 to equality grading.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import re
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 from .interactive_practice import validate_json_value
 
 QuestionKind = Literal["single_choice", "multiple_choice", "boolean", "fill", "python", "interactive"]
 
 
-def answer_value(value):
+def answer_value(value: Any) -> Any:
     return value["value"] if isinstance(value, dict) and "value" in value else value
 
 
-def _choice_definition(question):
+def _choice_definition(question: Any) -> None:
     if question.status == "ready" and (not question.options or answer_value(question.answer) not in question.options):
         raise ValueError("单选答案必须属于选项")
 
 
-def _multiple_selection(value, options):
+def _multiple_selection(value: Any, options: Any) -> bool:
     return (isinstance(value, list) and bool(value) and all(isinstance(item, str) for item in value)
             and len(set(value)) == len(value) and all(item in options for item in value))
 
 
-def _multiple_definition(question):
+def _multiple_definition(question: Any) -> None:
     if question.status != "ready":
         return
     options = question.options
@@ -39,12 +40,12 @@ def _multiple_definition(question):
         raise ValueError("多选题须设置至少两个不重复且属于选项的正确答案")
 
 
-def _boolean_definition(question):
+def _boolean_definition(question: Any) -> None:
     if question.status == "ready" and not isinstance(answer_value(question.answer), bool):
         raise ValueError("判断题答案必须是布尔值")
 
 
-def _fill_definition(question):
+def _fill_definition(question: Any) -> None:
     expected = answer_value(question.answer)
     if question.status != "ready":
         return
@@ -53,7 +54,7 @@ def _fill_definition(question):
         raise ValueError("填空题的每个答案都必须是非空白字符串")
 
 
-def _python_definition(question):
+def _python_definition(question: Any) -> None:
     if len(question.samples) + len(question.hidden_cases) > 20:
         raise ValueError("编程题公开样例与隐藏用例合计不能超过20个")
     if question.status == "ready" and not question.hidden_cases:
@@ -67,8 +68,8 @@ def _interactive_definition(question: Any) -> None:
     validate_json_value(question.answer)
 
 
-def _equal(answer, expected):
-    return type(answer) is type(expected) and answer == expected
+def _equal(answer: Any, expected: Any) -> bool:
+    return bool(type(answer) is type(expected) and answer == expected)
 
 
 _FILL_EXTRA_TRANSLATION = str.maketrans({
@@ -139,7 +140,7 @@ def normalize_fill_answer(text: str) -> str:
     return "".join(out).strip()
 
 
-def _fill_grade(answer, expected):
+def _fill_grade(answer: Any, expected: Any) -> bool:
     if not isinstance(answer, str):
         return False
     accepted = expected if isinstance(expected, list) else [expected]
@@ -147,7 +148,7 @@ def _fill_grade(answer, expected):
     return norm_answer in {normalize_fill_answer(str(item)) for item in accepted}
 
 
-def _multiple_grade(answer, expected):
+def _multiple_grade(answer: Any, expected: Any) -> bool:
     return (isinstance(expected, list) and _multiple_selection(expected, expected)
             and _multiple_selection(answer, expected) and set(answer) == set(expected))
 
@@ -181,7 +182,7 @@ def question_type(kind: str) -> QuestionType:
     return QUESTION_TYPES[kind]
 
 
-def grade_answer(answer, expected, kind: str) -> bool:
+def grade_answer(answer: Any, expected: Any, kind: str) -> bool:
     policy = question_type(kind)
     if policy.grade is None:
         raise ValueError("此题型须通过代码评测服务判定")

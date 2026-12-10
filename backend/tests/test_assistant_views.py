@@ -1,7 +1,7 @@
 """Verify multi-view assistant analytics, stable hotspots, Shanghai trend buckets, and scaling."""
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import pytest
@@ -107,8 +107,8 @@ def count_selects(db: Session):
 
 
 def _seed_sample_sessions(db: Session, c: AssistantCourse) -> None:
-    t1 = datetime(2026, 12, 2, 16, 30, tzinfo=timezone.utc)  # 2026-12-03 00:30 Asia/Shanghai
-    t2 = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)   # 2026-12-02 18:00 Asia/Shanghai
+    t1 = datetime(2026, 12, 2, 16, 30, tzinfo=UTC)  # 2026-12-03 00:30 Asia/Shanghai
+    t2 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)   # 2026-12-02 18:00 Asia/Shanghai
     s1 = AssistantSession(id="as-1", user_id=c.student1, classroom_id=c.active, material_id=c.mat1, created_at=t1, messages=[])
     s2 = AssistantSession(id="as-2", user_id=c.student2, classroom_id=c.active, activity_id="ast-prac1", created_at=t2, messages=[])
     s3 = AssistantSession(id="as-3", user_id=c.student2, classroom_id=c.archived, material_id=c.mat2, created_at=t2, messages=[])
@@ -236,7 +236,7 @@ def test_b_a05_shanghai_trend_buckets_weekly_and_date_drilldown(
 ) -> None:
     _seed_sample_sessions(db, afx)
     # Freeze now() to 2026-12-03 10:00 UTC (2026-12-03 18:00 Shanghai)
-    fixed_now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    fixed_now = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
     monkeypatch.setattr("app.course_content.assistant_views.now", lambda: fixed_now)
 
     # 7-day daily trend: c1 & c2 at 2026-12-02T16:30Z fall into 2026-12-03 (Asia/Shanghai)!
@@ -258,7 +258,7 @@ def test_b_a05_shanghai_trend_buckets_weekly_and_date_drilldown(
     assert client.get(afx.url, params={"view": "messages", "date_from": "not-a-date"}, headers=teacher["headers"]).status_code == 422
 
     # Span > 90 days under trend=all -> weekly buckets
-    old_ts = datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc)
+    old_ts = datetime(2026, 7, 1, 10, 0, tzinfo=UTC)
     old_sess = AssistantSession(id="as-old", user_id=afx.student1, classroom_id=afx.active, material_id=afx.mat1, created_at=old_ts, messages=[])
     db.add(old_sess)
     db.flush()
@@ -281,7 +281,7 @@ def test_b_a05_shanghai_trend_buckets_weekly_and_date_drilldown(
 def test_b_a07_constant_sql_1_vs_200_sessions(
     client: TestClient, db: Session, afx: AssistantCourse, teacher: Account
 ) -> None:
-    base = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     s0 = AssistantSession(id="scale-0", user_id=afx.student1, classroom_id=afx.active, material_id=afx.mat1, created_at=base, messages=[{"role": "user", "content": "q0"}])
     db.add(s0)
     db.commit()
@@ -316,7 +316,7 @@ def test_p1_2_p2_3_p2_7_withdrawn_coverage_page_no_filter_and_date_bounds(
     client: TestClient, db: Session, afx: AssistantCourse, teacher: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """P1-2 withdrawn student coverage, P2-3 view=pages page_no filter + 4 sorts, P2-7 date validation & future bound."""
-    fixed_now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    fixed_now = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
     monkeypatch.setattr("app.course_content.assistant_views.now", lambda: fixed_now)
 
     # Keep ONLY student3 enrolled in active class (never asks); withdraw student1 and student2 who both asked
@@ -325,8 +325,8 @@ def test_p1_2_p2_3_p2_7_withdrawn_coverage_page_no_filter_and_date_bounds(
         Membership.user_id.in_([afx.student1, afx.student2]),
     ).delete(synchronize_session=False)
 
-    base = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
-    future_ts = datetime(2099, 1, 1, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    future_ts = datetime(2099, 1, 1, 10, 0, tzinfo=UTC)
     sess1 = AssistantSession(id="w-s1", user_id=afx.student1, classroom_id=afx.active, material_id=afx.mat1, created_at=base, messages=[])
     sess2 = AssistantSession(id="w-s2", user_id=afx.student2, classroom_id=afx.active, material_id=afx.mat1, created_at=base, messages=[])
     db.add_all([sess1, sess2])

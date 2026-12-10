@@ -80,7 +80,7 @@ def output_questions(db: Session, job: CourseStudioJob, user: User) -> list[dict
         return []
     query = select(Question.id, Question.title).where(
         *visible(Question, job.course_instance_id, user), Question.id.in_(question_ids))
-    titles = {qid: title for qid, title in db.execute(query)}
+    titles: dict[str, str] = dict(db.execute(query).all())
     return [{"id": qid, "title": titles[qid]} for qid in question_ids if qid in titles]
 
 
@@ -401,7 +401,7 @@ def run_next(db: Session | None = None) -> bool:
                     "message": _partial_termination_message(refreshed, "失败", "任务执行失败"),
                 }
                 session.commit()
-        except Exception as exc:  # noqa: BLE001 -- background task failures are recorded cleanly
+        except Exception as exc:
             session.rollback()
             log.warning("course_studio job %s (%s) failed: %s", job.id, job.kind, exc)
             refreshed = session.get(CourseStudioJob, job.id)

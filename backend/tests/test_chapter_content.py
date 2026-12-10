@@ -16,7 +16,7 @@ from fixture_content import load_content, load_yaml, validate_sources
 def test_chapter_text_rejects_ambiguous_or_executable_yaml(tmp_path, text):
     source = tmp_path / "chapter.yaml"
     source.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="chapter.yaml"):
+    with pytest.raises(ValueError, match=r"chapter\.yaml"):
         load_yaml(source)
 
 

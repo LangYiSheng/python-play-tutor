@@ -262,7 +262,7 @@ def test_dashscope_rejects_a_format_or_speed_it_cannot_use(monkeypatch):
         tts.synthesize("x")
     monkeypatch.setenv("REBORN_TTS_FORMAT", "mp3")
     monkeypatch.setenv("REBORN_TTS_SPEED", "3")
-    with pytest.raises(tts.SpeechFailed, match="0.5–2"):
+    with pytest.raises(tts.SpeechFailed, match=r"0\.5–2"):
         tts.synthesize("x")
 
 

@@ -114,7 +114,8 @@ def chapter_knowledge_catalog(
         if isinstance(studio_meta, dict):
             sec_label = str(studio_meta.get("section") or "").strip() or knowledge_engine.WHOLE_CHAPTER
             brief = str(studio_meta.get("brief") or "").strip()
-            for src in studio_meta.get("sources") if isinstance(studio_meta.get("sources"), list) else []:
+            raw_srcs = studio_meta.get("sources")
+            for src in raw_srcs if isinstance(raw_srcs, list) else []:
                 if not isinstance(src, dict):
                     continue
                 mid = materials.get(str(src.get("material_stable_id") or ""))

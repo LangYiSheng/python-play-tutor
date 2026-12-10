@@ -3,7 +3,7 @@ from app.content_relations import set_activity_questions
 from conftest import make_question
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 import os
 from uuid import uuid4
 
@@ -144,7 +144,7 @@ def test_individual_assessment_submit_cannot_bypass_hand_in_even_with_an_unbound
 
 def test_unbound_submissions_do_not_materialize_or_grade_a_paper(client, db, student, classroom):
     questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
-    moment = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
     for index, question in enumerate(questions):
         db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-assessment", question_id=question.id,
             idempotency_key=f"historic-{index}", mode="submit", answer=db.get(QuestionSecret, question.id).answer,
@@ -479,11 +479,11 @@ def test_thirty_question_mixed_assessment_sql_budget_fk_batch_and_readonly_statu
 def test_assessment_gets_never_materialize_a_paper_from_unbound_submissions(
     client, db, student, classroom
 ):
-    from datetime import datetime, timezone
+    from datetime import datetime
     from sqlalchemy import event
 
     questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
-    moment = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 2, 1, tzinfo=UTC)
     for idx, q in enumerate(questions):
         db.add(
             Submission(

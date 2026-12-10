@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 import contextvars
 import functools
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,10 +19,9 @@ from . import tts, voices
 
 router = APIRouter(prefix="/teacher/voices", tags=["narration-voices"])
 _ENROLL_SEMAPHORE = asyncio.BoundedSemaphore(4)
-_T = TypeVar("_T")
 
 
-async def _await_voice_thread(func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+async def _await_voice_thread[T](func: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
     """Keep semaphore slot and DB Session alive until the worker thread actually exits."""
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()

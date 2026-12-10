@@ -1,6 +1,6 @@
 """Authorize and persist chapter release schedules."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Literal, TypedDict
 
 from fastapi import HTTPException
@@ -24,7 +24,7 @@ class ReleaseInput(BaseModel):
     def timezone_required(cls, value):
         if value and value.tzinfo is None:
             raise ValueError("开放时间必须包含时区")
-        return value.astimezone(timezone.utc) if value is not None else None
+        return value.astimezone(UTC) if value is not None else None
 
 
 def release_chapter(classroom_id: int, chapter_id: int, body: ReleaseInput, db: Session, user: User):

@@ -1,6 +1,6 @@
 from course_fixtures import create_test_class
 from conftest import make_material
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from sqlalchemy import func, select
 from app.models import Question
 from fixture_seed import seed
@@ -33,7 +33,7 @@ def test_public_registration_is_closed_and_logout_revokes_session(client, studen
 
 def test_release_server_time_and_cross_classroom(client, db, student, teacher, classroom):
     cid = classroom["id"]
-    future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    future = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
     path = f"/api/teacher/classrooms/{cid}/releases/180"
     assert client.put(path, json={"status": "published", "opens_at": future}, headers=teacher["headers"]).status_code == 200
     assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 403
@@ -43,7 +43,7 @@ def test_release_server_time_and_cross_classroom(client, db, student, teacher, c
     assert (
         client.put(
             path,
-            json={"status": "published", "opens_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()},
+            json={"status": "published", "opens_at": (datetime.now(UTC) - timedelta(seconds=1)).isoformat()},
             headers=teacher["headers"],
         ).status_code
         == 200

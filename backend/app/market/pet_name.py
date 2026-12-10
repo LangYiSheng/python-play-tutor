@@ -115,8 +115,10 @@ def _parse_verdict(data: Any) -> bool | None:
             parsed = json.loads(candidate)
         except ValueError:
             continue
-        if isinstance(parsed, dict) and isinstance(parsed.get("ok"), bool):
-            return parsed["ok"]
+        if isinstance(parsed, dict):
+            ok = parsed.get("ok")
+            if isinstance(ok, bool):
+                return ok
     return None
 
 

@@ -1,5 +1,6 @@
 """Authorized, immutable per-turn data and two independent read-only tool sets."""
 import hashlib
+from itertools import pairwise
 import json
 import math
 import re
@@ -113,7 +114,7 @@ class MessageInput(BaseModel):
 
 def terms(text):
     words = re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]", text.lower())
-    return set(words + [a + b for a, b in zip(words, words[1:]) if len(a) == len(b) == 1])
+    return set(words + [a + b for a, b in pairwise(words) if len(a) == len(b) == 1])
 
 
 def segment(text, offset=0, limit=2000):

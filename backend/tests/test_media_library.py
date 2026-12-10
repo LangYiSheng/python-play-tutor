@@ -12,6 +12,7 @@ from app.models import (
 )
 from fixture_seed import seed
 from conftest import make_material
+from datetime import UTC
 
 
 def add_media(db, *, chapter_id=179, owner_id=None, kind="video", **metadata):
@@ -65,12 +66,12 @@ def test_supplemental_file_stream_is_private_and_read_only(client, db, student, 
 
 @pytest.mark.parametrize("status,scheduled", [("paused", False), ("published", True)])
 def test_library_media_obeys_chapter_schedule(client, db, student, classroom, status, scheduled):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     media = add_media(db)
     release = db.get(ChapterRelease, (classroom["id"], 179))
     release.status = status
-    release.opens_at = datetime.now(timezone.utc) + timedelta(days=1) if scheduled else None
+    release.opens_at = datetime.now(UTC) + timedelta(days=1) if scheduled else None
     db.commit()
     assert media.id not in library_ids(client, student, classroom)
     assert client.get(f"/api/materials/{media.id}?classroom_id={classroom['id']}", headers=student["headers"]).status_code == 403

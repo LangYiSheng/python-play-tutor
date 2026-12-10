@@ -1,6 +1,6 @@
 """Verify historical relation migration and the later chapter-task reset."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import os
 from pathlib import Path
 import subprocess
@@ -51,7 +51,7 @@ def old_content(path):
     engine = engine_for(path)
     metadata = MetaData()
     metadata.reflect(engine)
-    t, timestamp = metadata.tables, datetime.now(timezone.utc)
+    t, timestamp = metadata.tables, datetime.now(UTC)
     with engine.begin() as db:
         db.execute(t["users"].insert(), [
             {"id": 1, "student_id": "80001", "name": "Teacher", "role": "teacher", "password_hash": "fixture"},

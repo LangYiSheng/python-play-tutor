@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 from app.materials.presentation import authoring_page_text
 from app.materials.storage import get_storage
@@ -29,7 +29,7 @@ def _safe_delete_audio_key(storage: Any, key: str) -> bool:
     try:
         storage.delete(key)
         return True
-    except Exception:  # noqa: BLE001 -- leftover object must not fail committed DB state
+    except Exception:
         return False
 
 
@@ -49,7 +49,7 @@ def _referenced_audio_keys(db: Session, candidates: list[str]) -> set[str] | Non
             )
             if key
         }
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning(
             "Failed to check audio_key references for %d candidate keys; skipping physical deletion",
             len(candidates),
@@ -58,17 +58,17 @@ def _referenced_audio_keys(db: Session, candidates: list[str]) -> set[str] | Non
         try:
             if db.in_transaction():
                 db.rollback()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return None
     try:
         if db.in_transaction() and not db.in_nested_transaction():
             db.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         try:
             if db.in_transaction():
                 db.rollback()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return referenced
 
@@ -191,7 +191,7 @@ def revision(item: PageNarration | None) -> str:
     updated: str | None = None
     if item.updated_at is not None:
         dt = item.updated_at
-        updated = (dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)).isoformat()
+        updated = (dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)).isoformat()
     return text_hash(json.dumps([item.id, item.text, item.status, item.page_hash, updated]))
 
 
@@ -296,7 +296,7 @@ def snapshot(material: Material, item: PageNarration | None, page: dict[str, Any
 
 def coverage(pages: dict[int, dict[str, Any]], items: list[PageNarration]) -> dict[str, int]:
     by_page = {item.page_no: item for item in items}
-    counts = {status: 0 for status in ("draft", "accepted", "rejected", "unavailable", "stale")}
+    counts = dict.fromkeys(("draft", "accepted", "rejected", "unavailable", "stale"), 0)
     covered = 0
     for page_no in pages:
         item = by_page.get(page_no)
@@ -525,8 +525,8 @@ def job_running(job: NarrationJob | NarrationRun) -> bool:
     if moment is None:
         return False
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - moment < timedelta(seconds=JOB_STALE_SECONDS)
+        moment = moment.replace(tzinfo=UTC)
+    return datetime.now(UTC) - moment < timedelta(seconds=JOB_STALE_SECONDS)
 
 
 def job_of(db: Session, material_id: int) -> NarrationJob | None:
@@ -541,7 +541,7 @@ def same_attempt(started: datetime | None, expected: str) -> bool:
     except ValueError:
         return False
     def utc(value: datetime) -> datetime:
-        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return utc(started) == utc(supplied)
 
 

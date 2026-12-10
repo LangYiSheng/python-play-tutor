@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import secrets
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -65,7 +65,7 @@ def preview_classroom(db: Session, preview: TownPreviewStudent) -> Classroom:
 
 
 def as_utc(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def token_hash(token: str) -> str:
@@ -75,7 +75,7 @@ def token_hash(token: str) -> str:
 def current_user(request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)], db: Annotated[Session, Depends(get_db)]) -> User:
     if credentials is None:
         raise HTTPException(401, "请先登录")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     row = db.execute(
         select(
             AuthSession.expires_at,
@@ -98,11 +98,11 @@ def current_user(request: Request, credentials: Annotated[HTTPAuthorizationCrede
                 or as_utc(teacher_session.expires_at) <= now):
             raise HTTPException(401, "体验会话已结束，请从教师工作台重新进入")
         preview_classroom(db, preview)
-        setattr(user, "_preview_classroom_id", preview.classroom_id)
-        setattr(user, "_preview_teacher_token_hash", preview_teacher_token_hash)
+        user._preview_classroom_id = preview.classroom_id
+        user._preview_teacher_token_hash = preview_teacher_token_hash
     else:
-        setattr(user, "_preview_classroom_id", None)
-        setattr(user, "_preview_teacher_token_hash", None)
+        user._preview_classroom_id = None
+        user._preview_teacher_token_hash = None
     if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}:
         raise HTTPException(403, "请先修改初始密码")
     return user
@@ -134,7 +134,7 @@ class LoginInput(BaseModel):
 def issue(db, user, *, preview_teacher_token_hash: str | None = None):
     token = secrets.token_urlsafe(40)
     db.add(
-        AuthSession(token_hash=token_hash(token), user_id=user.id, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+        AuthSession(token_hash=token_hash(token), user_id=user.id, expires_at=datetime.now(UTC) + timedelta(days=7),
                     preview_teacher_token_hash=preview_teacher_token_hash)
     )
     db.commit()
@@ -232,7 +232,7 @@ def change_password(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if not active_session or active_session.user_id != user_id or as_utc(active_session.expires_at) <= datetime.now(timezone.utc):
+        if not active_session or active_session.user_id != user_id or as_utc(active_session.expires_at) <= datetime.now(UTC):
             db.commit()
             raise HTTPException(401, "登录已过期")
     if not hmac.compare_digest(locked_user.password_hash, expected_hash):

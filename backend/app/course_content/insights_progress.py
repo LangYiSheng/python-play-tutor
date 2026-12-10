@@ -211,7 +211,7 @@ def compute_chapter_and_assessment_progress(
             room_exam_expected[room.id] += len(assessments) * n_students
             exam_expected += len(assessments) * n_students
 
-            for link, mat in req_readings:
+            for _link, mat in req_readings:
                 done = 0
                 for uid in roster:
                     if bests.get((room.id, f"reading:{cid}:{mat.id}", uid), 0) >= 1:

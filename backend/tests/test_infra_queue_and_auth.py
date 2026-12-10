@@ -29,6 +29,7 @@ from conftest import bind_test_course, make_question, stage_server_submission
 from course_fixtures import empty_course
 from fixture_seed import seed
 from test_curriculum_migration import migrate, sqlite_engine
+from datetime import UTC
 
 
 def test_alembic_high_concurrency_indexes_and_check(tmp_path):
@@ -1000,7 +1001,7 @@ def test_worker_restart_preserves_live_api_stream_and_authoritative_interrupted_
     client, db, student, teacher, classroom, monkeypatch
 ):
     """P0-2 & P1-3/4/5: Worker restart only reclaims stale orphans; already-interrupted call never emits done/complete."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
     monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
@@ -1022,7 +1023,7 @@ def test_worker_restart_preserves_live_api_stream_and_authoritative_interrupted_
         session_id=other_session.id,
         status="running",
         reserved_tokens=77,
-        created_at=datetime.now(timezone.utc) - timedelta(minutes=10),
+        created_at=datetime.now(UTC) - timedelta(minutes=10),
     )
     db.add(stale_orphan)
     db.commit()
@@ -1450,7 +1451,7 @@ def test_assistant_deadline_persisted_survives_timeout_shrink_and_unifies_sse_te
     client, db, student, teacher, classroom, monkeypatch
 ):
     """P0-2: trace['deadline_at'] protects active calls when timeout_seconds shrinks; SSE emits single authoritative terminal status."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
     monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
@@ -1475,7 +1476,7 @@ def test_assistant_deadline_persisted_survives_timeout_shrink_and_unifies_sse_te
     student_user = db.get(User, student["id"])
     long_call = assistant.reserve_call(db, student_user, db.get(AssistantSession, sid_long), client_id="long-deadline-req")
     assert "deadline_at" in long_call.trace
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     long_call.created_at = now_utc - timedelta(seconds=60)
     long_call.trace = {**long_call.trace, "deadline_at": (now_utc + timedelta(seconds=150)).isoformat()}
 
