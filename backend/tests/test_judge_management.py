@@ -272,3 +272,125 @@ def test_deleted_content_keeps_pending_judge_work_and_private_diagnostics(client
     assert details.status_code == 200 and details.json()['code'] == code
     public = client.get(f'/api/submissions/{submission}', params=params, headers=student['headers'])
     assert public.status_code == 200 and 'PRIVATE' not in public.text
+
+
+def _add_submission(db, template: Submission, *, key: str, status: str) -> str:
+    row = Submission(
+        user_id=template.user_id,
+        classroom_id=template.classroom_id,
+        activity_id=template.activity_id,
+        question_id=template.question_id,
+        idempotency_key=key,
+        code="print(1)",
+        status=status,
+    )
+    db.add(row)
+    db.flush()
+    return str(row.id)
+
+
+def test_composite_attention_filter_returns_infrastructure_error_without_unknown(client, db, teacher, classroom, submission):
+    original = db.get(Submission, submission)
+    assert original is not None
+    original.status = "infrastructure_error"
+    _add_submission(db, original, key="attention-accepted", status="accepted")
+    db.commit()
+
+    service_data = client.get(
+        "/api/teacher/judge/service",
+        params={"classroom_id": classroom["id"]},
+        headers=teacher["headers"],
+    ).json()
+    assert service_data["counts"] == {"infrastructure_error": 1, "accepted": 1}
+
+    for status_param in ("attention", "submission_unknown,infrastructure_error"):
+        listed = client.get(
+            "/api/teacher/judge/submissions",
+            params={"classroom_id": classroom["id"], "status": status_param},
+            headers=teacher["headers"],
+        )
+        assert listed.status_code == 200
+        body = listed.json()
+        assert body["total"] == 1
+        assert [item["id"] for item in body["items"]] == [submission]
+        assert [item["status"] for item in body["items"]] == ["infrastructure_error"]
+
+    unknown_only = client.get(
+        "/api/teacher/judge/submissions",
+        params={"classroom_id": classroom["id"], "status": "submission_unknown"},
+        headers=teacher["headers"],
+    ).json()
+    assert unknown_only["total"] == 0 and unknown_only["items"] == []
+
+
+def test_composite_in_progress_filter_returns_dispatching_without_prepared(client, db, teacher, classroom, submission):
+    original = db.get(Submission, submission)
+    assert original is not None
+    original.status = "dispatching"
+    _add_submission(db, original, key="in-progress-wrong", status="wrong_answer")
+    db.commit()
+
+    service_data = client.get(
+        "/api/teacher/judge/service",
+        params={"classroom_id": classroom["id"]},
+        headers=teacher["headers"],
+    ).json()
+    assert service_data["counts"] == {"dispatching": 1, "wrong_answer": 1}
+
+    for status_param in ("in_progress", "active", "prepared,dispatching"):
+        listed = client.get(
+            "/api/teacher/judge/submissions",
+            params={"classroom_id": classroom["id"], "status": status_param},
+            headers=teacher["headers"],
+        )
+        assert listed.status_code == 200
+        body = listed.json()
+        assert body["total"] == 1
+        assert [item["id"] for item in body["items"]] == [submission]
+        assert [item["status"] for item in body["items"]] == ["dispatching"]
+
+    prepared_only = client.get(
+        "/api/teacher/judge/submissions",
+        params={"classroom_id": classroom["id"], "status": "prepared"},
+        headers=teacher["headers"],
+    ).json()
+    assert prepared_only["total"] == 0 and prepared_only["items"] == []
+
+
+def test_composite_status_filters_full_groups_comma_lists_and_validation(client, db, teacher, classroom, submission):
+    original = db.get(Submission, submission)
+    assert original is not None
+    original.status = "prepared"
+    for extra in ("dispatching", "queued", "running", "submission_unknown", "infrastructure_error", "accepted", "wrong_answer"):
+        _add_submission(db, original, key=f"group-{extra}", status=extra)
+    db.commit()
+
+    cases = [
+        ("attention", {"submission_unknown", "infrastructure_error"}),
+        ("in_progress", {"prepared", "dispatching", "queued", "running"}),
+        ("active", {"prepared", "dispatching", "queued", "running"}),
+        ("prepared,dispatching", {"prepared", "dispatching"}),
+        ("submission_unknown, infrastructure_error", {"submission_unknown", "infrastructure_error"}),
+        ("prepared,prepared", {"prepared"}),
+        ("dispatching", {"dispatching"}),
+        ("infrastructure_error", {"infrastructure_error"}),
+        ("accepted", {"accepted"}),
+    ]
+    for status_param, expected in cases:
+        res = client.get(
+            "/api/teacher/judge/submissions",
+            params={"classroom_id": classroom["id"], "status": status_param},
+            headers=teacher["headers"],
+        )
+        assert res.status_code == 200, status_param
+        payload = res.json()
+        assert payload["total"] == len(expected), status_param
+        assert {item["status"] for item in payload["items"]} == expected, status_param
+
+    for invalid_status in ("invalid", "prepared,invalid", "prepared,", ",prepared", ",", "   ", "attention,"):
+        res = client.get(
+            "/api/teacher/judge/submissions",
+            params={"classroom_id": classroom["id"], "status": invalid_status},
+            headers=teacher["headers"],
+        )
+        assert res.status_code == 422, invalid_status

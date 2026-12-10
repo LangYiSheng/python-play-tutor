@@ -2,8 +2,38 @@ import type { ReactNode } from "react";
 import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import { cn } from "cn";
 
-const LEADING_HEADING_RE = /^[ ]{0,3}#{1,6}[ \t]+/;
-const FENCE_LANG_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9_+#.-]{0,23}[ \t]+/;
+const FENCE_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*([a-zA-Z0-9_+#.-]*)[ \t]*$/;
+const FENCE_CLOSE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
+const FENCE_LANG_PREFIX_RE = /^([a-zA-Z][a-zA-Z0-9_+#.-]{0,23})[ \t]+/;
+const LEADING_HEADING_RE = /^[ \t]{0,3}#{1,6}[ \t]+/;
+const TRAILING_HEADING_RE = /[ \t]+#{1,6}[ \t]*$/;
+const BLOCKQUOTE_PREFIX_RE = /^[ \t]{0,3}(?:>[ \t]?)+/;
+const UNORDERED_LIST_RE = /^([ \t]*)[-*+][ \t]+(.*)$/;
+const ORDERED_LIST_RE = /^([ \t]*)(\d+)[.)][ \t]+(.*)$/;
+const HR_RE = /^[ \t]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const ESCAPED_MD_CHARS = new Set([..."\\`*_{}[]()#+-.!~|"]);
+const FENCE_KNOWN_LANGS = new Set([
+  "python",
+  "py",
+  "python3",
+  "js",
+  "javascript",
+  "ts",
+  "typescript",
+  "html",
+  "css",
+  "json",
+  "bash",
+  "sh",
+  "sql",
+  "text",
+  "txt",
+  "plain",
+]);
+
+function isAsciiWord(ch: string | undefined): boolean {
+  return Boolean(ch && /^[A-Za-z0-9_]$/.test(ch));
+}
 
 function findClosingBackticks(line: string, from: number, tickCount: number): number {
   let idx = from;
@@ -20,22 +50,28 @@ function findClosingBackticks(line: string, from: number, tickCount: number): nu
   return -1;
 }
 
-function findClosingBold(line: string, from: number): number {
+function findClosingDoubleDelim(line: string, from: number, delim: "*" | "_" | "~"): number {
   let idx = from;
   while (idx < line.length - 1) {
     if (line[idx] === "`") {
       let run = 0;
       while (idx + run < line.length && line[idx + run] === "`") run += 1;
       const closeTick = findClosingBackticks(line, idx + run, run);
-      if (closeTick !== -1) {
-        idx = closeTick + run;
-        continue;
-      }
-      idx += run;
+      idx = closeTick !== -1 ? closeTick + run : idx + run;
       continue;
     }
-    if (line[idx] === "*" && line[idx + 1] === "*") {
-      if (idx > from && !/\s/.test(line[idx - 1]!)) {
+    if (line[idx] === delim && line[idx + 1] === delim) {
+      const prevCh = idx > 0 ? line[idx - 1] : undefined;
+      const nextCh = idx + 2 < line.length ? line[idx + 2] : undefined;
+      if (idx > from && prevCh && !/\s/.test(prevCh)) {
+        if (delim === "_" && (prevCh === "_" || isAsciiWord(nextCh))) {
+          idx += 2;
+          continue;
+        }
+        if (delim === "*" && isAsciiWord(prevCh) && isAsciiWord(nextCh)) {
+          idx += 2;
+          continue;
+        }
         return idx;
       }
       idx += 2;
@@ -44,6 +80,32 @@ function findClosingBold(line: string, from: number): number {
     idx += 1;
   }
   return -1;
+}
+
+function findMarkdownLink(line: string, start: number): { label: string; nextIdx: number } | null {
+  const isImage = line[start] === "!";
+  const bracketStart = isImage ? start + 1 : start;
+  if (bracketStart >= line.length || line[bracketStart] !== "[") return null;
+  const closeBracket = line.indexOf("]", bracketStart + 1);
+  if (closeBracket === -1 || closeBracket + 1 >= line.length || line[closeBracket + 1] !== "(") {
+    return null;
+  }
+  const closeParen = line.indexOf(")", closeBracket + 2);
+  if (closeParen === -1) return null;
+  const url = line.slice(closeBracket + 2, closeParen).trim();
+  const looksLikeUrl =
+    url.startsWith("http://")
+    || url.startsWith("https://")
+    || url.startsWith("/")
+    || url.startsWith("./")
+    || url.startsWith("../")
+    || url.startsWith("#")
+    || (isImage && url.length > 0);
+  if (!looksLikeUrl) return null;
+  return {
+    label: line.slice(bracketStart + 1, closeBracket),
+    nextIdx: closeParen + 1,
+  };
 }
 
 function formatCodeSpanText(raw: string): string {
@@ -57,28 +119,171 @@ function stripFenceLanguagePrefix(raw: string): string {
   const trimmed = raw.trim();
   const match = FENCE_LANG_PREFIX_RE.exec(trimmed);
   if (!match) return trimmed;
-  const lang = match[0].trim().toLowerCase();
-  if (
-    lang === "python"
-    || lang === "py"
-    || lang === "python3"
-    || lang === "js"
-    || lang === "javascript"
-    || lang === "ts"
-    || lang === "typescript"
-    || lang === "html"
-    || lang === "css"
-    || lang === "json"
-    || lang === "bash"
-    || lang === "sh"
-    || lang === "sql"
-    || lang === "text"
-    || lang === "txt"
-    || lang === "plain"
-  ) {
+  const lang = (match[1] ?? "").toLowerCase();
+  if (FENCE_KNOWN_LANGS.has(lang)) {
     return trimmed.slice(match[0].length).trim();
   }
   return trimmed;
+}
+
+function expandTabsWidth(indent: string): number {
+  let width = 0;
+  for (const ch of indent) {
+    width += ch === "\t" ? 2 : 1;
+  }
+  return width;
+}
+
+function stripInlineMarkdownLine(line: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i]!;
+
+    if (ch === "\\" && i + 1 < line.length && ESCAPED_MD_CHARS.has(line[i + 1]!)) {
+      out += line[i + 1]!;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "`") {
+      let run = 0;
+      while (i + run < line.length && line[i + run] === "`") run += 1;
+      if (run >= 3) {
+        const closeIdx = findClosingBackticks(line, i + run, run);
+        const rawInner = closeIdx !== -1 ? line.slice(i + run, closeIdx) : line.slice(i + run);
+        out += stripFenceLanguagePrefix(rawInner);
+        i = closeIdx !== -1 ? closeIdx + run : line.length;
+        continue;
+      }
+      const closeIdx = findClosingBackticks(line, i + run, run);
+      if (closeIdx !== -1) {
+        out += formatCodeSpanText(line.slice(i + run, closeIdx));
+        i = closeIdx + run;
+        continue;
+      }
+      // Strip stray unclosed backticks so no truncated ` remnant leaks.
+      i += run;
+      continue;
+    }
+
+    if (ch === "!" || ch === "[") {
+      const link = findMarkdownLink(line, i);
+      if (link) {
+        if (link.label) out += stripInlineMarkdownLine(link.label);
+        i = link.nextIdx;
+        continue;
+      }
+    }
+
+    if (
+      (ch === "*" || ch === "_")
+      && i + 1 < line.length
+      && line[i + 1] === ch
+      && i + 2 < line.length
+      && !/\s/.test(line[i + 2]!)
+    ) {
+      const prevCh = i > 0 ? line[i - 1] : undefined;
+      const nextCh = line[i + 2]!;
+      const blockedIntraword =
+        (ch === "_" && (nextCh === "_" || isAsciiWord(prevCh)))
+        || (ch === "*" && isAsciiWord(prevCh) && isAsciiWord(nextCh));
+      if (!blockedIntraword) {
+        const closeIdx = findClosingDoubleDelim(line, i + 2, ch);
+        if (closeIdx !== -1) {
+          out += stripInlineMarkdownLine(line.slice(i + 2, closeIdx));
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+    }
+
+    if (
+      ch === "~"
+      && i + 1 < line.length
+      && line[i + 1] === "~"
+      && i + 2 < line.length
+      && !/\s/.test(line[i + 2]!)
+    ) {
+      const closeIdx = findClosingDoubleDelim(line, i + 2, "~");
+      if (closeIdx !== -1) {
+        out += stripInlineMarkdownLine(line.slice(i + 2, closeIdx));
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function normalizeInlinePreviewInput(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+
+  for (const rawLine of lines) {
+    if (inFence) {
+      const closeMatch = FENCE_CLOSE_RE.exec(rawLine);
+      if (closeMatch) {
+        const marker = closeMatch[1]!;
+        if (marker[0] === fenceChar && marker.length >= fenceLen) {
+          inFence = false;
+          fenceChar = "";
+          fenceLen = 0;
+          continue;
+        }
+      }
+      const trimmed = rawLine.trim();
+      if (trimmed) out.push(trimmed);
+      continue;
+    }
+
+    const openMatch = FENCE_OPEN_RE.exec(rawLine);
+    if (openMatch) {
+      const marker = openMatch[1]!;
+      inFence = true;
+      fenceChar = marker[0]!;
+      fenceLen = marker.length;
+      continue;
+    }
+
+    if (!rawLine.trim() || HR_RE.test(rawLine)) continue;
+    const withoutQuote = rawLine.replace(BLOCKQUOTE_PREFIX_RE, "");
+    if (!withoutQuote.trim()) continue;
+
+    const headingStripped = withoutQuote.replace(LEADING_HEADING_RE, "");
+    if (headingStripped !== withoutQuote) {
+      const cleaned = headingStripped.replace(TRAILING_HEADING_RE, "").trim();
+      if (cleaned) out.push(cleaned);
+      continue;
+    }
+
+    const ulMatch = UNORDERED_LIST_RE.exec(withoutQuote);
+    if (ulMatch) {
+      const content = (ulMatch[2] ?? "").trim();
+      if (content) out.push(`• ${content}`);
+      continue;
+    }
+
+    const olMatch = ORDERED_LIST_RE.exec(withoutQuote);
+    if (olMatch) {
+      const num = olMatch[2] ?? "";
+      const content = (olMatch[3] ?? "").trim();
+      if (content) out.push(`${num}. ${content}`);
+      continue;
+    }
+
+    out.push(withoutQuote.trim());
+  }
+
+  return out.join(" ");
 }
 
 function renderInlineNodes(line: string, keyPrefix: string, allowBold = true): ReactNode[] {
@@ -86,7 +291,6 @@ function renderInlineNodes(line: string, keyPrefix: string, allowBold = true): R
   let plain = "";
   let i = 0;
   let tokenIdx = 0;
-  let noMoreBold = !allowBold;
   const unclosedTickLens = new Set<number>();
 
   const flushPlain = () => {
@@ -98,6 +302,12 @@ function renderInlineNodes(line: string, keyPrefix: string, allowBold = true): R
 
   while (i < line.length) {
     const ch = line[i]!;
+
+    if (ch === "\\" && i + 1 < line.length && ESCAPED_MD_CHARS.has(line[i + 1]!)) {
+      plain += line[i + 1]!;
+      i += 2;
+      continue;
+    }
 
     if (ch === "`") {
       let run = 0;
@@ -141,36 +351,39 @@ function renderInlineNodes(line: string, keyPrefix: string, allowBold = true): R
         unclosedTickLens.add(run);
       }
 
-      plain += line.slice(i, i + run);
+      // Drop unclosed stray backticks so truncated Markdown does not leak raw `.
       i += run;
       continue;
     }
 
     if (
-      !noMoreBold
-      && ch === "*"
+      allowBold
+      && (ch === "*" || ch === "_")
       && i + 1 < line.length
-      && line[i + 1] === "*"
+      && line[i + 1] === ch
       && i + 2 < line.length
       && !/\s/.test(line[i + 2]!)
     ) {
-      const closeIdx = findClosingBold(line, i + 2);
-      if (closeIdx !== -1) {
-        flushPlain();
-        const inner = line.slice(i + 2, closeIdx);
-        const key = `${keyPrefix}-b-${tokenIdx++}`;
-        nodes.push(
-          <strong key={key} className="font-semibold text-foreground">
-            {renderInlineNodes(inner, key, false)}
-          </strong>,
-        );
-        i = closeIdx + 2;
-        continue;
+      const prevCh = i > 0 ? line[i - 1] : undefined;
+      const nextCh = line[i + 2]!;
+      const blockedIntraword =
+        (ch === "_" && (nextCh === "_" || isAsciiWord(prevCh)))
+        || (ch === "*" && isAsciiWord(prevCh) && isAsciiWord(nextCh));
+      if (!blockedIntraword) {
+        const closeIdx = findClosingDoubleDelim(line, i + 2, ch);
+        if (closeIdx !== -1) {
+          flushPlain();
+          const inner = line.slice(i + 2, closeIdx);
+          const key = `${keyPrefix}-b-${tokenIdx++}`;
+          nodes.push(
+            <strong key={key} className="font-semibold text-foreground">
+              {renderInlineNodes(inner, key, false)}
+            </strong>,
+          );
+          i = closeIdx + 2;
+          continue;
+        }
       }
-      noMoreBold = true;
-      plain += "**";
-      i += 2;
-      continue;
     }
 
     plain += ch;
@@ -181,69 +394,105 @@ function renderInlineNodes(line: string, keyPrefix: string, allowBold = true): R
   return nodes;
 }
 
-export function stripInlineMarkdown(text: string): string {
-  const normalized = text.replace(/\r?\n+/g, " ").replace(LEADING_HEADING_RE, "").trim();
-  if (!normalized) return "";
-  let out = "";
-  let i = 0;
-  let noMoreBold = false;
-  const unclosedTickLens = new Set<number>();
+export function toPlainPromptText(text: string): string {
+  if (!text) return "";
+  const rawLines = text.replace(/\r\n?/g, "\n").split("\n");
+  const outLines: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
 
-  while (i < normalized.length) {
-    const ch = normalized[i]!;
-    if (ch === "`") {
-      let run = 0;
-      while (i + run < normalized.length && normalized[i + run] === "`") run += 1;
-      if (run >= 3) {
-        const closeIdx = findClosingBackticks(normalized, i + run, run);
-        const rawInner =
-          closeIdx !== -1 ? normalized.slice(i + run, closeIdx) : normalized.slice(i + run);
-        out += stripFenceLanguagePrefix(rawInner);
-        i = closeIdx !== -1 ? closeIdx + run : normalized.length;
-        continue;
-      }
-      if (!unclosedTickLens.has(run)) {
-        const closeIdx = findClosingBackticks(normalized, i + run, run);
-        if (closeIdx !== -1) {
-          out += formatCodeSpanText(normalized.slice(i + run, closeIdx));
-          i = closeIdx + run;
+  for (const rawLine of rawLines) {
+    if (inFence) {
+      const closeMatch = FENCE_CLOSE_RE.exec(rawLine);
+      if (closeMatch) {
+        const marker = closeMatch[1]!;
+        if (marker[0] === fenceChar && marker.length >= fenceLen) {
+          inFence = false;
+          fenceChar = "";
+          fenceLen = 0;
           continue;
         }
-        unclosedTickLens.add(run);
       }
-      out += normalized.slice(i, i + run);
-      i += run;
+      outLines.push(rawLine.trimEnd());
       continue;
     }
 
-    if (
-      !noMoreBold
-      && ch === "*"
-      && i + 1 < normalized.length
-      && normalized[i + 1] === "*"
-      && i + 2 < normalized.length
-      && !/\s/.test(normalized[i + 2]!)
-    ) {
-      const closeIdx = findClosingBold(normalized, i + 2);
-      if (closeIdx !== -1) {
-        out += stripInlineMarkdown(normalized.slice(i + 2, closeIdx));
-        i = closeIdx + 2;
-        continue;
-      }
-      noMoreBold = true;
-      out += "**";
-      i += 2;
+    const openMatch = FENCE_OPEN_RE.exec(rawLine);
+    if (openMatch) {
+      const marker = openMatch[1]!;
+      inFence = true;
+      fenceChar = marker[0]!;
+      fenceLen = marker.length;
       continue;
     }
 
-    out += ch;
-    i += 1;
+    if (!rawLine.trim() || HR_RE.test(rawLine)) {
+      if (outLines.length > 0 && outLines[outLines.length - 1] !== "") {
+        outLines.push("");
+      }
+      continue;
+    }
+
+    const line = rawLine.replace(BLOCKQUOTE_PREFIX_RE, "");
+    if (!line.trim()) {
+      if (outLines.length > 0 && outLines[outLines.length - 1] !== "") {
+        outLines.push("");
+      }
+      continue;
+    }
+
+    const headingStripped = line.replace(LEADING_HEADING_RE, "");
+    if (headingStripped !== line) {
+      const cleaned = stripInlineMarkdownLine(headingStripped.replace(TRAILING_HEADING_RE, ""))
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (cleaned) outLines.push(cleaned);
+      continue;
+    }
+
+    const ulMatch = UNORDERED_LIST_RE.exec(line);
+    if (ulMatch) {
+      const indent = ulMatch[1] ?? "";
+      const cleaned = stripInlineMarkdownLine(ulMatch[2] ?? "")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (cleaned) {
+        const prefix = expandTabsWidth(indent) >= 2 ? "  • " : "• ";
+        outLines.push(`${prefix}${cleaned}`);
+      }
+      continue;
+    }
+
+    const olMatch = ORDERED_LIST_RE.exec(line);
+    if (olMatch) {
+      const indent = olMatch[1] ?? "";
+      const num = olMatch[2] ?? "";
+      const cleaned = stripInlineMarkdownLine(olMatch[3] ?? "")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (cleaned) {
+        const prefix = expandTabsWidth(indent) >= 2 ? `  ${num}. ` : `${num}. `;
+        outLines.push(`${prefix}${cleaned}`);
+      }
+      continue;
+    }
+
+    const cleaned = stripInlineMarkdownLine(line).replace(/[ \t]+/g, " ").trim();
+    if (cleaned) outLines.push(cleaned);
   }
-  return out;
+
+  while (outLines.length > 0 && outLines[0] === "") outLines.shift();
+  while (outLines.length > 0 && outLines[outLines.length - 1] === "") outLines.pop();
+  return outLines.join("\n");
+}
+
+export function stripInlineMarkdown(text: string): string {
+  return toPlainPromptText(text).replace(/\s+/g, " ").trim();
 }
 
 export function QuestionInlineMarkdown({ text }: { text: string }) {
-  const normalized = text.replace(/\r?\n+/g, " ").replace(LEADING_HEADING_RE, "");
+  const normalized = normalizeInlinePreviewInput(text);
   if (!normalized) return null;
   return <>{renderInlineNodes(normalized, "qim")}</>;
 }

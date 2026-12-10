@@ -230,8 +230,11 @@ it("surfaces active date range in embedded Judge toolbar and offers one-click sw
   expect(pendingCard).toHaveAttribute("aria-pressed", "true");
   expect(pendingCard.className).toContain("ring-primary");
   expect(within(pendingCard).getByText("已筛选")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  expect(urls.some((url) => url.includes("status=in_progress"))).toBe(true);
   await user.click(pendingCard);
   expect(pendingCard).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("全部状态");
 
   // One-click switch to all time clears since/until query params
   await user.click(screen.getByRole("button", { name: "切换为全部时间" }));
@@ -239,4 +242,256 @@ it("surfaces active date range in embedded Judge toolbar and offers one-click sw
   expect(urls.slice(-2).every((url) => !url.includes("since=") && !url.includes("until="))).toBe(true);
   expect(await screen.findByText("暂无服务器判题提交记录")).toBeVisible();
   expect(screen.getByRole("combobox", { name: "统计日期范围" })).toHaveTextContent("统计时段：全部时间");
+});
+
+function filterRowsByStatus<T extends { status: string }>(items: T[], statusParam: string): T[] {
+  if (!statusParam) return items;
+  const expanded = new Set<string>();
+  for (const part of statusParam.split(",")) {
+    if (part === "attention") {
+      expanded.add("submission_unknown");
+      expanded.add("infrastructure_error");
+    } else if (part === "in_progress" || part === "active") {
+      expanded.add("prepared");
+      expanded.add("dispatching");
+      expanded.add("queued");
+      expanded.add("running");
+    } else {
+      expanded.add(part);
+    }
+  }
+  return items.filter((item) => expanded.has(item.status));
+}
+
+it("matches infrastructure_error-only samples when clicking the composite attention card in embedded mode", async () => {
+  const urls: string[] = [];
+  const infraRow = {
+    ...row,
+    id: "sub-infra-1",
+    student_name: "小陈",
+    question_title: "异常排查题",
+    status: "infrastructure_error",
+  };
+  const okRow = {
+    ...row,
+    id: "sub-ok-1",
+    student_name: "小林",
+    question_title: "正常通过题",
+    status: "accepted",
+  };
+  const allRows = [infraRow, okRow];
+  const infraOnlyService = {
+    ...service,
+    counts: { infrastructure_error: 1, accepted: 1 },
+    global_counts: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.includes("/service?")) return response(infraOnlyService);
+    const statusParam = new URL(url, "http://test").searchParams.get("status") ?? "";
+    const filtered = filterRowsByStatus(allRows, statusParam);
+    return response({ items: filtered, total: filtered.length });
+  }));
+
+  const user = userEvent.setup();
+  render(<Judge classroomId={1} canManage={false} embedded />);
+
+  expect(await screen.findByText("异常排查题")).toBeVisible();
+  expect(screen.getByText("正常通过题")).toBeVisible();
+
+  const issueCard = screen.getByRole("button", { name: /待核查 \/ 异常数/ });
+  expect(within(issueCard).getByText("1")).toBeVisible();
+  expect(within(issueCard).getByText("待核查 0 · 服务异常 1")).toBeVisible();
+
+  await user.click(issueCard);
+  expect(issueCard).toHaveAttribute("aria-pressed", "true");
+  expect(within(issueCard).getByText("已筛选")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("待核查 / 服务异常（全部）");
+  await waitFor(() => expect(urls.some((url) => url.includes("status=attention"))).toBe(true));
+  expect(await screen.findByText("异常排查题")).toBeVisible();
+  expect(screen.queryByText("正常通过题")).not.toBeInTheDocument();
+
+  await user.click(issueCard);
+  expect(issueCard).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("全部状态");
+  expect(await screen.findByText("正常通过题")).toBeVisible();
+  expect(screen.getByText("异常排查题")).toBeVisible();
+});
+
+it("matches dispatching-only samples when clicking the composite in-progress card and preserves single-status dropdown filtering", async () => {
+  const urls: string[] = [];
+  const dispatchingRow = {
+    ...row,
+    id: "sub-disp-1",
+    student_name: "小周",
+    question_title: "正在评测题",
+    status: "dispatching",
+  };
+  const wrongRow = {
+    ...row,
+    id: "sub-wa-1",
+    student_name: "小林",
+    question_title: "解答错误题",
+    status: "wrong_answer",
+  };
+  const allRows = [dispatchingRow, wrongRow];
+  const dispatchingOnlyService = {
+    ...service,
+    counts: { dispatching: 1, wrong_answer: 1 },
+    global_counts: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    if (url.includes("/service?")) return response(dispatchingOnlyService);
+    const statusParam = new URL(url, "http://test").searchParams.get("status") ?? "";
+    const filtered = filterRowsByStatus(allRows, statusParam);
+    return response({ items: filtered, total: filtered.length });
+  }));
+
+  const user = userEvent.setup();
+  render(<Judge classroomId={1} canManage={false} embedded />);
+
+  expect(await screen.findByText("正在评测题")).toBeVisible();
+  expect(screen.getByText("解答错误题")).toBeVisible();
+
+  const pendingCard = screen.getByRole("button", { name: /排队 \/ 评测中/ });
+  expect(within(pendingCard).getByText("1")).toBeVisible();
+  expect(within(pendingCard).getByText("等待 0 · 评测中 1")).toBeVisible();
+
+  await user.click(pendingCard);
+  expect(pendingCard).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  await waitFor(() => expect(urls.some((url) => url.includes("status=in_progress"))).toBe(true));
+  expect(await screen.findByText("正在评测题")).toBeVisible();
+  expect(screen.queryByText("解答错误题")).not.toBeInTheDocument();
+
+  // Single-status fine-grained filtering remains available in the dropdown
+  await user.click(screen.getByRole("combobox", { name: "评测状态" }));
+  await user.click(await screen.findByRole("option", { name: "等待评测" }));
+  expect(pendingCard).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("等待评测");
+  expect(await screen.findByText("没有匹配的提交")).toBeVisible();
+  expect(urls.some((url) => url.includes("status=prepared"))).toBe(true);
+
+  await user.click(screen.getByRole("combobox", { name: "评测状态" }));
+  await user.click(await screen.findByRole("option", { name: "正在评测" }));
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("正在评测");
+  expect(await screen.findByText("正在评测题")).toBeVisible();
+  expect(urls.some((url) => url.includes("status=dispatching"))).toBe(true);
+
+  // Clicking the composite card again re-applies in_progress, then toggles back to all
+  await user.click(pendingCard);
+  expect(pendingCard).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  await user.click(pendingCard);
+  expect(pendingCard).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("全部状态");
+  expect(await screen.findByText("解答错误题")).toBeVisible();
+});
+
+it("uses composite filters on alert quick-jump buttons across global embedded, classroom embedded, and standalone modes", async () => {
+  const infraRow = {
+    ...row,
+    id: "sub-global-infra",
+    student_name: "小陈",
+    question_title: "全站异常题",
+    status: "infrastructure_error",
+  };
+  const dispRow = {
+    ...row,
+    id: "sub-global-disp",
+    student_name: "小周",
+    question_title: "全站评测中题",
+    status: "dispatching",
+  };
+  const allRows = [infraRow, dispRow];
+
+  // 1) Global embedded mode (AdminOpsHub): global_counts has only infrastructure_error + dispatching outside 7d
+  const globalUrls: string[] = [];
+  const globalAlertService = {
+    ...service,
+    paused: true,
+    health: { status: "unavailable", detail: "无法连接评测服务" },
+    worker_alive: false,
+    counts: {},
+    global_counts: { infrastructure_error: 1, dispatching: 1 },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    globalUrls.push(url);
+    if (url.includes("/service?")) return response(globalAlertService);
+    const params = new URL(url, "http://test").searchParams;
+    const isAllDates = !params.has("since") && !params.has("until");
+    const scoped = isAllDates ? allRows : [];
+    const filtered = filterRowsByStatus(scoped, params.get("status") ?? "");
+    return response({ items: filtered, total: filtered.length });
+  }));
+
+  const user = userEvent.setup();
+  const { unmount: unmountGlobal } = render(<Judge embedded canManage />);
+  await user.click(await screen.findByRole("button", { name: "查看待核查与异常提交" }));
+  expect(await screen.findByText("全站异常题")).toBeVisible();
+  expect(screen.queryByText("全站评测中题")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("待核查 / 服务异常（全部）");
+  expect(globalUrls.some((url) => url.includes("status=attention") && !url.includes("since="))).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "查看积压队列" }));
+  expect(await screen.findByText("全站评测中题")).toBeVisible();
+  expect(screen.queryByText("全站异常题")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  expect(globalUrls.some((url) => url.includes("status=in_progress") && !url.includes("since="))).toBe(true);
+  unmountGlobal();
+
+  // 2) Classroom embedded mode: unhealthy + paused alert quick-jump buttons use composite filters
+  const classUrls: string[] = [];
+  const classAlertService = {
+    ...service,
+    paused: true,
+    health: { status: "unavailable", detail: "无法连接评测服务" },
+    worker_alive: false,
+    counts: { infrastructure_error: 1, dispatching: 1 },
+    global_counts: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    classUrls.push(url);
+    if (url.includes("/service?")) return response(classAlertService);
+    const statusParam = new URL(url, "http://test").searchParams.get("status") ?? "";
+    const filtered = filterRowsByStatus(allRows, statusParam);
+    return response({ items: filtered, total: filtered.length });
+  }));
+
+  const { unmount: unmountClass } = render(<Judge classroomId={1} canManage={false} embedded />);
+  await user.click(await screen.findByRole("button", { name: "查看待核查与异常提交" }));
+  expect(await screen.findByText("全站异常题")).toBeVisible();
+  expect(screen.queryByText("全站评测中题")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("待核查 / 服务异常（全部）");
+  expect(classUrls.some((url) => url.includes("status=attention"))).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "查看排队 / 评测中提交" }));
+  expect(await screen.findByText("全站评测中题")).toBeVisible();
+  expect(screen.queryByText("全站异常题")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  expect(classUrls.some((url) => url.includes("status=in_progress"))).toBe(true);
+  unmountClass();
+
+  // 3) Standalone global mode: global queue banner offers composite attention & in-progress triage
+  const standaloneUrls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    standaloneUrls.push(url);
+    if (url.includes("/service?")) return response(globalAlertService);
+    const params = new URL(url, "http://test").searchParams;
+    const isAllDates = !params.has("since") && !params.has("until");
+    const filtered = filterRowsByStatus(isAllDates ? allRows : [], params.get("status") ?? "");
+    return response({ items: filtered, total: filtered.length });
+  }));
+
+  render(<Judge canManage />);
+  await user.click(await screen.findByRole("button", { name: "查看待核查与异常提交" }));
+  expect(await screen.findByText("全站异常题")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("待核查 / 服务异常（全部）");
+  expect(standaloneUrls.some((url) => url.includes("status=attention") && !url.includes("since="))).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "查看积压队列" }));
+  expect(await screen.findByText("全站评测中题")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
+  expect(standaloneUrls.some((url) => url.includes("status=in_progress") && !url.includes("since="))).toBe(true);
 });

@@ -101,6 +101,14 @@ export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpe
   }
 
   const isFiltered = Boolean(needle) || status !== "active" || teacherFilter !== "all";
+  const emptyFilteredTitle =
+    !needle && teacherFilter === "all"
+      ? status === "archived"
+        ? "暂无已归档班级"
+        : status === "deleted"
+          ? "暂无已删除班级"
+          : undefined
+      : undefined;
 
   return <>
     {!embedded && (
@@ -197,7 +205,7 @@ export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpe
             {(isAdmin || !row.has_learning_records) && <DropdownMenuItem variant="destructive" onClick={() => setChange({ row, action: "delete" })}><Trash2 aria-hidden="true" />正式删除</DropdownMenuItem>}
           </DropdownMenuContent></DropdownMenu>}
       </div></TableCell>
-    </TableRow>)}</TableBody></ManagementTable> : <div className="surface"><ListEmpty title="尚未创建班级" filtered={isFiltered} reset={() => { setStatus("active"); setQuery(""); setTeacherFilter("all"); }} action={onCreate ? <Button onClick={onCreate}>创建第一个班级</Button> : undefined} /></div>)}
+    </TableRow>)}</TableBody></ManagementTable> : <div className="surface"><ListEmpty title="尚未创建班级" filtered={isFiltered} filteredTitle={emptyFilteredTitle} reset={() => { setStatus("active"); setQuery(""); setTeacherFilter("all"); }} action={onCreate ? <Button onClick={onCreate}>创建第一个班级</Button> : undefined} /></div>)}
     {change && <ClassActionDialog {...change} onClose={() => setChange(null)} onSaved={() => {
       toast.add({ title: `${change.row.name} 已完成${actions[change.action]}。`, type: "success" });
       setChange(null); list.reload(); onChanged();

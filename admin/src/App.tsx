@@ -1611,6 +1611,7 @@ function Workbench() {
           onOpenCoursewarePage={openCoursewarePage}
           onOpenQuestionBank={openQuestionBank}
           onOpenMistakeQuestion={openMistakeQuestion}
+          judgeStatus={judgeStatus}
           onJudgeStatusChange={handleJudgeStatusChange}
         />
       );

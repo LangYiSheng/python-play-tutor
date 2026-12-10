@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { computeChapterPrepSummary } from "@/features/chapter-studio/chapter-prep-summary";
+import {
+  computeChapterPrepSummary,
+  formatPrepProgressSummary,
+  groupChapterPrepTodos,
+  WAITING_DECK_BADGE_LABEL,
+} from "@/features/chapter-studio/chapter-prep-summary";
 import type { CourseVideoItem } from "@/lib/course-studio-api";
 import type { Activity, Chapter, Classroom, Material } from "@/lib/types";
 
@@ -291,5 +296,91 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     expect(paused.releaseReady).toBe(false);
     expect(paused.releaseTodo?.actionKind).toBe("open_release");
     expect(paused.stages[2].done).toBe(false);
+  });
+
+  it("formats explicit category/todo units and groups multi-deck todos by courseware name", () => {
+    const deckA: Material = { ...READY_DECK, id: 601, title: "2-1列表.pptx" };
+    const deckB: Material = { ...READY_DECK, id: 602, title: "2-2字典.pptx" };
+    const res = computeChapterPrepSummary({
+      chapter: BASE_CHAPTER,
+      chapterMaterials: [deckA, deckB],
+      activities: [PUBLISHED_PRACTICE, PUBLISHED_ASSESSMENT],
+      videosByMaterialId: new Map([
+        [601, makeVideo({ material_id: 601, title: deckA.title, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0 })],
+        [602, makeVideo({ material_id: 602, title: deckB.title, accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0 })],
+      ]),
+      activeClassrooms: [BASE_CLASSROOM],
+      refClassroom: BASE_CLASSROOM,
+      releasesByClassroom: new Map([[100, []]]),
+      releasesLoaded: true,
+    });
+
+    // 3/6 categories done (decks ready, practice, assessment) = 50%, 5 concrete todos across 2 decks + inserted test
+    expect(res.doneCount).toBe(3);
+    expect(res.totalCount).toBe(6);
+    expect(res.percent).toBe(50);
+    expect(res.todoCount).toBe(5);
+    expect(formatPrepProgressSummary(res)).toBe("已完成 3/6 类准备 · 5 项待办");
+
+    const grouped = groupChapterPrepTodos(res.todos);
+    expect(grouped).toHaveLength(3);
+    expect(grouped[0]).toMatchObject({
+      kind: "deck_group",
+      materialId: 601,
+      materialTitle: "2-1列表.pptx",
+    });
+    if (grouped[0].kind === "deck_group") {
+      expect(grouped[0].items.map((t) => t.shortText)).toEqual(["尚未一键梳理", "尚未生成配音"]);
+    }
+    expect(grouped[1]).toMatchObject({
+      kind: "deck_group",
+      materialId: 602,
+      materialTitle: "2-2字典.pptx",
+    });
+    if (grouped[1].kind === "deck_group") {
+      expect(grouped[1].items.map((t) => t.shortText)).toEqual(["有 6 页讲稿待审校", "尚未生成配音"]);
+    }
+    expect(grouped[2]).toMatchObject({
+      kind: "item",
+      key: `inserted-empty-${BASE_CHAPTER.id}`,
+    });
+
+    // Total concrete todo items are strictly preserved after grouping
+    const totalGroupedItems = grouped.reduce(
+      (sum, entry) => sum + (entry.kind === "item" ? 1 : entry.items.length),
+      0,
+    );
+    expect(totalGroupedItems).toBe(res.todos.length);
+  });
+
+  it("separates the 3 deck-dependent items under 上传课件后可处理 on no-deck chapters", () => {
+    const res = computeChapterPrepSummary({
+      chapter: BASE_CHAPTER,
+      chapterMaterials: [],
+      activities: [PUBLISHED_PRACTICE],
+      videosByMaterialId: new Map(),
+      activeClassrooms: [BASE_CLASSROOM],
+      refClassroom: BASE_CLASSROOM,
+      releasesByClassroom: new Map([[100, []]]),
+      releasesLoaded: true,
+    });
+
+    expect(formatPrepProgressSummary(res)).toBe("已完成 1/6 类准备 · 5 项待办");
+    const grouped = groupChapterPrepTodos(res.todos);
+    expect(grouped.map((g) => g.kind)).toEqual(["item", "waiting_deck_group", "item"]);
+    expect(grouped[0]).toMatchObject({ kind: "item", key: "decks-missing" });
+    expect(grouped[1]).toMatchObject({
+      kind: "waiting_deck_group",
+      badgeLabel: WAITING_DECK_BADGE_LABEL,
+    });
+    if (grouped[1].kind === "waiting_deck_group") {
+      expect(grouped[1].items.map((t) => t.key)).toEqual([
+        "script-waiting-deck",
+        "audio-waiting-deck",
+        "inserted-waiting-deck",
+      ]);
+      expect(grouped[1].items.every((t) => t.requiresDeck)).toBe(true);
+    }
+    expect(grouped[2]).toMatchObject({ kind: "item", key: "assessment-empty" });
   });
 });

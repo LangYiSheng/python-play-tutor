@@ -222,7 +222,7 @@
 }
 
 .lg-node.dim {
-  opacity: 0.32;
+  opacity: 0.26;
 }
 
 .lg-node .lg-dot {
@@ -303,7 +303,8 @@
 
 .lg-node.path text.lg-leaf-text,
 .lg-node.on text.lg-leaf-text,
-.lg-node:hover text.lg-leaf-text {
+.lg-node:hover text.lg-leaf-text,
+.lg-node:focus-visible text.lg-leaf-text {
   font-weight: 600;
 }
 
@@ -460,6 +461,15 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-edges path,
+  .lg-node,
+  .lg-focus-ring,
+  .lg-node .lg-dot {
+    transition: none;
+  }
 }
 
 @media (max-width: 960px) {

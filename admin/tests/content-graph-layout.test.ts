@@ -1,5 +1,6 @@
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
 import {
@@ -198,6 +199,127 @@ describe("教师课程图谱", () => {
     });
     expect(Number(svg.getAttribute("data-render-scale"))).toBeGreaterThan(0.55);
     expect(Number(svg.getAttribute("data-radial-leaf-scale"))).toBeGreaterThan(1);
+  });
+
+  it("keeps radial <g class='lg-nodes'> DOM order strictly stable during Tab and Arrow navigation without jumping out early", async () => {
+    // 1 course + 2 chapters + 4 sections + 6 points = 13 focusable nodes
+    const overview: KnowledgeOverview = {
+      chapters: [
+        {
+          id: 1,
+          stable_id: "ch-1",
+          order_index: 1,
+          title: "第一章 基础语法",
+          materials: [],
+          points: [
+            { id: 101, stable_id: "pt-101", chapter_id: 1, title: "变量定义", section: "1.1 变量", brief: "", question_count: 1, sources: [] },
+            { id: 102, stable_id: "pt-102", chapter_id: 1, title: "命名规则", section: "1.1 变量", brief: "", question_count: 1, sources: [] },
+            { id: 103, stable_id: "pt-103", chapter_id: 1, title: "整数与浮点", section: "1.2 类型", brief: "", question_count: 1, sources: [] },
+          ],
+        },
+        {
+          id: 2,
+          stable_id: "ch-2",
+          order_index: 2,
+          title: "第二章 流程控制",
+          materials: [],
+          points: [
+            { id: 201, stable_id: "pt-201", chapter_id: 2, title: "条件分支", section: "2.1 分支", brief: "", question_count: 1, sources: [] },
+            { id: 202, stable_id: "pt-202", chapter_id: 2, title: "for 循环", section: "2.2 循环", brief: "", question_count: 1, sources: [] },
+            { id: 203, stable_id: "pt-203", chapter_id: 2, title: "while 循环", section: "2.2 循环", brief: "", question_count: 1, sources: [] },
+          ],
+        },
+      ],
+    };
+
+    const root = buildKnowledgeTree(overview, "Python 程序设计", "all");
+    const selectedIds: string[] = [];
+
+    function RadialHarness() {
+      const [selectedId, setSelectedId] = useState("");
+      return createElement(StudioGraphCanvas, {
+        root,
+        mode: "radial",
+        selectedId,
+        onSelect: (node) => {
+          selectedIds.push(node.id);
+          setSelectedId(node.id);
+        },
+      });
+    }
+
+    const user = userEvent.setup();
+    const { container } = render(createElement(RadialHarness));
+
+    const getDomNodeIds = () =>
+      Array.from(container.querySelectorAll("g.lg-nodes > g.lg-node")).map((el) =>
+        el.getAttribute("data-node-id"),
+      );
+
+    const expectedOrder = [
+      "root",
+      "c:1",
+      "s:1:0",
+      "p:101",
+      "p:102",
+      "s:1:1",
+      "p:103",
+      "c:2",
+      "s:2:0",
+      "p:201",
+      "s:2:1",
+      "p:202",
+      "p:203",
+    ];
+    expect(getDomNodeIds()).toEqual(expectedOrder);
+
+    // Tab sequentially across ALL 13 nodes; DOM order never mutates and focus never exits early to 放大
+    for (const expectedId of expectedOrder) {
+      await user.tab();
+      expect(document.activeElement?.getAttribute("data-node-id")).toBe(expectedId);
+      expect(getDomNodeIds()).toEqual(expectedOrder);
+    }
+
+    // Only after the 13th (last) node does the next Tab exit the SVG to the 放大 button
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "放大" }));
+
+    // ArrowRight / ArrowDown / ArrowLeft / ArrowUp / Home / End roam cleanly while preserving DOM order
+    const firstNode = container.querySelector<SVGGElement>('g.lg-node[data-node-id="root"]')!;
+    firstNode.focus();
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("root");
+
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("c:1");
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("s:1:0");
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("p:101");
+    expect(getDomNodeIds()).toEqual(expectedOrder);
+
+    // Enter selects the focused node without reordering DOM nodes, and rotated leaf focus ring remains intact
+    await user.keyboard("{Enter}");
+    expect(selectedIds).toEqual(["p:101"]);
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("p:101");
+    expect(getDomNodeIds()).toEqual(expectedOrder);
+    const leafRing = document.activeElement?.querySelector("rect.lg-leaf-focus-ring");
+    expect(leafRing).not.toBeNull();
+    expect(leafRing?.parentElement?.getAttribute("transform")).toContain("rotate(");
+
+    // ArrowLeft / ArrowUp wrap backward; End / Home jump to last and first nodes
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("s:1:0");
+    await user.keyboard("{Home}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("root");
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("p:203");
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("root");
+    await user.keyboard("{End}");
+    expect(document.activeElement?.getAttribute("data-node-id")).toBe("p:203");
+    await user.keyboard(" ");
+    expect(selectedIds).toEqual(["p:101", "p:203"]);
+    expect(getDomNodeIds()).toEqual(expectedOrder);
   });
 
   it("stops /course-graph/tasks polling when idle and aborts immediately on unmount", async () => {

@@ -47,12 +47,14 @@ def test_large_class_catalogues_page_before_loading_details(client, db, teacher,
         row = small["items"][0]
         assert row["id"] == "bulk-0011" and row["chapter_ids"] == [chapter.id]
         assert row["prompt_preview"] == "100% Python"
+        assert row["prompt_plain"] == "100% Python"
         assert row["knowledge_point_titles"] == []
         assert row["used_in_dynamic_practice"] is False and row["dynamic_practice_count"] == 0
         assert set(row) == {
             "id",
             "title",
             "prompt_preview",
+            "prompt_plain",
             "kind",
             "source_type",
             "status",
@@ -285,3 +287,116 @@ def test_question_page_preview_kp_titles_and_dynamic_practice_pool_usage(client,
     for q in (q_draft, q_py, q_assess_only, q_idle):
         assert q.id not in used_rows
         assert q.id in unused_rows
+
+
+def test_question_page_prompt_plain_and_preview_strip_markdown_cleanly(client, db, teacher, classroom):
+    chapter = db.get(Chapter, 179)
+    course_id = chapter.course_instance_id
+
+    long_md_prompt = (
+        "### 任务说明\n"
+        "请编写一个**多语言问候转换器**程序，从标准输入读取两行：第一行为语言代码（`zh`、`en` 或 `fr`），"
+        "第二行为用户姓名 `<name>`。请__严格按以下格式__输出对应问候语，注意保留 `<name>` 与标点符号，避免多余空格：\n"
+        "- 当语言代码为 `zh` 时，输出 `你好, <name>!`\n"
+        "- 当语言代码为 `en` 时，输出 `Hi, <name>!`\n"
+        "* 当语言代码为 `fr` 时，输出 `Bonjour, <name>!`\n\n"
+        "示例参考：\n"
+        "```python\n"
+        "# 示例代码保留注释与运算符\n"
+        "print(2 ** 3)\n"
+        "```\n"
+        "补全 `____` 与 `__name__` 时请保持原样。"
+    )
+    huge_prompt = "\n".join(f"- 第 {i} 条说明：输入 `<name>` 后输出 `Hello, <name>!`" for i in range(1, 80))
+
+    q_greet = Question(
+        id="md-q-greeting",
+        stable_id="md-q-greeting",
+        course_instance_id=course_id,
+        owner_id=teacher["id"],
+        title="多语言问候转换器",
+        prompt=long_md_prompt,
+        kind="python",
+        status="ready",
+        samples=[{"input": "en\nAlice", "output": "Hi, Alice!"}],
+        source={"difficulty": "易"},
+    )
+    q_huge = Question(
+        id="md-q-huge",
+        stable_id="md-q-huge",
+        course_instance_id=course_id,
+        owner_id=teacher["id"],
+        title="超长题干上限验证",
+        prompt=huge_prompt,
+        kind="python",
+        status="ready",
+        samples=[{"input": "1", "output": "1"}],
+        source={"difficulty": "中"},
+    )
+    db.add_all([q_greet, q_huge])
+    db.flush()
+    db.add_all([
+        QuestionChapter(question_id=q_greet.id, chapter_id=chapter.id),
+        QuestionChapter(question_id=q_huge.id, chapter_id=chapter.id),
+    ])
+    db.commit()
+
+    res = client.get(
+        f"/api/teacher/courses/{course_id}/questions",
+        params={"page": 1, "size": 100, "search": "多语言问候转换器"},
+        headers=teacher["headers"],
+    )
+    assert res.status_code == 200, res.text
+    items = {item["id"]: item for item in res.json()["items"]}
+    row = items[q_greet.id]
+
+    preview = row["prompt_preview"]
+    plain = row["prompt_plain"]
+
+    # Single-line preview has no raw Markdown fences, stray backticks, bold markers, or list dashes
+    assert "\n" not in preview
+    assert len(preview) <= 160
+    assert "`" not in preview
+    assert "```" not in preview
+    assert "**" not in preview
+    assert "- " not in preview
+    assert "<name>" in preview
+
+    # Full plain text preserves line breaks, bullet points, <name>, code content, and all 3 outputs
+    assert "`" not in plain
+    assert "```" not in plain
+    assert "**多语言问候转换器**" not in plain
+    assert "__严格按以下格式__" not in plain
+    assert "多语言问候转换器" in plain
+    assert "严格按以下格式" in plain
+    assert "\n• 当语言代码为 zh 时，输出 你好, <name>!" in plain
+    assert "\n• 当语言代码为 en 时，输出 Hi, <name>!" in plain
+    assert "\n• 当语言代码为 fr 时，输出 Bonjour, <name>!" in plain
+    assert "\n# 示例代码保留注释与运算符\nprint(2 ** 3)\n" in plain
+    assert "____" in plain
+    assert "__name__" in plain
+    assert not any(line.lstrip().startswith(("- ", "* ")) for line in plain.splitlines())
+
+    # Huge prompt respects 1200-char safe cap without leaking backticks or broken <placeholder
+    res_huge = client.get(
+        f"/api/teacher/courses/{course_id}/questions",
+        params={"page": 1, "size": 100, "search": "超长题干上限验证"},
+        headers=teacher["headers"],
+    )
+    assert res_huge.status_code == 200, res_huge.text
+    huge_row = {item["id"]: item for item in res_huge.json()["items"]}[q_huge.id]
+    assert len(huge_row["prompt_plain"]) <= 1200
+    assert huge_row["prompt_plain"].endswith("…")
+    assert "`" not in huge_row["prompt_plain"]
+    assert huge_row["prompt_plain"].rfind("<") <= huge_row["prompt_plain"].rfind(">")
+
+    # Chapter candidates also strip raw Markdown from prompt_preview
+    cands = client.get(
+        f"/api/teacher/courses/{course_id}/chapters/{chapter.id}/question-candidates",
+        headers=teacher["headers"],
+    )
+    assert cands.status_code == 200, cands.text
+    cand_row = {item["id"]: item for item in cands.json()}[q_greet.id]
+    assert "`" not in cand_row["prompt_preview"]
+    assert "- " not in cand_row["prompt_preview"]
+    assert "<name>" in cand_row["prompt_preview"]

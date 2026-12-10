@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { render } from "./render-with-toasts";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
-import { ClassesHubPage } from "@/features/management/classes-hub-page";
+import { ClassesHubPage, type ClassesHubTab } from "@/features/management/classes-hub-page";
 import { GlobalInboxSheet } from "@/features/inbox/global-inbox-sheet";
 import { Accounts } from "@/features/management/accounts";
 import { GlobalCourses } from "@/features/management/global-courses";
@@ -415,6 +416,162 @@ it("tucks rename, archive, and delete classroom actions into the overflow menu i
   expect(await screen.findByRole("menuitem", { name: "改名" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "归档班级" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "删除班级" })).toBeVisible();
+});
+
+it("clears right-hand classroom details and all write actions when switching to an empty 已归档 (0) group in both roster and schedule tabs", async () => {
+  const activeRooms = [
+    { id: 101, name: "计科一班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0101", status: "active" as const, student_count: 110, has_learning_records: true },
+    { id: 102, name: "计科二班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0102", status: "active" as const, student_count: 45, has_learning_records: false },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json(activeRooms);
+      if (url.includes("/releases")) return Response.json([{ chapter_id: 1, status: "published", opens_at: null }]);
+      if (url.includes("/catalog")) {
+        return Response.json({
+          id: 7,
+          name: "Python 基础",
+          chapters: [{ id: 1, title: "第一章：Python 入门", order_index: 1, owner_id: 1 }],
+          activities: [],
+          knowledge_points: [],
+          npcs: [],
+        });
+      }
+      if (url.includes("/course-studio/videos")) return Response.json({ items: [] });
+      if (url.includes("/material-tasks")) return Response.json({ items: [] });
+      return Response.json([]);
+    }),
+  );
+
+  function HubHarness({ initialTab }: { initialTab: ClassesHubTab }) {
+    const [selectedId, setSelectedId] = useState<number | null>(102);
+    const [tab, setTab] = useState<ClassesHubTab>(initialTab);
+    return (
+      <ClassesHubPage
+        courseId={7}
+        isAdmin={false}
+        selectedClassroomId={selectedId}
+        activeTab={tab}
+        onSelectClassroom={setSelectedId}
+        onTabChange={setTab}
+        onCreateClass={vi.fn()}
+        onOpenAnalytics={vi.fn()}
+        onChanged={vi.fn()}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  const rosterView = render(<HubHarness initialTab="roster" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "批量导入" })).toBeVisible();
+
+  // Switch to empty 已归档 (0): right side must clear active classroom and all write buttons
+  await user.click(screen.getByRole("tab", { name: "已归档 (0)" }));
+  expect(screen.getByText("暂无已归档班级")).toBeVisible();
+  expect(screen.getByText("当前暂无已归档班级")).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科二班" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科一班" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "批量导入" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验小镇" })).not.toBeInTheDocument();
+
+  // Quick button restores previously selected active classroom (计科二班, not 计科一班)
+  await user.click(screen.getByRole("button", { name: "切回「教学中」" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+  rosterView.unmount();
+
+  // Schedule tab (章节安排): switching to empty 已归档 (0) also clears 暂停开放 / 立即开放 and shows identical empty state
+  render(<HubHarness initialTab="schedule" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "暂停开放" })).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: "已归档 (0)" }));
+  expect(screen.getByText("当前暂无已归档班级")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "暂停开放" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "立即开放" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "计科二班" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "切回「教学中」" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "暂停开放" })).toBeVisible();
+});
+
+it("selects first archived class in read-only mode on 已归档 tab and restores previously selected active class when returning to 教学中", async () => {
+  const mixedRooms = [
+    { id: 101, name: "计科一班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0101", status: "active" as const, student_count: 50, has_learning_records: true },
+    { id: 102, name: "计科二班", teacher_id: 12, teacher_name: "任老师", join_code: "PY0102", status: "active" as const, student_count: 42, has_learning_records: true },
+    { id: 201, name: "2025秋历史一班", teacher_id: 12, teacher_name: "任老师", status: "archived" as const, student_count: 38, has_learning_records: true },
+    { id: 202, name: "2025秋历史二班", teacher_id: 12, teacher_name: "任老师", status: "archived" as const, student_count: 36, has_learning_records: true },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json(mixedRooms);
+      return Response.json([]);
+    }),
+  );
+
+  const selectSpy = vi.fn();
+  function MixedHubHarness() {
+    const [selectedId, setSelectedId] = useState<number | null>(102);
+    const [tab, setTab] = useState<ClassesHubTab>("roster");
+    return (
+      <ClassesHubPage
+        courseId={9}
+        isAdmin={false}
+        selectedClassroomId={selectedId}
+        activeTab={tab}
+        onSelectClassroom={(id) => {
+          selectSpy(id);
+          setSelectedId(id);
+        }}
+        onTabChange={setTab}
+        onCreateClass={vi.fn()}
+        onOpenAnalytics={vi.fn()}
+        onChanged={vi.fn()}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<MixedHubHarness />);
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+
+  // Switch to 已归档 (2): defaults to first archived class (201) in read-only mode
+  await user.click(screen.getByRole("tab", { name: "已归档 (2)" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "2025秋历史一班" })).toBeVisible();
+  expect(selectSpy).toHaveBeenLastCalledWith(201);
+  expect(screen.getByText("已归档 · 只读查阅")).toBeVisible();
+  expect(screen.getByRole("button", { name: "恢复教学" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验小镇" })).not.toBeInTheDocument();
+
+  // Browse second archived class (202), then switch back to 教学中 -> restores previously selected active class (102)
+  await user.click(screen.getByRole("button", { name: /2025秋历史二班/ }));
+  expect(await screen.findByRole("heading", { level: 2, name: "2025秋历史二班" })).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: "教学中 (2)" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "计科二班" })).toBeVisible();
+  expect(selectSpy).toHaveBeenLastCalledWith(102);
+  expect(await screen.findByRole("button", { name: "添加学生" })).toBeVisible();
+});
+
+it("shows 暂无已归档班级 empty state in ClassroomManagement when filtering an empty archived group", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([row])));
+  const user = userEvent.setup();
+  render(<ClassroomManagement {...props} isAdmin={false} />);
+
+  await user.click(await screen.findByRole("combobox", { name: "班级状态" }));
+  await user.click(await screen.findByRole("option", { name: "已归档" }));
+  expect(await screen.findByText("暂无已归档班级")).toBeVisible();
+  expect(screen.queryByText("一班")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect(await screen.findByText("一班")).toBeVisible();
 });
 
 it("avoids duplicate chapter prefix badges and keeps Today's Action Items card natural height in CourseOverview", async () => {

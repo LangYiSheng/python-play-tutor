@@ -5,12 +5,12 @@ import asyncio
 import os
 import time
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,14 +23,45 @@ from .models import Activity, Classroom, Question, Submission, TownPreviewStuden
 router = APIRouter(prefix="/teacher/judge", tags=["judge-management"])
 Teacher = Annotated[User, Depends(require_teacher)]
 Database = Annotated[Session, Depends(get_db)]
-STATUSES = {"prepared", "dispatching", "accepted", "wrong_answer", "runtime_error", "compile_error",
-            "time_limit", "memory_limit", "infrastructure_error", "submission_unknown", "queued", "running"}
+Period = tuple[datetime | None, datetime | None]
+STATUSES: frozenset[str] = frozenset({
+    "prepared", "dispatching", "accepted", "wrong_answer", "runtime_error", "compile_error",
+    "time_limit", "memory_limit", "infrastructure_error", "submission_unknown", "queued", "running",
+})
+STATUS_GROUPS: dict[str, tuple[str, ...]] = {
+    "attention": ("submission_unknown", "infrastructure_error"),
+    "active": ("prepared", "dispatching", "queued", "running"),
+    "in_progress": ("prepared", "dispatching", "queued", "running"),
+}
 
 
-def time_range(since: datetime | None = None, until: datetime | None = None):
+def resolve_status_filter(raw_status: str) -> tuple[str, ...]:
+    """Expand a single status, composite group alias, or comma-separated list into concrete statuses."""
+    if not raw_status:
+        return ()
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for token in raw_status.split(","):
+        part = token.strip()
+        if not part:
+            raise HTTPException(422, "未知评测状态")
+        if part in STATUS_GROUPS:
+            expanded = STATUS_GROUPS[part]
+        elif part in STATUSES:
+            expanded = (part,)
+        else:
+            raise HTTPException(422, "未知评测状态")
+        for status_value in expanded:
+            if status_value not in seen:
+                seen.add(status_value)
+                resolved.append(status_value)
+    return tuple(resolved)
+
+
+def time_range(since: datetime | None = None, until: datetime | None = None) -> Period:
     if (since is None) != (until is None):
         raise HTTPException(422, "请同时提供开始与结束时间")
-    if since is not None:
+    if since is not None and until is not None:
         if since.tzinfo is None or until.tzinfo is None:
             raise HTTPException(422, "筛选时间必须包含时区")
         since, until = as_utc(since), as_utc(until)
@@ -39,17 +70,17 @@ def time_range(since: datetime | None = None, until: datetime | None = None):
     return since, until
 
 
-DateRange = Annotated[tuple, Depends(time_range)]
+DateRange = Annotated[Period, Depends(time_range)]
 
 
-def within_period(query, period):
+def within_period[*Ts](query: Select[*Ts], period: Period) -> Select[*Ts]:
     since, until = period
-    return query.where(Submission.created_at >= since, Submission.created_at < until) if since is not None else query
+    return query.where(Submission.created_at >= since, Submission.created_at < until) if since is not None and until is not None else query
 
 
-def events_in_period(events: list, period):
+def events_in_period(events: list[dict[str, Any]], period: Period) -> list[dict[str, Any]]:
     since, until = period
-    if since is None:
+    if since is None or until is None:
         return events
     return [item for item in events if since <= as_utc(datetime.fromisoformat(item["at"])) < until]
 
@@ -64,14 +95,16 @@ def service_row(db: Session) -> JudgeService:
         except IntegrityError:
             pass
         row = db.get(JudgeService, 1, with_for_update=True)
+    if row is None:
+        raise RuntimeError("JudgeService singleton row missing")
     return row
 
 
-def event(row: JudgeService, message: str):
+def event(row: JudgeService, message: str) -> None:
     row.events = [*row.events[-49:], {"at": now().isoformat(), "message": message}]
 
 
-async def probe_service(transport=None) -> dict:
+async def probe_service(transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     """No submitted code, file contents, host paths or credentials in health responses."""
     base_url = os.getenv("REBORN_GO_JUDGE_URL", "").rstrip("/")
     if not base_url:
@@ -97,7 +130,7 @@ async def probe_service(transport=None) -> dict:
         return {"status": "unavailable", "detail": "无法连接评测服务或响应无效"}
 
 
-def save_health(health: dict, *, worker=False):
+def save_health(health: dict[str, Any], *, worker: bool = False) -> None:
     with SessionLocal() as db:
         row = service_row(db)
         if row.health.get("status") != health["status"]:
@@ -108,18 +141,19 @@ def save_health(health: dict, *, worker=False):
         db.commit()
 
 
-def exclude_preview_submissions():
+def exclude_preview_submissions() -> ColumnElement[bool]:
     return ~select(TownPreviewStudent.student_user_id).where(
         TownPreviewStudent.student_user_id == Submission.user_id
     ).exists()
 
 
-def queue_counts(db: Session, classroom_id: int | None = None, period=(None, None)):
+def queue_counts(db: Session, classroom_id: int | None = None, period: Period = (None, None)) -> dict[str, int]:
     query = (select(Submission.status, func.count()).join(Question, Submission.question_id == Question.id)
              .where(python_submission(), exclude_preview_submissions()))
     if classroom_id is not None:
         query = query.where(Submission.classroom_id == classroom_id)
-    return dict(db.execute(within_period(query, period).group_by(Submission.status).execution_options(include_deleted=True)).all())
+    rows = db.execute(within_period(query, period).group_by(Submission.status).execution_options(include_deleted=True)).all()
+    return {status: int(count) for status, count in rows}
 
 
 def authorize_scope(db: Session, user: User, classroom_id: int | None) -> None:
@@ -130,7 +164,7 @@ def authorize_scope(db: Session, user: User, classroom_id: int | None) -> None:
 
 
 @router.get("/service")
-def get_service(user: Teacher, db: Database, period: DateRange, classroom_id: int | None = None):
+def get_service(user: Teacher, db: Database, period: DateRange, classroom_id: int | None = None) -> dict[str, Any]:
     authorize_scope(db, user, classroom_id)
     row = db.get(JudgeService, 1)
     heartbeat = row.worker_seen_at if row else None
@@ -150,7 +184,7 @@ class ControlInput(BaseModel):
 
 
 @router.put("/service")
-def control_service(body: ControlInput, user: Teacher, db: Database):
+def control_service(body: ControlInput, user: Teacher, db: Database) -> dict[str, bool]:
     if user.role != "admin":
         raise HTTPException(403, "只有管理员可以管理全局评测服务")
     reason = body.reason.strip()
@@ -164,7 +198,7 @@ def control_service(body: ControlInput, user: Teacher, db: Database):
 
 
 @router.post("/service/probe")
-async def check_service(user: Teacher):
+async def check_service(user: Teacher) -> dict[str, Any]:
     if user.role != "admin":
         raise HTTPException(403, "只有管理员可以主动检测全局评测服务")
     health = await probe_service()
@@ -172,7 +206,7 @@ async def check_service(user: Teacher):
     return health
 
 
-def summary(row: Submission, student: User, question: Question, activity: Activity, classroom_name: str):
+def summary(row: Submission, student: User, question: Question, activity: Activity, classroom_name: str) -> dict[str, Any]:
     return {"id": row.id, "classroom_id": row.classroom_id, "classroom_name": classroom_name,
             "student_name": student.name, "student_id": student.student_id,
             "question_title": question.title, "activity_title": activity.title, "status": row.status,
@@ -180,7 +214,7 @@ def summary(row: Submission, student: User, question: Question, activity: Activi
             "passed_count": row.feedback.get("passed_count"), "total_count": row.feedback.get("total_count")}
 
 
-def submissions_query(classroom_id: int | None):
+def submissions_query(classroom_id: int | None) -> Select[Submission, User, Question, Activity, str]:
     statement = (
         select(Submission, User, Question, Activity, Classroom.name)
         .join(User, Submission.user_id == User.id)
@@ -196,7 +230,7 @@ def submissions_query(classroom_id: int | None):
     return statement.where(Submission.classroom_id == classroom_id) if classroom_id is not None else statement
 
 
-def python_submission():
+def python_submission() -> ColumnElement[bool]:
     # Payload is historical evidence even if the teacher later changes the question kind.
     # Legacy failures may predate payload storage; never count concept answers with code="".
     return or_(select(SubmissionPayload.submission_id).where(SubmissionPayload.submission_id == Submission.id).exists(),
@@ -207,31 +241,36 @@ def python_submission():
 
 @router.get("/submissions")
 def list_submissions(user: Teacher, db: Database, period: DateRange, classroom_id: int | None = None, q: str = Query(default="", max_length=100),
-                     status: str = "", page: int = Query(default=1, ge=1), size: int = Query(default=20, ge=1, le=100)):
+                     status: str = Query(default="", max_length=200), page: int = Query(default=1, ge=1),
+                     size: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
     authorize_scope(db, user, classroom_id)
     query = within_period(submissions_query(classroom_id), period)
-    if status:
-        if status not in STATUSES:
-            raise HTTPException(422, "未知评测状态")
-        query = query.where(Submission.status == status)
+    target_statuses = resolve_status_filter(status)
+    if len(target_statuses) == 1:
+        query = query.where(Submission.status == target_statuses[0])
+    elif len(target_statuses) > 1:
+        query = query.where(Submission.status.in_(target_statuses))
     if q.strip():
         query = query.where(or_(User.name.contains(q.strip(), autoescape=True), User.student_id.contains(q.strip(), autoescape=True),
                                 Question.title.contains(q.strip(), autoescape=True), Submission.id == q.strip()))
-    total = db.scalar(select(func.count()).select_from(query.subquery()).execution_options(include_deleted=True))
+    total = db.scalar(select(func.count()).select_from(query.subquery()).execution_options(include_deleted=True)) or 0
     rows = db.execute(query.order_by(Submission.created_at.desc(), Submission.id).offset((page - 1) * size).limit(size)).all()
-    return {"items": [summary(*row) for row in rows], "total": total}
+    return {
+        "items": [summary(sub, student, question, activity, classroom_name) for sub, student, question, activity, classroom_name in rows],
+        "total": total,
+    }
 
 
 @router.get("/submissions/{submission_id}")
-def submission_detail(submission_id: str, user: Teacher, db: Database, classroom_id: int | None = None):
+def submission_detail(submission_id: str, user: Teacher, db: Database, classroom_id: int | None = None) -> dict[str, Any]:
     authorize_scope(db, user, classroom_id)
     found = db.execute(submissions_query(classroom_id).where(Submission.id == submission_id)).first()
     if not found:
         raise HTTPException(404, "提交不存在")
-    row = found[0]
+    row, student, question, activity, classroom_name = found
     payload = db.get(SubmissionPayload, row.id)
     diagnostic = db.get(SubmissionDiagnostic, row.id)
-    recorded = {case["index"]: case for case in diagnostic.cases} if diagnostic else {}
+    recorded: dict[int, dict[str, Any]] = {case["index"]: case for case in diagnostic.cases} if diagnostic else {}
     # Older receipts can contain genuine public output even without private diagnostics.
     samples = row.feedback.get("samples", [])
     if not diagnostic and payload and isinstance(samples, list):
@@ -244,6 +283,6 @@ def submission_detail(submission_id: str, user: Teacher, db: Database, classroom
     cases = [{"index": index, "public": index < payload.public_count, "input": str(case.get("input", "")),
               "expected_output": str(case.get("expected_output", case.get("output", ""))), "result": recorded.get(index)}
              for index, case in enumerate(payload.cases)] if payload else []
-    return {**summary(*found), "code": row.code, "feedback": row.feedback, "cases": cases,
+    return {**summary(row, student, question, activity, classroom_name), "code": row.code, "feedback": row.feedback, "cases": cases,
             "diagnostic": {"started_at": diagnostic.started_at, "finished_at": diagnostic.finished_at, "detail": diagnostic.detail}
             if diagnostic else None}

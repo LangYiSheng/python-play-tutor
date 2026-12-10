@@ -27,6 +27,7 @@ import {
 import {
   formatChapterLabel,
   normalizeChapterTitle,
+  resolveActivityAvailability,
   resolveActivityRole,
   stripLeadingChapterPrefix,
   type ActivityStudentResult,
@@ -139,11 +140,12 @@ export function deriveChapterStarAnalytics(
       };
       buckets.set(key, bucket);
     }
-    if (act.opened) bucket.opened = true;
+    const isOpen = resolveActivityAvailability(act) === "open";
+    if (isOpen) bucket.opened = true;
     if (act.chapter_threshold_stars != null && bucket.thresholdOverride === null) {
       bucket.thresholdOverride = act.chapter_threshold_stars;
     }
-    if (!act.opened) continue;
+    if (!isOpen) continue;
     if (role === "required") bucket.requiredTasks.push(act);
     else if (role === "optional") bucket.optionalTasks.push(act);
     else if (role === "boss") bucket.bossTasks.push(act);

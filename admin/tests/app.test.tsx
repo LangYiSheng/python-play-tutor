@@ -1305,7 +1305,7 @@ it("resets RouteErrorBoundary automatically on resetKey change and retries rejec
   errSpy.mockRestore();
 });
 
-it("does not repeat App-level /teacher/judge/service probes when switching analytics sub-tabs with unchanged classroomId", async () => {
+it("sends zero extra /teacher/judge/service requests when switching across all 5 non-judge analytics tabs and reuses App judgeStatus badge", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/insights?course=80");
   const judgeProbeUrls: string[] = [];
@@ -1314,7 +1314,19 @@ it("does not repeat App-level /teacher/judge/service probes when switching analy
     vi.fn(async (url: string) => {
       if (url.includes("/teacher/judge/service")) {
         judgeProbeUrls.push(url);
-        return json({ paused: false, counts: {} });
+        return json({
+          paused: false,
+          health: { status: "healthy", latency_ms: 12 },
+          checked_at: "2026-12-01T00:00:00Z",
+          worker_seen_at: "2026-12-01T00:00:00Z",
+          worker_alive: true,
+          counts: { submission_unknown: 2, infrastructure_error: 0 },
+          global_counts: null,
+          events: [],
+        });
+      }
+      if (url.includes("/teacher/judge/submissions")) {
+        return json({ items: [], total: 0 });
       }
       if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
       if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
@@ -1361,6 +1373,33 @@ it("does not repeat App-level /teacher/judge/service probes when switching analy
           questions: { total: 0, page: 1, size: 10, items: [] },
         });
       }
+      if (url.includes("/analytics/assistant")) {
+        return json({
+          course_id: 80,
+          classroom_id: null,
+          scope: "active",
+          scene: "all",
+          view: "overview",
+          classrooms: [{ id: 14, name: "计科一班", status: "active" }],
+          chapter_options: [],
+          summary: {
+            total_questions: 0,
+            total_sessions: 0,
+            asking_students: 0,
+            learning_questions: 0,
+            practice_questions: 0,
+            inline_exercise_questions: 0,
+            roster_students: 10,
+            recent_7d_questions: 0,
+            page_hotspot_count: 0,
+            question_hotspot_count: 0,
+          },
+          trend: { granularity: "day", items: [] },
+          chapters: [],
+          page_hotspots: [],
+          question_hotspots: [],
+        });
+      }
       return json([]);
     }),
   );
@@ -1368,16 +1407,40 @@ it("does not repeat App-level /teacher/judge/service probes when switching analy
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("heading", { name: "学期统计" });
-  await waitFor(() =>
-    expect(judgeProbeUrls.filter((u) => u === "/api/teacher/judge/service?classroom_id=14")).toHaveLength(1),
-  );
+  await waitFor(() => expect(judgeProbeUrls).toHaveLength(1));
+  expect(judgeProbeUrls[0]).toBe("/api/teacher/judge/service?classroom_id=14");
 
-  await user.click(screen.getByRole("tab", { name: /学生成绩/ }));
-  await waitFor(() => expect(location.pathname).toBe("/teacher/grades"));
-  await user.click(screen.getByRole("tab", { name: /错题与薄弱点/ }));
-  await waitFor(() => expect(location.pathname).toBe("/teacher/mistakes"));
+  // Reuses App's deduplicated judgeStatus for both sidebar badge and 判题监控 tab badge
+  expect(await screen.findByText("2 待核查")).toBeVisible();
+  expect(within(screen.getByRole("tab", { name: /判题监控/ })).getByText("2")).toBeVisible();
+
+  // Repeatedly switch across all 5 non-judge analytics tabs (8 transitions) -> 0 new /teacher/judge/service requests
+  const transitions: Array<[RegExp, string]> = [
+    [/任务点明细/, "/teacher/details"],
+    [/学生成绩/, "/teacher/grades"],
+    [/错题与薄弱点/, "/teacher/mistakes"],
+    [/AI 助教统计/, "/teacher/assistant-stats"],
+    [/统计总览/, "/teacher/insights"],
+    [/任务点明细/, "/teacher/details"],
+    [/AI 助教统计/, "/teacher/assistant-stats"],
+    [/学生成绩/, "/teacher/grades"],
+  ];
+  for (const [tabPattern, expectedPath] of transitions) {
+    await user.click(screen.getByRole("tab", { name: tabPattern }));
+    await waitFor(() => expect(location.pathname).toBe(expectedPath));
+  }
+  expect(judgeProbeUrls).toHaveLength(1);
+
+  // Entering 判题监控 fetches live status via Judge itself; leaving back to non-judge tabs adds 0 extra probes
+  await user.click(screen.getByRole("tab", { name: /判题监控/ }));
+  await waitFor(() => expect(location.pathname).toBe("/teacher/judge"));
+  await screen.findByText("服务连接状态", undefined, { timeout: 5000 });
+  await waitFor(() => expect(judgeProbeUrls.length).toBeGreaterThanOrEqual(2));
+  const countAfterJudgeTab = judgeProbeUrls.length;
+
   await user.click(screen.getByRole("tab", { name: /统计总览/ }));
   await waitFor(() => expect(location.pathname).toBe("/teacher/insights"));
-
-  expect(judgeProbeUrls.filter((u) => u === "/api/teacher/judge/service?classroom_id=14")).toHaveLength(1);
+  await user.click(screen.getByRole("tab", { name: /任务点明细/ }));
+  await waitFor(() => expect(location.pathname).toBe("/teacher/details"));
+  expect(judgeProbeUrls).toHaveLength(countAfterJudgeTab);
 });

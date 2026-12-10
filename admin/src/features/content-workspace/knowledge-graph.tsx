@@ -454,8 +454,8 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
                 ) : undefined
               }
               onSelect={(node) => {
-                setOverlay(null);
-                if (inspectorCollapsed) {
+                if (inspectorCollapsed || overlay !== null) {
+                  setOverlay(null);
                   setInspectorCollapsed(false);
                   setSelectedId(node.id);
                 } else {

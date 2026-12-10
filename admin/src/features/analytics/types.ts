@@ -253,6 +253,7 @@ export interface ReportActivity {
   chapter_threshold_stars?: number | null;
   average_stars?: number | null;
   material_titles: Record<number, string>;
+  published?: boolean;
   opened: boolean;
   initial_total?: number;
   completed: number;
@@ -293,6 +294,24 @@ export interface ClassroomActivityReport {
   student_chapter_stars?: Record<number, StudentChapterStarStatus[]>;
   students: ReportStudent[];
   activities: ReportActivity[];
+}
+
+export type ReportActivityAvailability = "open" | "unpublished" | "chapter_unopened";
+
+export function resolveActivityAvailability(
+  a: Pick<ReportActivity, "opened" | "published">,
+): ReportActivityAvailability {
+  if (a.published === false) return "unpublished";
+  if (!a.opened) return "chapter_unopened";
+  return "open";
+}
+
+export function activityAvailabilityLabel(
+  availability: ReportActivityAvailability,
+): string {
+  if (availability === "unpublished") return "未发布";
+  if (availability === "chapter_unopened") return "章节未开放";
+  return "已开放";
 }
 
 export function resolveActivityRole(

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from itertools import batched
+import re
 
 from fastapi import HTTPException
 from app.course_scope import course_class_ids
@@ -36,6 +37,300 @@ from app.question_usages import (
     question_usages,
 )
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
+
+
+_PROMPT_PLAIN_MAX_CHARS = 1200
+_PROMPT_PREVIEW_MAX_CHARS = 160
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*([a-zA-Z0-9_+#.-]*)[ \t]*$")
+_FENCE_CLOSE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*$")
+_FENCE_LANG_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9_+#.-]{0,23})[ \t]+")
+_FENCE_KNOWN_LANGS = frozenset(
+    {
+        "python",
+        "py",
+        "python3",
+        "js",
+        "javascript",
+        "ts",
+        "typescript",
+        "html",
+        "css",
+        "json",
+        "bash",
+        "sh",
+        "sql",
+        "text",
+        "txt",
+        "plain",
+    }
+)
+_HEADING_PREFIX_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+")
+_HEADING_TRAILING_RE = re.compile(r"[ \t]+#{1,6}[ \t]*$")
+_BLOCKQUOTE_PREFIX_RE = re.compile(r"^[ \t]{0,3}(?:>[ \t]?)+")
+_UNORDERED_LIST_RE = re.compile(r"^([ \t]*)[-*+][ \t]+(.*)$")
+_ORDERED_LIST_RE = re.compile(r"^([ \t]*)(\d+)[.)][ \t]+(.*)$")
+_HR_RE = re.compile(r"^[ \t]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
+_ESCAPED_MD_CHARS = frozenset("\\`*_{}[]()#+-.!~|")
+
+
+def _is_ascii_word(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
+def _strip_fence_lang_prefix(raw: str) -> str:
+    trimmed = raw.strip()
+    match = _FENCE_LANG_PREFIX_RE.match(trimmed)
+    if match and match.group(1).lower() in _FENCE_KNOWN_LANGS:
+        return trimmed[match.end() :].strip()
+    return trimmed
+
+
+def _find_closing_backticks(line: str, start: int, tick_count: int) -> int:
+    idx = start
+    length = len(line)
+    while idx < length:
+        if line[idx] == "`":
+            run = 0
+            while idx + run < length and line[idx + run] == "`":
+                run += 1
+            if run == tick_count:
+                return idx
+            idx += run
+        else:
+            idx += 1
+    return -1
+
+
+def _find_closing_double_delim(line: str, start: int, delim: str) -> int:
+    idx = start
+    length = len(line)
+    while idx < length - 1:
+        if line[idx] == "`":
+            run = 0
+            while idx + run < length and line[idx + run] == "`":
+                run += 1
+            close_tick = _find_closing_backticks(line, idx + run, run)
+            idx = close_tick + run if close_tick != -1 else idx + run
+            continue
+        if line[idx] == delim and line[idx + 1] == delim:
+            prev_ch = line[idx - 1] if idx > 0 else ""
+            next_ch = line[idx + 2] if idx + 2 < length else ""
+            if idx > start and not prev_ch.isspace():
+                if delim == "_" and (prev_ch == "_" or (next_ch and _is_ascii_word(next_ch))):
+                    idx += 2
+                    continue
+                if delim == "*" and _is_ascii_word(prev_ch) and next_ch and _is_ascii_word(next_ch):
+                    idx += 2
+                    continue
+                return idx
+            idx += 2
+            continue
+        idx += 1
+    return -1
+
+
+def _find_markdown_link(line: str, start: int) -> tuple[str, int] | None:
+    is_image = line[start] == "!"
+    bracket_start = start + 1 if is_image else start
+    if bracket_start >= len(line) or line[bracket_start] != "[":
+        return None
+    close_bracket = line.find("]", bracket_start + 1)
+    if close_bracket == -1 or close_bracket + 1 >= len(line) or line[close_bracket + 1] != "(":
+        return None
+    close_paren = line.find(")", close_bracket + 2)
+    if close_paren == -1:
+        return None
+    url = line[close_bracket + 2 : close_paren].strip()
+    if not (
+        url.startswith(("http://", "https://", "/", "./", "../", "#"))
+        or (is_image and bool(url))
+    ):
+        return None
+    label = line[bracket_start + 1 : close_bracket]
+    return label, close_paren + 1
+
+
+def _strip_inline_markdown_line(line: str) -> str:
+    out: list[str] = []
+    i = 0
+    length = len(line)
+    while i < length:
+        ch = line[i]
+        if ch == "\\" and i + 1 < length and line[i + 1] in _ESCAPED_MD_CHARS:
+            out.append(line[i + 1])
+            i += 2
+            continue
+
+        if ch == "`":
+            run = 0
+            while i + run < length and line[i + run] == "`":
+                run += 1
+            if run >= 3:
+                close_idx = _find_closing_backticks(line, i + run, run)
+                raw_inner = line[i + run : close_idx] if close_idx != -1 else line[i + run :]
+                out.append(_strip_fence_lang_prefix(raw_inner))
+                i = close_idx + run if close_idx != -1 else length
+                continue
+            close_idx = _find_closing_backticks(line, i + run, run)
+            if close_idx != -1:
+                inner = line[i + run : close_idx]
+                if len(inner) >= 2 and inner.startswith(" ") and inner.endswith(" ") and inner.strip():
+                    inner = inner[1:-1]
+                out.append(inner)
+                i = close_idx + run
+                continue
+            i += run
+            continue
+
+        if ch in ("!", "["):
+            link = _find_markdown_link(line, i)
+            if link is not None:
+                label, next_idx = link
+                if label:
+                    out.append(_strip_inline_markdown_line(label))
+                i = next_idx
+                continue
+
+        if ch in ("*", "_") and i + 1 < length and line[i + 1] == ch and i + 2 < length and not line[i + 2].isspace():
+            prev_ch = line[i - 1] if i > 0 else ""
+            next_ch = line[i + 2]
+            blocked_intraword = (
+                (ch == "_" and (next_ch == "_" or (prev_ch and _is_ascii_word(prev_ch))))
+                or (ch == "*" and prev_ch and _is_ascii_word(prev_ch) and _is_ascii_word(next_ch))
+            )
+            if not blocked_intraword:
+                close_idx = _find_closing_double_delim(line, i + 2, ch)
+                if close_idx != -1:
+                    out.append(_strip_inline_markdown_line(line[i + 2 : close_idx]))
+                    i = close_idx + 2
+                    continue
+
+        if ch == "~" and i + 1 < length and line[i + 1] == "~" and i + 2 < length and not line[i + 2].isspace():
+            close_idx = _find_closing_double_delim(line, i + 2, "~")
+            if close_idx != -1:
+                out.append(_strip_inline_markdown_line(line[i + 2 : close_idx]))
+                i = close_idx + 2
+                continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _truncate_clean(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= 1:
+        return "…"[:max_chars]
+    limit = max_chars - 1
+    chunk = text[:limit]
+    min_cut = max(1, limit - 40)
+    cut = -1
+    for idx in range(limit - 1, min_cut - 1, -1):
+        ch = chunk[idx]
+        if ch in "\n \t，。；！？、,.;:!)）】」》>":
+            cut = idx + (0 if ch in "\n \t" else 1)
+            break
+    candidate = (chunk[:cut] if cut >= min_cut else chunk).rstrip()
+    last_lt = candidate.rfind("<")
+    last_gt = candidate.rfind(">")
+    if last_lt > last_gt and last_lt >= min_cut:
+        candidate = candidate[:last_lt].rstrip()
+    return f"{candidate}…"
+
+
+def _prompt_to_plain_text(prompt: str, *, max_chars: int = _PROMPT_PLAIN_MAX_CHARS) -> str:
+    """Strip Markdown noise from a full prompt while preserving code, <placeholders>, and line breaks."""
+    if not prompt:
+        return ""
+    text = prompt.replace("\r\n", "\n").replace("\r", "\n")
+    raw_lines = text.split("\n")
+    out_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for raw_line in raw_lines:
+        if in_fence:
+            close_match = _FENCE_CLOSE_RE.match(raw_line)
+            if close_match:
+                marker = close_match.group(1)
+                if marker[0] == fence_char and len(marker) >= fence_len:
+                    in_fence = False
+                    fence_char = ""
+                    fence_len = 0
+                    continue
+            out_lines.append(raw_line.rstrip())
+            continue
+
+        open_match = _FENCE_OPEN_RE.match(raw_line)
+        if open_match:
+            marker = open_match.group(1)
+            in_fence = True
+            fence_char = marker[0]
+            fence_len = len(marker)
+            continue
+
+        if not raw_line.strip():
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            continue
+
+        if _HR_RE.match(raw_line):
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            continue
+
+        line = _BLOCKQUOTE_PREFIX_RE.sub("", raw_line)
+        if not line.strip():
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            continue
+
+        heading_stripped = _HEADING_PREFIX_RE.sub("", line)
+        if heading_stripped != line:
+            line = _HEADING_TRAILING_RE.sub("", heading_stripped)
+            cleaned = " ".join(_strip_inline_markdown_line(line).split())
+            if cleaned:
+                out_lines.append(cleaned)
+            continue
+
+        ul_match = _UNORDERED_LIST_RE.match(line)
+        if ul_match:
+            indent, content = ul_match.group(1), ul_match.group(2)
+            cleaned = " ".join(_strip_inline_markdown_line(content).split())
+            if cleaned:
+                prefix = "  • " if len(indent.expandtabs(2)) >= 2 else "• "
+                out_lines.append(f"{prefix}{cleaned}")
+            continue
+
+        ol_match = _ORDERED_LIST_RE.match(line)
+        if ol_match:
+            indent, num, content = ol_match.group(1), ol_match.group(2), ol_match.group(3)
+            cleaned = " ".join(_strip_inline_markdown_line(content).split())
+            if cleaned:
+                prefix = f"  {num}. " if len(indent.expandtabs(2)) >= 2 else f"{num}. "
+                out_lines.append(f"{prefix}{cleaned}")
+            continue
+
+        cleaned = " ".join(_strip_inline_markdown_line(line).split())
+        if cleaned:
+            out_lines.append(cleaned)
+
+    while out_lines and out_lines[0] == "":
+        out_lines.pop(0)
+    while out_lines and out_lines[-1] == "":
+        out_lines.pop()
+
+    plain = "\n".join(out_lines)
+    return _truncate_clean(plain, max_chars)
+
+
+def _prompt_to_preview(plain_text: str, *, max_chars: int = _PROMPT_PREVIEW_MAX_CHARS) -> str:
+    """Build a compact single-line summary from already-cleaned plain prompt text."""
+    single_line = " ".join(plain_text.split())
+    return _truncate_clean(single_line, max_chars)
 
 
 def _utc_timestamp(offset_us: int = 0) -> str:
@@ -367,7 +662,7 @@ def question_page(
     query = visible_questions(db, user, course_id, reviewable=reviewable).with_only_columns(
         Question.id,
         Question.title,
-        func.substr(Question.prompt, 1, 240).label("prompt_raw"),
+        Question.prompt.label("prompt_raw"),
         Question.kind,
         Question.source_type,
         Question.status,
@@ -442,19 +737,22 @@ def question_page(
         page,
         size,
     )
-    items = [
-        {
-            **{k: v for k, v in row.items() if k != "prompt_raw"},
-            "prompt_preview": " ".join(str(row.get("prompt_raw") or "").split())[:160],
-            "difficulty": (row.get("difficulty") or ""),
-            "coding_type": (row.get("coding_type") or ""),
-            "usage": ("assessment" if row.get("usage") == "assessment" else ""),
-            "created_at": (row.get("created_at") or ""),
-            "chapter_ids": [],
-            "knowledge_point_titles": [],
-        }
-        for row in db.execute(window).mappings()
-    ]
+    items: list[dict] = []
+    for row in db.execute(window).mappings():
+        prompt_plain = _prompt_to_plain_text(str(row.get("prompt_raw") or ""))
+        items.append(
+            {
+                **{k: v for k, v in row.items() if k != "prompt_raw"},
+                "prompt_preview": _prompt_to_preview(prompt_plain),
+                "prompt_plain": prompt_plain,
+                "difficulty": (row.get("difficulty") or ""),
+                "coding_type": (row.get("coding_type") or ""),
+                "usage": ("assessment" if row.get("usage") == "assessment" else ""),
+                "created_at": (row.get("created_at") or ""),
+                "chapter_ids": [],
+                "knowledge_point_titles": [],
+            }
+        )
     by_id = {item["id"]: item for item in items}
     if by_id:
         usage_by_id = question_usages(db, instance_id, user, by_id)
@@ -523,7 +821,7 @@ def chapter_candidates(db, user, course_id, chapter_id):
         query = query.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
     query = query.with_only_columns(
             Question.id, Question.title, Question.kind, Question.status, Question.owner_id,
-            func.substr(Question.prompt, 1, 160).label("prompt_preview"),
+            Question.prompt.label("prompt_raw"),
             Question.source["difficulty"].as_string().label("difficulty"),
             (func.json_array_length(Question.samples) > 0).label("has_samples"),
             Question.source["coding_type"].as_string().label("coding_type"),
@@ -535,6 +833,8 @@ def chapter_candidates(db, user, course_id, chapter_id):
     for row in db.execute(links.order_by(Question.id, QuestionKnowledgePoint.knowledge_point_id)).mappings():
         if row.id not in by_id:
             candidate = dict(row)
+            prompt_raw = candidate.pop("prompt_raw", "")
+            candidate["prompt_preview"] = _prompt_to_preview(_prompt_to_plain_text(str(prompt_raw or "")))
             candidate["usage"] = "assessment" if candidate.get("usage") == "assessment" else ""
             del candidate["knowledge_point_id"]
             by_id[row.id] = dict(

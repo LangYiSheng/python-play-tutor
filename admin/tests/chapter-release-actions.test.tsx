@@ -102,7 +102,7 @@ it("aligns required counts with courseware + practices and publishes ready chapt
   expect(await screen.findByText(/必做 2（课件 1 · 练习 1）/)).toBeVisible();
   expect(screen.getByText(/测验 1/)).toBeVisible();
   expect(screen.getByText(/门槛 4★/)).toBeVisible();
-  expect(screen.getByText("备课已就绪（6/6）")).toBeVisible();
+  expect(screen.getByText("备课已就绪（6/6 类准备）")).toBeVisible();
 
   const openBtn = screen.getByRole("button", { name: "立即开放" });
   expect(openBtn).not.toHaveAttribute("title");
@@ -211,95 +211,168 @@ it("displays identical prep percentages and missing items across 备课与章节
     return jsonResp({});
   });
 
-  // 1) 备课与章节: Chapter 1 -> 83% (only missing 测验); Chapter 2 -> 17% (5 missing items)
+  // 1) 备课与章节: Chapter 1 -> 83% (5/6 类准备 · 1 项待办); Chapter 2 -> 17% (1/6 类准备 · 5 项待办)
   const studioView = render(
     <ChapterStudioPage courseId={10} classrooms={classrooms} defaultClassroomId={11} />,
   );
   const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
   expect(within(prepStrip).getByText("83%")).toBeVisible();
+  expect(within(prepStrip).getByText("已完成 5/6 类准备 · 1 项待办")).toBeVisible();
   expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
   expect(within(navRail).getByText("83%")).toBeVisible();
   expect(within(navRail).getByText("17%")).toBeVisible();
   studioView.unmount();
 
-  // 2) 章节安排 rows & 开放确认弹窗: exact same 83% & 17% and identical missing items
+  // 2) 章节安排 rows & 开放确认弹窗: exact same 83% (5/6) & 17% (1/6) and identical missing items
   render(<Teaching classroomId={11} courseId={10} />);
-  expect(await screen.findByText("备课 83%")).toBeVisible();
+  expect(await screen.findByText("备课 83%（5/6 类准备）· 1 项待办")).toBeVisible();
   expect(screen.getByText(/待补：缺测验/)).toBeVisible();
-  expect(screen.getByText("备课 17%")).toBeVisible();
+  expect(screen.getByText("备课 17%（1/6 类准备）· 5 项待办")).toBeVisible();
 
   const ch2Row = screen.getByText("第二章：数据结构").closest("tr") as HTMLElement;
   await user.click(within(ch2Row).getByRole("button", { name: "立即开放" }));
 
   const confirmDialog = await screen.findByRole("dialog", { name: /确认提前开放本章/ });
-  expect(within(confirmDialog).getByText(/当前备课完成度 17%（1\/6），仍有 5 项内容未备齐/)).toBeVisible();
-  expect(within(confirmDialog).getByText(/「第2讲\.pptx」尚未一键梳理/)).toBeVisible();
-  expect(within(confirmDialog).getByText(/「第2讲\.pptx」尚未生成配音/)).toBeVisible();
+  expect(
+    within(confirmDialog).getByText(/当前备课完成度 17%（已完成 1\/6 类准备），仍有 5 项待办未完成/),
+  ).toBeVisible();
+  const deckGroup = confirmDialog.querySelector('[data-prep-group="deck"]') as HTMLElement;
+  expect(deckGroup).not.toBeNull();
+  expect(within(deckGroup).getByText("第2讲.pptx")).toBeVisible();
+  expect(within(deckGroup).getByText("2 项待办")).toBeVisible();
+  expect(within(deckGroup).getByText(/尚未一键梳理/)).toBeVisible();
+  expect(within(deckGroup).getByText(/尚未生成配音/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未配置随堂测试/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建练习/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建测验/)).toBeVisible();
 });
 
-it("keeps accurate todo counts on multi-deck chapters without dedup loss, aligns no-deck math (1+5=6), and constrains narrow columns without orphan dots", async () => {
+it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck chapters, groups todos by deck / 上传课件后可处理, and stays consistent across all three views", async () => {
   const user = userEvent.setup();
-  vi.spyOn(api, "get").mockImplementation(async (path) => {
-    if (path.endsWith("/releases")) return [];
-    if (path.includes("/catalog")) {
-      return {
-        chapters: [
-          { id: 2, title: "第二章：数据结构与高阶容器综合应用实战", order_index: 2, owner_id: 1, boss_star_threshold: null },
-          { id: 4, title: "第四章：无课件章节", order_index: 4, owner_id: 1, boss_star_threshold: null },
-        ],
-        knowledge_points: [],
-        activities: [
-          { id: "p2", chapter_id: 2, title: "二章练习", kind: "practice", required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
-          { id: "p4", chapter_id: 4, title: "四章练习", kind: "practice", required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
-        ],
-        npcs: [],
-      };
-    }
-    if (path.includes("/materials")) {
-      return [
-        { id: 201, title: "2-1列表.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
-        { id: 202, title: "2-2字典.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
-      ];
-    }
-    if (path.includes("/videos")) {
-      return {
-        items: [
-          { material_id: 201, total_pages: 6, accepted_pages: 6, playable_pages: 0, inserted_exercise_count: 0 },
-          { material_id: 202, total_pages: 8, accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0 },
-        ],
-      };
-    }
-    if (path.includes("/material-tasks")) return { items: [] };
-    return [];
+  const classrooms = [
+    { id: 11, course_id: 9, name: "计科 1 班", teacher_id: 1, join_code: "CLS11", status: "active" as const },
+  ];
+  const catalogData = {
+    id: 9,
+    name: "Python 程序设计",
+    chapters: [
+      { id: 2, title: "第二章：数据结构与高阶容器综合应用实战", order_index: 2, owner_id: 1, boss_star_threshold: null },
+      { id: 4, title: "第四章：无课件章节", order_index: 4, owner_id: 1, boss_star_threshold: null },
+    ],
+    knowledge_points: [],
+    activities: [
+      { id: "p2", chapter_id: 2, title: "二章练习", kind: "practice" as const, required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
+      { id: "a2", chapter_id: 2, title: "二章测验", kind: "assessment" as const, required: true, published: true, npc_key: null, assistant_allowed: false, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
+      { id: "p4", chapter_id: 4, title: "四章练习", kind: "practice" as const, required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
+    ],
+    npcs: [],
+  };
+  const materialsData = [
+    { id: 201, title: "2-1列表.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
+    { id: 202, title: "2-2字典.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
+  ];
+  const videosData = {
+    ffmpeg_available: true,
+    chapters: [],
+    items: [
+      { material_id: 201, title: "2-1列表.pptx", kind: "presentation", source_type: "narrated_deck", status: "ready", chapter_ids: [2], total_pages: 6, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0, estimated_seconds: 0, size_bytes: 0, export: null, active_job: null, media_url: null },
+      { material_id: 202, title: "2-2字典.pptx", kind: "presentation", source_type: "narrated_deck", status: "ready", chapter_ids: [2], total_pages: 8, accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0, estimated_seconds: 0, size_bytes: 0, export: null, active_job: null, media_url: null },
+    ],
+  };
+
+  const jsonResp = (data: unknown) =>
+    new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/releases")) return jsonResp([]);
+    if (url.pathname.endsWith("/catalog")) return jsonResp(catalogData);
+    if (url.pathname.endsWith("/materials")) return jsonResp(materialsData);
+    if (url.pathname.endsWith("/course-studio/videos")) return jsonResp(videosData);
+    if (url.pathname.endsWith("/material-tasks")) return jsonResp({ items: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return jsonResp({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return jsonResp([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return jsonResp({ jobs: [] });
+    if (url.pathname.endsWith("/content-review/summary")) return jsonResp({ material_count: 0, question_count: 0 });
+    return jsonResp({});
   });
 
+  // 1) ChapterStudioPage (备课与章节): multi-deck 50% (3/6 类准备 · 5 项待办) grouped by courseware name, then switch to no-deck ch4
+  const studioView = render(
+    <ChapterStudioPage courseId={9} classrooms={classrooms} defaultClassroomId={11} />,
+  );
+  const studioPrep = await screen.findByRole("region", { name: "本章备课度" });
+  expect(within(studioPrep).getByText("50%")).toBeVisible();
+  expect(within(studioPrep).getByText("已完成 3/6 类准备 · 5 项待办")).toBeVisible();
+  expect(within(studioPrep).getByText("1/4 类 · 5 项待办")).toBeVisible();
+  const studioDeckGroups = studioPrep.querySelectorAll('[data-prep-group="deck"]');
+  expect(studioDeckGroups).toHaveLength(2);
+  expect(within(studioDeckGroups[0] as HTMLElement).getByText("2-1列表.pptx")).toBeVisible();
+  expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未一键梳理")).toBeVisible();
+  expect(within(studioDeckGroups[0] as HTMLElement).getByText("尚未生成配音")).toBeVisible();
+  expect(within(studioDeckGroups[1] as HTMLElement).getByText("2-2字典.pptx")).toBeVisible();
+  expect(within(studioDeckGroups[1] as HTMLElement).getByText("有 4 页讲稿待审校")).toBeVisible();
+  expect(within(studioDeckGroups[1] as HTMLElement).getByText("尚未生成配音")).toBeVisible();
+
+  // Switch to Chapter 4 (no deck): 17% (1/6 类准备 · 5 项待办) separates 上传课件后可处理 group
+  const navRail = screen.getByRole("complementary", { name: "章节目录" });
+  await user.click(within(navRail).getByRole("button", { name: "第四章：无课件章节" }));
+  await screen.findByRole("heading", { level: 2, name: "第四章：无课件章节" });
+  const ch4StudioPrep = screen.getByRole("region", { name: "本章备课度" });
+  expect(within(ch4StudioPrep).getByText("已完成 1/6 类准备 · 5 项待办")).toBeVisible();
+  expect(within(ch4StudioPrep).getByText("尚未导入本章 PPT / PDF 课件")).toBeVisible();
+  const waitingGroup = ch4StudioPrep.querySelector('[data-prep-group="waiting-deck"]') as HTMLElement;
+  expect(waitingGroup).not.toBeNull();
+  expect(within(waitingGroup).getByText("上传课件后可处理")).toBeVisible();
+  expect(within(waitingGroup).getByText("尚未一键梳理讲稿")).toBeVisible();
+  expect(within(waitingGroup).getByText("尚未生成逐页配音")).toBeVisible();
+  expect(within(waitingGroup).getByText("尚未配置随堂测试")).toBeVisible();
+  studioView.unmount();
+
+  // 2) Teaching (章节安排 rows + 开放确认弹窗): exact same 3/6 & 1/6 units and grouped details
   render(<Teaching classroomId={11} courseId={9} />);
 
   // Column width constraints for 1280x800 narrow layout
   expect(await screen.findByRole("columnheader", { name: "章节" })).toHaveClass("max-w-[210px]");
   expect(screen.getByRole("columnheader", { name: "内容摘要" })).toHaveClass("min-w-[220px]");
 
-  // Chapter 2 (2 decks): 5 actual todos (讲稿待审 + 配音未完×2 + 未配随堂测 + 缺测验) -> displays 等 5 项 (NOT 等 4 项), no leading "· 待补"
+  // Chapter 2 (2 decks): 50% (3/6 类准备) · 5 项待办, no leading orphan dot
   const ch2Row = screen.getByText("第二章：数据结构与高阶容器综合应用实战").closest("tr") as HTMLElement;
-  expect(await within(ch2Row).findByText(/待补：.*等 5 项/)).toBeVisible();
-  expect(within(ch2Row).queryByText(/等 4 项/)).not.toBeInTheDocument();
+  expect(await within(ch2Row).findByText("备课 50%（3/6 类准备）· 5 项待办")).toBeVisible();
+  expect(within(ch2Row).getByText(/待补：.*等 5 项/)).toBeVisible();
   expect(within(ch2Row).queryByText(/^·\s*待补/)).not.toBeInTheDocument();
 
-  // Chapter 4 (0 decks + 1 published practice): 1/6 = 17% and 5 todos -> 1 + 5 = 6
+  await user.click(within(ch2Row).getByRole("button", { name: "立即开放" }));
+  const ch2Dialog = await screen.findByRole("dialog", { name: /确认提前开放本章/ });
+  expect(
+    within(ch2Dialog).getByText(/当前备课完成度 50%（已完成 3\/6 类准备），仍有 5 项待办未完成/),
+  ).toBeVisible();
+  const dialogDeckGroups = ch2Dialog.querySelectorAll('[data-prep-group="deck"]');
+  expect(dialogDeckGroups).toHaveLength(2);
+  expect(within(dialogDeckGroups[0] as HTMLElement).getByText("2-1列表.pptx")).toBeVisible();
+  expect(within(dialogDeckGroups[1] as HTMLElement).getByText("2-2字典.pptx")).toBeVisible();
+  await user.click(within(ch2Dialog).getByRole("button", { name: "取消" }));
+
+  // Chapter 4 (0 decks + 1 published practice): 17% (1/6 类准备) · 5 项待办
   const ch4Row = screen.getByText("第四章：无课件章节").closest("tr") as HTMLElement;
-  expect(within(ch4Row).getByText("备课 17%")).toBeVisible();
-  expect(within(ch4Row).getByText(/待补：.*等 5 项/)).toBeVisible();
+  expect(within(ch4Row).getByText("备课 17%（1/6 类准备）· 5 项待办")).toBeVisible();
+  expect(within(ch4Row).getByText(/待补：缺课件、缺测验（另 3 项上传课件后可处理）/)).toBeVisible();
   await user.click(within(ch4Row).getByRole("button", { name: "立即开放" }));
 
   const ch4Dialog = await screen.findByRole("dialog", { name: /确认提前开放本章/ });
-  expect(within(ch4Dialog).getByText(/当前备课完成度 17%（1\/6），仍有 5 项内容未备齐/)).toBeVisible();
+  expect(
+    within(ch4Dialog).getByText(/当前备课完成度 17%（已完成 1\/6 类准备），仍有 5 项待办未完成/),
+  ).toBeVisible();
   expect(within(ch4Dialog).getByText(/尚未导入本章 PPT \/ PDF 课件/)).toBeVisible();
-  expect(within(ch4Dialog).getByText(/尚未一键梳理讲稿（需先导入课件）/)).toBeVisible();
-  expect(within(ch4Dialog).getByText(/尚未生成逐页配音（需先导入课件）/)).toBeVisible();
-  expect(within(ch4Dialog).getByText(/尚未配置随堂测试（需先导入课件）/)).toBeVisible();
+  const dialogWaitingGroup = ch4Dialog.querySelector('[data-prep-group="waiting-deck"]') as HTMLElement;
+  expect(dialogWaitingGroup).not.toBeNull();
+  expect(within(dialogWaitingGroup).getByText("上传课件后可处理")).toBeVisible();
+  expect(within(dialogWaitingGroup).getByText(/尚未一键梳理讲稿/)).toBeVisible();
+  expect(within(dialogWaitingGroup).getByText(/尚未生成逐页配音/)).toBeVisible();
+  expect(within(dialogWaitingGroup).getByText(/尚未配置随堂测试/)).toBeVisible();
   expect(within(ch4Dialog).getByText(/本章尚未创建测验/)).toBeVisible();
 });

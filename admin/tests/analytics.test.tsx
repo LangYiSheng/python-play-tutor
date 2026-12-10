@@ -1518,7 +1518,7 @@ describe("learning analytics pages", () => {
     expect(belowIndicator.className).not.toContain("bg-(--chart-4)");
 
     // Open 未达门槛生 (0 submissions, 1 chapter) -> auto-selects 章节任务 tab and renders clean 0 / 3★
-    await user.click(screen.getByRole("button", { name: /未达门槛生/ }));
+    await user.click(screen.getByRole("button", { name: /未达门槛生.*20260002/ }));
     const recordSheet = await screen.findByRole("dialog");
     expect(recordSheet.className).toContain("overflow-hidden");
     const recordCloseBtn = within(recordSheet).getByRole("button", { name: "关闭抽屉" });
@@ -1533,9 +1533,216 @@ describe("learning analytics pages", () => {
     await user.click(recordCloseBtn);
 
     // Open 已提交生 -> 解答错误 badge uses soft rose semantic classes
-    await user.click(screen.getByRole("button", { name: /已提交生/ }));
+    await user.click(screen.getByRole("button", { name: /已提交生.*20260001/ }));
     const subSheet = await screen.findByRole("dialog");
     const wrongBadge = await within(subSheet).findByText("解答错误");
     expect(wrongBadge.className).toContain("rose");
+  });
+
+  it("prioritizes 未发布 and 章节未开放 teaching states in task list, matrix, and drawer without counting 未开始, and adds contextual aria-label on matrix cells", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 4,
+          open_chapters: 1,
+          students: [
+            { id: 1, student_id: "20260001", name: "张同学", enrolled: true },
+            { id: 2, student_id: "20260002", name: "李同学", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "ch1-prac",
+              title: "第一章变量练习",
+              chapter: "第一章 变量",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "objective",
+              task_role: "required",
+              required: true,
+              chapter_threshold_stars: 2,
+              material_titles: {},
+              published: true,
+              opened: true,
+              completed: 1,
+              in_progress: 0,
+              results: {
+                1: { completed: true, stars: 3, max_stars: 3 },
+              },
+            },
+            {
+              id: "ch4-draft-prac",
+              title: "第四章草稿练习",
+              chapter: "第四章 函数",
+              chapter_id: 4,
+              chapter_order: 4,
+              kind: "objective",
+              task_role: "required",
+              required: true,
+              material_titles: {},
+              published: false,
+              opened: false,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+            {
+              id: "ch4-exam",
+              title: "第四章单元测验",
+              chapter: "第四章 函数",
+              chapter_id: 4,
+              chapter_order: 4,
+              kind: "assessment",
+              task_role: "boss",
+              required: true,
+              material_titles: {},
+              published: true,
+              opened: false,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+            {
+              id: "reading:4:40",
+              title: "第四章函数讲义",
+              chapter: "第四章 函数",
+              chapter_id: 4,
+              chapter_order: 4,
+              kind: "reading",
+              material_kind: "pdf",
+              task_role: "required",
+              required: true,
+              material_titles: { 40: "第四章函数讲义" },
+              opened: false,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<TaskDetailsPage classroomId={9} />);
+
+    // Switch to 任务列表
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
+
+    const rows = screen.getAllByRole("row");
+    // Row 1: open task still shows normal completion and 未开始 1
+    expect(within(rows[1]!).getByText("已开放")).toBeVisible();
+    expect(within(rows[1]!).getByText("1 / 2 人完成（50%）")).toBeVisible();
+    expect(within(rows[1]!).getByText(/未开始 1/)).toBeVisible();
+
+    // Row 2: draft practice shows neutral dashed 未发布 badge & 未发布 · 学生暂不可见 (never 0/2 or 未开始)
+    const draftBadge = within(rows[2]!).getByText("未发布");
+    expect(draftBadge).toBeVisible();
+    expect(draftBadge).toHaveAttribute("data-variant", "outline");
+    expect(draftBadge.className).toContain("border-dashed");
+    expect(draftBadge.className).not.toMatch(/bg-destructive|text-destructive|amber|red|rose|orange/);
+    expect(within(rows[2]!).getByText("未发布 · 学生暂不可见")).toBeVisible();
+    expect(rows[2]!.textContent).not.toContain("0 / 2");
+    expect(rows[2]!.textContent).not.toContain("未开始");
+
+    // Row 3: published assessment in unopened chapter shows 章节未开放 & 章节未开放 · 学生暂不可见
+    const closedExamBadge = within(rows[3]!).getByText("章节未开放");
+    expect(closedExamBadge).toBeVisible();
+    expect(closedExamBadge).toHaveAttribute("data-variant", "secondary");
+    expect(closedExamBadge.className).not.toMatch(/bg-destructive|text-destructive|amber|red|rose|orange/);
+    expect(within(rows[3]!).getByText("章节未开放 · 学生暂不可见")).toBeVisible();
+    expect(rows[3]!.textContent).not.toContain("0 / 2");
+    expect(rows[3]!.textContent).not.toContain("未开始");
+
+    // Row 4: reading material in unopened chapter shows 章节未开放 & 章节未开放 · 学生暂不可见
+    expect(within(rows[4]!).getByText("章节未开放")).toBeVisible();
+    expect(within(rows[4]!).getByText("章节未开放 · 学生暂不可见")).toBeVisible();
+    expect(rows[4]!.textContent).not.toContain("未开始");
+
+    // Filter by 教学状态 -> 未发布 shows only draft practice
+    await user.click(screen.getByRole("combobox", { name: "教学状态" }));
+    await user.click(await screen.findByRole("option", { name: "未发布" }));
+    expect(screen.getByText("第四章草稿练习")).toBeVisible();
+    expect(screen.queryByText("第一章变量练习")).not.toBeInTheDocument();
+    expect(screen.queryByText("第四章单元测验")).not.toBeInTheDocument();
+
+    // Open task drawer on draft practice -> shows 未发布 · 学生暂不可见 & 未完成 (0), never 未开始
+    await user.click(screen.getByRole("button", { name: /查看学生/ }));
+    const draftSheet = await screen.findByRole("dialog");
+    expect(within(draftSheet).getByText(/未发布 · 学生暂不可见/)).toBeVisible();
+    expect(within(draftSheet).getByRole("tab", { name: "未完成 (0)" })).toBeVisible();
+    expect(within(draftSheet).getAllByText("学生暂不可见")).toHaveLength(2);
+    expect(draftSheet.textContent).not.toContain("未开始");
+    await user.click(within(draftSheet).getByRole("button", { name: "关闭抽屉" }));
+
+    // Switch to 学生矩阵 (view tab switch resets filters)
+    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
+
+    // Matrix cell buttons have contextual aria-label: `${student.name} · ${task.title} · ${statusLabel}`
+    expect(
+      await screen.findByRole("button", { name: "张同学 · 第一章变量练习 · 3/3★" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "李同学 · 第一章变量练习 · 未开始" }),
+    ).toBeVisible();
+
+    const draftCellBtn = screen.getByRole("button", {
+      name: "张同学 · 第四章草稿练习 · 未发布",
+    });
+    expect(draftCellBtn).toBeVisible();
+    expect(within(draftCellBtn).getByText("未发布").className).toContain("border-dashed");
+    expect(
+      screen.getByRole("button", { name: "李同学 · 第四章草稿练习 · 未发布" }),
+    ).toBeVisible();
+
+    const closedExamCellBtn = screen.getByRole("button", {
+      name: "张同学 · 第四章单元测验 · 章节未开放",
+    });
+    expect(closedExamCellBtn).toBeVisible();
+    expect(within(closedExamCellBtn).getByText("章节未开放")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "张同学 · 第四章函数讲义 · 章节未开放" }),
+    ).toBeVisible();
+
+    // Filtering lagging students ("仅看有未完成必做") excludes 张同学 because draft & unopened chapter tasks don't count!
+    await user.click(screen.getByRole("combobox", { name: "学生督学筛选" }));
+    await user.click(await screen.findByRole("option", { name: "仅看有未完成必做" }));
+    expect(screen.queryByRole("button", { name: /张同学.*20260001/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /李同学.*20260002/ })).toBeVisible();
+  });
+
+  it("reports 0 未开始 and 0 进行中 on overview when no tasks are open yet", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 1,
+          open_chapters: 0,
+          students: [{ id: 1, student_id: "20260001", name: "张同学", enrolled: true }],
+          activities: [
+            {
+              id: "ch1-draft",
+              title: "第一章草稿练习",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "objective",
+              task_role: "required",
+              required: true,
+              material_titles: {},
+              published: false,
+              opened: false,
+              completed: 0,
+              in_progress: 0,
+              results: {},
+            },
+          ],
+        }),
+      ),
+    );
+
+    render(<TaskDetailsPage classroomId={9} />);
+    expect(await screen.findByText("0 人全通")).toBeVisible();
+    expect(screen.getByText("进行中 0 · 未开始 0")).toBeVisible();
   });
 });

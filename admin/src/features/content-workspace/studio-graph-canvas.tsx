@@ -40,8 +40,11 @@ interface GraphSceneLayerProps {
   renderScale: number;
   selectedId: string;
   hoveredId: string;
+  focusedId: string;
   onHoverNode: (id: string) => void;
   onLeaveNode: (id: string) => void;
+  onFocusNode: (id: string) => void;
+  onBlurNode: (id: string) => void;
   onClickNode: (node: GNode) => void;
   onKeySelectNode: (node: GNode) => void;
 }
@@ -52,11 +55,16 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
   renderScale,
   selectedId,
   hoveredId,
+  focusedId,
   onHoverNode,
   onLeaveNode,
+  onFocusNode,
+  onBlurNode,
   onClickNode,
   onKeySelectNode,
 }: GraphSceneLayerProps) {
+  const nodeRefs = useRef<Map<string, SVGGElement>>(new Map());
+
   const focusIds = useMemo(() => {
     const out = new Set<string>();
     const addAncestors = (start: GNode | null) => {
@@ -66,40 +74,45 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
         cur = cur.parent;
       }
     };
-    const sel = layout.nodes.find((n) => n.id === selectedId) ?? null;
-    const hov = layout.nodes.find((n) => n.id === hoveredId) ?? null;
-    if (sel) addAncestors(sel);
-    if (hov) {
-      addAncestors(hov);
+    const addBranch = (target: GNode | null) => {
+      if (!target) return;
+      addAncestors(target);
       const addSub = (cur: GNode) => {
         out.add(cur.id);
         for (const c of cur.children) addSub(c);
       };
-      addSub(hov);
-    }
+      addSub(target);
+    };
+    const sel = layout.nodes.find((n) => n.id === selectedId) ?? null;
+    const hov = layout.nodes.find((n) => n.id === hoveredId) ?? null;
+    const foc = layout.nodes.find((n) => n.id === focusedId) ?? null;
+    if (sel) addAncestors(sel);
+    addBranch(hov);
+    addBranch(foc);
     return out;
-  }, [layout.nodes, selectedId, hoveredId]);
+  }, [layout.nodes, selectedId, hoveredId, focusedId]);
 
   const edges = useMemo(
     () => layout.nodes.filter((n) => n.parent),
     [layout.nodes],
   );
 
-  const hasFocus = Boolean(selectedId || hoveredId);
+  const hasFocus = focusIds.size > 0;
   const labelScales = useMemo(
     () => (mode === "radial" ? computeRadialLabelScales(renderScale) : null),
     [mode, renderScale],
   );
-  const orderedNodes = useMemo(() => {
-    if (mode !== "radial" || !hasFocus) return layout.nodes;
-    const background: GNode[] = [];
-    const focused: GNode[] = [];
-    for (const node of layout.nodes) {
-      if (focusIds.has(node.id)) focused.push(node);
-      else background.push(node);
-    }
-    return [...background, ...focused];
-  }, [layout.nodes, mode, hasFocus, focusIds]);
+
+  const focusNodeAt = useCallback(
+    (index: number) => {
+      const count = layout.nodes.length;
+      if (count === 0) return;
+      const target = layout.nodes[((index % count) + count) % count];
+      if (!target) return;
+      nodeRefs.current.get(target.id)?.focus();
+    },
+    [layout.nodes],
+  );
 
   return (
     <>
@@ -124,7 +137,7 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
       </g>
 
       <g className="lg-nodes">
-        {orderedNodes.map((n) => {
+        {layout.nodes.map((n, idx) => {
           const isSelected = n.id === selectedId;
           const isPath = focusIds.has(n.id);
           const isDim = hasFocus && !isPath;
@@ -143,6 +156,22 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
               e.preventDefault();
               e.stopPropagation();
               onKeySelectNode(n);
+            } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+              e.preventDefault();
+              e.stopPropagation();
+              focusNodeAt(idx + 1);
+            } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+              e.preventDefault();
+              e.stopPropagation();
+              focusNodeAt(idx - 1);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              e.stopPropagation();
+              focusNodeAt(0);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              e.stopPropagation();
+              focusNodeAt(layout.nodes.length - 1);
             }
           };
 
@@ -166,6 +195,11 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
           return (
             <g
               key={n.id}
+              ref={(el) => {
+                if (el) nodeRefs.current.set(n.id, el);
+                else nodeRefs.current.delete(n.id);
+              }}
+              data-node-id={n.id}
               tabIndex={0}
               role="button"
               aria-label={n.full}
@@ -174,8 +208,8 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
               style={{ "--node-color": n.color } as CSSProperties}
               onPointerEnter={() => onHoverNode(n.id)}
               onPointerLeave={() => onLeaveNode(n.id)}
-              onFocus={() => onHoverNode(n.id)}
-              onBlur={() => onLeaveNode(n.id)}
+              onFocus={() => onFocusNode(n.id)}
+              onBlur={() => onBlurNode(n.id)}
               onKeyDown={handleKeyDown}
               onClick={(e) => {
                 e.stopPropagation();
@@ -369,6 +403,7 @@ export function StudioGraphCanvas({
 
   const [grabbing, setGrabbing] = useState(false);
   const [hoveredId, setHoveredId] = useState("");
+  const [focusedId, setFocusedId] = useState("");
   const [box, setBox] = useState<ViewBox>(INITIAL_BOX);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -574,12 +609,26 @@ export function StudioGraphCanvas({
     }
   };
 
+  useEffect(() => {
+    setHoveredId("");
+    setFocusedId("");
+  }, [root, mode]);
+
   const handleHoverNode = useCallback((id: string) => {
     setHoveredId(id);
   }, []);
 
   const handleLeaveNode = useCallback((id: string) => {
     setHoveredId((prev) => (prev === id ? "" : prev));
+  }, []);
+
+  const handleFocusNode = useCallback((id: string) => {
+    setHoveredId("");
+    setFocusedId(id);
+  }, []);
+
+  const handleBlurNode = useCallback((id: string) => {
+    setFocusedId((prev) => (prev === id ? "" : prev));
   }, []);
 
   const handleClickNode = useCallback((node: GNode) => {
@@ -627,8 +676,11 @@ export function StudioGraphCanvas({
           renderScale={renderScale}
           selectedId={selectedId}
           hoveredId={hoveredId}
+          focusedId={focusedId}
           onHoverNode={handleHoverNode}
           onLeaveNode={handleLeaveNode}
+          onFocusNode={handleFocusNode}
+          onBlurNode={handleBlurNode}
           onClickNode={handleClickNode}
           onKeySelectNode={handleKeySelectNode}
         />

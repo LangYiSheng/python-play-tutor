@@ -183,7 +183,9 @@ import type { ChapterMapThemeId } from "../../../../shared/world/chapterMap/type
 import { ChapterNavRail } from "./chapter-nav-rail";
 import {
   computeChapterPrepSummary,
+  formatPrepProgressSummary,
   getDeckVideoStatus,
+  groupChapterPrepTodos,
   type ChapterPrepSummary,
   type ChapterPrepTodoItem,
 } from "./chapter-prep-summary";
@@ -402,6 +404,21 @@ function inlineQuestionCountOf(task: ChapterMaterialTask): number {
   const count = task.inline_question_count ?? task.inline_exercise_count;
   if (typeof count === "number" && count > 0) return count;
   return task.has_inline_exercises ? 1 : 0;
+}
+
+function getPrepTodoActionIcon(todo: ChapterPrepTodoItem) {
+  if (todo.actionKind === "upload_deck") return Upload;
+  if (todo.actionKind === "open_deck_script") {
+    return todo.actionLabel?.includes("配音") ? Mic : Pencil;
+  }
+  if (todo.actionKind === "open_deck_inserted") return ListTodo;
+  if (todo.actionKind === "create_practice" || todo.actionKind === "create_assessment") {
+    return Plus;
+  }
+  if (todo.actionKind === "publish_activity") return Send;
+  if (todo.actionKind === "open_jobs") return RefreshCw;
+  if (todo.actionKind === "open_release") return CalendarDays;
+  return ArrowRight;
 }
 
 function resolveChapterMapVisual(chapter: Chapter) {
@@ -3492,11 +3509,17 @@ function ChapterStudioInner({
   const ActiveRefReleaseIcon = activeChapterRefMeta?.icon;
 
   const activeMapVisual = activeChapter ? resolveChapterMapVisual(activeChapter) : null;
-  const visibleTodos = prepSummary
-    ? prepShowAll
-      ? prepSummary.todos
-      : prepSummary.todos.slice(0, 5)
-    : [];
+  const groupedPrepTodos = prepSummary ? groupChapterPrepTodos(prepSummary.todos) : [];
+  const visiblePrepEntries = prepShowAll
+    ? groupedPrepTodos
+    : groupedPrepTodos.slice(0, 5);
+  const hiddenPrepTodoCount =
+    prepShowAll || groupedPrepTodos.length <= 5
+      ? 0
+      : groupedPrepTodos.slice(5).reduce((sum, entry) => {
+          if (entry.kind === "item") return sum + 1;
+          return sum + entry.items.length;
+        }, 0);
   const stageNameMap: Record<1 | 2 | 3, string> = {
     1: "课件准备",
     2: "练习与测验",
@@ -4014,8 +4037,8 @@ function ChapterStudioInner({
                                       : st.key === 3
                                         ? "未开放"
                                         : st.todoCount > 0
-                                          ? `${st.todoCount} 待办`
-                                          : `${st.passed}/${st.total}`}
+                                          ? `${st.passed}/${st.total} 类 · ${st.todoCount} 项待办`
+                                          : `${st.passed}/${st.total} 类`}
                                   </span>
                                 </span>
                               </button>
@@ -4024,21 +4047,26 @@ function ChapterStudioInner({
                         </div>
 
                         <div
-                          className="flex items-baseline gap-1.5"
-                          title="按 6 项核心备课步骤实时计算（课件导入、一键梳理、配音、随堂测试、练习、测验），不含班级开放状态"
+                          className="flex flex-col items-end gap-0.5"
+                          title="按 6 类核心备课准备实时计算（课件导入、讲稿梳理、配音、随堂测试、练习、测验），不含班级开放状态"
                         >
-                          <strong
-                            className={cn(
-                              "text-3xl leading-none font-bold tracking-tight tabular-nums",
-                              prepSummary.percent === 100
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-foreground",
-                            )}
-                          >
-                            {prepSummary.percent}%
-                          </strong>
-                          <span className="text-xs font-medium text-muted-foreground">
-                            本章备课度
+                          <div className="flex items-baseline gap-1.5">
+                            <strong
+                              className={cn(
+                                "text-3xl leading-none font-bold tracking-tight tabular-nums",
+                                prepSummary.percent === 100
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-foreground",
+                              )}
+                            >
+                              {prepSummary.percent}%
+                            </strong>
+                            <span className="text-xs font-medium text-muted-foreground">
+                              本章备课度
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatPrepProgressSummary(prepSummary)}
                           </span>
                         </div>
                       </div>
@@ -4049,8 +4077,8 @@ function ChapterStudioInner({
                             <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                             <span>
                               {prepSummary.releaseReady
-                                ? `本章备课已就绪（${prepSummary.doneCount}/${prepSummary.totalCount}），且参考班已配置开放安排。`
-                                : `本章备课已就绪（${prepSummary.doneCount}/${prepSummary.totalCount}）。`}
+                                ? `本章备课已就绪（已完成 ${prepSummary.doneCount}/${prepSummary.totalCount} 类准备），且参考班已配置开放安排。`
+                                : `本章备课已就绪（已完成 ${prepSummary.doneCount}/${prepSummary.totalCount} 类准备）。`}
                             </span>
                           </span>
                           {!prepSummary.releaseReady && prepSummary.releaseTodo && (
@@ -4076,27 +4104,141 @@ function ChapterStudioInner({
                       ) : (
                         <div className="space-y-1">
                           <ul className="divide-y divide-border/70 border-t border-border/70">
-                            {visibleTodos.map((todo) => {
-                              const ActionIcon =
-                                todo.actionKind === "upload_deck"
-                                  ? Upload
-                                  : todo.actionKind === "open_deck_script"
-                                    ? todo.actionLabel?.includes("配音")
-                                      ? Mic
-                                      : Pencil
-                                    : todo.actionKind === "open_deck_inserted"
-                                      ? ListTodo
-                                      : todo.actionKind === "create_practice" ||
-                                          todo.actionKind === "create_assessment"
-                                        ? Plus
-                                        : todo.actionKind === "publish_activity"
-                                          ? Send
-                                          : todo.actionKind === "open_jobs"
-                                            ? RefreshCw
-                                            : todo.actionKind === "open_release"
-                                              ? CalendarDays
-                                              : ArrowRight;
+                            {visiblePrepEntries.map((entry) => {
+                              if (entry.kind === "deck_group") {
+                                return (
+                                  <li
+                                    key={entry.key}
+                                    data-prep-group="deck"
+                                    className="space-y-1.5 px-1 py-2.5 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span
+                                          className={cn(
+                                            "size-2 shrink-0 rounded-full",
+                                            entry.level === "danger"
+                                              ? "bg-destructive"
+                                              : entry.level === "warn"
+                                                ? "bg-amber-500"
+                                                : "bg-sky-500",
+                                          )}
+                                          aria-hidden="true"
+                                        />
+                                        <Presentation
+                                          className="size-3.5 shrink-0 text-muted-foreground"
+                                          aria-hidden="true"
+                                        />
+                                        <span
+                                          className="truncate font-semibold text-foreground"
+                                          title={entry.materialTitle}
+                                        >
+                                          {entry.materialTitle}
+                                        </span>
+                                        <Badge
+                                          variant="secondary"
+                                          className="h-4.5 px-1.5 text-[10px] font-normal tabular-nums"
+                                        >
+                                          {entry.items.length} 项待办
+                                        </Badge>
+                                      </div>
+                                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                                        {stageNameMap[entry.stage]}
+                                        {entry.level === "danger" ? " · 异常" : ""}
+                                      </span>
+                                    </div>
+                                    <ul className="ml-4 space-y-1 border-l border-border/70 pl-3">
+                                      {entry.items.map((todo) => {
+                                        const ActionIcon = getPrepTodoActionIcon(todo);
+                                        return (
+                                          <li
+                                            key={todo.key}
+                                            className="flex flex-wrap items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-muted/35"
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="font-medium text-foreground">
+                                                {todo.shortText ?? todo.text}
+                                              </div>
+                                              {todo.sub && (
+                                                <div className="text-[11px] text-muted-foreground">
+                                                  {todo.sub}
+                                                </div>
+                                              )}
+                                            </div>
+                                            {todo.actionKind && todo.actionLabel && (
+                                              <Button
+                                                type="button"
+                                                size="xs"
+                                                variant={
+                                                  todo.level === "danger"
+                                                    ? "destructive"
+                                                    : "outline"
+                                                }
+                                                onClick={() => handlePrepTodoAction(todo)}
+                                              >
+                                                <ActionIcon /> {todo.actionLabel}
+                                              </Button>
+                                            )}
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  </li>
+                                );
+                              }
 
+                              if (entry.kind === "waiting_deck_group") {
+                                return (
+                                  <li
+                                    key={entry.key}
+                                    data-prep-group="waiting-deck"
+                                    className="space-y-1.5 bg-muted/25 px-2.5 py-2 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <Badge
+                                          variant="secondary"
+                                          className="h-5 px-1.5 text-[11px] font-medium"
+                                        >
+                                          {entry.badgeLabel}
+                                        </Badge>
+                                        <span className="text-[11px] text-muted-foreground">
+                                          导入课件后即可依次完成以下 {entry.items.length} 项
+                                        </span>
+                                      </div>
+                                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                                        {stageNameMap[entry.stage]}
+                                      </span>
+                                    </div>
+                                    <ul className="space-y-1 pl-1">
+                                      {entry.items.map((todo) => (
+                                        <li
+                                          key={todo.key}
+                                          className="flex items-start gap-2 text-[11px]"
+                                        >
+                                          <span
+                                            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
+                                            aria-hidden="true"
+                                          />
+                                          <div className="min-w-0 flex-1">
+                                            <span className="font-medium text-foreground/85">
+                                              {todo.shortText ?? todo.text}
+                                            </span>
+                                            {todo.sub && (
+                                              <span className="ml-1.5 text-muted-foreground">
+                                                · {todo.sub}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </li>
+                                );
+                              }
+
+                              const todo = entry.item;
+                              const ActionIcon = getPrepTodoActionIcon(todo);
                               return (
                                 <li
                                   key={todo.key}
@@ -4143,7 +4285,7 @@ function ChapterStudioInner({
                               );
                             })}
                           </ul>
-                          {prepSummary.todos.length > 5 && (
+                          {groupedPrepTodos.length > 5 && (
                             <Button
                               type="button"
                               size="xs"
@@ -4155,7 +4297,7 @@ function ChapterStudioInner({
                               <span>
                                 {prepShowAll
                                   ? "收起待办"
-                                  : `展开其余 ${prepSummary.todos.length - 5} 条`}
+                                  : `展开其余 ${hiddenPrepTodoCount} 项待办`}
                               </span>
                             </Button>
                           )}

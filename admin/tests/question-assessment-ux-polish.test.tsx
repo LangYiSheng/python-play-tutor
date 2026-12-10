@@ -7,6 +7,7 @@ import { ExamEditor } from "../src/features/assessments/exam-editor";
 import { XuexitongDialog } from "../src/features/assessments/xuexitong-dialog";
 import { KnowledgePointPicker } from "../src/features/curriculum/knowledge-point-picker";
 import { QuestionDialog } from "../src/features/questions/editor-dialog";
+import { stripInlineMarkdown, toPlainPromptText } from "../src/features/questions/question-markdown";
 import { Questions } from "../src/features/questions/questions-page";
 import { useQuestionEditor } from "../src/features/questions/use-editor";
 import * as interactiveValidation from "../src/features/questions/validate-interactive";
@@ -284,6 +285,106 @@ describe("Round 3 UX polish — safe Markdown rendering & bank filter label", ()
     expect(table.textContent).not.toContain("```");
     expect(table.textContent).not.toContain("**");
     expect(table.querySelector("a")).toBeNull();
+  });
+
+  it("strips Markdown noise cleanly in long prompts and shows full multiline prompt_plain in Tooltip hover", async () => {
+    const rawPrompt = [
+      "请编写「多语言问候转换器」，读取语言代码与姓名 `<name>`：",
+      "- 当语言为 `zh` 时，输出 `你好, <name>!`",
+      "- 当语言为 `en` 时，输出 `Hi, <name>!`",
+      "* 当语言为 `fr` 时，输出 `Bonjour, <name>!`",
+      "```python",
+      "# 示例",
+      "print(2 ** 3)",
+      "```",
+      "注意 **大小写** 与 __空格__。",
+    ].join("\n");
+
+    const plain = toPlainPromptText(rawPrompt);
+    expect(plain).not.toContain("`");
+    expect(plain).not.toContain("```");
+    expect(plain).not.toContain("**大小写**");
+    expect(plain).not.toContain("__空格__");
+    expect(plain).toContain("• 当语言为 zh 时，输出 你好, <name>!");
+    expect(plain).toContain("• 当语言为 en 时，输出 Hi, <name>!");
+    expect(plain).toContain("• 当语言为 fr 时，输出 Bonjour, <name>!");
+    expect(plain).toContain("# 示例\nprint(2 ** 3)");
+    expect(plain).toContain("注意 大小写 与 空格。");
+
+    // Truncated legacy snippet with unclosed backtick and raw list dash never leaks stray ` or -
+    const brokenLegacy = "规则：\n- 输出 `你好, <name>!`\n- 输出 `Hi,";
+    const cleanedSingle = stripInlineMarkdown(brokenLegacy);
+    expect(cleanedSingle).not.toContain("`");
+    expect(cleanedSingle).not.toContain("- ");
+    expect(cleanedSingle).toContain("• 输出 你好, <name>!");
+    expect(cleanedSingle).toContain("• 输出 Hi,");
+
+    const serverPreview =
+      "请编写「多语言问候转换器」，读取语言代码与姓名 <name>： • 当语言为 zh 时，输出 你好, <name>! • 当语言为 en 时，输出 Hi, <name>! • 当语言为 fr 时，输出 Bonjour, <name>!";
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({ chapters: [{ id: 1, title: "第一章", order_index: 1, owner_id: 1 }] });
+      }
+      if (url.pathname.endsWith("/questions")) {
+        return json({
+          page: 1,
+          total: 2,
+          items: [
+            {
+              id: "q-greet-1",
+              title: "多语言问候转换器",
+              prompt_preview: serverPreview,
+              prompt_plain: plain,
+              kind: "python",
+              status: "ready",
+              source_type: "imported",
+              chapter_ids: [1],
+              knowledge_point_titles: ["条件分支"],
+            },
+            {
+              id: "q-legacy-2",
+              title: "旧格式兼容题",
+              prompt_preview: brokenLegacy,
+              kind: "python",
+              status: "ready",
+              source_type: "imported",
+              chapter_ids: [1],
+              knowledge_point_titles: [],
+            },
+          ],
+        });
+      }
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(<Questions courseId={9} status="all" onStatusChange={() => {}} clearPoint={() => {}} />);
+
+    const table = await screen.findByRole("table");
+    expect(table.textContent).not.toContain("`");
+    expect(table.textContent).not.toContain("- 输出");
+
+    const previews = table.querySelectorAll<HTMLElement>('[data-slot="question-prompt-preview"]');
+    expect(previews).toHaveLength(2);
+    const greetPreview = previews[0]!;
+    expect(greetPreview).not.toHaveAttribute("title");
+    expect(greetPreview.textContent).toContain("<name>");
+    expect(greetPreview.textContent).not.toContain("`");
+
+    // Focusing/hovering opens custom Tooltip with whitespace-pre-line showing full prompt_plain including 3rd output
+    await user.hover(greetPreview);
+    const tooltip = await screen.findByText(/Bonjour, <name>!/, {
+      selector: '[data-slot="tooltip-content"]',
+    });
+    expect(tooltip).toBeVisible();
+    expect(tooltip.className).toContain("whitespace-pre-line");
+    expect(tooltip.textContent).toContain("你好, <name>!");
+    expect(tooltip.textContent).toContain("Hi, <name>!");
+    expect(tooltip.textContent).toContain("Bonjour, <name>!");
+    expect(tooltip.textContent).not.toContain("`");
+    expect(tooltip.textContent).not.toContain("- 当语言");
   });
 
   it("renders safe Markdown for stem, options, answer, and explanation in ExamEditor without raw HTML execution", () => {

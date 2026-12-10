@@ -145,16 +145,131 @@ describe("PlatformRoles visual sprite grid picker & balanced preview stages", ()
     const options = within(radioGroup).getAllByRole("radio");
     expect(options).toHaveLength(32);
     expect(within(radioGroup).getByRole("radio", { name: "像素角色 3" })).toHaveAttribute("aria-checked", "true");
+    // Focus moves immediately onto the currently selected thumbnail without pressing Tab
+    expect(options[3]).toHaveFocus();
 
-    // Keyboard navigation selects next sprite and Escape closes only the grid without closing dialog
-    options[3].focus();
+    // Keyboard navigation (6-column stepping + Home/End) selects sprites while keeping grid open
     await user.keyboard("{ArrowRight}");
     expect(within(radioGroup).getByRole("radio", { name: "像素角色 4" })).toHaveAttribute("aria-checked", "true");
+    expect(options[4]).toHaveFocus();
     expect(pickerTrigger).toHaveTextContent("像素角色 4");
     expect(within(dialog).getByRole("button", { name: "保存" })).toBeEnabled();
 
+    await user.keyboard("{ArrowDown}");
+    expect(within(radioGroup).getByRole("radio", { name: "像素角色 10" })).toHaveAttribute("aria-checked", "true");
+    expect(options[10]).toHaveFocus();
+
+    await user.keyboard("{Home}");
+    expect(within(radioGroup).getByRole("radio", { name: "像素角色 0" })).toHaveAttribute("aria-checked", "true");
+    expect(options[0]).toHaveFocus();
+
+    await user.keyboard("{End}");
+    expect(within(radioGroup).getByRole("radio", { name: "像素角色 31" })).toHaveAttribute("aria-checked", "true");
+    expect(options[31]).toHaveFocus();
+
+    // Escape closes only the grid without closing dialog and restores focus to trigger
     await user.keyboard("{Escape}");
     expect(within(dialog).queryByRole("radiogroup", { name: "像素角色列表" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: /编辑教学角色/ })).toBeVisible();
+    expect(pickerTrigger).toHaveFocus();
+
+    // Re-open, select a sprite by clicking it -> closes grid and returns focus cleanly to trigger
+    await user.click(pickerTrigger);
+    const reopenedGroup = within(dialog).getByRole("radiogroup", { name: "像素角色列表" });
+    const reopenedOptions = within(reopenedGroup).getAllByRole("radio");
+    expect(reopenedOptions[31]).toHaveFocus();
+    await user.click(reopenedOptions[7]);
+    expect(within(dialog).queryByRole("radiogroup", { name: "像素角色列表" })).not.toBeInTheDocument();
+    expect(pickerTrigger).toHaveTextContent("像素角色 7");
+    expect(pickerTrigger).toHaveFocus();
+  });
+
+  it("smoothly scrolls the sprite picker panel and off-screen selected sprite into view above the fixed footer on 1280x800", async () => {
+    const sprites = Array.from({ length: 32 }, (_, idx) => ({
+      id: `sprite-${idx}`,
+      kind: "sprite" as const,
+      name: `像素角色 ${idx}`,
+      url: `/assets/sprites/char-${idx}.png`,
+      frame_width: 16,
+      frame_height: 20,
+    }));
+    const portraits = [
+      { id: "portrait-0", kind: "portrait" as const, name: "教授立绘", url: "/assets/portraits/prof.png" },
+    ];
+    const role = {
+      key: "professor",
+      revision: 1,
+      name: "陆教授",
+      persona: "严谨温和的教授",
+      portrait: portraits[0],
+      sprite: sprites[25],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          roles: [role],
+          assets: [...portraits, ...sprites],
+        }),
+      ),
+    );
+
+    const scrollerScrollTo = vi.fn();
+    const gridScrollTo = vi.fn();
+    const originalGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("dialog-scroll")) {
+        return { top: 140, bottom: 660, left: 280, right: 1000, width: 720, height: 520, x: 280, y: 140, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.id === "sprite-picker-panel") {
+        return { top: 610, bottom: 890, left: 296, right: 984, width: 688, height: 280, x: 296, y: 610, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.getAttribute("role") === "radiogroup") {
+        return { top: 646, bottom: 870, left: 308, right: 972, width: 664, height: 224, x: 308, y: 646, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.getAttribute("role") === "radio" && this.getAttribute("aria-label") === "像素角色 25") {
+        return { top: 960, bottom: 1036, left: 420, right: 520, width: 100, height: 76, x: 420, y: 960, toJSON: () => ({}) } as DOMRect;
+      }
+      return originalGetRect.call(this);
+    });
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, ...args: unknown[]) {
+      const options = args[0] as ScrollToOptions | undefined;
+      if (this.classList.contains("dialog-scroll")) {
+        scrollerScrollTo(options);
+      } else if (this.getAttribute("role") === "radiogroup") {
+        gridScrollTo(options);
+      } else if (originalScrollTo) {
+        (originalScrollTo as (...params: unknown[]) => void).apply(this, args);
+      }
+    };
+
+    try {
+      const user = userEvent.setup();
+      render(<PlatformRoles />);
+
+      await user.click(await screen.findByRole("button", { name: "编辑陆教授" }));
+      const dialog = await screen.findByRole("dialog", { name: /编辑教学角色/ });
+      const pickerTrigger = within(dialog).getByRole("button", { name: "选择像素角色" });
+      await user.click(pickerTrigger);
+
+      const radioGroup = within(dialog).getByRole("radiogroup", { name: "像素角色列表" });
+      const selectedOption = within(radioGroup).getByRole("radio", { name: "像素角色 25" });
+      expect(selectedOption).toHaveFocus();
+
+      // Dialog scroll container scrolls past panelRect.bottom (890) + safeBottomMargin (20) - scrollerRect.bottom (660) = 250
+      expect(scrollerScrollTo).toHaveBeenCalledWith({ top: 250, behavior: "smooth" });
+      // Inner grid scrolls off-screen sprite #25 into view
+      expect(gridScrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect((gridScrollTo.mock.calls[0][0] as ScrollToOptions).top).toBeGreaterThan(0);
+
+      // Clicking 收起 closes grid and returns focus to trigger
+      await user.click(within(dialog).getByRole("button", { name: "收起" }));
+      expect(within(dialog).queryByRole("radiogroup", { name: "像素角色列表" })).not.toBeInTheDocument();
+      expect(pickerTrigger).toHaveFocus();
+    } finally {
+      HTMLElement.prototype.scrollTo = originalScrollTo;
+    }
   });
 });

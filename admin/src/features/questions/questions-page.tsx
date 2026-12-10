@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
 import { api, errorMessage, scoped } from "@/lib/api";
@@ -74,7 +75,7 @@ import {
 } from "react";
 import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
-import { QuestionInlineMarkdown, stripInlineMarkdown } from "./question-markdown";
+import { QuestionInlineMarkdown, stripInlineMarkdown, toPlainPromptText } from "./question-markdown";
 import "./questions.css";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
 import { useQuestionEditor } from "./use-editor";
@@ -101,6 +102,7 @@ type QuestionRow = Pick<
   created_at?: string | null;
   prompt?: string | null;
   prompt_preview?: string | null;
+  prompt_plain?: string | null;
   stem_preview?: string | null;
   knowledge_point_titles?: string[] | null;
   source?: Record<string, unknown> | null;
@@ -1348,7 +1350,23 @@ export function Questions({
                 const fresh = isFreshQuestion(q, combinedRecentIds);
                 const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
-                const promptSnippet = (q.prompt_preview ?? q.stem_preview ?? q.prompt ?? "").trim();
+                const hasServerPlainPrompt =
+                  typeof q.prompt_plain === "string" && q.prompt_plain.trim().length > 0;
+                const rawPromptSnippet = (q.prompt_preview ?? q.stem_preview ?? q.prompt ?? "").trim();
+                const promptSnippet =
+                  hasServerPlainPrompt && typeof q.prompt_preview === "string"
+                    ? q.prompt_preview.trim()
+                    : rawPromptSnippet;
+                const promptHoverText = hasServerPlainPrompt
+                  ? q.prompt_plain!.trim()
+                  : toPlainPromptText(q.prompt ?? rawPromptSnippet);
+                const normalizedTitle = stripInlineMarkdown(q.title);
+                const showPromptSnippet =
+                  Boolean(promptSnippet)
+                  && (
+                    (promptSnippet !== q.title && stripInlineMarkdown(promptSnippet) !== normalizedTitle)
+                    || (Boolean(promptHoverText) && promptHoverText !== normalizedTitle)
+                  );
                 const { materialId, pageNo } = readRowSourcePage(q);
                 const kpTitles = Array.isArray(q.knowledge_point_titles)
                   ? q.knowledge_point_titles.filter(Boolean)
@@ -1410,13 +1428,43 @@ export function Questions({
                           </Badge>
                         )}
                       </div>
-                      {promptSnippet && promptSnippet !== q.title && (
-                        <p
-                          className="mt-0.5 line-clamp-1 truncate text-xs leading-5 text-muted-foreground"
-                          title={stripInlineMarkdown(promptSnippet)}
-                        >
-                          <QuestionInlineMarkdown text={promptSnippet} />
-                        </p>
+                      {showPromptSnippet && (
+                        promptHoverText ? (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <p
+                                  tabIndex={0}
+                                  data-slot="question-prompt-preview"
+                                  className="mt-0.5 truncate text-xs leading-5 text-muted-foreground focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
+                                />
+                              }
+                            >
+                              {hasServerPlainPrompt && typeof q.prompt_preview === "string" ? (
+                                promptSnippet
+                              ) : (
+                                <QuestionInlineMarkdown text={promptSnippet} />
+                              )}
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side="bottom"
+                              className="max-w-md max-h-72 overflow-y-auto whitespace-pre-line break-words text-left leading-relaxed"
+                            >
+                              {promptHoverText}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <p
+                            data-slot="question-prompt-preview"
+                            className="mt-0.5 truncate text-xs leading-5 text-muted-foreground"
+                          >
+                            {hasServerPlainPrompt && typeof q.prompt_preview === "string" ? (
+                              promptSnippet
+                            ) : (
+                              <QuestionInlineMarkdown text={promptSnippet} />
+                            )}
+                          </p>
+                        )
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         {q.source_type === "ai_generated" && (

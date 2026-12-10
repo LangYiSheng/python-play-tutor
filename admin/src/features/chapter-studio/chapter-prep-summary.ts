@@ -57,16 +57,142 @@ export type PrepActionKind =
 
 export type PrepTodoLevel = "danger" | "warn" | "info";
 
+export const WAITING_DECK_BADGE_LABEL = "上传课件后可处理";
+
 export interface ChapterPrepTodoItem {
   key: string;
   stage: 1 | 2 | 3;
   level: PrepTodoLevel;
   text: string;
+  shortText?: string;
   sub: string;
   actionKind?: PrepActionKind;
   actionLabel?: string;
   materialId?: number;
+  materialTitle?: string;
   activityId?: string;
+  requiresDeck?: boolean;
+}
+
+export type ChapterPrepTodoDisplayEntry =
+  | {
+      kind: "deck_group";
+      key: string;
+      materialId: number;
+      materialTitle: string;
+      stage: 1;
+      level: PrepTodoLevel;
+      items: ChapterPrepTodoItem[];
+    }
+  | {
+      kind: "waiting_deck_group";
+      key: "waiting-deck-group";
+      stage: 1;
+      level: PrepTodoLevel;
+      badgeLabel: string;
+      items: ChapterPrepTodoItem[];
+    }
+  | {
+      kind: "item";
+      key: string;
+      item: ChapterPrepTodoItem;
+    };
+
+export function formatPrepProgressSummary(
+  summary: Pick<ChapterPrepSummary, "doneCount" | "totalCount" | "todoCount">,
+): string {
+  if (summary.todoCount === 0 && summary.doneCount === summary.totalCount) {
+    return `已完成 ${summary.doneCount}/${summary.totalCount} 类准备 · 已就绪`;
+  }
+  return `已完成 ${summary.doneCount}/${summary.totalCount} 类准备 · ${summary.todoCount} 项待办`;
+}
+
+export function groupChapterPrepTodos(
+  todos: readonly ChapterPrepTodoItem[],
+): ChapterPrepTodoDisplayEntry[] {
+  const levelRank: Record<PrepTodoLevel, number> = {
+    danger: 0,
+    warn: 1,
+    info: 2,
+  };
+
+  const deckBuckets = new Map<number, ChapterPrepTodoItem[]>();
+  const waitingDeckItems: ChapterPrepTodoItem[] = [];
+  for (const todo of todos) {
+    if (todo.requiresDeck) {
+      waitingDeckItems.push(todo);
+    } else if (todo.materialId !== undefined && todo.materialTitle) {
+      const bucket = deckBuckets.get(todo.materialId);
+      if (bucket) bucket.push(todo);
+      else deckBuckets.set(todo.materialId, [todo]);
+    }
+  }
+
+  const distinctDeckCount = deckBuckets.size;
+  const groupedDeckIds = new Set<number>();
+  for (const [materialId, items] of deckBuckets) {
+    if (distinctDeckCount >= 2 || items.length >= 2) {
+      groupedDeckIds.add(materialId);
+    }
+  }
+
+  const emittedDeckIds = new Set<number>();
+  let emittedWaitingDeck = false;
+  const entries: ChapterPrepTodoDisplayEntry[] = [];
+
+  for (const todo of todos) {
+    if (todo.requiresDeck) {
+      if (!emittedWaitingDeck) {
+        emittedWaitingDeck = true;
+        const highestLevel = waitingDeckItems.reduce<PrepTodoLevel>(
+          (acc, item) => (levelRank[item.level] < levelRank[acc] ? item.level : acc),
+          waitingDeckItems[0].level,
+        );
+        entries.push({
+          kind: "waiting_deck_group",
+          key: "waiting-deck-group",
+          stage: 1,
+          level: highestLevel,
+          badgeLabel: WAITING_DECK_BADGE_LABEL,
+          items: waitingDeckItems,
+        });
+      }
+      continue;
+    }
+
+    if (
+      todo.materialId !== undefined &&
+      todo.materialTitle &&
+      groupedDeckIds.has(todo.materialId)
+    ) {
+      if (!emittedDeckIds.has(todo.materialId)) {
+        emittedDeckIds.add(todo.materialId);
+        const items = deckBuckets.get(todo.materialId) ?? [todo];
+        const highestLevel = items.reduce<PrepTodoLevel>(
+          (acc, item) => (levelRank[item.level] < levelRank[acc] ? item.level : acc),
+          items[0].level,
+        );
+        entries.push({
+          kind: "deck_group",
+          key: `deck-group-${todo.materialId}`,
+          materialId: todo.materialId,
+          materialTitle: todo.materialTitle,
+          stage: 1,
+          level: highestLevel,
+          items,
+        });
+      }
+      continue;
+    }
+
+    entries.push({
+      kind: "item",
+      key: todo.key,
+      item: todo,
+    });
+  }
+
+  return entries;
 }
 
 export interface ChapterPrepStage {
@@ -180,15 +306,18 @@ export function computeChapterPrepSummary({
       if (!deckIds.has(job.material_id)) continue;
       const mat = decks.find((d) => d.id === job.material_id);
       const name = mat ? shortName(mat.title, 20) : `课件 #${job.material_id}`;
+      const statusLabel = job.status === "interrupted" ? "任务执行中断" : "后台任务部分失败";
       todos.push({
         key: `job-${job.material_id}-${job.kind}`,
         stage: 1,
         level: "danger",
-        text: `${job.status === "interrupted" ? "任务执行中断" : "后台任务部分失败"}：${name}`,
+        text: `${statusLabel}：${name}`,
+        shortText: statusLabel,
         sub: job.message || "点击查看任务详情并重试失败项",
         actionKind: "open_jobs",
         actionLabel: "查看并重试",
         materialId: job.material_id,
+        materialTitle: mat?.title ?? `课件 #${job.material_id}`,
       });
     }
   }
@@ -255,6 +384,7 @@ export function computeChapterPrepSummary({
             stage: 1,
             level: "warn",
             text: `「${name}」尚未一键梳理`,
+            shortText: "尚未一键梳理",
             sub:
               totalPages > 0
                 ? `共 ${totalPages} 页，一键梳理将同步产出整理稿、逐页讲稿与知识点`
@@ -262,6 +392,7 @@ export function computeChapterPrepSummary({
             actionKind: "open_deck_script",
             actionLabel: "去一键梳理",
             materialId: deck.id,
+            materialTitle: deck.title,
           });
         } else {
           todos.push({
@@ -269,10 +400,12 @@ export function computeChapterPrepSummary({
             stage: 1,
             level: "warn",
             text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
+            shortText: `有 ${unaccepted} 页讲稿待审校`,
             sub: `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
             actionKind: "open_deck_script",
             actionLabel: "去审校讲稿",
             materialId: deck.id,
+            materialTitle: deck.title,
           });
         }
       }
@@ -287,6 +420,10 @@ export function computeChapterPrepSummary({
             playablePages === 0
               ? `「${name}」尚未生成配音`
               : `「${name}」配音未完成（${playablePages}/${totalPages} 页）`,
+          shortText:
+            playablePages === 0
+              ? "尚未生成配音"
+              : `配音未完成（${playablePages}/${totalPages} 页）`,
           sub:
             acceptedPages > 0
               ? "进入课件工作台一键补全配音"
@@ -294,6 +431,7 @@ export function computeChapterPrepSummary({
           actionKind: "open_deck_script",
           actionLabel: "去生成配音",
           materialId: deck.id,
+          materialTitle: deck.title,
         });
       }
     }
@@ -313,35 +451,41 @@ export function computeChapterPrepSummary({
       });
     }
   } else {
-    const waitingHint =
-      decks.length === 0
-        ? "需先导入课件"
-        : convertingDecks.length > 0
-          ? "待课件转换就绪"
-          : problemDecks.length > 0
-            ? "待课件修复就绪"
-            : "待加载课件明细";
+    const noDeckYet = decks.length === 0;
+    const waitingHint = noDeckYet
+      ? WAITING_DECK_BADGE_LABEL
+      : convertingDecks.length > 0
+        ? "待课件转换就绪"
+        : problemDecks.length > 0
+          ? "待课件修复就绪"
+          : "待加载课件明细";
     todos.push(
       {
         key: "script-waiting-deck",
         stage: 1,
         level: "warn",
         text: `尚未一键梳理讲稿（${waitingHint}）`,
+        shortText: "尚未一键梳理讲稿",
         sub: "课件就绪后即可一键梳理产出整理稿、逐页讲稿与知识点",
+        requiresDeck: noDeckYet,
       },
       {
         key: "audio-waiting-deck",
         stage: 1,
         level: "warn",
         text: `尚未生成逐页配音（${waitingHint}）`,
+        shortText: "尚未生成逐页配音",
         sub: "完成讲稿梳理与审校接受后，即可批量生成逐页配音",
+        requiresDeck: noDeckYet,
       },
       {
         key: "inserted-waiting-deck",
         stage: 1,
         level: "warn",
         text: `尚未配置随堂测试（${waitingHint}）`,
+        shortText: "尚未配置随堂测试",
         sub: "课件就绪后，可按知识点在页面间插入随堂小测",
+        requiresDeck: noDeckYet,
       },
     );
   }

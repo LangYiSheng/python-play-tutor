@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronUp, Grid2x2, Upload } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -46,11 +46,95 @@ const PREVIEW_STAGE_STYLE: CSSProperties = {
 
 function getGridColumnCount(container: HTMLElement | null): number {
   if (!container || typeof window === "undefined") return 6;
-  const cols = window
-    .getComputedStyle(container)
-    .gridTemplateColumns.split(" ")
-    .filter(Boolean).length;
-  return cols > 0 ? cols : 6;
+  const template = window.getComputedStyle(container).gridTemplateColumns.trim();
+  if (!template || template === "none") return 6;
+  const repeatMatch = /^repeat\((\d+),/.exec(template);
+  if (repeatMatch) {
+    const parsed = Number(repeatMatch[1]);
+    return parsed > 0 ? parsed : 6;
+  }
+  const cols = template.split(/\s+/).filter(Boolean).length;
+  return cols > 1 ? cols : 6;
+}
+
+function getPreferredScrollBehavior(): ScrollBehavior {
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return "auto";
+  }
+  return "smooth";
+}
+
+function scrollOptionIntoGrid(
+  grid: HTMLElement | null,
+  option: HTMLElement | null,
+  behavior: ScrollBehavior,
+) {
+  if (!grid || !option) return;
+  const gridRect = grid.getBoundingClientRect();
+  const optionRect = option.getBoundingClientRect();
+  if (gridRect.height > 0 && optionRect.height > 0) {
+    if (optionRect.top < gridRect.top || optionRect.bottom > gridRect.bottom) {
+      const targetTop = Math.max(
+        0,
+        grid.scrollTop +
+          (optionRect.top - gridRect.top) -
+          Math.max(0, (grid.clientHeight - optionRect.height) / 2),
+      );
+      if (typeof grid.scrollTo === "function") {
+        grid.scrollTo({ top: targetTop, behavior });
+      } else {
+        grid.scrollTop = targetTop;
+      }
+    }
+    return;
+  }
+  option.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
+}
+
+function scrollSpritePickerIntoView(
+  scroller: HTMLElement | null,
+  panel: HTMLElement | null,
+  grid: HTMLElement | null,
+  option: HTMLElement | null,
+) {
+  const behavior = getPreferredScrollBehavior();
+  scrollOptionIntoGrid(grid, option, behavior);
+
+  if (scroller && panel) {
+    const scrollerRect = scroller.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const safeBottomMargin = 20;
+    if (scrollerRect.height > 0 && panelRect.height > 0) {
+      const overflowBottom = panelRect.bottom + safeBottomMargin - scrollerRect.bottom;
+      if (overflowBottom > 0) {
+        const targetTop = scroller.scrollTop + overflowBottom;
+        if (typeof scroller.scrollTo === "function") {
+          scroller.scrollTo({ top: targetTop, behavior });
+        } else {
+          scroller.scrollTop = targetTop;
+        }
+        return;
+      }
+      if (panelRect.top < scrollerRect.top) {
+        const targetTop = Math.max(
+          0,
+          scroller.scrollTop - (scrollerRect.top - panelRect.top) - safeBottomMargin,
+        );
+        if (typeof scroller.scrollTo === "function") {
+          scroller.scrollTo({ top: targetTop, behavior });
+        } else {
+          scroller.scrollTop = targetTop;
+        }
+        return;
+      }
+      return;
+    }
+  }
+
+  panel?.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
 }
 
 function EditRole({
@@ -71,18 +155,45 @@ function EditRole({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [spritePickerOpen, setSpritePickerOpen] = useState(false);
+  const dialogScrollRef = useRef<HTMLDivElement | null>(null);
   const spriteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const spritePanelRef = useRef<HTMLDivElement | null>(null);
   const spriteGridRef = useRef<HTMLDivElement | null>(null);
   const spriteOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const wasPickerOpenRef = useRef(false);
 
-  const availablePortraits = assets.filter((a) => a.kind === "portrait");
-  if (role.portrait.id === "custom") availablePortraits.unshift(role.portrait);
+  const availablePortraits = useMemo(() => {
+    const list = assets.filter((a) => a.kind === "portrait");
+    if (role.portrait.id === "custom") return [role.portrait, ...list];
+    return list;
+  }, [assets, role.portrait]);
 
-  const availableSprites = assets.filter((a) => a.kind === "sprite");
-  if (role.sprite.id === "custom") availableSprites.unshift(role.sprite);
+  const availableSprites = useMemo(() => {
+    const list = assets.filter((a) => a.kind === "sprite");
+    if (role.sprite.id === "custom") return [role.sprite, ...list];
+    return list;
+  }, [assets, role.sprite]);
 
   const selectedPortrait = availablePortraits.find((a) => a.id === refs.portrait);
   const selectedSprite = availableSprites.find((a) => a.id === refs.sprite);
+
+  useEffect(() => {
+    const justOpened = spritePickerOpen && !wasPickerOpenRef.current;
+    wasPickerOpenRef.current = spritePickerOpen;
+    if (!justOpened) return;
+
+    const selectedIndex = availableSprites.findIndex((a) => a.id === refs.sprite);
+    const focusIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    const targetOption = spriteOptionRefs.current[focusIndex] ?? null;
+
+    targetOption?.focus({ preventScroll: true });
+    scrollSpritePickerIntoView(
+      dialogScrollRef.current,
+      spritePanelRef.current,
+      spriteGridRef.current,
+      targetOption,
+    );
+  }, [spritePickerOpen, availableSprites, refs.sprite]);
 
   const dirty =
     name !== role.name ||
@@ -126,6 +237,13 @@ function EditRole({
     setFiles((prev) => ({ ...prev, sprite: undefined }));
   }
 
+  function closeSpritePicker(restoreFocus = true) {
+    setSpritePickerOpen(false);
+    if (restoreFocus) {
+      spriteTriggerRef.current?.focus();
+    }
+  }
+
   function handleSpriteGridKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) {
     const count = availableSprites.length;
     if (count === 0) return;
@@ -133,8 +251,7 @@ function EditRole({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setSpritePickerOpen(false);
-      spriteTriggerRef.current?.focus();
+      closeSpritePicker(true);
       return;
     }
 
@@ -152,7 +269,9 @@ function EditRole({
       const targetAsset = availableSprites[nextIndex];
       if (targetAsset) {
         selectSprite(targetAsset.id);
-        spriteOptionRefs.current[nextIndex]?.focus();
+        const nextOption = spriteOptionRefs.current[nextIndex] ?? null;
+        nextOption?.focus({ preventScroll: true });
+        scrollOptionIntoGrid(spriteGridRef.current, nextOption, "auto");
       }
     }
   }
@@ -171,13 +290,14 @@ function EditRole({
           <DialogTitle>编辑教学角色 · {roles[role.key]}</DialogTitle>
         </DialogHeader>
         <form
+          className="flex flex-col gap-4"
           inert={busy}
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
-          <div className="dialog-scroll space-y-4">
+          <div ref={dialogScrollRef} className="dialog-scroll space-y-4 pb-5 scroll-pb-6">
             <ErrorNotice message={error} />
             <label className="field">
               角色名称
@@ -253,7 +373,9 @@ function EditRole({
                       aria-expanded={spritePickerOpen}
                       aria-controls="sprite-picker-panel"
                       className="h-8 min-w-0 flex-1 justify-between px-2.5 font-normal"
-                      onClick={() => setSpritePickerOpen((open) => !open)}
+                      onClick={() =>
+                        spritePickerOpen ? closeSpritePicker(true) : setSpritePickerOpen(true)
+                      }
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         {refs.sprite === "upload" ? (
@@ -337,7 +459,9 @@ function EditRole({
                     style={PREVIEW_STAGE_STYLE}
                     aria-label="展开像素角色选择器"
                     title="点击展开像素角色缩略图网格"
-                    onClick={() => setSpritePickerOpen((open) => !open)}
+                    onClick={() =>
+                      spritePickerOpen ? closeSpritePicker(true) : setSpritePickerOpen(true)
+                    }
                     className="flex h-44 w-full cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border/80 p-3 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <CharacterPreview asset={selectedSprite} />
@@ -348,6 +472,14 @@ function EditRole({
               {spritePickerOpen && (
                 <div
                   id="sprite-picker-panel"
+                  ref={spritePanelRef}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeSpritePicker(true);
+                    }
+                  }}
                   className="space-y-2 rounded-lg border border-border bg-muted/20 p-3 md:col-span-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -361,7 +493,7 @@ function EditRole({
                         size="xs"
                         onClick={() => {
                           selectSprite("upload");
-                          setSpritePickerOpen(false);
+                          closeSpritePicker(true);
                         }}
                       >
                         <Upload className="size-3" aria-hidden="true" />
@@ -371,10 +503,7 @@ function EditRole({
                         type="button"
                         variant="outline"
                         size="xs"
-                        onClick={() => {
-                          setSpritePickerOpen(false);
-                          spriteTriggerRef.current?.focus();
-                        }}
+                        onClick={() => closeSpritePicker(true)}
                       >
                         收起
                       </Button>
@@ -402,7 +531,10 @@ function EditRole({
                           aria-checked={isSelected}
                           aria-label={sprite.name}
                           tabIndex={isRovingFocus ? 0 : -1}
-                          onClick={() => selectSprite(sprite.id)}
+                          onClick={() => {
+                            selectSprite(sprite.id);
+                            closeSpritePicker(true);
+                          }}
                           onKeyDown={(event) => handleSpriteGridKeyDown(event, index)}
                           className={cn(
                             "relative flex flex-col items-center gap-1.5 rounded-lg border p-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

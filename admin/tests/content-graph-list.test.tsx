@@ -210,6 +210,17 @@ it("defaults right overview panel to collapsed on narrow (<=1366px) screens, aut
     // Explicit collapse button folds the inspector back and restores 展开详情
     await user.click(screen.getByRole("button", { name: "收起详情" }));
     expect(screen.queryByRole("complementary", { name: "知识点详情" })).not.toBeInTheDocument();
+
+    // Switching to radial view and navigating with ArrowDown + Enter opens the right inspector cleanly
+    await user.click(screen.getByRole("button", { name: "环形" }));
+    const firstNode = screen.getByRole("button", { name: "基础语法" });
+    firstNode.focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(await screen.findByRole("complementary", { name: "知识点详情" })).toBeVisible();
+    expect(screen.getByText("命名与赋值")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "收起详情" }));
+    expect(screen.queryByRole("complementary", { name: "知识点详情" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "展开详情" }));
     expect(await screen.findByRole("complementary", { name: "知识点详情" })).toBeVisible();
   } finally {

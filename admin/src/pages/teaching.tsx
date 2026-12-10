@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Info,
   Pause,
+  Presentation,
   Unlock,
   X,
 } from "lucide-react";
@@ -41,6 +42,8 @@ import { TableSkeleton } from "@/components/skeletons";
 import { isStarCoursewareKind } from "@/features/activities/chapter-progression-card";
 import {
   computeChapterPrepSummary,
+  groupChapterPrepTodos,
+  WAITING_DECK_BADGE_LABEL,
   type ChapterPrepSummary,
   type ChapterPrepTodoItem,
 } from "@/features/chapter-studio/chapter-prep-summary";
@@ -108,9 +111,12 @@ function shortTodoLabel(todo: ChapterPrepTodoItem): string {
 
 function formatMissingTodosSummary(todos: ChapterPrepTodoItem[]): string {
   if (todos.length === 0) return "";
+  const actionable = todos.filter((t) => !t.requiresDeck);
+  const waitingCount = todos.length - actionable.length;
+  const source = waitingCount > 0 ? actionable : todos;
   const counts = new Map<string, number>();
   const order: string[] = [];
-  for (const todo of todos) {
+  for (const todo of source) {
     const label = shortTodoLabel(todo);
     const prev = counts.get(label) ?? 0;
     if (prev === 0) order.push(label);
@@ -120,6 +126,13 @@ function formatMissingTodosSummary(todos: ChapterPrepTodoItem[]): string {
     const count = counts.get(label) ?? 1;
     return count > 1 ? `${label}×${count}` : label;
   });
+  if (waitingCount > 0) {
+    const waitingText = `${waitingCount} 项${WAITING_DECK_BADGE_LABEL}`;
+    if (grouped.length === 0) return waitingText;
+    const head =
+      grouped.length > 3 ? `${grouped.slice(0, 3).join("、")} 等` : grouped.join("、");
+    return `${head}（另 ${waitingText}）`;
+  }
   if (grouped.length > 3) {
     return `${grouped.slice(0, 3).join("、")} 等 ${todos.length} 项`;
   }
@@ -588,7 +601,7 @@ export function Teaching({
                           <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                             <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
                             <span>
-                              备课已就绪（{readiness.contentDone}/{readiness.contentTotal}）
+                              备课已就绪（{readiness.contentDone}/{readiness.contentTotal} 类准备）
                             </span>
                           </div>
                         ) : (
@@ -598,7 +611,11 @@ export function Teaching({
                           >
                             <span className="inline-flex items-center gap-1 font-medium tabular-nums">
                               <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                              <span>备课 {readiness.contentPercent}%</span>
+                              <span>
+                                备课 {readiness.contentPercent}%（{readiness.contentDone}/
+                                {readiness.contentTotal} 类准备）· {readiness.contentTodos.length}{" "}
+                                项待办
+                              </span>
                             </span>
                             {readiness.missingSummary && (
                               <span>待补：{readiness.missingSummary}</span>
@@ -707,27 +724,88 @@ export function Teaching({
               </DialogTitle>
               <DialogDescription>
                 「{confirmingOpen?.chapter.title}」当前备课完成度{" "}
-                {confirmingOpen?.readiness.contentPercent ?? 0}%（
+                {confirmingOpen?.readiness.contentPercent ?? 0}%（已完成{" "}
                 {confirmingOpen?.readiness.contentDone ?? 0}/
-                {confirmingOpen?.readiness.contentTotal ?? 0}），仍有{" "}
-                {confirmingOpen?.readiness.contentTodos.length ?? 0} 项内容未备齐。立即开放后，本班学生即可进入本章学习。
+                {confirmingOpen?.readiness.contentTotal ?? 0} 类准备），仍有{" "}
+                {confirmingOpen?.readiness.contentTodos.length ?? 0} 项待办未完成。立即开放后，本班学生即可进入本章学习。
               </DialogDescription>
             </DialogHeader>
             <ErrorNotice message={error} />
             {confirmingOpen && confirmingOpen.readiness.contentTodos.length > 0 && (
-              <ul className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-amber-200/80 bg-amber-50/50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/20">
-                {confirmingOpen.readiness.contentTodos.map((todo) => (
-                  <li key={todo.key} className="space-y-0.5">
-                    <div className="font-medium text-amber-950 dark:text-amber-100">
-                      · {todo.text}
-                    </div>
-                    {todo.sub && (
-                      <div className="pl-2.5 text-muted-foreground">
-                        {todo.sub}
+              <ul className="max-h-60 space-y-2 overflow-y-auto rounded-lg border border-amber-200/80 bg-amber-50/50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/20">
+                {groupChapterPrepTodos(confirmingOpen.readiness.contentTodos).map((entry) => {
+                  if (entry.kind === "deck_group") {
+                    return (
+                      <li
+                        key={entry.key}
+                        data-prep-group="deck"
+                        className="space-y-1 rounded-md border border-amber-200/70 bg-background/70 p-2 dark:border-amber-900/50 dark:bg-background/30"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 font-medium text-amber-950 dark:text-amber-100">
+                          <Presentation
+                            className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{entry.materialTitle}</span>
+                          <Badge
+                            variant="secondary"
+                            className="h-4.5 px-1.5 text-[10px] font-normal tabular-nums"
+                          >
+                            {entry.items.length} 项待办
+                          </Badge>
+                        </div>
+                        <ul className="space-y-1 border-l border-amber-300/70 pl-2.5 dark:border-amber-800/60">
+                          {entry.items.map((todo) => (
+                            <li key={todo.key} className="space-y-0.5">
+                              <div className="font-medium text-amber-950 dark:text-amber-100">
+                                · {todo.shortText ?? todo.text}
+                              </div>
+                              {todo.sub && (
+                                <div className="pl-2.5 text-muted-foreground">{todo.sub}</div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    );
+                  }
+                  if (entry.kind === "waiting_deck_group") {
+                    return (
+                      <li
+                        key={entry.key}
+                        data-prep-group="waiting-deck"
+                        className="space-y-1 rounded-md border border-border/70 bg-muted/40 p-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px] font-medium">
+                            {entry.badgeLabel}
+                          </Badge>
+                          <span className="text-[11px] text-muted-foreground">
+                            导入课件后可处理以下 {entry.items.length} 项
+                          </span>
+                        </div>
+                        <ul className="space-y-0.5 pl-1">
+                          {entry.items.map((todo) => (
+                            <li key={todo.key} className="text-[11px] text-foreground/85">
+                              · {todo.shortText ?? todo.text}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
+                    );
+                  }
+                  const todo = entry.item;
+                  return (
+                    <li key={todo.key} className="space-y-0.5">
+                      <div className="font-medium text-amber-950 dark:text-amber-100">
+                        · {todo.text}
                       </div>
-                    )}
-                  </li>
-                ))}
+                      {todo.sub && (
+                        <div className="pl-2.5 text-muted-foreground">{todo.sub}</div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <DialogFooter>
