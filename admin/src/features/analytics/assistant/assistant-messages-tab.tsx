@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatTimestamp } from "@/lib/time";
+import { resolveSheetTopFocus } from "../shared/sheet-focus";
 import type { PaginatedAnalytics } from "../types";
 import { ReplyMarkdown } from "./reply-markdown";
 import type { AssistantMessageItem, AssistantTab, QuestionSourceFilter } from "./types";
@@ -121,11 +122,18 @@ export function AssistantMessagesTab({
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
   const [selectedMessage, setSelectedMessage] = useState<AssistantMessageItem | null>(null);
+  const sheetHeaderRef = useRef<HTMLDivElement>(null);
+  const sheetBodyRef = useRef<HTMLDivElement>(null);
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
   if (prevResetKey !== resetKey) {
     setPrevResetKey(resetKey);
     setSelectedMessage(null);
   }
+  useEffect(() => {
+    if (selectedMessage && sheetBodyRef.current) {
+      sheetBodyRef.current.scrollTop = 0;
+    }
+  }, [selectedMessage]);
   const items = messagesPage?.items ?? [];
   const total = messagesPage?.total ?? 0;
   const hasDrilldown = Boolean(studentChip || pageChip || questionChip || dateChip);
@@ -426,7 +434,10 @@ export function AssistantMessagesTab({
           if (!open) setSelectedMessage(null);
         }}
       >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetContent
+          className="flex h-full w-full flex-col overflow-hidden p-0 sm:max-w-xl"
+          initialFocus={() => resolveSheetTopFocus(sheetHeaderRef)}
+        >
           {selectedMessage && (() => {
             const hasReply = Boolean(selectedMessage.reply?.trim());
             const statusKey = selectedMessage.reply_status ?? "";
@@ -446,7 +457,7 @@ export function AssistantMessagesTab({
 
             return (
               <>
-                <SheetHeader>
+                <SheetHeader ref={sheetHeaderRef} className="shrink-0 border-b px-6 py-4 pr-12">
                   <SheetTitle>师生问答详情</SheetTitle>
                   <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
                     <span className="font-medium text-foreground">
@@ -462,7 +473,10 @@ export function AssistantMessagesTab({
                   </SheetDescription>
                 </SheetHeader>
 
-                <div className="min-w-0 space-y-4 px-5 pt-4 pb-6 text-sm">
+                <div
+                  ref={sheetBodyRef}
+                  className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4 text-sm"
+                >
                   <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
                     <Badge variant={selectedMessage.scene === "practice" ? "secondary" : "outline"}>
                       {sceneLabel(selectedMessage)}
@@ -520,40 +534,40 @@ export function AssistantMessagesTab({
                       </div>
                     )}
                   </div>
+                </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2">
-                    {selectedMessage.material_id !== null &&
-                      selectedMessage.page_no !== null &&
-                      onOpenCoursewarePage && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            const mid = selectedMessage.material_id!;
-                            const pno = selectedMessage.page_no;
-                            setSelectedMessage(null);
-                            onOpenCoursewarePage(mid, pno);
-                          }}
-                        >
-                          <BookOpen data-icon="inline-start" />
-                          打开对应课件页（第 {selectedMessage.page_no} 页）
-                        </Button>
-                      )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        const uid = selectedMessage.user_id;
-                        setSelectedMessage(null);
-                        onClickStudentName(uid, selectedStudentLabel);
-                      }}
-                    >
-                      <User data-icon="inline-start" />
-                      只看该生全部提问
-                    </Button>
-                  </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-muted/20 px-6 py-3">
+                  {selectedMessage.material_id !== null &&
+                    selectedMessage.page_no !== null &&
+                    onOpenCoursewarePage && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const mid = selectedMessage.material_id!;
+                          const pno = selectedMessage.page_no;
+                          setSelectedMessage(null);
+                          onOpenCoursewarePage(mid, pno);
+                        }}
+                      >
+                        <BookOpen data-icon="inline-start" />
+                        打开对应课件页（第 {selectedMessage.page_no} 页）
+                      </Button>
+                    )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const uid = selectedMessage.user_id;
+                      setSelectedMessage(null);
+                      onClickStudentName(uid, selectedStudentLabel);
+                    }}
+                  >
+                    <User data-icon="inline-start" />
+                    只看该生全部提问
+                  </Button>
                 </div>
               </>
             );

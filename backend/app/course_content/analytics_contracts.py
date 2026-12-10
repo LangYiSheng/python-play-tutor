@@ -10,6 +10,7 @@ Scene = Literal["learning", "practice"]
 SceneFilter = Literal["all", "learning", "practice"]
 MistakeInclude = Literal["all", "points", "questions"]
 MistakeSort = Literal["unresolved", "first_pass", "correction", "wrong_submissions"]
+ObjectiveAnswer = str | bool | list[str] | None
 
 
 class Page[T](TypedDict):
@@ -133,6 +134,7 @@ class WrongQuestion(AttemptCounts):
     retired: bool
     prompt: str
     options: list[object]
+    answer: ObjectiveAnswer
     difficulty: str
     explanation: str
     chapter_id: int | None

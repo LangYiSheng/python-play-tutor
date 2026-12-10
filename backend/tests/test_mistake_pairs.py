@@ -35,7 +35,7 @@ from app.models import (
 )
 
 Account = dict[str, Any]
-FORBIDDEN_PRIVACY_KEYS = {"answer", "hidden_cases", "reference", "reference_code", "solution", "secret"}
+FORBIDDEN_PRIVACY_KEYS = {"hidden_cases", "reference", "reference_code", "reference_solution", "solution", "secret"}
 
 
 @dataclass
@@ -654,12 +654,18 @@ def test_b_m10_m11_m12_m13_m15_m16_scope_cross_room_include_unlinked_and_privacy
     assert qs_only["knowledge_points"] == []
     assert len(qs_only["questions"]["items"]) == 2
 
-    # B-M16: top_questions <= 3 and no secret/answer keys anywhere
+    # B-M16: top_questions <= 3, objective answers only on paged teacher items, and no hidden cases/reference secrets anywhere
     for kp in full["knowledge_points"]:
         assert len(kp["top_questions"]) <= 3
+        assert "answer" not in kp
+        for ref in kp["top_questions"]:
+            assert "answer" not in ref
     leaked: set[str] = set()
     _scan_keys(full, leaked)
     assert not leaked, f"Leaked private keys: {leaked}"
+    q_by_id = {q["question_id"]: q for q in full["questions"]["items"]}
+    assert q_by_id["mp-q1"]["answer"] == "A"
+    assert q_by_id[q_unlinked.id]["answer"] is None
 
 
 def test_b_m14_deterministic_sorts_and_low_sample_tail(
@@ -1280,3 +1286,100 @@ def test_p2_5_p2_6_b_m14_b_m16_b_i06_sorts_retired_appended_and_exact_top_keys(
     assert [q["question_id"] for q in ins["difficult_questions"]] == [
         q["question_id"] for q in s_unres["questions"]["items"]
     ]
+
+
+def test_mistakes_teacher_objective_answer_enrichment_and_privacy_isolation(
+    client: TestClient, db: Session, fx: FixtureCourse, teacher: Account, student: Account
+) -> None:
+    """Teacher mistakes returns standard answers for objective questions only; never leaks python/interactive secrets or to students."""
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    q_multi = Question(
+        id="mp-q-multi",
+        course_instance_id=fx.id,
+        title="多选题",
+        kind="multiple_choice",
+        prompt="选出可变类型",
+        status="ready",
+        options=["list", "tuple", "dict"],
+    )
+    q_bool = Question(
+        id="mp-q-bool",
+        course_instance_id=fx.id,
+        title="判断题",
+        kind="boolean",
+        prompt="元组可变",
+        status="ready",
+        options=[],
+    )
+    q_py = Question(
+        id="mp-q-py",
+        course_instance_id=fx.id,
+        title="编程题",
+        kind="python",
+        prompt="输出和",
+        status="ready",
+        options=[],
+    )
+    db.add_all([q_multi, q_bool, q_py])
+    db.flush()
+    db.add_all(
+        [
+            QuestionSecret(question_id=q_multi.id, answer={"value": ["list", "dict"]}),
+            QuestionSecret(question_id=q_bool.id, answer=False),
+            QuestionSecret(
+                question_id=q_py.id,
+                answer={"reference_solution": "print(sum(map(int, input().split())))"},
+                hidden_cases=[{"input": "1 2", "output": "3"}],
+            ),
+            Submission(
+                id="ans-m",
+                idempotency_key="ans-m",
+                classroom_id=fx.active,
+                user_id=fx.student1,
+                activity_id="mp-prac1",
+                question_id=q_multi.id,
+                mode="submit",
+                status="wrong_answer",
+                created_at=t0,
+            ),
+            Submission(
+                id="ans-b",
+                idempotency_key="ans-b",
+                classroom_id=fx.active,
+                user_id=fx.student1,
+                activity_id="mp-prac1",
+                question_id=q_bool.id,
+                mode="submit",
+                status="wrong_answer",
+                created_at=t0,
+            ),
+            Submission(
+                id="ans-p",
+                idempotency_key="ans-p",
+                classroom_id=fx.active,
+                user_id=fx.student1,
+                activity_id="mp-prac1",
+                question_id=q_py.id,
+                mode="submit",
+                status="wrong_answer",
+                created_at=t0,
+            ),
+        ]
+    )
+    db.commit()
+
+    # Students are strictly forbidden
+    assert client.get(fx.url + "/analytics/mistakes", headers=student["headers"]).status_code == 403
+
+    res = client.get(fx.url + "/analytics/mistakes", headers=teacher["headers"])
+    assert res.status_code == 200, res.text
+    body = res.json()
+    leaked: set[str] = set()
+    _scan_keys(body, leaked)
+    assert not leaked, f"Leaked private keys: {leaked}"
+    by_id = {item["question_id"]: item for item in body["questions"]["items"]}
+    assert by_id[q_multi.id]["answer"] == ["list", "dict"]
+    assert by_id[q_bool.id]["answer"] is False
+    assert by_id[q_py.id]["answer"] is None
+    assert "reference_solution" not in res.text
+    assert "hidden_cases" not in res.text

@@ -1,7 +1,7 @@
 import { PaginatedRows } from "@/components/paginated-rows";
 import { ManagementTable } from "@/components/management-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, TriangleAlert, Upload, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -140,6 +140,7 @@ function OperationProgress({ operation }: { operation: Operation | null }) {
 
 type PackageItem = AvailablePackages["items"][number];
 interface UnavailablePackageDetail {
+  dir_name?: string;
   name?: string;
   directory?: string;
   reason?: string;
@@ -155,6 +156,14 @@ interface CleanupUnavailableResult {
   failed: number;
 }
 
+function unavailableDirName(item: UnavailablePackageDetail, idx: number): string {
+  return item.dir_name || item.directory || item.name || `未命名目录 #${idx + 1}`;
+}
+
+function unavailableReason(item: UnavailablePackageDetail): string {
+  return item.reason || item.error || "未通过格式或清单校验";
+}
+
 export function Packages({
   courses,
   onCreated,
@@ -162,6 +171,7 @@ export function Packages({
   adminMode = false,
   embedded = false,
   onCountChange,
+  onOpenGlobalPackages,
 }: {
   revision?: number;
   courses: Pick<CourseInstance, "id" | "name" | "teacher_name">[];
@@ -169,6 +179,7 @@ export function Packages({
   adminMode?: boolean;
   embedded?: boolean;
   onCountChange?: (count: number) => void;
+  onOpenGlobalPackages?: () => void;
 }) {
   const [scope, setScope] = useState("all");
   const [action, setAction] = useState<"create" | "update" | null>(null);
@@ -381,6 +392,32 @@ export function Packages({
             <p className="text-sm text-muted-foreground tabular-nums">
               当前检测到 {available.data?.unavailable ?? 0} 个无效交换区目录，清理后不可恢复。
             </p>
+            {unavailableDetails.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-foreground">即将清理以下目录：</p>
+                <ul
+                  aria-label="待清理无效目录清单"
+                  className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-amber-200/80 bg-amber-50/50 p-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/20"
+                >
+                  {unavailableDetails.map((item, idx) => {
+                    const dir = unavailableDirName(item, idx);
+                    return (
+                      <li
+                        key={`${dir}-${idx}`}
+                        className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/85 px-2.5 py-1.5"
+                      >
+                        <span className="font-mono font-medium break-all text-foreground">
+                          {dir}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {unavailableReason(item)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             <ErrorNotice message={error?.phase === "cleaning" ? error.message : ""} />
             <DialogFooter>
               <Button variant="outline" disabled={busy} onClick={() => setConfirmingCleanup(false)}>
@@ -580,19 +617,22 @@ export function Packages({
                 <div className="rounded-lg border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5 text-xs text-amber-950/90 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-100/90">
                   {unavailableDetails.length > 0 ? (
                     <ul className="space-y-1.5">
-                      {unavailableDetails.map((item, idx) => (
-                        <li
-                          key={item.directory || item.name || idx}
-                          className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
-                        >
-                          <span className="font-mono font-medium text-foreground">
-                            {item.name || item.directory || `未命名目录 #${idx + 1}`}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {item.reason || item.error || "未通过格式或清单校验"}
-                          </span>
-                        </li>
-                      ))}
+                      {unavailableDetails.map((item, idx) => {
+                        const dir = unavailableDirName(item, idx);
+                        return (
+                          <li
+                            key={`${dir}-${idx}`}
+                            className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
+                          >
+                            <span className="font-mono font-medium break-all text-foreground">
+                              {dir}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {unavailableReason(item)}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <div className="space-y-1">
@@ -600,7 +640,7 @@ export function Packages({
                         检测到 {available.data.unavailable} 个交换区目录未通过课程包格式或清单校验，系统已自动跳过，不影响其他可用课程包。
                       </p>
                       <p className="text-muted-foreground">
-                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出过程中断残留临时目录、清单版本不兼容或媒体资源缺失。当前服务端列表仅返回汇总数量，可使用右侧「清理无效目录」移除无效目录，或检查服务器课程交换目录。
+                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出过程中断残留临时目录、清单版本不兼容或媒体资源缺失。可使用右侧「清理无效目录」移除无效目录，或检查服务器课程交换目录。
                       </p>
                     </div>
                   )}
@@ -625,6 +665,20 @@ export function Packages({
               >
                 <RefreshCw aria-hidden />
                 重试
+              </Button>
+            </div>
+          )}
+          {onOpenGlobalPackages && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
+              <span>当前仅展示共享课程包与您本人导出的课程包；管理员可前往全站课程包统一管理与清理无效目录。</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={onOpenGlobalPackages}
+              >
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                前往全站课程包
               </Button>
             </div>
           )}
@@ -737,19 +791,22 @@ export function Packages({
                 <div className="mt-2.5 space-y-2 border-t border-amber-200/70 pt-2.5 text-xs text-amber-950/90 dark:border-amber-900/50 dark:text-amber-100/90">
                   {unavailableDetails.length > 0 ? (
                     <ul className="space-y-1.5">
-                      {unavailableDetails.map((item, idx) => (
-                        <li
-                          key={item.directory || item.name || idx}
-                          className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
-                        >
-                          <span className="font-mono font-medium text-foreground">
-                            {item.name || item.directory || `未命名课程包 #${idx + 1}`}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {item.reason || item.error || "未通过格式或清单校验"}
-                          </span>
-                        </li>
-                      ))}
+                      {unavailableDetails.map((item, idx) => {
+                        const dir = unavailableDirName(item, idx);
+                        return (
+                          <li
+                            key={`${dir}-${idx}`}
+                            className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
+                          >
+                            <span className="font-mono font-medium break-all text-foreground">
+                              {dir}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {unavailableReason(item)}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <div className="space-y-1">
@@ -757,7 +814,7 @@ export function Packages({
                         当前交换目录中有 {available.data.unavailable} 个目录未通过格式或清单校验，系统已自动跳过，不影响其他可用课程包。
                       </p>
                       <p className="text-muted-foreground">
-                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出中断残留目录、版本不兼容或媒体文件缺失。当前服务端列表仅返回汇总数量，如需核对或清理请联系管理员在「平台管理台 → 课程与班级 → 全站课程包」中处理。
+                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出中断残留目录、版本不兼容或媒体文件缺失。如需核对或清理，请联系管理员在「平台管理台 → 课程与班级 → 全站课程包」中处理。
                       </p>
                     </div>
                   )}

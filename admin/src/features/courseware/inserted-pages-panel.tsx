@@ -90,6 +90,30 @@ function draftFromItem(item: InsertedPageItem): EditorDraft {
   };
 }
 
+function isEditorDraftDirty(
+  draft: EditorDraft | null,
+  origin: InsertedPageItem | null,
+  availablePageNos: number[],
+): boolean {
+  if (!draft) return false;
+  if (draft.mode === "create" || draft.id === null) return true;
+  if (!origin || origin.id !== draft.id) return true;
+  if (draft.missingQuestionIds.length > 0) return true;
+  if (
+    !availablePageNos.includes(draft.afterPageNo) ||
+    (draft.reviewPageNo !== null && !availablePageNos.includes(draft.reviewPageNo))
+  ) {
+    return true;
+  }
+  if (draft.title !== origin.title) return true;
+  if (draft.afterPageNo !== origin.after_page_no) return true;
+  if (draft.knowledgePointId !== origin.knowledge_point_id) return true;
+  if (draft.reviewPageNo !== origin.review_page_no) return true;
+  const originIds = (origin.questions ?? []).map((q) => q.id);
+  if (draft.questions.length !== originIds.length) return true;
+  return draft.questions.some((q, idx) => q.id !== originIds[idx]);
+}
+
 const EMPTY_INSERTED_ITEMS: InsertedPageItem[] = [];
 
 const InsertedPagesOutline = memo(function InsertedPagesOutline({
@@ -775,6 +799,10 @@ export function InsertedPagesPanel({
     return sortedItems.filter((item) => !coveredPageNos.has(item.after_page_no));
   }, [effectivePages, sortedItems]);
   const selectedEditingId = draft?.mode === "edit" ? draft.id : null;
+  const isDirty = useMemo(
+    () => isEditorDraftDirty(draft, selectedItem, availablePageNos),
+    [draft, selectedItem, availablePageNos],
+  );
   const isBusy = Boolean(busy);
 
   if (
@@ -1234,7 +1262,16 @@ export function InsertedPagesPanel({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={Boolean(busy) || draft.questions.length === 0}
+                  disabled={
+                    Boolean(busy) ||
+                    draft.questions.length === 0 ||
+                    (draft.mode === "edit" && !isDirty)
+                  }
+                  title={
+                    draft.mode === "edit" && !isDirty && draft.questions.length > 0
+                      ? "当前无未保存修改"
+                      : undefined
+                  }
                   onClick={() => void handleSaveDraft()}
                 >
                   <Save />{" "}

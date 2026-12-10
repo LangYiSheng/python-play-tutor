@@ -1,6 +1,6 @@
 import { render } from "./render-with-toasts";
 import { afterEach, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Packages } from "../src/pages/packages";
 afterEach(() => vi.unstubAllGlobals());
@@ -192,19 +192,41 @@ it("does not show the unavailable cleanup button in regular teacher mode and exp
   expect(screen.queryByText(/课程包管理/)).not.toBeInTheDocument();
 });
 
-it("renders unavailable package names and validation reasons when backend supplies detail items", async () => {
+it("renders unavailable package names and validation reasons, lists them in cleanup confirmation, removes jargon, and offers admin shortcut", async () => {
+  const openGlobal = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     items: [],
-    unavailable: 1,
+    unavailable: 2,
     unavailable_items: [
-      { directory: "broken-export-1", reason: "缺少 manifest.yaml" },
+      { dir_name: "broken-export-1", reason: "manifest YAML格式无效" },
+      { dir_name: "legacy-v4", reason: "仅支持格式 5 的章节任务点课程包" },
     ],
   }))));
   const user = userEvent.setup();
-  render(<Packages courses={[]} onCreated={() => {}} />);
+  const teacherView = render(
+    <Packages courses={[]} onCreated={() => {}} onOpenGlobalPackages={openGlobal} />,
+  );
 
-  expect(await screen.findByText("有 1 份课程包暂不可用。")).toBeVisible();
+  expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
+  const shortcut = screen.getByRole("button", { name: "前往全站课程包" });
+  expect(shortcut).toBeVisible();
+  await user.click(shortcut);
+  expect(openGlobal).toHaveBeenCalledOnce();
+
   await user.click(screen.getByRole("button", { name: "查看原因" }));
   expect(screen.getByText("broken-export-1")).toBeVisible();
-  expect(screen.getByText("缺少 manifest.yaml")).toBeVisible();
+  expect(screen.getByText("manifest YAML格式无效")).toBeVisible();
+  expect(screen.getByText("legacy-v4")).toBeVisible();
+  expect(screen.queryByText(/当前服务端列表仅返回汇总数量/)).not.toBeInTheDocument();
+  teacherView.unmount();
+
+  render(<Packages adminMode courses={[]} onCreated={() => {}} />);
+  await screen.findByText("另有 2 个交换区目录未通过格式或清单校验，暂不可用。");
+  await user.click(screen.getByRole("button", { name: "清理无效目录" }));
+  const dialog = await screen.findByRole("dialog", { name: "清理无效交换区目录" });
+  const list = within(dialog).getByRole("list", { name: "待清理无效目录清单" });
+  expect(within(list).getByText("broken-export-1")).toBeVisible();
+  expect(within(list).getByText("manifest YAML格式无效")).toBeVisible();
+  expect(within(list).getByText("legacy-v4")).toBeVisible();
+  expect(within(list).getByText("仅支持格式 5 的章节任务点课程包")).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   BarChart3,
@@ -81,6 +81,7 @@ import { useResource } from "@/lib/use-resource";
 import { ChapterStarsSupervisionCard, deriveChapterStarAnalytics } from "./chapter-stars-panel";
 import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
+import { resolveSheetTopFocus } from "./shared/sheet-focus";
 import { StudentRecordSheet } from "./student-record-sheet";
 import { useCourseInsights } from "./use-course-insights";
 import {
@@ -262,10 +263,18 @@ export function TaskDetailsPage({
   const [prevClassroomId, setPrevClassroomId] = useState(classroomId);
 
   const [selectedActivityId, setSelectedActivityId] = useState("");
+  const drawerHeaderRef = useRef<HTMLDivElement>(null);
+  const drawerBodyRef = useRef<HTMLDivElement>(null);
   const [drawerTab, setDrawerTab] = useState<"all" | "incomplete" | "in_progress" | "completed">("all");
   const [drawerQuery, setDrawerQuery] = useState("");
   const [learnerId, setLearnerId] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    if (selectedActivityId && drawerBodyRef.current) {
+      drawerBodyRef.current.scrollTop = 0;
+    }
+  }, [selectedActivityId]);
 
   if (prevClassroomId !== classroomId) {
     setPrevClassroomId(classroomId);
@@ -1155,7 +1164,7 @@ export function TaskDetailsPage({
             setListPage(1);
           }}
         >
-          <option value="all">全部角色</option>
+          <option value="all">全部要求</option>
           <option value="required">过程必做（0–3★）</option>
           <option value="optional">过程选做（+3★）</option>
           <option value="boss">章节测验（正式成绩）</option>
@@ -1280,7 +1289,7 @@ export function TaskDetailsPage({
                               <span
                                 tabIndex={0}
                                 title={normalizeChapterTitle(a.chapter)}
-                                className="line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="block text-left line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               />
                             }
                           >
@@ -1299,14 +1308,14 @@ export function TaskDetailsPage({
                                 type="button"
                                 title={`${normalizeChapterTitle(a.chapter)} · ${a.title}`}
                                 onClick={() => openTaskDrawer(a.id)}
-                                className="inline-flex max-w-full items-start gap-2 text-left font-medium text-foreground underline-offset-4 hover:underline"
+                                className="flex w-full min-w-0 items-start gap-2 text-left font-medium text-foreground underline-offset-4 hover:underline"
                               />
                             }
                           >
                             <span className="mt-0.5 shrink-0">
                               <KindIcon kind={a.kind} />
                             </span>
-                            <span className="line-clamp-2 break-words">{a.title}</span>
+                            <span className="min-w-0 flex-1 text-left line-clamp-2 break-words">{a.title}</span>
                           </TooltipTrigger>
                           <TooltipContent className="max-w-sm space-y-1">
                             <p className="font-medium leading-snug break-words">
@@ -1454,7 +1463,10 @@ export function TaskDetailsPage({
                               {starOv.earnedStars} / {starOv.thresholdStars}★
                             </span>
                             {starOv.belowThreshold && (
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge
+                                variant="outline"
+                                className="border-amber-400/70 bg-amber-50/70 text-[10px] text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                              >
                                 未达门槛
                               </Badge>
                             )}
@@ -1484,7 +1496,11 @@ export function TaskDetailsPage({
                                 ? Math.min(100, pct(starOv.earnedStars, starOv.thresholdStars))
                                 : 100
                             }
-                            indicatorClassName="bg-(--chart-4)"
+                            indicatorClassName={
+                              starOv.belowThreshold
+                                ? "bg-amber-500/80 dark:bg-amber-400/80"
+                                : "bg-(--chart-4)"
+                            }
                           />
                         </div>
                       ) : openRequiredTasks.length > 0 ? (
@@ -1525,10 +1541,13 @@ export function TaskDetailsPage({
           if (!open) setSelectedActivityId("");
         }}
       >
-        <SheetContent className="sm:max-w-2xl">
+        <SheetContent
+          className="flex h-full w-full flex-col overflow-hidden p-0 sm:max-w-2xl"
+          initialFocus={() => resolveSheetTopFocus(drawerHeaderRef)}
+        >
           {selectedActivity && (
             <>
-              <SheetHeader>
+              <SheetHeader ref={drawerHeaderRef} className="shrink-0 border-b px-6 py-4 pr-12">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant="secondary">
                     {taskKindLabels[selectedActivity.kind] ?? selectedActivity.kind}
@@ -1554,7 +1573,7 @@ export function TaskDetailsPage({
                 </SheetDescription>
               </SheetHeader>
 
-              <div className="flex flex-col gap-3 border-b bg-muted/20 px-5 py-3">
+              <div className="flex shrink-0 flex-col gap-3 border-b bg-muted/20 px-6 py-3">
                 <SegmentedProgress
                   total={totalStudents}
                   aria-label="任务点学生状态分布"
@@ -1604,7 +1623,7 @@ export function TaskDetailsPage({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-5 py-3">
+              <div ref={drawerBodyRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
                 {drawerStudents.length === 0 ? (
                   <div className="py-12 text-center text-sm text-muted-foreground">
                     当前筛选条件下没有学生记录。

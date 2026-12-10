@@ -696,4 +696,66 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
     expect(await screen.findByText(/当前范围暂无教学班级/)).toBeVisible();
   });
+
+  it("uses concise 开放必做完成率 KPI label and clearly distinguishes opened vs published assessments", async () => {
+    const chapters = [
+      { id: 1, title: "第一章", order_index: 1, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 2, title: "第二章", order_index: 2, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 3, title: "第三章", order_index: 3, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+      { id: 4, title: "第四章 未开放", order_index: 4, open_classrooms: 0, target_students: 0, stages: { reading: { task_count: 1, completed: 0, total: 0 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 0 } } },
+      { id: 5, title: "第五章", order_index: 5, open_classrooms: 1, target_students: 1, stages: { reading: { task_count: 1, completed: 0, total: 1 }, objective: { task_count: 0, completed: 0, total: 0 }, programming: { task_count: 0, completed: 0, total: 0 }, assessment: { task_count: 1, completed: 0, total: 1 } } },
+    ];
+    const averages = chapters.map((ch) => ({
+      activity_id: `exam-${ch.id}`,
+      title: `${ch.title}测验`,
+      chapter_id: ch.id,
+      chapter_title: ch.title,
+      expected_students: ch.open_classrooms > 0 ? 1 : 0,
+      tested_students: 0,
+      graded_students: 0,
+      average_score: null,
+      pass_count: 0,
+      pass_rate: null,
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            scope: { classroom_id: 11, scope: "active", room_count: 1, archived_only: false },
+            totals: { classrooms: 1, students: 1, chapters: 5, materials: 5, points: 10, questions: 20 },
+            classrooms: [makeOverview().classrooms[0]],
+            chapters,
+            assessment_summary: {
+              expected: 4,
+              submitted: 0,
+              graded: 0,
+              grading: 0,
+              attention: 0,
+              average_score: null,
+              pass_count: 0,
+            },
+            assessment_averages: averages,
+          }),
+        ),
+      ),
+    );
+
+    render(<InsightsPage courseId={9} courseName="Python 程序设计" scope={{ kind: "room", id: 11 }} />);
+
+    // Concise label avoids single-character wrap at 1280px
+    const reqDesc = await screen.findByText("开放必做完成率");
+    expect(reqDesc).toBeVisible();
+    expect(reqDesc.className).toContain("whitespace-nowrap");
+    expect(screen.queryByText("开放必做总完成率")).not.toBeInTheDocument();
+
+    // KPI and Assessments card reconcile opened (4) vs published (5) exams clearly
+    expect(screen.getByText("0 / 4 份（0%）")).toBeVisible();
+    expect(screen.getByText("已开放 4 / 已发布 5 场测验")).toBeVisible();
+    expect(screen.getByText("已开放 4 / 已发布 5 场")).toBeVisible();
+    expect(
+      screen.getByText("已开放 4 场测验暂无出分；另 1 场已发布测验所属章节尚未开放。"),
+    ).toBeVisible();
+  });
 });

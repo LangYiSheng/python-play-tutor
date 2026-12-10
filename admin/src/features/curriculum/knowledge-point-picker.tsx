@@ -13,6 +13,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+const MAX_SELECTED_POINTS = 65;
 
 interface KnowledgePointPageResponse {
   items: Point[];
@@ -44,17 +45,21 @@ export function KnowledgePointPicker({
   const remote = courseId !== undefined;
 
   const [remotePoints, setRemotePoints] = useState<Point[]>([]);
+  const [remoteTotal, setRemoteTotal] = useState(0);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState("");
 
   useEffect(() => {
     if (!remote || !chapterId) {
       setRemotePoints([]);
+      setRemoteTotal(0);
       setRemoteLoading(false);
       setRemoteError("");
       return;
     }
     const controller = new AbortController();
+    setRemotePoints([]);
+    setRemoteTotal(0);
     setRemoteLoading(true);
     setRemoteError("");
 
@@ -63,6 +68,7 @@ export function KnowledgePointPicker({
         const collected: Point[] = [];
         const seen = new Set<number>();
         let pageNum = 1;
+        let reportedTotal = 0;
         while (pageNum <= MAX_PAGES) {
           const qs = new URLSearchParams({
             page: String(pageNum),
@@ -76,6 +82,7 @@ export function KnowledgePointPicker({
           if (controller.signal.aborted) return;
           const pageItems = Array.isArray(res?.items) ? res.items : [];
           const total = typeof res?.total === "number" ? res.total : pageItems.length;
+          if (pageNum === 1) reportedTotal = total;
           let added = 0;
           for (const item of pageItems) {
             if (!seen.has(item.id)) {
@@ -91,11 +98,13 @@ export function KnowledgePointPicker({
         }
         if (!controller.signal.aborted) {
           setRemotePoints(collected);
+          setRemoteTotal(Math.max(collected.length, reportedTotal));
           setRemoteLoading(false);
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
           setRemotePoints([]);
+          setRemoteTotal(0);
           setRemoteError(errorMessage(cause));
           setRemoteLoading(false);
         }
@@ -128,6 +137,23 @@ export function KnowledgePointPicker({
         : [...uniquePoints.values()].filter((point) => point.chapter_id === chapterId),
     [remote, remotePoints, uniquePoints, chapterId],
   );
+  const chapterTotal = remote ? Math.max(remoteTotal, chapterPoints.length) : chapterPoints.length;
+  const selectedInChapter = useMemo(
+    () => chapterPoints.filter((point) => selectedSet.has(point.id)).length,
+    [chapterPoints, selectedSet],
+  );
+  const otherSelectedCount = Math.max(0, selectedIds.length - selectedInChapter);
+  const selectionSummary = useMemo(() => {
+    const capNote =
+      selectedIds.length >= MAX_SELECTED_POINTS ? `（已达上限 ${MAX_SELECTED_POINTS} 项）` : "";
+    if ((remote && remoteLoading) || chapterTotal === 0) {
+      return `已选 ${selectedIds.length} 项${capNote}`;
+    }
+    if (otherSelectedCount > 0) {
+      return `已选 ${selectedIds.length} 项（本章 ${selectedInChapter} / ${chapterTotal}）${capNote}`;
+    }
+    return `已选 ${selectedInChapter} / ${chapterTotal}${capNote}`;
+  }, [chapterTotal, otherSelectedCount, remote, remoteLoading, selectedIds.length, selectedInChapter]);
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     const matched = term
@@ -258,7 +284,7 @@ export function KnowledgePointPicker({
                         <Checkbox
                           id={`${id}-point-${point.id}`}
                           checked={checked}
-                          disabled={!checked && selectedIds.length >= 65}
+                          disabled={!checked && selectedIds.length >= MAX_SELECTED_POINTS}
                           onCheckedChange={(nextChecked) => {
                             if (
                               nextChecked
@@ -292,8 +318,8 @@ export function KnowledgePointPicker({
         </div>
       </div>
       <div className="space-y-2" role="group" aria-label="已选知识点">
-        <p className="text-sm text-muted-foreground">
-          已选 {selectedIds.length} / 65
+        <p className="text-sm tabular-nums text-muted-foreground">
+          {selectionSummary}
         </p>
         <div className="flex flex-wrap gap-2">
           {selectedIds.map((key) => {

@@ -220,6 +220,9 @@ it.each([
   render(<Synthesis courseId={courseId} onOpenCourse={courseId === undefined ? openCourse : undefined} />);
   fireEvent.click(await screen.findByRole('tab', { name: '历史记录' }));
   const resultRow = await screen.findByRole('row', { name: /AI 编程出题/ });
+  // Table row strips redundant "已完成：" prefix directly below the green 已完成 pill
+  expect(within(resultRow).getByText('新增 2 道已验编程题草稿')).toBeVisible();
+  expect(within(resultRow).queryByText(/^已完成：/)).not.toBeInTheDocument();
   fireEvent.click(within(resultRow).getByRole('button', { name: '任务详情' }));
   const dialog = within(await screen.findByRole('dialog', { name: '任务详情 · AI 编程出题' }));
   expect(api.get).toHaveBeenCalledWith(detailUrl, expect.any(AbortSignal));
@@ -292,4 +295,46 @@ it('clamps out-of-bounds page back to valid maxPage and re-reads valid rows when
   expect(screen.getByText('剩余任务 8')).toBeInTheDocument();
   expect(screen.queryByText('没有进行中的任务')).not.toBeInTheDocument();
   expect(vi.mocked(api.get).mock.calls.at(-1)?.[0]).toContain('page=1');
+});
+
+it('stops 5s background polling on static history tab when running count is 0 while keeping manual refresh working', async () => {
+  vi.useFakeTimers();
+  vi.mocked(api.get).mockResolvedValue({
+    items: [],
+    total: 0,
+    counts: { running: 0, failed: 0, interrupted: 0, done: 2 },
+  });
+
+  render(<Synthesis courseId={7} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(1);
+
+  // Switch to static 历史记录 tab with running=0 -> fetches once and stops polling
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: '历史记录' }));
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/已暂停自动轮询/)).toBeInTheDocument();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(2);
+
+  // Manual refresh still triggers a single on-demand fetch and stays quiet afterwards
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(3);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+    await Promise.resolve();
+  });
+  expect(api.get).toHaveBeenCalledTimes(3);
 });

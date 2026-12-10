@@ -119,7 +119,7 @@ it("handles reviewable draft filter and clears back to tab=bank", async () => {
   ]);
 
   await user.click(status);
-  await user.click(await screen.findByRole("option", { name: "全部状态" }));
+  await user.click(await screen.findByRole("option", { name: "全部审核状态" }));
   expect(await screen.findByText("题目 1")).toBeVisible();
   expect(location.search).toBe("?course=12&tab=bank");
   expect(requests.at(-1)?.has("reviewable")).toBe(false);

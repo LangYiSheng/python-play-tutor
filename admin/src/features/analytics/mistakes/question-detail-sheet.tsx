@@ -1,4 +1,6 @@
-import { BookOpen, Bot, ExternalLink } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { BookOpen, Bot, CheckCircle2, ExternalLink } from "lucide-react";
+import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,6 +10,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { ReplyMarkdown } from "../assistant/reply-markdown";
+import { resolveSheetTopFocus } from "../shared/sheet-focus";
 import { formatRate, questionLabel } from "../types";
 import { RateBadge } from "../shared/rate-badge";
 import type { MistakeQuestionItem, MistakeSource } from "./types";
@@ -43,6 +47,71 @@ function formatOption(opt: unknown, index: number): { label: string; text: strin
   return { label: fallback, text: String(opt ?? "") };
 }
 
+function unwrapObjectiveAnswer(raw: unknown): string | boolean | string[] | null {
+  if (raw == null) return null;
+  const value =
+    typeof raw === "object" && !Array.isArray(raw) && "value" in raw
+      ? (raw as { value: unknown }).value
+      : raw;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return value.trim() ? value : null;
+  if (Array.isArray(value)) {
+    const items = value
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    return items.length > 0 ? items : null;
+  }
+  return null;
+}
+
+function resolveCorrectOptionIndexes(
+  options: unknown[],
+  formatted: { label: string; text: string }[],
+  unwrappedAnswer: string | boolean | string[] | null,
+  kind: string,
+): Set<number> {
+  const matched = new Set<number>();
+  if (unwrappedAnswer === null || formatted.length === 0) return matched;
+
+  if (typeof unwrappedAnswer === "boolean") {
+    const expectedTokens = unwrappedAnswer
+      ? new Set(["正确", "对", "true", "是"])
+      : new Set(["错误", "错", "false", "否"]);
+    formatted.forEach((item, idx) => {
+      if (expectedTokens.has(item.text.trim().toLowerCase())) {
+        matched.add(idx);
+      }
+    });
+    return matched;
+  }
+
+  const targets = (Array.isArray(unwrappedAnswer) ? unwrappedAnswer : [unwrappedAnswer])
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (targets.length === 0) return matched;
+  const targetSet = new Set(targets);
+
+  formatted.forEach((item, idx) => {
+    const rawOpt = options[idx];
+    if (
+      targetSet.has(item.text.trim()) ||
+      (typeof rawOpt === "string" && targetSet.has(rawOpt.trim()))
+    ) {
+      matched.add(idx);
+    }
+  });
+
+  if (matched.size === 0 && kind !== "boolean") {
+    const upperTargets = new Set(targets.map((entry) => entry.toUpperCase()));
+    formatted.forEach((item, idx) => {
+      if (upperTargets.has(item.label.trim().toUpperCase())) {
+        matched.add(idx);
+      }
+    });
+  }
+
+  return matched;
+}
+
 export function QuestionDetailSheet({
   question,
   onClose,
@@ -63,12 +132,39 @@ export function QuestionDetailSheet({
     chapterId?: number | null;
   }) => void;
 }) {
+  const headerRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (question && bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [question]);
+
+  const rawOptions = Array.isArray(question?.options) ? question.options : [];
+  const formattedOptions = rawOptions.map((opt, idx) => formatOption(opt, idx));
+  const unwrappedAnswer = question ? unwrapObjectiveAnswer(question.answer) : null;
+  const correctOptionIndexes = question
+    ? resolveCorrectOptionIndexes(rawOptions, formattedOptions, unwrappedAnswer, question.kind)
+    : new Set<number>();
+  const showStandaloneAnswer =
+    unwrappedAnswer !== null && (formattedOptions.length === 0 || correctOptionIndexes.size === 0);
+  const hasFooterActions = Boolean(
+    question &&
+      ((question.material_id !== null && onOpenCoursewarePage) ||
+        onOpenAssistant ||
+        onOpenQuestionBank),
+  );
+
   return (
     <Sheet open={Boolean(question)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent
+        className="flex h-full w-full flex-col overflow-hidden p-0 sm:max-w-xl"
+        initialFocus={() => resolveSheetTopFocus(headerRef)}
+      >
         {question && (
           <>
-            <SheetHeader>
+            <SheetHeader ref={headerRef} className="shrink-0 border-b px-6 py-4 pr-12">
               <SheetTitle className="break-words">{question.title}</SheetTitle>
               <SheetDescription className="flex flex-wrap items-center gap-1.5 pt-1">
                 <Badge variant="secondary">{questionLabel(question.kind)}</Badge>
@@ -90,7 +186,10 @@ export function QuestionDetailSheet({
               </SheetDescription>
             </SheetHeader>
 
-            <div className="space-y-4 px-4 pb-6 text-sm">
+            <div
+              ref={bodyRef}
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4 text-sm"
+            >
               <div className="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
                 <div className="rounded-md border bg-muted/20 p-2">
                   <p className="text-muted-foreground">作答人数</p>
@@ -122,28 +221,61 @@ export function QuestionDetailSheet({
 
               <div className="space-y-1.5">
                 <h3 className="text-xs font-medium text-muted-foreground">题干</h3>
-                <div className="whitespace-pre-wrap break-words rounded-md border bg-muted/20 p-3 leading-relaxed">
-                  {question.prompt || "（无题干内容）"}
+                <div className="min-w-0 rounded-md border bg-muted/20 p-3">
+                  {question.prompt?.trim() ? (
+                    <ReplyMarkdown content={question.prompt} />
+                  ) : (
+                    <span className="text-muted-foreground">（无题干内容）</span>
+                  )}
                 </div>
               </div>
 
-              {Array.isArray(question.options) && question.options.length > 0 && (
+              {formattedOptions.length > 0 && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-medium text-muted-foreground">选项</h3>
                   <ul className="space-y-1.5">
-                    {question.options.map((opt, idx) => {
-                      const item = formatOption(opt, idx);
+                    {formattedOptions.map((item, idx) => {
+                      const isCorrect = correctOptionIndexes.has(idx);
                       return (
                         <li
                           key={`${item.label}-${idx}`}
-                          className="flex gap-2 rounded-md border bg-background px-3 py-2 text-xs"
+                          data-correct={isCorrect ? "true" : undefined}
+                          className={cn(
+                            "flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
+                            isCorrect
+                              ? "border-emerald-300/80 bg-emerald-50/75 dark:border-emerald-700/70 dark:bg-emerald-950/30"
+                              : "bg-background",
+                          )}
                         >
-                          <span className="font-mono font-semibold text-muted-foreground">
+                          <span
+                            className={cn(
+                              "mt-0.5 shrink-0 font-mono font-semibold",
+                              isCorrect
+                                ? "text-emerald-700 dark:text-emerald-300"
+                                : "text-muted-foreground",
+                            )}
+                          >
                             {item.label}.
                           </span>
-                          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                            {item.text}
-                          </span>
+                          <div className="min-w-0 flex-1">
+                            {item.text.trim() ? (
+                              <ReplyMarkdown
+                                content={item.text}
+                                className="space-y-1.5 text-xs leading-relaxed"
+                              />
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+                          {isCorrect && (
+                            <Badge
+                              variant="outline"
+                              className="mt-0.5 shrink-0 gap-1 border-emerald-400/70 bg-emerald-100/80 text-[11px] font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200"
+                            >
+                              <CheckCircle2 className="size-3" aria-hidden="true" />
+                              正确答案
+                            </Badge>
+                          )}
                         </li>
                       );
                     })}
@@ -151,11 +283,55 @@ export function QuestionDetailSheet({
                 </div>
               )}
 
-              {question.explanation && (
+              {showStandaloneAnswer && (
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-medium text-muted-foreground">标准答案</h3>
+                  <div
+                    data-correct="true"
+                    className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-300/80 bg-emerald-50/75 px-3 py-2 text-xs dark:border-emerald-700/70 dark:bg-emerald-950/30"
+                  >
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 gap-1 border-emerald-400/70 bg-emerald-100/80 text-[11px] font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200"
+                    >
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      正确答案
+                    </Badge>
+                    <div className="min-w-0 flex-1">
+                      {typeof unwrappedAnswer === "boolean" ? (
+                        <span className="font-medium text-emerald-900 dark:text-emerald-200">
+                          {unwrappedAnswer ? "正确" : "错误"}
+                        </span>
+                      ) : Array.isArray(unwrappedAnswer) ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {unwrappedAnswer.map((ans, idx) => (
+                            <code
+                              key={`${ans}-${idx}`}
+                              className="rounded border border-emerald-300/80 bg-background/80 px-1.5 py-0.5 font-mono text-xs text-foreground"
+                            >
+                              {ans}
+                            </code>
+                          ))}
+                        </div>
+                      ) : (
+                        <ReplyMarkdown
+                          content={unwrappedAnswer}
+                          className="space-y-1.5 text-xs leading-relaxed"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {question.explanation?.trim() && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-medium text-muted-foreground">题目解析</h3>
-                  <div className="whitespace-pre-wrap break-words rounded-md border bg-muted/15 p-3 text-xs leading-relaxed">
-                    {question.explanation}
+                  <div className="min-w-0 rounded-md border bg-muted/15 p-3">
+                    <ReplyMarkdown
+                      content={question.explanation}
+                      className="space-y-2 text-xs leading-relaxed"
+                    />
                   </div>
                 </div>
               )}
@@ -214,8 +390,10 @@ export function QuestionDetailSheet({
                   })}
                 </div>
               </div>
+            </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-2">
+            {hasFooterActions && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-muted/20 px-6 py-3">
                 {question.material_id !== null && onOpenCoursewarePage && (
                   <Button
                     type="button"
@@ -272,7 +450,7 @@ export function QuestionDetailSheet({
                     </Button>
                   ))}
               </div>
-            </div>
+            )}
           </>
         )}
       </SheetContent>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, Calendar, Check, CheckCircle2, Clock, Copy, Eye, Pause, Play, RefreshCw, RotateCcw,
+  Activity, AlertTriangle, Calendar, Check, CheckCircle2, ChevronRight, Clock, Copy, Eye, Pause, Play, RefreshCw, RotateCcw,
   Search, ShieldAlert, ShieldCheck, SlidersHorizontal, X,
 } from "lucide-react";
 import { cn } from "cn";
@@ -11,7 +11,7 @@ import { DialogSkeleton, TableSkeleton } from "@/components/skeletons";
 import { ManagementTable } from "@/components/management-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
@@ -443,6 +443,30 @@ function JudgePage({
         : infraCount > 0
           ? "infrastructure_error"
           : "submission_unknown";
+    const issueFilterActive =
+      status === "submission_unknown" || status === "infrastructure_error";
+    const pendingFilterActive = status === "prepared";
+    const acceptedFilterActive = status === "accepted";
+    const filterCardClass = (active: boolean) =>
+      cn(
+        "group/filter cursor-pointer transition-all duration-150 motion-reduce:transition-none hover:bg-muted/30 hover:ring-foreground/25 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active &&
+          "bg-primary/[0.04] ring-2 ring-primary shadow-sm hover:bg-primary/[0.06] hover:ring-primary",
+      );
+    const renderFilterHint = (active: boolean) =>
+      active ? (
+        <span className="inline-flex items-center rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary">
+          已筛选
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors group-hover/filter:text-foreground">
+          筛选
+          <ChevronRight
+            className="size-3 transition-transform group-hover/filter:translate-x-0.5 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </span>
+      );
     return (
       <div className="space-y-4">
         <ErrorNotice message={sharedLoadError} />
@@ -474,7 +498,7 @@ function JudgePage({
         )}
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Card size="sm">
+          <Card size="sm" className="bg-muted/20">
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5">
                 {unhealthy ? (
@@ -508,7 +532,7 @@ function JudgePage({
             size="sm"
             role="button"
             tabIndex={0}
-            aria-pressed={status === "submission_unknown" || status === "infrastructure_error"}
+            aria-pressed={issueFilterActive}
             onClick={() => toggleStatusFilter(issueTargetStatus)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -516,17 +540,14 @@ function JudgePage({
                 toggleStatusFilter(issueTargetStatus);
               }
             }}
-            className={cn(
-              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              (status === "submission_unknown" || status === "infrastructure_error") &&
-                "ring-2 ring-primary/50",
-            )}
+            className={filterCardClass(issueFilterActive)}
           >
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5">
                 <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 待核查 / 异常数
               </CardDescription>
+              <CardAction>{renderFilterHint(issueFilterActive)}</CardAction>
               <CardTitle
                 className={cn(
                   "font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl",
@@ -545,7 +566,7 @@ function JudgePage({
             size="sm"
             role="button"
             tabIndex={0}
-            aria-pressed={status === "prepared"}
+            aria-pressed={pendingFilterActive}
             onClick={() => toggleStatusFilter("prepared")}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -553,16 +574,14 @@ function JudgePage({
                 toggleStatusFilter("prepared");
               }
             }}
-            className={cn(
-              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              status === "prepared" && "ring-2 ring-primary/50",
-            )}
+            className={filterCardClass(pendingFilterActive)}
           >
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5">
                 <Clock className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 排队 / 评测中
               </CardDescription>
+              <CardAction>{renderFilterHint(pendingFilterActive)}</CardAction>
               <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
                 {state ? pendingTotal : "—"}
               </CardTitle>
@@ -576,7 +595,7 @@ function JudgePage({
             size="sm"
             role="button"
             tabIndex={0}
-            aria-pressed={status === "accepted"}
+            aria-pressed={acceptedFilterActive}
             onClick={() => toggleStatusFilter("accepted")}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -584,16 +603,14 @@ function JudgePage({
                 toggleStatusFilter("accepted");
               }
             }}
-            className={cn(
-              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              status === "accepted" && "ring-2 ring-primary/50",
-            )}
+            className={filterCardClass(acceptedFilterActive)}
           >
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5">
                 <CheckCircle2 className="size-3.5 text-(--chart-4)" aria-hidden="true" />
                 通过率
               </CardDescription>
+              <CardAction>{renderFilterHint(acceptedFilterActive)}</CardAction>
               <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
                 {passRate !== null ? `${passRate}%` : "—"}
               </CardTitle>

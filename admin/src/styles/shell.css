@@ -236,6 +236,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 22px 26px 48px;
 }
 
@@ -248,6 +249,7 @@
 .main-content.studio-main {
   padding: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
   display: flex;
   flex-direction: column;
 }
@@ -267,6 +269,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
 }
 
 .course-hub {

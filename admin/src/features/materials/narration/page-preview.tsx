@@ -19,6 +19,16 @@ function parseTags(raw: string): string[] {
     .filter(Boolean);
 }
 
+export function isRedundantPageTitle(title: string, pageNo: number): boolean {
+  const normalized = title.trim().replace(/\s+/g, "");
+  if (!normalized) return true;
+  const pagePattern = new RegExp(
+    `^(?:第${pageNo}页|P${pageNo}|Page${pageNo}|Slide${pageNo}|幻灯片${pageNo})$`,
+    "i",
+  );
+  return pagePattern.test(normalized);
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -319,13 +329,16 @@ export function NarrationPagePreview({
   }
 
   const jumpControl = (
-    <div className="flex shrink-0 items-center gap-1">
+    <div
+      data-slot="jump-page-group"
+      className="inline-flex shrink-0 items-center overflow-hidden rounded-md border border-input bg-background shadow-2xs focus-within:border-foreground/40 focus-within:ring-1 focus-within:ring-foreground/20"
+    >
       <Input
         type="text"
         inputMode="numeric"
         aria-label="跳到页码"
-        className="h-7 w-14 shrink-0 rounded-md border-input bg-background px-2 text-center text-xs tabular-nums focus-visible:border-foreground/40 focus-visible:ring-1 focus-visible:ring-foreground/20"
-        placeholder="页码"
+        className="h-7 w-16 shrink-0 rounded-none border-0 bg-transparent px-2 text-left text-xs tabular-nums shadow-none placeholder:text-muted-foreground/70 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/20"
+        placeholder={data.coverage.pages > 0 ? `1-${data.coverage.pages}` : "页码"}
         value={jumpValue}
         onChange={(event) => setJumpValue(event.target.value.replace(/[^\d]/g, ""))}
         onKeyDown={(event) => {
@@ -337,8 +350,8 @@ export function NarrationPagePreview({
       <Button
         type="button"
         size="sm"
-        variant="outline"
-        className="h-7 shrink-0 rounded-md px-2 text-xs whitespace-nowrap"
+        variant="ghost"
+        className="h-7 shrink-0 rounded-none border-l border-input bg-muted/40 px-2 text-xs font-medium whitespace-nowrap hover:bg-muted disabled:opacity-45"
         disabled={!jumpValue.trim()}
         onClick={commitJump}
       >
@@ -391,7 +404,10 @@ export function NarrationPagePreview({
   );
 
   if (isCanvas) {
-    const slideTitle = digest?.title || page.title || "";
+    const rawSlideTitle = (digest?.title || page.title || "").trim();
+    const slideTitle = isRedundantPageTitle(rawSlideTitle, page.page_no)
+      ? ""
+      : rawSlideTitle;
     return (
       <div className="flex min-w-0 flex-col gap-1.5 lg:h-full lg:min-h-0 lg:overflow-hidden">
         <div

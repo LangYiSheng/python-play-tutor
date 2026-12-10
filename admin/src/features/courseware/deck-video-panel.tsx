@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { NarrationAudioStatus, NarrationPage } from "@/features/materials/narration/api";
 import { errorMessage, fileBlob } from "@/lib/api";
 import {
@@ -639,7 +640,7 @@ export function DeckVideoStage({
                       className={cn(
                         "w-full text-xs leading-5 text-white",
                         subtitleExpanded
-                          ? "max-h-32 overflow-y-auto pr-1 whitespace-pre-wrap [scrollbar-width:thin]"
+                          ? "max-h-32 overflow-y-auto overscroll-contain pr-2 pb-3 whitespace-pre-wrap [color-scheme:dark] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.35)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/30 [&::-webkit-scrollbar-thumb:hover]:bg-white/50"
                           : "line-clamp-2 overflow-hidden",
                       )}
                     >
@@ -665,18 +666,41 @@ export function DeckVideoStage({
             </div>
 
             <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                onClick={onListenAll}
-              >
-                <Headphones /> 试听连播
-              </Button>
+              {video.playablePages === 0 ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="inline-flex" title="暂无已合成配音页" />
+                    }
+                  >
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="secondary"
+                      disabled
+                      title="暂无已合成配音页"
+                    >
+                      <Headphones /> 试听连播
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>暂无已合成配音页</TooltipContent>
+                </Tooltip>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  onClick={onListenAll}
+                >
+                  <Headphones /> 试听连播
+                </Button>
+              )}
               <span className="text-[11px] text-slate-400">
                 {video.videoState === "running"
                   ? "视频正在后台合成，可在右侧查看进度"
-                  : "确认右侧字幕设置后即可合成 MP4"}
+                  : video.playablePages === 0
+                    ? "暂无已合成配音页，请先接受讲稿并合成配音"
+                    : "确认右侧字幕设置后即可合成 MP4"}
               </span>
             </div>
           </div>

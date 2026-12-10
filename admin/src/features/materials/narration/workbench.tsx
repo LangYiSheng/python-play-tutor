@@ -60,6 +60,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import {
   DeckVideoPanel,
@@ -214,7 +215,8 @@ function FocusScriptPanel({
     data.pages.every((item) => item.narration?.status === "accepted");
   const isCompletedIdle = isAccepted && !dirty && !nextPendingPage;
 
-  const estSec = Math.max(5, Math.round(draft.trim().length / 4.2));
+  const charCount = draft.trim().length;
+  const estSec = charCount > 0 ? Math.max(5, Math.round(charCount / 4.2)) : null;
 
   async function acceptAndJumpNext() {
     if (!page || pageBusy || !draft.trim()) return;
@@ -256,7 +258,7 @@ function FocusScriptPanel({
           <StatusBadge status={page.narration?.status} />
         </div>
         <span className="text-[11px] text-muted-foreground tabular-nums">
-          {draft.trim().length} 字 · 约 {estSec} 秒
+          {estSec !== null ? `${charCount} 字 · 约 ${estSec} 秒` : "0 字 · —"}
         </span>
       </div>
 
@@ -766,6 +768,23 @@ interface FocusInsertedDraft {
   questions: InsertedPageQuestion[];
 }
 
+function isFocusInsertedDraftDirty(
+  draft: FocusInsertedDraft | null,
+  origin: InsertedPageItem | null,
+): boolean {
+  if (!draft) return false;
+  if (draft.mode === "create" || draft.id === null) return true;
+  if (!origin || origin.id !== draft.id) return true;
+  if (draft.title !== origin.title) return true;
+  if (draft.afterPageNo !== origin.after_page_no) return true;
+  if (draft.knowledgePointId !== origin.knowledge_point_id) return true;
+  if (draft.reviewPageNo !== origin.review_page_no) return true;
+  if ((origin.missing_question_ids?.length ?? 0) > 0) return true;
+  const originIds = (origin.questions ?? []).map((q) => q.id);
+  if (draft.questions.length !== originIds.length) return true;
+  return draft.questions.some((q, idx) => q.id !== originIds[idx]);
+}
+
 function FocusInsertedPanel({
   courseId,
   materialId,
@@ -867,14 +886,21 @@ function FocusInsertedPanel({
     [sortedItems, currentPageNo, currentPageKpIds],
   );
   const prevPageNoRef = useRef<number | null>(null);
-  const itemButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   useEffect(() => {
     const pageChanged =
       prevPageNoRef.current !== null && prevPageNoRef.current !== currentPageNo;
     prevPageNoRef.current = currentPageNo;
 
-    if (pageChanged && draft?.mode !== "create" && matchedForCurrentPage) {
+    const selectedMatchesCurrentPage =
+      selectedItem !== null && selectedItem.after_page_no === currentPageNo;
+
+    if (
+      pageChanged &&
+      draft?.mode !== "create" &&
+      !selectedMatchesCurrentPage &&
+      matchedForCurrentPage
+    ) {
       if (matchedForCurrentPage.id !== selectedId) {
         onSelectId(matchedForCurrentPage.id);
       }
@@ -902,17 +928,12 @@ function FocusInsertedPanel({
     }
   }, [selectedItem, selectedId, sortedItems, currentPageNo, matchedForCurrentPage, onSelectId, draft?.mode]);
 
-  useEffect(() => {
-    const targetId =
-      draft?.mode === "edit" && draft.id !== null
-        ? draft.id
-        : (matchedForCurrentPage?.id ?? null);
-    if (targetId === null) return;
-    const el = itemButtonRefs.current.get(targetId);
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  }, [draft?.mode, draft?.id, matchedForCurrentPage?.id, currentPageNo]);
+  const isDirty = useMemo(
+    () => isFocusInsertedDraftDirty(draft, selectedItem),
+    [draft, selectedItem],
+  );
+  const activeIsExactPage =
+    draft?.mode === "edit" && draft.afterPageNo === currentPageNo;
 
   const totalQuestions = sortedItems.reduce(
     (sum, item) => sum + (item.questions?.length ?? item.config?.question_ids?.length ?? 0),
@@ -1087,16 +1108,25 @@ function FocusInsertedPanel({
         </Button>
       </div>
 
-      {/* Compact bounded list of inserted pages */}
+      {/* Compact single-row selector (avoids nested scrollbar inside inspector) */}
       {sortedItems.length === 0 && draft?.mode !== "create" ? (
         <p className="rounded-md border border-dashed p-3 text-center text-muted-foreground">
           这份课件还没有随堂小测。可点击上方「插在第 {currentPageNo} 页后」或「按知识点推荐随堂」配置。
         </p>
-      ) : (
-        <div className="space-y-1">
+      ) : sortedItems.length > 0 ? (
+        <div
+          data-testid="focus-inserted-selector"
+          className="space-y-1.5 rounded-lg border bg-muted/15 p-2"
+        >
           <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span className="font-medium tabular-nums">已挂载随堂（{sortedItems.length} 处）</span>
-            {matchedForCurrentPage ? (
+            <span className="font-medium text-foreground tabular-nums">
+              已挂载随堂（{sortedItems.length} 处）
+            </span>
+            {activeIsExactPage ? (
+              <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                当前页
+              </span>
+            ) : matchedForCurrentPage ? (
               <span className="truncate text-primary tabular-nums">
                 已联动定位至 P{matchedForCurrentPage.after_page_no} 后
               </span>
@@ -1104,70 +1134,43 @@ function FocusInsertedPanel({
               <span className="truncate tabular-nums">当前浏览第 {currentPageNo} 页</span>
             )}
           </div>
-          <div
-            data-testid="focus-inserted-list"
-            className="max-h-44 space-y-1 overflow-y-auto overscroll-contain rounded-md border bg-muted/10 p-1 [scrollbar-width:thin]"
+          <SelectField
+            aria-label="切换已挂载随堂"
+            value={draft?.mode === "edit" && draft.id !== null ? String(draft.id) : ""}
+            disabled={Boolean(busy)}
+            onValueChange={(value) => {
+              const targetId = Number(value);
+              const target = sortedItems.find((ip) => ip.id === targetId);
+              if (!target) return;
+              setActionError("");
+              onSelectId(target.id);
+              setDraft(toDraft(target));
+              if (availablePageNos.includes(target.after_page_no)) {
+                onJumpSlidePage(target.after_page_no);
+              }
+            }}
+            className="h-8 bg-background text-xs"
           >
+            {draft?.mode === "create" && (
+              <option value="">新建随堂 · 第 {draft.afterPageNo} 页后（未保存）</option>
+            )}
             {sortedItems.map((ip) => {
-              const active = draft?.mode === "edit" && draft.id === ip.id;
               const isExactPage = ip.after_page_no === currentPageNo;
               const isCurrentKp =
                 !isExactPage &&
                 ip.knowledge_point_id != null &&
                 currentPageKpIds.has(ip.knowledge_point_id);
               const qCount = ip.questions?.length ?? ip.config?.question_ids?.length ?? 0;
+              const tag = isExactPage ? " · 当前页" : isCurrentKp ? " · 本知识点" : "";
               return (
-                <button
-                  key={ip.id}
-                  ref={(el) => {
-                    if (el) itemButtonRefs.current.set(ip.id, el);
-                    else itemButtonRefs.current.delete(ip.id);
-                  }}
-                  type="button"
-                  data-page-match={isExactPage ? "exact" : isCurrentKp ? "kp" : undefined}
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => {
-                    setActionError("");
-                    onSelectId(ip.id);
-                    setDraft(toDraft(ip));
-                  }}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-left transition-colors",
-                    active
-                      ? "border-primary/50 bg-primary/8 font-medium text-foreground"
-                      : isExactPage || isCurrentKp
-                        ? "border-primary/25 bg-primary/4 hover:bg-muted/60"
-                        : "border-border/70 bg-background hover:bg-muted/60",
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="font-semibold text-primary tabular-nums">
-                      P{ip.after_page_no} 后
-                    </span>
-                    {" · "}
-                    {ip.title}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1">
-                    {isExactPage && (
-                      <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary">
-                        当前页
-                      </span>
-                    )}
-                    {isCurrentKp && (
-                      <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
-                        本知识点
-                      </span>
-                    )}
-                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px] tabular-nums">
-                      {qCount} 题
-                    </Badge>
-                  </span>
-                </button>
+                <option key={ip.id} value={String(ip.id)}>
+                  {`P${ip.after_page_no} 后 · ${ip.title}（${qCount} 题${tag}）`}
+                </option>
               );
             })}
-          </div>
+          </SelectField>
         </div>
-      )}
+      ) : null}
 
       {/* Selected / creating editor */}
       {draft && (
@@ -1360,7 +1363,16 @@ function FocusInsertedPanel({
               <Button
                 type="button"
                 size="xs"
-                disabled={Boolean(busy) || draft.questions.length === 0}
+                disabled={
+                  Boolean(busy) ||
+                  draft.questions.length === 0 ||
+                  (draft.mode === "edit" && !isDirty)
+                }
+                title={
+                  draft.mode === "edit" && !isDirty && draft.questions.length > 0
+                    ? "当前无未保存修改"
+                    : undefined
+                }
                 onClick={() => void handleSave()}
               >
                 <Save /> {busy === "save" ? "保存中…" : draft.mode === "create" ? "创建随堂" : "保存随堂"}
@@ -1604,6 +1616,17 @@ export function NarrationWorkbench({
   const defaultPersonalVoice = readyMyVoices.find((v) => v.is_default);
   const mismatchedCount = audioState?.mismatched_count ?? 0;
   const readyAudioCount = audioState?.pages.filter((p) => p.ready).length ?? 0;
+  const playableAudioCount = useMemo(() => {
+    const ready = new Set(
+      (audioState?.pages ?? [])
+        .filter((item) => item.ready)
+        .map((item) => item.page_no),
+    );
+    return (data?.pages ?? []).filter(
+      (item) =>
+        item.narration?.status === "accepted" && ready.has(item.page_no),
+    ).length;
+  }, [audioState?.pages, data?.pages]);
   const instructionPresets = audioState?.instruction_presets ?? SPEECH_INSTRUCTION_PRESETS;
   const instructionSelectValue = useMemo(() => {
     const raw = audioState?.speech_instruction;
@@ -1805,6 +1828,10 @@ export function NarrationWorkbench({
       fullHeight={fullHeight}
       insertedPagesByAfterPage={insertedPagesByAfterPage}
       onOpenInsertedPage={(insId) => {
+        const matched = insertedPages.find((it) => it.id === insId);
+        if (matched && data.pages.some((p) => p.page_no === matched.after_page_no)) {
+          setPageNo(matched.after_page_no);
+        }
         if (isFocus && focusContext) {
           focusContext.onSelectInsertedId(insId);
           focusContext.onPanelChange("inserted");
@@ -2493,16 +2520,36 @@ export function NarrationWorkbench({
               >
                 <SlidersHorizontal /> 配音设置
               </Button>
-              {focusContext.onListen && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => focusContext.onListen?.(pageNo)}
-                >
-                  <Headphones /> 试听连播
-                </Button>
-              )}
+              {focusContext.onListen &&
+                (playableAudioCount === 0 ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className="inline-flex" title="暂无已合成配音页" />
+                      }
+                    >
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled
+                        title="暂无已合成配音页"
+                      >
+                        <Headphones /> 试听连播
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>暂无已合成配音页</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => focusContext.onListen?.(pageNo)}
+                  >
+                    <Headphones /> 试听连播
+                  </Button>
+                ))}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={

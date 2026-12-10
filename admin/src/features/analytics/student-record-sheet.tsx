@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -31,6 +31,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTimestamp } from "@/lib/time";
 import { useResource } from "@/lib/use-resource";
+import { resolveSheetTopFocus } from "./shared/sheet-focus";
 import {
   formatSeconds,
   formatStarGlyphs,
@@ -137,6 +138,17 @@ function isAcceptedStatus(status: string): boolean {
   return status === "accepted" || status === "AC" || status === "ac";
 }
 
+function isWrongOrErrorStatus(status: string): boolean {
+  return (
+    status === "wrong_answer" ||
+    status === "wrong" ||
+    status === "runtime_error" ||
+    status === "compile_error" ||
+    status === "time_limit" ||
+    status === "memory_limit"
+  );
+}
+
 export function StudentRecordSheet({
   classroomId,
   studentId,
@@ -153,9 +165,15 @@ export function StudentRecordSheet({
   const result = useResource<StudentRecordPayload>(
     `/teacher/classrooms/${classroomId}/${history ? "history" : "students"}/${studentId}`,
   );
-  const [tab, setTab] = useState(
-    history || showGrades ? "assessments" : "submissions",
-  );
+  const headerRef = useRef<HTMLDivElement>(null);
+  const defaultTab = history || showGrades ? "assessments" : "submissions";
+  const targetKey = `${classroomId}:${studentId}:${history ? "h" : "c"}:${showGrades ? "g" : "s"}`;
+  const [prevTargetKey, setPrevTargetKey] = useState(targetKey);
+  const [manualTab, setManualTab] = useState<string | null>(null);
+  if (prevTargetKey !== targetKey) {
+    setPrevTargetKey(targetKey);
+    setManualTab(null);
+  }
   const [subMode, setSubMode] = useState<"all" | "submit" | "run">("all");
 
   const data = result.data;
@@ -174,6 +192,14 @@ export function StudentRecordSheet({
       : null;
 
   const submissions = data?.submissions ?? [];
+  const tab =
+    manualTab ??
+    (defaultTab === "submissions" &&
+    data &&
+    submissions.length === 0 &&
+    chapters.length > 0
+      ? "chapters"
+      : defaultTab);
   const formalSubs = submissions.filter((s) => s.mode === "submit");
   const passedFormalSubs = formalSubs.filter((s) => isAcceptedStatus(s.status));
   const filteredSubs = submissions
@@ -188,8 +214,11 @@ export function StudentRecordSheet({
         if (!open) onClose();
       }}
     >
-      <SheetContent className="sm:max-w-2xl lg:max-w-3xl">
-        <SheetHeader>
+      <SheetContent
+        className="flex h-full w-full flex-col overflow-hidden p-0 sm:max-w-2xl lg:max-w-3xl"
+        initialFocus={() => resolveSheetTopFocus(headerRef)}
+      >
+        <SheetHeader ref={headerRef} className="shrink-0 border-b px-6 py-4 pr-12">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={history ? "secondary" : "outline"}>
               {history ? "离班历史档案" : "在班学生档案"}
@@ -204,12 +233,14 @@ export function StudentRecordSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="px-5 pt-3">
-          <ErrorNotice message={result.error} />
-        </div>
+        {result.error && (
+          <div className="shrink-0 px-6 pt-3">
+            <ErrorNotice message={result.error} />
+          </div>
+        )}
 
         {data && (
-          <div className="grid grid-cols-2 gap-2.5 border-b bg-muted/20 px-5 py-3 sm:grid-cols-4">
+          <div className="grid shrink-0 grid-cols-2 gap-2.5 border-b bg-muted/20 px-6 py-3 sm:grid-cols-4">
             <div className="rounded-lg border bg-background px-3 py-2">
               <p className="text-[11px] text-muted-foreground">章节通关</p>
               <p className="mt-0.5 font-mono text-base font-semibold tabular-nums">
@@ -247,10 +278,10 @@ export function StudentRecordSheet({
 
         <Tabs
           value={tab}
-          onValueChange={setTab}
+          onValueChange={setManualTab}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="border-b px-5 pt-2">
+          <div className="shrink-0 border-b px-6 pt-2">
             <TabsList variant="line" aria-label="学生记录类型">
               <TabsTrigger value="assessments">
                 测验成绩
@@ -281,7 +312,7 @@ export function StudentRecordSheet({
 
           <TabsContent
             value={tab}
-            className="flex-1 space-y-3 overflow-y-auto px-5 py-4"
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4"
           >
             {result.loading ? (
               <DialogSkeleton rows={4} />
@@ -396,6 +427,7 @@ export function StudentRecordSheet({
                       <div className="space-y-2.5">
                         {visible.map((s) => {
                           const passed = isAcceptedStatus(s.status);
+                          const wrongOrError = isWrongOrErrorStatus(s.status);
                           const feedbackText = readableValue(s.feedback);
                           return (
                             <details
@@ -412,7 +444,7 @@ export function StudentRecordSheet({
                                 </Badge>
                                 <Badge
                                   variant={
-                                    passed
+                                    passed || wrongOrError
                                       ? "outline"
                                       : s.status === "infrastructure_error"
                                         ? "destructive"
@@ -421,7 +453,9 @@ export function StudentRecordSheet({
                                   className={
                                     passed
                                       ? "border-(--chart-4)/40 text-(--chart-4)"
-                                      : undefined
+                                      : wrongOrError
+                                        ? "border-rose-300/80 bg-rose-50/80 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-300"
+                                        : undefined
                                   }
                                 >
                                   {submissionStatusLabels[s.status] ?? s.status}
@@ -607,8 +641,9 @@ export function StudentRecordSheet({
                                     variant={task.stars > 0 ? "outline" : "secondary"}
                                     className="font-mono tabular-nums"
                                   >
-                                    {formatStarGlyphs(task.stars, task.max_stars ?? 3)}（
-                                    {task.stars}/{task.max_stars ?? 3}★）
+                                    {task.stars > 0
+                                      ? `${formatStarGlyphs(task.stars, task.max_stars ?? 3)}（${task.stars} / ${task.max_stars ?? 3}★）`
+                                      : `0 / ${task.max_stars ?? 3}★`}
                                   </Badge>
                                 ) : (
                                   <>

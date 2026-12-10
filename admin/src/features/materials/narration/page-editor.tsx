@@ -131,8 +131,9 @@ export function NarrationPageEditor({
         placeholder="还没有草稿，可以先点“生成本页”，也可以自己写。"
       />
       <p className="hint">
-        {draft.trim().length} 字（约 {Math.round(draft.trim().length / 4.2)}{" "}
-        秒）
+        {draft.trim().length > 0
+          ? `${draft.trim().length} 字 · 约 ${Math.max(5, Math.round(draft.trim().length / 4.2))} 秒`
+          : "0 字 · —"}
         {audioPage?.seconds ? ` · 实际音频 ${audioPage.seconds} 秒` : ""}
       </p>
       {page.narration?.anchors?.length ? (

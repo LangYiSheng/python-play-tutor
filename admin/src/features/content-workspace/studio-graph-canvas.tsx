@@ -123,180 +123,216 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
         ))}
       </g>
 
-      {orderedNodes.map((n) => {
-        const isSelected = n.id === selectedId;
-        const isPath = focusIds.has(n.id);
-        const isDim = hasFocus && !isPath;
-        const isEmpty = n.kind === "point" && n.pages.length === 0;
-        const cls = `lg-node lg-k-${n.kind}${isSelected ? " on" : ""}${isPath ? " path" : ""}${isDim ? " dim" : ""}${isEmpty ? " empty" : ""}`;
-        const tip = [
-          n.full,
-          n.pages.length ? `第 ${pageRanges(n.pages)} 页` : n.kind === "point" ? "暂无页码标记" : "",
-          n.brief,
-        ]
-          .filter(Boolean)
-          .join("\n");
+      <g className="lg-nodes">
+        {orderedNodes.map((n) => {
+          const isSelected = n.id === selectedId;
+          const isPath = focusIds.has(n.id);
+          const isDim = hasFocus && !isPath;
+          const isEmpty = n.kind === "point" && n.pages.length === 0;
+          const cls = `lg-node lg-k-${n.kind}${isSelected ? " on" : ""}${isPath ? " path" : ""}${isDim ? " dim" : ""}${isEmpty ? " empty" : ""}`;
+          const tip = [
+            n.full,
+            n.pages.length ? `第 ${pageRanges(n.pages)} 页` : n.kind === "point" ? "暂无页码标记" : "",
+            n.brief,
+          ]
+            .filter(Boolean)
+            .join("\n");
 
-        const handleKeyDown = (e: KeyboardEvent<SVGGElement>) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            e.stopPropagation();
-            onKeySelectNode(n);
-          }
-        };
-
-        const hubScale = labelScales?.hub ?? 1;
-        const internalScale = labelScales
-          ? isSelected || isPath
-            ? Math.max(
-                n.kind === "chapter" ? labelScales.chapter : labelScales.section,
-                labelScales.focus,
-              )
-            : n.kind === "chapter"
-              ? labelScales.chapter
-              : labelScales.section
-          : 1;
-        const leafScale = labelScales
-          ? isSelected || isPath
-            ? labelScales.focus
-            : labelScales.leaf
-          : 1;
-
-        return (
-          <g
-            key={n.id}
-            tabIndex={0}
-            role="button"
-            aria-label={n.full}
-            aria-pressed={isSelected}
-            className={cls}
-            style={{ "--node-color": n.color } as CSSProperties}
-            onPointerEnter={() => onHoverNode(n.id)}
-            onPointerLeave={() => onLeaveNode(n.id)}
-            onFocus={() => onHoverNode(n.id)}
-            onBlur={() => onLeaveNode(n.id)}
-            onKeyDown={handleKeyDown}
-            onClick={(e) => {
+          const handleKeyDown = (e: KeyboardEvent<SVGGElement>) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
               e.stopPropagation();
-              onClickNode(n);
-            }}
-          >
-            <title>{tip}</title>
-            {mode === "radial" ? (
-              n.depth === 0 ? (
-                <g
-                  transform={
-                    hubScale !== 1
-                      ? `translate(${n.x} ${n.y}) scale(${hubScale}) translate(${-n.x} ${-n.y})`
-                      : undefined
-                  }
-                >
-                  <rect
-                    className="lg-hub-aura"
-                    x={n.x - n.pw / 2 - 6}
-                    y={n.y - n.ph / 2 - 6}
-                    width={n.pw + 12}
-                    height={n.ph + 12}
-                    rx={(n.ph + 12) / 2}
-                  />
-                  <rect
-                    className="lg-hub-pill"
-                    filter="url(#lg-pill-shadow)"
-                    x={n.x - n.pw / 2}
-                    y={n.y - n.ph / 2}
-                    width={n.pw}
-                    height={n.ph}
-                    rx={n.ph / 2}
-                  />
-                  <text className="lg-hub-text" x={n.x} y={n.y} dy="0.35em" textAnchor="middle">
-                    {n.shortLabel}
-                  </text>
-                </g>
-              ) : n.children.length > 0 ? (
-                <g
-                  transform={
-                    internalScale !== 1
-                      ? `translate(${n.x} ${n.y}) scale(${internalScale}) translate(${-n.x} ${-n.y})`
-                      : undefined
-                  }
-                >
-                  {isSelected && (
+              onKeySelectNode(n);
+            }
+          };
+
+          const hubScale = labelScales?.hub ?? 1;
+          const internalScale = labelScales
+            ? isSelected || isPath
+              ? Math.max(
+                  n.kind === "chapter" ? labelScales.chapter : labelScales.section,
+                  labelScales.focus,
+                )
+              : n.kind === "chapter"
+                ? labelScales.chapter
+                : labelScales.section
+            : 1;
+          const leafScale = labelScales
+            ? isSelected || isPath
+              ? labelScales.focus
+              : labelScales.leaf
+            : 1;
+
+          return (
+            <g
+              key={n.id}
+              tabIndex={0}
+              role="button"
+              aria-label={n.full}
+              aria-pressed={isSelected}
+              className={cls}
+              style={{ "--node-color": n.color } as CSSProperties}
+              onPointerEnter={() => onHoverNode(n.id)}
+              onPointerLeave={() => onLeaveNode(n.id)}
+              onFocus={() => onHoverNode(n.id)}
+              onBlur={() => onLeaveNode(n.id)}
+              onKeyDown={handleKeyDown}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClickNode(n);
+              }}
+            >
+              <title>{tip}</title>
+              {mode === "radial" ? (
+                n.depth === 0 ? (
+                  <g
+                    transform={
+                      hubScale !== 1
+                        ? `translate(${n.x} ${n.y}) scale(${hubScale}) translate(${-n.x} ${-n.y})`
+                        : undefined
+                    }
+                  >
                     <rect
-                      className="lg-pill-halo"
+                      className="lg-hub-aura"
+                      x={n.x - n.pw / 2 - 6}
+                      y={n.y - n.ph / 2 - 6}
+                      width={n.pw + 12}
+                      height={n.ph + 12}
+                      rx={(n.ph + 12) / 2}
+                    />
+                    <rect
+                      className="lg-focus-ring lg-hub-focus-ring"
+                      aria-hidden="true"
                       x={n.x - n.pw / 2 - 4}
                       y={n.y - n.ph / 2 - 4}
                       width={n.pw + 8}
                       height={n.ph + 8}
                       rx={(n.ph + 8) / 2}
                     />
-                  )}
-                  <rect
-                    className="lg-card-pill"
-                    filter="url(#lg-pill-shadow)"
-                    x={n.x - n.pw / 2}
-                    y={n.y - n.ph / 2}
-                    width={n.pw}
-                    height={n.ph}
-                    rx={n.ph / 2}
-                  />
-                  <circle
-                    className="lg-pill-gem"
-                    cx={n.x - n.pw / 2 + 13}
-                    cy={n.y}
-                    r={n.kind === "chapter" ? 4.8 : 4}
-                  />
-                  <text
-                    className="lg-pill-text"
-                    x={n.x - n.pw / 2 + 23}
-                    y={n.y}
-                    dy="0.35em"
-                    textAnchor="start"
-                  >
-                    {n.shortLabel}
-                  </text>
-                </g>
-              ) : (
-                <g
-                  transform={`translate(${n.x} ${n.y}) rotate(${n.rot})${leafScale !== 1 ? ` scale(${leafScale})` : ""}`}
-                >
-                  {isSelected && <circle className="lg-halo" cx={0} cy={0} r={9.5} />}
-                  <rect
-                    className="lg-leaf-pill"
-                    x={n.flip ? -7 - n.pw : 7}
-                    y={-n.ph / 2}
-                    width={n.pw}
-                    height={n.ph}
-                    rx={7}
-                  />
-                  <circle className="lg-dot" cx={0} cy={0} r={4.2} />
-                  <text
-                    className="lg-leaf-text"
-                    x={n.flip ? -15 : 15}
-                    y={0}
-                    dy="0.35em"
-                    textAnchor={n.flip ? "end" : "start"}
-                  >
-                    {n.shortLabel}
-                  </text>
-                </g>
-              )
-            ) : (
-              <>
-                {isSelected && <circle className="lg-halo" cx={n.x} cy={n.y} r={NODE_RADIUS[n.kind] + 7} />}
-                <circle className="lg-dot" cx={n.x} cy={n.y} r={NODE_RADIUS[n.kind]} />
-                {(() => {
-                  const attr = treeLabelAttrs(n);
-                  return (
-                    <text x={attr.x} y={attr.y} textAnchor={attr.anchor}>
-                      {n.label}
+                    <rect
+                      className="lg-hub-pill"
+                      filter="url(#lg-pill-shadow)"
+                      x={n.x - n.pw / 2}
+                      y={n.y - n.ph / 2}
+                      width={n.pw}
+                      height={n.ph}
+                      rx={n.ph / 2}
+                    />
+                    <text className="lg-hub-text" x={n.x} y={n.y} dy="0.35em" textAnchor="middle">
+                      {n.shortLabel}
                     </text>
-                  );
-                })()}
-              </>
-            )}
-          </g>
-        );
-      })}
+                  </g>
+                ) : n.children.length > 0 ? (
+                  <g
+                    transform={
+                      internalScale !== 1
+                        ? `translate(${n.x} ${n.y}) scale(${internalScale}) translate(${-n.x} ${-n.y})`
+                        : undefined
+                    }
+                  >
+                    {isSelected && (
+                      <rect
+                        className="lg-pill-halo"
+                        x={n.x - n.pw / 2 - 4}
+                        y={n.y - n.ph / 2 - 4}
+                        width={n.pw + 8}
+                        height={n.ph + 8}
+                        rx={(n.ph + 8) / 2}
+                      />
+                    )}
+                    <rect
+                      className="lg-focus-ring lg-card-focus-ring"
+                      aria-hidden="true"
+                      x={n.x - n.pw / 2 - 4}
+                      y={n.y - n.ph / 2 - 4}
+                      width={n.pw + 8}
+                      height={n.ph + 8}
+                      rx={(n.ph + 8) / 2}
+                    />
+                    <rect
+                      className="lg-card-pill"
+                      filter="url(#lg-pill-shadow)"
+                      x={n.x - n.pw / 2}
+                      y={n.y - n.ph / 2}
+                      width={n.pw}
+                      height={n.ph}
+                      rx={n.ph / 2}
+                    />
+                    <circle
+                      className="lg-pill-gem"
+                      cx={n.x - n.pw / 2 + 13}
+                      cy={n.y}
+                      r={n.kind === "chapter" ? 4.8 : 4}
+                    />
+                    <text
+                      className="lg-pill-text"
+                      x={n.x - n.pw / 2 + 23}
+                      y={n.y}
+                      dy="0.35em"
+                      textAnchor="start"
+                    >
+                      {n.shortLabel}
+                    </text>
+                  </g>
+                ) : (
+                  <g
+                    transform={`translate(${n.x} ${n.y}) rotate(${n.rot})${leafScale !== 1 ? ` scale(${leafScale})` : ""}`}
+                  >
+                    {isSelected && <circle className="lg-halo" cx={0} cy={0} r={9.5} />}
+                    <rect
+                      className="lg-focus-ring lg-leaf-focus-ring"
+                      aria-hidden="true"
+                      x={(n.flip ? -7 - n.pw : 7) - 3}
+                      y={-n.ph / 2 - 3}
+                      width={n.pw + 6}
+                      height={n.ph + 6}
+                      rx={10}
+                    />
+                    <rect
+                      className="lg-leaf-pill"
+                      x={n.flip ? -7 - n.pw : 7}
+                      y={-n.ph / 2}
+                      width={n.pw}
+                      height={n.ph}
+                      rx={7}
+                    />
+                    <circle className="lg-dot" cx={0} cy={0} r={4.2} />
+                    <text
+                      className="lg-leaf-text"
+                      x={n.flip ? -15 : 15}
+                      y={0}
+                      dy="0.35em"
+                      textAnchor={n.flip ? "end" : "start"}
+                    >
+                      {n.shortLabel}
+                    </text>
+                  </g>
+                )
+              ) : (
+                <>
+                  {isSelected && <circle className="lg-halo" cx={n.x} cy={n.y} r={NODE_RADIUS[n.kind] + 7} />}
+                  <circle
+                    className="lg-focus-ring lg-tree-focus-ring"
+                    aria-hidden="true"
+                    cx={n.x}
+                    cy={n.y}
+                    r={NODE_RADIUS[n.kind] + 5}
+                  />
+                  <circle className="lg-dot" cx={n.x} cy={n.y} r={NODE_RADIUS[n.kind]} />
+                  {(() => {
+                    const attr = treeLabelAttrs(n);
+                    return (
+                      <text x={attr.x} y={attr.y} textAnchor={attr.anchor}>
+                        {n.label}
+                      </text>
+                    );
+                  })()}
+                </>
+              )}
+            </g>
+          );
+        })}
+      </g>
     </>
   );
 });

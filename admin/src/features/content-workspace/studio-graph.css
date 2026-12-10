@@ -143,35 +143,82 @@
 .lg-edges path {
   fill: none;
   stroke: var(--edge-color, #94a3b8);
-  stroke-opacity: 0.45;
-  stroke-width: 1.4;
+  stroke-opacity: 0.28;
+  stroke-width: 1.25;
   stroke-linecap: round;
   transition: stroke 140ms, stroke-width 140ms, stroke-opacity 140ms, opacity 140ms;
 }
 
+.view-radial .lg-edges path {
+  stroke-opacity: 0.24;
+}
+
 .lg-edges.dimmed path:not(.hot) {
-  opacity: 0.18;
+  opacity: 0.14;
 }
 
 .lg-edges path.to-chapter {
-  stroke-width: 2.5;
-  stroke-opacity: 0.72;
+  stroke-width: 2.1;
+  stroke-opacity: 0.4;
+}
+
+.view-radial .lg-edges path.to-chapter {
+  stroke-opacity: 0.34;
 }
 
 .lg-edges path.to-section {
-  stroke-width: 1.9;
-  stroke-opacity: 0.64;
+  stroke-width: 1.55;
+  stroke-opacity: 0.34;
 }
 
-.lg-edges path.hot {
+.view-radial .lg-edges path.to-section {
+  stroke-opacity: 0.28;
+}
+
+.lg-edges path.hot,
+.view-radial .lg-edges path.hot {
   stroke: var(--edge-color, #0c7483);
-  stroke-opacity: 1;
-  stroke-width: 2.5;
+  stroke-opacity: 0.92;
+  stroke-width: 2.4;
 }
 
 .lg-node {
   cursor: pointer;
+  outline: none;
   transition: opacity 140ms;
+}
+
+.lg-node:focus,
+.lg-node:focus-visible {
+  outline: none;
+}
+
+.lg-focus-ring {
+  fill: none;
+  stroke: #0c7483;
+  stroke-width: 2.4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+
+.lg-node:focus-visible .lg-focus-ring {
+  opacity: 1;
+}
+
+.lg-node.on:focus-visible .lg-focus-ring {
+  stroke: #d97706;
+}
+
+.lg-node:focus-visible .lg-card-pill,
+.lg-node:focus-visible .lg-leaf-pill {
+  stroke: #0c7483;
+  stroke-width: 1.8;
+}
+
+.lg-node.on:focus-visible .lg-card-pill,
+.lg-node.on:focus-visible .lg-leaf-pill {
+  stroke: #d97706;
 }
 
 .lg-node.dim {

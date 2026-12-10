@@ -17,8 +17,17 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatRate, type AssessmentAverage } from "../types";
+import { formatRate, type AssessmentAverage, type ChapterFunnel } from "../types";
 import type { AnalyticsTarget } from "../insights-page";
+
+function isAssessmentOpened(
+  item: AssessmentAverage,
+  chaptersById: Map<number, ChapterFunnel>,
+): boolean {
+  const ch = chaptersById.get(item.chapter_id);
+  if (ch) return ch.open_classrooms > 0 || item.expected_students > 0;
+  return item.expected_students > 0;
+}
 
 const VISIBLE_LIMIT = 10;
 
@@ -137,12 +146,14 @@ function AssessmentScoreRow({
 
 export function InsightsAssessmentsCard({
   averages,
+  chapters = [],
   canNavigate,
   defaultRoomId,
   onGo,
   onOpenAssessment,
 }: {
   averages: AssessmentAverage[];
+  chapters?: ChapterFunnel[];
   canNavigate: boolean;
   defaultRoomId: number | null;
   onGo: (target: AnalyticsTarget, roomId?: number | null) => void;
@@ -150,13 +161,18 @@ export function InsightsAssessmentsCard({
 }) {
   const [expanded, setExpanded] = useState(false);
 
+  const chaptersById = new Map(chapters.map((ch) => [ch.id, ch]));
+  const openedAverages = averages.filter((a) => isAssessmentOpened(a, chaptersById));
+  const unopenedAverages = averages.filter((a) => !isAssessmentOpened(a, chaptersById));
   const graded = averages.filter(
     (a) => a.graded_students > 0 && a.average_score !== null,
   );
   const ungraded = averages.filter(
     (a) => !(a.graded_students > 0 && a.average_score !== null),
   );
-  const awaiting = ungraded.filter((a) => a.tested_students > 0);
+  const ungradedOpened = ungraded.filter((a) => isAssessmentOpened(a, chaptersById));
+  const ungradedUnopened = ungraded.filter((a) => !isAssessmentOpened(a, chaptersById));
+  const awaiting = ungradedOpened.filter((a) => a.tested_students > 0);
   const awaitingSubmissions = awaiting.reduce((sum, a) => sum + a.tested_students, 0);
   const head = graded.slice(0, VISIBLE_LIMIT);
   const tail = graded.slice(VISIBLE_LIMIT);
@@ -174,9 +190,14 @@ export function InsightsAssessmentsCard({
   return (
     <Card>
       <CardHeader className="border-b">
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle className="flex flex-wrap items-center gap-2">
           <BarChart3 className="size-4 text-(--chart-1)" aria-hidden="true" />
-          各测验平均分对比
+          <span>各测验平均分对比</span>
+          {averages.length > 0 && unopenedAverages.length > 0 && (
+            <Badge variant="outline" className="text-xs font-normal tabular-nums">
+              已开放 {openedAverages.length} / 已发布 {averages.length} 场
+            </Badge>
+          )}
         </CardTitle>
         <CardDescription>
           已出分测验的平均分、及格率与参考人数，按课程顺序排列
@@ -203,8 +224,11 @@ export function InsightsAssessmentsCard({
           </p>
         ) : graded.length === 0 ? (
           <p className="py-1 text-sm text-muted-foreground tabular-nums">
-            已发布 {averages.length} 场测验，暂无出分
-            {awaitingSubmissions > 0 ? `（已交卷 ${awaitingSubmissions} 份待判定）` : ""}。
+            {unopenedAverages.length === 0
+              ? `已发布 ${averages.length} 场测验，暂无出分${awaitingSubmissions > 0 ? `（已交卷 ${awaitingSubmissions} 份待判定）` : ""}。`
+              : openedAverages.length === 0
+                ? `已发布 ${averages.length} 场测验，均尚未对当前统计范围开放。`
+                : `已开放 ${openedAverages.length} 场测验暂无出分${awaitingSubmissions > 0 ? `（已交卷 ${awaitingSubmissions} 份待判定）` : ""}；另 ${unopenedAverages.length} 场已发布测验所属章节尚未开放。`}
           </p>
         ) : (
           <div className="space-y-2">
@@ -275,17 +299,27 @@ export function InsightsAssessmentsCard({
                       />
                     }
                   >
-                    另有 {ungraded.length} 场测验暂无出分
-                    {awaiting.length > 0 ? `（其中 ${awaiting.length} 场已交卷待判定）` : ""}
+                    {ungradedUnopened.length === 0
+                      ? `另有 ${ungraded.length} 场测验暂无出分${awaiting.length > 0 ? `（其中 ${awaiting.length} 场已交卷待判定）` : ""}`
+                      : ungradedOpened.length === 0
+                        ? `另有 ${ungradedUnopened.length} 场已发布测验所属章节尚未开放`
+                        : `另有 ${ungradedOpened.length} 场已开放测验暂无出分${awaiting.length > 0 ? `（其中 ${awaiting.length} 场已交卷待判定）` : ""}，${ungradedUnopened.length} 场已发布测验尚未开放`}
                   </TooltipTrigger>
                   <TooltipContent className="max-w-sm">
                     <ul className="space-y-0.5 text-xs">
-                      {ungradedPreview.map((item) => (
-                        <li key={item.activity_id} className="truncate">
-                          {item.title}
-                          {item.tested_students > 0 ? `（已交 ${item.tested_students} 份）` : ""}
-                        </li>
-                      ))}
+                      {ungradedPreview.map((item) => {
+                        const opened = isAssessmentOpened(item, chaptersById);
+                        return (
+                          <li key={item.activity_id} className="truncate">
+                            {item.title}
+                            {!opened
+                              ? "（未开放）"
+                              : item.tested_students > 0
+                                ? `（已交 ${item.tested_students} 份）`
+                                : ""}
+                          </li>
+                        );
+                      })}
                       {ungradedExtra > 0 && (
                         <li className="text-muted-foreground">等 {ungraded.length} 场</li>
                       )}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorNotice } from "@/components/common";
 import { errorMessage, request, scoped } from "@/lib/api";
 import type { Chapter } from "@/lib/types";
@@ -8,15 +8,29 @@ interface Preview {
   skipped: { filename: string; reason: string }[];
 }
 
-export function UploadPreview({ courseId, files, title, chapters }: {
-  courseId: number; files: File[]; title?: string; chapters: Chapter[];
+export interface UploadPreviewSummary {
+  ready: boolean;
+  validCount: number;
+  skippedCount: number;
+}
+
+export function UploadPreview({ courseId, files, title, chapters, onSummaryChange }: {
+  courseId: number;
+  files: File[];
+  title?: string;
+  chapters: Chapter[];
+  onSummaryChange?: (summary: UploadPreviewSummary | null) => void;
 }) {
   const [result, setResult] = useState<Preview | null>(null);
   const [error, setError] = useState("");
+  const onSummaryChangeRef = useRef(onSummaryChange);
+  onSummaryChangeRef.current = onSummaryChange;
+
   useEffect(() => {
     const controller = new AbortController();
     setResult(null);
     setError("");
+    onSummaryChangeRef.current?.(null);
     const timer = window.setTimeout(async () => {
       const body = new FormData();
       body.append("manifest", JSON.stringify(files.map(({ name, size }) => ({ name, size }))));
@@ -26,9 +40,19 @@ export function UploadPreview({ courseId, files, title, chapters }: {
         const data = await request<Preview>(scoped("/teacher/materials/upload-preview", courseId), {
           method: "POST", body, signal: controller.signal,
         });
-        if (!controller.signal.aborted) setResult(data);
+        if (!controller.signal.aborted) {
+          setResult(data);
+          const validCount = Array.isArray(data?.items) ? data.items.length : 0;
+          const skippedCount = Array.isArray(data?.skipped) ? data.skipped.length : 0;
+          if (Array.isArray(data?.items) || Array.isArray(data?.skipped)) {
+            onSummaryChangeRef.current?.({ ready: true, validCount, skippedCount });
+          }
+        }
       } catch (err) {
-        if (!controller.signal.aborted) setError(errorMessage(err));
+        if (!controller.signal.aborted) {
+          setError(errorMessage(err));
+          onSummaryChangeRef.current?.(null);
+        }
       }
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };

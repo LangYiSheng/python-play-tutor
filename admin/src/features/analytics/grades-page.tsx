@@ -74,7 +74,13 @@ function medianOf(sortedValues: number[]): number | null {
   return Math.round(((sortedValues[mid - 1] + sortedValues[mid]) / 2) * 10) / 10;
 }
 
-export function GradeCellContent({ result }: { result?: ActivityStudentResult }) {
+export function GradeCellContent({
+  result,
+  opened = true,
+}: {
+  result?: ActivityStudentResult;
+  opened?: boolean;
+}) {
   if (result?.assessment_status === "reopened" || result?.reopened) {
     return (
       <Badge
@@ -116,6 +122,13 @@ export function GradeCellContent({ result }: { result?: ActivityStudentResult })
   if (result?.assessment_status === "grading") {
     return <Badge variant="secondary">待判定</Badge>;
   }
+  if (opened === false) {
+    return (
+      <Badge variant="secondary" className="font-normal text-muted-foreground">
+        未开放
+      </Badge>
+    );
+  }
   return <span className="text-xs text-muted-foreground">未交</span>;
 }
 
@@ -143,6 +156,7 @@ export function GradesPage({
   );
   const [selectedExamId, setSelectedExamId] = useState("all");
   const [query, setQuery] = useState("");
+  const [openFilter, setOpenFilter] = useState<"open" | "all">("open");
   const [scope, setScope] = useState("all");
   const [gradeFilter, setGradeFilter] = useState("all");
   const [sortBy, setSortBy] = useState("student_id");
@@ -154,6 +168,9 @@ export function GradesPage({
 
   if (prevClassroomId !== classroomId) {
     setPrevClassroomId(classroomId);
+    setSelectedExamId("all");
+    setOpenFilter("open");
+    setSortBy("student_id");
     setPage(1);
     setLearnerId(null);
   }
@@ -165,13 +182,27 @@ export function GradesPage({
     [d],
   );
 
+  const openedActivities = useMemo(
+    () => (d?.activities ?? []).filter((a) => a.opened !== false),
+    [d],
+  );
+  const unopenedCount = (d?.activities.length ?? 0) - openedActivities.length;
+  const visibleActivities = useMemo(
+    () => (openFilter === "open" ? openedActivities : (d?.activities ?? [])),
+    [d, openFilter, openedActivities],
+  );
+
   useEffect(() => {
     onExportReady?.(Boolean(d && d.activities.length > 0 && d.students.length > 0));
   }, [d, onExportReady]);
 
   useEffect(() => {
     if (!initialExamId || !d) return;
-    if (d.activities.some((a) => a.id === initialExamId)) {
+    const matched = d.activities.find((a) => a.id === initialExamId);
+    if (matched) {
+      if (matched.opened === false) {
+        setOpenFilter("all");
+      }
       setSelectedExamId(initialExamId);
     }
     onConsumeInitialExam?.();
@@ -196,7 +227,7 @@ export function GradesPage({
       let hasMissing = false;
       let hasReopened = false;
       let hasPendingOrAttention = false;
-      for (const a of d.activities) {
+      for (const a of openedActivities) {
         const res = a.results[s.id];
         if (!res || (!res.assessment_status && !res.reopened && res.score == null)) {
           hasMissing = true;
@@ -235,7 +266,7 @@ export function GradesPage({
       });
     }
     return map;
-  }, [d]);
+  }, [d, openedActivities]);
 
   const distributionStats = useMemo(() => {
     const activeExam =
@@ -273,7 +304,8 @@ export function GradesPage({
     let missingStudentsInDist = 0;
 
     if (activeExam) {
-      expectedPairs = analysisPopulation.length;
+      const isOpened = activeExam.opened !== false;
+      expectedPairs = isOpened ? analysisPopulation.length : 0;
       for (const s of analysisPopulation) {
         const res = activeExam.results[s.id];
         if (
@@ -282,7 +314,7 @@ export function GradesPage({
             !res.reopened &&
             (!res.assessment_status || res.assessment_status === "draft"))
         ) {
-          missingStudentsInDist += 1;
+          if (isOpened) missingStudentsInDist += 1;
           continue;
         }
         submittedPairs += 1;
@@ -297,16 +329,16 @@ export function GradesPage({
         }
       }
     } else {
-      expectedPairs = analysisPopulation.length * d.activities.length;
+      expectedPairs = analysisPopulation.length * openedActivities.length;
       for (const s of analysisPopulation) {
         const st = studentStats.get(s.id);
         submittedPairs += st?.submittedCount ?? 0;
         if (st?.average != null) {
           distributionScores.push(st.average);
-        } else if (d.activities.length > 0) {
+        } else if (openedActivities.length > 0) {
           missingStudentsInDist += 1;
         }
-        for (const a of d.activities) {
+        for (const a of openedActivities) {
           const res = a.results[s.id];
           if (res?.assessment_status === "reopened" || res?.reopened) reopenedCount += 1;
           if (res?.assessment_status === "grading") gradingCount += 1;
@@ -395,7 +427,7 @@ export function GradesPage({
       passRate,
       bins,
     };
-  }, [d, selectedExamId, studentStats, activitiesById]);
+  }, [d, selectedExamId, studentStats, activitiesById, openedActivities]);
 
   const needle = query.trim().toLowerCase();
   const filteredStudents = useMemo(() => {
@@ -507,7 +539,9 @@ export function GradesPage({
 
   const activeExamFullLabel = activeExam
     ? `${activeExam.chapter} · ${activeExam.title}`
-    : "全部测验（个人均分）";
+    : unopenedCount > 0
+      ? "已开放测验（个人均分）"
+      : "全部测验（个人均分）";
   const selectedSortExam = sortBy.startsWith("exam:")
     ? (activitiesById.get(sortBy.slice(5)) ?? null)
     : null;
@@ -612,9 +646,10 @@ export function GradesPage({
             <CardHeader className="border-b">
               <CardTitle>正式考核成绩统计</CardTitle>
               <CardDescription>
-                仅统计章节测验成绩；未交、待补答与待判定试卷不按 0 分混入已判平均分。
+                仅统计已开放章节测验；未开放测验不计入应交，未交、待补答与待判定试卷不按 0 分混入已判平均分。
               </CardDescription>
-              {d.activities.length > 1 && (
+              {(visibleActivities.length > 1 ||
+                (selectedExamId !== "all" && visibleActivities.length > 0)) && (
                 <CardAction className="max-w-[200px] sm:max-w-[240px]">
                   <Tooltip>
                     <TooltipTrigger render={<div className="max-w-full" />}>
@@ -625,10 +660,13 @@ export function GradesPage({
                         value={selectedExamId}
                         onValueChange={setSelectedExamId}
                       >
-                        <option value="all">全部测验（个人均分）</option>
-                        {d.activities.map((a) => (
+                        <option value="all">
+                          {unopenedCount > 0 ? "已开放测验（个人均分）" : "全部测验（个人均分）"}
+                        </option>
+                        {visibleActivities.map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.chapter} · {a.title}
+                            {a.opened === false ? "（未开放）" : ""}
                           </option>
                         ))}
                       </SelectField>
@@ -651,9 +689,18 @@ export function GradesPage({
                       ? `${pct(submittedPairs, expectedPairs)}%`
                       : "—"}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {submittedPairs} / {expectedPairs} 份已交
+                  <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                    {expectedPairs > 0
+                      ? `${submittedPairs} / ${expectedPairs} 份已交`
+                      : activeExam?.opened === false
+                        ? "该测验所属章节尚未开放"
+                        : "尚无已开放测验"}
                   </p>
+                  {!activeExam && unopenedCount > 0 && (
+                    <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                      另 {unopenedCount} 场未开放不计应交
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">已判平均分</p>
@@ -767,6 +814,34 @@ export function GradesPage({
             setPage(1);
           }}
         />
+        {d.activities.length > 0 && (
+          <SelectField
+            aria-label="章节开放状态"
+            value={openFilter}
+            onValueChange={(v) => {
+              const next = v === "all" ? "all" : "open";
+              setOpenFilter(next);
+              if (
+                next === "open" &&
+                selectedExamId !== "all" &&
+                activitiesById.get(selectedExamId)?.opened === false
+              ) {
+                setSelectedExamId("all");
+              }
+              if (
+                next === "open" &&
+                sortBy.startsWith("exam:") &&
+                activitiesById.get(sortBy.slice(5))?.opened === false
+              ) {
+                setSortBy("student_id");
+              }
+              setPage(1);
+            }}
+          >
+            <option value="open">已开放章节</option>
+            <option value="all">全部开放状态</option>
+          </SelectField>
+        )}
         <SelectField
           aria-label="在班状态"
           value={scope}
@@ -775,7 +850,7 @@ export function GradesPage({
             setPage(1);
           }}
         >
-          <option value="all">全部状态</option>
+          <option value="all">全部在班状态</option>
           <option value="active">在班</option>
           <option value="inactive">已离班</option>
         </SelectField>
@@ -810,7 +885,7 @@ export function GradesPage({
               <option value="avg_desc">按个人均分从高到低</option>
               <option value="avg_asc">按个人均分从低到高</option>
               <option value="submitted_desc">按已交场次从多到少</option>
-              {d.activities.map((a) => (
+              {visibleActivities.map((a) => (
                 <option key={a.id} value={`exam:${a.id}`}>
                   按「{a.title}」从高到低
                 </option>
@@ -821,13 +896,30 @@ export function GradesPage({
         <span id="report-columns" className="ml-auto" />
       </div>
 
-      {!d.activities.length || !filteredStudents.length ? (
+      {!d.activities.length || !visibleActivities.length || !filteredStudents.length ? (
         <div className="surface">
-          <ListEmpty
-            title={!d.activities.length ? "课程暂无测验" : "暂无学生成绩"}
-            filtered={isFiltered}
-            reset={resetFilters}
-          />
+          {!d.activities.length ? (
+            <ListEmpty title="课程暂无测验" filtered={false} reset={resetFilters} />
+          ) : !visibleActivities.length ? (
+            <ListEmpty
+              title="当前暂无已开放章节的测验"
+              description={`本课程已发布 ${d.activities.length} 场测验，均尚未对当前班级开放。可切换为「全部开放状态」查看未开放测验。`}
+              filtered={false}
+              reset={() => setOpenFilter("all")}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setOpenFilter("all")}
+                >
+                  查看全部开放状态
+                </Button>
+              }
+            />
+          ) : (
+            <ListEmpty title="暂无学生成绩" filtered={isFiltered} reset={resetFilters} />
+          )}
         </div>
       ) : (
         <div className="surface overflow-x-auto">
@@ -849,7 +941,7 @@ export function GradesPage({
                 <TableHead className="min-w-44">学生</TableHead>
                 <TableHead>已交 / 应交</TableHead>
                 <TableHead>个人均分</TableHead>
-                {d.activities.map((a) => {
+                {visibleActivities.map((a) => {
                   const meta = [
                     a.kind ? (taskKindLabels[a.kind] ?? a.kind) : null,
                     "章节测验",
@@ -886,7 +978,7 @@ export function GradesPage({
                       </Button>
                     </TableCell>
                     <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {st?.submittedCount ?? 0} / {d.activities.length}
+                      {st?.submittedCount ?? 0} / {openedActivities.length}
                     </TableCell>
                     <TableCell className="font-mono text-xs font-medium tabular-nums">
                       {st?.average != null ? (
@@ -901,9 +993,9 @@ export function GradesPage({
                         <span className="text-muted-foreground">—</span>
                       )}
                     </TableCell>
-                    {d.activities.map((a) => (
+                    {visibleActivities.map((a) => (
                       <TableCell key={a.id} className="px-3">
-                        <GradeCellContent result={a.results[s.id]} />
+                        <GradeCellContent result={a.results[s.id]} opened={a.opened} />
                       </TableCell>
                     ))}
                   </TableRow>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Fragment } from "react";
+import { cn } from "cn";
 
 export type ReplyMarkdownBlock =
   | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
@@ -374,14 +375,23 @@ function renderMultilineInline(text: string, keyPrefix: string): ReactNode {
   ));
 }
 
-export function ReplyMarkdown({ content }: { content: string }) {
+export function ReplyMarkdown({
+  content,
+  className,
+}: {
+  content: string;
+  className?: string;
+}) {
   if (!content.trim()) return null;
   const blocks = parseReplyMarkdownBlocks(content);
 
   return (
     <div
       data-slot="reply-markdown"
-      className="min-w-0 space-y-2.5 text-sm leading-relaxed text-foreground break-words"
+      className={cn(
+        "min-w-0 space-y-2.5 text-sm leading-relaxed text-foreground break-words",
+        className,
+      )}
     >
       {blocks.map((block, idx) => {
         const key = `b-${idx}`;

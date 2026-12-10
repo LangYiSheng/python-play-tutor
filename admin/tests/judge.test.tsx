@@ -216,9 +216,26 @@ it("surfaces active date range in embedded Judge toolbar and offers one-click sw
   const statusTitle = screen.getByText("连接正常").closest('[data-slot="card-title"]');
   expect(statusTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
 
+  // Card 1 (服务连接状态) is static while Cards 2-4 have clear clickable filter affordances
+  const statusCard = screen.getByText("服务连接状态").closest('[data-slot="card"]') as HTMLElement;
+  expect(statusCard).not.toHaveAttribute("role", "button");
+  expect(statusCard.className).not.toContain("cursor-pointer");
+
+  const pendingCard = screen.getByRole("button", { name: /排队 \/ 评测中/ });
+  expect(pendingCard.className).toContain("cursor-pointer");
+  expect(pendingCard.className).toContain("hover:shadow-sm");
+  expect(within(pendingCard).getByText("筛选")).toBeVisible();
+
+  await user.click(pendingCard);
+  expect(pendingCard).toHaveAttribute("aria-pressed", "true");
+  expect(pendingCard.className).toContain("ring-primary");
+  expect(within(pendingCard).getByText("已筛选")).toBeVisible();
+  await user.click(pendingCard);
+  expect(pendingCard).toHaveAttribute("aria-pressed", "false");
+
   // One-click switch to all time clears since/until query params
   await user.click(screen.getByRole("button", { name: "切换为全部时间" }));
-  await waitFor(() => expect(urls.length).toBe(4));
+  await waitFor(() => expect(urls.length).toBe(6));
   expect(urls.slice(-2).every((url) => !url.includes("since=") && !url.includes("until="))).toBe(true);
   expect(await screen.findByText("暂无服务器判题提交记录")).toBeVisible();
   expect(screen.getByRole("combobox", { name: "统计日期范围" })).toHaveTextContent("统计时段：全部时间");

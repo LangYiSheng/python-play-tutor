@@ -312,7 +312,7 @@ export function QuestionDialog({
         if (!navBusy) setOpen(v);
       }}
     >
-      <DialogContent className="editor-dialog tabbed-editor">
+      <DialogContent className="editor-dialog tabbed-editor question-editor-dialog">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
             <div className="flex flex-wrap items-center gap-2">
@@ -478,7 +478,9 @@ export function QuestionDialog({
             <span className="hidden text-[11px] text-muted-foreground sm:inline">
               {editing
                 ? queue
-                  ? "快捷键：A / Ctrl+Enter 通过并下一题 · ← / → 切题 · Ctrl+S 保存"
+                  ? status !== "ready"
+                    ? "快捷键：A / Ctrl+Enter 通过并下一题 · ← / → 切题 · Ctrl+S 保存"
+                    : "快捷键：A / Ctrl+Enter 保存并下一题 · ← / → 切题 · Ctrl+S 保存"
                   : "快捷键：A / Ctrl+Enter 通过审核 · Ctrl+S 保存"
                 : "快捷键：Ctrl+S 保存题目"}
             </span>
@@ -510,9 +512,7 @@ export function QuestionDialog({
                     ? queue?.hasNext
                       ? "通过并下一题"
                       : "通过审核"
-                    : dirty
-                      ? "保存并下一题"
-                      : "下一题"}
+                    : "保存并下一题"}
                 </Button>
               )}
             </div>

@@ -152,8 +152,8 @@ const SlidePageRailItem = memo(function SlidePageRailItem({
   attached: readonly SlideInsertedPageEntry[];
   armedInsertedId: number | null;
   onSelectPage: (pageNo: number) => void;
-  onInsertedClick: (insertedPageId: number) => void;
-  onInsertedDoubleClick: (insertedPageId: number) => void;
+  onInsertedClick: (insertedPageId: number, afterPageNo: number) => void;
+  onInsertedDoubleClick: (insertedPageId: number, afterPageNo: number) => void;
   onInsertedBlur: (insertedPageId: number) => void;
 }) {
   const dot = pageStatusDot(item.narration?.status);
@@ -198,8 +198,8 @@ const SlidePageRailItem = memo(function SlidePageRailItem({
                 ? "border-primary bg-primary/10 font-medium text-foreground"
                 : "border-primary/20 bg-primary/[0.03] text-foreground/85 hover:border-primary/40 hover:bg-primary/[0.07]"
             }`}
-            onClick={() => onInsertedClick(entry.id)}
-            onDoubleClick={() => onInsertedDoubleClick(entry.id)}
+            onClick={() => onInsertedClick(entry.id, entry.afterPageNo)}
+            onDoubleClick={() => onInsertedDoubleClick(entry.id, entry.afterPageNo)}
             onBlur={() => onInsertedBlur(entry.id)}
           >
             <span className="flex min-w-0 items-center justify-between gap-1.5">
@@ -254,6 +254,9 @@ export const SlidePageRail = memo(function SlidePageRail({
   const [armedInsertedId, setArmedInsertedId] = useState<number | null>(null);
   const armedInsertedIdRef = useRef<number | null>(null);
   armedInsertedIdRef.current = armedInsertedId;
+  const pageNoRef = useRef<number | null>(pageNo);
+  pageNoRef.current = pageNo;
+  const pendingArmPageNoRef = useRef<number | null>(null);
   const onSelectPageRef = useRef(onSelectPage);
   onSelectPageRef.current = onSelectPage;
   const onOpenInsertedPageRef = useRef(onOpenInsertedPage);
@@ -261,12 +264,24 @@ export const SlidePageRail = memo(function SlidePageRail({
   const skipNextDblClickRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const grouped = hasKnowledgeGroups && railMode === "knowledge";
+  const prevGroupedRef = useRef(grouped);
 
   const activeGroupKey = grouped
     ? groups.find((g) => g.pages.some((p) => p.page_no === pageNo))?.key ?? null
     : null;
 
   useEffect(() => {
+    const groupedChanged = prevGroupedRef.current !== grouped;
+    prevGroupedRef.current = grouped;
+    if (
+      !groupedChanged &&
+      pendingArmPageNoRef.current !== null &&
+      pendingArmPageNoRef.current === pageNo
+    ) {
+      pendingArmPageNoRef.current = null;
+      return;
+    }
+    pendingArmPageNoRef.current = null;
     setArmedInsertedId(null);
   }, [pageNo, grouped]);
 
@@ -294,6 +309,7 @@ export const SlidePageRail = memo(function SlidePageRail({
   const othersCollapsed = hasOtherGroups && groups.every((g) => g.key === activeGroupKey || Boolean(collapsed[g.key]));
 
   function toggleAllGroups() {
+    pendingArmPageNoRef.current = null;
     setArmedInsertedId(null);
     if (othersCollapsed) {
       setCollapsed({});
@@ -306,31 +322,43 @@ export const SlidePageRail = memo(function SlidePageRail({
     }
   }
 
-  const openInsertedPageOnce = useCallback((insertedPageId: number, fromClick: boolean) => {
-    if (fromClick) {
-      skipNextDblClickRef.current = insertedPageId;
-      window.setTimeout(() => {
-        if (skipNextDblClickRef.current === insertedPageId) {
-          skipNextDblClickRef.current = null;
-        }
-      }, 0);
-    } else {
-      skipNextDblClickRef.current = null;
-    }
-    setArmedInsertedId(null);
-    onOpenInsertedPageRef.current?.(insertedPageId);
-  }, []);
+  const openInsertedPageOnce = useCallback(
+    (insertedPageId: number, afterPageNo: number, fromClick: boolean) => {
+      if (fromClick) {
+        skipNextDblClickRef.current = insertedPageId;
+        window.setTimeout(() => {
+          if (skipNextDblClickRef.current === insertedPageId) {
+            skipNextDblClickRef.current = null;
+          }
+        }, 0);
+      } else {
+        skipNextDblClickRef.current = null;
+      }
+      pendingArmPageNoRef.current = null;
+      setArmedInsertedId(null);
+      onSelectPageRef.current(afterPageNo);
+      onOpenInsertedPageRef.current?.(insertedPageId);
+    },
+    [],
+  );
 
   const handleSelectPageItem = useCallback((targetPageNo: number) => {
+    pendingArmPageNoRef.current = null;
     setArmedInsertedId(null);
     onSelectPageRef.current(targetPageNo);
   }, []);
 
   const handleInsertedClick = useCallback(
-    (insertedPageId: number) => {
+    (insertedPageId: number, afterPageNo: number) => {
       if (armedInsertedIdRef.current === insertedPageId) {
-        openInsertedPageOnce(insertedPageId, true);
+        openInsertedPageOnce(insertedPageId, afterPageNo, true);
       } else {
+        if (pageNoRef.current !== afterPageNo) {
+          pendingArmPageNoRef.current = afterPageNo;
+          onSelectPageRef.current(afterPageNo);
+        } else {
+          pendingArmPageNoRef.current = null;
+        }
         setArmedInsertedId(insertedPageId);
       }
     },
@@ -338,17 +366,18 @@ export const SlidePageRail = memo(function SlidePageRail({
   );
 
   const handleInsertedDoubleClick = useCallback(
-    (insertedPageId: number) => {
+    (insertedPageId: number, afterPageNo: number) => {
       if (skipNextDblClickRef.current === insertedPageId) {
         skipNextDblClickRef.current = null;
         return;
       }
-      openInsertedPageOnce(insertedPageId, false);
+      openInsertedPageOnce(insertedPageId, afterPageNo, false);
     },
     [openInsertedPageOnce],
   );
 
   const handleInsertedBlur = useCallback((insertedPageId: number) => {
+    pendingArmPageNoRef.current = null;
     setArmedInsertedId((prev) => (prev === insertedPageId ? null : prev));
   }, []);
 
@@ -393,6 +422,7 @@ export const SlidePageRail = memo(function SlidePageRail({
           <Tabs
             value={railMode}
             onValueChange={(value) => {
+              pendingArmPageNoRef.current = null;
               setArmedInsertedId(null);
               onRailModeChange(value === "page" ? "page" : "knowledge");
             }}
@@ -480,6 +510,7 @@ export const SlidePageRail = memo(function SlidePageRail({
                       title={`${group.section ? `${group.section} · ` : ""}${group.title}（共 ${group.pages.length} 页 · ${gDot.label}）`}
                       className="flex w-full items-center gap-1 px-1.5 py-1.5 text-left text-[11px] hover:bg-muted/50 rounded-t-md"
                       onClick={() => {
+                        pendingArmPageNoRef.current = null;
                         setArmedInsertedId(null);
                         setCollapsed((prev) => ({
                           ...prev,

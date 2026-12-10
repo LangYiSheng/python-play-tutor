@@ -74,6 +74,7 @@ import {
 } from "react";
 import { QuestionDialog, type QuestionReviewQueue } from "./editor-dialog";
 import { ImportCodingDialog } from "./import-coding-dialog";
+import { QuestionInlineMarkdown, stripInlineMarkdown } from "./question-markdown";
 import "./questions.css";
 import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
 import { useQuestionEditor } from "./use-editor";
@@ -1077,7 +1078,7 @@ export function Questions({
               clearSelectionAndFirstPage();
             }}
           >
-            <option value="all">全部状态</option>
+            <option value="all">全部审核状态</option>
             <option value="reviewable">待我审核</option>
             {Object.entries(statuses).map(([key, value]) => (
               <option key={key} value={key}>
@@ -1385,9 +1386,10 @@ export function Questions({
                         <button
                           type="button"
                           className="min-w-0 truncate text-left font-medium hover:underline"
+                          title={stripInlineMarkdown(q.title)}
                           onClick={() => void edit(q)}
                         >
-                          {q.title}
+                          <QuestionInlineMarkdown text={q.title} />
                         </button>
                         {focused && (
                           <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] font-medium">
@@ -1410,10 +1412,10 @@ export function Questions({
                       </div>
                       {promptSnippet && promptSnippet !== q.title && (
                         <p
-                          className="mt-0.5 line-clamp-1 truncate text-xs text-muted-foreground"
-                          title={promptSnippet}
+                          className="mt-0.5 line-clamp-1 truncate text-xs leading-5 text-muted-foreground"
+                          title={stripInlineMarkdown(promptSnippet)}
                         >
-                          {promptSnippet}
+                          <QuestionInlineMarkdown text={promptSnippet} />
                         </p>
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-1">

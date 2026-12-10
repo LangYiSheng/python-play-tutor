@@ -312,6 +312,38 @@ export function computeChapterPrepSummary({
         materialId: targetDeck.id,
       });
     }
+  } else {
+    const waitingHint =
+      decks.length === 0
+        ? "需先导入课件"
+        : convertingDecks.length > 0
+          ? "待课件转换就绪"
+          : problemDecks.length > 0
+            ? "待课件修复就绪"
+            : "待加载课件明细";
+    todos.push(
+      {
+        key: "script-waiting-deck",
+        stage: 1,
+        level: "warn",
+        text: `尚未一键梳理讲稿（${waitingHint}）`,
+        sub: "课件就绪后即可一键梳理产出整理稿、逐页讲稿与知识点",
+      },
+      {
+        key: "audio-waiting-deck",
+        stage: 1,
+        level: "warn",
+        text: `尚未生成逐页配音（${waitingHint}）`,
+        sub: "完成讲稿梳理与审校接受后，即可批量生成逐页配音",
+      },
+      {
+        key: "inserted-waiting-deck",
+        stage: 1,
+        level: "warn",
+        text: `尚未配置随堂测试（${waitingHint}）`,
+        sub: "课件就绪后，可按知识点在页面间插入随堂小测",
+      },
+    );
   }
 
   // Stage 2: 练习与测验 (2 checks)

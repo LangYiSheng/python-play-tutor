@@ -93,7 +93,7 @@ const PUBLISHED_ASSESSMENT: Activity = {
 };
 
 describe("computeChapterPrepSummary (unified 6-step content readiness + independent release status)", () => {
-  it("reports 0% on a brand-new chapter with only the core content prompts (excluding release from prep percent)", () => {
+  it("reports 0% on a brand-new chapter with all 6 unmet content items matching totalCount (excluding release from prep percent)", () => {
     const res = computeChapterPrepSummary({
       chapter: BASE_CHAPTER,
       chapterMaterials: [],
@@ -109,14 +109,53 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     expect(res.totalCount).toBe(6);
     expect(res.doneCount).toBe(0);
     expect(res.percent).toBe(0);
+    expect(res.todos).toHaveLength(6);
+    expect(res.doneCount + res.todoCount).toBe(res.totalCount);
     expect(res.stages.map((s) => s.label)).toEqual(["课件准备", "练习与测验", "开放安排"]);
-    expect(res.todos.map((t) => t.actionKind)).toEqual([
+    expect(res.stages[0].todoCount).toBe(4);
+    expect(res.stages[1].todoCount).toBe(2);
+    expect(res.todos.map((t) => t.key)).toEqual([
+      "decks-missing",
+      "script-waiting-deck",
+      "audio-waiting-deck",
+      "inserted-waiting-deck",
+      "practices-empty",
+      "assessment-empty",
+    ]);
+    expect(res.todos.filter((t) => t.actionKind).map((t) => t.actionKind)).toEqual([
       "upload_deck",
       "create_practice",
       "create_assessment",
     ]);
     expect(res.releaseReady).toBe(false);
     expect(res.releaseTodo?.actionKind).toBe("open_release");
+  });
+
+  it("keeps doneCount + todoCount === totalCount (1 + 5 = 6) when a chapter has a published practice but no deck yet", () => {
+    const res = computeChapterPrepSummary({
+      chapter: BASE_CHAPTER,
+      chapterMaterials: [],
+      activities: [PUBLISHED_PRACTICE],
+      videosByMaterialId: new Map(),
+      activeClassrooms: [BASE_CLASSROOM],
+      refClassroom: BASE_CLASSROOM,
+      releasesByClassroom: new Map([[100, []]]),
+      releasesLoaded: true,
+    });
+
+    expect(res.doneCount).toBe(1);
+    expect(res.totalCount).toBe(6);
+    expect(res.percent).toBe(17);
+    expect(res.todoCount).toBe(5);
+    expect(res.todos).toHaveLength(5);
+    expect(res.doneCount + res.todos.length).toBe(res.totalCount);
+    expect(res.todos.map((t) => t.key)).toEqual([
+      "decks-missing",
+      "script-waiting-deck",
+      "audio-waiting-deck",
+      "inserted-waiting-deck",
+      "assessment-empty",
+    ]);
   });
 
   it("after importing a ready PPT/PDF, reports 1/6 = 17% and prompts 一键梳理, 生成配音, and 随堂测试", () => {

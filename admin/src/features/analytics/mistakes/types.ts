@@ -97,6 +97,7 @@ export interface MistakeQuestionItem {
   retired?: boolean;
   prompt: string;
   options: unknown[];
+  answer?: string | boolean | string[] | null;
   difficulty: string;
   explanation: string;
   chapter_id: number | null;

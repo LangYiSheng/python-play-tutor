@@ -17,8 +17,17 @@ import {
 } from "@/components/ui/card";
 import { Progress, SegmentedProgress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { pct, type InsightsOverview } from "../types";
+import { pct, type AssessmentAverage, type ChapterFunnel, type InsightsOverview } from "../types";
 import type { AnalyticsTarget } from "../insights-page";
+
+function isAssessmentOpenedInScope(
+  item: AssessmentAverage,
+  chaptersById: Map<number, ChapterFunnel>,
+): boolean {
+  const ch = chaptersById.get(item.chapter_id);
+  if (ch) return ch.open_classrooms > 0 || item.expected_students > 0;
+  return item.expected_students > 0;
+}
 
 export function InsightsKpis({
   data,
@@ -50,6 +59,7 @@ export function InsightsKpis({
   const reqPct = pct(reqCompleted, reqTotal);
   const byStage = data.completion?.by_stage ?? {};
   const chapters = data.chapters ?? [];
+  const chaptersById = new Map(chapters.map((ch) => [ch.id, ch]));
   const openChapterCount = chapters.filter((ch) => ch.open_classrooms > 0).length;
 
   const exam = data.assessment_summary;
@@ -57,6 +67,12 @@ export function InsightsKpis({
   const examExpected = exam?.expected ?? 0;
   const examSubmitPct = pct(examSubmitted, examExpected);
   const examPassPct = exam && exam.graded > 0 ? pct(exam.pass_count, exam.graded) : null;
+  const assessmentAverages = data.assessment_averages ?? [];
+  const publishedExamCount = assessmentAverages.length;
+  const openedExamCount = assessmentAverages.filter((a) =>
+    isAssessmentOpenedInScope(a, chaptersById),
+  ).length;
+  const unopenedExamCount = Math.max(0, publishedExamCount - openedExamCount);
 
   const learningSessions = assistant.learning?.sessions ?? 0;
   const practiceSessions = assistant.practice?.sessions ?? 0;
@@ -98,8 +114,8 @@ export function InsightsKpis({
         {...cardNavProps("details", defaultRoomId, "查看活跃学生任务点明细")}
       >
         <CardHeader>
-          <CardDescription className="flex items-center gap-1.5">
-            <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+          <CardDescription className="flex items-center gap-1.5 whitespace-nowrap">
+            <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             活跃学生覆盖率
           </CardDescription>
           <CardAction>
@@ -160,12 +176,15 @@ export function InsightsKpis({
         {...cardNavProps("details", defaultRoomId, "查看开放必做任务点明细")}
       >
         <CardHeader>
-          <CardDescription className="flex items-center gap-1.5">
-            <CheckCircle2 className="size-4 text-muted-foreground" aria-hidden="true" />
-            开放必做总完成率
+          <CardDescription className="flex items-center gap-1.5 whitespace-nowrap">
+            <CheckCircle2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            开放必做完成率
           </CardDescription>
           <CardAction>
-            <Badge variant="outline" className="font-normal">
+            <Badge
+              variant="outline"
+              className="h-5 px-1.5 text-[11px] font-normal whitespace-nowrap tabular-nums"
+            >
               {isSingleRoom
                 ? `已开放 ${openChapterCount}/${chapters.length} 章`
                 : data.completion?.open_classroom_count
@@ -184,7 +203,7 @@ export function InsightsKpis({
           <Progress
             value={reqPct}
             indicatorClassName="bg-(--chart-4)"
-            aria-label="开放必做总完成率"
+            aria-label="开放必做完成率"
           />
           <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>
@@ -221,24 +240,30 @@ export function InsightsKpis({
         {...cardNavProps("grades", defaultRoomId, "查看学生成绩详情")}
       >
         <CardHeader>
-          <CardDescription className="flex items-center gap-1.5">
-            <ClipboardCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+          <CardDescription className="flex items-center gap-1.5 whitespace-nowrap">
+            <ClipboardCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             章节测验表现
           </CardDescription>
           <CardAction>
             {exam && exam.attention > 0 ? (
-              <Badge variant="destructive">评测异常 {exam.attention}</Badge>
+              <Badge variant="destructive" className="h-5 px-1.5 text-[11px] whitespace-nowrap">
+                评测异常 {exam.attention}
+              </Badge>
             ) : exam && (exam.reopened ?? 0) > 0 ? (
               <Badge
                 variant="outline"
-                className="border-amber-400/70 bg-amber-50/70 text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
+                className="h-5 border-amber-400/70 bg-amber-50/70 px-1.5 text-[11px] whitespace-nowrap text-amber-800 dark:border-amber-600/70 dark:bg-amber-950/30 dark:text-amber-200"
               >
                 待补答 {exam.reopened}
               </Badge>
             ) : exam && exam.grading > 0 ? (
-              <Badge variant="secondary">待判定 {exam.grading}</Badge>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[11px] whitespace-nowrap">
+                待判定 {exam.grading}
+              </Badge>
             ) : examPassPct !== null ? (
-              <Badge variant="outline">及格率 {examPassPct}%</Badge>
+              <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal whitespace-nowrap tabular-nums">
+                及格率 {examPassPct}%
+              </Badge>
             ) : null}
           </CardAction>
           <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
@@ -246,20 +271,25 @@ export function InsightsKpis({
             <span className="text-xs font-normal tracking-normal text-muted-foreground">已出分均分</span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="flex-1 space-y-2.5">
+        <CardContent className="flex-1 space-y-2">
           <Progress
             value={examSubmitPct}
             indicatorClassName="bg-(--chart-1)"
             aria-label="测验交卷率"
           />
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>交卷进度</span>
+            <span>{unopenedExamCount > 0 ? "已开放交卷" : "交卷进度"}</span>
             <span className="font-mono text-foreground tabular-nums">
               {examExpected > 0
                 ? `${examSubmitted} / ${examExpected} 份（${examSubmitPct}%）`
                 : "尚无已开放测验"}
             </span>
           </div>
+          {publishedExamCount > 0 && unopenedExamCount > 0 && (
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              已开放 {openedExamCount} / 已发布 {publishedExamCount} 场测验
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -269,12 +299,15 @@ export function InsightsKpis({
         {...cardNavProps("assistant-stats", undefined, "查看 AI 助教活跃度详情")}
       >
         <CardHeader>
-          <CardDescription className="flex items-center gap-1.5">
-            <Bot className="size-4 text-muted-foreground" aria-hidden="true" />
+          <CardDescription className="flex items-center gap-1.5 whitespace-nowrap">
+            <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             AI 助教答疑活跃度
           </CardDescription>
           <CardAction>
-            <Badge variant="outline" className="font-normal">
+            <Badge
+              variant="outline"
+              className="h-5 px-1.5 text-[11px] font-normal whitespace-nowrap tabular-nums"
+            >
               {data.assistant_students ?? 0} 人提问
             </Badge>
           </CardAction>

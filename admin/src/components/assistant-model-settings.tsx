@@ -91,7 +91,7 @@ export function AssistantModelSettings({ onSaved, onStatus, active }: SettingsAc
           <SettingsField id="model-name" label="模型名称">
             <Input id="model-name" placeholder="deepseek-flash" value={draft.model} onChange={e => setDraft({ ...draft, model: e.target.value })} />
           </SettingsField>
-          <ApiKeyField id="model-key" configured={!!saved?.key_configured} placeholder={saved?.key_mask} value={key} clear={clearKey}
+          <ApiKeyField id="model-key" configured={!!saved?.key_configured} value={key} clear={clearKey}
             onValueChange={setKey} onClearChange={value => { setClearKey(value); setKey(''); }} />
           <SettingsField id="model-user-daily-requests" label="每名学生每日提问上限"
             hint="跨班共用，每天 08:00 重置，0 为禁止提问" error={dailyInvalid ? '请输入大于或等于 0 的整数' : ''}>

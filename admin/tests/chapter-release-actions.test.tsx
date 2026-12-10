@@ -26,10 +26,22 @@ it("schedules, confirms before opening an incomplete chapter, and pauses the cla
   expect(screen.getByText(/缺课件/)).toBeVisible();
 
   await user.click(await screen.findByRole("button", { name: "设置定时" }));
+  const scheduleDialog = await screen.findByRole("dialog", { name: "设置定时开放" });
+  expect(within(scheduleDialog).getByText(/北京时间（UTC\+8）/)).toBeVisible();
+  expect(within(scheduleDialog).queryByText(/Asia\/Shanghai/)).not.toBeInTheDocument();
+  const saveScheduleBtn = within(scheduleDialog).getByRole("button", { name: "保存安排" });
+  expect(saveScheduleBtn).toBeDisabled();
   fireEvent.change(screen.getByLabelText("开放时间"), { target: { value: "2099-02-03T10:30" } });
-  await user.click(screen.getByRole("button", { name: "保存安排" }));
+  expect(saveScheduleBtn).toBeEnabled();
+  await user.click(saveScheduleBtn);
   await waitFor(() => expect(put).toHaveBeenCalledWith("/teacher/classrooms/11/releases/7",
     { status: "published", opens_at: expect.stringMatching(/^2099-/) }));
+
+  // Re-opening scheduled dialog with unchanged timestamp keeps 保存安排 disabled until modified
+  await user.click(await screen.findByRole("button", { name: "设置定时" }));
+  const reopenDialog = await screen.findByRole("dialog", { name: "设置定时开放" });
+  expect(within(reopenDialog).getByRole("button", { name: "保存安排" })).toBeDisabled();
+  await user.click(within(reopenDialog).getByRole("button", { name: "取消" }));
 
   const openBtn = await screen.findByRole("button", { name: "立即开放" });
   expect(openBtn).toHaveAttribute("title", expect.stringContaining("未备齐"));
@@ -227,4 +239,67 @@ it("displays identical prep percentages and missing items across 备课与章节
   expect(within(confirmDialog).getByText(/本章尚未配置随堂测试/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建练习/)).toBeVisible();
   expect(within(confirmDialog).getByText(/本章尚未创建测验/)).toBeVisible();
+});
+
+it("keeps accurate todo counts on multi-deck chapters without dedup loss, aligns no-deck math (1+5=6), and constrains narrow columns without orphan dots", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "get").mockImplementation(async (path) => {
+    if (path.endsWith("/releases")) return [];
+    if (path.includes("/catalog")) {
+      return {
+        chapters: [
+          { id: 2, title: "第二章：数据结构与高阶容器综合应用实战", order_index: 2, owner_id: 1, boss_star_threshold: null },
+          { id: 4, title: "第四章：无课件章节", order_index: 4, owner_id: 1, boss_star_threshold: null },
+        ],
+        knowledge_points: [],
+        activities: [
+          { id: "p2", chapter_id: 2, title: "二章练习", kind: "practice", required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
+          { id: "p4", chapter_id: 4, title: "四章练习", kind: "practice", required: true, published: true, npc_key: null, assistant_allowed: true, knowledge_point_ids: [], question_ids: [], owner_id: 1 },
+        ],
+        npcs: [],
+      };
+    }
+    if (path.includes("/materials")) {
+      return [
+        { id: 201, title: "2-1列表.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
+        { id: 202, title: "2-2字典.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
+      ];
+    }
+    if (path.includes("/videos")) {
+      return {
+        items: [
+          { material_id: 201, total_pages: 6, accepted_pages: 6, playable_pages: 0, inserted_exercise_count: 0 },
+          { material_id: 202, total_pages: 8, accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0 },
+        ],
+      };
+    }
+    if (path.includes("/material-tasks")) return { items: [] };
+    return [];
+  });
+
+  render(<Teaching classroomId={11} courseId={9} />);
+
+  // Column width constraints for 1280x800 narrow layout
+  expect(await screen.findByRole("columnheader", { name: "章节" })).toHaveClass("max-w-[210px]");
+  expect(screen.getByRole("columnheader", { name: "内容摘要" })).toHaveClass("min-w-[220px]");
+
+  // Chapter 2 (2 decks): 5 actual todos (讲稿待审 + 配音未完×2 + 未配随堂测 + 缺测验) -> displays 等 5 项 (NOT 等 4 项), no leading "· 待补"
+  const ch2Row = screen.getByText("第二章：数据结构与高阶容器综合应用实战").closest("tr") as HTMLElement;
+  expect(await within(ch2Row).findByText(/待补：.*等 5 项/)).toBeVisible();
+  expect(within(ch2Row).queryByText(/等 4 项/)).not.toBeInTheDocument();
+  expect(within(ch2Row).queryByText(/^·\s*待补/)).not.toBeInTheDocument();
+
+  // Chapter 4 (0 decks + 1 published practice): 1/6 = 17% and 5 todos -> 1 + 5 = 6
+  const ch4Row = screen.getByText("第四章：无课件章节").closest("tr") as HTMLElement;
+  expect(within(ch4Row).getByText("备课 17%")).toBeVisible();
+  expect(within(ch4Row).getByText(/待补：.*等 5 项/)).toBeVisible();
+  await user.click(within(ch4Row).getByRole("button", { name: "立即开放" }));
+
+  const ch4Dialog = await screen.findByRole("dialog", { name: /确认提前开放本章/ });
+  expect(within(ch4Dialog).getByText(/当前备课完成度 17%（1\/6），仍有 5 项内容未备齐/)).toBeVisible();
+  expect(within(ch4Dialog).getByText(/尚未导入本章 PPT \/ PDF 课件/)).toBeVisible();
+  expect(within(ch4Dialog).getByText(/尚未一键梳理讲稿（需先导入课件）/)).toBeVisible();
+  expect(within(ch4Dialog).getByText(/尚未生成逐页配音（需先导入课件）/)).toBeVisible();
+  expect(within(ch4Dialog).getByText(/尚未配置随堂测试（需先导入课件）/)).toBeVisible();
+  expect(within(ch4Dialog).getByText(/本章尚未创建测验/)).toBeVisible();
 });

@@ -65,6 +65,21 @@ const DEFAULT_QUICK_ADD_INPUTS: Record<keyof ObjectiveCounts, string> = {
 function normalizeQuickAddStep(step: number): number {
   return Math.max(1, Math.min(20, Math.trunc(step) || 1));
 }
+function isSameObjectiveCounts(a: ObjectiveCounts, b: ObjectiveCounts): boolean {
+  return (
+    a.single === b.single
+    && a.multiple === b.multiple
+    && a.true_false === b.true_false
+    && a.fill_blank === b.fill_blank
+  );
+}
+function isSameCodingCounts(a: CodingCounts, b: CodingCounts): boolean {
+  return (
+    a.fill_code === b.fill_code
+    && a.debug === b.debug
+    && a.design === b.design
+  );
+}
 const CHAPTER_PRESETS: { label: string; counts: ObjectiveCounts }[] = [
   { label: "精简 6 题", counts: { single: 2, multiple: 1, true_false: 2, fill_blank: 1 } },
   { label: "标准 10 题", counts: { single: 4, multiple: 2, true_false: 2, fill_blank: 2 } },
@@ -562,19 +577,27 @@ function DialogBody({
             <div className="flex flex-col gap-3.5">
               <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/25 px-2.5 py-1.5 text-xs">
                 <span className="text-muted-foreground">题量预设：</span>
-                {CODING_PRESETS.map((preset) => (
-                  <Button
-                    key={preset.label}
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="h-6 bg-background px-2 text-[11px]"
-                    disabled={submitting}
-                    onClick={() => setCodingCounts({ ...preset.counts })}
-                  >
-                    {preset.label}
-                  </Button>
-                ))}
+                {CODING_PRESETS.map((preset) => {
+                  const active = isSameCodingCounts(codingCounts, preset.counts);
+                  return (
+                    <Button
+                      key={preset.label}
+                      type="button"
+                      size="xs"
+                      variant={active ? "secondary" : "outline"}
+                      aria-pressed={active}
+                      className={
+                        active
+                          ? "h-6 border border-primary/50 bg-primary/10 px-2 text-[11px] font-medium text-primary hover:bg-primary/15"
+                          : "h-6 bg-background px-2 text-[11px]"
+                      }
+                      disabled={submitting}
+                      onClick={() => setCodingCounts({ ...preset.counts })}
+                    >
+                      {preset.label}
+                    </Button>
+                  );
+                })}
                 <Badge variant={totalCodingQuestions > 12 ? "destructive" : "secondary"} className="ml-auto text-[11px] tabular-nums">
                   共 {totalCodingQuestions} / 12 题
                 </Badge>
@@ -736,19 +759,27 @@ function DialogBody({
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/25 px-2.5 py-1.5 text-xs">
                     <span className="text-muted-foreground">题量预设：</span>
-                    {CHAPTER_PRESETS.map((preset) => (
-                      <Button
-                        key={preset.label}
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        className="h-6 bg-background px-2 text-[11px]"
-                        disabled={submitting}
-                        onClick={() => setCounts({ ...preset.counts })}
-                      >
-                        {preset.label}
-                      </Button>
-                    ))}
+                    {CHAPTER_PRESETS.map((preset) => {
+                      const active = isSameObjectiveCounts(counts, preset.counts);
+                      return (
+                        <Button
+                          key={preset.label}
+                          type="button"
+                          size="xs"
+                          variant={active ? "secondary" : "outline"}
+                          aria-pressed={active}
+                          className={
+                            active
+                              ? "h-6 border border-primary/50 bg-primary/10 px-2 text-[11px] font-medium text-primary hover:bg-primary/15"
+                              : "h-6 bg-background px-2 text-[11px]"
+                          }
+                          disabled={submitting}
+                          onClick={() => setCounts({ ...preset.counts })}
+                        >
+                          {preset.label}
+                        </Button>
+                      );
+                    })}
                     <span className="ml-auto text-[11px] text-muted-foreground">
                       每题自动校验自包含与详细解析
                     </span>

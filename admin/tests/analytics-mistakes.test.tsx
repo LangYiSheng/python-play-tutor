@@ -607,4 +607,87 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     await user.click(await screen.findByRole("option", { name: "订正率最低" }));
     expect(screen.getByText(/区块面积 = 可订正首错人次/)).toBeVisible();
   });
+
+  it("uses sticky layout with top-close initial focus, renders Markdown in QuestionDetailSheet, and highlights standard answers", async () => {
+    const markdownQuestion: MistakeQuestionItem = {
+      ...makeQuestion("q-md-1", 101),
+      title: "切片与可变类型辨析",
+      kind: "multiple_choice",
+      prompt: "以下关于 **Python** 中 `list` 与 `tuple` 的说法，哪些是正确的？",
+      options: [
+        "`list` 支持原地修改元素",
+        "**`tuple`** 创建后不可原地修改",
+        "`int` 属于可变容器类型",
+      ],
+      answer: ["`list` 支持原地修改元素", "**`tuple`** 创建后不可原地修改"],
+      explanation: "因为 `list` 是**可变对象**，而 `tuple` 是不可变序列。",
+    };
+    const boolQuestion: MistakeQuestionItem = {
+      ...makeQuestion("q-bool-1", 101),
+      title: "布尔判断题",
+      kind: "boolean",
+      prompt: "`None == False` 的结果为 `True`。",
+      options: [],
+      answer: false,
+      explanation: "`None` 与 `False` 类型不同，因此为 **错误**。",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(makeReport([makePoint(101)], [markdownQuestion, boolQuestion])),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MistakesPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+        onOpenAssistant={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByRole("tab", { name: /错题明细/ }));
+    const detailBtns = await screen.findAllByRole("button", { name: /查看详情/ });
+    await user.click(detailBtns[0]!);
+
+    const sheet = await screen.findByRole("dialog");
+    // Sticky flex-col layout with overflow-hidden on SheetContent and initial focus on close button
+    expect(sheet.className).toContain("overflow-hidden");
+    expect(sheet.className).toContain("p-0");
+    expect(sheet.querySelector('[data-slot="sheet-header"]')?.className).toContain("shrink-0");
+    const closeBtn = within(sheet).getByRole("button", { name: "关闭抽屉" });
+    const coursewareBtn = within(sheet).getByRole("button", { name: /打开对应课件页/ });
+    await waitFor(() => expect(document.activeElement).toBe(closeBtn));
+    expect(document.activeElement).not.toBe(coursewareBtn);
+
+    // Markdown rendered safely in prompt, options, and explanation with zero raw ** or backticks
+    const mdBlocks = sheet.querySelectorAll('[data-slot="reply-markdown"]');
+    expect(mdBlocks.length).toBeGreaterThanOrEqual(5);
+    expect(sheet.textContent).not.toContain("**Python**");
+    expect(sheet.textContent).not.toContain("`list`");
+    expect(sheet.textContent).not.toContain("**可变对象**");
+    expect(Array.from(sheet.querySelectorAll("code")).map((el) => el.textContent)).toContain("list");
+    expect(Array.from(sheet.querySelectorAll("strong")).map((el) => el.textContent)).toContain("可变对象");
+
+    // Standard answers highlighted in emerald green with 「正确答案」 badges
+    const correctOptions = sheet.querySelectorAll('li[data-correct="true"]');
+    expect(correctOptions).toHaveLength(2);
+    expect(within(sheet).getAllByText("正确答案")).toHaveLength(2);
+    expect(correctOptions[0]?.className).toContain("emerald");
+
+    // Switch to boolean question (empty options) -> shows standalone 标准答案 card
+    await user.click(closeBtn);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(detailBtns[1]!);
+    const boolSheet = await screen.findByRole("dialog");
+    expect(within(boolSheet).getByText("标准答案")).toBeVisible();
+    const answerBox = boolSheet.querySelector('[data-correct="true"]') as HTMLElement;
+    expect(within(answerBox).getByText("正确答案")).toBeVisible();
+    expect(within(answerBox).getByText("错误")).toBeVisible();
+    expect(boolSheet.textContent).not.toContain("**错误**");
+  });
 });

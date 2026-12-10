@@ -90,7 +90,7 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="field">
+            <div className="field !mb-0">
               <Label htmlFor="xuetong-chapter">章节范围</Label>
               <SelectField
                 id="xuetong-chapter"
@@ -109,7 +109,7 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
                 ))}
               </SelectField>
             </div>
-            <div className="field">
+            <div className="field !mb-0">
               <Label htmlFor="xuetong-status">题目状态</Label>
               <SelectField
                 id="xuetong-status"
@@ -127,18 +127,18 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void runValidate()}>
-              <ShieldCheck /> 执行合规预检
-            </Button>
-            <Button type="button" disabled={busy} onClick={() => void runExport("xuexitong_xlsx")}>
-              <FileSpreadsheet /> 学习通批量导入 (.xlsx)
-            </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void runExport("xuexitong_txt")}>
-              <FileText /> 学习通智能导入 (.txt)
-            </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void runExport("xlsx")}>
-              <Download /> 客观题汇总表 (.xlsx)
+          <p className="rounded-md bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            格式说明：<strong className="text-foreground">学习通批量导入 (.xlsx)</strong> 适配超星模板批量上传；
+            <strong className="text-foreground">学习通智能导入 (.txt)</strong> 适合文本粘贴快速识别；
+            <strong className="text-foreground">客观题汇总表 (.xlsx)</strong> 用于教研归档与核对（均自动跳过编程与交互题）。
+          </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2">
+            <span className="text-xs text-muted-foreground">
+              导出前建议先执行合规预检，核对题型、选项与答案完整性。
+            </span>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void runValidate()}>
+              <ShieldCheck aria-hidden="true" /> 执行合规预检
             </Button>
           </div>
 
@@ -176,10 +176,23 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
         </>
       )}
 
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
+      <DialogFooter className="flex-wrap items-center gap-2 border-t pt-3 sm:justify-between">
+        <Button type="button" size="sm" variant="outline" onClick={onClose}>
           关闭
         </Button>
+        {!loading && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void runExport("xlsx")}>
+              <Download aria-hidden="true" /> 客观题汇总表 (.xlsx)
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void runExport("xuexitong_txt")}>
+              <FileText aria-hidden="true" /> 学习通智能导入 (.txt)
+            </Button>
+            <Button type="button" size="sm" disabled={busy} onClick={() => void runExport("xuexitong_xlsx")}>
+              <FileSpreadsheet aria-hidden="true" /> 学习通批量导入 (.xlsx)
+            </Button>
+          </div>
+        )}
       </DialogFooter>
     </div>
   );
@@ -196,7 +209,7 @@ export function XuexitongDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>导出试题与合规预检</DialogTitle>
           <DialogDescription>检查当前客观题是否满足学习通与教学汇总模板要求，并导出标准文件。</DialogDescription>

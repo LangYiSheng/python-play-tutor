@@ -95,10 +95,10 @@ function shortTodoLabel(todo: ChapterPrepTodoItem): string {
   if (todo.key === "decks-missing") return "缺课件";
   if (todo.key === "decks-problem") return "课件异常";
   if (todo.key === "decks-converting") return "课件转换中";
-  if (todo.key.startsWith("script-empty-")) return "未梳理讲稿";
+  if (todo.key === "script-waiting-deck" || todo.key.startsWith("script-empty-")) return "未梳理讲稿";
   if (todo.key.startsWith("script-pending-")) return "讲稿待审";
-  if (todo.key.startsWith("audio-pending-")) return "配音未完";
-  if (todo.key.startsWith("inserted-empty-")) return "未配随堂测";
+  if (todo.key === "audio-waiting-deck" || todo.key.startsWith("audio-pending-")) return "配音未完";
+  if (todo.key === "inserted-waiting-deck" || todo.key.startsWith("inserted-empty-")) return "未配随堂测";
   if (todo.key.startsWith("practice-draft-")) return "练习未发布";
   if (todo.key === "practices-empty") return "缺练习";
   if (todo.key.startsWith("assessment-draft-")) return "测验未发布";
@@ -106,14 +106,43 @@ function shortTodoLabel(todo: ChapterPrepTodoItem): string {
   return todo.text;
 }
 
+function formatMissingTodosSummary(todos: ChapterPrepTodoItem[]): string {
+  if (todos.length === 0) return "";
+  const counts = new Map<string, number>();
+  const order: string[] = [];
+  for (const todo of todos) {
+    const label = shortTodoLabel(todo);
+    const prev = counts.get(label) ?? 0;
+    if (prev === 0) order.push(label);
+    counts.set(label, prev + 1);
+  }
+  const grouped = order.map((label) => {
+    const count = counts.get(label) ?? 1;
+    return count > 1 ? `${label}×${count}` : label;
+  });
+  if (grouped.length > 3) {
+    return `${grouped.slice(0, 3).join("、")} 等 ${todos.length} 项`;
+  }
+  if (grouped.length < todos.length) {
+    return `${grouped.join("、")}（共 ${todos.length} 项）`;
+  }
+  return grouped.join("、");
+}
+
+function formatTimeZoneLabel(timeZone: string): string {
+  if (timeZone === "Asia/Shanghai") return "北京时间（UTC+8）";
+  return timeZone;
+}
+
 interface ChapterContentReadiness {
-  summaryText: string;
+  summaryParts: string[];
   prepLoaded: boolean;
   contentPercent: number;
   contentDone: number;
   contentTotal: number;
   contentTodos: ChapterPrepTodoItem[];
   missingShortLabels: string[];
+  missingSummary: string;
   isContentReady: boolean;
 }
 
@@ -185,7 +214,7 @@ function computeChapterReadiness(
     parts.push(`门槛 ${prep.effectiveThreshold}★`);
   }
   if (parts.length === 0 && kpCount > 0) parts.push(`知识点 ${kpCount}`);
-  const summaryText = parts.length > 0 ? parts.join(" · ") : "暂未编排内容";
+  const summaryParts = parts.length > 0 ? parts : ["暂未编排内容"];
 
   const contentTodos = prep.todos;
   const contentDone = prep.doneCount;
@@ -194,16 +223,18 @@ function computeChapterReadiness(
   const isContentReady =
     prepLoaded && contentTodos.length === 0 && contentDone === contentTotal;
 
-  const missingShortLabels = [...new Set(contentTodos.map(shortTodoLabel))];
+  const missingShortLabels = contentTodos.map(shortTodoLabel);
+  const missingSummary = formatMissingTodosSummary(contentTodos);
 
   return {
-    summaryText,
+    summaryParts,
     prepLoaded,
     contentPercent,
     contentDone,
     contentTotal,
     contentTodos,
     missingShortLabels,
+    missingSummary,
     isContentReady,
   };
 }
@@ -234,9 +265,9 @@ export function Teaching({
       readiness: ChapterContentReadiness;
     } | null>(null),
     [opensAt, setOpensAt] = useState(""),
+    [initialOpensAt, setInitialOpensAt] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [dirty, setDirty] = useState(false),
     [releaseQuery, setReleaseQuery] = useState(""),
     [releaseFilter, setReleaseFilter] = useState("all"),
     [focusedChapterId, setFocusedChapterId] = useState<number | null>(parseFocusedChapter),
@@ -341,7 +372,8 @@ export function Teaching({
     window.addEventListener("popstate", syncFocusedChapter);
     return () => window.removeEventListener("popstate", syncFocusedChapter);
   }, []);
-  useDraft(!archived && !!editing && dirty);
+  const scheduleChanged = Boolean(opensAt) && opensAt !== initialOpensAt;
+  useDraft(!archived && !!editing && opensAt !== initialOpensAt);
   const nextOpening = Math.min(...(releases.data ?? [])
     .filter(row => row.status === "published" && row.opens_at)
     .map(row => Date.parse(row.opens_at!))
@@ -355,11 +387,10 @@ export function Teaching({
   function edit(chapter: Chapter) {
     if (archived) return;
     const row = releases.data?.find((r) => r.chapter_id === chapter.id);
+    const current = row?.opens_at ? isoToLocalDateTime(row.opens_at) : "";
     setEditing(chapter);
-    setOpensAt(
-      row?.opens_at ? isoToLocalDateTime(row.opens_at) : "",
-    );
-    setDirty(false);
+    setOpensAt(current);
+    setInitialOpensAt(current);
     setError("");
   }
   async function updateRelease(chapter: Chapter, status: ChapterRelease["status"], scheduledTime?: string) {
@@ -378,7 +409,7 @@ export function Teaching({
       );
       setEditing(null);
       setConfirmingOpen(null);
-      setDirty(false);
+      setInitialOpensAt("");
       toast.add({ title: "章节安排已保存", type: "success" });
       releases.reload();
     } catch (e) {
@@ -389,7 +420,7 @@ export function Teaching({
   }
   function schedule(e: FormEvent) {
     e.preventDefault();
-    if (editing && opensAt) void updateRelease(editing, "published", opensAt);
+    if (editing && scheduleChanged) void updateRelease(editing, "published", opensAt);
   }
   const releaseByChapter = new Map(releases.data?.map((r) => [r.chapter_id, r]));
   const chapters = (course.data?.chapters ?? []).map((chapter) => {
@@ -512,10 +543,10 @@ export function Teaching({
           >
             <TableHeader>
               <TableRow>
-                <TableHead>章节</TableHead>
-                <TableHead>内容摘要</TableHead>
-                <TableHead>本班开放状态</TableHead>
-                <TableHead className="text-right">操作</TableHead>
+                <TableHead className="w-[26%] max-w-[210px]">章节</TableHead>
+                <TableHead className="min-w-[220px]">内容摘要</TableHead>
+                <TableHead className="whitespace-nowrap">本班开放状态</TableHead>
+                <TableHead className="text-right whitespace-nowrap">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -530,15 +561,27 @@ export function Teaching({
                     data-focused={isFocused ? "true" : undefined}
                     className={isFocused ? "bg-accent/60" : undefined}
                   >
-                    <TableCell className={isFocused ? "font-medium border-l-2 border-l-primary" : "font-medium"}>
-                      <span className="inline-flex flex-wrap items-center gap-2">
-                        <span>{c.title}</span>
+                    <TableCell
+                      className={
+                        isFocused
+                          ? "w-[26%] max-w-[210px] border-l-2 border-l-primary whitespace-normal font-medium"
+                          : "w-[26%] max-w-[210px] whitespace-normal font-medium"
+                      }
+                    >
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <span className="line-clamp-2 break-words" title={c.title}>
+                          {c.title}
+                        </span>
                         {isFocused && <Badge variant="info">当前定位</Badge>}
                       </span>
                     </TableCell>
-                    <TableCell className="max-w-md whitespace-normal">
-                      <div className="text-xs text-muted-foreground tabular-nums">
-                        {readiness.summaryText}
+                    <TableCell className="min-w-[220px] max-w-md whitespace-normal">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                        {readiness.summaryParts.map((part) => (
+                          <span key={part} className="whitespace-nowrap">
+                            {part}
+                          </span>
+                        ))}
                       </div>
                       {readiness.prepLoaded && (
                         readiness.isContentReady ? (
@@ -550,20 +593,15 @@ export function Teaching({
                           </div>
                         ) : (
                           <div
-                            className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400"
+                            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-amber-700 dark:text-amber-400"
                             title={readiness.contentTodos.map((t) => t.text).join("；")}
                           >
-                            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                            <span className="font-medium tabular-nums">
-                              备课 {readiness.contentPercent}%
+                            <span className="inline-flex items-center gap-1 font-medium tabular-nums">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              <span>备课 {readiness.contentPercent}%</span>
                             </span>
-                            {readiness.missingShortLabels.length > 0 && (
-                              <span>
-                                · 待补：{readiness.missingShortLabels.slice(0, 3).join("、")}
-                                {readiness.missingShortLabels.length > 3
-                                  ? ` 等 ${readiness.missingShortLabels.length} 项`
-                                  : ""}
-                              </span>
+                            {readiness.missingSummary && (
+                              <span>待补：{readiness.missingSummary}</span>
                             )}
                           </div>
                         )
@@ -724,7 +762,7 @@ export function Teaching({
           onOpenChange={(v) => {
             if (!v && !busy) {
               setEditing(null);
-              setDirty(false);
+              setInitialOpensAt("");
             }
           }}
         >
@@ -732,10 +770,10 @@ export function Teaching({
             <DialogHeader>
               <DialogTitle>设置定时开放</DialogTitle>
               <DialogDescription>
-                {editing?.title} · {TIME_ZONE}
+                {editing?.title} · {formatTimeZoneLabel(TIME_ZONE)}
               </DialogDescription>
             </DialogHeader>
-            <form inert={busy} aria-busy={busy} onSubmit={schedule} onChange={() => setDirty(true)}>
+            <form inert={busy} aria-busy={busy} onSubmit={schedule}>
               <ErrorNotice message={error} />
               <div className="field">
                 <Label htmlFor="release-time">开放时间</Label>
@@ -754,13 +792,13 @@ export function Teaching({
                   disabled={busy}
                   onClick={() => {
                     setEditing(null);
-                    setDirty(false);
+                    setInitialOpensAt("");
                   }}
                 >
                   <X />
                   取消
                 </Button>
-                <Button type="submit" disabled={busy}>
+                <Button type="submit" disabled={busy || !scheduleChanged}>
                   <CalendarClock />
                   {busy ? "保存中…" : "保存安排"}
                 </Button>

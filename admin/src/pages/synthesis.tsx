@@ -101,6 +101,15 @@ export function Synthesis({
   );
 }
 
+function compactStudioMessage(job: StudioTaskRow["job"], statusLabel: string): string {
+  const message = displayMessage(job);
+  if (job.status === "done" && statusLabel === "已完成") {
+    const stripped = message.replace(/^已完成[：:]\s*/, "").trim();
+    if (stripped) return stripped;
+  }
+  return message;
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -155,13 +164,17 @@ function SynthesisPage({
           if (effectivePage > maxPage) {
             setError('');
             setPage(maxPage);
-            return;
+            return false;
           }
           setData(result);
           setError('');
           setUpdatedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
           firstLoad.current = false;
+          if (view === 'history' && (result.counts.running ?? 0) === 0) {
+            return false;
+          }
         }
+        return true;
       } catch (e) {
         if (!signal.aborted && !isAbortError(e)) setError(errorMessage(e));
         throw e;
@@ -294,7 +307,7 @@ function SynthesisPage({
               <TableCell>{KIND_LABELS[job.kind] ?? job.kind}<div className="hint">{item.requested_by}</div></TableCell>
               <TableCell className="max-w-72 whitespace-normal"><span className="synthesis-pill" data-tone={tone}>{status}</span>
                 {active && job.progress.total > 0 && <progress className="synthesis-progress" aria-label="AI 任务进度" max={job.progress.total} value={job.progress.done} />}
-                <div className="hint">{displayMessage(job)}</div>{job.error && <p className={retried ? "hint" : "text-destructive"}>{job.error}</p>}
+                <div className="hint">{compactStudioMessage(job, status)}</div>{job.error && <p className={retried ? "hint" : "text-destructive"}>{job.error}</p>}
                 {Array.isArray(job.result?.failures) && job.result.failures.length > 0 && <details><summary>查看失败明细</summary>
                   <ul>{job.result.failures.map((failure, index) => <li key={index}>{String(failure)}</li>)}</ul></details>}
               </TableCell>
@@ -355,7 +368,11 @@ function SynthesisPage({
       {!data.items.length && <div className="surface"><ListEmpty title={view === "running" ? "没有进行中的任务" : "暂无执行记录"} filtered={Boolean(query.trim()) || Boolean(committedQuery.trim()) || status !== "all"} reset={() => { setQuery(""); queryDebounce.flush(""); setStatus("all"); setPage(1); }} /></div>}
       <Pager total={data.total} page={effectivePage} size={size} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} />
     </div>}
-    <p className="hint mt-3">每 5 秒自动更新执行状态。</p>
+    <p className="hint mt-3">
+      {view === 'history' && data !== undefined && runningCount === 0
+        ? '当前无运行中任务，已暂停自动轮询；可随时点击「刷新」获取最新记录。'
+        : '每 5 秒自动更新执行状态。'}
+    </p>
     {courseId !== undefined && review && <NarrationReview courseId={courseId} materialId={review.material_id} title={review.title} onClose={() => { setReview(undefined); setRefresh(n => n + 1); }} />}
     {courseId !== undefined && listen && <NarrationPlayer courseId={courseId} materialId={listen.material_id} title={listen.title} onClose={() => setListen(undefined)} />}
     {selectedStudio && <StudioTaskDetail key={selectedStudio.job.id} row={selectedStudio} close={() => setSelectedStudio(undefined)}/>}

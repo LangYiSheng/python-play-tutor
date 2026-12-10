@@ -1,7 +1,7 @@
 import { TablePreferences } from "@/components/management-table";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
-import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import {
   Bell,
   BookOpen,
@@ -502,6 +502,21 @@ function Workbench() {
     paused: boolean;
     attentionCount: number;
   }>({ paused: false, attentionCount: 0 });
+  const lastJudgeProbeRef = useRef<{
+    userId: number;
+    url: string;
+    revision: number;
+  } | null>(null);
+  const handleJudgeStatusChange = useCallback(
+    (next: { paused: boolean; attentionCount: number }) => {
+      setJudgeStatus((prev) =>
+        prev.paused === next.paused && prev.attentionCount === next.attentionCount
+          ? prev
+          : next,
+      );
+    },
+    [],
+  );
 
   // Town Preview configuration dialog state (Demo A3)
   const [townDialogOpen, setTownDialogOpen] = useState(false);
@@ -711,35 +726,58 @@ function Workbench() {
     }
   }, [classroomId, usesClassPicker, classPage, storageKey, requestedClass, page]);
 
+  const userIdForJudge = user?.id ?? null;
+  const userRoleForJudge = user?.role ?? null;
+  const userMustChangePassword = Boolean(user?.must_change_password);
+  const courseIdForJudge = course?.id ?? null;
+  const judgeProbeUrl =
+    !userIdForJudge || userMustChangePassword || hub
+      ? null
+      : globalPage
+        ? userRoleForJudge === "admin"
+          ? "/teacher/judge/service"
+          : null
+        : courseIdForJudge && classroomId
+          ? `/teacher/judge/service?classroom_id=${classroomId}`
+          : null;
+
   // Lightweight non-blocking judge status probe for sidebar & admin badges
   useEffect(() => {
-    if (!user || user.must_change_password || hub) return;
-    if (!globalPage && !course) return;
-    const controller = new AbortController();
-    const url = globalPage
-      ? user.role === "admin"
-        ? "/teacher/judge/service"
-        : null
-      : classroomId
-        ? `/teacher/judge/service?classroom_id=${classroomId}`
-        : null;
-    if (!url) {
-      setJudgeStatus({ paused: false, attentionCount: 0 });
+    if (!userIdForJudge || !judgeProbeUrl) {
+      lastJudgeProbeRef.current = null;
+      setJudgeStatus((prev) =>
+        prev.paused || prev.attentionCount !== 0
+          ? { paused: false, attentionCount: 0 }
+          : prev,
+      );
       return;
     }
+    if (
+      lastJudgeProbeRef.current?.userId === userIdForJudge &&
+      lastJudgeProbeRef.current.url === judgeProbeUrl &&
+      lastJudgeProbeRef.current.revision === inboxRevision
+    ) {
+      return;
+    }
+    const controller = new AbortController();
     api
       .get<{
         paused?: boolean;
         counts?: Record<string, number>;
         global_counts?: Record<string, number> | null;
-      }>(url, controller.signal)
+      }>(judgeProbeUrl, controller.signal)
       .then((res) => {
         if (controller.signal.aborted || !res) return;
+        lastJudgeProbeRef.current = {
+          userId: userIdForJudge,
+          url: judgeProbeUrl,
+          revision: inboxRevision,
+        };
         const counts =
           (globalPage ? (res.global_counts ?? res.counts) : res.counts) ?? {};
         const attention =
           (counts.submission_unknown ?? 0) + (counts.infrastructure_error ?? 0);
-        setJudgeStatus({
+        handleJudgeStatusChange({
           paused: Boolean(res.paused),
           attentionCount: attention,
         });
@@ -748,7 +786,13 @@ function Workbench() {
         // optional badge probe
       });
     return () => controller.abort();
-  }, [user, hub, globalPage, course, classroomId, inboxRevision]);
+  }, [
+    userIdForJudge,
+    judgeProbeUrl,
+    globalPage,
+    inboxRevision,
+    handleJudgeStatusChange,
+  ]);
 
   const pageUrl = useCallback(
     (
@@ -1381,7 +1425,13 @@ function Workbench() {
     if (!allowed) return <ErrorNotice message="此页面仅管理员可访问。" />;
     switch (page) {
       case "overview":
-        return <GlobalOverview onOpen={(id) => void openClass(id)} />;
+        return (
+          <GlobalOverview
+            courses={courses.data ?? []}
+            classes={activeClasses}
+            onOpen={(id) => void openClass(id)}
+          />
+        );
       case "global-courses":
       case "global-classes":
       case "global-packages":
@@ -1561,7 +1611,7 @@ function Workbench() {
           onOpenCoursewarePage={openCoursewarePage}
           onOpenQuestionBank={openQuestionBank}
           onOpenMistakeQuestion={openMistakeQuestion}
-          onJudgeStatusChange={setJudgeStatus}
+          onJudgeStatusChange={handleJudgeStatusChange}
         />
       );
     }
@@ -1948,6 +1998,9 @@ function Workbench() {
                       courses={myCourses}
                       onCreated={openCreatedCourse}
                       onCountChange={setHubPackageCount}
+                      onOpenGlobalPackages={
+                        isAdmin ? () => navigate("global-packages") : undefined
+                      }
                     />
                   </Suspense>
                 </TabsContent>
@@ -2121,30 +2174,17 @@ function Workbench() {
             {/* Pinned sidebar footer (Demo A4 / H3) */}
             <div className="sidebar-footer">
               {globalPage && isAdmin ? (
-                <>
-                  <a
-                    href="/teacher/courses"
-                    title={sidebar ? undefined : "返回教师工作台"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate("courses");
-                    }}
-                  >
-                    <School size={16} aria-hidden />
-                    <span className="nav-text truncate">返回教师工作台</span>
-                  </a>
-                  <a
-                    href="/teacher/packages"
-                    title={sidebar ? undefined : "我的课程中心"}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate("packages");
-                    }}
-                  >
-                    <BookOpen size={16} aria-hidden />
-                    <span className="nav-text truncate">课程包中心</span>
-                  </a>
-                </>
+                <a
+                  href="/teacher/courses"
+                  title={sidebar ? undefined : "返回教师工作台"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("courses");
+                  }}
+                >
+                  <School size={16} aria-hidden />
+                  <span className="nav-text truncate">返回教师工作台</span>
+                </a>
               ) : course ? (
                 <a
                   href="/teacher/courses"

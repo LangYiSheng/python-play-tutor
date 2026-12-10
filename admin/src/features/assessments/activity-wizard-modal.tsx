@@ -1140,6 +1140,23 @@ function ActivityWizardBody({
   );
   const [reassembleOpen, setReassembleOpen] = useState(false);
   const [reassembled, setReassembled] = useState(false);
+  const reassemblePanelRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollReassembleRef = useRef(false);
+
+  useEffect(() => {
+    if (!reassembleOpen || subView !== "config" || !shouldScrollReassembleRef.current) return;
+    shouldScrollReassembleRef.current = false;
+    const panel = reassemblePanelRef.current;
+    if (!panel || typeof panel.scrollIntoView !== "function") return;
+    const prefersReducedMotion =
+      typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [reassembleOpen, subView]);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>(
     () => editing?.question_ids ?? [],
   );
@@ -2201,7 +2218,7 @@ function ActivityWizardBody({
           <Alert variant="info">
             <Info aria-hidden="true" />
             <AlertDescription>
-              <strong>测验安全编辑保护：</strong>保存后仅对新增或实质修改题目触发局部增量重发（reopened），未变题的原答案与成绩完整保留。
+              <strong>测验安全编辑保护：</strong>保存后仅对新增或实质修改的题目局部重发并开放补答，未变题的原答案与成绩完整保留。
             </AlertDescription>
           </Alert>
         )}
@@ -2491,11 +2508,10 @@ function ActivityWizardBody({
                       variant={reassembleOpen ? "secondary" : "outline"}
                       aria-expanded={reassembleOpen}
                       onClick={() => {
-                        setReassembleOpen((prev) => {
-                          const next = !prev;
-                          if (!next) setFillOpen(false);
-                          return next;
-                        });
+                        const next = !reassembleOpen;
+                        if (next) shouldScrollReassembleRef.current = true;
+                        else setFillOpen(false);
+                        setReassembleOpen(next);
                       }}
                     >
                       <SlidersHorizontal aria-hidden="true" />
@@ -2503,7 +2519,7 @@ function ActivityWizardBody({
                     </Button>
                   </div>
                   {reassembleOpen && (
-                    <div className="space-y-3.5 border-t pt-3.5">
+                    <div ref={reassemblePanelRef} className="space-y-3.5 border-t pt-3.5">
                       {inventoryGapBannerNode}
                       {fillPanelNode}
                       {fixedQuotaSectionNode}
@@ -2831,6 +2847,7 @@ function ActivityWizardBody({
                       variant="outline"
                       disabled={assembling}
                       onClick={() => {
+                        shouldScrollReassembleRef.current = true;
                         setReassembleOpen(true);
                         setSubView("config");
                       }}

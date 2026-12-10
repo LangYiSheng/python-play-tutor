@@ -185,6 +185,7 @@ export function InsightsPage({
 
           <InsightsAssessmentsCard
             averages={d.assessment_averages ?? []}
+            chapters={d.chapters ?? []}
             canNavigate={canNavigate}
             defaultRoomId={defaultRoomId}
             onGo={go}

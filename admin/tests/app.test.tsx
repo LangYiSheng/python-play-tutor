@@ -129,6 +129,7 @@ it("opens the administrator workspace before any class exists", async () => {
     expect(screen.getByRole("link", { name })).toBeVisible();
   }
   expect(screen.queryByRole("link", { name: "课程包" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "课程包中心" })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("当前班级")).not.toBeInTheDocument();
 });
 it("distinguishes global and classroom navigation and exposes the sidebar's toggle state", async () => {
@@ -676,10 +677,11 @@ it("probes /teacher/judge/service without 404 overview paths, exposes admin Hub 
   const adminBtn = await screen.findByRole("button", { name: "平台管理台" });
   expect(adminBtn).toBeVisible();
 
-  // Switching to empty 课程包中心 tab does not render a "0" count badge
+  // Switching to empty 课程包中心 tab does not render a "0" count badge and offers admin shortcut to 全站课程包
   await user.click(screen.getByRole("tab", { name: /课程包中心/ }));
   await screen.findByText("暂无可用的课程包");
   expect(screen.getByRole("tab", { name: /课程包中心/ })).not.toHaveTextContent("0");
+  expect(screen.getByRole("button", { name: "前往全站课程包" })).toBeVisible();
 
   // Click direct topbar 平台管理台 button -> probes /teacher/judge/service and renders 已暂停 badge
   await user.click(adminBtn);
@@ -1228,7 +1230,7 @@ it("isolates route and floating MyVoicesDialog failures in App while keeping sid
 
   // Navigating via sidebar automatically resets RouteErrorBoundary
   await user.click(screen.getByRole("link", { name: "全站运行概览" }));
-  expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "全站运行概览" })).toBeVisible();
   expect(location.pathname).toBe("/teacher/overview");
 
   // Navigating back to system and recovering via "重试"
@@ -1244,7 +1246,7 @@ it("isolates route and floating MyVoicesDialog failures in App while keeping sid
   await user.click(await screen.findByRole("menuitem", { name: "我的音色" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
   await user.click(screen.getByRole("link", { name: "全站运行概览" }));
-  expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "全站运行概览" })).toBeVisible();
   await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "关闭" }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -1301,4 +1303,81 @@ it("resets RouteErrorBoundary automatically on resetKey change and retries rejec
   expect(await screen.findByRole("heading", { name: "恢复后的懒加载页面" })).toBeVisible();
   expect(attempts).toBe(2);
   errSpy.mockRestore();
+});
+
+it("does not repeat App-level /teacher/judge/service probes when switching analytics sub-tabs with unchanged classroomId", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/insights?course=80");
+  const judgeProbeUrls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/teacher/judge/service")) {
+        judgeProbeUrls.push(url);
+        return json({ paused: false, counts: {} });
+      }
+      if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
+      if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
+      if (isClassroomsUrl(url)) return json([{ id: 14, name: "计科一班", course_id: 80, status: "active" }]);
+      if (url.includes("/insights")) {
+        return json({
+          name: "Python程序设计",
+          teacher: "王老师",
+          totals: { classrooms: 1, students: 10 },
+          usage: {},
+          assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
+        });
+      }
+      if (url.includes("/activity-report")) return json({ students: [], activities: [] });
+      if (url.includes("/analytics/mistakes")) {
+        return json({
+          course_id: 80,
+          classroom_id: null,
+          scope: "active",
+          source: "all",
+          classrooms: [{ id: 14, name: "计科一班", status: "active" }],
+          chapters: [],
+          summary: {
+            total_wrong_attempts: 0,
+            total_attempts: 0,
+            overall_error_rate: 0,
+            affected_students: 0,
+            wrong_question_count: 0,
+            weak_kp_count: 0,
+            students: 0,
+            question_count: 0,
+            first_wrong_students: 0,
+            unresolved_students: 0,
+            point_count: 0,
+            unresolved_kp_count: 0,
+            unlinked_question_count: 0,
+            by_source: {
+              inline: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+              practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+              assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
+            },
+          },
+          knowledge_points: [],
+          questions: { total: 0, page: 1, size: 10, items: [] },
+        });
+      }
+      return json([]);
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("heading", { name: "学期统计" });
+  await waitFor(() =>
+    expect(judgeProbeUrls.filter((u) => u === "/api/teacher/judge/service?classroom_id=14")).toHaveLength(1),
+  );
+
+  await user.click(screen.getByRole("tab", { name: /学生成绩/ }));
+  await waitFor(() => expect(location.pathname).toBe("/teacher/grades"));
+  await user.click(screen.getByRole("tab", { name: /错题与薄弱点/ }));
+  await waitFor(() => expect(location.pathname).toBe("/teacher/mistakes"));
+  await user.click(screen.getByRole("tab", { name: /统计总览/ }));
+  await waitFor(() => expect(location.pathname).toBe("/teacher/insights"));
+
+  expect(judgeProbeUrls.filter((u) => u === "/api/teacher/judge/service?classroom_id=14")).toHaveLength(1);
 });

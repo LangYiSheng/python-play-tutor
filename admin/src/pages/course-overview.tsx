@@ -52,14 +52,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { computeChapterPrepSummary } from "@/features/chapter-studio/chapter-prep-summary";
 import {
@@ -1259,9 +1251,9 @@ export function CourseOverview({
             </button>
           </div>
 
-          {/* C3: Middle 2-Column Section (Chapter Prep Progress + Today's Action Items) */}
+          {/* C3 + C5: Balanced 2-Column Section (Left: Chapter Prep Progress; Right: Today's Action Items + Active Classrooms) */}
           <div className="grid items-start gap-4 lg:grid-cols-2">
-            <Card className="gap-0 pb-0">
+            <Card className="min-w-0 gap-0 pb-0">
               <CardHeader className="border-b">
                 <CardTitle>
                   <h2 className="text-base font-bold">章节备课进度</h2>
@@ -1344,193 +1336,182 @@ export function CourseOverview({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="border-b">
-                <CardTitle>
-                  <h2 className="text-base font-bold">今天要处理</h2>
-                </CardTitle>
-                <CardDescription>
-                  异常后台任务、待审讲稿与待审题目草稿
-                </CardDescription>
-                <CardAction>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() =>
-                      onOpenReview(failedJobs.length > 0 ? "jobs" : "review")
-                    }
-                  >
-                    <Inbox aria-hidden />
-                    待处理中心
-                  </Button>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                {failedJobs.slice(0, 2).map((job) => (
-                  <div
-                    key={job.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-3 py-2.5 text-sm"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <AlertTriangle
-                        className="mt-0.5 size-4 shrink-0 text-destructive"
-                        aria-hidden
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-destructive">
-                          {job.status === "interrupted"
-                            ? "任务中断"
-                            : "任务失败"}
-                          ：{KIND_LABELS[job.kind] ?? "后台任务"}
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 text-xs text-destructive/85">
-                          {displayMessage(job) ||
-                            job.error ||
-                            "请前往后台任务查看详情并重试"}
-                        </p>
-                      </div>
-                    </div>
+            <div className="min-w-0 space-y-4">
+              <Card>
+                <CardHeader className="border-b">
+                  <CardTitle>
+                    <h2 className="text-base font-bold">今天要处理</h2>
+                  </CardTitle>
+                  <CardDescription>
+                    异常后台任务、待审讲稿与待审题目草稿
+                  </CardDescription>
+                  <CardAction>
                     <Button
                       size="xs"
                       variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("jobs")}
+                      onClick={() =>
+                        onOpenReview(failedJobs.length > 0 ? "jobs" : "review")
+                      }
                     >
-                      <RotateCcw aria-hidden />
-                      处理重试
+                      <Inbox aria-hidden />
+                      待处理中心
                     </Button>
-                  </div>
-                ))}
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-2.5">
+                  {failedJobs.slice(0, 2).map((job) => (
+                    <div
+                      key={job.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-3 py-2.5 text-sm"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <AlertTriangle
+                          className="mt-0.5 size-4 shrink-0 text-destructive"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-destructive">
+                            {job.status === "interrupted"
+                              ? "任务中断"
+                              : "任务失败"}
+                            ：{KIND_LABELS[job.kind] ?? "后台任务"}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-destructive/85">
+                            {displayMessage(job) ||
+                              job.error ||
+                              "请前往后台任务查看详情并重试"}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("jobs")}
+                      >
+                        <RotateCcw aria-hidden />
+                        处理重试
+                      </Button>
+                    </div>
+                  ))}
 
-                {failedJobs.length > 2 && (
-                  <p className="text-right text-xs text-muted-foreground">
-                    另有 {failedJobs.length - 2} 条异常任务，可在「待处理」中心查看
-                  </p>
-                )}
+                  {failedJobs.length > 2 && (
+                    <p className="text-right text-xs text-muted-foreground">
+                      另有 {failedJobs.length - 2} 条异常任务，可在「待处理」中心查看
+                    </p>
+                  )}
 
-                {pendingNarrationPages > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <FileText
-                        className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                  {pendingNarrationPages > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <FileText
+                          className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-amber-950 dark:text-amber-100">
+                            {pendingNarrationPages} 页讲稿待审
+                          </p>
+                          <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
+                            {reviewSummary && reviewSummary.material_count > 0
+                              ? `涉及 ${reviewSummary.material_count} 份课件，审校通过后学生才可收听`
+                              : "审校通过后可合成语音并对学生开放"}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("review")}
+                      >
+                        <NotebookPen aria-hidden />
+                        去审校
+                      </Button>
+                    </div>
+                  )}
+
+                  {pendingDraftQuestions > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <FileQuestionMark
+                          className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                          aria-hidden
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-amber-950 dark:text-amber-100">
+                            {pendingDraftQuestions} 道待审题目草稿
+                          </p>
+                          <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
+                            审核通过后即可用于课堂练习、单元测验与随堂小测
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0 bg-background"
+                        onClick={() => onOpenReview("review")}
+                      >
+                        <CheckSquare aria-hidden />
+                        审题
+                      </Button>
+                    </div>
+                  )}
+
+                  {!hasTodayUrgentItems && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2.5 rounded-lg bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
+                    >
+                      <CheckCircle2
+                        className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                         aria-hidden
                       />
-                      <div className="min-w-0">
-                        <p className="font-medium text-amber-950 dark:text-amber-100">
-                          {pendingNarrationPages} 页讲稿待审
+                      <div className="space-y-0.5">
+                        <p className="font-medium">
+                          当前没有紧急待办，可继续备课或查看学情
                         </p>
-                        <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
-                          {reviewSummary && reviewSummary.material_count > 0
-                            ? `涉及 ${reviewSummary.material_count} 份课件，审校通过后学生才可收听`
-                            : "审校通过后可合成语音并对学生开放"}
+                        <p className="text-xs text-emerald-900/80 dark:text-emerald-200/80">
+                          待审讲稿、题目草稿与后台任务均已清零。
                         </p>
                       </div>
                     </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("review")}
-                    >
-                      <NotebookPen aria-hidden />
-                      去审校
-                    </Button>
-                  </div>
-                )}
+                  )}
+                </CardContent>
+              </Card>
 
-                {pendingDraftQuestions > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <FileQuestionMark
-                        className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
-                        aria-hidden
-                      />
-                      <div className="min-w-0">
-                        <p className="font-medium text-amber-950 dark:text-amber-100">
-                          {pendingDraftQuestions} 道待审题目草稿
-                        </p>
-                        <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
-                          审核通过后即可用于课堂练习、单元测验与随堂小测
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="shrink-0 bg-background"
-                      onClick={() => onOpenReview("review")}
-                    >
-                      <CheckSquare aria-hidden />
-                      审题
+              <Card className="gap-0 pb-0">
+                <CardHeader className="border-b">
+                  <CardTitle>
+                    <h2 className="text-base font-bold">在教班级</h2>
+                  </CardTitle>
+                  <CardDescription>
+                    点击快捷操作直达该班学生名单、章节安排或学期统计
+                  </CardDescription>
+                  <CardAction>
+                    <Button size="xs" variant="outline" onClick={onCreateClass}>
+                      <Plus aria-hidden />
+                      新建教学班
                     </Button>
-                  </div>
-                )}
-
-                {!hasTodayUrgentItems && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2.5 rounded-lg bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
-                  >
-                    <CheckCircle2
-                      className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                      aria-hidden
-                    />
-                    <div className="space-y-0.5">
-                      <p className="font-medium">
-                        当前没有紧急待办，可继续备课或查看学情
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="divide-y px-0">
+                  {d.classrooms.length === 0 ? (
+                    <div className="space-y-3 px-6 py-8 text-center">
+                      <p className="text-sm font-medium text-foreground">
+                        本课程还没有教学班
                       </p>
-                      <p className="text-xs text-emerald-900/80 dark:text-emerald-200/80">
-                        待审讲稿、题目草稿与后台任务均已清零。
+                      <p className="text-xs text-muted-foreground">
+                        创建教学班后可生成加入码、导入学生名单并按节奏开放章节。
                       </p>
+                      <Button size="sm" onClick={onCreateClass}>
+                        <Plus aria-hidden />
+                        创建第一个教学班
+                      </Button>
                     </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* C5: Bottom Full-Width Active Classrooms 4-Column Table */}
-          <Card className="gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardTitle>
-                <h2 className="text-base font-bold">在教班级</h2>
-              </CardTitle>
-              <CardDescription>
-                点击快捷操作直达该班学生名单、章节安排或学期统计
-              </CardDescription>
-              <CardAction>
-                <Button size="sm" variant="outline" onClick={onCreateClass}>
-                  <Plus aria-hidden />
-                  新建教学班
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="p-0">
-              {d.classrooms.length === 0 ? (
-                <div className="space-y-3 px-6 py-10 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    本课程还没有教学班
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    创建教学班后可生成加入码、导入学生名单并按节奏开放章节。
-                  </p>
-                  <Button size="sm" onClick={onCreateClass}>
-                    <Plus aria-hidden />
-                    创建第一个教学班
-                  </Button>
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>班级 / 加入码</TableHead>
-                      <TableHead>人数</TableHead>
-                      <TableHead>开放进度</TableHead>
-                      <TableHead className="text-right">快捷操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {d.classrooms.map((room) => {
+                  ) : (
+                    d.classrooms.map((room) => {
                       const openInfo = roomOpenProgress.get(room.id);
                       const openPct =
                         totalChaptersCount > 0 && openInfo?.loaded
@@ -1539,75 +1520,37 @@ export function CourseOverview({
                             )
                           : 0;
                       return (
-                        <TableRow key={room.id}>
-                          <TableCell>
-                            <div className="font-medium text-foreground">
-                              {room.name}
-                            </div>
-                            {room.join_code && (
-                              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                                <span>加入码</span>
-                                <button
-                                  type="button"
-                                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-foreground transition-colors hover:bg-muted"
-                                  title="点击复制加入码"
-                                  aria-label={`复制${room.name}的加入码`}
-                                  onClick={() => void copyCode(room.join_code)}
-                                >
-                                  {room.join_code}
-                                  <Copy
-                                    className="size-3 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                </button>
-                              </div>
-                            )}
-                          </TableCell>
-                          <TableCell className="font-mono tabular-nums">
-                            {room.student_count} 人
-                          </TableCell>
-                          <TableCell>
-                            {totalChaptersCount === 0 ? (
-                              <span className="text-xs text-muted-foreground">
-                                暂无章节
-                              </span>
-                            ) : openInfo?.loaded ? (
+                        <div key={room.id} className="space-y-2.5 px-4 py-3 text-sm">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <Progress
-                                  value={openPct}
-                                  className="w-20 shrink-0"
-                                  indicatorClassName={
-                                    openInfo.published >= totalChaptersCount
-                                      ? "bg-emerald-600"
-                                      : undefined
-                                  }
-                                  aria-label={`${room.name}开放进度`}
-                                />
-                                <span className="font-mono text-xs tabular-nums">
-                                  {openInfo.published} / {totalChaptersCount}{" "}
-                                  章已开放
+                                <span className="font-medium text-foreground">
+                                  {room.name}
                                 </span>
-                                {openInfo.scheduled > 0 && (
-                                  <Badge
-                                    variant="info"
-                                    className="tabular-nums"
-                                  >
-                                    {openInfo.scheduled} 章定时
-                                  </Badge>
-                                )}
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {room.student_count} 人
+                                </span>
                               </div>
-                            ) : !releasesLoaded ? (
-                              <span className="text-xs text-muted-foreground">
-                                加载中…
-                              </span>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                —
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex flex-wrap justify-end gap-1.5">
+                              {room.join_code && (
+                                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <span>加入码</span>
+                                  <button
+                                    type="button"
+                                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-foreground transition-colors hover:bg-muted"
+                                    title="点击复制加入码"
+                                    aria-label={`复制${room.name}的加入码`}
+                                    onClick={() => void copyCode(room.join_code)}
+                                  >
+                                    {room.join_code}
+                                    <Copy
+                                      className="size-3 text-muted-foreground"
+                                      aria-hidden
+                                    />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <Button
                                 size="xs"
                                 variant="outline"
@@ -1635,15 +1578,55 @@ export function CourseOverview({
                                 学期统计
                               </Button>
                             </div>
-                          </TableCell>
-                        </TableRow>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {totalChaptersCount === 0 ? (
+                              <span className="text-xs text-muted-foreground">
+                                暂无章节
+                              </span>
+                            ) : openInfo?.loaded ? (
+                              <>
+                                <Progress
+                                  value={openPct}
+                                  className="w-24 shrink-0"
+                                  indicatorClassName={
+                                    openInfo.published >= totalChaptersCount
+                                      ? "bg-emerald-600"
+                                      : undefined
+                                  }
+                                  aria-label={`${room.name}开放进度`}
+                                />
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {openInfo.published} / {totalChaptersCount}{" "}
+                                  章已开放
+                                </span>
+                                {openInfo.scheduled > 0 && (
+                                  <Badge
+                                    variant="info"
+                                    className="tabular-nums"
+                                  >
+                                    {openInfo.scheduled} 章定时
+                                  </Badge>
+                                )}
+                              </>
+                            ) : !releasesLoaded ? (
+                              <span className="text-xs text-muted-foreground">
+                                加载中…
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
+                    })
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </>
       )}
 

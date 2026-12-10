@@ -779,6 +779,16 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     await user.click(bodyRow.querySelector("td")!);
     const dialog = await screen.findByRole("dialog");
 
+    // Sticky drawer layout + initial focus stabilized on close button (never bottom courseware action)
+    expect(dialog.className).toContain("overflow-hidden");
+    expect(dialog.className).toContain("p-0");
+    const header = dialog.querySelector('[data-slot="sheet-header"]') as HTMLElement;
+    expect(header.className).toContain("shrink-0");
+    const closeBtn = within(dialog).getByRole("button", { name: "关闭抽屉" });
+    const coursewareBtn = within(dialog).getByRole("button", { name: /打开对应课件页/ });
+    await waitFor(() => expect(document.activeElement).toBe(closeBtn));
+    expect(document.activeElement).not.toBe(coursewareBtn);
+
     const mdRoot = dialog.querySelector('[data-slot="reply-markdown"]') as HTMLElement;
     expect(mdRoot).not.toBeNull();
     expect(within(mdRoot).getByRole("heading", { name: "切片边界规则" })).toBeVisible();

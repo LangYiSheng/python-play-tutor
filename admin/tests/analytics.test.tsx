@@ -1311,4 +1311,231 @@ describe("learning analytics pages", () => {
     expect(screen.queryByText("甲同学")).not.toBeInTheDocument();
     expect(onConsume).toHaveBeenCalledTimes(1);
   });
+
+  it("aligns GradesPage expected denominator to opened chapters only and marks unopened exams as 未开放", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          students: [
+            { id: 1, student_id: "20260001", name: "甲同学", enrolled: true },
+            { id: 2, student_id: "20260002", name: "乙同学", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "exam-1",
+              title: "第一章测验",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              results: {
+                1: { completed: true, score: 92, assessment_status: "graded" },
+              },
+            },
+            {
+              id: "exam-2",
+              title: "第二章测验",
+              chapter: "第二章",
+              chapter_id: 2,
+              chapter_order: 2,
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              results: {
+                1: { completed: true, score: 88, assessment_status: "graded" },
+              },
+            },
+            {
+              id: "exam-4",
+              title: "第四章未开放测验",
+              chapter: "第四章",
+              chapter_id: 4,
+              chapter_order: 4,
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: false,
+              completed: 0,
+              results: {},
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<GradesPage classroomId={9} classroomName="计科一班" />);
+
+    // Defaults to 已开放章节: only 2 open exams × 2 students = 4 expected pairs, unopened column hidden
+    expect(await screen.findByText("2 / 4 份已交")).toBeVisible();
+    expect(screen.getByText("另 1 场未开放不计应交")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "章节开放状态" })).toHaveTextContent("已开放章节");
+    expect(screen.getByRole("combobox", { name: "在班状态" })).toHaveTextContent("全部在班状态");
+    expect(screen.queryByText("第四章未开放测验")).not.toBeInTheDocument();
+    expect(screen.getByText("2 / 2")).toBeVisible();
+    expect(screen.getByText("0 / 2")).toBeVisible();
+
+    // Switching to 全部开放状态 reveals exam-4 with 未开放 badges, while denominator stays 2 (never 3)!
+    await user.click(screen.getByRole("combobox", { name: "章节开放状态" }));
+    await user.click(await screen.findByRole("option", { name: "全部开放状态" }));
+    expect(await screen.findByText("第四章未开放测验")).toBeVisible();
+    expect(screen.getAllByText("未开放")).toHaveLength(2);
+    expect(screen.getByText("2 / 4 份已交")).toBeVisible();
+    expect(screen.getByText("2 / 2")).toBeVisible();
+    expect(screen.getByText("0 / 2")).toBeVisible();
+
+    // Filtering 有未交测验 only shows 乙同学, NEVER 甲同学 (whose only unsubmitted exam is unopened!)
+    await user.click(screen.getByRole("combobox", { name: "成绩状态筛选" }));
+    await user.click(await screen.findByRole("option", { name: "有未交测验" }));
+    expect(screen.queryByText(/甲同学/)).not.toBeInTheDocument();
+    expect(screen.getByText(/乙同学/)).toBeVisible();
+  });
+
+  it("polishes TaskDetailsPage labels/alignment/amber threshold bar and StudentRecordSheet fallback tab, rose error badge, and clean 0 / 3★", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/students/2")) {
+          return Response.json({
+            student: { id: 2, name: "未达门槛生", student_id: "20260002" },
+            assessments: [],
+            participation: [],
+            submissions: [],
+            chapters: [
+              {
+                id: 1,
+                title: "第一章 变量",
+                completed: false,
+                earned_stars: 0,
+                threshold_stars: 2,
+                boss_unlocked: false,
+                tasks: [
+                  {
+                    id: "t-zero",
+                    title: "基础阅读",
+                    kind: "reading",
+                    required: true,
+                    completed: false,
+                    locked: false,
+                    stars: 0,
+                    max_stars: 3,
+                    current: 0,
+                    total: 3,
+                    unit: "页",
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        if (url.includes("/students/1")) {
+          return Response.json({
+            student: { id: 1, name: "已提交生", student_id: "20260001" },
+            assessments: [],
+            participation: [],
+            chapters: [],
+            submissions: [
+              {
+                id: "sub-wrong",
+                question_id: "q-1",
+                question_title: "变量赋值题",
+                question_kind: "single_choice",
+                mode: "submit",
+                status: "wrong_answer",
+                answer: "B",
+                code: null,
+                feedback: {},
+                created_at: "2026-12-01T08:00:00Z",
+              },
+            ],
+          });
+        }
+        return Response.json({
+          total_chapters: 1,
+          open_chapters: 1,
+          students: [
+            { id: 1, student_id: "20260001", name: "已提交生", enrolled: true },
+            { id: 2, student_id: "20260002", name: "未达门槛生", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "req-long",
+              title: "第一章非常长的多线程与变量作用域基础综合练习任务标题",
+              chapter: "第一章 变量",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "objective",
+              task_role: "required",
+              required: true,
+              chapter_threshold_stars: 2,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              in_progress: 0,
+              results: {
+                1: { completed: true, stars: 3, max_stars: 3 },
+                2: { completed: false, stars: 1, max_stars: 3 },
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<TaskDetailsPage classroomId={9} />);
+
+    // Task list: 全部要求 (never 全部角色) & left-aligned multi-line task button
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
+    expect(screen.getByRole("combobox", { name: "任务要求" })).toHaveTextContent("全部要求");
+    expect(screen.queryByText("全部角色")).not.toBeInTheDocument();
+    const taskBtn = screen.getByRole("button", { name: /第一章非常长的多线程/ });
+    expect(taskBtn.className).toContain("text-left");
+    expect(taskBtn.className).toContain("w-full");
+
+    // Task drawer uses sticky layout and focuses top-right close button
+    await user.click(taskBtn);
+    const taskSheet = await screen.findByRole("dialog");
+    expect(taskSheet.className).toContain("overflow-hidden");
+    const taskCloseBtn = within(taskSheet).getByRole("button", { name: "关闭抽屉" });
+    await waitFor(() => expect(document.activeElement).toBe(taskCloseBtn));
+    await user.click(taskCloseBtn);
+
+    // Student matrix: 未达门槛 row progress indicator uses amber, met-threshold row uses chart-4 green
+    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
+    const rows = await screen.findAllByRole("row");
+    const metIndicator = rows[1]!.querySelector('[data-slot="progress-indicator"]') as HTMLElement;
+    const belowIndicator = rows[2]!.querySelector('[data-slot="progress-indicator"]') as HTMLElement;
+    expect(metIndicator.className).toContain("bg-(--chart-4)");
+    expect(belowIndicator.className).toContain("bg-amber-500/80");
+    expect(belowIndicator.className).not.toContain("bg-(--chart-4)");
+
+    // Open 未达门槛生 (0 submissions, 1 chapter) -> auto-selects 章节任务 tab and renders clean 0 / 3★
+    await user.click(screen.getByRole("button", { name: /未达门槛生/ }));
+    const recordSheet = await screen.findByRole("dialog");
+    expect(recordSheet.className).toContain("overflow-hidden");
+    const recordCloseBtn = within(recordSheet).getByRole("button", { name: "关闭抽屉" });
+    await waitFor(() => expect(document.activeElement).toBe(recordCloseBtn));
+    expect(await within(recordSheet).findByText("基础阅读")).toBeVisible();
+    expect(within(recordSheet).getByRole("tab", { name: /章节任务/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(recordSheet).getByText("0 / 3★")).toBeVisible();
+    expect(recordSheet.textContent).not.toContain("0★（0/3★）");
+    await user.click(recordCloseBtn);
+
+    // Open 已提交生 -> 解答错误 badge uses soft rose semantic classes
+    await user.click(screen.getByRole("button", { name: /已提交生/ }));
+    const subSheet = await screen.findByRole("dialog");
+    const wrongBadge = await within(subSheet).findByText("解答错误");
+    expect(wrongBadge.className).toContain("rose");
+  });
 });

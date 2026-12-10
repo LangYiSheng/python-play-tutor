@@ -123,15 +123,15 @@ function AccountPage({
         <TableHead>账号状态</TableHead><TableHead className="text-right">操作</TableHead>
       </TableRow></TableHeader><TableBody>{accounts.data.items.map(row => {
         const classSummary = row.classrooms.map(c => c.status === "archived" ? `${c.name}（已归档）` : c.name).join("、");
-        return <TableRow key={row.id}>
-        <TableCell className="py-2">
-          <div className="flex items-baseline gap-2 leading-snug">
+        return <TableRow key={row.id} className="h-12 min-h-[48px]">
+        <TableCell className="h-12 min-h-[48px] py-2">
+          <div className="flex min-h-[32px] items-center gap-2 leading-snug">
             <span className="font-medium">{row.name}</span>
             {row.role === "admin" && <Badge variant="secondary">管理员</Badge>}
             <span className="font-mono text-xs text-muted-foreground">{row.student_id || "未分配"}</span>
           </div>
         </TableCell>
-        <TableCell className="max-w-md py-2 whitespace-normal">
+        <TableCell className="h-12 min-h-[48px] max-w-md py-2 whitespace-normal">
           {classSummary ? (
             <span className="line-clamp-1 text-muted-foreground" title={classSummary}>
               {classSummary}
@@ -140,20 +140,24 @@ function AccountPage({
             <span className="text-muted-foreground">未关联班级</span>
           )}
         </TableCell>
-        <TableCell className="py-2">{row.disabled ? <Badge variant="secondary">已停用</Badge> : row.must_change_password ? <span className="text-muted-foreground">待修改密码</span> : "正常"}</TableCell>
-        <TableCell className="py-2 text-right whitespace-nowrap">{row.role !== "admin" && <div className="flex flex-nowrap items-center justify-end gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => setEditing({ account: row, action: "rename" })}><Pencil />修改姓名</Button>
-          <Button variant="outline" size="sm" disabled={!row.student_id} onClick={() => setEditing({ account: row, action: "reset" })}><KeyRound />重置密码</Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} title="更多操作" />}><Ellipsis /></DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setEditing({ account: row, action: row.disabled ? "enable" : "disable" })}>
-                {row.disabled ? <CircleCheck /> : <Ban />}{row.disabled ? "启用账号" : "停用账号"}
-              </DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" onClick={() => setEditing({ account: row, action: "delete" })}><Trash2 />删除账号</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>}</TableCell>
+        <TableCell className="h-12 min-h-[48px] py-2">{row.disabled ? <Badge variant="secondary">已停用</Badge> : row.must_change_password ? <span className="text-muted-foreground">待修改密码</span> : "正常"}</TableCell>
+        <TableCell className="h-12 min-h-[48px] py-2 text-right whitespace-nowrap">
+          <div className="flex min-h-[32px] flex-nowrap items-center justify-end gap-1.5">
+            {row.role !== "admin" && <>
+              <Button variant="outline" size="sm" onClick={() => setEditing({ account: row, action: "rename" })}><Pencil />修改姓名</Button>
+              <Button variant="outline" size="sm" disabled={!row.student_id} onClick={() => setEditing({ account: row, action: "reset" })}><KeyRound />重置密码</Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} title="更多操作" />}><Ellipsis /></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setEditing({ account: row, action: row.disabled ? "enable" : "disable" })}>
+                    {row.disabled ? <CircleCheck /> : <Ban />}{row.disabled ? "启用账号" : "停用账号"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => setEditing({ account: row, action: "delete" })}><Trash2 />删除账号</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>}
+          </div>
+        </TableCell>
       </TableRow>;})}</TableBody></ManagementTable>
       <Pager total={accounts.data.total} page={effectivePage} size={size} onPage={setPage} onSize={v => { setPage(1); setSize(v); }} />
     </> : <div className="surface">

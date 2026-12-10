@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { errorMessage } from "@/lib/api";
 import { courseStudioApi, type ExamCandidate, type ExamRecord } from "@/lib/course-studio-api";
+import { QuestionInlineMarkdown, QuestionMarkdown } from "@/features/questions/question-markdown";
 import { EXAM_TYPE_LABELS, ExamSwapDialog, formatExamAnswer } from "./exam-swap-dialog";
 
 export function ExamEditor({
@@ -320,27 +321,42 @@ export function ExamEditor({
                     </div>
                   </div>
 
-                  <p className="text-sm font-medium leading-relaxed">{q.question}</p>
+                  <QuestionMarkdown content={q.question} className="font-medium" />
 
                   {optionKeys.length > 0 && q.type !== "true_false" && (
-                    <div className="grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
-                      {optionKeys.map((key) => (
-                        <div key={key}>
-                          {key.toUpperCase()}. {q.options[key]}
-                        </div>
-                      ))}
+                    <div className="grid gap-1.5 text-xs text-muted-foreground sm:grid-cols-2">
+                      {optionKeys.map((key) => {
+                        const optionText = q.options[key] ?? "";
+                        const isMultiline = optionText.includes("\n") || optionText.includes("```");
+                        return (
+                          <div key={key} className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="shrink-0 font-medium text-foreground/80">
+                              {key.toUpperCase()}.
+                            </span>
+                            <div className="min-w-0 flex-1 break-words">
+                              {isMultiline ? (
+                                <QuestionMarkdown content={optionText} compact muted />
+                              ) : (
+                                <QuestionInlineMarkdown text={optionText} />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  <div className="rounded bg-muted/30 px-3 py-2 text-xs space-y-1">
-                    <div>
+                  <div className="rounded bg-muted/30 px-3 py-2 text-xs space-y-1.5">
+                    <div className="break-words">
                       <strong>参考答案：</strong>
-                      {formatExamAnswer(q.answer, q.type)}
+                      <QuestionInlineMarkdown text={formatExamAnswer(q.answer, q.type)} />
                     </div>
                     {q.explanation && (
-                      <div className="text-muted-foreground">
-                        <strong>解析：</strong>
-                        {q.explanation}
+                      <div className="flex min-w-0 items-start gap-1 text-muted-foreground">
+                        <strong className="shrink-0 text-foreground">解析：</strong>
+                        <div className="min-w-0 flex-1">
+                          <QuestionMarkdown content={q.explanation} compact muted />
+                        </div>
                       </div>
                     )}
                   </div>

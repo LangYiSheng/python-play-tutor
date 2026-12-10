@@ -130,14 +130,33 @@ it("shows the learner's chapter tasks and measured reading time", async () => {
   expect(await screen.findByText("已读 2 页，有效阅读 15 秒")).toBeVisible();
 });
 
-it("includes completed wrong answers and timeouts in the overview", async () => {
+it("includes completed wrong answers, timeouts, unified heading, and course names in the overview", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [{
     classroom_id: 7, classroom_name: "一班", teacher_id: 12, teacher_name: "任老师", student_count: 2, task_completed: 1, task_total: 2,
     synthesis_counts: {}, judge_counts: { prepared: 1, accepted: 2, wrong_answer: 3, time_limit: 1 },
   }] })));
-  render(<GlobalOverview onOpen={vi.fn()} />);
-  expect(await screen.findByText("共 7 次提交")).toBeVisible();
+  render(
+    <GlobalOverview
+      courses={[{ id: 3, name: "Python程序设计" }]}
+      classes={[{ id: 7, course_id: 3 }]}
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "全站运行概览" })).toBeVisible();
+  expect(await screen.findByText("Python程序设计")).toBeVisible();
+  expect(screen.getByText("共 7 次提交")).toBeVisible();
   expect(screen.getByText(/解答错误 3/)).toHaveTextContent("运行超时 1");
+  expect(screen.getByRole("button", { name: "进入班级" }).className).toContain("border-slate-300");
+});
+
+it("keeps admin teacher rows at least 48px tall to avoid vertical collapse in Accounts", async () => {
+  const adminAccount = { id: 1, name: "超级管理员", student_id: "0001", role: "admin", classrooms: [], must_change_password: false, disabled: false };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [adminAccount], total: 1 })));
+  render(<Accounts role="teacher" />);
+  const adminCell = (await screen.findByText("超级管理员")).closest("td")!;
+  expect(adminCell.className).toContain("min-h-[48px]");
+  const rowEl = adminCell.closest("tr")!;
+  expect(rowEl.className).toContain("min-h-[48px]");
 });
 
 it("copies the class join code and opens its student roster", async () => {
@@ -466,8 +485,11 @@ it("avoids duplicate chapter prefix badges and keeps Today's Action Items card n
   expect(within(ch2Btn).getByText("第 2 章")).toBeVisible();
 
   const todayCardHeading = screen.getByRole("heading", { name: "今天要处理" });
-  const twoColGrid = todayCardHeading.closest("div.grid");
+  const twoColGrid = todayCardHeading.closest("div.lg\\:grid-cols-2");
   expect(twoColGrid).toHaveClass("items-start");
+  const activeRoomsHeading = screen.getByRole("heading", { name: "在教班级" });
+  expect(activeRoomsHeading.closest("div.lg\\:grid-cols-2")).toBe(twoColGrid);
+  expect(todayCardHeading.closest("div.space-y-4")).toBe(activeRoomsHeading.closest("div.space-y-4"));
 });
 
 it("uses natural completed-job wording in GlobalInboxSheet when all drafts are reviewed while keeping partial-failure wording", async () => {
