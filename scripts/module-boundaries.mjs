@@ -168,6 +168,12 @@ export function boundaryErrors(file, specifier) {
   const admin = file.startsWith('admin/src/');
   if ((frontend && target?.startsWith('admin/')) || (admin && target?.startsWith('frontend/')))
     errors.push('学生端和教师后台不得互相导入代码或主题');
+  if (file.startsWith('shared/') && (
+    target?.startsWith('frontend/') || target?.startsWith('admin/') || target?.startsWith('backend/') ||
+    /^(vue|pinia|vue-router|react|react-dom|phaser|tailwindcss|@tailwindcss)(\/|$)/.test(specifier)))
+    errors.push('shared 跨端契约层必须保持框架与应用无关，不得依赖前后端或 UI 框架');
+  if (admin && (target === 'shared/gamePalette.css' || specifier.endsWith('/gamePalette.css')))
+    errors.push('教师后台不得直接引入学生端游戏主题样式 gamePalette.css');
   if (frontend && /^(tailwindcss|@tailwindcss)(\/|$)/.test(specifier))
     errors.push('学生端不得引入后台 Tailwind/Preflight');
   if (file.startsWith('frontend/src/shared/') && target?.startsWith('frontend/src/features/'))
@@ -178,7 +184,8 @@ export function boundaryErrors(file, specifier) {
     errors.push('Phaser 层通过适配器回调交互，不得依赖 Vue 页面或会话 store');
   if (file.startsWith('admin/src/components/ui/') && /^(admin\/src\/(features|pages)\/)/.test(target ?? ''))
     errors.push('后台通用 UI 不得依赖业务页面');
-  if (file.startsWith('backend/app/') && file !== 'backend/app/main.py' && !file.endsWith('/__init__.py') && target?.endsWith('/router'))
+  if (file.startsWith('backend/app/') && file !== 'backend/app/main.py' && !file.endsWith('/__init__.py')
+      && (target?.endsWith('/router') || target?.endsWith('_router')))
     errors.push('业务模块不得依赖 HTTP 路由装配');
   if (/^backend\/app\/(course_packages|teaching)\/.*validation\.py$/.test(file) && (
     specifier.startsWith('fastapi') || specifier.startsWith('starlette') || target?.endsWith('/router') || target?.endsWith('/service')))

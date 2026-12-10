@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { boundaryErrors, importsOf } from './module-boundaries.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sourceRoots = ['backend/app', 'frontend/src', 'admin/src'];
+const sourceRoots = ['backend/app', 'frontend/src', 'admin/src', 'shared'];
 const errors = [];
 const large = [];
 let checked = 0;

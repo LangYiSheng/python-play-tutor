@@ -69,5 +69,15 @@ test('keeps definition validation and teaching runtime below application routing
   assert.equal(boundaryErrors('backend/app/course_packages/validation.py', 'fastapi').length, 1);
   assert.equal(boundaryErrors('backend/app/teaching/story/runtime.py', 'app.teaching.authoring.service').length, 1);
   assert.equal(boundaryErrors('backend/app/course_packages/apply.py', 'app.course_packages.router').length, 1);
+  assert.equal(boundaryErrors('backend/app/narration/service.py', 'app.narration.voice_router').length, 1);
   assert.equal(boundaryErrors('backend/app/main.py', 'app.course_packages.router').length, 0);
+  assert.equal(boundaryErrors('backend/app/main.py', 'app.narration.voice_router').length, 0);
+});
+test('keeps shared layer framework-agnostic and isolates student game palette from admin', () => {
+  assert.equal(boundaryErrors('shared/questions.ts', 'vue').length, 1);
+  assert.equal(boundaryErrors('shared/questions.ts', 'react').length, 1);
+  assert.equal(boundaryErrors('shared/questions.ts', '../frontend/src/shared/api').length, 1);
+  assert.equal(boundaryErrors('shared/questions.ts', './interactiveValues').length, 0);
+  assert.equal(boundaryErrors('admin/src/pages/course.tsx', '../../../shared/gamePalette.css').length, 1);
+  assert.equal(boundaryErrors('shared/interactivePractice.ts', './gamePalette.css?raw').length, 0);
 });
