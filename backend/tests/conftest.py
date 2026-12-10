@@ -1,5 +1,17 @@
-# Test sources must be configured before application module constants are loaded.
+# Test sources and hermetic env must be configured before application module constants are loaded.
 # ruff: noqa: E402
+import os
+
+_PRESERVED_REBORN_ENV = frozenset({
+    "REBORN_TEST_DATABASE_URL",
+    "REBORN_LIVE_GO_JUDGE_URL",
+    "REBORN_GO_JUDGE_AUTH_TOKEN",
+    "REBORN_COURSE_ROOT",
+})
+for _env_key in [k for k in os.environ if k.startswith("REBORN_") and k not in _PRESERVED_REBORN_ENV]:
+    os.environ.pop(_env_key, None)
+os.environ.setdefault("REBORN_DATABASE_URL", "sqlite:///:memory:")
+
 from course_fixtures import create_test_class
 import pytest
 from source_fixtures import configure_test_sources
@@ -138,8 +150,13 @@ def run_jobs(db):
     return drive
 
 
+_STUDENT_PASSWORD_HASH = hash_password("student-password-123")
+_ADMIN_PASSWORD_HASH = hash_password("staff-admin-password")
+_TEACHER_PASSWORD_HASH = hash_password("teacher-password-123")
+
+
 def make_student_account(db, student_id, name):
-    row = User(student_id=student_id, name=name, role="student", password_hash=hash_password("student-password-123"))
+    row = User(student_id=student_id, name=name, role="student", password_hash=_STUDENT_PASSWORD_HASH)
     db.add(row)
     db.commit()
     token = issue(db, row)["access_token"]
@@ -153,7 +170,7 @@ def student(db):
 
 @pytest.fixture
 def admin_account(db):
-    row = User(student_id="000001", name="管理员", role="admin", password_hash=hash_password("staff-admin-password"))
+    row = User(student_id="000001", name="管理员", role="admin", password_hash=_ADMIN_PASSWORD_HASH)
     db.add(row)
     db.flush()
     return {"id": row.id, "headers": {"Authorization": "Bearer " + issue(db, row)["access_token"]}}
@@ -161,7 +178,7 @@ def admin_account(db):
 
 @pytest.fixture
 def teacher(db):
-    row = User(student_id="1748881331821", name="教师", role="teacher", password_hash=hash_password("teacher-password-123"))
+    row = User(student_id="1748881331821", name="教师", role="teacher", password_hash=_TEACHER_PASSWORD_HASH)
     db.add(row)
     db.commit()
     token = issue(db, row)["access_token"]
@@ -256,7 +273,7 @@ def branching_course(db, teacher):
     import json
     import os
     from pathlib import Path
-    from app.models import Activity, KnowledgePoint, QuestDefinition, Question, QuestionSecret, StoryDefinition
+    from app.models import Activity, KnowledgePoint, Question, QuestionSecret
     from fixture_content import load_content
     from sqlalchemy import select
 
@@ -298,36 +315,8 @@ def branching_course(db, teacher):
                         for case in source["test_cases"] if not case.get("is_sample")])
                 db.add(secret)
         set_activity_questions(db, activity["id"], activity["content"]["question_ids"])
-    quest = spec["quest"]
-    story_id = "test-branching-flow"
-    entries, nodes = {}, []
-    for goal in quest["nodes"]:
-        if goal["type"] not in {"TALK_TO_NPC", "PLAY_DIALOGUE", "REPORT_BACK"}:
-            continue
-        if goal["type"] == "PLAY_DIALOGUE":
-            goal["dialogue_id"] = f"story:{story_id}:{goal['id']}"
-        entries.setdefault(goal["target"], []).append({"when": {"goal_ready": goal["id"]}, "node": goal["id"]})
-        node = {"id": goal["id"], "type": "dialogue", "speaker_npc_id": goal["target"], "text": "测试检查点", "checkpoint": goal["id"]}
-        if goal.get("choices"):
-            node["choices"] = [{**choice, "next": "end"} for choice in goal["choices"]]
-        else:
-            node["next"] = "end"
-        nodes.append(node)
-    nodes.append({"id": "end", "type": "end"})
-    db.add(StoryDefinition(id=story_id, chapter_id=quest["chapter_id"], quest_id=quest["id"], content={
-        "schema_version": 1, "mode": "task", "priority": -10, "bindings": {}, "entries": entries, "nodes": nodes}))
-    db.add(QuestDefinition(id=quest["id"], chapter_id=quest["chapter_id"], title=quest["title"],
-                           owner_id=teacher["id"], definition=quest))
     db.commit()
-    return quest
-def read_activity(client, headers, classroom_id, activity_id):
-    payload = client.get(f"/api/activities/{activity_id}?classroom_id={classroom_id}", headers=headers).json()
-    for resource in payload["resources"]:
-        if resource["required"] and resource["material"]["kind"] != "video":
-            for page in resource["material"]["pages"]:
-                response = client.post(f"/api/activities/{activity_id}/progress", headers=headers,
-                    json={"classroom_id": classroom_id, "material_id": resource["material_id"], "page_no": page["page_no"]})
-                assert response.status_code == 200, response.text
+    return spec["activities"]
 
 
 def stage_server_submission(db, student, classroom, *, key="server-judge-test", code="print(input())"):

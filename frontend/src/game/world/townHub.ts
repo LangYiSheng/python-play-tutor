@@ -1,8 +1,16 @@
 import { chapterResidents, chapterResidentTextures } from "./chapterResidents";
 import Phaser from "phaser";
 import {
+  collectDoubleLampProps,
+  computeShadowCutouts,
   drawHorizontalBridgeRail,
   drawVerticalBridgeDeckAndRails,
+  isDoubleHeadedLamp,
+  NIGHT_BASE_VEIL_HEX,
+  NIGHT_SHADOW_CUTOUT_HEX,
+  NIGHT_WINDOW_INNER_COLOR,
+  NIGHT_WINDOW_PANE_COLOR,
+  resolveLightRenderSpec,
   type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
 import { SRW_TILESET_KEY } from "../config/srwAssets.config";
@@ -18,7 +26,12 @@ import { crossedGate, FIXED_HUB_GATES } from "./transition/vectors";
 import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
-import { SRW_WATER_ANIM_KEY, textureKey } from "./assets";
+import { SRW_WATER_ANIM_KEY } from "./assets";
+import {
+  resolveSheetSprite,
+  resolveStaticSprite,
+  setSheetSpriteFrame,
+} from "./atlasRuntime";
 import {
   birdStandingFrame,
   type SrwAtlasManifest,
@@ -28,6 +41,13 @@ import {
   type TownVillagerMeta,
   type TownWildlifeMeta,
 } from "./townMeta";
+import {
+  isMoveDownPressed,
+  isMoveLeftPressed,
+  isMoveRightPressed,
+  isMoveUpPressed,
+  isPaceModified,
+} from "./keyboard";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import {
   pickAnimalLine,
@@ -35,7 +55,12 @@ import {
   pickVillagerLine,
   pickWishLine,
 } from "./townCopy";
+import {
+  PlayerVisualsController,
+  resolvePlayerTextureKey,
+} from "./playerVisuals";
 import type {
+  MarketTownMeta,
   TownDebugConfig,
   TownDebugSnapshot,
   TownHubSurface,
@@ -46,6 +71,20 @@ import type {
   WorldState,
 } from "./types";
 
+const MARKET_LANDMARKS: ReadonlyArray<{
+  id: string;
+  text: string;
+  accent: string;
+  offsetY: number;
+}> = [
+  { id: "market_shrine", text: "往返晶柱", accent: "#7bd5c7", offsetY: -18 },
+  { id: "market_bounty_board", text: "悬赏委托", accent: "#e5ca87", offsetY: -18 },
+  { id: "market_star_ranking", text: "星光榜", accent: "#f2cf78", offsetY: -22 },
+  { id: "market_photo_wall", text: "班级合影墙", accent: "#e5b887", offsetY: -18 },
+  { id: "market_pet_yard", text: "伴宠小院", accent: "#a8d99a", offsetY: -16 },
+  { id: "market_zen_stall", text: "禅卷书摊", accent: "#d7b97c", offsetY: -18 },
+];
+
 const TILE = 16;
 const DIR_ROWS: Record<string, number> = { DOWN: 0, LEFT: 1, RIGHT: 2, UP: 3 };
 
@@ -54,6 +93,7 @@ interface RuntimeDoor {
   core: boolean;
   portal?: WorldPortal;
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   glow: Phaser.GameObjects.Image;
   doorX: number;
   doorY: number;
@@ -65,7 +105,7 @@ interface RuntimeDoor {
 interface LoopSpriteEntry {
   sprite: Phaser.GameObjects.Sprite;
   animKey: string;
-  idleFrame: number;
+  idleFrame: string | number;
 }
 
 interface RuntimeWindowGlow {
@@ -83,6 +123,11 @@ interface RuntimeOccluder {
   alpha: number;
 }
 
+interface RuntimeLampEmitter {
+  image: Phaser.GameObjects.Image;
+  alphaScale: number;
+}
+
 interface RuntimeLampGlow {
   x: number;
   y: number;
@@ -91,12 +136,14 @@ interface RuntimeLampGlow {
   flicker: number;
   alwaysOn?: boolean;
   pool: Phaser.GameObjects.Image;
-  core: Phaser.GameObjects.Image;
+  poolAlphaScale: number;
+  emitters: RuntimeLampEmitter[];
   phase: number;
 }
 
 interface RuntimeVillager extends TownVillagerMeta {
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   shadow: Phaser.GameObjects.Ellipse;
   x: number;
   y: number;
@@ -107,6 +154,7 @@ interface RuntimeVillager extends TownVillagerMeta {
 
 interface RuntimeAnimal extends TownWildlifeMeta {
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   shadow: Phaser.GameObjects.Ellipse;
   state: string;
   colorIdx: number;
@@ -534,6 +582,74 @@ interface BuildingLabelBase {
   anchorPxY: number;
 }
 
+interface CachedTownNav {
+  colliders: TownMeta["colliders"];
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  colliderGrid: ColliderSpatialGrid;
+  reachableTiles: Uint8Array;
+  reachableNavGrid: number[];
+}
+
+const townNavCache = new WeakMap<number[], CachedTownNav>();
+
+function getOrBuildTownNav(
+  meta: TownMeta,
+  worldW: number,
+  worldH: number,
+): CachedTownNav {
+  const cached = townNavCache.get(meta.navGrid);
+  if (
+    cached &&
+    cached.colliders === meta.colliders &&
+    cached.width === meta.width &&
+    cached.height === meta.height &&
+    cached.spawnX === meta.spawn.tileX &&
+    cached.spawnY === meta.spawn.tileY
+  ) {
+    return cached;
+  }
+  const colliderGrid = createColliderSpatialGrid(meta.colliders, worldW, worldH);
+  const reachableTiles = computeReachableTownTiles(
+    meta.width,
+    meta.height,
+    meta.spawn.tileX,
+    meta.spawn.tileY,
+    meta.navGrid,
+  );
+  const reachableNavGrid = meta.navGrid.map((cell, idx) =>
+    reachableTiles[idx] === 1 ? cell : 9,
+  );
+  const entry: CachedTownNav = {
+    colliders: meta.colliders,
+    width: meta.width,
+    height: meta.height,
+    spawnX: meta.spawn.tileX,
+    spawnY: meta.spawn.tileY,
+    colliderGrid,
+    reachableTiles,
+    reachableNavGrid,
+  };
+  townNavCache.set(meta.navGrid, entry);
+  return entry;
+}
+
+function createScratchCanvas(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = false;
+  return { canvas, ctx };
+}
+
 export class TownHubController implements TownHubSurface {
   readonly meta: TownMeta;
   private readonly manifest: SrwAtlasManifest;
@@ -566,6 +682,7 @@ export class TownHubController implements TownHubSurface {
   private chimneyTimers: { x: number; y: number; nextAt: number }[] = [];
 
   private veilRect!: Phaser.GameObjects.Rectangle;
+  private shadowCutoutImage: Phaser.GameObjects.Image | null = null;
   private skyTintRect!: Phaser.GameObjects.Rectangle;
   private rainVeilRect!: Phaser.GameObjects.Rectangle;
   private waterGlintGraphics!: Phaser.GameObjects.Graphics;
@@ -603,21 +720,10 @@ export class TownHubController implements TownHubSurface {
     this.mapSig = mapSig;
     this.worldW = this.meta.width * TILE;
     this.worldH = this.meta.height * TILE;
-    this.colliderGrid = createColliderSpatialGrid(
-      this.meta.colliders,
-      this.worldW,
-      this.worldH,
-    );
-    this.reachableTiles = computeReachableTownTiles(
-      this.meta.width,
-      this.meta.height,
-      this.meta.spawn.tileX,
-      this.meta.spawn.tileY,
-      meta.navGrid,
-    );
-    this.reachableNavGrid = meta.navGrid.map((cell, idx) =>
-      this.reachableTiles[idx] === 1 ? cell : 9,
-    );
+    const nav = getOrBuildTownNav(this.meta, this.worldW, this.worldH);
+    this.colliderGrid = nav.colliderGrid;
+    this.reachableTiles = nav.reachableTiles;
+    this.reachableNavGrid = nav.reachableNavGrid;
   }
 
   build() {
@@ -647,6 +753,7 @@ export class TownHubController implements TownHubSurface {
     }));
     this.groundFrameIdx = 0;
     this.groundAnimTimer = 0;
+    this.shadowCutoutImage = null;
     this.debugStaticDirty = true;
     this.lastDebugPlayerX = Number.NaN;
     this.lastDebugPlayerY = Number.NaN;
@@ -659,6 +766,7 @@ export class TownHubController implements TownHubSurface {
     this.buildSurroundForest();
     this.buildBuildingsAndDoors();
     this.buildProps();
+    this.buildCustomProps();
     this.buildStageArrows();
     this.buildAnimProps();
     this.buildFarmersAndVillagers();
@@ -687,67 +795,72 @@ export class TownHubController implements TownHubSurface {
     this.loopSprites = [];
     this.chimneyTimers = [];
     this.groundImage = null;
+    this.shadowCutoutImage = null;
   }
 
-  private resolveManifestTexture(url: string): string {
-    return textureKey(url);
+  private setPlayerFrame(frameIndex: number) {
+    const texKey = this.scene.playerVisuals?.textureKey ?? "chara_0";
+    setSheetSpriteFrame(this.scene, this.scene.player, texKey, frameIndex);
   }
 
   private createLightTextures() {
-    const makeRadial = (key: string, stops: [number, string][]) => {
+    const makeRadial = (key: string, size: number, stops: [number, string][]) => {
       if (this.scene.textures.exists(key)) return;
-      const size = 128;
       const tex = this.scene.textures.createCanvas(key, size, size);
       if (!tex) return;
       const ctx = tex.getContext();
       const half = size / 2;
-      const grad = ctx.createRadialGradient(half, half, 1, half, half, half - 2);
+      const grad = ctx.createRadialGradient(half, half, 0.5, half, half, half - 1);
       for (const [offset, color] of stops) grad.addColorStop(offset, color);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, size, size);
       tex.refresh();
     };
 
-    makeRadial("town_glow_amber", [
-      [0.0, "rgba(255, 224, 145, 0.74)"],
-      [0.26, "rgba(255, 198, 102, 0.38)"],
-      [0.58, "rgba(242, 168, 72, 0.13)"],
-      [1.0, "rgba(242, 168, 72, 0.0)"],
+    makeRadial("town_glow_amber", 128, [
+      [0.0, "rgba(255, 186, 72, 0.90)"],
+      [0.45, "rgba(244, 156, 52, 0.40)"],
+      [0.78, "rgba(222, 132, 42, 0.12)"],
+      [1.0, "rgba(222, 132, 42, 0.0)"],
     ]);
-    makeRadial("town_glow_fire", [
-      [0.0, "rgba(255, 206, 118, 0.80)"],
-      [0.3, "rgba(248, 152, 68, 0.42)"],
-      [0.64, "rgba(220, 110, 48, 0.14)"],
-      [1.0, "rgba(220, 110, 48, 0.0)"],
+    makeRadial("town_glow_fire", 128, [
+      [0.0, "rgba(255, 138, 38, 0.92)"],
+      [0.42, "rgba(238, 102, 28, 0.42)"],
+      [0.78, "rgba(204, 78, 22, 0.13)"],
+      [1.0, "rgba(204, 78, 22, 0.0)"],
     ]);
-    makeRadial("town_glow_arcane", [
-      [0.0, "rgba(168, 238, 250, 0.68)"],
-      [0.32, "rgba(104, 208, 232, 0.30)"],
-      [0.65, "rgba(72, 168, 196, 0.10)"],
-      [1.0, "rgba(72, 168, 196, 0.0)"],
+    makeRadial("town_glow_arcane", 128, [
+      [0.0, "rgba(62, 218, 255, 0.92)"],
+      [0.42, "rgba(42, 186, 230, 0.42)"],
+      [0.78, "rgba(32, 148, 198, 0.11)"],
+      [1.0, "rgba(32, 148, 198, 0.0)"],
     ]);
-    makeRadial("town_glow_core", [
-      [0.0, "rgba(255, 245, 205, 0.92)"],
-      [0.38, "rgba(255, 220, 138, 0.36)"],
-      [1.0, "rgba(255, 210, 120, 0.0)"],
+    makeRadial("town_glow_bulb_halo", 64, [
+      [0.0, "rgba(255, 255, 255, 0.92)"],
+      [0.5, "rgba(255, 255, 255, 0.40)"],
+      [1.0, "rgba(255, 255, 255, 0.0)"],
+    ]);
+    makeRadial("town_glow_core", 64, [
+      [0.0, "rgba(255, 255, 255, 0.94)"],
+      [0.55, "rgba(255, 255, 255, 0.42)"],
+      [1.0, "rgba(255, 255, 255, 0.0)"],
     ]);
   }
 
   private createAnimations() {
     const charKeys = ["chara_0", ...chapterResidentTextures, ...this.meta.villagers.map((v) => v.spriteKey)];
     for (const ck of new Set(charKeys)) {
-      if (!this.scene.textures.exists(ck)) continue;
+      const ref = resolveSheetSprite(this.scene, ck);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${ck}_walk_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: [
-              { key: ck, frame: row * 3 + 0 },
-              { key: ck, frame: row * 3 + 1 },
-              { key: ck, frame: row * 3 + 2 },
-              { key: ck, frame: row * 3 + 1 },
-            ],
+            frames: [0, 1, 2, 1].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: 8,
             repeat: -1,
           });
@@ -756,16 +869,17 @@ export class TownHubController implements TownHubSurface {
     }
 
     for (const fk of Object.keys(this.manifest.farmers)) {
-      if (!this.scene.textures.exists(fk)) continue;
+      const ref = resolveSheetSprite(this.scene, fk);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${fk}_work_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: this.scene.anims.generateFrameNumbers(fk, {
-              start: row * 3,
-              end: row * 3 + 2,
-            }),
+            frames: [0, 1, 2].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: 4.5,
             repeat: -1,
           });
@@ -786,16 +900,17 @@ export class TownHubController implements TownHubSurface {
       "cat3",
       "fox1",
     ]) {
-      if (!this.scene.textures.exists(ak)) continue;
+      const ref = resolveSheetSprite(this.scene, ak);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${ak}_move_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: this.scene.anims.generateFrameNumbers(ak, {
-              start: row * 3,
-              end: row * 3 + 2,
-            }),
+            frames: [0, 1, 2].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: ak.startsWith("bird") ? 10 : 6,
             repeat: -1,
           });
@@ -815,10 +930,15 @@ export class TownHubController implements TownHubSurface {
     ];
     for (const [k, s, e, fps] of loops) {
       const animKey = `${k}_loop`;
-      if (this.scene.textures.exists(k) && !this.scene.anims.exists(animKey)) {
+      const ref = resolveSheetSprite(this.scene, k);
+      if (ref && !this.scene.anims.exists(animKey)) {
+        const frames: Phaser.Types.Animations.AnimationFrame[] = [];
+        for (let idx = s; idx <= e; idx += 1) {
+          frames.push({ key: ref.key, frame: ref.frameOf(idx) });
+        }
         this.scene.anims.create({
           key: animKey,
-          frames: this.scene.anims.generateFrameNumbers(k, { start: s, end: e }),
+          frames,
           frameRate: fps,
           repeat: -1,
         });
@@ -871,35 +991,45 @@ export class TownHubController implements TownHubSurface {
       const rBlob = this.manifest.tileset.blob.road!;
       const plazaGidSet = new Set(Object.values(pBlob).map((v) => v + 1));
       const stg = this.meta.stagePoints;
-      const gates = [stg?.entry, stg?.exit].filter((g): g is NonNullable<typeof g> => Boolean(g));
+      const gates =
+        this.mapSig === "market_hub"
+          ? []
+          : [stg?.entry, stg?.exit].filter((g): g is NonNullable<typeof g> => Boolean(g));
 
-      for (let frame = 0; frame < 4; frame += 1) {
-        const texKey = this.groundFrames[frame]!;
-        if (this.scene.textures.exists(texKey)) this.scene.textures.remove(texKey);
-        const canvasTex = this.scene.textures.createCanvas(texKey, bw, bh);
-        if (!canvasTex) continue;
-        this.scene.bakedTownTextureKeys.push(texKey);
-        const ctx = canvasTex.getContext();
-        ctx.imageSmoothingEnabled = false;
+      const drawAtlasTileTo = (
+        targetCtx: CanvasRenderingContext2D,
+        idx: number,
+        dx: number,
+        dy: number,
+      ) => {
+        targetCtx.drawImage(
+          atlasImg,
+          (idx % cols) * TILE,
+          Math.floor(idx / cols) * TILE,
+          TILE,
+          TILE,
+          dx,
+          dy,
+          TILE,
+          TILE,
+        );
+      };
 
-        const drawAtlasTile = (idx: number, dx: number, dy: number) => {
-          ctx.drawImage(
-            atlasImg,
-            (idx % cols) * TILE,
-            Math.floor(idx / cols) * TILE,
-            TILE,
-            TILE,
-            dx,
-            dy,
-            TILE,
-            TILE,
-          );
-        };
-
+      const drawStaticBelowWater = (targetCtx: CanvasRenderingContext2D) => {
         // 1. Seamless grass surround fill
         for (let ty = 0; ty < rb.height; ty += 1) {
           for (let tx = 0; tx < rb.width; tx += 1) {
-            ctx.drawImage(atlasImg, gx, gy, TILE, TILE, tx * TILE, ty * TILE, TILE, TILE);
+            targetCtx.drawImage(
+              atlasImg,
+              gx,
+              gy,
+              TILE,
+              TILE,
+              tx * TILE,
+              ty * TILE,
+              TILE,
+              TILE,
+            );
           }
         }
 
@@ -921,36 +1051,36 @@ export class TownHubController implements TownHubSurface {
             const pM = blob["255"]!;
             const pR = blob["241"] ?? blob["255"]!;
             for (let ty = H; ty < H + 12; ty += 1) {
-              drawAtlasTile(pL, offX + (g.tileX - 1) * TILE, offY + ty * TILE);
-              drawAtlasTile(pM, offX + g.tileX * TILE, offY + ty * TILE);
-              drawAtlasTile(pR, offX + (g.tileX + 1) * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, pL, offX + (g.tileX - 1) * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, pM, offX + g.tileX * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, pR, offX + (g.tileX + 1) * TILE, offY + ty * TILE);
             }
           } else if (edge === "north") {
             const rL = rBlob["31"] ?? rBlob["255"]!;
             const rM = rBlob["255"]!;
             const rR = rBlob["241"] ?? rBlob["255"]!;
             for (let ty = rb.y; ty < 0; ty += 1) {
-              drawAtlasTile(rL, offX + (g.tileX - 1) * TILE, offY + ty * TILE);
-              drawAtlasTile(rM, offX + g.tileX * TILE, offY + ty * TILE);
-              drawAtlasTile(rR, offX + (g.tileX + 1) * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, rL, offX + (g.tileX - 1) * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, rM, offX + g.tileX * TILE, offY + ty * TILE);
+              drawAtlasTileTo(targetCtx, rR, offX + (g.tileX + 1) * TILE, offY + ty * TILE);
             }
           } else if (edge === "east") {
             const rT = rBlob["124"] ?? rBlob["255"]!;
             const rM = rBlob["255"]!;
             const rB = rBlob["199"] ?? rBlob["255"]!;
             for (let tx = W; tx < W + 14; tx += 1) {
-              drawAtlasTile(rT, offX + tx * TILE, offY + (g.tileY - 1) * TILE);
-              drawAtlasTile(rM, offX + tx * TILE, offY + g.tileY * TILE);
-              drawAtlasTile(rB, offX + tx * TILE, offY + (g.tileY + 1) * TILE);
+              drawAtlasTileTo(targetCtx, rT, offX + tx * TILE, offY + (g.tileY - 1) * TILE);
+              drawAtlasTileTo(targetCtx, rM, offX + tx * TILE, offY + g.tileY * TILE);
+              drawAtlasTileTo(targetCtx, rB, offX + tx * TILE, offY + (g.tileY + 1) * TILE);
             }
           } else if (edge === "west") {
             const rT = rBlob["124"] ?? rBlob["255"]!;
             const rM = rBlob["255"]!;
             const rB = rBlob["199"] ?? rBlob["255"]!;
             for (let tx = rb.x; tx < 0; tx += 1) {
-              drawAtlasTile(rT, offX + tx * TILE, offY + (g.tileY - 1) * TILE);
-              drawAtlasTile(rM, offX + tx * TILE, offY + g.tileY * TILE);
-              drawAtlasTile(rB, offX + tx * TILE, offY + (g.tileY + 1) * TILE);
+              drawAtlasTileTo(targetCtx, rT, offX + tx * TILE, offY + (g.tileY - 1) * TILE);
+              drawAtlasTileTo(targetCtx, rM, offX + tx * TILE, offY + g.tileY * TILE);
+              drawAtlasTileTo(targetCtx, rB, offX + tx * TILE, offY + (g.tileY + 1) * TILE);
             }
           }
         }
@@ -959,77 +1089,27 @@ export class TownHubController implements TownHubSurface {
         for (let i = 0; i < groundLayer.length; i += 1) {
           const raw = groundLayer[i]!;
           if (!raw) continue;
-          drawAtlasTile(raw - 1, offX + (i % W) * TILE, offY + Math.floor(i / W) * TILE);
-        }
-
-        // 3. 4-frame animated water & pools + 4-direction border water extensions
-        for (const wc of this.meta.waterAnimCells) {
-          const col = waterMaskMap[wc.kind]?.[String(wc.mask)];
-          if (col === undefined) continue;
-          const row = (wc.kind === "pool" ? 4 : 0) + frame;
-          ctx.drawImage(
-            waterImg,
-            col * TILE,
-            row * TILE,
-            TILE,
-            TILE,
-            offX + wc.x * TILE,
-            offY + wc.y * TILE,
-            TILE,
-            TILE,
+          drawAtlasTileTo(
+            targetCtx,
+            raw - 1,
+            offX + (i % W) * TILE,
+            offY + Math.floor(i / W) * TILE,
           );
         }
-        for (const wc of this.meta.waterAnimCells) {
-          const row = (wc.kind === "pool" ? 4 : 0) + frame;
-          if (wc.y === 0) {
-            const hasL = this.meta.waterAnimCells.some((o) => o.y === 0 && o.x === wc.x - 1);
-            const hasR = this.meta.waterAnimCells.some((o) => o.y === 0 && o.x === wc.x + 1);
-            const mKey = hasL && hasR ? "255" : hasR ? "31" : hasL ? "241" : "17";
-            const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
-            if (col !== undefined) {
-              for (let ty = rb.y; ty < 0; ty += 1) {
-                ctx.drawImage(waterImg, col * TILE, row * TILE, TILE, TILE, offX + wc.x * TILE, offY + ty * TILE, TILE, TILE);
-              }
-            }
-          } else if (wc.y === H - 1) {
-            const hasL = this.meta.waterAnimCells.some((o) => o.y === H - 1 && o.x === wc.x - 1);
-            const hasR = this.meta.waterAnimCells.some((o) => o.y === H - 1 && o.x === wc.x + 1);
-            const mKey = hasL && hasR ? "255" : hasR ? "31" : hasL ? "241" : "17";
-            const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
-            if (col !== undefined) {
-              for (let ty = H; ty < rb.y + rb.height; ty += 1) {
-                ctx.drawImage(waterImg, col * TILE, row * TILE, TILE, TILE, offX + wc.x * TILE, offY + ty * TILE, TILE, TILE);
-              }
-            }
-          } else if (wc.x === W - 1) {
-            const hasU = this.meta.waterAnimCells.some((o) => o.x === W - 1 && o.y === wc.y - 1);
-            const hasD = this.meta.waterAnimCells.some((o) => o.x === W - 1 && o.y === wc.y + 1);
-            const mKey = hasU && hasD ? "255" : hasD ? "124" : hasU ? "199" : "68";
-            const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
-            if (col !== undefined) {
-              for (let tx = W; tx < rb.x + rb.width; tx += 1) {
-                ctx.drawImage(waterImg, col * TILE, row * TILE, TILE, TILE, offX + tx * TILE, offY + wc.y * TILE, TILE, TILE);
-              }
-            }
-          } else if (wc.x === 0) {
-            const hasU = this.meta.waterAnimCells.some((o) => o.x === 0 && o.y === wc.y - 1);
-            const hasD = this.meta.waterAnimCells.some((o) => o.x === 0 && o.y === wc.y + 1);
-            const mKey = hasU && hasD ? "255" : hasD ? "124" : hasU ? "199" : "68";
-            const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
-            if (col !== undefined) {
-              for (let tx = rb.x; tx < 0; tx += 1) {
-                ctx.drawImage(waterImg, col * TILE, row * TILE, TILE, TILE, offX + tx * TILE, offY + wc.y * TILE, TILE, TILE);
-              }
-            }
-          }
-        }
+      };
 
+      const drawStaticAboveWater = (targetCtx: CanvasRenderingContext2D) => {
         // 4. Detail and decoration layers
         for (const layerData of [detailLayer, decoLayer]) {
           for (let i = 0; i < layerData.length; i += 1) {
             const raw = layerData[i]!;
             if (!raw) continue;
-            drawAtlasTile(raw - 1, offX + (i % W) * TILE, offY + Math.floor(i / W) * TILE);
+            drawAtlasTileTo(
+              targetCtx,
+              raw - 1,
+              offX + (i % W) * TILE,
+              offY + Math.floor(i / W) * TILE,
+            );
           }
         }
 
@@ -1039,23 +1119,23 @@ export class TownHubController implements TownHubSurface {
           const dy = b.spriteY;
           const sx = offX + Math.round(dx);
           const sy = offY + Math.round(dy);
-          ctx.fillStyle = "#978a71";
-          ctx.fillRect(sx - 11, sy, 22, 4);
-          ctx.fillStyle = "#d3c3a0";
-          ctx.fillRect(sx - 10, sy + 1, 20, 2);
-          ctx.fillStyle = "#cbb995";
-          ctx.fillRect(sx - 12, sy + 4, 24, 3);
-          ctx.fillStyle = "#e5d8b9";
-          ctx.fillRect(sx - 11, sy + 4, 22, 1);
-          ctx.fillStyle = "#9e8f76";
-          ctx.fillRect(sx - 12, sy + 7, 24, 1);
+          targetCtx.fillStyle = "#978a71";
+          targetCtx.fillRect(sx - 11, sy, 22, 4);
+          targetCtx.fillStyle = "#d3c3a0";
+          targetCtx.fillRect(sx - 10, sy + 1, 20, 2);
+          targetCtx.fillStyle = "#cbb995";
+          targetCtx.fillRect(sx - 12, sy + 4, 24, 3);
+          targetCtx.fillStyle = "#e5d8b9";
+          targetCtx.fillRect(sx - 11, sy + 4, 22, 1);
+          targetCtx.fillStyle = "#9e8f76";
+          targetCtx.fillRect(sx - 12, sy + 7, 24, 1);
         }
 
         // 6. Soft dappled ground shadows beneath buildings, trees and wishing well
-        ctx.fillStyle = "rgba(42, 60, 44, 0.21)";
+        targetCtx.fillStyle = "rgba(42, 60, 44, 0.21)";
         for (const b of this.meta.buildings) {
-          ctx.beginPath();
-          ctx.ellipse(
+          targetCtx.beginPath();
+          targetCtx.ellipse(
             offX + Math.round(b.wallBox.x + b.wallBox.w / 2 + 3),
             offY + Math.round(b.wallBox.y + b.wallBox.h + 1),
             Math.round(b.wallBox.w * 0.54),
@@ -1064,16 +1144,24 @@ export class TownHubController implements TownHubSurface {
             0,
             Math.PI * 2,
           );
-          ctx.fill();
+          targetCtx.fill();
         }
         for (const p of this.meta.props) {
           if (p.spriteKey.startsWith("tree_") || p.spriteKey === "well_full") {
             const pm = this.manifest.props[p.spriteKey];
             if (!pm) continue;
             const rx = Math.min(20, Math.round(pm.width * 0.38));
-            ctx.beginPath();
-            ctx.ellipse(offX + Math.round(p.x + 4), offY + Math.round(p.y - 1), rx, 5, 0, 0, Math.PI * 2);
-            ctx.fill();
+            targetCtx.beginPath();
+            targetCtx.ellipse(
+              offX + Math.round(p.x + 4),
+              offY + Math.round(p.y - 1),
+              rx,
+              5,
+              0,
+              0,
+              Math.PI * 2,
+            );
+            targetCtx.fill();
           }
         }
 
@@ -1086,7 +1174,7 @@ export class TownHubController implements TownHubSurface {
             const by = offY + br.y0 * TILE - 2;
             const bwPx = (br.x1 - br.x0 + 1) * TILE;
             const bhPx = (br.y1 - br.y0 + 1) * TILE + 4;
-            drawVerticalBridgeDeckAndRails(ctx, bx, by, bwPx, bhPx, isStone);
+            drawVerticalBridgeDeckAndRails(targetCtx, bx, by, bwPx, bhPx, isStone);
           } else {
             const bx = offX + br.x0 * TILE;
             const by = offY + br.y0 * TILE + 2;
@@ -1095,19 +1183,19 @@ export class TownHubController implements TownHubSurface {
             const sillDark = isStone ? "#8a816f" : "#8b633d";
             const sillLight = isStone ? "#e2dac8" : "#e4be8b";
             if (!br.openWest) {
-              ctx.fillStyle = sillDark;
-              ctx.fillRect(bx - 2, offY + br.y0 * TILE + 1, 3, bhDeck);
-              ctx.fillStyle = sillLight;
-              ctx.fillRect(bx - 1, offY + br.y0 * TILE + 2, 2, bhDeck - 2);
+              targetCtx.fillStyle = sillDark;
+              targetCtx.fillRect(bx - 2, offY + br.y0 * TILE + 1, 3, bhDeck);
+              targetCtx.fillStyle = sillLight;
+              targetCtx.fillRect(bx - 1, offY + br.y0 * TILE + 2, 2, bhDeck - 2);
             }
             if (!br.openEast) {
-              ctx.fillStyle = sillDark;
-              ctx.fillRect(bx + bwPx - 1, offY + br.y0 * TILE + 1, 3, bhDeck);
-              ctx.fillStyle = sillLight;
-              ctx.fillRect(bx + bwPx - 1, offY + br.y0 * TILE + 2, 2, bhDeck - 2);
+              targetCtx.fillStyle = sillDark;
+              targetCtx.fillRect(bx + bwPx - 1, offY + br.y0 * TILE + 1, 3, bhDeck);
+              targetCtx.fillStyle = sillLight;
+              targetCtx.fillRect(bx + bwPx - 1, offY + br.y0 * TILE + 2, 2, bhDeck - 2);
             }
             drawHorizontalBridgeRail(
-              ctx,
+              targetCtx,
               bx - (br.openWest ? 0 : 2),
               by,
               bwPx + (br.openWest ? 0 : 2) + (br.openEast ? 0 : 2),
@@ -1117,8 +1205,122 @@ export class TownHubController implements TownHubSurface {
             );
           }
         }
+      };
+
+      // Precompute water cell draw ops once so all 4 frames reuse O(1) neighbor masks.
+      const waterCoordSet = new Set<string>(
+        this.meta.waterAnimCells.map((wc) => `${wc.x},${wc.y}`),
+      );
+      const waterDraws: { sx: number; rowBase: number; dx: number; dy: number }[] = [];
+      for (const wc of this.meta.waterAnimCells) {
+        const col = waterMaskMap[wc.kind]?.[String(wc.mask)];
+        if (col !== undefined) {
+          waterDraws.push({
+            sx: col * TILE,
+            rowBase: wc.kind === "pool" ? 4 : 0,
+            dx: offX + wc.x * TILE,
+            dy: offY + wc.y * TILE,
+          });
+        }
+      }
+      for (const wc of this.meta.waterAnimCells) {
+        const rowBase = wc.kind === "pool" ? 4 : 0;
+        if (wc.y === 0) {
+          const hasL = waterCoordSet.has(`${wc.x - 1},0`);
+          const hasR = waterCoordSet.has(`${wc.x + 1},0`);
+          const mKey = hasL && hasR ? "255" : hasR ? "31" : hasL ? "241" : "17";
+          const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
+          if (col !== undefined) {
+            for (let ty = rb.y; ty < 0; ty += 1) {
+              waterDraws.push({ sx: col * TILE, rowBase, dx: offX + wc.x * TILE, dy: offY + ty * TILE });
+            }
+          }
+        } else if (wc.y === H - 1) {
+          const hasL = waterCoordSet.has(`${wc.x - 1},${H - 1}`);
+          const hasR = waterCoordSet.has(`${wc.x + 1},${H - 1}`);
+          const mKey = hasL && hasR ? "255" : hasR ? "31" : hasL ? "241" : "17";
+          const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
+          if (col !== undefined) {
+            for (let ty = H; ty < rb.y + rb.height; ty += 1) {
+              waterDraws.push({ sx: col * TILE, rowBase, dx: offX + wc.x * TILE, dy: offY + ty * TILE });
+            }
+          }
+        } else if (wc.x === W - 1) {
+          const hasU = waterCoordSet.has(`${W - 1},${wc.y - 1}`);
+          const hasD = waterCoordSet.has(`${W - 1},${wc.y + 1}`);
+          const mKey = hasU && hasD ? "255" : hasD ? "124" : hasU ? "199" : "68";
+          const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
+          if (col !== undefined) {
+            for (let tx = W; tx < rb.x + rb.width; tx += 1) {
+              waterDraws.push({ sx: col * TILE, rowBase, dx: offX + tx * TILE, dy: offY + wc.y * TILE });
+            }
+          }
+        } else if (wc.x === 0) {
+          const hasU = waterCoordSet.has(`0,${wc.y - 1}`);
+          const hasD = waterCoordSet.has(`0,${wc.y + 1}`);
+          const mKey = hasU && hasD ? "255" : hasD ? "124" : hasU ? "199" : "68";
+          const col = waterMaskMap[wc.kind]?.[mKey] ?? waterMaskMap[wc.kind]?.["255"];
+          if (col !== undefined) {
+            for (let tx = rb.x; tx < 0; tx += 1) {
+              waterDraws.push({ sx: col * TILE, rowBase, dx: offX + tx * TILE, dy: offY + wc.y * TILE });
+            }
+          }
+        }
+      }
+
+      const belowScratch = createScratchCanvas(bw, bh);
+      const aboveScratch = createScratchCanvas(bw, bh);
+      if (belowScratch && aboveScratch) {
+        drawStaticBelowWater(belowScratch.ctx);
+        drawStaticAboveWater(aboveScratch.ctx);
+      }
+
+      for (let frame = 0; frame < 4; frame += 1) {
+        const texKey = this.groundFrames[frame]!;
+        if (this.scene.textures.exists(texKey)) this.scene.textures.remove(texKey);
+        const canvasTex = this.scene.textures.createCanvas(texKey, bw, bh);
+        if (!canvasTex) continue;
+        this.scene.bakedTownTextureKeys.push(texKey);
+        const ctx = canvasTex.getContext();
+        ctx.imageSmoothingEnabled = false;
+
+        if (belowScratch && aboveScratch) {
+          ctx.drawImage(belowScratch.canvas, 0, 0);
+        } else {
+          drawStaticBelowWater(ctx);
+        }
+
+        // 3. 4-frame animated water & pools + 4-direction border water extensions
+        for (const wd of waterDraws) {
+          ctx.drawImage(
+            waterImg,
+            wd.sx,
+            (wd.rowBase + frame) * TILE,
+            TILE,
+            TILE,
+            wd.dx,
+            wd.dy,
+            TILE,
+            TILE,
+          );
+        }
+
+        if (belowScratch && aboveScratch) {
+          ctx.drawImage(aboveScratch.canvas, 0, 0);
+        } else {
+          drawStaticAboveWater(ctx);
+        }
 
         canvasTex.refresh();
+      }
+
+      if (belowScratch) {
+        belowScratch.canvas.width = 0;
+        belowScratch.canvas.height = 0;
+      }
+      if (aboveScratch) {
+        aboveScratch.canvas.width = 0;
+        aboveScratch.canvas.height = 0;
       }
     }
 
@@ -1169,25 +1371,35 @@ export class TownHubController implements TownHubSurface {
     for (const st of this.meta.surroundTrees) {
       const pm = this.manifest.props[st.spriteKey];
       if (!pm) continue;
-      const texKey = this.resolveManifestTexture(pm.url);
-      if (!this.scene.textures.exists(texKey)) continue;
+      const ref = resolveStaticSprite(this.scene, pm.url);
+      if (!ref) continue;
       this.scene.add
-        .image(st.x, st.y, texKey)
+        .image(st.x, st.y, ref.key, ref.frame)
         .setOrigin(0.5, 1)
         .setDepth(st.y - 500);
     }
   }
 
+  private get isMarketHub(): boolean {
+    return this.scene.mapKey === "market_hub" || this.meta.mapKey === "market_hub";
+  }
+
   private buildBuildingsAndDoors() {
-    const worldMap = getWorldMap("town_hub", this.state.runtime);
+    const worldMap = getWorldMap(
+      this.isMarketHub ? "market_hub" : "town_hub",
+      this.state.runtime,
+    );
     const portals = resolveWorldPortals(this.state.runtime);
+    const markerRef = worldConfig.portal_marker
+      ? resolveStaticSprite(this.scene, "portal-marker")
+      : null;
     for (const b of this.meta.buildings) {
       const hm = this.manifest.houses[b.houseKey];
       if (!hm) continue;
-      const houseTex = this.resolveManifestTexture(hm.url);
-      if (!this.scene.textures.exists(houseTex)) continue;
+      const houseRef = resolveStaticSprite(this.scene, hm.url);
+      if (!houseRef) continue;
       const img = this.scene.add
-        .image(b.spriteX, b.spriteY, houseTex)
+        .image(b.spriteX, b.spriteY, houseRef.key, houseRef.frame)
         .setOrigin(0.5, 1)
         .setDepth(b.spriteY);
       const linkedSprites: Phaser.GameObjects.Image[] = [img];
@@ -1195,10 +1407,15 @@ export class TownHubController implements TownHubSurface {
       if (b.crestKey) {
         const cm = this.manifest.props[b.crestKey];
         if (cm) {
-          const crestTex = this.resolveManifestTexture(cm.url);
-          if (this.scene.textures.exists(crestTex)) {
+          const crestRef = resolveStaticSprite(this.scene, cm.url);
+          if (crestRef) {
             const crest = this.scene.add
-              .image(b.spriteX, b.spriteY + (b.crestOffY ?? -30), crestTex)
+              .image(
+                b.spriteX,
+                b.spriteY + (b.crestOffY ?? -30),
+                crestRef.key,
+                crestRef.frame,
+              )
               .setOrigin(0.5, 1)
               .setDepth(b.spriteY + 0.08);
             linkedSprites.push(crest);
@@ -1211,9 +1428,10 @@ export class TownHubController implements TownHubSurface {
         ? portals.find((p) => p.id === cfgBuilding.portal_id)
         : undefined;
 
-      if (b.door && this.scene.textures.exists(b.door.doorKey)) {
+      const doorRef = b.door ? resolveSheetSprite(this.scene, b.door.doorKey) : null;
+      if (b.door && doorRef) {
         const doorSprite = this.scene.add
-          .sprite(b.door.x, b.door.y, b.door.doorKey, 0)
+          .sprite(b.door.x, b.door.y, doorRef.key, doorRef.frameOf(0))
           .setOrigin(0, 0)
           .setDepth(b.spriteY + 0.05);
         const doorGlow = this.scene.add
@@ -1227,6 +1445,7 @@ export class TownHubController implements TownHubSurface {
           core: b.core,
           portal: buildingPortal,
           sprite: doorSprite,
+          frameOf: doorRef.frameOf,
           glow: doorGlow,
           doorX: b.door.x + 8,
           doorY: b.door.y + 16,
@@ -1254,7 +1473,8 @@ export class TownHubController implements TownHubSurface {
           .setDepth(5036);
         const spill = this.scene.add
           .image(win.x + win.w / 2, win.y + win.h / 2 + 2, "town_glow_amber")
-          .setDisplaySize(30, 24)
+          .setDisplaySize(44, 44)
+          .setBlendMode(Phaser.BlendModes.SCREEN)
           .setAlpha(0)
           .setDepth(5045);
         this.windowGlows.push({
@@ -1295,11 +1515,16 @@ export class TownHubController implements TownHubSurface {
       );
 
       // Doorway portal chevron marker for core buildings
-      if (b.core && worldConfig.portal_marker && this.scene.textures.exists("portal-marker")) {
+      if (b.core && worldConfig.portal_marker && markerRef) {
         const portal = buildingPortal;
         if (portal) {
           const chevron = this.scene.add
-            .image(b.anchor.x * TILE + 8, b.anchor.y * TILE + 7, "portal-marker")
+            .image(
+              b.anchor.x * TILE + 8,
+              b.anchor.y * TILE + 7,
+              markerRef.key,
+              markerRef.frame,
+            )
             .setDisplaySize(worldConfig.portal_marker.width, worldConfig.portal_marker.height)
             .setTint(0xf2d180)
             .setAlpha(portalAvailable(portal, this.state.flags, this.state.runtime) ? 0.92 : 0.55)
@@ -1363,9 +1588,12 @@ export class TownHubController implements TownHubSurface {
       } else {
         const pm = this.manifest.props[p.spriteKey];
         if (!pm) continue;
-        const texKey = this.resolveManifestTexture(pm.url);
-        if (!this.scene.textures.exists(texKey)) continue;
-        img = this.scene.add.image(p.x, p.y, texKey).setOrigin(0.5, 1).setDepth(p.depthY);
+        const ref = resolveStaticSprite(this.scene, pm.url);
+        if (!ref) continue;
+        img = this.scene.add
+          .image(p.x, p.y, ref.key, ref.frame)
+          .setOrigin(0.5, 1)
+          .setDepth(p.depthY);
         if (p.canopyFade) {
           const oh = this.meta.overhangs.find((o) => o.propId === p.id);
           if (oh) {
@@ -1380,7 +1608,7 @@ export class TownHubController implements TownHubSurface {
         }
       }
 
-      if (p.id === "teleport_shrine") {
+      if (p.id === "teleport_shrine" || p.id === "market_shrine") {
         const y = p.y - 2;
         this.shrineGlow = this.scene.add.image(p.x, y, "town_glow_arcane")
           .setDisplaySize(38, 16).setDepth(p.depthY - .4);
@@ -1393,6 +1621,13 @@ export class TownHubController implements TownHubSurface {
         }
         img.setInteractive({ useHandCursor: true }).on("pointerdown",
           fromWorldCanvas(this.scene.game.canvas, () => this.scene.approach(p.id)));
+      } else if (this.scene.objects.some((o) => o.id === p.id)) {
+        img.setInteractive({ useHandCursor: true }).on("pointerdown",
+          fromWorldCanvas(this.scene.game.canvas, () => {
+            if (this.state.paused) return;
+            this.pendingMicro = null;
+            this.scene.approach(p.id);
+          }));
       } else if (p.interactive) {
         const target = this.meta.interactables.find(
           (it) => it.id === p.id && it.kind !== "chapter_portal" && it.kind !== "building",
@@ -1411,13 +1646,41 @@ export class TownHubController implements TownHubSurface {
     }
   }
 
+  private buildCustomProps() {
+    const customProps = (this.meta as MarketTownMeta).customProps ?? [];
+    for (const cp of customProps) {
+      const ref = resolveStaticSprite(this.scene, cp.texture);
+      if (!ref) continue;
+      const x = cp.tileX * TILE + 8;
+      const y = (cp.tileY + 1) * TILE;
+      const img = this.scene.add
+        .image(x, y, ref.key, ref.frame)
+        .setOrigin(0.5, 1)
+        .setDepth(y);
+      if (cp.interactionId) {
+        const targetId = cp.interactionId;
+        img.setInteractive({ useHandCursor: true });
+        img.on(
+          "pointerdown",
+          fromWorldCanvas(this.scene.game.canvas, () => {
+            if (this.state.paused) return;
+            this.pendingMicro = null;
+            this.scene.approach(targetId);
+          }),
+        );
+      }
+    }
+  }
+
   private buildAnimProps() {
     this.campfirePos = null;
     for (const a of this.meta.animProps) {
-      if (!this.scene.textures.exists(a.animKey)) continue;
-      const startFrame = a.animKey === "campfire" ? 6 : 0;
+      const ref = resolveSheetSprite(this.scene, a.animKey);
+      if (!ref) continue;
+      const startFrameIdx = a.animKey === "campfire" ? 6 : 0;
+      const startFrame = ref.frameOf(startFrameIdx);
       const sp = this.scene.add
-        .sprite(a.x, a.y, a.animKey, startFrame)
+        .sprite(a.x, a.y, ref.key, startFrame)
         .setOrigin(0.5, 1)
         .setDepth(a.depthY);
       if (a.kind === "water_fx") sp.setAlpha(0.62);
@@ -1447,17 +1710,19 @@ export class TownHubController implements TownHubSurface {
 
   private buildFarmersAndVillagers() {
     for (const f of this.meta.farmers) {
-      if (!this.scene.textures.exists(f.spriteKey)) continue;
+      const ref = resolveSheetSprite(this.scene, f.spriteKey);
+      if (!ref) continue;
+      const idleFrame = ref.frameOf(f.row * 3);
       const px = f.tileX * TILE + 8;
       const py = (f.tileY + 1) * TILE + 4;
       this.scene.add.ellipse(px, py - 6, 11, 4, 0x26382b, 0.22).setDepth(py - 6.1);
       const sp = this.scene.add
-        .sprite(px, py, f.spriteKey, f.row * 3)
+        .sprite(px, py, ref.key, idleFrame)
         .setOrigin(0.5, 1)
         .setDepth(py - 5);
       const workKey = `${f.spriteKey}_work_${f.row}`;
       if (this.scene.anims.exists(workKey)) {
-        this.loopSprites.push({ sprite: sp, animKey: workKey, idleFrame: f.row * 3 });
+        this.loopSprites.push({ sprite: sp, animKey: workKey, idleFrame });
         if (!this.state.reducedMotion) {
           sp.play(workKey);
         }
@@ -1481,15 +1746,20 @@ export class TownHubController implements TownHubSurface {
   private buildVillagers() {
     const stage = this.state.runtime?.stageContext;
     for (const v of chapterResidents(this.meta.villagers, stage?.orderIndex || stage?.chapterId || 1)) {
-      if (!this.scene.textures.exists(v.spriteKey)) continue;
+      const ref = resolveSheetSprite(this.scene, v.spriteKey);
+      if (!ref) continue;
       const start = v.waypoints[0]!;
       const px = start[0] * TILE + 8;
       const py = start[1] * TILE + 12;
       const shadow = this.scene.add.ellipse(px, py - 1, 10, 3.5, 0x26382b, 0.22).setDepth(py - 0.1);
-      const sprite = this.scene.add.sprite(px, py, v.spriteKey, 1).setOrigin(0.5, 1).setDepth(py);
+      const sprite = this.scene.add
+        .sprite(px, py, ref.key, ref.frameOf(1))
+        .setOrigin(0.5, 1)
+        .setDepth(py);
       const runtimeV: RuntimeVillager = {
         ...v,
         sprite,
+        frameOf: ref.frameOf,
         shadow,
         x: px,
         y: py,
@@ -1510,6 +1780,32 @@ export class TownHubController implements TownHubSurface {
   }
 
   private stageLandmarks(px: number, py: number): WorldLabelAnchor[] {
+    if (this.isMarketHub) {
+      const labels: WorldLabelAnchor[] = [];
+      for (const item of MARKET_LANDMARKS) {
+        const target = this.scene.objects.find((o) => o.id === item.id);
+        const tx =
+          target?.x ??
+          (item.id === "market_shrine" ? this.meta.stagePoints.shrine.tileX : undefined);
+        const ty =
+          target?.y ??
+          (item.id === "market_shrine" ? this.meta.stagePoints.shrine.tileY : undefined);
+        if (tx === undefined || ty === undefined) continue;
+        const wx = tx * TILE + 8;
+        const wy = ty * TILE + item.offsetY;
+        labels.push({
+          id: item.id,
+          targetKey: item.id,
+          text: item.text,
+          accent: item.accent,
+          kind: "portal",
+          wx,
+          wy,
+          near: Math.hypot(px - wx, py - (ty * TILE + 12)) <= 44,
+        });
+      }
+      return labels;
+    }
     const { shrine, entry, exit } = this.meta.stagePoints;
     const stage = this.state.runtime?.stageContext;
     const landmark = (point: typeof entry, text: string, accent: string, offset: number): WorldLabelAnchor => ({
@@ -1530,6 +1826,7 @@ export class TownHubController implements TownHubSurface {
   private buildStageArrows() {
     for (const arrow of this.stageArrows) arrow.destroy();
     this.stageArrows = [];
+    if (this.isMarketHub) return;
     const { entry, exit } = this.meta.stagePoints;
     const stage = this.state.runtime?.stageContext;
     const angleMap: Record<string, number> = { east: 0, south: 90, west: 180, north: -90 };
@@ -1563,19 +1860,21 @@ export class TownHubController implements TownHubSurface {
 
   private buildWildlife() {
     for (const w of this.meta.wildlife) {
-      const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
-
       if (w.species === "bird") {
+        const standRef = resolveSheetSprite(this.scene, "bird_standing");
+        if (!standRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const colorIdx = w.colorIdx ?? 0;
         const facingLeft = Boolean(w.facingLeft);
         const initFrame = birdStandingFrame(colorIdx, facingLeft);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, "bird_standing", initFrame)
+          .sprite(w.x, w.y, standRef.key, standRef.frameOf(initFrame))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         this.animals.push({
           ...w,
           sprite,
+          frameOf: standRef.frameOf,
           shadow,
           state: "perched",
           colorIdx,
@@ -1601,13 +1900,17 @@ export class TownHubController implements TownHubSurface {
           speed: 0,
         });
       } else if (w.species === "cat_sleep") {
+        const sleepRef = resolveSheetSprite(this.scene, "cat_extra");
+        if (!sleepRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, "cat_extra", 0)
+          .sprite(w.x, w.y, sleepRef.key, sleepRef.frameOf(0))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         const animal: RuntimeAnimal = {
           ...w,
           sprite,
+          frameOf: sleepRef.frameOf,
           shadow,
           state: "sleeping",
           colorIdx: 0,
@@ -1642,13 +1945,17 @@ export class TownHubController implements TownHubSurface {
         );
         this.animals.push(animal);
       } else {
+        const animalRef = resolveSheetSprite(this.scene, w.spriteKey);
+        if (!animalRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, w.spriteKey, 1)
+          .sprite(w.x, w.y, animalRef.key, animalRef.frameOf(1))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         const animal: RuntimeAnimal = {
           ...w,
           sprite,
+          frameOf: animalRef.frameOf,
           shadow,
           state: "idle",
           colorIdx: 0,
@@ -1689,13 +1996,24 @@ export class TownHubController implements TownHubSurface {
   private buildPlayer() {
     const { x: px, y: py } = this.safeTilePixel(this.scene.tileX, this.scene.tileY, 12);
     const startRow = DIR_ROWS[this.scene.direction] ?? 3;
+    const startFrame = startRow * 3 + 1;
+    const playerTex = resolvePlayerTextureKey(this.scene, this.state.appearance);
+    const playerRef = resolveSheetSprite(this.scene, playerTex);
     this.scene.playerShadow = this.scene.add
       .ellipse(px, py - 1, 11, 4, 0x26382b, 0.25)
       .setDepth(py - 0.1);
     this.scene.player = this.scene.add
-      .sprite(px, py, "chara_0", startRow * 3 + 1)
+      .sprite(
+        px,
+        py,
+        playerRef?.key ?? playerTex,
+        playerRef ? playerRef.frameOf(startFrame) : startFrame,
+      )
       .setOrigin(0.5, 1)
       .setDepth(py);
+
+    this.scene.playerVisuals = new PlayerVisualsController(this.scene, this.state, false);
+    this.scene.playerVisuals.attach();
 
     this.pathGraphics = this.scene.add.graphics().setDepth(-12);
     this.focusRing = this.scene.add
@@ -1707,6 +2025,54 @@ export class TownHubController implements TownHubSurface {
     this.lastMapReportY = py;
   }
 
+  private bakeShadowCutoutTexture(rx: number, ry: number, rw: number, rh: number): string | null {
+    const shadowKey = `town_baked_shadow_${this.scene.bakedTownSerial}`;
+    if (!this.scene.textures.exists(shadowKey)) {
+      const scale = 0.5;
+      const cw = Math.max(1, Math.ceil(rw * scale));
+      const ch = Math.max(1, Math.ceil(rh * scale));
+      const tex = this.scene.textures.createCanvas(shadowKey, cw, ch);
+      if (!tex) return null;
+      this.scene.bakedTownTextureKeys.push(shadowKey);
+      const ctx = tex.getContext();
+      ctx.fillStyle = NIGHT_SHADOW_CUTOUT_HEX;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.globalCompositeOperation = "destination-out";
+
+      const allWindows = this.meta.buildings.flatMap((b) => b.windows);
+      const cutouts = computeShadowCutouts(this.meta.lights, allWindows);
+
+      for (const hole of cutouts.lights) {
+        const cx = (hole.x - rx) * scale;
+        const cy = (hole.y - ry) * scale;
+        const r = Math.max(1, hole.radius * scale);
+        const grad = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.45, `rgba(0, 0, 0, ${hole.peak * 0.56})`);
+        grad.addColorStop(0.78, `rgba(0, 0, 0, ${hole.peak * 0.18})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+
+      for (const hole of cutouts.windows) {
+        const cx = (hole.x - rx) * scale;
+        const cy = (hole.y - ry) * scale;
+        const r = Math.max(1, hole.radius * scale);
+        const grad = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.55, `rgba(0, 0, 0, ${hole.peak * 0.42})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+
+      ctx.globalCompositeOperation = "source-over";
+      tex.refresh();
+    }
+    return shadowKey;
+  }
+
   private buildAtmosphereAndEffects() {
     const rb = this.meta.renderBounds;
     const rx = rb.x * TILE;
@@ -1715,9 +2081,19 @@ export class TownHubController implements TownHubSurface {
     const rh = rb.height * TILE;
 
     this.veilRect = this.scene.add
-      .rectangle(rx, ry, rw, rh, 0x1a2f4d, 0)
+      .rectangle(rx, ry, rw, rh, NIGHT_BASE_VEIL_HEX, 0)
       .setOrigin(0, 0)
       .setDepth(5000);
+    const shadowKey = this.bakeShadowCutoutTexture(rx, ry, rw, rh);
+    if (shadowKey) {
+      this.shadowCutoutImage = this.scene.add
+        .image(rx, ry, shadowKey)
+        .setOrigin(0, 0)
+        .setDisplaySize(rw, rh)
+        .setAlpha(0)
+        .setVisible(false)
+        .setDepth(5002);
+    }
     this.skyTintRect = this.scene.add
       .rectangle(rx, ry, rw, rh, 0xe89852, 0)
       .setOrigin(0, 0)
@@ -1728,29 +2104,39 @@ export class TownHubController implements TownHubSurface {
       .setDepth(5010);
     this.scene.shade = this.veilRect;
 
+    const doubleLampProps = collectDoubleLampProps(this.meta.props);
+
     for (const l of this.meta.lights) {
-      const texKey =
-        l.kind === "arcane"
+      const spec = resolveLightRenderSpec(l, isDoubleHeadedLamp(l, doubleLampProps));
+      const poolTex =
+        spec.pool.kind === "arcane"
           ? "town_glow_arcane"
-          : l.kind === "fire"
+          : spec.pool.kind === "fire"
             ? "town_glow_fire"
             : "town_glow_amber";
       const pool = this.scene.add
-        .image(l.x, l.y, texKey)
-        .setDisplaySize(l.radius * 2.1, l.radius * 2.1)
+        .image(spec.pool.x, spec.pool.y, poolTex)
+        .setDisplaySize(spec.pool.radius * 2, spec.pool.radius * 2)
+        .setBlendMode(Phaser.BlendModes.SCREEN)
         .setAlpha(0)
         .setDepth(5050);
-      const core = this.scene.add
-        .image(l.x, l.y, "town_glow_core")
-        .setDisplaySize(l.radius * 0.72, l.radius * 0.72)
-        .setBlendMode(Phaser.BlendModes.ADD)
-        .setTint(l.kind === "arcane" ? 0x9ceeff : 0xffdf99)
-        .setAlpha(0)
-        .setDepth(5055);
+
+      const emitters: RuntimeLampEmitter[] = spec.emitters.map((em) => ({
+        image: this.scene.add
+          .image(em.x, em.y, em.role === "core" ? "town_glow_core" : "town_glow_bulb_halo")
+          .setDisplaySize(em.rx * 2, em.ry * 2)
+          .setBlendMode(em.blend === "lighter" ? Phaser.BlendModes.ADD : Phaser.BlendModes.SCREEN)
+          .setTint(em.tintHex)
+          .setAlpha(0)
+          .setDepth(em.depth),
+        alphaScale: em.alphaScale,
+      }));
+
       this.lampGlows.push({
         ...l,
         pool,
-        core,
+        poolAlphaScale: spec.pool.alphaScale,
+        emitters,
         phase: (l.x * 0.11 + l.y * 0.07) % (Math.PI * 2),
       });
     }
@@ -1864,6 +2250,9 @@ export class TownHubController implements TownHubSurface {
 
   applyAtmosphere(atmosphere: VillageLighting, raining: boolean) {
     this.veilRect?.setFillStyle(atmosphere.veilColor, atmosphere.veilAlpha);
+    this.shadowCutoutImage
+      ?.setAlpha(atmosphere.shadowCutoutAlpha)
+      .setVisible(atmosphere.shadowCutoutAlpha > 0.001);
     this.skyTintRect?.setFillStyle(atmosphere.skyTintColor, atmosphere.skyTintAlpha);
     this.rainVeilRect?.setFillStyle(atmosphere.rainVeilColor, atmosphere.rainVeilAlpha);
     this.scene.cameras.main.setBackgroundColor(atmosphere.bgHex);
@@ -1903,8 +2292,9 @@ export class TownHubController implements TownHubSurface {
     const row = DIR_ROWS[this.scene.direction] ?? 3;
     this.scene.player.setPosition(px, py).setDepth(py);
     this.scene.player.anims.stop();
-    this.scene.player.setFrame(row * 3 + 1);
+    this.setPlayerFrame(row * 3 + 1);
     this.scene.playerShadow?.setPosition(px, py - 1).setDepth(py - 0.1);
+    this.scene.playerVisuals?.resetTrail();
     this.scene.cameras.main.centerOn(px, py - 10);
     this.lastMapReportX = px;
     this.lastMapReportY = py;
@@ -2055,6 +2445,7 @@ export class TownHubController implements TownHubSurface {
 
     for (const item of this.meta.interactables) {
       if (item.kind === "chapter_portal") continue;
+      if (this.scene.objects.some((o) => o.id === item.id)) continue;
       if (item.kind === "building") {
         const b = this.meta.buildings.find((entry) => entry.id === item.buildingId);
         if (!b || b.core) continue;
@@ -2137,7 +2528,7 @@ export class TownHubController implements TownHubSurface {
       v.sprite.anims.stop();
       const row = this.dirRowToward(v.x, v.y, this.scene.player.x, this.scene.player.y);
       v.curRow = row;
-      v.sprite.setFrame(row * 3 + 1);
+      v.sprite.setFrame(v.frameOf(row * 3 + 1));
       sfx.playUi();
       const line = pickVillagerLine(
         v.id,
@@ -2184,7 +2575,7 @@ export class TownHubController implements TownHubSurface {
       sfx.playUi();
       this.scene.direction = "DOWN";
       this.scene.player.anims.stop();
-      this.scene.player.setFrame(DIR_ROWS.DOWN! * 3 + 1);
+      this.setPlayerFrame(DIR_ROWS.DOWN! * 3 + 1);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xf2d180);
       const anchor = this.interactableSpeechAnchor(item, 20);
       this.scene.showSpeech({
@@ -2236,7 +2627,10 @@ export class TownHubController implements TownHubSurface {
       // Strictly wake into matching ginger cat1 (never cross-color cat_extra frame 1)
       a.awakeMs = 1900;
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
-      a.sprite.setTexture(a.spriteKey, row * 3 + 1);
+      const wakeRef = resolveSheetSprite(this.scene, a.spriteKey);
+      if (wakeRef) {
+        a.sprite.setTexture(wakeRef.key, wakeRef.frameOf(row * 3 + 1));
+      }
       if (!this.state.reducedMotion) {
         this.scene.tweens.add({
           targets: a.sprite,
@@ -2252,7 +2646,7 @@ export class TownHubController implements TownHubSurface {
       a.timerMs = 2000;
       a.sprite.anims.stop();
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
-      a.sprite.setFrame(row * 3 + 1);
+      a.sprite.setFrame(a.frameOf(row * 3 + 1));
     }
     this.scene.showSpeech({
       speaker: a.name,
@@ -2340,15 +2734,15 @@ export class TownHubController implements TownHubSurface {
 
     let vx = 0;
     let vy = 0;
-    if (this.state.pressed.has("w") || this.state.pressed.has("arrowup")) vy -= 1;
-    if (this.state.pressed.has("s") || this.state.pressed.has("arrowdown")) vy += 1;
-    if (this.state.pressed.has("a") || this.state.pressed.has("arrowleft")) vx -= 1;
-    if (this.state.pressed.has("d") || this.state.pressed.has("arrowright")) vx += 1;
+    if (isMoveUpPressed(this.state)) vy -= 1;
+    if (isMoveDownPressed(this.state)) vy += 1;
+    if (isMoveLeftPressed(this.state)) vx -= 1;
+    if (isMoveRightPressed(this.state)) vx += 1;
 
     const manualInput = vx !== 0 || vy !== 0;
-    const shiftHeld = this.state.pressed.has("shift");
+    const paceModified = isPaceModified(this.state);
     const autoWalking = !manualInput && this.subPath.length > 0;
-    const sprinting = autoWalking ? true : this.state.autoRun ? !shiftHeld : shiftHeld;
+    const sprinting = autoWalking ? true : this.state.autoRun ? !paceModified : paceModified;
     const speed = sprinting ? 114 : 84;
     let moving = false;
 
@@ -2370,7 +2764,7 @@ export class TownHubController implements TownHubSurface {
       const fromY = this.scene.tileY;
       moving = this.movePlayerSmooth(dx, dy);
       const { tileX, tileY } = this.scene;
-      if (tileX !== fromX || tileY !== fromY) {
+      if (!this.isMarketHub && (tileX !== fromX || tileY !== fromY)) {
         const stage = this.state.runtime?.stageContext;
         const gates = this.meta.stagePoints;
         if (stage?.hasNext && crossedGate(gates.exit, FIXED_HUB_GATES.exit, fromX, fromY, tileX, tileY)) {
@@ -2427,9 +2821,10 @@ export class TownHubController implements TownHubSurface {
     }
 
     const row = DIR_ROWS[this.scene.direction] ?? 0;
+    const walkPrefix = this.scene.playerVisuals?.walkAnimPrefix ?? "chara_0_walk_";
     if (moving) {
       this.scene.player.anims.timeScale = sprinting ? 1.25 : 1;
-      this.scene.player.play(`chara_0_walk_${row}`, true);
+      this.scene.player.play(`${walkPrefix}${row}`, true);
       if (time > this.dustNext) {
         this.dustNext = time + (sprinting ? 140 : 210);
         this.spawnDustPuff(this.scene.player.x, this.scene.player.y - 1);
@@ -2447,7 +2842,7 @@ export class TownHubController implements TownHubSurface {
     } else {
       this.scene.player.anims.timeScale = 1;
       this.scene.player.anims.stop();
-      this.scene.player.setFrame(row * 3 + 1);
+      this.setPlayerFrame(row * 3 + 1);
     }
 
     setDepthIfChanged(this.scene.player, this.scene.player.y);
@@ -2460,6 +2855,7 @@ export class TownHubController implements TownHubSurface {
       }
       setDepthIfChanged(shadow, this.scene.player.y - 0.1);
     }
+    this.scene.playerVisuals?.update(dt * 1000);
   }
 
   private onPathArrived() {
@@ -2517,7 +2913,7 @@ export class TownHubController implements TownHubSurface {
         if (d.timer >= 65) {
           d.timer = 0;
           d.frame += d.frame < targetFrame ? 1 : -1;
-          d.sprite.setFrame(d.frame);
+          d.sprite.setFrame(d.frameOf(d.frame));
         }
       }
       const targetGlow = d.frame > 0 ? (d.frame / 3) * (0.28 + lampGlow * 0.45) : 0;
@@ -2531,13 +2927,13 @@ export class TownHubController implements TownHubSurface {
       if (pDist < 22) {
         v.sprite.anims.stop();
         const row = this.dirRowToward(v.x, v.y, this.scene.player.x, this.scene.player.y);
-        v.sprite.setFrame(row * 3 + 1);
+        v.sprite.setFrame(v.frameOf(row * 3 + 1));
         continue;
       }
       if (v.pauseMs > 0) {
         v.pauseMs -= delta;
         v.sprite.anims.stop();
-        v.sprite.setFrame(v.curRow * 3 + 1);
+        v.sprite.setFrame(v.frameOf(v.curRow * 3 + 1));
         continue;
       }
       const wp = v.waypoints[v.wpIdx]!;
@@ -2584,7 +2980,7 @@ export class TownHubController implements TownHubSurface {
               a.peckTimer = 950 + Math.random() * 1450;
               if (Math.random() < 0.55) {
                 a.facingLeft = !a.facingLeft;
-                a.sprite.setFrame(birdStandingFrame(a.colorIdx, a.facingLeft));
+                a.sprite.setFrame(a.frameOf(birdStandingFrame(a.colorIdx, a.facingLeft)));
               } else {
                 a.hopMs = 160;
               }
@@ -2622,7 +3018,10 @@ export class TownHubController implements TownHubSurface {
             a.endX = snapped ? snapped.x * TILE + 8 : a.homeX;
             a.endY = snapped ? snapped.y * TILE + 10 : a.homeY;
             const flyRow = this.dirRowToward(a.startX, a.startY, a.endX, a.endY);
-            a.sprite.setTexture(a.spriteKey);
+            const flyRef = resolveSheetSprite(this.scene, a.spriteKey);
+            if (flyRef) {
+              a.sprite.setTexture(flyRef.key, flyRef.frameOf(flyRow * 3 + 1));
+            }
             a.sprite.play(`${a.spriteKey}_move_${flyRow}`, true);
             this.state.sfx.playBirdFlap();
           }
@@ -2635,7 +3034,14 @@ export class TownHubController implements TownHubSurface {
             a.cooldownMs = 2600;
             a.facingLeft = a.endX < a.startX;
             a.sprite.anims.stop();
-            a.sprite.setTexture("bird_standing", birdStandingFrame(a.colorIdx, a.facingLeft));
+            const standRef = resolveSheetSprite(this.scene, "bird_standing");
+            if (standRef) {
+              a.frameOf = standRef.frameOf;
+              a.sprite.setTexture(
+                standRef.key,
+                standRef.frameOf(birdStandingFrame(a.colorIdx, a.facingLeft)),
+              );
+            }
             a.sprite.setPosition(a.x, a.y);
             setDepthIfChanged(a.sprite, a.y);
             a.shadow
@@ -2663,7 +3069,10 @@ export class TownHubController implements TownHubSurface {
         if (a.awakeMs > 0) {
           a.awakeMs -= delta;
           if (a.awakeMs <= 0) {
-            a.sprite.setTexture("cat_extra", 0);
+            const sleepRef = resolveSheetSprite(this.scene, "cat_extra");
+            if (sleepRef) {
+              a.sprite.setTexture(sleepRef.key, sleepRef.frameOf(0));
+            }
             a.sprite.setScale(1, 1);
           }
         } else if (!this.state.reducedMotion) {
@@ -2707,7 +3116,7 @@ export class TownHubController implements TownHubSurface {
             this.scene.player.x,
             this.scene.player.y,
           );
-          a.sprite.setFrame(row * 3 + 1);
+          a.sprite.setFrame(a.frameOf(row * 3 + 1));
         }
       } else {
         const dx = a.targetX - a.sprite.x;
@@ -2719,7 +3128,7 @@ export class TownHubController implements TownHubSurface {
           a.state = "idle";
           a.timerMs = 1600 + Math.random() * 2600;
           a.sprite.anims.stop();
-          a.sprite.setFrame(a.curRow * 3 + 1);
+          a.sprite.setFrame(a.frameOf(a.curRow * 3 + 1));
         } else {
           const nx = a.sprite.x + (dx / dist) * step;
           const ny = a.sprite.y + (dy / dist) * step;
@@ -2729,7 +3138,7 @@ export class TownHubController implements TownHubSurface {
             a.state = "idle";
             a.timerMs = 1200;
             a.sprite.anims.stop();
-            a.sprite.setFrame(a.curRow * 3 + 1);
+            a.sprite.setFrame(a.frameOf(a.curRow * 3 + 1));
           }
         }
         setDepthIfChanged(a.sprite, a.sprite.y);
@@ -2747,16 +3156,19 @@ export class TownHubController implements TownHubSurface {
       const flick = this.state.reducedMotion
         ? 1
         : 1 - l.flicker + l.flicker * (0.5 + 0.5 * Math.sin(time * 0.0048 + l.phase));
-      l.pool.setAlpha(l.alpha * base * flick);
-      l.core.setAlpha(Math.min(0.42, l.alpha * 0.42) * base * flick);
+      const intensity = base * flick;
+      l.pool.setAlpha(l.poolAlphaScale * intensity);
+      for (const em of l.emitters) {
+        em.image.setAlpha(em.alphaScale * intensity);
+      }
     }
 
     for (const wg of this.windowGlows) {
       const wFlick = this.state.reducedMotion ? 1 : 0.94 + 0.06 * Math.sin(time * 0.003 + wg.phase);
       const wAlpha = atm.windowGlow * wFlick;
-      wg.pane.setFillStyle(0xffcb66, wAlpha * 0.92);
-      wg.inner.setFillStyle(0xfff2c6, wAlpha * 0.96);
-      wg.spill.setAlpha(wAlpha * 0.46);
+      wg.pane.setFillStyle(NIGHT_WINDOW_PANE_COLOR, wAlpha * 0.78);
+      wg.inner.setFillStyle(NIGHT_WINDOW_INNER_COLOR, wAlpha * 0.86);
+      wg.spill.setAlpha(wAlpha * 0.19);
     }
 
     const wg = this.waterGlintGraphics;
@@ -2912,7 +3324,7 @@ export class TownHubController implements TownHubSurface {
   }
 
   private updateDistrict() {
-    let best = "青松学镇";
+    let best = this.isMarketHub ? "松荫集" : "青松学镇";
     let bestD = Number.POSITIVE_INFINITY;
     for (const d of this.meta.districts) {
       const dist = Math.hypot(this.scene.player.x - d.x, this.scene.player.y - d.y);

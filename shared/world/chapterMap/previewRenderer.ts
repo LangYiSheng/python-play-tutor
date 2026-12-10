@@ -2,9 +2,27 @@ import {
   SRW_ATLAS_MANIFEST_URL,
   withWorldAssetVersion,
 } from "../srwAssets.config";
+import {
+  clearSharedWorldImageCache,
+  loadSharedWorldImage,
+  loadSharedWorldImagesBounded,
+  resolveSharedDrawable,
+  type ResolvedDrawableRect,
+} from "../worldAtlas";
+import {
+  collectDoubleLampProps,
+  computeShadowCutouts,
+  isDoubleHeadedLamp,
+  NIGHT_BASE_VEIL_RGBA,
+  NIGHT_SHADOW_CUTOUT_ALPHA,
+  resolveLightRenderSpec,
+  type NightLightInput,
+  type NightWindowInput,
+} from "./nightLighting";
 import type {
   AtlasManifestLike,
   ChapterMapBounds,
+  ChapterTownMeta,
   GeneratedTiledMap,
 } from "./types";
 
@@ -14,7 +32,7 @@ const TOWN_HUB_META_URL = "/assets/maps/town_hub_meta.json";
 
 export interface ChapterMapPreviewOptions {
   tiledMap: GeneratedTiledMap;
-  townMeta: Record<string, any>;
+  townMeta: ChapterTownMeta;
   manifest: AtlasManifestLike;
   timeOfDay?: "day" | "night";
   bounds?: ChapterMapBounds;
@@ -24,17 +42,15 @@ export interface ChapterMapPreviewOptions {
 
 export interface FixedTownHubPreviewData {
   tiledMap: GeneratedTiledMap;
-  townMeta: Record<string, any>;
+  townMeta: ChapterTownMeta;
 }
 
 const manifestCache = new Map<string, AtlasManifestLike>();
 const inFlightManifests = new Map<string, Promise<AtlasManifestLike>>();
 const fixedHubCache = new Map<string, FixedTownHubPreviewData>();
 const inFlightFixedHub = new Map<string, Promise<FixedTownHubPreviewData>>();
-const imageCache = new Map<string, HTMLImageElement>();
-const inFlightImages = new Map<string, Promise<HTMLImageElement>>();
 
-const MAX_IMAGE_CACHE = 220;
+const MAX_PREVIEW_CONCURRENCY = 6;
 
 function createAbortError(): DOMException {
   return new DOMException("章节地图预览已取消", "AbortError");
@@ -59,23 +75,12 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
-function touchImageLru(key: string, image: HTMLImageElement) {
-  if (imageCache.has(key)) imageCache.delete(key);
-  imageCache.set(key, image);
-  while (imageCache.size > MAX_IMAGE_CACHE) {
-    const oldest = imageCache.keys().next().value;
-    if (oldest === undefined) break;
-    imageCache.delete(oldest);
-  }
-}
-
 export function clearChapterPreviewCache() {
   manifestCache.clear();
   inFlightManifests.clear();
   fixedHubCache.clear();
   inFlightFixedHub.clear();
-  imageCache.clear();
-  inFlightImages.clear();
+  clearSharedWorldImageCache();
 }
 
 export function loadChapterAtlasManifest(
@@ -123,7 +128,7 @@ export function loadFixedTownHubPreviewData(
       const [tiledMap, townMeta] = (await Promise.all([
         mapRes.json(),
         metaRes.json(),
-      ])) as [GeneratedTiledMap, Record<string, any>];
+      ])) as [GeneratedTiledMap, ChapterTownMeta];
       const data: FixedTownHubPreviewData = { tiledMap, townMeta };
       fixedHubCache.set(cacheKey, data);
       return data;
@@ -136,41 +141,15 @@ export function loadFixedTownHubPreviewData(
   return raceAbort(pending, signal);
 }
 
-function loadRawImage(url: string): Promise<HTMLImageElement> {
-  const cached = imageCache.get(url);
-  if (cached) {
-    touchImageLru(url, cached);
-    return Promise.resolve(cached);
-  }
-  const existing = inFlightImages.get(url);
-  if (existing) return existing;
-
-  const task = new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      img.onload = null;
-      img.onerror = null;
-      if (inFlightImages.get(url) === task) inFlightImages.delete(url);
-      touchImageLru(url, img);
-      resolve(img);
-    };
-    img.onerror = () => {
-      img.onload = null;
-      img.onerror = null;
-      if (inFlightImages.get(url) === task) inFlightImages.delete(url);
-      reject(new Error(`地图预览素材加载失败：${url}`));
-    };
-    img.src = url;
-  });
-  inFlightImages.set(url, task);
-  return task;
-}
-
 export function loadChapterPreviewImage(
   url: string,
   signal?: AbortSignal,
 ): Promise<HTMLImageElement> {
-  return raceAbort(loadRawImage(url), signal);
+  return loadSharedWorldImage(url, {
+    assetHref: (path) => path,
+    signal,
+    useAtlas: false,
+  });
 }
 
 /**
@@ -284,7 +263,7 @@ export function drawVerticalBridgeDeckAndRails(
 }
 
 function collectPreviewUrls(
-  townMeta: Record<string, any>,
+  townMeta: ChapterTownMeta,
   manifest: AtlasManifestLike,
   includeSurround: boolean,
 ): { required: string[]; optional: string[] } {
@@ -295,7 +274,7 @@ function collectPreviewUrls(
   if (manifest.waterAnim?.url) required.add(String(manifest.waterAnim.url));
 
   for (const b of townMeta.buildings ?? []) {
-    const houseUrl = manifest.houses?.[b.houseKey]?.url;
+    const houseUrl = b.houseKey ? manifest.houses?.[b.houseKey]?.url : undefined;
     if (houseUrl) optional.add(String(houseUrl));
     if (b.crestKey) {
       const crestUrl = manifest.props?.[b.crestKey]?.url;
@@ -315,6 +294,9 @@ function collectPreviewUrls(
   for (const a of townMeta.animProps ?? []) {
     const animUrl = manifest.anims?.[a.animKey]?.url;
     if (animUrl) optional.add(String(animUrl));
+  }
+  for (const cp of townMeta.customProps ?? []) {
+    if (cp.texture) optional.add(String(cp.texture));
   }
   if (includeSurround) {
     for (const st of townMeta.surroundTrees ?? []) {
@@ -352,33 +334,30 @@ export async function renderChapterMapPreview(
     bounds.x < 0 || bounds.y < 0 || bounds.x + bounds.width > W || bounds.y + bounds.height > H;
 
   const { required, optional } = collectPreviewUrls(townMeta, manifest, includeSurround);
-  const images = new Map<string, HTMLImageElement>();
-
-  await Promise.all([
-    ...required.map(async (rawUrl) => {
-      const img = await loadChapterPreviewImage(assetHref(rawUrl), signal);
-      images.set(rawUrl, img);
-    }),
-    ...optional.map(async (rawUrl) => {
-      try {
-        const img = await loadChapterPreviewImage(assetHref(rawUrl), signal);
-        images.set(rawUrl, img);
-      } catch (err) {
-        if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-          throw err;
-        }
-        // Gracefully skip missing decorative sprites rather than failing the whole preview.
-      }
-    }),
-  ]);
+  const requiredImages = await loadSharedWorldImagesBounded(required, {
+    assetHref,
+    signal,
+    concurrency: MAX_PREVIEW_CONCURRENCY,
+    ignoreErrors: false,
+  });
+  const optionalImages = await loadSharedWorldImagesBounded(optional, {
+    assetHref,
+    signal,
+    concurrency: MAX_PREVIEW_CONCURRENCY,
+    ignoreErrors: true,
+  });
+  const images = new Map<string, HTMLImageElement>(requiredImages);
+  for (const [key, img] of optionalImages) {
+    if (!images.has(key)) images.set(key, img);
+  }
 
   if (signal?.aborted) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const atlasImg = images.get(String(manifest.tileset?.url ?? ""));
-  const waterImg = images.get(String(manifest.waterAnim?.url ?? ""));
-  if (!atlasImg) throw new Error("小镇主图集未能加载。");
+  const atlasDrawable = resolveSharedDrawable(String(manifest.tileset?.url ?? ""), images);
+  const waterDrawable = resolveSharedDrawable(String(manifest.waterAnim?.url ?? ""), images);
+  if (!atlasDrawable) throw new Error("小镇主图集未能加载。");
 
   const cw = canvas.width || bounds.width * TILE;
   const ch = canvas.height || bounds.height * TILE;
@@ -399,9 +378,9 @@ export async function renderChapterMapPreview(
   const grassIdx = Number(manifest.tileset?.single?.grass ?? 0);
   const drawAtlasTile = (idx: number, dx: number, dy: number) => {
     ctx.drawImage(
-      atlasImg,
-      (idx % cols) * TILE,
-      Math.floor(idx / cols) * TILE,
+      atlasDrawable.image,
+      atlasDrawable.x + (idx % cols) * TILE,
+      atlasDrawable.y + Math.floor(idx / cols) * TILE,
       TILE,
       TILE,
       dx,
@@ -431,15 +410,15 @@ export async function renderChapterMapPreview(
 
   // 3. Static frame 0 water tiles
   const waterMaskMap = manifest.waterAnim?.masks;
-  if (waterImg && waterMaskMap) {
+  if (waterDrawable && waterMaskMap) {
     for (const wc of townMeta.waterAnimCells ?? []) {
       const col = waterMaskMap[wc.kind]?.[String(wc.mask)];
       if (col === undefined) continue;
       const row = wc.kind === "pool" ? 4 : 0;
       ctx.drawImage(
-        waterImg,
-        col * TILE,
-        row * TILE,
+        waterDrawable.image,
+        waterDrawable.x + col * TILE,
+        waterDrawable.y + row * TILE,
         TILE,
         TILE,
         wc.x * TILE,
@@ -503,6 +482,43 @@ export async function renderChapterMapPreview(
       ctx.fill();
     }
   }
+  const resolvedCustomProps: Array<{
+    drawable: ResolvedDrawableRect;
+    w: number;
+    h: number;
+    anchorX: number;
+    anchorY: number;
+    drawX: number;
+    drawY: number;
+    depth: number;
+  }> = [];
+  for (const cp of townMeta.customProps ?? []) {
+    const drawable = cp.texture ? resolveSharedDrawable(String(cp.texture), images) : null;
+    if (!drawable) continue;
+    const w = Number(cp.width) || drawable.w || TILE;
+    const h = Number(cp.height) || drawable.h || TILE;
+    const hasTile = typeof cp.tileX === "number" && typeof cp.tileY === "number";
+    const anchorX = hasTile ? Number(cp.tileX) * TILE + 8 : Number(cp.x ?? 0) + w / 2;
+    const anchorY = hasTile ? (Number(cp.tileY) + 1) * TILE : Number(cp.y ?? 0) + h;
+    const drawX = Math.round(anchorX - w / 2);
+    const drawY = Math.round(anchorY - h);
+    resolvedCustomProps.push({
+      drawable,
+      w,
+      h,
+      anchorX,
+      anchorY,
+      drawX,
+      drawY,
+      depth: Number(cp.depthY ?? drawY + h),
+    });
+  }
+  for (const cp of resolvedCustomProps) {
+    const rx = Math.max(8, Math.min(24, Math.round(cp.w * 0.42)));
+    ctx.beginPath();
+    ctx.ellipse(Math.round(cp.anchorX + 2), Math.round(cp.anchorY - 1), rx, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 7. Bridge decks & back rails
   for (const br of townMeta.bridges ?? []) {
@@ -552,33 +568,57 @@ export async function renderChapterMapPreview(
   if (includeSurround) {
     for (const st of townMeta.surroundTrees ?? []) {
       const pm = manifest.props?.[st.spriteKey];
-      const img = pm?.url ? images.get(String(pm.url)) : undefined;
-      if (!img) continue;
+      const drawable = pm?.url ? resolveSharedDrawable(String(pm.url), images) : null;
+      if (!drawable || !pm) continue;
+      const sw = drawable.w || pm.width;
+      const sh = drawable.h || pm.height;
       drawables.push({
         depth: st.y - 500,
         draw: () => {
-          ctx.drawImage(img, Math.round(st.x - pm.width / 2), Math.round(st.y - pm.height));
+          ctx.drawImage(
+            drawable.image,
+            drawable.x,
+            drawable.y,
+            sw,
+            sh,
+            Math.round(st.x - pm.width / 2),
+            Math.round(st.y - pm.height),
+            pm.width,
+            pm.height,
+          );
         },
       });
     }
   }
 
   for (const b of townMeta.buildings ?? []) {
-    const hm = manifest.houses?.[b.houseKey];
-    const img = hm?.url ? images.get(String(hm.url)) : undefined;
-    if (!img || !hm) continue;
+    const hm = b.houseKey ? manifest.houses?.[b.houseKey] : undefined;
+    const houseDrawable = hm?.url ? resolveSharedDrawable(String(hm.url), images) : null;
+    if (!houseDrawable || !hm) continue;
+    const hsw = houseDrawable.w || hm.width;
+    const hsh = houseDrawable.h || hm.height;
     drawables.push({
       depth: Number(b.spriteY),
       draw: () => {
-        ctx.drawImage(img, Math.round(b.spriteX - hm.width / 2), Math.round(b.spriteY - hm.height));
+        ctx.drawImage(
+          houseDrawable.image,
+          houseDrawable.x,
+          houseDrawable.y,
+          hsw,
+          hsh,
+          Math.round(b.spriteX - hm.width / 2),
+          Math.round(b.spriteY - hm.height),
+          hm.width,
+          hm.height,
+        );
         if (b.door?.doorKey) {
           const dm = manifest.doors?.[b.door.doorKey];
-          const doorImg = dm?.url ? images.get(String(dm.url)) : undefined;
-          if (doorImg && dm) {
+          const doorDrawable = dm?.url ? resolveSharedDrawable(String(dm.url), images) : null;
+          if (doorDrawable && dm) {
             ctx.drawImage(
-              doorImg,
-              0,
-              0,
+              doorDrawable.image,
+              doorDrawable.x,
+              doorDrawable.y,
               dm.frameWidth,
               dm.frameHeight,
               Math.round(b.door.x),
@@ -590,12 +630,20 @@ export async function renderChapterMapPreview(
         }
         if (b.crestKey) {
           const cm = manifest.props?.[b.crestKey];
-          const crestImg = cm?.url ? images.get(String(cm.url)) : undefined;
-          if (crestImg && cm) {
+          const crestDrawable = cm?.url ? resolveSharedDrawable(String(cm.url), images) : null;
+          if (crestDrawable && cm) {
+            const csw = crestDrawable.w || cm.width;
+            const csh = crestDrawable.h || cm.height;
             ctx.drawImage(
-              crestImg,
+              crestDrawable.image,
+              crestDrawable.x,
+              crestDrawable.y,
+              csw,
+              csh,
               Math.round(b.spriteX - cm.width / 2),
               Math.round(b.spriteY + (b.crestOffY ?? -30) - cm.height),
+              cm.width,
+              cm.height,
             );
           }
         }
@@ -615,12 +663,14 @@ export async function renderChapterMapPreview(
       continue;
     }
     const pm = manifest.props?.[p.spriteKey];
-    const img = pm?.url ? images.get(String(pm.url)) : undefined;
-    if (!img || !pm) continue;
+    const drawable = pm?.url ? resolveSharedDrawable(String(pm.url), images) : null;
+    if (!drawable || !pm) continue;
+    const sw = drawable.w || pm.width;
+    const sh = drawable.h || pm.height;
     drawables.push({
       depth: Number(p.depthY ?? p.y),
       draw: () => {
-        if (p.id === "teleport_shrine") {
+        if (p.id === "teleport_shrine" || p.id === "market_shrine") {
           const sy = p.y - 2;
           ctx.save();
           ctx.fillStyle = "rgba(53, 105, 103, 0.45)";
@@ -632,26 +682,36 @@ export async function renderChapterMapPreview(
           ctx.stroke();
           ctx.restore();
         }
-        ctx.drawImage(img, Math.round(p.x - pm.width / 2), Math.round(p.y - pm.height));
+        ctx.drawImage(
+          drawable.image,
+          drawable.x,
+          drawable.y,
+          sw,
+          sh,
+          Math.round(p.x - pm.width / 2),
+          Math.round(p.y - pm.height),
+          pm.width,
+          pm.height,
+        );
       },
     });
   }
 
   for (const a of townMeta.animProps ?? []) {
     const am = manifest.anims?.[a.animKey];
-    const img = am?.url ? images.get(String(am.url)) : undefined;
-    if (!img || !am) continue;
+    const drawable = am?.url ? resolveSharedDrawable(String(am.url), images) : null;
+    if (!drawable || !am) continue;
     const frameIndex = a.animKey === "campfire" ? 6 : 0;
     const amCols = Number(am.cols) || Math.max(1, Math.floor(am.width / am.frameWidth));
-    const sx = (frameIndex % amCols) * am.frameWidth;
-    const sy = Math.floor(frameIndex / amCols) * am.frameHeight;
+    const sx = drawable.x + (frameIndex % amCols) * am.frameWidth;
+    const sy = drawable.y + Math.floor(frameIndex / amCols) * am.frameHeight;
     drawables.push({
       depth: Number(a.depthY ?? a.y),
       draw: () => {
         ctx.save();
         if (a.kind === "water_fx") ctx.globalAlpha = 0.62;
         ctx.drawImage(
-          img,
+          drawable.image,
           sx,
           sy,
           am.frameWidth,
@@ -662,6 +722,27 @@ export async function renderChapterMapPreview(
           am.frameHeight,
         );
         ctx.restore();
+      },
+    });
+  }
+
+  for (const cp of resolvedCustomProps) {
+    drawables.push({
+      depth: cp.depth,
+      draw: () => {
+        const sw = cp.drawable.w || cp.w;
+        const sh = cp.drawable.h || cp.h;
+        ctx.drawImage(
+          cp.drawable.image,
+          cp.drawable.x,
+          cp.drawable.y,
+          sw,
+          sh,
+          cp.drawX,
+          cp.drawY,
+          cp.w,
+          cp.h,
+        );
       },
     });
   }
@@ -693,48 +774,147 @@ export async function renderChapterMapPreview(
   drawables.sort((a, b) => a.depth - b.depth);
   for (const item of drawables) item.draw();
 
-  // 9. Optional night lighting veil, warm glowing windows, and lamp/crystal glows
+  // 9. Optional night lighting: shared two-layer carved cutout + soft ground pools + crisp emitter cores
   if (timeOfDay === "night") {
-    ctx.fillStyle = "rgba(26, 47, 77, 0.50)";
-    ctx.fillRect(bounds.x * TILE, bounds.y * TILE, bounds.width * TILE, bounds.height * TILE);
-    ctx.fillStyle = "rgba(16, 32, 58, 0.08)";
-    ctx.fillRect(bounds.x * TILE, bounds.y * TILE, bounds.width * TILE, bounds.height * TILE);
+    const bx = bounds.x * TILE;
+    const by = bounds.y * TILE;
+    const bw = bounds.width * TILE;
+    const bh = bounds.height * TILE;
 
-    for (const b of townMeta.buildings ?? []) {
-      for (const win of b.windows ?? []) {
-        ctx.fillStyle = "rgba(255, 204, 102, 0.92)";
-        ctx.fillRect(win.x, win.y, win.w, win.h);
-        ctx.fillStyle = "rgba(255, 242, 198, 0.96)";
-        ctx.fillRect(win.x + 1, win.y + 1, Math.max(1, win.w - 2), Math.max(1, win.h - 2));
-        const cx = win.x + win.w / 2;
-        const cy = win.y + win.h / 2 + 2;
-        const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, 15);
-        grad.addColorStop(0, "rgba(255, 224, 145, 0.38)");
-        grad.addColorStop(1, "rgba(255, 224, 145, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(cx - 15, cy - 15, 30, 30);
+    const drawElliptical = (
+      x: number,
+      y: number,
+      rx: number,
+      ry: number,
+      stops: [number, string][],
+      blend: GlobalCompositeOperation = "screen",
+    ) => {
+      if (rx <= 0.5 || ry <= 0.5) return;
+      ctx.save();
+      ctx.globalCompositeOperation = blend;
+      ctx.translate(x, y);
+      if (rx !== ry) ctx.scale(1, ry / rx);
+      const grad = ctx.createRadialGradient(0, 0, 0.3, 0, 0, rx);
+      for (const [offset, color] of stops) grad.addColorStop(offset, color);
+      ctx.fillStyle = grad;
+      ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    };
+
+    const allWindows: NightWindowInput[] = (townMeta.buildings ?? []).flatMap(
+      (b: { windows?: NightWindowInput[] }) => b.windows ?? [],
+    );
+    const allLights: NightLightInput[] = townMeta.lights ?? [];
+
+    // Layer A: uniform moonlit base veil
+    ctx.fillStyle = NIGHT_BASE_VEIL_RGBA;
+    ctx.fillRect(bx, by, bw, bh);
+
+    // Layer B: carved shadow cutout lifted around lamps & windows
+    const cutoutCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
+    const cutoutScale = 0.5;
+    const vctx = cutoutCanvas ? cutoutCanvas.getContext("2d") : null;
+    if (cutoutCanvas && vctx) {
+      cutoutCanvas.width = Math.max(1, Math.ceil(bw * cutoutScale));
+      cutoutCanvas.height = Math.max(1, Math.ceil(bh * cutoutScale));
+      vctx.fillStyle = `rgba(14, 30, 62, ${NIGHT_SHADOW_CUTOUT_ALPHA})`;
+      vctx.fillRect(0, 0, cutoutCanvas.width, cutoutCanvas.height);
+      vctx.globalCompositeOperation = "destination-out";
+
+      const cutouts = computeShadowCutouts(allLights, allWindows);
+      for (const hole of cutouts.lights) {
+        const cx = (hole.x - bx) * cutoutScale;
+        const cy = (hole.y - by) * cutoutScale;
+        const r = Math.max(1, hole.radius * cutoutScale);
+        const grad = vctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.45, `rgba(0, 0, 0, ${hole.peak * 0.56})`);
+        grad.addColorStop(0.78, `rgba(0, 0, 0, ${hole.peak * 0.18})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        vctx.fillStyle = grad;
+        vctx.fillRect(cx - r, cy - r, r * 2, r * 2);
       }
+      for (const hole of cutouts.windows) {
+        const cx = (hole.x - bx) * cutoutScale;
+        const cy = (hole.y - by) * cutoutScale;
+        const r = Math.max(1, hole.radius * cutoutScale);
+        const grad = vctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
+        grad.addColorStop(0, `rgba(0, 0, 0, ${hole.peak})`);
+        grad.addColorStop(0.55, `rgba(0, 0, 0, ${hole.peak * 0.42})`);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        vctx.fillStyle = grad;
+        vctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      vctx.globalCompositeOperation = "source-over";
+      ctx.drawImage(cutoutCanvas, bx, by, bw, bh);
+    } else {
+      ctx.fillStyle = "rgba(14, 30, 62, 0.14)";
+      ctx.fillRect(bx, by, bw, bh);
     }
 
-    for (const l of townMeta.lights ?? []) {
-      const r = Number(l.radius) * 1.05;
-      const alpha = Math.min(0.85, Number(l.alpha ?? 0.6));
-      const grad = ctx.createRadialGradient(l.x, l.y, 1, l.x, l.y, r);
-      if (l.kind === "arcane") {
-        grad.addColorStop(0, `rgba(168, 238, 250, ${alpha * 0.72})`);
-        grad.addColorStop(0.45, `rgba(104, 208, 232, ${alpha * 0.30})`);
-        grad.addColorStop(1, "rgba(72, 168, 196, 0)");
-      } else if (l.kind === "fire") {
-        grad.addColorStop(0, `rgba(255, 206, 118, ${alpha * 0.80})`);
-        grad.addColorStop(0.45, `rgba(248, 152, 68, ${alpha * 0.36})`);
-        grad.addColorStop(1, "rgba(220, 110, 48, 0)");
-      } else {
-        grad.addColorStop(0, `rgba(255, 224, 145, ${alpha * 0.72})`);
-        grad.addColorStop(0.45, `rgba(255, 198, 102, ${alpha * 0.32})`);
-        grad.addColorStop(1, "rgba(242, 168, 72, 0)");
+    // Warm windows (amber glass + gentle sill spill)
+    for (const win of allWindows) {
+      ctx.fillStyle = "rgba(246, 194, 92, 0.78)";
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+      ctx.fillStyle = "rgba(255, 240, 190, 0.86)";
+      ctx.fillRect(win.x + 1, win.y + 1, Math.max(1, win.w - 2), Math.max(1, win.h - 2));
+      drawElliptical(win.x + win.w / 2, win.y + win.h / 2 + 2, 22, 22, [
+        [0, "rgba(255, 202, 108, 0.17)"],
+        [0.48, "rgba(242, 174, 78, 0.07)"],
+        [1, "rgba(242, 174, 78, 0)"],
+      ]);
+    }
+
+    const doubleLampProps = collectDoubleLampProps(townMeta.props);
+
+    // Wide soft ground pools + crisp physical emitter cores (shared spec with Phaser runtime)
+    for (const light of allLights) {
+      const spec = resolveLightRenderSpec(light, isDoubleHeadedLamp(light, doubleLampProps));
+      if (spec.intensity <= 0) continue;
+
+      const { pool } = spec;
+      const poolStops: [number, string][] =
+        pool.kind === "arcane"
+          ? [
+              [0, `rgba(62, 218, 255, ${pool.alphaScale * 0.92})`],
+              [0.42, `rgba(42, 186, 230, ${pool.alphaScale * 0.42})`],
+              [0.78, `rgba(32, 148, 198, ${pool.alphaScale * 0.11})`],
+              [1, "rgba(32, 148, 198, 0)"],
+            ]
+          : pool.kind === "fire"
+            ? [
+                [0, `rgba(255, 138, 38, ${pool.alphaScale * 0.92})`],
+                [0.42, `rgba(238, 102, 28, ${pool.alphaScale * 0.42})`],
+                [0.78, `rgba(204, 78, 22, ${pool.alphaScale * 0.13})`],
+                [1, "rgba(204, 78, 22, 0)"],
+              ]
+            : [
+                [0, `rgba(255, 186, 72, ${pool.alphaScale * 0.9})`],
+                [0.45, `rgba(244, 156, 52, ${pool.alphaScale * 0.4})`],
+                [0.78, `rgba(222, 132, 42, ${pool.alphaScale * 0.12})`],
+                [1, "rgba(222, 132, 42, 0)"],
+              ];
+      drawElliptical(pool.x, pool.y, pool.radius, pool.radius, poolStops, "screen");
+
+      for (const em of spec.emitters) {
+        if (em.alphaScale <= 0) continue;
+        const [r, g, b] = em.rgb;
+        const peak = em.alphaScale * (em.role === "core" ? 0.94 : 0.92);
+        const midStop = em.role === "core" ? 0.55 : 0.5;
+        const mid = em.alphaScale * (em.role === "core" ? 0.42 : 0.4);
+        drawElliptical(
+          em.x,
+          em.y,
+          em.rx,
+          em.ry,
+          [
+            [0, `rgba(${r}, ${g}, ${b}, ${peak})`],
+            [midStop, `rgba(${r}, ${g}, ${b}, ${mid})`],
+            [1, `rgba(${r}, ${g}, ${b}, 0)`],
+          ],
+          em.blend,
+        );
       }
-      ctx.fillStyle = grad;
-      ctx.fillRect(l.x - r, l.y - r, r * 2, r * 2);
     }
   }
 

@@ -149,7 +149,8 @@ ExperienceCheckpoint 按用户和班级保存地图位置与界面状态。恢�
 | `frontend/src/features/practice/` | 练习工作区、题卡、编程三卡片、Monaco、公开样例运行、输出差异与整卷草稿队列集中在练习模块。练习提交以浏览器公开样例回传记录完成，测验由 API/隔离判题服务提供评分证据；普通试运行不产生进度。 |
 | `frontend/scripts/generate-python-completions.py`、`frontend/public/python-completions/` | 维护期从 Python 标准库生成 manifest 和按模块 JSON（成员、签名、首行说明），编辑器输入 `模块.` 时懒加载；不手写成员表，不执行学生代码，不引入语言服务器。 |
 | `frontend/src/features/assistant/`、`support/` | 助教消息/Markdown 与学习目标/目录/分栏各有归属；共用的当前题目和阅读状态契约继续留在 shared，避免学习与练习互相依赖页面。 |
-| `frontend/src/game/world/` | assets、render、interactions、environment、keyboard、scene 分别拥有资源、地图人物绘制、互动与门户、环境与光照、输入、场景生命周期；`atmosphere` 只做纯光照与天气计算，`effects` 拥有阴影、光晕、目标光环、路线、浮尘等视觉反馈；`game/adapters/world.ts` 保留唯一 Phaser.Game 与 Vue 回调边界。Phaser 层不导入 Vue 页面或会话 store。`flags` / `building_access` 变化只刷新门户标记与就近提示，不重建整张地图。 |
+| `frontend/src/game/world/` | assets、atlasRuntime、render、interactions、environment、keyboard、scene 分别拥有资源、合并图集帧解析、地图人物绘制、互动与门户、环境与光照、输入、场景生命周期；`atmosphere` 只做纯光照与天气计算，`effects` 拥有阴影、光晕、目标光环、路线、浮尘等视觉反馈；`game/adapters/world.ts` 保留唯一 Phaser.Game 与 Vue 回调边界。Phaser 层不导入 Vue 页面或会话 store。`flags` / `building_access` 变化只刷新门户标记与就近提示，不重建整张地图。 |
+| `shared/world/worldAtlas.ts`、`worldAtlases.json`、`scripts/build_world_atlases.py` | 将全部静态建筑/道具/光效、32 套角色表与动物/农夫/门/循环动画打包为 3 张紧凑图集（`world_props.png`、`world_characters.png`、`world_creatures.png`），供 Phaser、纯 2D 地图预览（`mapRender.ts` / `previewRenderer.ts`）与松荫集界面共用并统一 6 并发图像缓存；自定义 `/api/` 角色上传仍走独立鉴权流。主世界启动执行 L0 核心包加载（3 张图集 + 地形/水面 + 当前地图），首帧渲染后在空闲期静默预热 L1（`farming_source.png`、其余室内地图 JSON 与内置 WebP 立绘）；BGM 携带内容哈希且默认 `preload="none"`；重型学习运行时（Pyodide/Monaco/pdf.js）保持按需加载，鉴权课程媒体严格不落盘。全量静态像素与地图版本哈希随 `build_world_atlases.py --check` 校验，Nginx 对带 `?v=` 的 `/assets/pixel/` 与 `/assets/maps/` 开启 1 年 `immutable` 缓存与 `gzip_static`。 |
 
 ### 学生端媒体缓存
 

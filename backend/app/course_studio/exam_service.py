@@ -142,7 +142,7 @@ def _exam_responses(db: Session, user: User, instance_id: int, rows: Iterable[Co
                   for q in variant.get("questions", []) if q.get("sourceId")}
     key = func.coalesce(Question.stable_id, Question.id)
     visible = adapter.visible_query(Question, instance_id, user).with_only_columns(key, Question.id)
-    runtime_ids = {}
+    runtime_ids: dict[str, str] = {}
     for batch in batched(source_ids, 500):
         runtime_ids.update(db.execute(visible.where(key.in_(batch))).all())
     usage = question_usages(db, instance_id, user, runtime_ids.values())
@@ -150,7 +150,7 @@ def _exam_responses(db: Session, user: User, instance_id: int, rows: Iterable[Co
     for exam in exams:
         exam["variants"] = {
             name: {**variant, "questions": [
-                {**q, **usage.get(runtime_ids.get(q.get("sourceId")), missing)} for q in variant.get("questions", [])
+                {**q, **usage.get(runtime_ids.get(str(q.get("sourceId") or ""), ""), missing)} for q in variant.get("questions", [])
             ]} for name, variant in exam["variants"].items()
         }
     return exams
@@ -335,7 +335,7 @@ def _run_exam_fill_gaps(db: Session, job: CourseStudioJob) -> dict[str, Any]:
         for idx, (ch, _, _) in enumerate(active_chapters):
             n = base + (1 if idx < rem else 0)
             if n > 0:
-                per_chapter_counts[ch.id][qtype] = min(exercises_engine.MAX_PER_TYPE, int(math.ceil(n)))
+                per_chapter_counts[ch.id][qtype] = min(exercises_engine.MAX_PER_TYPE, math.ceil(n))
 
     total_created, total_skipped = 0, 0
     notes: list[str] = []

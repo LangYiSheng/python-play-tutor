@@ -1,6 +1,5 @@
 """Resolve report visibility and historical course labels once per request."""
 from dataclasses import dataclass
-from typing import TypeVar
 
 from fastapi import HTTPException
 from sqlalchemy import Select, select
@@ -10,8 +9,6 @@ from app.models import Chapter, Classroom, Material, MaterialChapter, TownPrevie
 
 from .analytics_contracts import ChapterItem, Page, RoomItem, RoomScopeName, ScopeEcho
 
-T = TypeVar("T")
-
 
 def formal_students() -> Select[int]:
     return select(User.id).where(
@@ -20,7 +17,7 @@ def formal_students() -> Select[int]:
     )
 
 
-def paginate(items: list[T], page: int, size: int) -> Page[T]:
+def paginate[T](items: list[T], page: int, size: int) -> Page[T]:
     start = (page - 1) * size
     return {"total": len(items), "page": page, "size": size, "items": items[start : start + size]}
 
@@ -132,14 +129,13 @@ def course_scope(
         chapters[cid] = {"id": cid, "title": title, "order_index": order}
         if deleted_at is None:
             current_chapters.add(cid)
-    materials = {
-        mid: title
-        for mid, title in db.execute(
+    materials: dict[int, str] = dict(
+        db.execute(
             select(Material.id, Material.title)
             .where(Material.course_instance_id == course_id)
             .execution_options(include_deleted=True)
-        )
-    }
+        ).all()
+    )
     material_chapters: dict[int, list[int]] = {}
     if materials:
         for mid, cid in db.execute(

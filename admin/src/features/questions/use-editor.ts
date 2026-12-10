@@ -5,12 +5,11 @@ import { courseStudioApi } from "@/lib/course-studio-api";
 import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
 import type { AssessmentAmendmentSummary, Question } from "@/lib/types";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Case, type CodingType, type QuestionUsage } from "./types";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { Case, CodingType, QuestionUsage } from "./types";
 import { editorPayload, questionEditors, type EditorAnswer } from "./editor-registry";
 import {
   readCodingType,
-  readCodingUsage,
   readQuestionUsage,
   readReferenceSolution,
 } from "../../../../shared/codingQuestions";
@@ -74,7 +73,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     };
   }, [courseId]);
 
-  function edit(q: Question | null) {
+  const edit = useCallback((q: Question | null) => {
     if (activeSave.current) return;
     setEditing(q);
     setId(q?.id ?? newId("question"));
@@ -96,9 +95,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setUsage(
       q?.kind === "interactive"
         ? "both"
-        : q?.kind === "python"
-          ? readCodingUsage(q?.source)
-          : readQuestionUsage(q?.source),
+        : readQuestionUsage(q?.source),
     );
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
@@ -151,7 +148,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     aiEpoch.current += 1;
     setDirty(false);
     setOpen(true);
-  }
+  }, []);
 
   const canAiEdit = Boolean(editing && editing.kind === kind && AI_EDITABLE_KINDS.has(kind));
 
@@ -244,8 +241,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
       if (kind !== "interactive") {
-        const effectiveUsage = kind === "python" && usage === "inserted_page" ? "both" : usage;
-        if (effectiveUsage !== "both") source.usage = effectiveUsage;
+        if (usage === "assessment") source.usage = "assessment";
         else delete source.usage;
       } else {
         delete source.usage;

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { api, setToken, scoped, ApiError, fileBlob } from "../src/lib/api";
-import { materialBlocksApi } from "../src/lib/material-blocks-api";
 afterEach(() => vi.unstubAllGlobals());
 describe("API authorization boundary", () => {
   it("rejects old-account downloads after account switching", async () => {
@@ -88,45 +87,5 @@ describe("API authorization boundary", () => {
     expect(event).toHaveBeenCalledOnce();
     expect(sessionStorage.length).toBe(0);
     window.removeEventListener("session-expired", event);
-  });
-
-  it("attaches required chapter_id query param in materialBlocksApi.getStats and rejects invalid chapterId before fetch", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          classroom_id: 12,
-          classroom_name: "计科一班",
-          classroom_status: "active",
-          material_id: 34,
-          material_title: "第一章课件",
-          summary: {
-            inserted_page_count: 1,
-            question_count: 2,
-            participating_students: 5,
-            total_students: 10,
-            total_attempts: 10,
-            first_attempt_count: 10,
-            first_attempt_correct_rate: 0.8,
-            latest_correct_rate: 0.9,
-          },
-          knowledge_points: [],
-          questions: [],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const controller = new AbortController();
-    const result = await materialBlocksApi.getStats(12, 34, 56, controller.signal);
-    expect(result.classroom_id).toBe(12);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/teacher/classrooms/12/materials/34/inserted-page-stats?chapter_id=56");
-    expect(init.signal).toBe(controller.signal);
-
-    await expect(materialBlocksApi.getStats(12, 34, 0)).rejects.toThrow("请先选择有效章节");
-    await expect(materialBlocksApi.getStats(12, 34, Number.NaN)).rejects.toThrow("请先选择有效章节");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

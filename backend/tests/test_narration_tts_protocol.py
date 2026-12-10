@@ -262,7 +262,7 @@ def test_dashscope_rejects_a_format_or_speed_it_cannot_use(monkeypatch):
         tts.synthesize("x")
     monkeypatch.setenv("REBORN_TTS_FORMAT", "mp3")
     monkeypatch.setenv("REBORN_TTS_SPEED", "3")
-    with pytest.raises(tts.SpeechFailed, match="0.5–2"):
+    with pytest.raises(tts.SpeechFailed, match=r"0\.5–2"):
         tts.synthesize("x")
 
 
@@ -270,6 +270,8 @@ def test_endpoint_accepts_a_full_dashscope_url():
     root = "https://workspace.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
     assert tts.endpoint(root, "/api/v1/services/audio/tts/SpeechSynthesizer") == root
     assert tts.endpoint("  https://workspace.cn-beijing.maas.aliyuncs.com  ", "/api/v1/services/audio/tts/SpeechSynthesizer") == root
+    for base in ("https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/tools/tts/"):
+        assert tts.endpoint(base, "/v1/tools/tts") == "https://api.deepseek.com/v1/tools/tts"
 
 
 def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monkeypatch):
@@ -395,7 +397,7 @@ def test_dashscope_audio_download_blocks_ssrf_urls(monkeypatch, bad_url):
         "speed": 1.0,
         "timeout": 30,
     }
-    with pytest.raises(tts.SpeechFailed, match="不安全|本机或内网"):
+    with pytest.raises(tts.SpeechFailed, match=r"不安全|本机或内网"):
         tts.synthesize("测试 SSRF 拦截", settings_override=base)
     assert get_called is False
 
@@ -438,5 +440,5 @@ def test_dashscope_audio_download_blocks_unsafe_redirect(monkeypatch):
         "speed": 1.0,
         "timeout": 30,
     }
-    with pytest.raises(tts.SpeechFailed, match="不安全|本机或内网"):
+    with pytest.raises(tts.SpeechFailed, match=r"不安全|本机或内网"):
         tts.synthesize("测试重定向拦截", settings_override=base)

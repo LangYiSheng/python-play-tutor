@@ -34,11 +34,27 @@ const actionLabels = { rename: "修改姓名", reset: "重置密码", disable: "
 type AccountAction = keyof typeof actionLabels;
 type AccountEdit = { action: "create" } | { action: AccountAction; account: Account };
 
-export function Accounts({ role, onChanged }: { role: "teacher" | "student"; onChanged?: () => void }) {
-  return <AccountPage key={role} role={role} onChanged={onChanged} />;
+export function Accounts({
+  role,
+  embedded = false,
+  onChanged,
+}: {
+  role: "teacher" | "student";
+  embedded?: boolean;
+  onChanged?: () => void;
+}) {
+  return <AccountPage key={role} role={role} embedded={embedded} onChanged={onChanged} />;
 }
 
-function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChanged?: () => void }) {
+function AccountPage({
+  role,
+  embedded = false,
+  onChanged,
+}: {
+  role: "teacher" | "student";
+  embedded?: boolean;
+  onChanged?: () => void;
+}) {
   const teacher = role === "teacher";
   const numberLabel = teacher ? "工号" : "学号";
   const [query, setQuery] = useState("");
@@ -61,11 +77,17 @@ function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChang
   const params = new URLSearchParams({ role, q: committedQuery.trim(), page: String(effectivePage), size: String(size) });
   if (selectedClass !== "all") params.set("classroom_id", selectedClass);
   const accounts = useResource<AccountList>(`/admin/accounts?${params}`);
+  const createAction = teacher ? (
+    <Button onClick={() => setEditing({ action: "create" })}><Plus />创建教师</Button>
+  ) : (
+    <Button onClick={() => setAddingStudent(true)}><UserPlus />添加学生</Button>
+  );
   return <>
-    <PageHeader title={teacher ? "教师管理" : "学生管理"}>
-      {teacher ? <Button onClick={() => setEditing({ action: "create" })}><Plus />创建教师</Button>
-        : <Button onClick={() => setAddingStudent(true)}><UserPlus />添加学生</Button>}
-    </PageHeader>
+    {!embedded && (
+      <PageHeader title={teacher ? "教师管理" : "学生管理"}>
+        {createAction}
+      </PageHeader>
+    )}
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <div className="search">
         <Search size={16} aria-hidden="true" />
@@ -87,7 +109,11 @@ function AccountPage({ role, onChanged }: { role: "teacher" | "student"; onChang
         <option value="all">全部班级</option>
         {classes.data?.map(c => <option key={c.id} value={c.id}>{`${c.teacher_name} | ${c.name}${c.status === "archived" ? "（已归档）" : ""}`}</option>)}
       </SelectField>}
-    <span id="accounts-columns-0" className="ml-auto" /></div>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <span id="accounts-columns-0" />
+        {embedded && createAction}
+      </div>
+    </div>
     <ErrorNotice message={classes.error} />
     <ErrorNotice message={accounts.error} />
     {accounts.loading && <TableSkeleton />}

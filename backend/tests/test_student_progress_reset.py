@@ -187,6 +187,9 @@ def test_dev_stage_jump_warp_and_chapter_reset(dev_client, db, classroom, studen
     assert warp.json()["player"]["map_key"] == "library"
 
     # Reset single chapter 1 via experience endpoint clears dev override and returns to chapter 1
+    prefs = dev_client.patch("/api/student/preferences", headers=headers,
+                             json={"tutorial_versions_upsert": {"world_welcome": 1}, "tutorials_muted": True})
+    assert prefs.status_code == 200
     for invalid in ({}, {"chapter_ids": None}, {"chapter_ids": []}):
         response = dev_client.post("/api/dev/experience/reset-chapters", headers=headers, json={"classroom_id": cid, **invalid})
         assert response.status_code == 422
@@ -203,6 +206,7 @@ def test_dev_stage_jump_warp_and_chapter_reset(dev_client, db, classroom, studen
     world_after = dev_client.get(f"/api/world?classroom_id={cid}", headers=headers)
     assert world_after.json()["current_chapter_id"] == ch1.id
     assert world_after.json()["player"]["map_key"] == "town_hub"
+    assert dev_client.get("/api/student/preferences", headers=headers).json() == prefs.json()
 
 def test_retired_activity_pending_judgment_and_legacy_position(dev_client, classroom, student, db):
     from app.models import now

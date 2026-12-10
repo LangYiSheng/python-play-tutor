@@ -134,6 +134,7 @@ describe("public judge sample feedback", () => {
     };
     session.classroomId = 1;
     session.world = {
+      default_role: null,
       player: {
         map_key: "town_hub",
         tile_x: 22,
@@ -141,11 +142,11 @@ describe("public judge sample feedback", () => {
         direction: "down",
       },
       npcs: [],
-      quests: [],
       chapters: [],
       flags: [],
     };
     vi.spyOn(session, "activity").mockResolvedValue({id: "code-test",
+role: null,
 chapter_id: 179,
 title: "公开反馈测试",
 kind: "practice",
@@ -161,8 +162,7 @@ questions: [
           samples: [{ input: "", output: "hello" }],
 
         },
-      ],
-resources: []});
+      ]});
     const result: Submission & {
       feedback: Submission["feedback"] & { hidden_cases: string[] };
     } = {

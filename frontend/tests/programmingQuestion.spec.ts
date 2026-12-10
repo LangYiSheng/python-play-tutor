@@ -10,6 +10,11 @@ vi.mock("../src/features/practice/pythonRunner", () => ({
   sameOutput: (actual: string, expected: string) => actual.trimEnd() === expected,
 }));
 
+vi.mock("../src/features/practice/monaco", async () => {
+  const { createFakeMonacoModule } = await import("./helpers/mockMonaco");
+  return createFakeMonacoModule();
+});
+
 it("public runs never emit a formal submission, while explicit submit does", async () => {
   const wrapper = mount(PracticeQuestionCard, {
     props: { question: { id: "q", title: "Echo", kind: "python", prompt: "Print input", options: [],
@@ -218,7 +223,7 @@ it("shows only the centered prompt in results before execution and keeps cases a
   wrapper.unmount();
 });
 
-it("displays coding subtype badge, blocks tampered fill_code skeleton, and resets to starter_code", async () => {
+it("displays coding subtype badge, uses single gentle recovery for broken fill draft, and allows normal slot syntax errors through to Python", async () => {
   vi.mocked(runPython).mockReset().mockResolvedValue({ stdout: "4\n", stderr: "" });
   const starter = "x = int(input())\n# === 填空区 1 开始 ===\ny = 0\n# === 填空区 1 结束 ===\nprint(y)\n";
   const wrapper = mount(PracticeQuestionCard, {
@@ -239,19 +244,41 @@ it("displays coding subtype badge, blocks tampered fill_code skeleton, and reset
     },
     global: { stubs: { CodeEditor: true } },
   });
+  await flushPromises();
   expect(wrapper.text()).toContain("程序填空");
   expect(wrapper.get(".coding-badges .question-kind[data-difficulty]").text()).toBe("难");
-  expect(wrapper.get(".coding-skeleton-alert").text()).toContain("填空区");
+  // Red alert bar is suppressed in slot workbench mode; FillCodeWorkbench renders the single recovery card.
+  await vi.waitFor(() => {
+    expect(wrapper.find(".fill-corrupted-card").exists()).toBe(true);
+  });
+  expect(wrapper.find(".coding-skeleton-alert").exists()).toBe(false);
 
   await wrapper.findAll("button").find(b => b.text() === "运行公开样例")!.trigger("click");
   await flushPromises();
   expect(runPython).not.toHaveBeenCalled();
+  expect(wrapper.text()).not.toContain("# === 填空区");
 
   await wrapper.findAll("button").find(b => b.text() === "提交代码")!.trigger("click");
   expect(wrapper.emitted("submit")).toBeUndefined();
 
-  await wrapper.get(".coding-reset-inline").trigger("click");
+  await wrapper.get(".fill-corrupted-actions .fill-bar-btn--primary").trigger("click");
   expect(wrapper.emitted("update:code")?.at(-1)).toEqual([starter]);
+
+  // Valid slot draft with a normal Python syntax error inside the slot runs directly without broken-slot interception,
+  // while formal submit runs validateFillSubmission so unclosed brackets crossing the boundary are caught client-side.
+  const syntaxErrDraft =
+    "x = int(input())\n# === 填空区 1 开始 ===\ny = (x * 2\n# === 填空区 1 结束 ===\nprint(y)\n";
+  await wrapper.setProps({ code: syntaxErrDraft });
+  vi.mocked(runPython).mockResolvedValueOnce({ stdout: "", stderr: "SyntaxError: '(' was never closed" });
+  await wrapper.findAll("button").find(b => b.text() === "运行公开样例")!.trigger("click");
+  await flushPromises();
+  expect(runPython).toHaveBeenCalledTimes(1);
+  expect(wrapper.find(".coding-skeleton-alert").exists()).toBe(false);
+
+  await wrapper.findAll("button").find(b => b.text() === "提交代码")!.trigger("click");
+  await flushPromises();
+  expect(wrapper.emitted("submit")).toBeUndefined();
+  expect(wrapper.text()).toContain("未闭合的括号");
   wrapper.unmount();
 });
 

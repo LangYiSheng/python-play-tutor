@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
+from ..coding_questions import normalize_question_usage
 from ..models import (
     Chapter,
     KnowledgePoint,
@@ -115,7 +116,8 @@ def chapter_knowledge_catalog(
         if isinstance(studio_meta, dict):
             sec_label = str(studio_meta.get("section") or "").strip() or knowledge_engine.WHOLE_CHAPTER
             brief = str(studio_meta.get("brief") or "").strip()
-            for src in studio_meta.get("sources") if isinstance(studio_meta.get("sources"), list) else []:
+            raw_srcs = studio_meta.get("sources")
+            for src in raw_srcs if isinstance(raw_srcs, list) else []:
                 if not isinstance(src, dict):
                     continue
                 mid = materials.get(str(src.get("material_stable_id") or ""))
@@ -141,7 +143,7 @@ def enqueue_generate_exercises(
     counts: dict[str, int] | None = None,
     point_quotas: list[dict[str, Any]] | None = None,
     difficulty: str = "balanced",
-    usage: Literal["both", "practice", "assessment"] = "both",
+    usage: Literal["both", "assessment"] = "both",
 ) -> CourseStudioJob:
     """Validate chapter inputs and enqueue async objective question generation."""
     course = own_course(db, user, course_id, exclusive=True)
@@ -189,7 +191,7 @@ def enqueue_generate_exercises(
             "counts": counts,
             "point_quotas": point_quotas,
             "difficulty": difficulty,
-            "usage": usage,
+            "usage": normalize_question_usage(usage),
             "owner_filter_id": owner_filter,
         },
         total=1,
@@ -321,7 +323,7 @@ def _run_exercises_generate(db: Session, job: CourseStudioJob) -> dict[str, Any]
     skipped_total = 0
     batch_persisted = False
     progress_state = {"done": 0, "total": 1}
-    usage = str(payload.get("usage") or "both")
+    usage = normalize_question_usage(payload.get("usage"))
 
     def _on_progress(d: int, t: int, msg: str) -> None:
         progress_state["done"] = d
@@ -531,7 +533,8 @@ def _overlay_current_editor_state(
     if reborn_kind in {"single_choice", "multiple_choice"}:
         if opts_list:
             merged["options"] = {chr(97 + idx): val for idx, val in enumerate(opts_list[:8])}
-        opt_map: dict[str, str] = merged.get("options") if isinstance(merged.get("options"), dict) else {}
+        raw_opt_map = merged.get("options")
+        opt_map: dict[str, str] = raw_opt_map if isinstance(raw_opt_map, dict) else {}
         if reborn_kind == "single_choice" and isinstance(raw_ans, str) and raw_ans.strip():
             ans_str = raw_ans.strip()
             matched = next((k for k, v in opt_map.items() if v == ans_str), "")
@@ -745,7 +748,7 @@ def enqueue_generate_coding_exercises(
             "material_id": material_id,
             "counts": counts,
             "difficulty": difficulty,
-            "usage": usage,
+            "usage": normalize_question_usage(usage),
             "knowledge_point_ids": list(knowledge_point_ids or []),
             "allowed_syntax_note": allowed_syntax_note.strip(),
             "enable_blind_solve": bool(enable_blind_solve),
@@ -894,7 +897,7 @@ def _run_coding_exercises_generate(db: Session, job: CourseStudioJob) -> dict[st
         counts=counts,
         chapter_label=chapter_label,
         difficulty=str(payload.get("difficulty") or "balanced"),
-        usage=str(payload.get("usage") or "both"),
+        usage=normalize_question_usage(payload.get("usage")),
         knowledge=catalog,
         focus_points=focus_points or None,
         existing_items=existing_items,

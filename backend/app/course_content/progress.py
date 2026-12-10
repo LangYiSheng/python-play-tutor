@@ -338,7 +338,7 @@ def student_assessments(db: Session, classroom_id: int, student_id: int, *, room
 
     sub_status_by_aid_qid_sid: dict[str, dict[tuple[str, str], str]] = {}
 
-    for sid, aid, qid, status, source, act_obj, ch_title, ch_order in sub_rows:
+    for sid, aid, qid, status, source, _act_obj, _ch_title, _ch_order in sub_rows:
         if source == "browser_practice":
             continue
         sub_status_by_aid_qid_sid.setdefault(aid, {})[(qid, sid)] = status

@@ -11,9 +11,30 @@ from dataclasses import dataclass
 from typing import Any
 
 CODING_TYPES = ("fill_code", "debug", "design")
-CODING_USAGES = ("both", "practice", "assessment")
-QUESTION_USAGES = ("both", "practice", "assessment", "inserted_page")
+CODING_USAGES = ("both", "assessment")
+QUESTION_USAGES = ("both", "assessment")
+LEGACY_GENERAL_USAGES = frozenset({"practice", "inserted_page"})
 FORBIDDEN_PUBLIC_SOURCE_KEYS = frozenset({"reference_solution", "alt_solution", "hidden_cases", "answer"})
+
+
+def normalize_question_usage(raw: Any) -> str:
+    """Normalize static question usage into canonical 'both' or 'assessment' (mapping legacy practice/inserted_page to 'both')."""
+    value = str(raw or "").strip()
+    if not value or value in LEGACY_GENERAL_USAGES:
+        return "both"
+    return value
+
+
+def normalize_question_source_usage(source: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy of source with legacy 'practice'/'inserted_page' usage stripped to canonical general ('both')."""
+    if not isinstance(source, dict) or "usage" not in source:
+        return source
+    raw = source.get("usage")
+    if raw is None or (isinstance(raw, str) and raw.strip() in {"", "both", *LEGACY_GENERAL_USAGES}):
+        cleaned = dict(source)
+        cleaned.pop("usage", None)
+        return cleaned
+    return source
 
 FILL_START_RE = re.compile(
     r"^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*开始[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$"
@@ -172,8 +193,10 @@ def validate_fill_submission(starter_code: str, submitted_code: str) -> list[str
 
 def extract_reference_solution(answer: Any) -> str:
     """Read private reference_solution stored inside QuestionSecret.answer, if any."""
-    if isinstance(answer, dict) and isinstance(answer.get("reference_solution"), str):
-        return answer["reference_solution"]
+    if isinstance(answer, dict):
+        solution = answer.get("reference_solution")
+        if isinstance(solution, str):
+            return solution
     return ""
 
 
@@ -396,12 +419,12 @@ def validate_coding_metadata(
         if coding_type not in CODING_TYPES:
             raise ValueError("编程形式必须为 fill_code、debug 或 design")
     if usage is not None:
+        if usage in LEGACY_GENERAL_USAGES:
+            usage = "both"
         if usage not in QUESTION_USAGES:
-            raise ValueError("教学用途必须为 both、practice、assessment 或 inserted_page")
-        if kind == "python" and usage == "inserted_page":
-            raise ValueError("编程题不能设为随堂专用")
-        if kind == "interactive" and usage in {"assessment", "inserted_page"}:
-            raise ValueError("交互练习题仅可用于练习活动，不能设为测验或随堂专用")
+            raise ValueError("教学用途必须为 both 或 assessment")
+        if kind == "interactive" and usage == "assessment":
+            raise ValueError("交互练习题仅可用于练习活动，不能设为测验专用")
 
     if kind != "python":
         return

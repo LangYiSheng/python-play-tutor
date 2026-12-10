@@ -6,7 +6,8 @@
 }
 .settings-nav-wrap {
   position: sticky;
-  top: 84px;
+  top: 0;
+  align-self: start;
 }
 .settings-layout .settings-nav {
   display: flex;

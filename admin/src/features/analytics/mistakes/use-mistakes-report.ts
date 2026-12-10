@@ -125,11 +125,12 @@ export function useMistakesReport({
     }
   }, [validFetched, fullScopeKey, courseId, tab, pointsCacheKey]);
 
+  const reloadResource = resource.reload;
   const reload = useCallback(() => {
     setCachedMap(null);
     setReloadVersion((v) => v + 1);
-    resource.reload();
-  }, [resource.reload]);
+    reloadResource();
+  }, [reloadResource]);
 
   const sameScopeFallback =
     lastSnapshot?.scope === fullScopeKey ? lastSnapshot.report : null;

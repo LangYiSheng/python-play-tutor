@@ -7,7 +7,7 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: {
-    baseURL: process.env.ADMIN_E2E_URL ?? "http://127.0.0.1:15234",
+    baseURL: process.env.ADMIN_E2E_URL ?? "http://127.0.0.1:15174",
     viewport: { width: 1920, height: 1080 },
     browserName: "chromium",
     channel: process.env.PLAYWRIGHT_CHANNEL ?? "chromium",

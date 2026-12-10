@@ -1,4 +1,5 @@
 import type Phaser from "phaser";
+import { resolveSheetSprite, setSheetSpriteFrame } from "../atlasRuntime";
 import type { WorldSceneSurface } from "../types";
 import type { EnterPlan } from "./timeline";
 import type { ArrivalShape, Vec2 } from "./vectors";
@@ -55,6 +56,14 @@ export interface WalkHandle {
   finish(): void;
 }
 
+function playerSheetKey(scene: WorldSceneSurface): string {
+  return scene.playerVisuals?.textureKey ?? "chara_0";
+}
+
+function setPlayerFrameIndex(scene: WorldSceneSurface, frameIndex: number) {
+  setSheetSpriteFrame(scene, scene.player, playerSheetKey(scene), frameIndex);
+}
+
 export function walkOut(
   scene: WorldSceneSurface,
   vec: Vec2,
@@ -67,13 +76,19 @@ export function walkOut(
   }
   const startX = player.x;
   const startY = player.y;
-  const startFrame =
+  const fallbackIdx = rowForDirection(scene.direction) * 3 + 1;
+  const resolvedRef = scene.textures
+    ? resolveSheetSprite(scene, playerSheetKey(scene))
+    : null;
+  const startFrame: string | number =
     player.frame?.name !== undefined
       ? player.frame.name
-      : rowForDirection(scene.direction) * 3 + 1;
+      : resolvedRef
+        ? resolvedRef.frameOf(fallbackIdx)
+        : fallbackIdx;
   const row = rowForVec(vec);
   let stepIdx = 0;
-  player.setFrame?.(row * 3 + WALK_CYCLE[0]);
+  setPlayerFrameIndex(scene, row * 3 + WALK_CYCLE[0]);
 
   const tween = scene.tweens.add({
     targets: player,
@@ -85,7 +100,7 @@ export function walkOut(
       const nextIdx = Math.floor(t.elapsed / 90) % WALK_CYCLE.length;
       if (nextIdx !== stepIdx) {
         stepIdx = nextIdx;
-        player.setFrame?.(row * 3 + WALK_CYCLE[stepIdx]!);
+        setPlayerFrameIndex(scene, row * 3 + WALK_CYCLE[stepIdx]!);
       }
       syncDepthAndShadow(scene);
     },
@@ -134,7 +149,7 @@ export function stageAppear(
     scene.cameras?.main?.stopFollow?.();
     scene.cameras?.main?.centerOn?.(homeX, homeY - 10);
     player.setPosition?.(startX, startY);
-    player.setFrame?.(row * 3 + WALK_CYCLE[0]);
+    setPlayerFrameIndex(scene, row * 3 + WALK_CYCLE[0]);
     syncDepthAndShadow(scene);
 
     let tween: Phaser.Tweens.Tween | undefined;
@@ -154,7 +169,7 @@ export function stageAppear(
             const nextIdx = Math.floor(t.elapsed / 90) % WALK_CYCLE.length;
             if (nextIdx !== stepIdx) {
               stepIdx = nextIdx;
-              player.setFrame?.(row * 3 + WALK_CYCLE[stepIdx]!);
+              setPlayerFrameIndex(scene, row * 3 + WALK_CYCLE[stepIdx]!);
             }
             syncDepthAndShadow(scene);
           },
@@ -169,7 +184,7 @@ export function stageAppear(
         player.setPosition?.(homeX, homeY);
         player.setVisible?.(true);
         scene.playerShadow?.setVisible?.(true);
-        player.setFrame?.(finalFrame);
+        setPlayerFrameIndex(scene, finalFrame);
         syncDepthAndShadow(scene);
         if (!scene.indoor) followPlayer(scene);
       },
@@ -215,7 +230,7 @@ export function stageAppear(
         player.setPosition?.(homeX, homeY);
         player.setVisible?.(true);
         scene.playerShadow?.setVisible?.(true);
-        player.setFrame?.(finalFrame);
+        setPlayerFrameIndex(scene, finalFrame);
         syncDepthAndShadow(scene);
         if (!scene.indoor) followPlayer(scene);
       },

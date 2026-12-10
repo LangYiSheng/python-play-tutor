@@ -17,6 +17,7 @@ from ...coding_questions import (
     CODING_TYPES,
     CODING_USAGES,
     extract_fill_template,
+    normalize_question_usage,
     validate_fill_submission,
 )
 from . import exercises as exercises_engine
@@ -181,7 +182,7 @@ class GoJudgeCodingRunner:
                 resp = client.post("/run", json=payload)
                 resp.raise_for_status()
                 items = resp.json()
-        except Exception as exc:  # noqa: BLE001 -- surfaced cleanly as verification failure
+        except Exception as exc:
             elapsed = round((time.monotonic() - start) * 1000)
             return "infrastructure_error", "", f"go-judge 调用失败：{exc}", elapsed
 
@@ -190,7 +191,8 @@ class GoJudgeCodingRunner:
             return "infrastructure_error", "", "go-judge 响应格式异常", elapsed
         item = items[0]
         remote = str(item.get("status") or "")
-        files = item.get("files") if isinstance(item.get("files"), dict) else {}
+        raw_files = item.get("files")
+        files: dict[str, Any] = raw_files if isinstance(raw_files, dict) else {}
         stdout = str(files.get("stdout", ""))[:MAX_STDOUT_CHARS]
         stderr = str(files.get("stderr", ""))[:MAX_STDERR_CHARS]
         if remote == "Accepted" and item.get("exitStatus") == 0:
@@ -319,7 +321,7 @@ def normalize_coding_candidate(
         "title": title,
         "coding_type": coding_type,
         "difficulty": difficulty,
-        "usage": usage,
+        "usage": normalize_question_usage(usage),
         "prompt": prompt,
         "starter_code": starter_code,
         "reference_solution": reference_solution,
@@ -342,12 +344,14 @@ def validate_coding_item_static(item: dict[str, Any]) -> tuple[list[str], list[s
     prompt = str(item.get("prompt") or "").strip()
     coding_type = str(item.get("coding_type") or "")
     difficulty = str(item.get("difficulty") or "")
-    usage = str(item.get("usage") or "both")
+    usage = normalize_question_usage(item.get("usage"))
     starter = str(item.get("starter_code") or "")
     ref = str(item.get("reference_solution") or "")
     explanation = str(item.get("explanation") or "").strip()
-    samples = item.get("samples") if isinstance(item.get("samples"), list) else []
-    hidden = item.get("hidden_cases") if isinstance(item.get("hidden_cases"), list) else []
+    raw_samples = item.get("samples")
+    samples: list[dict[str, Any]] = raw_samples if isinstance(raw_samples, list) else []
+    raw_hidden = item.get("hidden_cases")
+    hidden: list[dict[str, Any]] = raw_hidden if isinstance(raw_hidden, list) else []
 
     if len(title) < 2:
         errors.append("题目标题过短或缺失")
@@ -859,7 +863,8 @@ def generate_coding_exercises_from_pages(
                         },
                     ]
                 else:
-                    messages = messages[:2] + [
+                    messages = [
+                        *messages[:2],
                         {"role": "assistant", "content": json.dumps(item, ensure_ascii=False)[:10_000]},
                         {
                             "role": "user",

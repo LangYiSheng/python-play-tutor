@@ -1,0 +1,55 @@
+"""Tim Peters' Zen of Python, with classroom examples for each scroll."""
+from typing import Any
+
+_VERSES = [
+    ("Beautiful is better than ugly.", "让代码的形状贴合它表达的意思。",
+     "left = right = 0\nleft = 3\nright = 8", "left, right = 3, 8"),
+    ("Explicit is better than implicit.", "读到调用处，就能看出你选了什么。",
+     "open('笔记.txt', 'w')", "open('笔记.txt', 'w', encoding='utf-8')"),
+    ("Simple is better than complex.", "一句现成的求和，就能说清一段循环的用意。",
+     "total = 0\nfor score in scores:\n    total += score", "total = sum(scores)"),
+    ("Complex is better than complicated.", "规则可以复杂，每一步仍可以讲清楚。",
+     "fee = max(0, weight - 3) * 2 + 5", "base_fee = 5\nextra_weight = max(0, weight - 3)\nfee = base_fee + extra_weight * 2"),
+    ("Flat is better than nested.", "先处理可以退出的情况，让后面的代码少缩进一层。",
+     "def greet(name):\n    if name:\n        print(name)", "def greet(name):\n    if not name:\n        return\n    print(name)"),
+    ("Sparse is better than dense.", "分行写，把每个动作留给读者看清。",
+     "a=1;b=2;print(a+b)", "a = 1\nb = 2\nprint(a + b)"),
+    ("Readability counts.", "名字应当让下一位读者认得出这个数。",
+     "v = d / t", "speed = distance / elapsed_time"),
+    ("Special cases aren't special enough to break the rules.", "即使只找到一个结果，也遵守函数返回列表的约定。",
+     "def matches(items):\n    return items[0] if len(items) == 1 else items",
+     "def matches(items):\n    return list(items)"),
+    ("Although practicality beats purity.", "手头的问题很小，一段直接的实现就够用。",
+     "class Greeter:\n    def greet(self, name):\n        return f'你好，{name}'",
+     "def greet(name):\n    return f'你好，{name}'"),
+    ("Errors should never pass silently.", "输入有误时，告诉填写的人哪里需要改。",
+     "try:\n    count = int(text)\nexcept ValueError:\n    pass",
+     "try:\n    count = int(text)\nexcept ValueError:\n    print('数量请填整数')"),
+    ("Unless explicitly silenced.", "确实可以忽略的异常，也要写明是哪一种。",
+     "try:\n    cache.unlink()\nexcept Exception:\n    pass",
+     "from contextlib import suppress\nwith suppress(FileNotFoundError):\n    cache.unlink()"),
+    ("In the face of ambiguity, refuse the temptation to guess.", "遇到两种可能的读法，请对方把格式写清楚。",
+     "month, day = text.split('/')  # 03/04 的顺序未约定",
+     "from datetime import date\nday = date.fromisoformat(input('日期（年-月-日）：'))"),
+    ("There should be one-- and preferably only one --obvious way to do it.", "表达同一个操作，选大家一眼能认出的写法。",
+     "for i in range(len(names)):\n    print(names[i])", "for name in names:\n    print(name)"),
+    ("Although that way may not be obvious at first unless you're Dutch.", "某些惯用法要学过才认得。比如 enumerate 可以一并给出序号和名字。",
+     "i = 1\nfor name in names:\n    print(i, name)\n    i += 1",
+     "for i, name in enumerate(names, start=1):\n    print(i, name)"),
+    ("Now is better than never.", "从今天能写、能跑的一小步开始。",
+     "def area(width, height):\n    pass  # 以后再写", "def area(width, height):\n    return width * height"),
+    ("Although never is often better than *right* now.", "条件还没核实的操作，可以先停下来。",
+     "save(score)", "if 0 <= score <= 100:\n    save(score)\nelse:\n    raise ValueError('分数超出范围')"),
+    ("If the implementation is hard to explain, it's a bad idea.", "如果讲不清一行的用意，试着换一种写法。",
+     "odd = bool(number & 1)", "odd = number % 2 != 0"),
+    ("If the implementation is easy to explain, it may be a good idea.", "能用一句话说明做法，往往说明思路清楚。",
+     "largest = sorted(scores)[-1]", "largest = max(scores)"),
+    ("Namespaces are one honking great idea -- let's do more of those!", "给名字带上出处，就能分清同名工具。",
+     "from math import *\nlength = sqrt(9)", "import math\nlength = math.sqrt(9)"),
+]
+
+ZEN_SCROLLS: list[dict[str, Any]] = [
+    dict(id=f"zen_{number:02}", name=f"Python 之禅 · 第 {number} 卷", price=25,
+         english=english, chinese=chinese, bad_code=bad, good_code=good)
+    for number, (english, chinese, bad, good) in enumerate(_VERSES, 1)
+]

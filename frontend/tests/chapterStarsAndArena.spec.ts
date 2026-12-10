@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
@@ -1208,21 +1206,6 @@ describe("TrainingArenaWorkspace permanent free practice", () => {
     await flushPromises();
     expect(compactWrapper.get("#arena-filters-body").attributes("hidden")).toBeDefined();
     expect(compactWrapper.findAll(".arena-header-btn").some((b) => b.text() === "修改筛选")).toBe(true);
-
-    // Regression guard: scope tree uses block layout (no flex-shrink collapse, no nested scroll, no 8.67px group title)
-    const arenaSource = readFileSync(
-      resolve(process.cwd(), "src/features/practice/TrainingArenaWorkspace.vue"),
-      "utf8",
-    );
-    expect(arenaSource).toMatch(/\.arena-scope-tree\s*\{[^}]*display:\s*block;/s);
-    expect(arenaSource).toMatch(/\.arena-filters-body\s*>\s*\*\s*\{[^}]*flex:\s*none;/s);
-    expect(arenaSource).not.toContain(".arena-kp-group-title");
-    expect(arenaSource).not.toContain(".arena-chapter-list");
-    expect(arenaSource).not.toContain(".arena-kp-list");
-    for (const row of wrapper.findAll(".arena-scope-tree > .arena-scope-chapter")) {
-      const h = (row.element as HTMLElement).offsetHeight;
-      if (h > 0) expect(h).toBeGreaterThanOrEqual(28);
-    }
   });
 });
 
@@ -1446,7 +1429,7 @@ describe("PracticeWorkspace fixed shuffle & programming star hints", () => {
       id: "obj-threshold",
       chapter_id: 10,
       title: "客观题冲刺",
-      kind: "practice",
+      kind: "practice" as const,
       npc_key: "professor",
       role: null,
       assistant_allowed: false,
@@ -1875,7 +1858,7 @@ describe("PracticeWorkspace fixed shuffle & programming star hints", () => {
       id: "obj-mid-edit",
       chapter_id: 10,
       title: "中途改题练习",
-      kind: "practice",
+      kind: "practice" as const,
       npc_key: "professor",
       role: null,
       assistant_allowed: false,

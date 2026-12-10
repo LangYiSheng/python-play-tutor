@@ -1,5 +1,5 @@
 """Chapter material tasks have separate requirements and foreground evidence."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import pytest
 
@@ -8,7 +8,7 @@ from conftest import make_material
 
 @pytest.fixture
 def clock(monkeypatch):
-    start = datetime(2026, 11, 15, tzinfo=timezone.utc)
+    start = datetime(2026, 11, 15, tzinfo=UTC)
     monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start)
 
     def advance(seconds):

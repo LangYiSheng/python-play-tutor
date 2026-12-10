@@ -32,8 +32,8 @@
       class="arena-workspace"
       tabindex="-1"
       aria-label="无限训练场"
-      :hidden="compact && assistantOpen && showAssistant"
-      :inert="compact && assistantOpen && showAssistant"
+      :hidden="mainPanelHidden"
+      :inert="mainPanelHidden"
     >
       <div class="arena-layout">
         <aside
@@ -246,6 +246,7 @@
             <button
               type="button"
               class="primary arena-start-btn"
+              data-tutorial-target="arena-start-btn"
               :disabled="loadingOptions || !chapterOptions.length || drawing || submitting || clearing"
               @click="startNewSession"
             >
@@ -277,6 +278,7 @@
                 <button
                   type="button"
                   class="town-secondary arena-header-next-btn"
+                  data-tutorial-target="arena-continue-btn"
                   :disabled="drawing || submitting || clearing"
                   @click="drawNextBatch"
                 >
@@ -532,6 +534,22 @@
           </div>
         </section>
       </div>
+      <TutorialSpotlight
+        module-id="arena_start"
+        target='[data-tutorial-target="arena-start-btn"]'
+        placement="top"
+        action-label="知道了"
+        :complete-on-target-click="true"
+        :active="!mainPanelHidden && !loadingOptions && !drawing && !sessionItems.length && chapterOptions.length > 0"
+      />
+      <TutorialSpotlight
+        module-id="arena_continue"
+        target='[data-tutorial-target="arena-continue-btn"]'
+        placement="bottom"
+        action-label="知道了"
+        :complete-on-target-click="true"
+        :active="!mainPanelHidden && !loadingOptions && !drawing && Boolean(arenaSession && sessionItems.length)"
+      />
     </section>
     <aside
       v-if="arenaSession"
@@ -588,6 +606,7 @@ import type { AssistantState } from "../../shared/assistantState";
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import { useSession } from "../../shared/session";
+import { useTutorialGuide } from "../../shared/tutorialGuide";
 import { useWorkspaceSidebar } from "../../shared/workspaceSidebar";
 import { randomUUID } from "../../shared/uuid";
 import type {
@@ -602,6 +621,7 @@ import type {
 } from "../../shared/types";
 import AssistantPanel from "../assistant/AssistantPanel.vue";
 import LearningSplitLayout from "../support/LearningSplitLayout.vue";
+import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import "../support/learningUi.css";
 import "../support/supportUi.css";
 import PracticeQuestionCard from "./PracticeQuestionCard.vue";
@@ -628,12 +648,14 @@ const props = defineProps<{
 }>();
 
 const session = useSession();
+const tutorialGuide = useTutorialGuide();
 const contextUserId = session.user?.id;
 const contextClassroomId = session.classroomId;
 const sidebar = useWorkspaceSidebar();
 const assistantOpen = ref(false);
 const showAssistant = ref(false);
 const compact = ref(false);
+const mainPanelHidden = computed(() => compact.value && assistantOpen.value && showAssistant.value);
 const narrowLayout = ref(false);
 const filtersOpen = ref(true);
 const showAllPills = ref(false);
@@ -1350,6 +1372,9 @@ async function loadOptions() {
 
 async function startNewSession() {
   if (contextClassroomId == null || loadingOptions.value || drawing.value || clearing.value || submitting.value) return;
+  if (tutorialGuide.activeModuleId === "arena_start") {
+    tutorialGuide.completeModule("arena_start");
+  }
   const request = controller;
   drawing.value = true;
   error.value = "";
@@ -1459,6 +1484,9 @@ async function clearSession() {
 
 async function drawNextBatch() {
   if (!arenaSession.value || contextClassroomId == null || drawing.value || clearing.value || submitting.value) return;
+  if (tutorialGuide.activeModuleId === "arena_continue") {
+    tutorialGuide.completeModule("arena_continue");
+  }
   const request = controller;
   const prevLen = sessionItems.value.length;
   drawing.value = true;

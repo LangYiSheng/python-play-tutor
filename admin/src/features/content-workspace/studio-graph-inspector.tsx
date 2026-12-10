@@ -159,7 +159,7 @@ export function StudioGraphInspector({
           {qLoading ? (
             <Loading />
           ) : questions.length === 0 ? (
-            <p className="text-xs text-muted-foreground">暂无关联题目，可在「题库与组卷」中 AI 出题或手动关联。</p>
+            <p className="text-xs text-muted-foreground">暂无关联题目，可在「题库与试卷」中 AI 出题或手动关联。</p>
           ) : (
             <ul className="space-y-1.5 text-xs">
               {questions.map((q) => (

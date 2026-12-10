@@ -284,7 +284,7 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
                 receipt["review_page_no"] = review if review is not None else (page.review_page_no if page else None)
             receipt.setdefault("knowledge_point_id", prior.knowledge_point_id)
             if "knowledge_point_title" not in receipt:
-                point = cat.points.get(prior.knowledge_point_id)
+                point = cat.points.get(prior.knowledge_point_id) if prior.knowledge_point_id is not None else None
                 receipt["knowledge_point_title"] = point.title if point else None
             receipt.update(reading_progress(cat, user, body, record_progress=False))
             result = c.SubmitResult.model_validate(receipt)
@@ -309,7 +309,7 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
         .limit(1)
     )
     number = (previous or 0) + 1
-    attempt = Attempt(
+    new_attempt = Attempt(
         user_id=user.id,
         classroom_id=body.classroom_id,
         chapter_id=body.chapter_id,
@@ -325,19 +325,19 @@ def submit(cat: Catalog, user: User, page_id: int, body: c.Submit) -> c.SubmitRe
         is_correct=correct,
         feedback=feedback,
     )
-    db.add(attempt)
+    db.add(new_attempt)
     db.flush()
     page_prog = _single_page_progress(cat, user.id, body.classroom_id, body.chapter_id, page, q.id, correct)
     kp = cat.points.get(page.knowledge_point_id) if page.knowledge_point_id is not None else None
     q_review = cat.question_page_no(q)
     result = c.SubmitResult(
         **reading_progress(cat, user, body, record_progress=True),
-        attempt=c.AttemptView.model_validate(attempt),
+        attempt=c.AttemptView.model_validate(new_attempt),
         review_page_no=q_review if q_review is not None else page.review_page_no,
         knowledge_point_id=page.knowledge_point_id,
         knowledge_point_title=kp.title if kp is not None else None,
         page_progress=page_prog,
     )
-    attempt.receipt = result.model_dump(mode="json")
+    new_attempt.receipt = result.model_dump(mode="json")
     db.commit()
     return result

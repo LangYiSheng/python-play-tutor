@@ -50,12 +50,13 @@ function MaterialAction({ courseId, action, onClose }: Props) {
   const editing = action.mode === "edit" || action.mode === "create";
   const course = useResource<Course>(editing ? scoped("/teacher/catalog?view=chapters", courseId) : null);
   const editor = useMaterialEditor(courseId, () => onClose(true));
+  const { edit: editMaterial, setChapterIds } = editor;
   useEffect(() => {
     if (editing && (material.data || action.mode === "create")) {
-      editor.edit(material.data);
-      if (action.mode === "create" && action.chapterId) editor.setChapterIds([action.chapterId]);
+      editMaterial(material.data);
+      if (action.mode === "create" && action.chapterId) setChapterIds([action.chapterId]);
     }
-  }, [action.mode, action.chapterId, editing, material.data]);
+  }, [action.mode, action.chapterId, editing, material.data, editMaterial, setChapterIds]);
   if ((editing && !course.data) || (!material.data && action.mode !== "create")) {
     return <Pending error={course.error || material.error} onClose={() => onClose(false)} />;
   }
@@ -75,9 +76,10 @@ function QuestionAction({ courseId, action, onClose }: Props) {
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const materials = useResource<Material[]>(scoped("/teacher/materials", courseId));
   const editor = useQuestionEditor(courseId, () => onClose(true));
+  const { edit: editQuestion } = editor;
   useEffect(() => {
-    if (row.data || action.mode === "create") editor.edit(row.data);
-  }, [row.data, action.mode]);
+    if (row.data || action.mode === "create") editQuestion(row.data);
+  }, [row.data, action.mode, editQuestion]);
   if ((action.mode === "edit" && !row.data) || !course.data || !materials.data) {
     return <Pending error={row.error || course.error || materials.error} onClose={() => onClose(false)} />;
   }

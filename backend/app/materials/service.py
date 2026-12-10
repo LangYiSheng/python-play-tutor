@@ -141,7 +141,7 @@ def ensure_chapter_for_material(
 def _safe_delete_storage_key(key: str) -> None:
     try:
         get_storage().delete(key)
-    except Exception:  # noqa: BLE001 -- best-effort orphan cleanup after DB rollback
+    except Exception:
         pass
 
 
@@ -152,7 +152,7 @@ def cleanup_staged_keys(keys: list[str]) -> None:
     for key in keys:
         try:
             storage.delete(key)
-        except Exception:  # noqa: BLE001 -- best-effort orphan cleanup after DB rollback
+        except Exception:
             pass
 
 
@@ -178,10 +178,6 @@ def create_upload_tempdir(prefix: str, owned_tempdirs: list[Path] | None = None)
     if owned_tempdirs is not None:
         owned_tempdirs.append(path)
     return path
-
-
-def remove_upload_tempdir(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
 
 
 def cleanup_upload_tempdirs(owned_tempdirs: list[Path]) -> None:
@@ -380,7 +376,7 @@ def _commit_single_upload(
                     try:
                         db.rollback()
                         rollback_ok = True
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         log.warning("Rollback failed after upload error for key %s; preserving file", key, exc_info=True)
                 else:
                     rollback_ok = True
@@ -392,7 +388,7 @@ def _commit_single_upload(
                 if db.in_transaction():
                     try:
                         db.rollback()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                 log.warning("Upload commit outcome uncertain for key %s; preserving staged file", key)
         raise

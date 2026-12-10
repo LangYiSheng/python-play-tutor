@@ -93,7 +93,10 @@ test("知识点、题目草稿与私有答案、多活动有序复用、资料�
   }
   await go(page, "学习任务");
   for (let i = 0; i < 2; i++) {
-    await page.getByLabel(`选题复用活动${i}`).click();
+    await page
+      .getByRole("button", { name: `更多操作：复用活动${i}`, exact: true })
+      .click();
+    await page.getByRole("menuitem", { name: "选题", exact: true }).click();
     await page
       .getByRole("dialog")
       .getByRole("checkbox", { name: "同义答案", exact: true })
@@ -147,7 +150,7 @@ test("知识点、题目草稿与私有答案、多活动有序复用、资料�
   async function upload(name: string, file: Buffer, fileName: string) {
     await page.getByRole("button", { name: "上传资料到此章", exact: true }).click();
     await page.getByLabel("资料名称").fill(name);
-    await page.getByLabel("文件（支持拖入多文件或 .zip）", { exact: true }).setInputFiles({
+    await page.getByLabel("文件（支持拖入或一次选择多个文件）", { exact: true }).setInputFiles({
       name: fileName,
       mimeType: fileName.endsWith("pdf") ? "application/pdf" : "text/plain",
       buffer: file,

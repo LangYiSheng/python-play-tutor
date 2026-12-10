@@ -11,7 +11,7 @@ import {
 import { download, errorMessage, fileBlob } from "@/lib/api";
 import { materialKindLabel } from "@/lib/material-kind";
 import { useEffect, useState } from "react";
-import { MaterialPreview } from "./types";
+import type { MaterialPreview } from "./types";
 
 function isAbortError(error: unknown): boolean {
   return (

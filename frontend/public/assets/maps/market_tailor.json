@@ -1,0 +1,2079 @@
+{
+  "version": 1.1,
+  "tiledversion": "1.10",
+  "type": "map",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "width": 18,
+  "height": 14,
+  "tilewidth": 16,
+  "tileheight": 16,
+  "infinite": false,
+  "nextlayerid": 6,
+  "nextobjectid": 34,
+  "properties": [
+    {
+      "name": "mapKey",
+      "type": "string",
+      "value": "market_tailor"
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "value": "松荫衣装铺"
+    }
+  ],
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "name": "srw_farming_original",
+      "tilewidth": 16,
+      "tileheight": 16,
+      "tilecount": 8960,
+      "columns": 112,
+      "image": "../pixel/tilesets/super-retro-world/farming_source.png",
+      "imagewidth": 1792,
+      "imageheight": 1280,
+      "margin": 0,
+      "spacing": 0
+    }
+  ],
+  "layers": [
+    {
+      "id": 1,
+      "name": "ground",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": true,
+      "data": [
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820,
+        4821,
+        4818,
+        4818,
+        4819,
+        4818,
+        4818,
+        4820
+      ]
+    },
+    {
+      "id": 2,
+      "name": "walls",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": true,
+      "data": [
+        1528,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1529,
+        1530,
+        1640,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1641,
+        1642,
+        1752,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1753,
+        1754,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        971,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        973,
+        859,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        860,
+        861
+      ]
+    },
+    {
+      "id": 4,
+      "name": "collision",
+      "type": "tilelayer",
+      "x": 0,
+      "y": 0,
+      "width": 18,
+      "height": 14,
+      "opacity": 1,
+      "visible": false,
+      "data": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "id": 5,
+      "name": "furniture",
+      "type": "objectgroup",
+      "x": 0,
+      "y": 0,
+      "opacity": 1,
+      "visible": true,
+      "draworder": "topdown",
+      "objects": [
+        {
+          "id": 1,
+          "name": "timber_framing",
+          "type": "prop",
+          "x": 0,
+          "y": 0,
+          "width": 288,
+          "height": 224,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/teaching-rooms/timber-framing.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -10
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "tailor_warm_runner",
+          "type": "prop",
+          "x": 127,
+          "y": 92,
+          "width": 50,
+          "height": 106,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/mayor-hall/council-runner.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -8
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "name": "tailor_west_fitting_mat",
+          "type": "prop",
+          "x": 32,
+          "y": 133,
+          "width": 22,
+          "height": 11,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1653
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 675
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 22
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 11
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -8
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "tailor_east_fitting_mat",
+          "type": "prop",
+          "x": 224,
+          "y": 133,
+          "width": 22,
+          "height": 11,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1653
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 675
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 22
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 11
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -8
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "name": "west_window_glass",
+          "type": "prop",
+          "x": 28,
+          "y": 13,
+          "width": 24,
+          "height": 15,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1668
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 120
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 24
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 15
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.1
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": "west_window_left_curtain",
+          "type": "prop",
+          "x": 22,
+          "y": 11,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1682
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "name": "west_window_right_curtain",
+          "type": "prop",
+          "x": 49,
+          "y": 11,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1700
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "name": "east_window_glass",
+          "type": "prop",
+          "x": 236,
+          "y": 13,
+          "width": 24,
+          "height": 15,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1668
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 120
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 24
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 15
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.1
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "name": "east_window_left_curtain",
+          "type": "prop",
+          "x": 230,
+          "y": 11,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1682
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "name": "east_window_right_curtain",
+          "type": "prop",
+          "x": 257,
+          "y": 11,
+          "width": 9,
+          "height": 19,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1700
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 151
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 9
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 19
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.2
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "name": "tailor_landscape_art",
+          "type": "prop",
+          "x": 136,
+          "y": 8,
+          "width": 32,
+          "height": 22,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1584
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 644
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 22
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.1
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "name": "tailor_wall_lantern_w",
+          "type": "prop",
+          "x": 114,
+          "y": 13,
+          "width": 12,
+          "height": 23,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1748
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 467
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 12
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 23
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 2.2
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "name": "tailor_wall_lantern_e",
+          "type": "prop",
+          "x": 176,
+          "y": 13,
+          "width": 12,
+          "height": 23,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1748
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 467
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 12
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 23
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 2.2
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "name": "tailor_wall_clock",
+          "type": "prop",
+          "x": 204,
+          "y": 15,
+          "width": 14,
+          "height": 14,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1681
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 600
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 14
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 14
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 1.1
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "name": "tailor_wardrobe_w",
+          "type": "prop",
+          "x": 80,
+          "y": 32,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1744
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 672
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 32
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "name": "tailor_dye_shelf_e",
+          "type": "prop",
+          "x": 176,
+          "y": 40,
+          "width": 48,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1616
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 608
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 48
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 24
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "name": "tailor_main_counter",
+          "type": "prop",
+          "x": 128,
+          "y": 76,
+          "width": 48,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1616
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 520
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 48
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 36
+            },
+            {
+              "name": "interaction_id",
+              "type": "string",
+              "value": "market_tailor_counter"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "name": "tailor_pattern_book",
+          "type": "prop",
+          "x": 134,
+          "y": 87,
+          "width": 23,
+          "height": 11,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/books/book_06.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 7.4
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "name": "tailor_swatch_book",
+          "type": "prop",
+          "x": 162,
+          "y": 85,
+          "width": 13,
+          "height": 13,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/books/book_02.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "float",
+              "value": 7.4
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "name": "tailor_rack_robes",
+          "type": "prop",
+          "x": 32,
+          "y": 48,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/market/tailor_rack_a.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "name": "tailor_mannequin_display",
+          "type": "prop",
+          "x": 32,
+          "y": 100,
+          "width": 16,
+          "height": 28,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/market/tailor_mannequin.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "name": "tailor_west_candle_stand",
+          "type": "prop",
+          "x": 16,
+          "y": 88,
+          "width": 16,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 648
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 24
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "name": "tailor_dye_vats",
+          "type": "prop",
+          "x": 32,
+          "y": 152,
+          "width": 32,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/market/dye_vats.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 24,
+          "name": "tailor_craft_stool",
+          "type": "prop",
+          "x": 80,
+          "y": 160,
+          "width": 16,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1552
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 512
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 16
+            }
+          ]
+        },
+        {
+          "id": 25,
+          "name": "tailor_plant_sw",
+          "type": "prop",
+          "x": 16,
+          "y": 167,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_09.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "tailor_plant_nw",
+          "type": "prop",
+          "x": 16,
+          "y": 39,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_04.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "tailor_rack_bolts",
+          "type": "prop",
+          "x": 224,
+          "y": 48,
+          "width": 32,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/market/tailor_rack_b.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "tailor_fitting_mirror",
+          "type": "prop",
+          "x": 224,
+          "y": 92,
+          "width": 24,
+          "height": 36,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/market/tailor_mirror.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "name": "tailor_east_candle_stand",
+          "type": "prop",
+          "x": 256,
+          "y": 104,
+          "width": 16,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1664
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 648
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 24
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "name": "tailor_waiting_bench",
+          "type": "prop",
+          "x": 208,
+          "y": 152,
+          "width": 48,
+          "height": 24,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/mayor-hall/waiting-bench.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "name": "tailor_vase_stand",
+          "type": "prop",
+          "x": 256,
+          "y": 144,
+          "width": 16,
+          "height": 32,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/tilesets/super-retro-world/farming_source.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "frame_x",
+              "type": "int",
+              "value": 1648
+            },
+            {
+              "name": "frame_y",
+              "type": "int",
+              "value": 640
+            },
+            {
+              "name": "frame_width",
+              "type": "int",
+              "value": 16
+            },
+            {
+              "name": "frame_height",
+              "type": "int",
+              "value": 32
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "name": "tailor_plant_ne",
+          "type": "prop",
+          "x": 256,
+          "y": 39,
+          "width": 16,
+          "height": 25,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_01.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "name": "exit_door",
+          "type": "prop",
+          "x": 128,
+          "y": 208,
+          "width": 48,
+          "height": 16,
+          "rotation": 0,
+          "visible": true,
+          "properties": [
+            {
+              "name": "texture",
+              "type": "string",
+              "value": "/assets/pixel/props/super-retro-world/teaching-rooms/threshold.png"
+            },
+            {
+              "name": "collidable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "name": "depth",
+              "type": "int",
+              "value": -9
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -68,7 +68,7 @@
           <span class="world-speech-dot" aria-hidden="true"></span>
           <span class="world-speech-speaker">{{ worldSpeech.speaker }}</span>
         </span>
-        <span class="world-speech-text">{{ worldSpeech.text }}</span>
+        <span class="world-speech-text">{{ formatWorldText(worldSpeech.text) }}</span>
       </button>
     </div>
   </Transition>
@@ -133,22 +133,22 @@
   <div v-show="!paused" class="touch-controls" aria-label="小镇触摸控制">
     <button
       aria-label="向上"
-      @pointerdown="direction('arrowup', true)"
-      @pointerup="direction('arrowup', false)"
-      @pointerleave="direction('arrowup', false)"
-      @pointercancel="direction('arrowup', false)"
-      @lostpointercapture="direction('arrowup', false)"
+      @pointerdown="direction('__touch:move.up', true)"
+      @pointerup="direction('__touch:move.up', false)"
+      @pointerleave="direction('__touch:move.up', false)"
+      @pointercancel="direction('__touch:move.up', false)"
+      @lostpointercapture="direction('__touch:move.up', false)"
     >
       <GameIcon name="arrowUp"/>
     </button>
     <div>
       <button
         aria-label="向左"
-        @pointerdown="direction('arrowleft', true)"
-        @pointerup="direction('arrowleft', false)"
-        @pointerleave="direction('arrowleft', false)"
-        @pointercancel="direction('arrowleft', false)"
-        @lostpointercapture="direction('arrowleft', false)"
+        @pointerdown="direction('__touch:move.left', true)"
+        @pointerup="direction('__touch:move.left', false)"
+        @pointerleave="direction('__touch:move.left', false)"
+        @pointercancel="direction('__touch:move.left', false)"
+        @lostpointercapture="direction('__touch:move.left', false)"
       >
         <GameIcon name="arrowLeft"/></button
       ><button
@@ -159,22 +159,22 @@
         互动</button
       ><button
         aria-label="向右"
-        @pointerdown="direction('arrowright', true)"
-        @pointerup="direction('arrowright', false)"
-        @pointerleave="direction('arrowright', false)"
-        @pointercancel="direction('arrowright', false)"
-        @lostpointercapture="direction('arrowright', false)"
+        @pointerdown="direction('__touch:move.right', true)"
+        @pointerup="direction('__touch:move.right', false)"
+        @pointerleave="direction('__touch:move.right', false)"
+        @pointercancel="direction('__touch:move.right', false)"
+        @lostpointercapture="direction('__touch:move.right', false)"
       >
         <GameIcon name="arrowRight"/>
       </button>
     </div>
     <button
       aria-label="向下"
-      @pointerdown="direction('arrowdown', true)"
-      @pointerup="direction('arrowdown', false)"
-      @pointerleave="direction('arrowdown', false)"
-      @pointercancel="direction('arrowdown', false)"
-      @lostpointercapture="direction('arrowdown', false)"
+      @pointerdown="direction('__touch:move.down', true)"
+      @pointerup="direction('__touch:move.down', false)"
+      @pointerleave="direction('__touch:move.down', false)"
+      @pointercancel="direction('__touch:move.down', false)"
+      @lostpointercapture="direction('__touch:move.down', false)"
     >
       <GameIcon name="arrowDown"/>
     </button>
@@ -194,6 +194,8 @@
   </Transition>
 </template>
 <script setup lang="ts">
+import { formatKeyCode, formatKeyText } from "../../../shared/input/actions";
+import { useStudentPreferences } from "../shared/studentPreferences";
 import { useUiPreferences } from "../shared/uiPreferences";
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, onMounted, onBeforeUnmount, ref, toRaw, watch } from "vue";
@@ -209,7 +211,7 @@ import type {
 import { useSession } from "../shared/session";
 import { api, ApiError, notify } from "../shared/api";
 import { canUseDevTools } from "../shared/devTools";
-import { getWorldMap, stageContextFor } from "../game/config/worldConfig";
+import { getWorldMap, isMarketMap, stageContextFor } from "../game/config/worldConfig";
 import { chapterMapSignature } from "../game/world/chapterMapRuntime";
 import { seasonForChapter } from "../game/world/transition/seasons";
 import type { TravelStatus } from "../game/world/transition/seasonalWindTransition";
@@ -232,12 +234,14 @@ import {
 const props = defineProps<{ paused: boolean; welcomeDrift?: boolean }>(),
   emit = defineEmits<{
     interact: [target: string, type: "npc" | "object"];
+    anyInteract: [];
     position: [player: Player];
     traveling: [active: boolean];
     ready: [view: { x: number; y: number; zoom: number; map: string }];
     loadProgress: [value: number, stage: string];
   }>();
 const preferences = useUiPreferences();
+const studentPrefs = useStudentPreferences();
 const session = useSession(),
   root = ref<HTMLElement>(),
   progress = ref(0),
@@ -245,6 +249,7 @@ const session = useSession(),
   hint = ref(""),
   worldLabels = ref<WorldLabelItem[]>([]),
   worldSpeech = ref<WorldSpeechBubble | null>(null);
+let lastSpeechId: string | null = null;
 
 function reportLoadProgress(value: number, stage?: string) {
   const safe = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
@@ -286,19 +291,33 @@ let pointerMedia: MediaQueryList | undefined;
 function updatePointer() {
   touchInput.value = pointerMedia?.matches ?? false;
 }
-const displayHint = computed(() =>
-  touchInput.value
-    ? hint.value.replace(/^E\s*·\s*/, "互动 · ")
-    : hint.value,
-);
+function formatWorldText(text: string): string {
+  return formatKeyText(text, studentPrefs.resolvedKeybindings);
+}
+const interactHintKey = computed(() => {
+  if (touchInput.value) return "互动";
+  const binding = studentPrefs.resolvedKeybindings.interact;
+  const code = binding.primary ?? binding.secondary;
+  return code ? formatKeyCode(code) : "点击";
+});
 const parsedHint = computed(() => {
-  const text = displayHint.value.trim();
+  const text = hint.value.trim();
   if (!text) return null;
-  const match = /^(E|互动)\s*·\s*(.+)$/.exec(text);
-  if (match) {
-    return { key: match[1]!, label: match[2]! };
+  const placeholderMatch = /^\{key:interact\}\s*·\s*(.+)$/.exec(text);
+  if (placeholderMatch) {
+    return {
+      key: interactHintKey.value,
+      label: formatWorldText(placeholderMatch[1]!),
+    };
   }
-  return { key: "", label: text };
+  const legacyMatch = /^(E|互动)\s*·\s*(.+)$/.exec(text);
+  if (legacyMatch) {
+    return {
+      key: legacyMatch[1] === "互动" ? "互动" : interactHintKey.value,
+      label: formatWorldText(legacyMatch[2]!),
+    };
+  }
+  return { key: "", label: formatWorldText(text) };
 });
 const locationLabel = ref("");
 const locationIcon = ref("");
@@ -406,6 +425,7 @@ function direction(key: string, down: boolean) {
   game?.direction(key, down);
 }
 let transitionTask: Promise<Player | null> = Promise.resolve(null);
+let activeRelocation: Promise<void> | null = null;
 async function drainSaves() {
   while (pumpingSaves || latestPendingPlayer) {
     const saving = drainSaveLoop;
@@ -891,16 +911,37 @@ onMounted(async () => {
       transition: (portalId, source) => {
         const task = (async () => {
         if (!currentContext()) return null;
-        const confirmStatus = await confirmSourcePosition(source);
-        if (confirmStatus === "relocated") {
-          return session.world ? { ...session.world.player, relocated: true } : null;
+        const sourceSnapshot = normalizePlayer(source);
+        const sourceKey = JSON.stringify(sourceSnapshot);
+        const inlineMarketSource =
+          isMarketMap(sourceSnapshot.map_key) &&
+          (!session.world || sourceSnapshot.map_key === session.world.player.map_key) &&
+          !lastSaveError &&
+          !pumpingSaves;
+        if (inlineMarketSource) {
+          if (rejectedSaveEpoch === worldEpoch && rejectedSaveKey === sourceKey) {
+            return null;
+          }
+        } else {
+          const confirmStatus = await confirmSourcePosition(source);
+          if (confirmStatus === "relocated") {
+            return session.world ? { ...session.world.player, relocated: true } : null;
+          }
+          if (confirmStatus !== "confirmed") return null;
         }
-        if (confirmStatus !== "confirmed") return null;
         try {
           const result = await api.post<WorldTransitionResponse>("/world/transition", {
             classroom_id: contextClassroomId,
             portal_id: portalId,
             ...currentChapterSyncMeta(),
+            ...(inlineMarketSource
+              ? {
+                  source_map_key: sourceSnapshot.map_key,
+                  source_tile_x: sourceSnapshot.tile_x,
+                  source_tile_y: sourceSnapshot.tile_y,
+                  source_direction: sourceSnapshot.direction,
+                }
+              : {}),
           });
           if (!currentContext()) return null;
           worldEpoch++;
@@ -992,11 +1033,20 @@ onMounted(async () => {
         )
           return;
         interactionGeneration++;
+        emit("anyInteract");
         emit("interact", id, type);
       },
       hint: (value) => (hint.value = value),
-      notice: (text) => { if (currentContext()) notify(text); },
-      speech: (bubble) => { if (currentContext()) worldSpeech.value = bubble; },
+      notice: (text) => { if (currentContext()) notify(formatWorldText(text)); },
+      speech: (bubble) => {
+        if (!currentContext()) return;
+        worldSpeech.value = bubble;
+        const nextId = bubble?.id ?? null;
+        if (nextId !== null && nextId !== lastSpeechId) {
+          emit("anyInteract");
+        }
+        lastSpeechId = nextId;
+      },
       labels: (items) => { if (currentContext()) worldLabels.value = items; },
       debugState: (snapshot) => {
         if (!currentContext()) return;
@@ -1016,6 +1066,10 @@ onMounted(async () => {
     },
     preferences.reducedMotion,
     stageContext.value,
+    {
+      appearance: session.world.appearance ?? session.world.market?.appearance ?? null,
+      cottageDecor: session.world.cottage_decor ?? session.world.market?.cottage_decor ?? null,
+    },
   );
   game.setPaused(props.paused);
   game.setAutoRun?.(preferences.autoRun);
@@ -1087,7 +1141,10 @@ watch(() => session.world, (world, prev) => {
     session.setMapPosition(world.player);
     if (game?.relocateWorld) {
       game.setStageContext(stageContext.value);
-      void game.relocateWorld(world);
+      const reloc = Promise.resolve(game.relocateWorld(world)).finally(() => {
+        if (activeRelocation === reloc) activeRelocation = null;
+      });
+      activeRelocation = reloc;
       return;
     }
   }
@@ -1109,6 +1166,7 @@ watch(
     if (v) {
       worldLabels.value = [];
       worldSpeech.value = null;
+      lastSpeechId = null;
     }
     snapshotMapPosition();
     game?.setPaused(v);
@@ -1146,6 +1204,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onDebugHotkey);
   worldLabels.value = [];
   worldSpeech.value = null;
+  lastSpeechId = null;
   setMapDebugTelemetry(null);
   if (!canUseDevTools(session.user)) resetMapDebug();
   disposed = true;
@@ -1158,8 +1217,26 @@ onBeforeUnmount(() => {
 watch(() => Boolean(props.welcomeDrift) && !preferences.reducedMotion, value => game?.setWelcomeDrift?.(value));
 function guide(request: NavigationRequest) {
   if (!currentContext() || props.paused || session.resetBusy) return;
-  root.value?.focus({ preventScroll: true });
-  game?.guide(request);
+  const expectedEpoch = worldEpoch;
+  const expectedMap = session.world?.player.map_key;
+  const runGuide = () => {
+    if (
+      !currentContext() ||
+      props.paused ||
+      session.resetBusy ||
+      worldEpoch !== expectedEpoch ||
+      (expectedMap && session.world?.player.map_key !== expectedMap)
+    ) {
+      return;
+    }
+    root.value?.focus({ preventScroll: true });
+    game?.guide(request);
+  };
+  if (activeRelocation) {
+    void activeRelocation.then(runGuide);
+    return;
+  }
+  runGuide();
 }
 defineExpose({ guide, travelChapter: (options: ChapterTravel) => game?.travelChapter(options), flushSaves });
 </script>

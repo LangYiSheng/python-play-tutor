@@ -613,7 +613,7 @@ def enroll_voice(
                     try:
                         db.rollback()
                         should_compensate = True
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         log.warning(
                             "Rollback failed after enroll failure for voice %s; skipping destructive cleanup",
                             remote_voice_id,
@@ -625,7 +625,7 @@ def enroll_voice(
                 if db.in_transaction():
                     try:
                         db.rollback()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                 log.warning(
                     "Voice enroll commit outcome uncertain for voice %s; preserving sample %s and remote voice",
@@ -636,11 +636,11 @@ def enroll_voice(
             if should_compensate:
                 try:
                     storage.delete(sample_key)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.warning("Failed to clean up voice sample %s after enroll failure", sample_key, exc_info=True)
                 try:
                     _call_dashscope_delete_voice(config, target_model=model_name, voice_id=remote_voice_id)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.warning("Failed to delete remote voice %s after enroll failure", remote_voice_id, exc_info=True)
         raise
 
@@ -792,7 +792,7 @@ def delete_voice(db: Session, user: User, voice_id: int) -> None:
     if sample_key:
         try:
             get_storage().delete(sample_key)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("Failed to delete voice sample %s", sample_key, exc_info=True)
     if should_remote_delete and config is not None:
         _call_dashscope_delete_voice(config, target_model=remote_model, voice_id=remote_voice_id)

@@ -67,7 +67,8 @@ def convert_generated_to_reborn(
             title = f"{first_line}（{code_hint}）"[:120]
         else:
             title = first_line or "AI 生成题目"
-    opts_raw = raw.get("options") if isinstance(raw.get("options"), dict) else {}
+    raw_opts = raw.get("options")
+    opts_raw: dict[str, Any] = raw_opts if isinstance(raw_opts, dict) else {}
 
     options: list[str] = []
     answer: Any = None
@@ -89,7 +90,8 @@ def convert_generated_to_reborn(
             return None
         answer = ans_key == "a"
     elif canon == "fill_blank":
-        ans_list = raw.get("answer") if isinstance(raw.get("answer"), list) else [raw.get("answer")]
+        raw_ans = raw.get("answer")
+        ans_list: list[Any] = raw_ans if isinstance(raw_ans, list) else [raw_ans]
         if not exercises_engine.is_single_blank_fill(stem, ans_list):
             return None
         if exercises_engine.is_pseudo_choice_fill(stem, ans_list):
@@ -174,9 +176,9 @@ def persist_generated_questions(
         for mat in db.scalars(select(Material).where(Material.course_instance_id == instance_id, Material.id.in_(mat_ids))):
             if mat.owner_id in {None, owner_id}:
                 live_materials[mat.id] = {
-                    int(p.get("page_no") or p.get("id"))
+                    pno
                     for p in ((mat.content or {}).get("pages") or [])
-                    if isinstance(p, dict) and isinstance(p.get("page_no") or p.get("id"), int)
+                    if isinstance(p, dict) and isinstance((pno := p.get("page_no") or p.get("id")), int)
                 }
 
     created_ids: list[str] = []
@@ -224,8 +226,8 @@ def persist_generated_questions(
         difficulty = str(q.get("difficulty") or "").strip()
         if difficulty in {"易", "中", "难"}:
             source["difficulty"] = difficulty
-        if usage in {"practice", "assessment"}:
-            source["usage"] = usage
+        if usage == "assessment":
+            source["usage"] = "assessment"
 
         stable_id = f"ai-{uuid.uuid4().hex[:12]}"
         payload = convert_generated_to_reborn(
@@ -324,9 +326,9 @@ def persist_generated_coding_questions(
         for mat in db.scalars(select(Material).where(Material.course_instance_id == instance_id, Material.id.in_(mat_ids))):
             if mat.owner_id in {None, owner_id}:
                 live_materials[mat.id] = {
-                    int(p.get("page_no") or p.get("id"))
+                    pno
                     for p in ((mat.content or {}).get("pages") or [])
-                    if isinstance(p, dict) and isinstance(p.get("page_no") or p.get("id"), int)
+                    if isinstance(p, dict) and isinstance((pno := p.get("page_no") or p.get("id")), int)
                 }
 
     created_ids: list[str] = []
@@ -365,8 +367,8 @@ def persist_generated_coding_questions(
         if difficulty in {"易", "中", "难"}:
             source["difficulty"] = difficulty
         usage = str(q.get("usage") or "both").strip()
-        if usage in {"both", "practice", "assessment"}:
-            source["usage"] = usage
+        if usage == "assessment":
+            source["usage"] = "assessment"
         explanation = str(q.get("explanation") or "").strip()
         if explanation:
             source["explanation"] = explanation[:2000]

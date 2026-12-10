@@ -1,9 +1,13 @@
 import json
-from sqlalchemy import select
+from types import SimpleNamespace
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 from app import assistant
 from app.integration_models import AssistantCall, AssistantModelSettings, AssistantSession
-from app.models import Material
+from app.models import Activity, Material
+from datetime import UTC
 
 
 def create_session(client, student, classroom, activity=None):
@@ -114,7 +118,7 @@ def test_foreign_page_and_client_privilege_fields_rejected(client, student, clas
 def test_real_agent_factory_compiles_without_model_request(monkeypatch):
     monkeypatch.setenv("REBORN_AI_API_KEY", "test-not-real")
     monkeypatch.setenv("REBORN_AI_MODEL", "test-not-real")
-    context = {
+    base = {
         "pages": [],
         "activity": {"id": "test", "questions": []},
         "role": {"name": "教务", "tone": "清晰"},
@@ -123,8 +127,83 @@ def test_real_agent_factory_compiles_without_model_request(monkeypatch):
         "submissions": [],
         "student_code": None,
     }
-    agent = assistant.AgentFactory.create(context, {}, {"model_calls": 0})
-    assert "model" in agent.get_graph().nodes
+    assert "model" in assistant.AgentFactory.create(base, {}, {"model_calls": 0}).get_graph().nodes
+    budgeted = {
+        **base,
+        "role": {"name": "老师", "tone": "清晰", "instructions": "分层提示"},
+        "limits": {"tool_calls": 0, "model_calls": 1, "output_tokens": 64, "request_tokens": 2000, "timeout_seconds": 5},
+    }
+    assert "model" in assistant.AgentFactory.create(budgeted, {}, {"model_calls": 0}).get_graph().nodes
+
+
+def test_runtime_roles_and_platform_budget(db):
+    from app.course_assistant import activity_npc, default_npc, ensure_enabled, runtime_policy
+
+    assert default_npc(db, 1).key == "librarian"
+    for category, key in [("objective", "professor"), ("programming", "coach")]:
+        assert activity_npc(db, 1, SimpleNamespace(kind="practice", content={"practice_kind": category})).key == key
+    assert activity_npc(db, 2, SimpleNamespace(kind="assessment")).key == "mayor"
+    ensure_enabled(db, 1)
+    db.add(AssistantModelSettings(id=1, configuration={"enabled": False, "model_calls": 3}))
+    db.flush()
+    for room in (1, 2):
+        with pytest.raises(HTTPException, match="平台暂未开放答疑"):
+            ensure_enabled(db, room)
+        assert runtime_policy(db, room)[1]["model_calls"] == 3
+
+
+def test_material_session_authorization_and_revocation(client, db, student, teacher, classroom):
+    def create_library(**fields):
+        return client.post("/api/assistant/sessions", headers=student["headers"],
+                           json={"classroom_id": classroom["id"], "material_id": 186, **fields})
+
+    material = db.get(Material, 186)
+    material.content = {**material.content, "library_available": True, "source": {"kind": "course_media_pack", "course_id": 43}}
+    db.commit()
+    activity_count = db.scalar(select(func.count()).select_from(Activity))
+    assert create_library(activity_id="ch1-lesson").status_code == 422
+    assert create_library(material_id=999999).status_code == 404
+    response = create_library()
+    assert response.status_code == 201
+    sid = response.json()["id"]
+    row = db.get(AssistantSession, sid)
+    assert row.activity_id is None and row.material_id == 186
+    assert db.scalar(select(func.count()).select_from(Activity)) == activity_count
+    assert client.get(f"/api/assistant/sessions/{sid}", headers=teacher["headers"]).status_code == 404
+    assert client.get("/api/assistant/status", headers=student["headers"]).json()["model_calls"] == 0
+    client.put(f"/api/teacher/classrooms/{classroom['id']}/releases/179", headers=teacher["headers"], json={"status": "paused"})
+    assert client.get(f"/api/assistant/sessions/{sid}", headers=student["headers"]).status_code == 403
+    assert create_library().status_code == 403
+    assert client.post(f"/api/assistant/sessions/{sid}/messages", headers=student["headers"], json={"message": "解释此页"}).status_code == 403
+
+
+def test_library_context_and_stream_contract(client, db, student, classroom, monkeypatch):
+    from langchain_core.messages import AIMessageChunk
+
+    monkeypatch.setenv("REBORN_AI_API_KEY", "test-only-no-network")
+    monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
+    monkeypatch.setattr(assistant, "SessionLocal", sessionmaker(db.bind, expire_on_commit=False))
+
+    class TestAgent:
+        async def astream(self, request, **kwargs):
+            yield AIMessageChunk(content="测试响应", id="library-test", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}), {"langgraph_node": "model"}
+
+    def factory(context, references, stats):
+        assert context["role"]["name"] == "图书管理员"
+        assert context["activity"]["id"] is None
+        assert context["activity"]["questions"] == [] and context["submission"] is None
+        assert all(p["material_id"] == 186 for p in context["pages"])
+        assert "hidden_cases" not in json.dumps(context)
+        return TestAgent()
+
+    monkeypatch.setattr(assistant.AgentFactory, "create", factory)
+    sid = create_session(client, student, classroom).json()["id"]
+    bad = client.post(f"/api/assistant/sessions/{sid}/messages", headers=student["headers"], json={"message": "解释", "page_no": 99999})
+    assert bad.status_code == 422
+    result = client.post(f"/api/assistant/sessions/{sid}/messages", headers=student["headers"], json={"message": "解释", "page_no": 42})
+    assert result.status_code == 200 and "event: done" in result.text
+    db.expire_all()
+    assert db.scalar(select(AssistantCall)).model_calls == 1
 
 
 def test_real_agent_runtime_tools_scope_and_pre_call_budget(monkeypatch):
@@ -238,10 +317,8 @@ def test_cancel_request_enforces_owner_and_cancels_active_task(client, db, stude
         result = await asyncio.to_thread(assistant.cancel, row.id, db.get(User, student["id"]), db)
         assert result["ok"] is True
         try:
-            await task
-            assert False
-        except asyncio.CancelledError:
-            pass
+            with pytest.raises(asyncio.CancelledError):
+                await task
         finally:
             assistant._active_tasks.pop(row.id, None)
 
@@ -249,7 +326,7 @@ def test_cancel_request_enforces_owner_and_cancels_active_task(client, db, stude
 
 
 def test_stale_assistant_call_after_database_outage_does_not_lock_session_forever(client, db, student, classroom):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from app.models import User
 
     sid = create_session(client, student, classroom).json()["id"]
@@ -259,7 +336,7 @@ def test_stale_assistant_call_after_database_outage_does_not_lock_session_foreve
         classroom_id=classroom["id"],
         session_id=sid,
         status="running",
-        created_at=datetime.now(timezone.utc) - timedelta(minutes=3),
+        created_at=datetime.now(UTC) - timedelta(minutes=3),
     )
     db.add(interrupted)
     db.commit()

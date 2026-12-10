@@ -36,7 +36,7 @@ import { api, errorMessage, token } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import { downloadRosterTemplate } from "@/lib/roster-template";
 import type { StudentPreview } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn } from "cn";
 
 export interface DetectedRosterColumns {
   header_row: number;

@@ -89,7 +89,6 @@ function makeExerciseItem(
     knowledge_point_id: kpId,
     knowledge_point_title: kpTitle,
     review_page_no: afterPageNo,
-    required: Boolean(opts.required),
     questions: [],
     progress,
   };
@@ -102,7 +101,6 @@ function makeExerciseItem(
     title: insertedPage.title,
     knowledgePointId: kpId,
     knowledgePointTitle: kpTitle,
-    required: insertedPage.required,
     progress,
     skippedIncomplete: false,
   };
@@ -1076,8 +1074,8 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
     const textMaterial = {
       id: 301,
       title: "文本资料",
-      kind: "text",
-      status: "ready",
+      kind: "text" as const,
+      status: "ready" as const,
       media_url: null,
       pages: [{ id: 1, page_no: 1, title: "第一页", text: "正文" }],
     };
@@ -1086,6 +1084,7 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
         const video = useLessonVideo({
           readingKey: ref("read:9:4:material-301"),
           initialTime: () => undefined,
+          onSeek: () => {},
         });
         return () =>
           h(LessonMaterial, {
@@ -2073,79 +2072,5 @@ describe("LessonWorkspace unified player bar integration", () => {
 
     externalTextarea.remove();
     host.remove();
-  });
-
-  it("supports Spacebar play/pause for video materials in LessonMaterial when focus is outside interactive controls", async () => {
-    const videoRef = ref<HTMLVideoElement | undefined>(undefined);
-    const playSpy = vi.fn(() => Promise.resolve());
-    const pauseSpy = vi.fn();
-    let paused = true;
-
-    const wrapper = mount(LessonMaterial, {
-      attachTo: document.body,
-      props: {
-        material: {
-          id: 505,
-          title: "演示视频",
-          kind: "video",
-          status: "ready",
-          pages: [],
-        } as never,
-        fileUrl: "",
-        usesPdfReader: false,
-        pdfPage: 1,
-        pageIndex: 0,
-        mediaBlob: "blob:demo-video",
-        mediaError: "",
-        video: {
-          videoElement: videoRef,
-          updateTime: vi.fn(),
-          restoreVideoPosition: vi.fn(),
-        } as unknown as ReturnType<typeof useLessonVideo>,
-      },
-      global: { plugins: [pinia] },
-    });
-    mounted.push(wrapper);
-    await flushPromises();
-
-    const videoEl = wrapper.get("video.course-video").element as HTMLVideoElement;
-    Object.defineProperty(videoEl, "paused", { get: () => paused, configurable: true });
-    videoEl.play = playSpy as unknown as HTMLVideoElement["play"];
-    videoEl.pause = pauseSpy;
-    videoRef.value = videoEl;
-
-    const startEvent = new KeyboardEvent("keydown", {
-      key: " ",
-      code: "Space",
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(startEvent);
-    expect(startEvent.defaultPrevented).toBe(true);
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    paused = false;
-    const pauseEvent = new KeyboardEvent("keydown", {
-      key: " ",
-      code: "Space",
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(pauseEvent);
-    expect(pauseEvent.defaultPrevented).toBe(true);
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-
-    // When focus is directly on <video>, let native browser controls handle Space without double-toggling
-    videoEl.tabIndex = 0;
-    videoEl.focus();
-    const nativeSpace = new KeyboardEvent("keydown", {
-      key: " ",
-      code: "Space",
-      bubbles: true,
-      cancelable: true,
-    });
-    videoEl.dispatchEvent(nativeSpace);
-    expect(nativeSpace.defaultPrevented).toBe(false);
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });

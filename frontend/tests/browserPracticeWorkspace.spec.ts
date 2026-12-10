@@ -12,8 +12,8 @@ async function setup() {
   const pinia = createPinia(); setActivePinia(pinia);
   const session = useSession();
   session.user = {id:1,name:'Test',student_id:'123',role:'student'}; session.classroomId = 2;
-  vi.spyOn(session, 'activity').mockResolvedValue({id:'practice',chapter_id:1,title:'练习',kind:'practice',npc_key:'',assistant_allowed:false,resources:[],
-    questions:[{id:'python',kind:'python',title:'Echo',prompt:'Echo',samples:[{input:'hello',output:'hello'}],starter_code:'print(input())'}]});
+  vi.spyOn(session, 'activity').mockResolvedValue({id:'practice',chapter_id:1,title:'练习',kind:'practice',npc_key:'',role:null,assistant_allowed:false,
+    questions:[{id:'python',kind:'python',title:'Echo',prompt:'Echo',options:[],samples:[{input:'hello',output:'hello'}],starter_code:'print(input())'}]});
   vi.spyOn(api, 'get').mockResolvedValue({completed:false,accepted_question_ids:['python']});
   const wrapper = mount(PracticeWorkspace, {props:{activityId:'practice'},global:{plugins:[pinia],stubs:{AssistantPanel:true,ProgrammingQuestion:true}}});
   await flushPromises();
@@ -52,6 +52,21 @@ it.each(['unmount','account'])('does not send an old browser result after %s', a
   await flushPromises(); expect(signal.aborted).toBe(true);
   resolve(cases); await flushPromises(); expect(post).not.toHaveBeenCalled();
   if(reason!=='unmount') wrapper.unmount();
+});
+
+it.each([false, true])('reconciles a star receipt after closing only for its owning account (switch = %s)', async switched => {
+  const {wrapper,session} = await setup();
+  vi.mocked(evaluateBrowserSubmission).mockResolvedValue(cases);
+  let settle!: (value: unknown) => void;
+  vi.spyOn(api, 'post').mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+  const refresh = vi.spyOn(session, 'refreshTasks').mockResolvedValue();
+  wrapper.findComponent({name:'ProgrammingQuestion'}).vm.$emit('submit','submit');
+  await flushPromises();
+  wrapper.unmount();
+  if (switched) session.user = null;
+  settle({ id: 'receipt', mode: 'submit', status: 'accepted', best_stars: 1 });
+  await flushPromises();
+  expect(refresh).toHaveBeenCalledTimes(switched ? 0 : 1);
 });
 
 it('resolves a saved pre-upgrade request without running or changing its evidence', async () => {

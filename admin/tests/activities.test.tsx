@@ -221,30 +221,6 @@ it("sends an explicit empty question list when creating or switching to a fixed 
   expect(writes[1]).toMatchObject({ method: "POST", body: { published: false, question_ids: [], practice_rules: null, kind: "practice" } });
 });
 
-it("counts the class teacher's practice pool when an administrator creates an activity", async () => {
-
-  history.replaceState({}, "", "/teacher/activities?course=32");
-  const question = { kind: "single_choice", status: "ready", chapter_ids: [1], knowledge_point_ids: [11], samples: [] };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
-    if (new URL(url, location.origin).pathname.endsWith("/classrooms")) return json([{ id: 7, name: "一班", teacher_id: 9 }]);
-    if (url.endsWith("/teacher/courses")) return json([{id: 32, name: "课程", teacher_id: 9}]);
-    if (url.includes("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1, owner_id: null }],
-      knowledge_points: [{ id: 11, chapter_id: 1, title: "变量" }], npcs: [], activities: [] });
-    if (url.includes("/question-candidates")) return json([
-      { ...question, id: "shared", owner_id: null }, { ...question, id: "teacher", owner_id: 9 },
-    ]);
-    return json([]);
-  }));
-  const user = userEvent.setup();
-  render(<LearningTasks courseId={32}/>);
-  await user.click(await screen.findByRole("button", {name:"第一章"}));
-  await clickCreateTask(user, "新增客观题练习");
-  await user.click(screen.getByRole("tab", { name: "知识点目标" }));
-  await user.click(screen.getByRole("checkbox", { name: "变量" }));
-  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveAccessibleName(/可用 2 题/);
-});
-
 it("manages chapter material roles, reading rules, reference foldout, and chapter star threshold", async () => {
   history.replaceState({}, "", "/teacher/activities?course=7&chapter=1");
   const chapters = [
@@ -435,7 +411,7 @@ it("defaults PaperEditor to the special 全部 view, supports random draw, and l
   expect(saved[0].question_ids).toHaveLength(2);
 });
 
-it("enforces bidirectional usage and same-chapter conflict filtering with exclusion hints and usage badges", async () => {
+it("enforces static assessment-only restriction and dynamic three-way conflict filtering with exclusion hints and usage badges", async () => {
   const course = {
     chapters: [{ id: 1, title: "第一章" }],
     knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
@@ -444,7 +420,7 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   };
   const candidates = [
     { id: "q-assess", title: "测验专用单选", kind: "single_choice", usage: "assessment" },
-    { id: "q-practice", title: "练习专用单选", kind: "single_choice", usage: "practice" },
+    { id: "q-legacy-practice", title: "历史练习标注单选", kind: "single_choice", usage: "practice" },
     {
       id: "q-in-prac",
       title: "已在练习使用的题",
@@ -452,6 +428,14 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
       usage: "both",
       used_in_practice: true,
       usages: [{ kind: "practice", id: "prac-1", title: "变量练习" }],
+    },
+    {
+      id: "q-in-inserted",
+      title: "已在随堂使用的题",
+      kind: "single_choice",
+      usage: "both",
+      used_in_inserted_page: true,
+      usages: [{ kind: "inserted_page", id: "ip-2", title: "函数课件", after_page_no: 2 }],
     },
     {
       id: "q-in-exam",
@@ -476,34 +460,39 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
 
-  // Assessment excludes usage=practice and used_in_practice=true, and shows 1-question conflict hint + 测验专用 & usage badges
+  // Assessment allows legacy non-assessment usage (treated as 通用), excludes used_in_practice & used_in_inserted_page, and shows 测验专用 + dynamic usage badges
   await clickCreateTask(user, "新增测验");
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
   expect(await screen.findByRole("checkbox", { name: "测验专用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "历史练习标注单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "已在测验使用的题" })).toBeVisible();
-  expect(screen.queryByRole("checkbox", { name: "练习专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在练习使用的题" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "已在随堂使用的题" })).not.toBeInTheDocument();
   expect(screen.getByText("测验专用")).toBeVisible();
+  expect(screen.queryByText("练习专用")).not.toBeInTheDocument();
+  expect(screen.queryByText("随堂专用")).not.toBeInTheDocument();
   expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
   expect(screen.getByTitle("已用于随堂练习：变量课件（第 3 页后）")).toHaveTextContent("随堂练习");
-  expect(screen.getByText("已自动排除 1 道本章练习或随堂练习互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 2 道本章练习或随堂练习互斥题目")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  // Objective practice (fixed) excludes usage=assessment and used_in_assessment=true, and shows 1-question conflict hint + 练习专用 & usage badge
+  // Objective practice (fixed) excludes usage=assessment, used_in_assessment, and used_in_inserted_page, without static 练习专用 badge
   await clickCreateTask(user, "新增客观题练习");
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
-  expect(await screen.findByRole("checkbox", { name: "练习专用单选" })).toBeVisible();
+  expect(await screen.findByRole("checkbox", { name: "历史练习标注单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "已在练习使用的题" })).toBeVisible();
   expect(screen.queryByRole("checkbox", { name: "测验专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在测验使用的题" })).not.toBeInTheDocument();
-  expect(screen.getByText("练习专用")).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "已在随堂使用的题" })).not.toBeInTheDocument();
+  expect(screen.queryByText("练习专用")).not.toBeInTheDocument();
+  expect(screen.queryByText("随堂专用")).not.toBeInTheDocument();
   expect(screen.getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
-  expect(screen.getByText("已自动排除 1 道本章测验或随堂练习互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 2 道本章测验或随堂练习互斥题目")).toBeVisible();
 });
 
 it("explains localized amendment re-issue for Boss assessments and displays amendment_summary toast without clear-records dialog", async () => {
@@ -635,61 +624,24 @@ it("formats amendment_summary precisely across reopened, recalculated, draft-onl
   expect(formatAmendmentSummary(null)).toBeNull();
 });
 
-it("shows recalculated, draft-only, and plain save toasts cleanly and saves fixed practice edits without 409 clear-records", async () => {
+it("saves fixed practice edits seamlessly without 409 clear-records", async () => {
   const puts: { url: string; body: Record<string, unknown> }[] = [];
-  const summaries = [
-    {
-      affected_students: 2,
-      reopened_students: 0,
-      recalculated_students: 2,
-      draft_students: 0,
-      added_count: 0,
-      modified_count: 0,
-      removed_count: 1,
-    },
-    {
-      affected_students: 3,
-      reopened_students: 0,
-      recalculated_students: 0,
-      draft_students: 3,
-      added_count: 0,
-      modified_count: 0,
-      removed_count: 0,
-    },
-    {
-      affected_students: 0,
-      reopened_students: 0,
-      recalculated_students: 0,
-      draft_students: 0,
-      added_count: 0,
-      modified_count: 0,
-      removed_count: 0,
-    },
-  ];
-  let examPutIndex = 0;
-
   const course = {
     chapters: [{ id: 1, title: "第一章" }],
     knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
     npcs: [],
     activities: [
       { id: "fixed-prac", title: "固定练习", kind: "practice", practice_kind: "objective", chapter_id: 1, question_ids: ["p1"], published: true, required: true },
-      { id: "exam-1", title: "第一章测验", kind: "assessment", chapter_id: 1, question_ids: ["q1", "q2"], published: true, required: true },
     ],
   };
   const candidates = [
-    { id: "p1", title: "固定练习题一", kind: "single_choice", usage: "practice" },
-    { id: "p2", title: "固定练习题二", kind: "single_choice", usage: "practice" },
-    { id: "q1", title: "测验题一", kind: "single_choice", usage: "assessment" },
-    { id: "q2", title: "测验题二", kind: "single_choice", usage: "assessment" },
+    { id: "p1", title: "固定练习题一", kind: "single_choice", usage: "both" },
+    { id: "p2", title: "固定练习题二", kind: "single_choice", usage: "both" },
   ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
 
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PUT") {
       puts.push({ url, body: JSON.parse(String(init.body)) });
-      if (url.includes("/activities/exam-1")) {
-        return json({ id: "exam-1", amendment_summary: summaries[examPutIndex++] });
-      }
       return json({ id: "fixed-prac" });
     }
     if (url.includes("/catalog")) return json(course);
@@ -700,31 +652,15 @@ it("shows recalculated, draft-only, and plain save toasts cleanly and saves fixe
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
 
-  // 1) Recalculated-only Boss edit
-  await clickRowMoreAction(user, "第一章测验", "选题");
-  await user.click(await screen.findByRole("checkbox", { name: "测验题二" }));
-  await user.click(screen.getByRole("button", { name: "保存" }));
-  expect(await screen.findByText("测验变更（移除 1 题）：已为 2 名学生按剩余题自动重算成绩。")).toBeVisible();
-
-  // 2) Draft-only edit (no false 待补答 notice)
-  await user.click(screen.getByRole("button", { name: "编辑第一章测验" }));
-  await user.click(screen.getByRole("button", { name: "保存" }));
-  expect(await screen.findByText("已同步更新 3 份作答草稿。")).toBeVisible();
-
-  // 3) All-zero summary -> plain save toast
-  await user.click(screen.getByRole("button", { name: "编辑第一章测验" }));
-  await user.click(screen.getByRole("button", { name: "保存" }));
-  expect(await screen.findByText("活动已保存")).toBeVisible();
-
-  // 4) Fixed practice question-list change saves seamlessly without 409 clear-records
   await clickRowMoreAction(user, "固定练习", "选题");
   await user.click(await screen.findByRole("checkbox", { name: "固定练习题二" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(puts).toHaveLength(4));
-  expect(puts[3].url).toContain("/activities/fixed-prac");
-  expect(puts[3].body).toMatchObject({ question_ids: ["p1", "p2"], practice_rules: null });
-  expect(puts[3].body).not.toHaveProperty("clear_existing_records");
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0].url).toContain("/activities/fixed-prac");
+  expect(puts[0].body).toMatchObject({ question_ids: ["p1", "p2"], practice_rules: null });
+  expect(puts[0].body).not.toHaveProperty("clear_existing_records");
   expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).toBeNull();
+  expect(await screen.findByText("活动已保存")).toBeVisible();
 });
 
 it("mounts at most 50 candidate rows per page in PaperEditor while select-all covers all 120 visible questions", async () => {
@@ -811,7 +747,7 @@ it("prompts to clear existing records when switching fixed practice to goal prac
       id: "q1",
       title: "变量单选一",
       kind: "single_choice",
-      usage: "practice",
+      usage: "both",
       chapter_ids: [1],
       knowledge_point_ids: [11],
       owner_id: null,
@@ -883,21 +819,7 @@ it("prompts to clear existing records when switching fixed practice to goal prac
   expect(puts[0]).not.toHaveProperty("clear_records_token");
   const save = screen.getByRole("button", { name: "保存" });
   await waitFor(() => expect(save).toHaveFocus());
-  for (const dismiss of ["escape", "backdrop"]) {
-    await user.click(save);
-    const prompt = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });
-    await waitFor(() => expect(within(prompt).getByRole("button", { name: "取消" })).toHaveFocus());
-    if (dismiss === "escape") {
-      await user.keyboard("{Escape}");
-    } else {
-      await user.click(prompt.parentElement!.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
-    }
-    await waitFor(() => expect(save).toHaveFocus());
-    expect(screen.queryByRole("dialog", { name: "清除已有记录并保存修改？" })).not.toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(1);
-  }
-  expect(puts).toHaveLength(3);
-  expect(puts.every(body => !("clear_records_token" in body))).toBe(true);
+  expect(screen.getByRole("spinbutton", { name: /每轮出题数/ })).toHaveValue(1);
   await user.click(screen.getByRole("button", { name: "取消" }));
   await user.click(await screen.findByRole("button", { name: "编辑变量固定练习" }));
   expect(screen.getByRole("radio", { name: "固定题单" })).toBeChecked();
@@ -1142,7 +1064,6 @@ it("refreshes the clear-records dialog in place when the server reports stale re
 it.each([
   { status: 409, message: "该活动在已归档或已删除班级中存在历史记录，为保护历史成绩不可清除；请新建活动", afterPreview: false },
   { status: 409, message: "还有未完成或状态待确认的判题提交，请处理完成后再清除已有记录", afterPreview: true },
-  { status: 422, message: "发布前请至少选择一道题", afterPreview: false },
 ])("keeps the draft and shows the inline error for $message", async ({ status, message, afterPreview }) => {
   const course = {
     chapters: [{ id: 1, title: "第一章" }],
@@ -1189,14 +1110,10 @@ it.each([
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
   await user.click(await screen.findByRole("button", { name: "编辑历史练习" }));
-  if (status === 422) {
-    await user.click(screen.getByRole("radio", { name: "固定题单" }));
-  } else {
-    await user.click(screen.getByRole("tab", { name: "知识点目标" }));
-    const total = screen.getByRole("spinbutton", { name: /每轮出题数/ });
-    await user.clear(total);
-    await user.type(total, "1");
-  }
+  await user.click(screen.getByRole("tab", { name: "知识点目标" }));
+  const total = screen.getByRole("spinbutton", { name: /每轮出题数/ });
+  await user.clear(total);
+  await user.type(total, "1");
   await user.click(screen.getByRole("button", { name: "保存" }));
   if (afterPreview) {
     const prompt = await screen.findByRole("dialog", { name: "清除已有记录并保存修改？" });

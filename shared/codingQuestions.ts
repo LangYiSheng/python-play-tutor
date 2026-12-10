@@ -9,23 +9,20 @@ export const codingTypeLabels: Record<CodingType, string> = {
   design: "程序设计",
 };
 
-export const CODING_USAGES = ["both", "practice", "assessment"] as const;
+export const CODING_USAGES = ["both", "assessment"] as const;
 export type CodingUsage = (typeof CODING_USAGES)[number];
 
 export const codingUsageLabels: Record<CodingUsage, string> = {
   both: "通用",
-  practice: "练习专用",
   assessment: "测验专用",
 };
 
-export const QUESTION_USAGES = ["both", "practice", "assessment", "inserted_page"] as const;
+export const QUESTION_USAGES = ["both", "assessment"] as const;
 export type QuestionUsage = (typeof QUESTION_USAGES)[number];
 
 export const questionUsageLabels: Record<QuestionUsage, string> = {
   both: "通用",
-  practice: "练习专用",
   assessment: "测验专用",
-  inserted_page: "随堂专用",
 };
 
 export const FILL_START_RE =
@@ -49,6 +46,46 @@ export interface FillTemplate {
   markerLines: number[];
 }
 
+export interface FillSlotDescriptor {
+  id: string;
+  /** 0-based index of this slot. */
+  index: number;
+  /** Automatically inferred leading indentation applied to non-empty lines of this slot. */
+  baseIndent: string;
+  /** Initial placeholder lines with `baseIndent` stripped. */
+  placeholderLines: string[];
+  /** Joined `placeholderLines` text (`placeholderLines.join("\n")`). */
+  placeholderText: string;
+  /** Whether the initial slot content is only a generic placeholder (e.g. `pass # 请在此替换为你的代码...`). */
+  isDefaultPlaceholder: boolean;
+  /** Pure Python skeleton lines before this slot with fill markers stripped. */
+  skeletonBeforeLines: string[];
+  /** 1-based original starter-code line numbers corresponding to `skeletonBeforeLines`. */
+  skeletonBeforeLineNumbers: number[];
+  /** Pure Python skeleton lines after the last slot (populated on the last slot; empty on earlier slots). */
+  skeletonAfterLastLines: string[];
+  /** 1-based original starter-code line numbers corresponding to `skeletonAfterLastLines`. */
+  skeletonAfterLastLineNumbers: number[];
+  /** 1-based line number of `# === 填空区 N 开始 ===` in starter code. */
+  startMarkerLine: number;
+  /** 1-based line number of `# === 填空区 N 结束 ===` in starter code. */
+  endMarkerLine: number;
+}
+
+export interface FillSlotExtractionResult {
+  ok: boolean;
+  values: string[];
+  rawSlots?: string[][];
+  lossless?: boolean;
+}
+
+export interface NormalizedSlotPaste {
+  mode: "multi" | "single";
+  slots?: string[];
+  text?: string;
+  notice?: string;
+}
+
 export function isCodingType(value: unknown): value is CodingType {
   return typeof value === "string" && (CODING_TYPES as readonly string[]).includes(value);
 }
@@ -67,13 +104,11 @@ export function readCodingType(source: Record<string, unknown> | undefined | nul
 }
 
 export function readCodingUsage(source: Record<string, unknown> | undefined | null): CodingUsage {
-  const raw = source?.usage;
-  return isCodingUsage(raw) ? raw : "both";
+  return source?.usage === "assessment" ? "assessment" : "both";
 }
 
 export function readQuestionUsage(source: Record<string, unknown> | undefined | null): QuestionUsage {
-  const raw = source?.usage;
-  return isQuestionUsage(raw) ? raw : "both";
+  return source?.usage === "assessment" ? "assessment" : "both";
 }
 
 export function readReferenceSolution(answer: unknown): string {
@@ -354,4 +389,322 @@ export function validateFillSubmission(starterCode: string, submittedCode: strin
     }
   }
   return [];
+}
+
+const GENERIC_PLACEHOLDER_COMMENT_RE =
+  /^#[ \t\u3000]*(?:(?:TODO|FIXME)(?:[:：\s]*(?:请?在此.*|write\s+.*|your\s+code.*)?)?|(?:请)?(?:在[此这]里?|在下方)?(?:替换为?|编写|填写|输入|补全|完成)(?:你的)?(?:Python[ \t]*)?(?:代码|答案|内容|语句|实现)(?:[（(][^）)]*[）)])?|请在此(?:替换|编写|填写|输入|补全|作答)(?:[（(][^）)]*[）)])?|你的(?:Python[ \t]*)?代码(?:[（(][^）)]*[）)])?|write\s+(?:your\s+)?(?:python\s+)?code(?:\s+here)?|your\s+code(?:\s+here)?)[。！!.…~\s]*$/i;
+
+function leadingWhitespace(line: string): string {
+  const match = /^[ \t]*/.exec(line);
+  return match ? match[0] : "";
+}
+
+function indentColumns(indent: string): number {
+  let cols = 0;
+  for (const ch of indent) {
+    cols += ch === "\t" ? 4 : 1;
+  }
+  return cols;
+}
+
+function stripIndentByColumns(line: string, targetCols: number): string {
+  if (!line.trim()) return "";
+  if (targetCols <= 0) return line;
+  let idx = 0;
+  let consumed = 0;
+  while (idx < line.length && consumed < targetCols) {
+    const ch = line[idx];
+    if (ch === " ") {
+      consumed += 1;
+      idx += 1;
+    } else if (ch === "\t") {
+      const next = consumed + 4;
+      if (next > targetCols) {
+        return " ".repeat(next - targetCols) + line.slice(idx + 1);
+      }
+      consumed = next;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+  return line.slice(idx);
+}
+
+function stripBaseIndentFromLine(line: string, baseIndent: string): string {
+  if (!line.trim()) return "";
+  if (!baseIndent) return line;
+  if (line.startsWith(baseIndent)) return line.slice(baseIndent.length);
+  return stripIndentByColumns(line, indentColumns(baseIndent));
+}
+
+function isDefaultPlaceholderLines(lines: string[]): boolean {
+  const nonEmpty = lines.map((line) => line.trim()).filter((line) => line.length > 0);
+  if (nonEmpty.length === 0) return true;
+  if (nonEmpty.length > 1) return false;
+  const only = nonEmpty[0] ?? "";
+  const stmtMatch = /^(?:pass|\.\.\.)(?:[ \t]+(#.*))?$/.exec(only);
+  if (stmtMatch) {
+    const comment = stmtMatch[1];
+    return !comment || GENERIC_PLACEHOLDER_COMMENT_RE.test(comment);
+  }
+  return GENERIC_PLACEHOLDER_COMMENT_RE.test(only);
+}
+
+function stripSkeletonMarkers(
+  rawLines: string[],
+  startIndex: number,
+  endIndexExclusive: number,
+): { lines: string[]; lineNumbers: number[] } {
+  const kept: Array<{ line: string; lineNumber: number }> = [];
+  for (let i = startIndex; i < endIndexExclusive; i += 1) {
+    const line = rawLines[i] ?? "";
+    if (FILL_START_RE.test(line) || FILL_END_RE.test(line)) continue;
+    kept.push({ line: line.trimEnd(), lineNumber: i + 1 });
+  }
+  let first = 0;
+  while (first < kept.length && !(kept[first]?.line.trim() ?? "")) first += 1;
+  let last = kept.length - 1;
+  while (last >= first && !(kept[last]?.line.trim() ?? "")) last -= 1;
+  if (first > last) return { lines: [], lineNumbers: [] };
+  const slice = kept.slice(first, last + 1);
+  return {
+    lines: slice.map((item) => item.line),
+    lineNumbers: slice.map((item) => item.lineNumber),
+  };
+}
+
+function extractRawSlotLines(rawLines: string[], range: FillSlotRange): string[] {
+  return rawLines.slice(range.startMarkerLine, range.endMarkerLine - 1);
+}
+
+function sameSkeletonStructure(starter: FillTemplate, candidate: FillTemplate): boolean {
+  if (!sameLines(starter.slotIds, candidate.slotIds)) return false;
+  if (starter.skeletonSegments.length !== candidate.skeletonSegments.length) return false;
+  for (let i = 0; i < starter.skeletonSegments.length; i += 1) {
+    const exp = normalizeSkeletonSegment(starter.skeletonSegments[i] ?? []);
+    const act = normalizeSkeletonSegment(candidate.skeletonSegments[i] ?? []);
+    if (!sameLines(exp, act)) return false;
+  }
+  return true;
+}
+
+/** Parse starter_code into structured fill-slot descriptors with inferred base indents and marker-free skeleton lines. */
+export function extractFillSlots(starterCode: string): FillSlotDescriptor[] {
+  const parsed = parseFillTemplate(starterCode);
+  if (parsed.error || !parsed.template) return [];
+  const { template } = parsed;
+  const rawLines = normLines(starterCode);
+  const descriptors: FillSlotDescriptor[] = [];
+
+  for (let i = 0; i < template.ranges.length; i += 1) {
+    const range = template.ranges[i]!;
+    const rawSlotLines = extractRawSlotLines(rawLines, range);
+    const firstNonEmpty = rawSlotLines.find((line) => line.trim().length > 0);
+    const startMarkerRaw = rawLines[range.startMarkerLine - 1] ?? "";
+    const baseIndent = firstNonEmpty !== undefined
+      ? leadingWhitespace(firstNonEmpty)
+      : leadingWhitespace(startMarkerRaw);
+
+    const placeholderLines = rawSlotLines.map((line) => stripBaseIndentFromLine(line, baseIndent));
+    const placeholderText = placeholderLines.join("\n");
+    const isDefaultPlaceholder = isDefaultPlaceholderLines(placeholderLines);
+
+    const beforeStart = i === 0 ? 0 : (template.ranges[i - 1]!.endMarkerLine - 1);
+    const beforeEnd = range.startMarkerLine;
+    const before = stripSkeletonMarkers(rawLines, beforeStart, beforeEnd);
+
+    const isLast = i === template.ranges.length - 1;
+    const after = isLast
+      ? stripSkeletonMarkers(rawLines, range.endMarkerLine - 1, rawLines.length)
+      : { lines: [], lineNumbers: [] };
+
+    descriptors.push({
+      id: range.id,
+      index: i,
+      baseIndent,
+      placeholderLines,
+      placeholderText,
+      isDefaultPlaceholder,
+      skeletonBeforeLines: before.lines,
+      skeletonBeforeLineNumbers: before.lineNumbers,
+      skeletonAfterLastLines: after.lines,
+      skeletonAfterLastLineNumbers: after.lineNumbers,
+      startMarkerLine: range.startMarkerLine,
+      endMarkerLine: range.endMarkerLine,
+    });
+  }
+
+  return descriptors;
+}
+
+function reindentSlotValue(value: string, baseIndent: string): string[] {
+  const normalizedValue = normCode(value);
+  return normalizedValue.split("\n").map((line) => (line.trim() ? `${baseIndent}${line}` : ""));
+}
+
+/** Extract dedented per-slot values from a full draft source, or report `{ ok: false }` if markers/skeleton are damaged. */
+export function extractSlotValuesFromCode(
+  starterCode: string,
+  currentCode: string,
+): FillSlotExtractionResult {
+  const starterParsed = parseFillTemplate(starterCode);
+  if (starterParsed.error || !starterParsed.template) {
+    return { ok: false, values: [] };
+  }
+  const currentParsed = parseFillTemplate(currentCode);
+  if (currentParsed.error || !currentParsed.template) {
+    return { ok: false, values: [] };
+  }
+  if (!sameSkeletonStructure(starterParsed.template, currentParsed.template)) {
+    return { ok: false, values: [] };
+  }
+
+  const descriptors = extractFillSlots(starterCode);
+  const starterRawLines = normLines(starterCode);
+  const currentRawLines = normLines(currentCode);
+  const values: string[] = [];
+  const rawSlots: string[][] = [];
+  let lossless = true;
+
+  for (let i = 0; i < descriptors.length; i += 1) {
+    const desc = descriptors[i]!;
+    const starterRange = starterParsed.template.ranges[i]!;
+    const range = currentParsed.template.ranges[i]!;
+    const rawSlotLines = extractRawSlotLines(currentRawLines, range);
+    rawSlots.push(rawSlotLines);
+
+    const dedented = rawSlotLines.map((line) => stripBaseIndentFromLine(line, desc.baseIndent));
+    const joined = dedented.join("\n");
+    values.push(joined);
+
+    const starterSlotLines = extractRawSlotLines(starterRawLines, starterRange);
+    const reconstructed =
+      joined === desc.placeholderText
+        ? starterSlotLines
+        : reindentSlotValue(joined, desc.baseIndent);
+    if (!sameLines(rawSlotLines, reconstructed)) {
+      lossless = false;
+    }
+  }
+
+  return { ok: true, values, rawSlots, lossless };
+}
+
+/** Reassemble full marker-wrapped Python source from starterCode's locked skeleton and per-slot dedented values. */
+export function assembleFillSource(
+  starterCode: string,
+  slotValues: string[],
+  rawSlotOverrides?: ReadonlyArray<readonly string[] | null | undefined>,
+): string {
+  const parsed = parseFillTemplate(starterCode);
+  if (parsed.error || !parsed.template) return starterCode;
+  const descriptors = extractFillSlots(starterCode);
+  const rawLines = normLines(starterCode);
+  const { ranges } = parsed.template;
+  const output: string[] = [];
+
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    const desc = descriptors[i]!;
+    const segStart = i === 0 ? 0 : ranges[i - 1]!.endMarkerLine - 1;
+    const segEnd = range.startMarkerLine;
+    output.push(...rawLines.slice(segStart, segEnd));
+
+    const preservedRaw = rawSlotOverrides?.[i];
+    if (preservedRaw) {
+      output.push(...preservedRaw);
+      continue;
+    }
+
+    const value = slotValues[i] ?? "";
+    const normalizedValue = normCode(value);
+    if (normalizedValue === desc.placeholderText) {
+      output.push(...extractRawSlotLines(rawLines, range));
+    } else {
+      output.push(...reindentSlotValue(normalizedValue, desc.baseIndent));
+    }
+  }
+
+  const lastRange = ranges[ranges.length - 1]!;
+  output.push(...rawLines.slice(lastRange.endMarkerLine - 1));
+  return output.join("\n");
+}
+
+/** Strip fill-code start/end marker comment lines for clean student read-only code display. */
+export function stripFillMarkers(code: string): string {
+  const lines = normLines(code);
+  const filtered = lines.filter((line) => !FILL_START_RE.test(line) && !FILL_END_RE.test(line));
+  return filtered.join("\n");
+}
+
+/** Normalize pasted code in a fill slot: auto-split full templates, strip stray markers, or dedent baseIndent. */
+export function normalizeSlotPaste(
+  pastedText: string,
+  starterCode: string,
+  targetSlotIndex: number,
+): NormalizedSlotPaste {
+  const normalized = normCode(pastedText);
+  const descriptors = extractFillSlots(starterCode);
+  const targetSlot = descriptors[targetSlotIndex];
+  const baseIndent = targetSlot?.baseIndent ?? "";
+
+  if (descriptors.length > 0) {
+    const fullMatch = extractSlotValuesFromCode(starterCode, normalized);
+    if (fullMatch.ok && fullMatch.values.length === descriptors.length) {
+      return {
+        mode: "multi",
+        slots: fullMatch.values,
+        notice: `已自动将粘贴代码拆分填入 ${fullMatch.values.length} 个填空区`,
+      };
+    }
+  }
+
+  const lines = normalized.split("\n");
+  const hasMarkers = lines.some((line) => FILL_START_RE.test(line) || FILL_END_RE.test(line));
+  if (hasMarkers) {
+    const withoutMarkers = lines.filter((line) => !FILL_START_RE.test(line) && !FILL_END_RE.test(line));
+    let first = 0;
+    while (first < withoutMarkers.length && !(withoutMarkers[first]?.trim() ?? "")) first += 1;
+    let last = withoutMarkers.length - 1;
+    while (last >= first && !(withoutMarkers[last]?.trim() ?? "")) last -= 1;
+    const trimmed = first <= last ? withoutMarkers.slice(first, last + 1) : [];
+    const nonEmpty = trimmed.filter((line) => line.trim().length > 0);
+    const commonCols = nonEmpty.length
+      ? Math.min(...nonEmpty.map((line) => indentColumns(leadingWhitespace(line))))
+      : 0;
+    const cleaned = trimmed.map((line) =>
+      line.trim().length > 0 ? stripIndentByColumns(line, commonCols) : "",
+    );
+    return {
+      mode: "single",
+      text: cleaned.join("\n"),
+      notice: "已自动移除粘贴内容中的填空区标记行",
+    };
+  }
+
+  const baseCols = indentColumns(baseIndent);
+  const nonEmpty = lines.filter((line) => line.trim().length > 0);
+  if (
+    baseCols > 0 &&
+    nonEmpty.length > 0 &&
+    nonEmpty.every((line) => indentColumns(leadingWhitespace(line)) >= baseCols)
+  ) {
+    const dedented = lines.map((line) =>
+      line.trim().length > 0 ? stripBaseIndentFromLine(line, baseIndent) : "",
+    );
+    const resultText = dedented.join("\n");
+    if (resultText !== normalized) {
+      return {
+        mode: "single",
+        text: resultText,
+        notice: "已自动对齐粘贴代码的缩进",
+      };
+    }
+  }
+
+  return {
+    mode: "single",
+    text: normalized,
+  };
 }

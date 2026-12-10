@@ -3,7 +3,7 @@ from app.content_relations import set_activity_questions
 from conftest import make_question
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, UTC
 import os
 from uuid import uuid4
 
@@ -140,25 +140,6 @@ def test_individual_assessment_submit_cannot_bypass_hand_in_even_with_an_unbound
     paper = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"]).json()
     assert paper["status"] == "draft" and not paper["locked"] and paper["answers"] == []
     assert paper["results"] == []
-
-
-def test_unbound_submissions_do_not_materialize_or_grade_a_paper(client, db, student, classroom):
-    questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
-    moment = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    for index, question in enumerate(questions):
-        db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-assessment", question_id=question.id,
-            idempotency_key=f"historic-{index}", mode="submit", answer=db.get(QuestionSecret, question.id).answer,
-            status="accepted", feedback={}, created_at=moment))
-    db.add(Submission(user_id=student["id"], classroom_id=classroom["id"], activity_id="ch1-assessment", question_id=questions[0].id,
-        idempotency_key="historic-last-wrong", mode="submit", answer="last-response", status="wrong_answer", feedback={}, created_at=moment + timedelta(seconds=1)))
-    db.commit()
-    before = db.scalar(select(func.count()).select_from(Submission))
-    paper = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"]).json()
-    assert "legacy" not in paper
-    assert paper["id"] is None and paper["status"] == "draft" and not paper["locked"]
-    assert paper["score"] is None and paper["answers"] == [] and paper["results"] == []
-    assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
-    assert db.scalar(select(func.count()).select_from(Submission)) == before
 
 
 def test_python_whole_paper_uses_existing_judge_and_unknown_is_never_resubmitted(client, db, student, teacher, classroom, monkeypatch):
@@ -479,11 +460,10 @@ def test_thirty_question_mixed_assessment_sql_budget_fk_batch_and_readonly_statu
 def test_assessment_gets_never_materialize_a_paper_from_unbound_submissions(
     client, db, student, classroom
 ):
-    from datetime import datetime, timezone
     from sqlalchemy import event
 
     questions = assessment_questions(db, db.get(Activity, "ch1-assessment"))
-    moment = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 2, 1, tzinfo=UTC)
     for idx, q in enumerate(questions):
         db.add(
             Submission(
@@ -500,6 +480,7 @@ def test_assessment_gets_never_materialize_a_paper_from_unbound_submissions(
             )
         )
     db.commit()
+    before = db.scalar(select(func.count()).select_from(Submission))
 
     # /assessment/status must remain strictly read-only and never bind AssessmentAttempt
     status_res = client.get(
@@ -512,8 +493,13 @@ def test_assessment_gets_never_materialize_a_paper_from_unbound_submissions(
     assert st["status"] == "draft" and st["graded_count"] == 0 and st["total"] == len(questions)
     assert st["status_signature"] == ""
     first_get = client.get(url(classroom) + f"?classroom_id={classroom['id']}", headers=student["headers"])
-    assert first_get.status_code == 200 and first_get.json()["id"] is None
+    assert first_get.status_code == 200
+    paper = first_get.json()
+    assert "legacy" not in paper
+    assert paper["id"] is None and paper["status"] == "draft" and not paper["locked"]
+    assert paper["score"] is None and paper["answers"] == [] and paper["results"] == []
     assert db.scalar(select(func.count()).select_from(AssessmentAttempt)) == 0
+    assert db.scalar(select(func.count()).select_from(Submission)) == before
 
     db.expire_all()
     executed: list[str] = []

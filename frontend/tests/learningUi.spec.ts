@@ -17,9 +17,9 @@ function setup(compact = false) {
     role: "student" };
   session.classroomId = 2;
   session.world = {
+    default_role: null,
     player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
     npcs: [],
-    quests: [],
     chapters: [],
     flags: [] };
   vi.stubGlobal(
@@ -85,7 +85,7 @@ describe("learning workspace usability", () => {
       id: "practice",
       chapter_id: 179,
       title: "练习",
-      kind: "practice",
+      kind: "practice" as const,
       npc_key: "professor",
       role: null,
       assistant_allowed: false,
@@ -197,22 +197,6 @@ describe("learning workspace usability", () => {
     expect(post).not.toHaveBeenCalled();
     wrapper.unmount();
   });
-  it("restores a library reader's previous local position after moving to the current material key", async () => {
-    const { pinia } = setup();
-    sessionStorage.setItem("read:1:2:material-186-2", "1");
-    mockMaterialGet({
-      id: 186, title: "资料库课件", kind: "text", status: "ready", pages: [
-        { id: 1, page_no: 1, title: "第一页", text: "开始阅读" },
-        { id: 2, page_no: 2, title: "第二页", text: "上次读到这里" },
-      ],
-    });
-    const wrapper = mount(LessonWorkspace, { props: { activityId: "", materialId: 186 }, global: { plugins: [pinia], stubs: { AssistantPanel: true } } });
-    await flushPromises();
-    expect(wrapper.get(".lesson-text").text()).toContain("上次读到这里");
-    expect(sessionStorage.getItem("read:1:2:material-186")).toBe("1");
-    expect(sessionStorage.getItem("read:1:2:material-186-2")).toBeNull();
-    wrapper.unmount();
-  });
 
   it("renders a presentation without a PDF preview and records the displayed text pages", async () => {
     const { pinia } = setup();
@@ -288,6 +272,7 @@ describe("learning workspace usability", () => {
   it("requires a deliberate boolean choice and sends false only after the student selects it", async () => {
     const { pinia, session } = setup();
     vi.spyOn(session, "activity").mockResolvedValue({id: "practice",
+role: null,
 chapter_id: 179,
 title: "判断题夹具",
 kind: "practice",
@@ -301,8 +286,7 @@ questions: [
           prompt: "请选择你的判断。",
           options: [],
           samples: [] },
-      ],
-resources: []});
+      ]});
     const post = vi
       .spyOn(api, "post")
       .mockResolvedValue({

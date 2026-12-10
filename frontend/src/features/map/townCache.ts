@@ -5,7 +5,10 @@ import {
   renderChapterMapPreview,
   type ChapterCompiledMap,
   type ChapterMapConfig,
+  type ChapterTownMeta,
+  type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
+import { withWorldAssetVersion } from "../../../../shared/world/srwAssets.config";
 import { paintMapPreview } from "../../game/config/worldRender";
 import { getOrBuildChapterMapBundle } from "../../game/world/chapterMapRuntime";
 import { getWorldMap, type WorldStageContext } from "../../game/config/worldConfig";
@@ -14,6 +17,13 @@ import { TOWN_TILE_PX } from "./edgeSampler";
 import type { RegionThemeId, TownCacheEntry } from "./types";
 
 export const MAX_TOWN_LRU = 2;
+
+const MARKET_HUB_MAP_URL = "/assets/maps/market_hub.json";
+const MARKET_HUB_META_URL = "/assets/maps/market_hub_meta.json";
+
+export function isOutdoorMapKey(mapKey: string | null | undefined): boolean {
+  return mapKey === "town_hub" || mapKey === "market_hub";
+}
 
 export interface TownLoadRequest {
   cacheKey: string;
@@ -32,6 +42,8 @@ export interface TownLoadRequest {
 }
 
 const cacheMap = new Map<string, TownCacheEntry>();
+let cachedMarketHubData: { tiledMap: GeneratedTiledMap; townMeta: ChapterTownMeta } | null =
+  null;
 let activeOwnerKey = "";
 let activeLoadSeq = 0;
 let activeController: AbortController | null = null;
@@ -109,6 +121,7 @@ export function clearTownPreviewCache(): void {
     disposeEntry(entry);
   }
   cacheMap.clear();
+  cachedMarketHubData = null;
   decodedCountForMetrics = 0;
 }
 
@@ -119,10 +132,113 @@ export function syncMapCacheOwner(ownerKey: string): boolean {
   return true;
 }
 
+async function loadMarketHubPreviewData(
+  signal: AbortSignal,
+): Promise<{ tiledMap: GeneratedTiledMap; townMeta: ChapterTownMeta }> {
+  if (cachedMarketHubData) {
+    if (signal.aborted) throw new DOMException("地图预览已取消", "AbortError");
+    return cachedMarketHubData;
+  }
+  const mapHref = withWorldAssetVersion(MARKET_HUB_MAP_URL);
+  const metaHref = withWorldAssetVersion(MARKET_HUB_META_URL);
+  const [mapRes, metaRes] = await Promise.all([
+    fetch(mapHref, { signal }),
+    fetch(metaHref, { signal }),
+  ]);
+  if (!mapRes.ok || !metaRes.ok) {
+    throw new Error("无法加载松荫集预览数据。");
+  }
+  const [tiledMap, townMeta] = (await Promise.all([mapRes.json(), metaRes.json()])) as [
+    GeneratedTiledMap,
+    ChapterTownMeta,
+  ];
+  cachedMarketHubData = { tiledMap, townMeta };
+  return cachedMarketHubData;
+}
+
+export async function loadMarketPreviewEntry(
+  options: { inRegionView?: boolean; cacheKey?: string } = {},
+): Promise<{ entry: TownCacheEntry; seq: number; fromCache: boolean }> {
+  if (options.inRegionView) {
+    throw new Error("地区图视图期间禁止解码小镇位图。");
+  }
+
+  const cacheKey = options.cacheKey ?? "fixed:market_hub";
+  cancelPendingTownLoad();
+  const seq = activeLoadSeq;
+  const existing = getCachedTownEntry(cacheKey);
+  if (existing) {
+    return { entry: existing, seq, fromCache: true };
+  }
+
+  const controller = new AbortController();
+  activeController = controller;
+  const signal = controller.signal;
+
+  const [manifest, { tiledMap, townMeta }] = await Promise.all([
+    loadChapterAtlasManifest(signal),
+    loadMarketHubPreviewData(signal),
+  ]);
+  if (!isTownLoadCurrent(seq) || signal.aborted) {
+    throw new DOMException("地图预览已取消", "AbortError");
+  }
+
+  const widthTiles = Number(townMeta.width) || tiledMap.width || 40;
+  const heightTiles = Number(townMeta.height) || tiledMap.height || 32;
+  const navGrid = Array.isArray(townMeta.navGrid)
+    ? Uint8Array.from(townMeta.navGrid as number[])
+    : null;
+
+  const offscreen = document.createElement("canvas");
+  offscreen.width = widthTiles * TOWN_TILE_PX;
+  offscreen.height = heightTiles * TOWN_TILE_PX;
+
+  await renderChapterMapPreview(offscreen, {
+    tiledMap,
+    townMeta,
+    manifest,
+    bounds: { x: 0, y: 0, width: widthTiles, height: heightTiles },
+    timeOfDay: "day",
+    signal,
+  });
+
+  if (!isTownLoadCurrent(seq) || signal.aborted) {
+    releaseCanvas(offscreen);
+    throw new DOMException("地图预览已取消", "AbortError");
+  }
+
+  decodedCountForMetrics++;
+  const entry: TownCacheEntry = {
+    key: cacheKey,
+    mapKey: "market_hub",
+    chapterId: null,
+    theme: "fixed_hub",
+    isOutdoor: true,
+    W: widthTiles,
+    H: heightTiles,
+    canvas: offscreen,
+    compiled: null,
+    navGrid,
+    mipCanvas: null,
+    edgeSample: null,
+    indoorFallbackHex: null,
+    apron: null,
+  };
+  touchTownLru(cacheKey, entry);
+  return { entry, seq, fromCache: false };
+}
+
 export async function loadTownPreviewEntry(
   req: TownLoadRequest,
   options: { inRegionView?: boolean } = {},
 ): Promise<{ entry: TownCacheEntry; seq: number; fromCache: boolean }> {
+  if (req.mapKey === "market_hub") {
+    return loadMarketPreviewEntry({
+      inRegionView: options.inRegionView,
+      cacheKey: req.cacheKey,
+    });
+  }
+
   if (options.inRegionView) {
     throw new Error("地区图视图期间禁止解码小镇位图。");
   }
@@ -138,7 +254,7 @@ export async function loadTownPreviewEntry(
   activeController = controller;
   const signal = controller.signal;
 
-  const isOutdoor = req.mapKey === "town_hub";
+  const isOutdoor = isOutdoorMapKey(req.mapKey);
   let widthTiles = 56;
   let heightTiles = 44;
   let compiled: ChapterCompiledMap | null = null;

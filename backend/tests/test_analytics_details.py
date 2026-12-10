@@ -59,7 +59,7 @@ def course(db: Session, teacher: Account, student: Account) -> Course:
     db.add(ChapterRelease(classroom_id=active.id, chapter_id=first.id, status="published"))
     db.add(MaterialChapter(material_id=material.id, chapter_id=first.id, task_role="required", rule={"scope": "all"}))
     points = [KnowledgePoint(course_instance_id=c.id, chapter_id=ch.id, title=f"知识点{i}") for i, ch in enumerate(chapters, 1)]
-    for i, ch in enumerate(chapters, 1):
+    for i, _ch in enumerate(chapters, 1):
         db.add(Question(course_instance_id=c.id, id=f"detail-q{i}", title=f"题{i}", kind="single_choice", prompt=f"题干{i}",
                         status="ready", options=["选项"], source={"difficulty": "中", "explanation": "解析"}))
     for key, kind, ch, order, published in (
@@ -70,7 +70,7 @@ def course(db: Session, teacher: Account, student: Account) -> Course:
                         content={"order_index": order, "published": published}))
     db.add_all(points)
     db.flush()
-    for i, (ch, point) in enumerate(zip(chapters, points), 1):
+    for i, (ch, point) in enumerate(zip(chapters, points, strict=True), 1):
         db.add_all([QuestionChapter(question_id=f"detail-q{i}", chapter_id=ch.id),
                     QuestionKnowledgePoint(question_id=f"detail-q{i}", knowledge_point_id=point.id)])
     db.add(ActivityQuestion(activity_id="detail-paper", question_id="detail-q1", order_index=0))

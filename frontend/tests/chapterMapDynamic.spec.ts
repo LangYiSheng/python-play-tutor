@@ -253,6 +253,7 @@ describe("MapWorkspace procedural preview and cross-chapter switching", () => {
     session.user = { id: 1, student_id: "20260001", name: "测试同学", role: "student" };
     session.classroomId = 2;
     session.world = {
+      default_role: null,
       current_chapter_id: 2,
       unlocked_chapter_ids: [1, 2, 3],
       player: {
@@ -263,7 +264,6 @@ describe("MapWorkspace procedural preview and cross-chapter switching", () => {
         map_revision: 3,
       },
       flags: [],
-      quests: [],
       npcs: [],
       chapters: [
         { id: 1, order_index: 1, title: "序章", available: true, map_mode: "fixed_hub", map_revision: 1 },
@@ -369,6 +369,7 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
     );
 
     const makeWorld = (rev: number, bundle: typeof ch2Rev3, extra?: Partial<World>): World => ({
+      default_role: null,
       current_chapter_id: 2,
       unlocked_chapter_ids: [1, 2],
       player: {
@@ -379,7 +380,6 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
         map_revision: rev,
       },
       flags: [],
-      quests: [],
       npcs: [],
       chapters: [
         { id: 1, order_index: 1, title: "序章", available: true, map_mode: "fixed_hub", map_revision: 1 },
@@ -512,7 +512,6 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
           unlocked_chapter_ids: [1, 2],
           player: { map_key: "town_hub", tile_x: 28, tile_y: 22, direction: "down", map_revision: 2 },
           flags: [],
-          quests: [],
           npcs: [],
           chapters: [
             { id: 1, order_index: 1, title: "序章", available: true, map_mode: "fixed_hub", map_revision: 1 },
@@ -576,7 +575,7 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
       },
       manifest as unknown as AtlasManifestLike,
     );
-    expect(customBundle.townMeta.chapterTopic.title).toBe("文件读写专章");
+    expect(customBundle.townMeta.chapterTopic?.title).toBe("文件读写专章");
     expect(JSON.stringify(customBundle.townMeta)).not.toContain("数据类型与表达式运算");
   });
 

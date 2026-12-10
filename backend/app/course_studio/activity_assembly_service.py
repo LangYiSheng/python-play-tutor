@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..coding_questions import CODING_TYPES
+from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..models import (
     Activity,
     ActivityQuestion,
@@ -120,7 +120,7 @@ class _QuestionRecord:
 
 
 def _empty_slot_counts(category: ActivityAssemblyCategory) -> dict[str, int]:
-    return {slot: 0 for slot in CATEGORY_SLOTS[category]}
+    return dict.fromkeys(CATEGORY_SLOTS[category], 0)
 
 
 def _prompt_preview(prompt: str) -> str:
@@ -171,21 +171,20 @@ def _is_eligible_for_category(
     if category == "assessment":
         return (
             record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
-            and record.usage not in {"practice", "inserted_page"}
             and record.id not in practice_occupied
             and record.id not in inserted_page_occupied
         )
     if category == "objective_practice":
         return (
             record.kind in OBJECTIVE_SLOTS
-            and record.usage not in {"assessment", "inserted_page"}
+            and record.usage != "assessment"
             and record.id not in assessment_occupied
             and record.id not in inserted_page_occupied
         )
     return (
         record.kind == "python"
         and record.has_samples
-        and record.usage not in {"assessment", "inserted_page"}
+        and record.usage != "assessment"
         and record.id not in assessment_occupied
         and record.id not in inserted_page_occupied
     )
@@ -312,7 +311,8 @@ def _load_chapter_records(
         raw_coding_type = str(source.get("coding_type") or "").strip()
         coding_type = raw_coding_type if (q.kind == "python" and raw_coding_type in CODING_TYPES) else ""
         difficulty = str(source.get("difficulty") or "").strip()
-        usage = str(source.get("usage") or "").strip()
+        raw_usage = normalize_question_usage(source.get("usage"))
+        usage = raw_usage if raw_usage == "assessment" else ""
         created_at = str(source.get("created_at") or "").strip()
         has_samples = isinstance(q.samples, list) and len(q.samples) > 0
         kp_ids = tuple(q_kp_map.get(q.id, ()))
@@ -421,7 +421,7 @@ def _distribute_count(
     need = min(max(0, total), cap_total)
     if need <= 0 or not keys:
         return {}
-    counts: dict[str, int] = {key: 0 for key in keys}
+    counts: dict[str, int] = dict.fromkeys(keys, 0)
     idx = 0
     while need > 0 and any(counts[key] < cap_each for key in keys):
         key = keys[idx % len(keys)]
@@ -444,7 +444,7 @@ def _scale_coding_counts(raw_counts: dict[str, int]) -> dict[str, int]:
     if sum(positive.values()) <= cap:
         return positive
 
-    scaled: dict[str, int] = {key: 1 for key in positive}
+    scaled: dict[str, int] = dict.fromkeys(positive, 1)
     budget = cap - len(scaled)
     extras = {key: positive[key] - 1 for key in positive}
     extra_sum = sum(extras.values())
@@ -656,8 +656,8 @@ def _compute_feasible_goals(
             needed -= 1
 
     # Pass 1: maximize typed by_kind quotas first.
-    for group in sorted(typed_quotas, key=lambda g: len(candidates[g]) - typed_quotas[g]):
-        match_group(group, typed_quotas[group])
+    for typed_group in sorted(typed_quotas, key=lambda g: len(candidates[g]) - typed_quotas[g]):
+        match_group(typed_group, typed_quotas[typed_group])
 
     # Pass 2: fill remaining total demand per KP using any available kind in its pool.
     matched_by_point: dict[int, int] = defaultdict(int)
@@ -672,12 +672,12 @@ def _compute_feasible_goals(
         if still_needed > 0:
             any_quotas[(point, None)] = still_needed
 
-    for group in sorted(any_quotas, key=lambda g: len(candidates[g]) - any_quotas[g]):
-        match_group(group, any_quotas[group])
+    for any_group in sorted(any_quotas, key=lambda g: len(candidates[g]) - any_quotas[g]):
+        match_group(any_group, any_quotas[any_group])
 
     group_counts: dict[tuple[int, str | None], int] = defaultdict(int)
-    for group in assigned.values():
-        group_counts[group] += 1
+    for assigned_group in assigned.values():
+        group_counts[assigned_group] += 1
 
     feasible: list[dict[str, Any]] = []
     for goal in base_rules["goals"]:
@@ -879,7 +879,7 @@ def _preview_fixed(
     exclude_set = set(body.exclude_question_ids)
     picked_ids: set[str] = set()
     used_fps: list[exercises_engine.QuestionFingerprint] = []
-    kp_usage_counts: dict[int, int] = {kid: 0 for kid in selected_kp_ids}
+    kp_usage_counts: dict[int, int] = dict.fromkeys(selected_kp_ids, 0)
 
     slot_rows: list[dict[str, Any]] = []
     picked_questions: list[dict[str, Any]] = []
@@ -895,11 +895,18 @@ def _preview_fixed(
         chosen: list[_QuestionRecord] = []
         chosen_ids: set[str] = set()
 
-        def _take(pool_slice: list[_QuestionRecord], *, avoid_dups: bool) -> None:
-            remaining_need = requested - len(chosen)
+        def _take(
+            pool_slice: list[_QuestionRecord],
+            *,
+            avoid_dups: bool,
+            _requested: int = requested,
+            _chosen: list[_QuestionRecord] = chosen,
+            _chosen_ids: set[str] = chosen_ids,
+        ) -> None:
+            remaining_need = _requested - len(_chosen)
             if remaining_need <= 0 or not pool_slice:
                 return
-            remaining_pool = [rec for rec in pool_slice if rec.id not in chosen_ids]
+            remaining_pool = [rec for rec in pool_slice if rec.id not in _chosen_ids]
             batch = _pick_balanced_for_slot(
                 remaining_pool,
                 remaining_need,
@@ -910,8 +917,8 @@ def _preview_fixed(
                 rng=rng,
             )
             for item in batch:
-                chosen.append(item)
-                chosen_ids.add(item.id)
+                _chosen.append(item)
+                _chosen_ids.add(item.id)
 
         # Tier 1: fresh & unique stem -> Tier 2: excluded & unique stem -> Tier 3/4: allow duplicate stems.
         _take(fresh, avoid_dups=True)
@@ -1067,8 +1074,8 @@ def _preview_goals(
         required_total = max(int(goal.total), sum(clean_by_kind.values()))
         reserve = int(goal.reserve)
         target_pool_total = required_total + reserve
-        ready_counts: dict[str, int] = {k: 0 for k in kind_keys}
-        draft_counts: dict[str, int] = {k: 0 for k in kind_keys}
+        ready_counts: dict[str, int] = dict.fromkeys(kind_keys, 0)
+        draft_counts: dict[str, int] = dict.fromkeys(kind_keys, 0)
         for rec in ready_by_kp[pid]:
             if rec.kind in ready_counts:
                 ready_counts[rec.kind] += 1
@@ -1149,10 +1156,10 @@ def _preview_goals(
         feasible_goals = base_rules_goals
         for pid in goal_kp_ids:
             for qid in allocated.get(pid, []):
-                rec = record_by_id.get(qid)
-                if rec is not None:
-                    slot = rec.kind
-                    sample_questions.append(_serialize_question(rec, slot=slot))
+                found_rec = record_by_id.get(qid)
+                if found_rec is not None:
+                    slot = found_rec.kind
+                    sample_questions.append(_serialize_question(found_rec, slot=slot))
 
     total_requested = sum(int(row["target_pool_total"]) for row in goal_rows)
     individual_shortage = sum(int(row["shortage"]) for row in goal_rows)
@@ -1176,8 +1183,8 @@ def _preview_goals(
             quota_counts: dict[str, int] = {"single": 0, "multiple": 0, "true_false": 0, "fill_blank": 0}
 
             typed_need_by_studio: dict[str, int] = {}
-            for kind_key, need_cnt in typed_short.items():
-                studio_key = exercise_store.REBORN_TO_STUDIO.get(kind_key)
+            for short_kind, need_cnt in typed_short.items():
+                studio_key = exercise_store.REBORN_TO_STUDIO.get(short_kind)
                 if studio_key is not None:
                     typed_need_by_studio[studio_key] = max(typed_need_by_studio.get(studio_key, 0), need_cnt)
             for kind_opt, cnt in unmatched_for_kp.items():

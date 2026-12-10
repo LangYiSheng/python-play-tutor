@@ -61,7 +61,7 @@ def clean_filename(raw: str) -> str:
     if "__MACOSX" in parts:
         return ""
     name = parts[-1].strip()
-    if not name or name.startswith(".") or name.startswith("~$") or "/" in name or "\\" in name or ":" in name:
+    if not name or name.startswith((".", "~$")) or "/" in name or "\\" in name or ":" in name:
         return ""
     return name[:200]
 
@@ -341,7 +341,7 @@ def _commit_batch_upload(
                     try:
                         db.rollback()
                         rollback_ok = True
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         rollback_ok = False
                 else:
                     rollback_ok = True
@@ -353,7 +353,7 @@ def _commit_batch_upload(
                 if db.in_transaction():
                     try:
                         db.rollback()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                 log.warning(
                     "Batch upload commit outcome uncertain for keys %s; preserving staged files",

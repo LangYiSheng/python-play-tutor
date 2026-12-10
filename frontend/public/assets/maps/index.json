@@ -16,6 +16,77 @@
         "tileX": 28,
         "tileY": 38
       }
+    },
+    {
+      "key": "market_hub",
+      "file": "market_hub.json",
+      "meta": "market_hub_meta.json",
+      "label": "松荫集",
+      "width": 48,
+      "height": 36,
+      "bgm": "bgm_town_day",
+      "tileset": "srw_town",
+      "exits": [
+        "market_academy_door",
+        "market_tailor_door",
+        "market_cottage_door"
+      ],
+      "spawn": {
+        "tileX": 24,
+        "tileY": 32,
+        "direction": "up"
+      }
+    },
+    {
+      "key": "market_academy",
+      "file": "market_academy.json",
+      "label": "松荫书院",
+      "width": 18,
+      "height": 14,
+      "bgm": "bgm_town_day",
+      "tileset": "srw_farming_original",
+      "exits": [
+        "market_academy_exit"
+      ],
+      "spawn": {
+        "tileX": 9,
+        "tileY": 11,
+        "direction": "up"
+      }
+    },
+    {
+      "key": "market_tailor",
+      "file": "market_tailor.json",
+      "label": "松荫衣装铺",
+      "width": 18,
+      "height": 14,
+      "bgm": "bgm_town_day",
+      "tileset": "srw_farming_original",
+      "exits": [
+        "market_tailor_exit"
+      ],
+      "spawn": {
+        "tileX": 9,
+        "tileY": 11,
+        "direction": "up"
+      }
+    },
+    {
+      "key": "market_cottage",
+      "file": "market_cottage.json",
+      "label": "学子小屋",
+      "width": 18,
+      "height": 14,
+      "bgm": "bgm_town_day",
+      "tileset": "srw_farming_original",
+      "exits": [
+        "market_cottage_exit"
+      ],
+      "spawn": {
+        "tileX": 9,
+        "tileY": 11,
+        "direction": "up"
+      }
     }
   ]
 }

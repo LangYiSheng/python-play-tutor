@@ -72,6 +72,11 @@ export async function setup(
   };
 }
 export async function go(page: Page, name: string) {
+  if (name === "学生管理") {
+    await page.getByRole("link", { name: "班级管理", exact: true }).click();
+    await page.getByRole("button", { name: "学生管理", exact: true }).click();
+    return;
+  }
   const names: Record<string, string> = { 章节: "章节与课件", 资料: "章节与课件", 知识点: "知识图谱", 题目: "题库与组卷" };
   await page.getByRole("link", { name: names[name] ?? name, exact: true }).click();
 }

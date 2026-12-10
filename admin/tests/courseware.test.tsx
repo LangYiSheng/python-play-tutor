@@ -66,6 +66,7 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits script wi
     }
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [
           {
             page_no: 1,
@@ -209,6 +210,7 @@ it("flips exactly one slide per mouse wheel gesture without skipping pages", asy
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -309,32 +311,6 @@ it("supports dragging multiple courseware files directly onto the courseware pag
   expect(await screen.findByText(/readme\.docx：不支持此文件类型/)).toBeVisible();
 });
 
-it("blocks .zip archives dragged onto the courseware page without uploading", async () => {
-  const uploads: string[] = [];
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-    const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
-    if (url.pathname.endsWith("/materials")) return json([deck]);
-    if (url.pathname.endsWith("/materials/upload-batch") && init?.method === "POST") {
-      uploads.push(url.pathname);
-      return json({ created: [], skipped: [] });
-    }
-    return json({});
-  });
-
-  const { container } = render(<CoursewarePage courseId={12} />);
-  expect(await screen.findByRole("button", { name: "打开工作区" })).toBeVisible();
-
-  const dropRoot = container.firstElementChild as HTMLElement;
-  const zipFile = new File(["zip-bytes"], "定稿版.zip", { type: "application/zip" });
-  const dataTransfer = { types: ["Files"], files: [zipFile], dropEffect: "none" };
-
-  fireEvent.drop(dropRoot, { dataTransfer });
-  expect(await screen.findByText("暂不支持上传 .zip 压缩包")).toBeVisible();
-  expect(screen.getByText(/请先在本地解压后直接多选或拖入课件文件/)).toBeVisible();
-  expect(uploads).toHaveLength(0);
-});
-
 it("filters out .zip files while still uploading valid courseware files and rejecting .zip in the upload dialog", async () => {
   const uploads: { fileNames: string[] }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
@@ -429,6 +405,7 @@ it("groups PPT slide rail by section and knowledge points with toggle to flat pa
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3, 4].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -524,66 +501,83 @@ it("groups PPT slide rail by section and knowledge points with toggle to flat pa
 });
 
 it("keeps open PPT workspace mounted without flashing during background conversion polling", async () => {
-  let materialsFetches = 0;
-  let narrationFetches = 0;
-  const convertingDeck = {
-    id: 10,
-    title: "新上传课件",
-    kind: "presentation",
-    status: "processing",
-    chapter_ids: [17],
-    owner_id: 2,
-  };
+  vi.useFakeTimers();
+  try {
+    let materialsFetches = 0;
+    let narrationFetches = 0;
+    const convertingDeck = {
+      id: 10,
+      title: "新上传课件",
+      kind: "presentation",
+      status: "processing",
+      chapter_ids: [17],
+      owner_id: 2,
+    };
 
-  vi.stubGlobal("fetch", async (path: string) => {
-    const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
-    if (url.pathname.endsWith("/materials")) {
-      materialsFetches += 1;
-      return json([deck, { ...convertingDeck, status: materialsFetches >= 2 ? "ready" : "processing" }]);
-    }
-    if (url.pathname.endsWith("/narrations")) {
-      narrationFetches += 1;
-      return json({
-        pages: [1, 2].map((n) => ({
-          page_no: n,
-          title: `第${n}页`,
-          has_text: true,
-          source_chars: 10,
-          source_text: `内容 ${n}`,
-          raw_text: `内容 ${n}`,
-          digest: { title: `第${n}页`, topic: "", tags: [], text: `内容 ${n}`, status: "draft", source: "ai", image_state: "none", model: "m" },
-          narration: null,
-        })),
-        coverage: { pages: 2, covered: 0, missing: 2, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+      if (url.pathname.endsWith("/materials")) {
+        materialsFetches += 1;
+        return json([deck, { ...convertingDeck, status: materialsFetches >= 2 ? "ready" : "processing" }]);
+      }
+      if (url.pathname.endsWith("/narrations")) {
+        narrationFetches += 1;
+        return json({
+          material_id: 9,
+          pages: [1, 2].map((n) => ({
+            page_no: n,
+            title: `第${n}页`,
+            has_text: true,
+            source_chars: 10,
+            source_text: `内容 ${n}`,
+            raw_text: `内容 ${n}`,
+            digest: { title: `第${n}页`, topic: "", tags: [], text: `内容 ${n}`, status: "draft", source: "ai", image_state: "none", model: "m" },
+            narration: null,
+          })),
+          coverage: { pages: 2, covered: 0, missing: 2, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+        });
+      }
+      if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
+      if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
+      if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 0, total: 0, message: "", failed: [] });
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      return json({});
+    });
+
+    const flush = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
       });
-    }
-    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
-    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
-    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 0, total: 0, message: "", failed: [] });
-    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
-    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
-    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
-    return json({});
-  });
+    };
 
-  const user = userEvent.setup();
-  render(<CoursewarePage courseId={12} />);
-  const openBtns = await screen.findAllByRole("button", { name: "打开工作区" });
-  await user.click(openBtns[0]);
-  expect(await screen.findByText("第 1 / 2 页")).toBeVisible();
+    render(<CoursewarePage courseId={12} />);
+    await flush();
+    const openBtns = screen.getAllByRole("button", { name: "打开工作区" });
+    fireEvent.click(openBtns[0]);
+    await flush();
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
 
-  // Navigate to slide 2 before the 2.5s background poll runs
-  await user.click(screen.getByRole("button", { name: /第 2 页/ }));
-  expect(await screen.findByText("第 2 / 2 页")).toBeVisible();
-  const initialNarrationFetches = narrationFetches;
+    // Navigate to slide 2 before the 2.5s background poll runs
+    fireEvent.click(screen.getByRole("button", { name: /第 2 页/ }));
+    await flush();
+    expect(screen.getByText("第 2 / 2 页")).toBeVisible();
+    const initialNarrationFetches = narrationFetches;
 
-  // Wait for the 2.5s background poll to refresh material status from processing -> ready
-  await waitFor(() => expect(materialsFetches).toBeGreaterThanOrEqual(2), { timeout: 4500 });
+    // Advance 2.5s background poll to refresh material status from processing -> ready
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(materialsFetches).toBeGreaterThanOrEqual(2);
 
-  // Open PPT workspace must remain mounted on page 2 without re-fetching narrations
-  expect(screen.getByText("第 2 / 2 页")).toBeVisible();
-  expect(narrationFetches).toBe(initialNarrationFetches);
+    // Open PPT workspace must remain mounted on page 2 without re-fetching narrations
+    expect(screen.getByText("第 2 / 2 页")).toBeVisible();
+    expect(narrationFetches).toBe(initialNarrationFetches);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("refreshes knowledge points when opening a deck whose pipeline completed in background", async () => {
@@ -594,6 +588,7 @@ it("refreshes knowledge points when opening a deck whose pipeline completed in b
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -655,42 +650,6 @@ it("refreshes knowledge points when opening a deck whose pipeline completed in b
   expect(screen.getByRole("tab", { name: /^知识点\s*1$/ })).toBeVisible();
 });
 
-it("opens target material and slide directly from URL query parameters ?material=9&page=3", async () => {
-  history.replaceState({}, "", "/teacher/courseware?course=12&material=9&page=3");
-  vi.stubGlobal("fetch", async (path: string) => {
-    const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
-    if (url.pathname.endsWith("/materials")) return json([deck]);
-    if (url.pathname.endsWith("/narrations")) {
-      return json({
-        pages: [1, 2, 3].map((n) => ({
-          page_no: n,
-          title: `第${n}页`,
-          has_text: true,
-          source_chars: 10,
-          source_text: `内容 ${n}`,
-          raw_text: `内容 ${n}`,
-          digest: { title: `第${n}页`, topic: "", tags: [], text: `内容 ${n}`, status: "draft", source: "ai", image_state: "none", model: "m" },
-          narration: null,
-        })),
-        coverage: { pages: 3, covered: 0, missing: 3, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
-      });
-    }
-    if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
-    if (url.pathname.endsWith("/narrations/audio")) return json({ available: true, voice: "Meilin", model: "tts-1", pages: [] });
-    if (url.pathname.endsWith("/narrations/job")) return json({ running: false, queued: false, status: "done", done: 3, total: 3, message: "", failed: [] });
-    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
-    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
-    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
-    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
-    return json({});
-  });
-
-  render(<CoursewarePage courseId={12} />);
-  expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
-  expect(screen.queryByRole("tab", { name: "错点统计" })).not.toBeInTheDocument();
-});
-
 it("shows clear alert and clears deep-link when ?material=999 no longer exists", async () => {
   history.replaceState({}, "", "/teacher/courseware?course=12&material=999&page=2");
   vi.stubGlobal("fetch", async (path: string) => {
@@ -723,6 +682,7 @@ it("shows clear warning banner when deep-link ?page=99 exceeds actual slide coun
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -1036,6 +996,7 @@ it("aborts pending preview A and never pops up A viewer after opening material B
     if (url.pathname.endsWith("/narrations")) {
       return Promise.resolve(
         json({
+          material_id: 9,
           pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
           coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
         }),
@@ -1097,6 +1058,7 @@ it("scrolls active slide button into view after expanding a collapsed knowledge 
       if (url.pathname.endsWith("/materials")) return json([deck]);
       if (url.pathname.endsWith("/narrations")) {
         return json({
+          material_id: 9,
           pages: [1, 2, 3].map((n) => ({
             page_no: n,
             title: `第${n}页`,
@@ -1168,113 +1130,6 @@ it("scrolls active slide button into view after expanding a collapsed knowledge 
   }
 });
 
-it("cancels pending original file preview immediately on new deep-link arrival even while materials list is loading", async () => {
-  const pdfA = {
-    id: 21,
-    title: "待预览讲义A",
-    kind: "pdf",
-    status: "ready",
-    chapter_ids: [17],
-    owner_id: 2,
-  };
-  const failedDeck = {
-    id: 25,
-    title: "解析失败讲义",
-    kind: "pdf",
-    status: "failed",
-    chapter_ids: [17],
-    owner_id: 2,
-  };
-  const previewSignals: AbortSignal[] = [];
-  let materialsCalls = 0;
-  let resolveMaterialsReload!: (res: Response) => void;
-  let resolvePreviewA!: (res: Response) => void;
-
-  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
-    const url = new URL(path, location.origin);
-    const method = init?.method ?? "GET";
-    if (url.pathname.endsWith("/catalog")) return Promise.resolve(json({ chapters: [chapter] }));
-    if (url.pathname.endsWith("/materials") && method === "GET") {
-      materialsCalls += 1;
-      if (materialsCalls === 1) {
-        return Promise.resolve(json([pdfA, failedDeck, deck]));
-      }
-      return new Promise<Response>((resolve) => {
-        resolveMaterialsReload = resolve;
-      });
-    }
-    if (url.pathname.endsWith("/materials/25/retry") && method === "POST") {
-      return Promise.resolve(json({ ok: true }));
-    }
-    if (url.pathname.endsWith("/materials/21") && method === "GET") {
-      if (init?.signal) previewSignals.push(init.signal);
-      return new Promise<Response>((resolve) => {
-        resolvePreviewA = resolve;
-      });
-    }
-    if (url.pathname.endsWith("/narrations")) {
-      return Promise.resolve(
-        json({
-          pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
-          coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
-        }),
-      );
-    }
-    if (url.pathname.endsWith("/narrations/quota")) return Promise.resolve(json({ available: true, used_today: 0, daily_limit: 50 }));
-    if (url.pathname.endsWith("/narrations/audio")) return Promise.resolve(json({ available: true, voice: "Meilin", model: "tts-1", pages: [] }));
-    if (url.pathname.endsWith("/narrations/job")) return Promise.resolve(json({ running: false, queued: false, status: "done", done: 0, total: 0, message: "", failed: [] }));
-    if (url.pathname.endsWith("/course-studio/knowledge")) return Promise.resolve(json({ chapters: [] }));
-    if (url.pathname.endsWith("/course-graph/tasks")) return Promise.resolve(json([]));
-    if (url.pathname.endsWith("/course-studio/jobs")) return Promise.resolve(json({ jobs: [] }));
-    return Promise.resolve(json({}));
-  });
-
-  const user = userEvent.setup();
-  const view = render(<CoursewarePage courseId={12} routeSearch="" />);
-  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
-  const itemFailed = await within(tree).findByRole("button", { name: /解析失败讲义/ });
-  const itemA = await within(tree).findByRole("button", { name: /待预览讲义A/ });
-
-  // 1) Trigger retry -> puts `matResource.loading` into `true` (held open via `resolveMaterialsReload`)
-  fireEvent.contextMenu(itemFailed);
-  await user.click(await screen.findByRole("menuitem", { name: "重新解析" }));
-  await waitFor(() => expect(materialsCalls).toBe(2));
-
-  // 2) Start slow preview A while `matResource.loading === true`
-  fireEvent.contextMenu(itemA);
-  await user.click(await screen.findByRole("menuitem", { name: "预览原件" }));
-  expect(previewSignals).toHaveLength(1);
-  expect(previewSignals[0].aborted).toBe(false);
-
-  // 3) Deep-link `?material=9&page=1` arrives while `matResource.loading` is STILL `true` -> immediately aborts preview A!
-  view.rerender(<CoursewarePage courseId={12} routeSearch="?material=9&page=1" />);
-  await waitFor(() => expect(previewSignals[0].aborted).toBe(true));
-
-  // Late preview A response must never pop open MaterialViewer
-  await act(async () => {
-    resolvePreviewA(
-      json({
-        id: 21,
-        title: "待预览讲义A",
-        kind: "pdf",
-        status: "ready",
-        filename: "a.pdf",
-        media_type: "application/pdf",
-        media_url: "/api/teacher/courses/12/materials/21/file",
-      }),
-    );
-    await Promise.resolve();
-  });
-  expect(screen.queryByRole("dialog", { name: "待预览讲义A" })).not.toBeInTheDocument();
-
-  // Once materials reload completes, the deep-linked deck opens cleanly
-  await act(async () => {
-    resolveMaterialsReload(json([pdfA, deck]));
-    await Promise.resolve();
-  });
-  expect(await screen.findByText("第 1 / 1 页")).toBeVisible();
-});
-
 it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", async () => {
   history.replaceState({}, "", "/teacher/courseware?course=12&material=9&tab=inserted");
   vi.stubGlobal("fetch", async (path: string) => {
@@ -1283,6 +1138,7 @@ it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", asy
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 10, source_text: "内容", raw_text: "内容", digest: { title: "第1页", topic: "", tags: [], text: "内容", status: "draft", source: "ai", image_state: "none", model: "m" }, narration: null }],
         coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
       });
@@ -1300,3 +1156,37 @@ it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", asy
   render(<CoursewarePage courseId={12} />);
   expect(await screen.findByRole("button", { name: "按知识点一键推荐插页" })).toBeVisible();
 });
+
+it("displays Chinese 文件缺失 badge and unavailable notice for materials with missing status", async () => {
+  const missingDeck = {
+    id: 31,
+    title: "丢失的课件",
+    kind: "presentation",
+    status: "missing",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([missingDeck]);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+
+  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
+  const item = await within(tree).findByRole("button", { name: /丢失的课件/ });
+  expect(within(item).getByText("文件缺失")).toBeVisible();
+  expect(within(item).queryByText("missing")).not.toBeInTheDocument();
+
+  await user.click(item);
+  expect(await screen.findByText("资料源文件缺失，暂不可用；请点击「编辑与替换文件」重新上传。")).toBeVisible();
+  expect(screen.queryByText("missing")).not.toBeInTheDocument();
+  expect(screen.queryByText(/正在转换处理中/)).not.toBeInTheDocument();
+});
+

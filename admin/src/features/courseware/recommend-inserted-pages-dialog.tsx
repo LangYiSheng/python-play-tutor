@@ -191,10 +191,17 @@ export function RecommendInsertedPagesDialog({
     [courseId, materialId],
   );
 
+  const latestSyncedSinglePageSeqRef = useRef<number | null>(syncedSinglePage?.seq ?? null);
+  latestSyncedSinglePageSeqRef.current = syncedSinglePage?.seq ?? null;
+  const bumpGenerations = useCallback(() => {
+    loadGenRef.current += 1;
+    batchGenRef.current += 1;
+  }, []);
+
   useLayoutEffect(() => {
     const generation = ++loadGenRef.current;
     pendingSingleAiKpIdRef.current = null;
-    lastSyncedSinglePageSeqRef.current = syncedSinglePage?.seq ?? null;
+    lastSyncedSinglePageSeqRef.current = latestSyncedSinglePageSeqRef.current;
     resetBatchReviewState();
     setResult(null);
     setKpDrafts(new Map());
@@ -206,10 +213,9 @@ export function RecommendInsertedPagesDialog({
       void loadRecommendations(2, generation);
     }
     return () => {
-      ++loadGenRef.current;
-      ++batchGenRef.current;
+      bumpGenerations();
     };
-  }, [open, loadRecommendations, resetBatchReviewState]);
+  }, [open, loadRecommendations, resetBatchReviewState, bumpGenerations]);
 
   useEffect(() => {
     if (!open || !syncedSinglePage) return;

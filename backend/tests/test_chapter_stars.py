@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 from app.assistant_context import MessageInput, build_context
-from app.chapter_tasks.stars import coding_score, g, reading_stars
+from app.chapter_tasks.stars import g, reading_stars
 from app.material_blocks.models import MaterialInsertedPage
 from app.models import (
     Activity,
@@ -48,12 +48,6 @@ def test_exact_boundaries(p, t, stars):
 ])
 def test_reading_stars_with_inline_quiz(ratio, answered, correct, stars):
     assert reading_stars(ratio, 2, answered, correct) == stars
-
-
-def test_coding_score():
-    assert coding_score({"a": (1, 2), "b": (1, 2)})[0] == 0
-    assert coding_score({"a": (2, 3), "b": (2, 3)})[0] == 2
-    assert coding_score({"a": (1, 1), "b": (0, 2)})[0] == 1
 
 
 @pytest.mark.parametrize(("status", "stars", "read", "total", "answered", "correct", "hint"), [

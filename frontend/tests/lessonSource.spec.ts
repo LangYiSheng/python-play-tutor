@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { api } from "../src/shared/api";
-import type { Material } from "../src/shared/types";
+import type { Material, MaterialKind } from "../src/shared/types";
 import { useLessonSource } from "../src/features/learning/useLessonSource";
 
-const material = (id: number, kind = "text"): Material => ({
+const material = (id: number, kind: MaterialKind = "text"): Material => ({
   id,
   kind,
   title: `资料 ${id}`,
@@ -202,5 +202,28 @@ describe("lesson source request ownership", () => {
     expect(source.pdfPage.value).toBe(3);
     expect(source.reconcilePdfTotalPages(12)).toBeNull();
     expect(source.pdfPage.value).toBe(3);
+  });
+
+  it("surfaces a readable error on unexpected non-self AbortError while keeping self-aborts silent", async () => {
+    vi.spyOn(api, "get").mockRejectedValueOnce(new DOMException("Network aborted", "AbortError"));
+    const { source } = setup();
+    await source.load();
+    expect(source.loading.value).toBe(false);
+    expect(source.material.value).toBeUndefined();
+    expect(source.error.value).toBe("课程加载中断，请重试");
+
+    // When superseded by a newer request, the older aborted request stays silent and does not clobber the new material.
+    const first = deferred<Material>();
+    vi.spyOn(api, "get")
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(material(2));
+    const { source: source2, owner } = setup();
+    const pendingFirst = source2.load();
+    owner.materialId = 2;
+    await source2.load();
+    first.reject(new DOMException("Aborted by new load", "AbortError"));
+    await pendingFirst;
+    expect(source2.material.value?.id).toBe(2);
+    expect(source2.error.value).toBe("");
   });
 });

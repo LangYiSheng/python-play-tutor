@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -211,13 +211,44 @@ export function CourseGuide({
     </ButtonLink>
   );
 
+  const stepStates = useMemo<StepState[]>(() => {
+    if (!d) return [];
+    return [
+      hasClasses ? "done" : "todo",
+      hasStudents ? "done" : "todo",
+      d.chapter_count > 0 && d.ready_material_count > 0
+        ? "done"
+        : d.chapter_count > 0 || d.material_count > 0
+          ? "in_progress"
+          : "todo",
+      d.chapter_count > 0 &&
+      d.ready_material_count > 0 &&
+      d.knowledge_point_count > 0 &&
+      (d.narratable_material_count === 0 || (d.narration_accepted_pages > 0 && d.audio_ready_pages > 0))
+        ? "done"
+        : d.narration_accepted_pages > 0 ||
+            d.narration_draft_pages > 0 ||
+            d.audio_ready_pages > 0 ||
+            d.knowledge_point_count > 0
+          ? "in_progress"
+          : "todo",
+      d.ready_question_count > 0 ? "done" : d.draft_question_count > 0 ? "in_progress" : "todo",
+      d.published_practice_count > 0 && d.published_assessment_count > 0
+        ? "done"
+        : d.published_practice_count > 0 || d.published_assessment_count > 0 || d.required_reading_count > 0
+          ? "in_progress"
+          : "todo",
+      d.open_chapter_count > 0 || d.scheduled_chapter_count > 0 ? "done" : "todo",
+    ];
+  }, [d, hasClasses, hasStudents]);
+
   const steps: GuideStep[] = d
     ? [
         {
           title: "创建第一个班级",
           description: "为这门课建立第一个教学班，方便组织学生开展课程学习。",
           icon: School,
-          state: hasClasses ? "done" : "todo",
+          state: stepStates[0],
           summary: activeClassroom ? (
             <>
               已建 <strong>{d.classrooms.length}</strong> 个在教班级 · 当前「{activeClassroom.name}」加入码{" "}
@@ -251,7 +282,7 @@ export function CourseGuide({
           title: "邀请或导入学生",
           description: "可将班级加入码发给学生登录后自助进班，也可下载预设文本学号列的模板批量导入名册（新生初始密码为本人学号）。",
           icon: Users,
-          state: hasStudents ? "done" : "todo",
+          state: stepStates[1],
           summary: activeClassroom ? (
             <>
               当前在籍正式学生 <strong>{d.student_count}</strong> 人 · 「{activeClassroom.name}」邀请码{" "}
@@ -293,12 +324,7 @@ export function CourseGuide({
           title: "创建章节并上传课件",
           description: "直接拖入一个或多个课件即可快速导入（PPT / PDF 可自动按文件名新建章节），也可进入「章节与课件」精细调整。",
           icon: BookOpen,
-          state:
-            d.chapter_count > 0 && d.ready_material_count > 0
-              ? "done"
-              : d.chapter_count > 0 || d.material_count > 0
-                ? "in_progress"
-                : "todo",
+          state: stepStates[2],
           summary: (
             <>
               已建 <strong>{d.chapter_count}</strong> 章 · 已就绪课件 <strong>{d.ready_material_count}</strong> 份
@@ -350,18 +376,7 @@ export function CourseGuide({
           title: "生成讲解稿、配音与知识点",
           description: "对 PDF 或演示文稿生成逐页口播讲稿，审校通过后合成语音（仅已审校内容对学生可见），并抽取或维护章节知识点。",
           icon: Sparkles,
-          state:
-            d.chapter_count > 0 &&
-            d.ready_material_count > 0 &&
-            d.knowledge_point_count > 0 &&
-            (d.narratable_material_count === 0 || (d.narration_accepted_pages > 0 && d.audio_ready_pages > 0))
-              ? "done"
-              : d.narration_accepted_pages > 0 ||
-                  d.narration_draft_pages > 0 ||
-                  d.audio_ready_pages > 0 ||
-                  d.knowledge_point_count > 0
-                ? "in_progress"
-                : "todo",
+          state: stepStates[3],
           summary: (
             <>
               有效讲稿 <strong>{d.narration_accepted_pages}</strong> 页
@@ -388,7 +403,7 @@ export function CourseGuide({
           title: "生成或录入课程题目",
           description: "按章节知识点 AI 生成客观题草稿并审校入库，或手动添加单选、多选、判断、填空、Python 编程题与交互练习题。",
           icon: FileQuestionMark,
-          state: d.ready_question_count > 0 ? "done" : d.draft_question_count > 0 ? "in_progress" : "todo",
+          state: stepStates[4],
           summary: (
             <>
               可用题目 <strong>{d.ready_question_count}</strong> 道
@@ -411,12 +426,7 @@ export function CourseGuide({
           title: "发布第一个练习和测验",
           description: "在「学习任务」按章勾选必读资料与阅读要求，分别新增并发布课堂练习和单元测验，组成小镇闯关主线。",
           icon: ClipboardList,
-          state:
-            d.published_practice_count > 0 && d.published_assessment_count > 0
-              ? "done"
-              : d.published_practice_count > 0 || d.published_assessment_count > 0 || d.required_reading_count > 0
-                ? "in_progress"
-                : "todo",
+          state: stepStates[5],
           summary: (
             <>
               必读资料 <strong>{d.required_reading_count}</strong> 项 · 已发布练习{" "}
@@ -435,7 +445,7 @@ export function CourseGuide({
           title: "开放做好的章节",
           description: "最后一步：在「定时开放」将准备好的章节设为立即开放或预约开放时间，随后即可进入小镇以体验学生视角试玩。",
           icon: CalendarDays,
-          state: d.open_chapter_count > 0 || d.scheduled_chapter_count > 0 ? "done" : "todo",
+          state: stepStates[6],
           summary: (
             <>
               已开放 <strong>{d.open_chapter_count}</strong> 章
@@ -454,14 +464,14 @@ export function CourseGuide({
     : [];
 
   useEffect(() => {
-    if (!steps.length || initializedCourse.current === courseId) return;
+    if (!stepStates.length || initializedCourse.current === courseId) return;
     initializedCourse.current = courseId;
     const currentSkipped = readSkipped(courseId);
-    const nextPending = steps.findIndex(
-      (item, idx) => item.state !== "done" && !currentSkipped.includes(idx),
+    const nextPending = stepStates.findIndex(
+      (state, idx) => state !== "done" && !currentSkipped.includes(idx),
     );
-    setStepIndex(nextPending === -1 ? steps.length : nextPending);
-  }, [courseId, steps]);
+    setStepIndex(nextPending === -1 ? stepStates.length : nextPending);
+  }, [courseId, stepStates]);
 
   function goTo(target: number) {
     const clamped = Math.max(0, Math.min(steps.length, target));

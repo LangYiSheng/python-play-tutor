@@ -1,6 +1,6 @@
 """World state and movement HTTP routes."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -9,7 +9,8 @@ from app.auth import current_user
 from app.db import get_db
 from app.models import User
 from app.teaching.world.fixed import world_payload as _world
-from app.teaching.world.contracts import ChapterTravelInput, PositionInput, TransitionInput
+from app.teaching.world.contracts import ChapterTravelInput, MarketTravelInput, PositionInput, TransitionInput
+from app.teaching.world.movement import market_travel as _market_travel
 from app.teaching.world.movement import chapter_travel as _chapter_travel
 from app.teaching.world.movement import transition as _transition
 from app.teaching.world.movement import update_position as _update_position
@@ -35,3 +36,8 @@ def transition(body: TransitionInput, db: Annotated[Session, Depends(get_db)], u
 @router.post("/world/chapter-travel")
 def chapter_travel(body: ChapterTravelInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]):
     return _chapter_travel(body=body, db=db, user=user)
+
+
+@router.post("/world/market-travel")
+def market_travel(body: MarketTravelInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(current_user)]) -> dict[str, Any]:
+    return _market_travel(body, db, user)

@@ -12,6 +12,7 @@ import {
   worldTargetHint,
   type WorldTarget,
 } from "../config/worldConfig";
+import { setSheetSpriteFrame } from "./atlasRuntime";
 import { relocateChapterWorld, takeRelocation } from "./chapterTravel";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
@@ -82,7 +83,7 @@ export class WorldInteractions {
           meta.width,
           meta.height,
           meta.navGrid,
-          2,
+          Math.max(2, target.radius),
         );
         if (!goal) continue;
         const path = findRoadWeightedPath(
@@ -115,6 +116,13 @@ export class WorldInteractions {
       preferredPoint,
     );
     if (!reachable) {
+      if (scene.mapKey === "market_cottage" && key === "market_cottage_decor") {
+        scene.path = [];
+        scene.pendingTarget = null;
+        scene.save();
+        callbacks.interact("market_cottage_decor", "object");
+        return;
+      }
       callbacks.error("暂时无法走到门前，请换个位置再试。");
       return;
     }
@@ -158,10 +166,10 @@ export class WorldInteractions {
 
     let hint = "";
     if (target) {
-      hint = `E · ${worldTargetHint(target, state.flags, state.runtime)}`;
+      hint = `{key:interact} · ${worldTargetHint(target, state.flags, state.runtime)}`;
     } else if (active && scene.townHub) {
       const micro = scene.townHub.findNearestMicroTarget();
-      if (micro) hint = `E · ${micro.actionLabel}`;
+      if (micro) hint = `{key:interact} · ${micro.actionLabel}`;
     }
 
     if (hint !== scene.lastHint) {
@@ -246,7 +254,7 @@ export class WorldInteractions {
               ? 2
               : 3;
       near.sprite.anims.stop();
-      near.sprite.setFrame(dir * 3 + 1);
+      setSheetSpriteFrame(scene, near.sprite, near.npc.sprite.url, dir * 3 + 1);
       scene.save();
       callbacks.interact(near.npc.key, "npc");
       return;
@@ -300,6 +308,7 @@ export class WorldInteractions {
           );
         } finally {
           scene.transitioning = false;
+          scene.flushPendingVisualSync?.();
           if (state.pendingRelocation && !state.destroyed) {
             scene.cameras.main.fadeEffect.reset();
             await relocateChapterWorld(scene, state, callbacks, state.pendingRelocation);

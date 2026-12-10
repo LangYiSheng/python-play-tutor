@@ -8,7 +8,7 @@ import {
 import { api, errorMessage, scoped } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import type { Material } from "@/lib/types";
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 
 export function useMaterialEditor(courseId: number, onSaved: () => void) {
   const [editing, setEditing] = useState<Material | null>(null),
@@ -24,7 +24,7 @@ export function useMaterialEditor(courseId: number, onSaved: () => void) {
 
   const isBatchMode = !editing && files.length > 1;
 
-  function edit(m: Material | null) {
+  const edit = useCallback((m: Material | null) => {
     setEditing(m);
     setTitle(m?.title ?? "");
     setChapterIds(m?.chapter_ids ?? []);
@@ -33,7 +33,7 @@ export function useMaterialEditor(courseId: number, onSaved: () => void) {
     setDirty(false);
     setError("");
     setOpen(true);
-  }
+  }, []);
 
   function selectFiles(picked: File[]) {
     const { allowed, rejectedZip } = filterUploadableCourseFiles(picked);

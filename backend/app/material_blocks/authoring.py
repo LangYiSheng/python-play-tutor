@@ -346,7 +346,6 @@ def _approve_page(
                         "material_id": cat.material.id,
                         "page_no": resolved_page_no,
                         "explanation": reviewed.explanation,
-                        "usage": "inserted_page",
                         **({"difficulty": reviewed.difficulty} if reviewed.difficulty else {}),
                     },
                 },

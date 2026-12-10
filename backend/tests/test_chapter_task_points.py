@@ -1,5 +1,5 @@
 """The same published content controls task lists, reading evidence and stale submissions."""
-from datetime import timedelta
+from datetime import timedelta, UTC
 from types import SimpleNamespace
 
 import pytest
@@ -33,7 +33,7 @@ def test_page_and_time_evidence(monkeypatch):
     start = now()
     state = {}
     for seq, (offset, page, visible) in enumerate([(0, 33, True), (5, 33, False), (105, 19, True), (110, 19, False)], 1):
-        monkeypatch.setattr("app.chapter_tasks.router.now", lambda: start + timedelta(seconds=offset))
+        monkeypatch.setattr("app.chapter_tasks.router.now", lambda offset=offset: start + timedelta(seconds=offset))
         beat = Heartbeat(sequence=seq, session_id="reader", page_id=page, visible=visible)
         state = update_evidence(state, beat, material)
         assert update_evidence(state, beat, material) == state
@@ -197,7 +197,7 @@ def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
     assert reorder(ids, reverse).is_success
     assert reorder(ids, ids).status_code == 409
     assert reorder(reverse, [ids[0]] * 3).status_code == 409
-    for path, expected in zip(paths, [reverse, ids]):
+    for path, expected in zip(paths, [reverse, ids], strict=True):
         rows = client.get(path, headers=headers).json()["items"]
         assert [r["material_id"] for r in rows] == expected
         assert all(r["task_role"] == "required" and r["rule"] == {"scope": "all"} for r in rows)
@@ -206,7 +206,7 @@ def test_material_order_is_atomic_and_local_to_chapter(client, db, teacher):
 def test_unbound_submissions_do_not_unlock_chapters_or_count_in_insights(
     client, db, teacher, student
 ):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     from sqlalchemy import func
     from app.models import Activity, ActivityQuestion, AssessmentAttempt, Submission
 
@@ -257,7 +257,7 @@ def test_unbound_submissions_do_not_unlock_chapters_or_count_in_insights(
     db.commit()
 
     student_h, teacher_h = student["headers"], teacher["headers"]
-    moment = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    moment = datetime(2026, 3, 1, tzinfo=UTC)
 
     # 1) Browser practice source or partial graded submission does NOT lock/complete the exam
     db.add_all(

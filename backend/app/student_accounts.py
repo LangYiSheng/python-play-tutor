@@ -236,9 +236,9 @@ def create_students(classroom_id: int, body: CreateInput, db: Annotated[Session,
         if memberships:
             db.add_all(memberships)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号")
+        raise HTTPException(409, "学号或班级关系已变化，请重新预览；本次未创建任何账号") from exc
     except HTTPException:
         db.rollback()
         raise
@@ -383,7 +383,7 @@ def preview_import(classroom_id: int, file: UploadFile, db: Annotated[Session, D
     try:
         table = parse_table_with_meta(file.filename or "", file.file.read(MAX_FILE + 1))
     except (RosterParseError, ValueError, UnicodeError, csv.Error, zipfile.BadZipFile, KeyError, IndexError, TypeError, OSError, ParseError, DefusedXmlException) as exc:
-        raise HTTPException(422, str(exc) if isinstance(exc, RosterParseError) else "表格无法读取，请检查文件格式")
+        raise HTTPException(422, str(exc) if isinstance(exc, RosterParseError) else "表格无法读取，请检查文件格式") from exc
     finally:
         file.file.close()
     return {"students": inspect_students(db, classroom_id, table.students, table.row_numbers),

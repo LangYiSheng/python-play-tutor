@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("renders wide section-grouped quota matrix with quick-fill and submits point quotas", async () => {
+it("renders section-grouped quota matrix with custom quick-add steps, cell edits, and submits point quotas", async () => {
   const submittedBodies: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
@@ -73,32 +73,54 @@ it("renders wide section-grouped quota matrix with quick-fill and submits point 
 
   await user.click(await screen.findByRole("button", { name: /按知识点配额（3）/ }));
 
-  // Grouped section headers and existing question counts render in compact matrix (without numeric prefixes)
+  // Grouped section headers render without numeric prefixes
   expect(screen.getByRole("table")).toBeVisible();
   expect(screen.getByText("计算工具演变")).toBeVisible();
   expect(screen.getByText("计算思维概述")).toBeVisible();
   expect(screen.queryByText("1.1 计算工具演变")).not.toBeInTheDocument();
 
-  // Filter by section and quick-fill +1 single choice for that section only
+  // Filter by section -> only the 2 points in 计算工具演变 remain visible
   await user.click(screen.getByRole("combobox", { name: "按小节筛选" }));
   await user.click(await screen.findByRole("option", { name: "计算工具演变" }));
   expect(screen.queryByText("计算思维的特征")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /各加 1 单选/ }));
-  expect(screen.getByText("已配 2 个知识点 · 共 2 题")).toBeVisible();
+
+  // Edit single choice quick-add step to 3 and click button
+  const singleStepInput = screen.getByLabelText("每知识点新增单选题数量");
+  expect(singleStepInput).toHaveValue(1);
+  await user.clear(singleStepInput);
+  await user.type(singleStepInput, "3");
+  await user.click(screen.getByRole("button", { name: "各加 3 单选" }));
+  expect(screen.getByText("已配 2 个知识点 · 共 6 题")).toBeVisible();
+
+  // Edit true/false quick-add step to 2 and press Enter (must NOT submit the form)
+  const tfStepInput = screen.getByLabelText("每知识点新增判断题数量");
+  await user.clear(tfStepInput);
+  await user.type(tfStepInput, "2{Enter}");
+  expect(submittedBodies).toHaveLength(0);
+  expect(screen.getByText("已配 2 个知识点 · 共 10 题")).toBeVisible();
+
+  // Clear multiple choice step -> blur falls back to 1 -> click right-side label button
+  const multiStepInput = screen.getByLabelText("每知识点新增多选题数量");
+  await user.clear(multiStepInput);
+  expect(multiStepInput).toHaveValue(null);
+  await user.tab();
+  expect(multiStepInput).toHaveValue(1);
+  await user.click(screen.getByRole("button", { name: "添加 1 道多选" }));
+  expect(screen.getByText("已配 2 个知识点 · 共 12 题")).toBeVisible();
 
   // Directly edit one cell (multiple choice for 机械式计算工具)
   const multiInput = screen.getByLabelText("机械式计算工具 多选题");
   await user.clear(multiInput);
   await user.type(multiInput, "2");
-  expect(screen.getByText("已配 2 个知识点 · 共 4 题")).toBeVisible();
+  expect(screen.getByText("已配 2 个知识点 · 共 13 题")).toBeVisible();
 
-  // Submit sends exact point_quotas payload
+  // Submit sends exact combined point_quotas only for filtered section points
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(1));
   expect(submittedBodies[0]).toEqual({
     point_quotas: [
-      { knowledge_point_id: 11, single: 1, multiple: 0, true_false: 0, fill_blank: 0 },
-      { knowledge_point_id: 12, single: 1, multiple: 2, true_false: 0, fill_blank: 0 },
+      { knowledge_point_id: 11, single: 3, multiple: 1, true_false: 2, fill_blank: 0 },
+      { knowledge_point_id: 12, single: 3, multiple: 2, true_false: 2, fill_blank: 0 },
     ],
   });
   expect(onSubmitted).toHaveBeenCalledOnce();
@@ -147,8 +169,8 @@ it("defaults chapter mode to 10 questions, applies presets, and sends chosen dif
   });
 });
 
-it("shows 教学用途 selector in both objective modes and sends usage to generateExercises", async () => {
-  const submittedBodies: unknown[] = [];
+it("shows 教学用途 selector with only 通用 and 测验专用 in objective and coding modes", async () => {
+  const submittedBodies: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/course-studio/knowledge")) {
@@ -176,8 +198,11 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
         ],
       });
     }
-    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
-      submittedBodies.push(JSON.parse(String(init.body)));
+    if (
+      (url.pathname.endsWith("/exercises/generate") || url.pathname.endsWith("/coding-exercises/generate"))
+      && init?.method === "POST"
+    ) {
+      submittedBodies.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
       return json({ id: "job-usage", kind: "exercises_generate", status: "queued" });
     }
     return json({});
@@ -188,19 +213,24 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
     <AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />,
   );
 
-  // Chapter mode: select 测验专用
+  // Chapter mode: only 通用 and 测验专用 options exist; select 测验专用
   const usageSelect = await screen.findByRole("combobox", { name: "教学用途" });
   expect(usageSelect).toBeVisible();
+  expect(usageSelect).toHaveTextContent("通用");
   await user.click(usageSelect);
-  await user.click(await screen.findByRole("option", { name: "测验专用" }));
+  expect(await screen.findByRole("option", { name: "通用" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "测验专用" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "随堂专用" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "测验专用" }));
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(1));
-  expect(submittedBodies[0]).toEqual({
+  expect(submittedBodies[0].body).toEqual({
     usage: "assessment",
     counts: { single: 4, multiple: 2, true_false: 2, fill_blank: 2 },
   });
 
-  // Reopen and switch to points mode: select 练习专用
+  // Reopen and switch to points mode: select 测验专用
   rerender(<AiGenerateDialog open={false} courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
   rerender(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
 
@@ -208,113 +238,29 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
   const pointsUsageSelect = screen.getByRole("combobox", { name: "教学用途" });
   expect(pointsUsageSelect).toBeVisible();
   await user.click(pointsUsageSelect);
-  await user.click(await screen.findByRole("option", { name: "练习专用" }));
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("option", { name: "测验专用" }));
   await user.click(screen.getByRole("button", { name: /各加 1 单选/ }));
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(2));
-  expect(submittedBodies[1]).toEqual({
-    usage: "practice",
+  expect(submittedBodies[1].body).toEqual({
+    usage: "assessment",
     point_quotas: [{ knowledge_point_id: 21, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
   });
-});
 
-it("supports custom inline quick-add step via click, Enter key, and blur fallback", async () => {
-  const submittedBodies: unknown[] = [];
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-    const url = new URL(path, location.origin);
-    if (url.pathname.endsWith("/course-studio/knowledge")) {
-      return json({
-        chapters: [
-          {
-            id: 1,
-            stable_id: "ch-1",
-            title: "计算思维",
-            order_index: 1,
-            materials: [{ id: 2, stable_id: "m-2", title: "第一章课件", kind: "presentation", pages: 20 }],
-            points: [
-              {
-                id: 11,
-                stable_id: "kp-11",
-                chapter_id: 1,
-                title: "早期计算工具演变",
-                section: "1.1 计算工具演变",
-                brief: "",
-                question_count: 1,
-                sources: [],
-              },
-              {
-                id: 12,
-                stable_id: "kp-12",
-                chapter_id: 1,
-                title: "机械式计算工具",
-                section: "1.1 计算工具演变",
-                brief: "",
-                question_count: 0,
-                sources: [],
-              },
-              {
-                id: 13,
-                stable_id: "kp-13",
-                chapter_id: 1,
-                title: "计算思维的特征",
-                section: "1.2 计算思维概述",
-                brief: "",
-                question_count: 2,
-                sources: [],
-              },
-            ],
-          },
-        ],
-      });
-    }
-    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
-      submittedBodies.push(JSON.parse(String(init.body)));
-      return json({ id: "job-custom-step", kind: "exercises_generate", status: "queued" });
-    }
-    return json({});
-  });
+  // Reopen and switch to coding mode: only 通用 and 测验专用 exist, default 通用 submits usage="both"
+  rerender(<AiGenerateDialog open={false} courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+  rerender(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
 
-  const user = userEvent.setup();
-  render(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
-
-  await user.click(await screen.findByRole("button", { name: /按知识点配额（3）/ }));
-
-  // Filter to section with 2 points
-  await user.click(screen.getByRole("combobox", { name: "按小节筛选" }));
-  await user.click(await screen.findByRole("option", { name: "计算工具演变" }));
-
-  // Edit single choice quick-add step to 3 and click the left button
-  const singleStepInput = screen.getByLabelText("每知识点新增单选题数量");
-  expect(singleStepInput).toHaveValue(1);
-  await user.clear(singleStepInput);
-  await user.type(singleStepInput, "3");
-  expect(singleStepInput).toHaveValue(3);
-  await user.click(screen.getByRole("button", { name: "各加 3 单选" }));
-  expect(screen.getByText("已配 2 个知识点 · 共 6 题")).toBeVisible();
-
-  // Edit true/false quick-add step to 2 and press Enter (must NOT submit the form)
-  const tfStepInput = screen.getByLabelText("每知识点新增判断题数量");
-  await user.clear(tfStepInput);
-  await user.type(tfStepInput, "2{Enter}");
-  expect(submittedBodies).toHaveLength(0);
-  expect(screen.getByText("已配 2 个知识点 · 共 10 题")).toBeVisible();
-
-  // Clear multiple choice step -> temporarily empty -> blur falls back to 1 -> click right-side label button
-  const multiStepInput = screen.getByLabelText("每知识点新增多选题数量");
-  await user.clear(multiStepInput);
-  expect(multiStepInput).toHaveValue(null);
-  await user.tab();
-  expect(multiStepInput).toHaveValue(1);
-  await user.click(screen.getByRole("button", { name: "添加 1 道多选" }));
-  expect(screen.getByText("已配 2 个知识点 · 共 12 题")).toBeVisible();
-
-  // Submit sends exact combined point_quotas only for filtered section points
-  await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
-  await waitFor(() => expect(submittedBodies).toHaveLength(1));
-  expect(submittedBodies[0]).toEqual({
-    point_quotas: [
-      { knowledge_point_id: 11, single: 3, multiple: 1, true_false: 2, fill_blank: 0 },
-      { knowledge_point_id: 12, single: 3, multiple: 1, true_false: 2, fill_blank: 0 },
-    ],
-  });
+  await user.click(await screen.findByRole("button", { name: /Python 编程题（自动验题）/ }));
+  const codingUsageSelect = screen.getByRole("combobox", { name: "教学用途" });
+  expect(codingUsageSelect).toHaveTextContent("通用");
+  await user.click(codingUsageSelect);
+  expect(await screen.findByRole("option", { name: "测验专用" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "通用" }));
+  await user.click(screen.getByRole("button", { name: /生成并自动验题/ }));
+  await waitFor(() => expect(submittedBodies).toHaveLength(3));
+  expect(submittedBodies[2].path).toContain("/coding-exercises/generate");
+  expect(submittedBodies[2].body).toMatchObject({ usage: "both" });
 });

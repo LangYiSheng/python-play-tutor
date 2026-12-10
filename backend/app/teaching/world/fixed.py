@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from functools import cached_property
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.chapter_maps import geometry, land, map_summary, outdoor_reachable
@@ -11,7 +12,9 @@ from app.chapter_tasks.override import set_stage_override as set_stage_override
 from app.chapter_tasks.service import open_chapters, pending_amendment
 from app.characters import presentation, world_character
 from app.course_content.access import authorize_classroom
-from app.models import Chapter, Classroom, PlayerPosition, User
+from app.models import Chapter, ChapterProgressState, Classroom, PlayerPosition, User
+from app.market.catalog import LOCK_MESSAGE, MARKET_MAPS
+from app.market.service import market_state, market_unlocked
 from app.platform_roles import roles
 from app.world_config import load_world_config
 
@@ -103,6 +106,8 @@ class ChapterWorld:
 
     def outdoor_change(self, client_revision=None, client_chapter_id=None, *, active_chapter=None):
         p = self.position
+        if p and p.map_key in MARKET_MAPS:
+            return None
         ch = self.chapter if active_chapter is None else active_chapter
         chapter_id = ch.id if ch else None
         rev = ch.map_revision if ch else 1
@@ -145,13 +150,16 @@ def resolve_chapter_world(db, user, room, position):
     return ChapterWorld(db, user, room, released, chapters, position, override, demo_pass)
 
 
-def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, commit=True):
+def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, commit=True,
+                  sync_progress=True, sync_coins=True):
     if state is None:
         state = load_chapter_world(db, user, classroom_id)
         pending = state.pending
         if pending and not state.demo_pass and (not state.position or state.position.chapter_id != pending["chapter_id"]):
             state.chapter = next(c for c in state.released if c.id == pending["chapter_id"])
             relocated_reason = "assessment_amended"
+        elif state.position and state.position.map_key in MARKET_MAPS and not market_unlocked(state):
+            relocated_reason = "chapter_changed"
         else:
             relocated_reason = state.outdoor_change()
         if relocated_reason:
@@ -159,12 +167,33 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
         elif state.position and state.position.map_key == "town_hub":
             state.position.map_revision = state.revision
             state.position.chapter_id = state.chapter.id if state.chapter else None
+    elif state.position and state.position.map_key in MARKET_MAPS:
+        if not state.demo_pass and state.pending:
+            state.chapter = next(c for c in state.released if c.id == state.pending["chapter_id"])
+            state.relocate()
+            relocated_reason = "assessment_amended"
+        elif not market_unlocked(state):
+            state.relocate()
+            relocated_reason = "chapter_changed"
     config = load_world_config()
-    chapter = state.chapter
+    chapter = None if state.position and state.position.map_key in MARKET_MAPS else state.chapter
     current_chapter_id = chapter.id if chapter else None
     fixed = roles(db)
-    buildings = {p["building_id"]: {"enabled": True, "unlocked": True, "can_enter": True, "blocked_message": ""}
-                 for p in config["portals"] if p.get("building_id")}
+    m_unlocked = market_unlocked(state)
+    buildings = {}
+    for p in config["portals"]:
+        bid = p.get("building_id")
+        if not bid:
+            continue
+        if p["to"]["map_key"] in MARKET_MAPS:
+            buildings[bid] = {
+                "enabled": True,
+                "unlocked": m_unlocked,
+                "can_enter": m_unlocked,
+                "blocked_message": "" if m_unlocked else LOCK_MESSAGE,
+            }
+        else:
+            buildings[bid] = {"enabled": True, "unlocked": True, "can_enter": True, "blocked_message": ""}
     result = {"demo_pass": state.demo_pass, "pending_amendment": state.pending, "relocated_reason": relocated_reason, "story_available": False, "relocated": bool(relocated_reason), "player": state.player(), "current_chapter_id": current_chapter_id,
               "unlocked_chapter_ids": state.unlocked,
               "chapter_map": {"chapter_id": current_chapter_id, **map_summary(chapter),
@@ -174,11 +203,26 @@ def world_payload(db, user, classroom_id, *, state=None, relocated_reason=None, 
               "quests": [], "flags": [], "building_access": buildings, "building_unlock": list(buildings),
               "interactions": [], "chapters": [{"id": c.id, "title": c.title, "available": True, "order_index": c.order_index,
                                                 **map_summary(c)} for c in state.chapters]}
-    if user.role == "student" and not state.demo_pass:
+    if user.role == "student" and not state.demo_pass and state.unlocked:
         from app.chapter_tasks.stars import sync_chapter_progress_state
-        for unlocked in state.released:
-            if unlocked.id in state.unlocked:
+        unlocked_set = set(state.unlocked)
+        persisted_cleared = set(
+            db.scalars(
+                select(ChapterProgressState.chapter_id).where(
+                    ChapterProgressState.user_id == user.id,
+                    ChapterProgressState.classroom_id == state.room.id,
+                    ChapterProgressState.chapter_id.in_(state.unlocked),
+                    ChapterProgressState.chapter_cleared_at.is_not(None),
+                )
+            )
+        )
+        for idx, unlocked in enumerate(state.released):
+            if unlocked.id not in unlocked_set or unlocked.id in persisted_cleared:
+                continue
+            unlocks_next = idx + 1 < len(state.released) and state.released[idx + 1].id in unlocked_set
+            if sync_progress or unlocks_next:
                 sync_chapter_progress_state(db, user.id, state.room, unlocked, authorized=True)
+    result.update(market_state(state, include_catalog=False, sync_coins=sync_coins))
     if commit:
         db.commit()
     return result

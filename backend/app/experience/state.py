@@ -48,7 +48,7 @@ def _compute_definition_hash(db, classroom_id):
                MaterialChapter.rule, MaterialChapter.order_index).join(Material)
         .where(Material.course_instance_id == course_id).order_by(MaterialChapter.chapter_id, MaterialChapter.material_id))]
     result["releases"] = [
-        dict((c.name, getattr(row, c.name)) for c in ChapterRelease.__table__.columns)
+        {c.name: getattr(row, c.name) for c in ChapterRelease.__table__.columns}
         for row in db.scalars(select(ChapterRelease).where(ChapterRelease.classroom_id == classroom_id).order_by(ChapterRelease.chapter_id))
     ]
     result["revision"] = db.get(CourseInstance, course_id).revision
@@ -76,11 +76,14 @@ def own_rows(db, model, user, classroom_id):
 
 
 def snapshot(db, user, classroom_id):
+    from app.market.models import PlayerMarketAnchor
     from app.teaching.world.fixed import dev_override_chapter_id
 
     return {
         "player_positions": [{key: getattr(row, key) for key in POSITION_FIELDS}
                              for row in own_rows(db, PlayerPosition, user, classroom_id)],
+        "player_market_anchors": [{key: getattr(row, key) for key in POSITION_FIELDS}
+                                  for row in own_rows(db, PlayerMarketAnchor, user, classroom_id)],
         "stage_override": dev_override_chapter_id(db, user, classroom_id, None),
     }
 

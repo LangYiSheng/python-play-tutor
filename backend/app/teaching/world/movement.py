@@ -1,11 +1,16 @@
 """Persist coordinates against the active chapter and its server-verified entrances."""
 
+from typing import Any
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.chapter_maps import geometry, land, outdoor_reachable
 from app.models import PlayerPosition, User
-from app.teaching.world.contracts import ChapterTravelInput, PositionInput, TransitionInput
+from app.market.catalog import MARKET_MAPS
+from app.market.models import PlayerMarketAnchor
+from app.market.service import market_cell_walkable, market_unlocked, require_unlocked
+from app.teaching.world.contracts import ChapterTravelInput, MarketTravelInput, PositionInput, TransitionInput
 from app.chapter_tasks.override import is_preview_student, set_stage_override
 from app.teaching.world.fixed import load_chapter_world, world_payload
 from app.world_config import load_world_config
@@ -33,12 +38,15 @@ def update_position(body: PositionInput, db: Session, user: User):
     active_id = active.id if active else None
     active_rev = active.map_revision if active else 1
     current_map = state.position.map_key if state.position else "town_hub"
-    if body.chapter_id is not None and body.chapter_id != active_id:
+    if current_map not in MARKET_MAPS and body.chapter_id is not None and body.chapter_id != active_id:
         if current_map == "town_hub":
             result = _relocated(db, user, body.classroom_id, state, "chapter_changed")
             return {**result["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": result["world"]}
         payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason="chapter_changed")
         return {**payload["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": payload}
+    if current_map in MARKET_MAPS and not market_unlocked(state):
+        result = _relocated(db, user, body.classroom_id, state, "chapter_changed")
+        return {**result["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": result["world"]}
     if current_map != body.map_key:
         if current_map == "town_hub":
             reason = state.outdoor_change(body.map_revision, body.chapter_id, active_chapter=active)
@@ -53,6 +61,12 @@ def update_position(body: PositionInput, db: Session, user: User):
             return {**result["player"], "relocated": True, "relocated_reason": reason, "world": result["world"]}
         if not outdoor_reachable(active, body.tile_x, body.tile_y):
             raise HTTPException(422, "位置不在当前章节地图的可达区域内")
+    elif body.map_key in MARKET_MAPS:
+        if not market_unlocked(state):
+            result = _relocated(db, user, body.classroom_id, state, "chapter_changed")
+            return {**result["player"], "relocated": True, "relocated_reason": "chapter_changed", "world": result["world"]}
+        if not market_cell_walkable(db, user.id, body.classroom_id, body.map_key, body.tile_x, body.tile_y):
+            raise HTTPException(422, "位置不在当前地图的可达区域内")
     if state.position is None:
         position = PlayerPosition(user_id=user.id, classroom_id=body.classroom_id, map_key=body.map_key,
                                   chapter_id=active_id, map_revision=active_rev)
@@ -62,6 +76,8 @@ def update_position(body: PositionInput, db: Session, user: User):
     if body.map_key == "town_hub":
         position.chapter_id = active_id
         position.map_revision = active_rev
+    elif body.map_key in MARKET_MAPS:
+        position.chapter_id = None
     position.tile_x, position.tile_y, position.direction = body.tile_x, body.tile_y, body.direction
     db.commit()
     return {"map_key": position.map_key, "tile_x": position.tile_x, "tile_y": position.tile_y,
@@ -74,6 +90,27 @@ def transition(body: TransitionInput, db: Session, user: User):
     if not portal:
         raise HTTPException(404, "地图入口不存在")
     current, source, destination = state.player(), portal["from"], portal["to"]
+    if source["map_key"] in MARKET_MAPS and destination["map_key"] in MARKET_MAPS:
+        require_unlocked(state)
+        effective_current = current
+        if body.source_map_key is not None:
+            if current["map_key"] != body.source_map_key:
+                raise HTTPException(422, "请先到达对应地图入口附近")
+            if not market_cell_walkable(db, user.id, body.classroom_id, body.source_map_key, body.source_tile_x, body.source_tile_y):
+                raise HTTPException(422, "位置不在当前地图的可达区域内")
+            effective_current = {
+                "map_key": body.source_map_key,
+                "tile_x": body.source_tile_x,
+                "tile_y": body.source_tile_y,
+            }
+        if not _near(effective_current, source["map_key"], source["tile_x"], source["tile_y"], source["radius"]):
+            raise HTTPException(422, "请先到达对应地图入口附近")
+        position = state.ensure_position()
+        position.chapter_id = None
+        for key, value in destination.items():
+            setattr(position, key, value)
+        payload = world_payload(db, user, body.classroom_id, state=state, sync_progress=False, sync_coins=False)
+        return {"player": payload["player"], "world": payload, "relocated": payload["relocated"]}
     entering = source["map_key"] == "town_hub"
     if current["map_key"] == "town_hub":
         reason = state.outdoor_change(body.map_revision, body.chapter_id)
@@ -159,3 +196,69 @@ def chapter_travel(body: ChapterTravelInput, db: Session, user: User):
     state.chapter = target
     payload = world_payload(db, user, body.classroom_id, state=state)
     return {"player": payload["player"], "current_chapter_id": target.id, "world": payload}
+
+
+def market_travel(body: MarketTravelInput, db: Session, user: User) -> dict[str, Any]:
+    if user.role != "student":
+        raise HTTPException(403, "请使用学生或教师体验身份进入松荫集")
+    state = load_chapter_world(db, user, body.classroom_id)
+    if body.direction == "enter":
+        require_unlocked(state)
+    position = state.ensure_position()
+    anchor = db.get(PlayerMarketAnchor, (user.id, body.classroom_id))
+    relocated_reason = None
+    if body.direction == "enter":
+        if position.map_key == "town_hub":
+            reason = state.outdoor_change(body.map_revision, body.chapter_id)
+            if reason:
+                result = _relocated(db, user, body.classroom_id, state, reason)
+                payload = result["world"]
+                return {"player": payload["player"], "world": payload, "market": payload["market"],
+                        "current_chapter_id": payload["current_chapter_id"], "relocated": True}
+        if position.map_key not in MARKET_MAPS:
+            if anchor is None:
+                anchor = PlayerMarketAnchor(user_id=user.id, classroom_id=body.classroom_id)
+                db.add(anchor)
+            anchor.chapter_id = position.chapter_id if position.chapter_id is not None else (state.chapter.id if state.chapter else None)
+            anchor.map_revision = position.map_revision
+            anchor.map_key, anchor.tile_x, anchor.tile_y, anchor.direction = position.map_key, position.tile_x, position.tile_y, position.direction
+        position.map_key, position.tile_x, position.tile_y, position.direction = "market_hub", 24, 32, "up"
+        position.chapter_id, position.map_revision = None, None
+    else:
+        if position.map_key not in MARKET_MAPS:
+            payload = world_payload(db, user, body.classroom_id, state=state)
+            return {"player": payload["player"], "world": payload, "market": payload["market"],
+                    "current_chapter_id": payload["current_chapter_id"], "relocated": payload["relocated"]}
+        if body.chapter_id is not None:
+            target = next((ch for ch in state.released if ch.id == body.chapter_id), None)
+            if target is None:
+                raise HTTPException(404, "目标章节不存在或尚未开放")
+            if target.id not in state.unlocked and target.id != state.override:
+                blocker = state.blockers.get(target.id)
+                if blocker is not None:
+                    raise HTTPException(422, f"请先完成第 {blocker.order_index} 章「{blocker.title}」的全部必做任务，再进入此章")
+                raise HTTPException(422, "请先完成前置章节必做任务，再进入此章")
+            land(position, target, geometry(target)["shrine_landing"])
+            if state.override is not None and target.id != state.override:
+                set_stage_override(db, user.id, body.classroom_id, None)
+        else:
+            target = next((ch for ch in state.released if anchor and ch.id == anchor.chapter_id and ch.id in state.unlocked), None)
+            if target is None:
+                target = state.released[0] if state.released else None
+                land(position, target, geometry(target)["shrine_landing"])
+            elif anchor.map_key == "town_hub" and (
+                (anchor.map_revision is not None and anchor.map_revision != target.map_revision)
+                or not outdoor_reachable(target, anchor.tile_x, anchor.tile_y)
+            ):
+                land(position, target, geometry(target)["shrine_landing"])
+            else:
+                position.chapter_id, position.map_revision = target.id, target.map_revision
+                position.map_key, position.tile_x, position.tile_y, position.direction = anchor.map_key, anchor.tile_x, anchor.tile_y, anchor.direction
+        state.chapter = target
+        if not state.demo_pass and state.pending and (not target or target.id != state.pending["chapter_id"]):
+            state.chapter = next(ch for ch in state.released if ch.id == state.pending["chapter_id"])
+            state.relocate()
+            relocated_reason = "assessment_amended"
+    payload = world_payload(db, user, body.classroom_id, state=state, relocated_reason=relocated_reason)
+    return {"player": payload["player"], "world": payload, "market": payload["market"],
+            "current_chapter_id": payload["current_chapter_id"], "relocated": payload["relocated"]}

@@ -35,6 +35,9 @@ export function AssistantStatsPage({
   onScopeChange,
   onOpenCoursewarePage,
   onOpenMistakeQuestion,
+  pendingDrill,
+  onConsumePendingDrill,
+  embedded = false,
 }: {
   courseId: number;
   scope?: AnalyticsScope;
@@ -42,6 +45,9 @@ export function AssistantStatsPage({
   onScopeChange?: (next: AnalyticsScope) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenMistakeQuestion?: (questionId: string) => void;
+  pendingDrill?: { questionId?: string | null; chapterId?: number | null } | null;
+  onConsumePendingDrill?: () => void;
+  embedded?: boolean;
 }) {
   const scopeKey = analyticsScopeKey(scope);
   const [urlState, updateUrl] = useAssistantUrlState(`${courseId}::${scopeKey}`);
@@ -70,6 +76,34 @@ export function AssistantStatsPage({
     setPageLabels({});
     setQuestionLabels({});
   }, [courseId]);
+
+  useEffect(() => {
+    if (!pendingDrill) return;
+    if (pendingDrill.questionId) {
+      updateUrl({
+        tab: "messages",
+        mQuestion: pendingDrill.questionId,
+        mQSource: null,
+        mMaterial: null,
+        mPageNo: null,
+        mDateFrom: null,
+        mDateTo: null,
+        mPage: 1,
+      });
+    } else if (pendingDrill.chapterId) {
+      updateUrl({
+        tab: "overview",
+        chapterId: pendingDrill.chapterId,
+        pMaterial: null,
+        pPageNo: null,
+        pPage: 1,
+        qPage: 1,
+        sPage: 1,
+        mPage: 1,
+      });
+    }
+    onConsumePendingDrill?.();
+  }, [pendingDrill, onConsumePendingDrill, updateUrl]);
 
   const view = useAssistantView({
     courseId,
@@ -228,25 +262,31 @@ export function AssistantStatsPage({
       : null;
 
   if (!d && view.loading && !view.hasLoadedMeta) {
-    return <DashboardSkeleton />;
+    return <DashboardSkeleton withHeader={!embedded} />;
   }
+
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={view.reload}
+      disabled={view.loading}
+    >
+      <RefreshCw className={view.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      刷新
+    </Button>
+  );
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="AI 助教统计"
-        description="按概览、课件页码、练习题目、学生与提问原文多维度追踪助教使用热点。"
-      >
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={view.reload}
-          disabled={view.loading}
+      {!embedded ? (
+        <PageHeader
+          title="AI 助教统计"
+          description="按概览、课件页码、练习题目、学生与提问原文多维度追踪助教使用热点。"
         >
-          <RefreshCw className={view.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-          刷新
-        </Button>
-      </PageHeader>
+          {refreshButton}
+        </PageHeader>
+      ) : null}
 
       {scopeNotice && (
         <div
@@ -257,7 +297,7 @@ export function AssistantStatsPage({
         </div>
       )}
 
-      {isArchivedSelected && (
+      {!embedded && isArchivedSelected && (
         <ArchivedScopeNotice classroomName={selectedClassroom?.name} />
       )}
 
@@ -329,7 +369,7 @@ export function AssistantStatsPage({
               updateUrl({ tab: v as AssistantTab }, { push: true })
             }
           >
-            <TabsList variant="line" aria-label="AI 助教统计视图">
+            <TabsList variant="default" aria-label="AI 助教统计视图">
               <TabsTrigger value="overview">概览</TabsTrigger>
               <TabsTrigger value="pages" className="gap-1.5">
                 <span>课件页码</span>

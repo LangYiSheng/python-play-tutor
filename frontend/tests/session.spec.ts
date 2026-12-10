@@ -67,7 +67,6 @@ it("ignores a late world response from a previously selected classroom", async (
   resolve({
     player: { tile_x: 1, tile_y: 1, map_key: "town_hub", direction: "down" },
     npcs: [],
-    quests: [],
     chapters: [],
     flags: ["old-class"],
   });
@@ -87,7 +86,7 @@ describe("classroom switching", () => {
     store.user = { id: 1, name: "同学", student_id: "72953879102235", role: "student" };
     store.classes = [1, 2, 3].map(id => ({ id, name: `班级${id}`, teacher_id: 4 }));
     store.classroomId = 1;
-    store.world = { player: { tile_x: 1, tile_y: 1, map_key: "town_hub", direction: "down" }, npcs: [], quests: [], chapters: [], flags: ["first"] };
+    store.world = { default_role: null, player: { tile_x: 1, tile_y: 1, map_key: "town_hub", direction: "down" }, npcs: [], chapters: [], flags: ["first"] };
     store.open({ kind: "classroom" });
     return store;
   }
@@ -144,7 +143,7 @@ describe("classroom switching", () => {
     const store = context();
     let first!: (value: unknown) => void;
     const get = vi.spyOn(api, "get").mockImplementation(path => path.endsWith("=2")
-      ? new Promise(resolve => { first = resolve; }) as Promise<never>
+      ? new Promise<unknown>(resolve => { first = resolve; }) as Promise<never>
       : Promise.resolve({ ...store.world, flags: ["third"] }) as Promise<never>);
     const pending = store.switchClassroom(2);
     await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/world?classroom_id=2"));
@@ -159,7 +158,7 @@ describe("classroom switching", () => {
     const store = context();
     await expect(store.switchClassroom(7)).rejects.toThrow("请先加入");
     let resolve!: (value: unknown) => void;
-    const get = vi.spyOn(api, "get").mockReturnValue(new Promise(r => { resolve = r; }) as Promise<never>);
+    const get = vi.spyOn(api, "get").mockReturnValue(new Promise<unknown>(r => { resolve = r; }) as Promise<never>);
     const pending = store.switchClassroom(2);
     await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/world?classroom_id=2"));
     store.reset();
@@ -174,7 +173,7 @@ describe("classroom switching", () => {
     const get = vi.spyOn(api, "get").mockImplementation(path => {
       if (path === "/auth/me") return Promise.resolve(store.user) as Promise<never>;
       if (path === "/classrooms") return Promise.resolve(store.classes) as Promise<never>;
-      if (path.endsWith("=2")) return new Promise(done => { resolve = done; }) as Promise<never>;
+      if (path.endsWith("=2")) return new Promise<unknown>(done => { resolve = done; }) as Promise<never>;
       return Promise.resolve({ ...store.world, flags: ["reloaded"] }) as Promise<never>;
     });
     const pending = store.switchClassroom(2);

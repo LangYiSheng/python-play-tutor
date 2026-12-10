@@ -480,7 +480,7 @@ export function ChapterMapDialog({
     } catch {
       return null;
     }
-  }, [detail, draft?.theme, draft?.scale_mode, renderedSeed, manifest]);
+  }, [detail, draft, renderedSeed, manifest]);
 
   const activeWidth = isFixedHub
     ? (fixedPreview?.townMeta.width ?? 56)

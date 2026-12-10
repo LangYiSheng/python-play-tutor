@@ -1,6 +1,6 @@
 """Authorize classroom course visibility, releases and learner content access."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -57,7 +57,7 @@ def authorize_classroom(db: Session, user: User, classroom_id: int) -> Classroom
 
 
 def accessible_chapter_ids(db: Session, user: User, classroom: Classroom, *, through: int | None = None) -> set[int]:
-    from app.chapter_tasks.service import open_chapters
+    from app.chapter_tasks.stars import open_chapters
 
     if user.role == "admin":
         return set(
@@ -81,7 +81,7 @@ def accessible_chapter_ids(db: Session, user: User, classroom: Classroom, *, thr
     from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
     from app.chapter_tasks.stars import chapter_unlock_status
 
-    chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))
+    chapters = open_chapters(db, classroom, current_time=datetime.now(UTC))
     if through is not None:
         end = next((index + 1 for index, chapter in enumerate(chapters) if chapter.id == through), 0)
         chapters = chapters[:end]
@@ -108,7 +108,7 @@ def chapter_available(db: Session, user: User, classroom_id: int, chapter_id: in
     ):
         return False
     release = db.get(ChapterRelease, (classroom_id, chapter_id))
-    if not release or release.status != "published" or (release.opens_at and as_utc(release.opens_at) > datetime.now(timezone.utc)):
+    if not release or release.status != "published" or (release.opens_at and as_utc(release.opens_at) > datetime.now(UTC)):
         return False
     return True
 
@@ -131,7 +131,7 @@ def _validate_chapter_row(
         if (
             not release
             or release.status != "published"
-            or (release.opens_at and as_utc(release.opens_at) > datetime.now(timezone.utc))
+            or (release.opens_at and as_utc(release.opens_at) > datetime.now(UTC))
         ):
             raise HTTPException(403, "章节尚未开放")
 
@@ -247,10 +247,10 @@ def authorize_activity_with_attempt(
                 raise HTTPException(403, "此活动不在当前班级发布范围")
         return activity, classroom, attempt
 
-    from app.chapter_tasks.service import open_chapters
+    from app.chapter_tasks.stars import open_chapters
     from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
 
-    chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))
+    chapters = open_chapters(db, classroom, current_time=datetime.now(UTC))
     is_preview = is_preview_student(db, user, classroom.id)
     demo_pass = is_preview and demo_pass_enabled(db, user, classroom.id, is_preview=True)
     is_draft = activity.content.get("published") is False

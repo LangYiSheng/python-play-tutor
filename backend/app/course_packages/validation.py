@@ -240,21 +240,15 @@ def validate_bundle(bundle, root):
                     raise PackageError("固定编程题须配置至少一个公开样例")
                 if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "assessment":
                     raise PackageError("测验专用题目不能用于练习活动")
-                if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "inserted_page":
-                    raise PackageError("随堂专用题目不能用于练习活动")
                 if question["kind"] == "interactive" and row["kind"] != "practice":
                     raise PackageError("交互练习题只能用于练习活动")
-                if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "practice":
-                    raise PackageError("练习专用题目不能用于测验活动")
-                if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "inserted_page":
-                    raise PackageError("随堂专用题目不能用于测验活动")
                 if row["chapter_id"] not in question["chapter_ids"] or question["status"] != "ready":
                     raise PackageError("活动题目必须已就绪并属于当前章节")
             if row["kind"] == "assessment":
                 chapter_assessment_qids.setdefault(row["chapter_id"], set()).update(row["question_ids"])
             elif row["kind"] == "practice":
                 chapter_practice_qids.setdefault(row["chapter_id"], set()).update(row["question_ids"])
-        for chapter_id, assessment_qids in chapter_assessment_qids.items():
+        for assessment_qids in chapter_assessment_qids.values():
             if assessment_qids & set().union(*chapter_practice_qids.values()):
                 raise PackageError("同一课程内测验与练习不能共用相同题目")
         from collections import Counter

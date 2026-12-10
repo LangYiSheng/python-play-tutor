@@ -184,7 +184,7 @@ def test_symlink_is_rejected(package, tmp_path):
         link.symlink_to(outside)
     except OSError:
         pytest.skip("Host cannot create symbolic links")
-    with pytest.raises(PackageError, match="链接|重解析"):
+    with pytest.raises(PackageError, match=r"链接|重解析"):
         validate_package(root)
 
 

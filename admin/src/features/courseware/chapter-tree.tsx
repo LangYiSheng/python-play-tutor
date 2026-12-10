@@ -35,7 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { materialKindLabel } from "@/lib/material-kind";
+import { materialKindLabel, materialStatusLabel } from "@/lib/material-kind";
 import type { Chapter, Material } from "@/lib/types";
 
 function MaterialIcon({ kind }: { kind: string }) {
@@ -45,14 +45,7 @@ function MaterialIcon({ kind }: { kind: string }) {
 }
 
 const kindBadge = materialKindLabel;
-
-function statusLabel(status: string) {
-  if (status === "ready") return "可用";
-  if (status === "failed") return "失败";
-  if (status === "queued") return "排队中";
-  if (status === "processing") return "处理中";
-  return status;
-}
+const statusLabel = materialStatusLabel;
 
 const EMPTY_MATERIALS: Material[] = [];
 
@@ -128,7 +121,11 @@ export function ChapterTree({
     const narratable = ["pdf", "presentation"].includes(m.kind);
     const isBusy = m.status === "queued" || m.status === "processing";
     const isReady = m.status === "ready";
-    const canRetry = Boolean(onRetryMaterial && (m.status === "failed" || m.kind === "presentation"));
+    const canRetry = Boolean(
+      onRetryMaterial &&
+        m.status !== "missing" &&
+        (m.status === "failed" || m.kind === "presentation"),
+    );
     return (
       <li key={m.id}>
         <ContextMenu>
@@ -154,7 +151,10 @@ export function ChapterTree({
                 {kindBadge(m.kind)}
               </span>
               {m.status !== "ready" && (
-                <Badge variant={m.status === "failed" ? "destructive" : "secondary"} className="h-4 px-1 text-[10px]">
+                <Badge
+                  variant={m.status === "failed" || m.status === "missing" ? "destructive" : "secondary"}
+                  className="h-4 px-1 text-[10px]"
+                >
                   {statusLabel(m.status)}
                 </Badge>
               )}

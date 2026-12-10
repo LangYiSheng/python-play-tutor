@@ -123,6 +123,7 @@ describe("arrival input gate and town loading progress bar", () => {
           resolveLoad = () => {
             session.classroomId = 7;
             session.world = {
+              default_role: null,
               player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
               npcs: [],
               chapters: [],
@@ -193,6 +194,7 @@ describe("arrival input gate and town loading progress bar", () => {
     };
     session.classroomId = 7;
     session.world = {
+      default_role: null,
       player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
       npcs: [],
       chapters: [],
@@ -282,6 +284,7 @@ describe("arrival input gate and town loading progress bar", () => {
             resolveJoinWorldLoad = () => {
               session.classroomId = 9;
               session.world = {
+                default_role: null,
                 player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
                 npcs: [],
                 chapters: [],

@@ -11,6 +11,7 @@ from app.course_content.access import authorize_classroom
 from app.experience.access import guard
 from app.experience.contracts import Actor, Db, RestoreInput, SaveInput
 from app.experience.state import POSITION_FIELDS, definition_hash, snapshot, state_token
+from app.market.models import PlayerMarketAnchor
 from app.models import ExperienceCheckpoint, PlayerPosition
 from app.chapter_tasks.override import set_stage_override
 from app.world_config import validate_point
@@ -90,6 +91,10 @@ def restore_checkpoint(checkpoint_id: str, body: RestoreInput, request: Request,
     db.execute(delete(PlayerPosition).where(PlayerPosition.user_id == user.id, PlayerPosition.classroom_id == body.classroom_id))
     for saved in data[PlayerPosition.__tablename__]:
         db.add(PlayerPosition(**owner, **{key: saved.get(key) for key in POSITION_FIELDS}))
+    if PlayerMarketAnchor.__tablename__ in data:
+        db.execute(delete(PlayerMarketAnchor).where(PlayerMarketAnchor.user_id == user.id, PlayerMarketAnchor.classroom_id == body.classroom_id))
+        for saved in data[PlayerMarketAnchor.__tablename__]:
+            db.add(PlayerMarketAnchor(**owner, **{key: saved.get(key) for key in POSITION_FIELDS}))
     db.commit()
     return {"ok": True, **owner, "client_state": data.get("client_state", {})}
 

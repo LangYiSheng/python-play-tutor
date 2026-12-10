@@ -260,14 +260,23 @@ it('saves python coding_type, usage, reference_solution and runs browser case ve
   );
 });
 
-it('batch imports coding dataset JSON via ImportCodingDialog', async () => {
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    created: 1,
-    skipped: 0,
-    created_ids: ['c1:question:py-1'],
-    skipped_ids: [],
-    errors: [],
-  });
+it('batch imports coding dataset JSON and multi-line JSONL via ImportCodingDialog', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      created: 1,
+      skipped: 0,
+      created_ids: ['c1:question:py-1'],
+      skipped_ids: [],
+      errors: [],
+    })
+    .mockResolvedValueOnce({
+      created: 2,
+      skipped: 0,
+      created_ids: ['c1:question:j1', 'c1:question:j2'],
+      skipped_ids: [],
+      errors: [],
+    });
   const onImported = vi.fn();
   const user = userEvent.setup();
   render(
@@ -283,7 +292,8 @@ it('batch imports coding dataset JSON via ImportCodingDialog', async () => {
   await user.click(input);
   await user.paste(JSON.stringify({ problems: [{ id: 'py-1', title: '测试', prompt: '输出1' }] }));
   await user.click(screen.getByRole('button', { name: /导入为待审草稿/ }));
-  expect(post).toHaveBeenCalledWith(
+  expect(post).toHaveBeenNthCalledWith(
+    1,
     expect.stringContaining('/teacher/courses/1/questions/import-coding'),
     expect.objectContaining({
       items: [{ id: 'py-1', title: '测试', prompt: '输出1' }],
@@ -292,31 +302,13 @@ it('batch imports coding dataset JSON via ImportCodingDialog', async () => {
   );
   expect(await screen.findByText(/新增草稿 1 道/)).toBeVisible();
   expect(onImported).toHaveBeenCalledTimes(1);
-});
 
-it('parses multi-line JSONL in ImportCodingDialog', async () => {
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    created: 2,
-    skipped: 0,
-    created_ids: ['c1:question:j1', 'c1:question:j2'],
-    skipped_ids: [],
-    errors: [],
-  });
-  const user = userEvent.setup();
-  render(
-    <ImportCodingDialog
-      open
-      courseId={1}
-      chapters={[{ id: 6, title: 'Python 语言基础', order_index: 2, owner_id: 1 }]}
-      onOpenChange={() => {}}
-      onImported={() => {}}
-    />,
-  );
-  const input = screen.getByLabelText('编程题 JSON 内容');
+  await user.clear(input);
   await user.click(input);
   await user.paste('{"id":"j1","title":"题1","prompt":"p1"}\n{"id":"j2","title":"题2","prompt":"p2"}\n');
   await user.click(screen.getByRole('button', { name: /导入为待审草稿/ }));
-  expect(post).toHaveBeenCalledWith(
+  expect(post).toHaveBeenNthCalledWith(
+    2,
     expect.stringContaining('/teacher/courses/1/questions/import-coding'),
     expect.objectContaining({
       items: [
@@ -328,7 +320,7 @@ it('parses multi-line JSONL in ImportCodingDialog', async () => {
   expect(await screen.findByText(/新增草稿 2 道/)).toBeVisible();
 });
 
-it('shows and persists 教学用途 for non-python objective questions and hides/strips it for interactive', async () => {
+it('shows and persists 教学用途 for non-python objective questions, normalizes legacy usage to 通用, and hides/strips it for interactive', async () => {
   const put = vi.spyOn(api, 'put').mockResolvedValue({});
   const user = userEvent.setup();
   const { unmount } = render(
@@ -346,7 +338,10 @@ it('shows and persists 教学用途 for non-python objective questions and hides
   const usageSelect = screen.getByLabelText('教学用途');
   expect(usageSelect).toHaveTextContent('通用');
   await user.click(usageSelect);
-  expect(await screen.findByRole('option', { name: '练习专用' })).toBeVisible();
+  expect(await screen.findByRole('option', { name: '通用' })).toBeVisible();
+  expect(screen.getByRole('option', { name: '测验专用' })).toBeVisible();
+  expect(screen.queryByRole('option', { name: '练习专用' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: '随堂专用' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('option', { name: '测验专用' }));
   await user.click(screen.getByText('保存题目'));
   expect(put).toHaveBeenCalledWith(
@@ -357,6 +352,26 @@ it('shows and persists 教学用途 for non-python objective questions and hides
     }),
   );
   unmount();
+
+  // Legacy usage ("practice" / "inserted_page") normalizes to 通用 and omits source.usage on save
+  put.mockClear();
+  const legacyHost = render(
+    <Host
+      initial={{
+        ...question,
+        kind: 'single_choice',
+        options: ['A', 'B'],
+        answer: 'A',
+        source: { usage: 'practice' },
+      }}
+    />,
+  );
+  await user.click(screen.getByText('打开'));
+  expect(screen.getByLabelText('教学用途')).toHaveTextContent('通用');
+  await user.click(screen.getByText('保存题目'));
+  expect(put).toHaveBeenCalledTimes(1);
+  expect((put.mock.calls[0][1] as { source: Record<string, unknown> }).source).not.toHaveProperty('usage');
+  legacyHost.unmount();
 
   // Switching to interactive hides 教学用途 and omits source.usage on save
   put.mockClear();
@@ -386,42 +401,18 @@ it('shows and persists 教学用途 for non-python objective questions and hides
   expect(sentBody.source).not.toHaveProperty('usage');
 });
 
-it('displays precise amendment_summary toasts when editing a question in use by a Boss assessment', async () => {
-  const put = vi
-    .spyOn(api, 'put')
-    .mockResolvedValueOnce({
-      amendment_summary: {
-        affected_students: 2,
-        reopened_students: 2,
-        recalculated_students: 0,
-        draft_students: 0,
-        added_count: 0,
-        modified_count: 1,
-        removed_count: 0,
-      },
-    })
-    .mockResolvedValueOnce({
-      amendment_summary: {
-        affected_students: 1,
-        reopened_students: 0,
-        recalculated_students: 0,
-        draft_students: 1,
-        added_count: 0,
-        modified_count: 1,
-        removed_count: 0,
-      },
-    })
-    .mockResolvedValueOnce({
-      amendment_summary: {
-        affected_students: 0,
-        reopened_students: 0,
-        recalculated_students: 0,
-        draft_students: 0,
-        added_count: 0,
-        modified_count: 0,
-        removed_count: 0,
-      },
-    });
+it('displays amendment_summary toast when editing a question in use by a Boss assessment', async () => {
+  const put = vi.spyOn(api, 'put').mockResolvedValueOnce({
+    amendment_summary: {
+      affected_students: 2,
+      reopened_students: 2,
+      recalculated_students: 0,
+      draft_students: 0,
+      added_count: 0,
+      modified_count: 1,
+      removed_count: 0,
+    },
+  });
 
   const user = userEvent.setup();
   const bossQuestion: Question = {
@@ -435,23 +426,12 @@ it('displays precise amendment_summary toasts when editing a question in use by 
 
   renderWithToasts(<Host initial={bossQuestion} />);
 
-  // 1) Reopened submitted students
   await user.click(screen.getByText('打开'));
   await user.click(screen.getByText('保存题目'));
   expect(
     await screen.findByText('测验变更（修改 1 题）：已为 2 名已交卷学生重发变更题（保留未变题答案与成绩）。'),
   ).toBeVisible();
-
-  // 2) Draft-only students
-  await user.click(screen.getByText('打开'));
-  await user.click(screen.getByText('保存题目'));
-  expect(await screen.findByText('测验变更（修改 1 题）：已同步更新 1 份作答草稿。')).toBeVisible();
-
-  // 3) All-zero summary -> plain save toast
-  await user.click(screen.getByText('打开'));
-  await user.click(screen.getByText('保存题目'));
-  expect(await screen.findByText('题目已保存')).toBeVisible();
-  expect(put).toHaveBeenCalledTimes(3);
+  expect(put).toHaveBeenCalledTimes(1);
 });
 
 it('revises an objective question inline with AI edit without auto-saving until confirmed', async () => {

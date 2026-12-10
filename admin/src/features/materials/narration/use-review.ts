@@ -336,19 +336,24 @@ export function useNarrationReview(
     void reloadVoices();
   }, [load, reloadVoices]);
 
+  const activeData =
+    draftScopeKey === scopeKey && data && data.material_id === materialId
+      ? data
+      : null;
+
   useEffect(() => {
-    if (!jumpTarget || !data) return;
+    if (!jumpTarget || !activeData) return;
     if (lastAppliedJumpSeqRef.current === jumpTarget.seq) return;
     lastAppliedJumpSeqRef.current = jumpTarget.seq;
-    if (data.pages.some((item) => item.page_no === jumpTarget.pageNo)) {
+    if (activeData.pages.some((item) => item.page_no === jumpTarget.pageNo)) {
       setJumpWarning("");
       setPageNo(jumpTarget.pageNo);
       return;
     }
-    const totalPages = data.pages.length;
+    const totalPages = activeData.pages.length;
     const fallbackPage =
-      data.pages.find((item) => item.page_no >= jumpTarget.pageNo)?.page_no ??
-      data.pages[totalPages - 1]?.page_no ??
+      activeData.pages.find((item) => item.page_no >= jumpTarget.pageNo)?.page_no ??
+      activeData.pages[totalPages - 1]?.page_no ??
       null;
     if (fallbackPage !== null) {
       setPageNo(fallbackPage);
@@ -360,9 +365,8 @@ export function useNarrationReview(
         `原定位第 ${jumpTarget.pageNo} 页已超出当前课件页数（共 0 页），当前课件暂无可用页面。`,
       );
     }
-  }, [jumpTarget, data]);
+  }, [jumpTarget, activeData]);
 
-  const activeData = data && data.material_id === materialId ? data : data;
   const page: NarrationPage | undefined = activeData?.pages.find(
     (item) => item.page_no === pageNo,
   );
@@ -408,14 +412,14 @@ export function useNarrationReview(
   const anyDirty = useMemo(() => {
     const entries = Object.entries(activeDraftsByPage);
     if (entries.length === 0) return false;
-    if (!data) return true;
+    if (!activeData) return true;
     const savedByNo = new Map(
-      data.pages.map((item) => [item.page_no, item.narration?.text ?? ""]),
+      activeData.pages.map((item) => [item.page_no, item.narration?.text ?? ""]),
     );
     return entries.some(
       ([no, text]) => text !== (savedByNo.get(Number(no)) ?? ""),
     );
-  }, [data, activeDraftsByPage]);
+  }, [activeData, activeDraftsByPage]);
 
   useDraft(anyDirty);
 
@@ -1043,7 +1047,7 @@ export function useNarrationReview(
   const busyNow = Boolean(busy) || running;
   const audioPage = audioState?.pages.find((item) => item.page_no === pageNo);
   const navigation = () => {
-    const pages = data?.pages ?? [];
+    const pages = activeData?.pages ?? [];
     const index = pages.findIndex((item) => item.page_no === pageNo);
     return {
       previous: index > 0 ? pages[index - 1].page_no : null,
@@ -1055,7 +1059,7 @@ export function useNarrationReview(
   };
   const { previous, next } = navigation();
   return {
-    data,
+    data: activeData,
     setData,
     quota,
     setQuota,

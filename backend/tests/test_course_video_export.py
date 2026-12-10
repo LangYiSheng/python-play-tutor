@@ -78,7 +78,7 @@ def _seed_video_course_materials(db: Any, instance_id: int, chapter_id: int, tea
 
     pages = narration_repo.page_map(deck)
     contents: dict[int, PageContent] = {}
-    for page_no, title, spoken in (
+    for page_no, title, _spoken in (
         (1, "课程导入", "大家好，欢迎来到 Python 课堂。今天先了解课程整体目标。"),
         (2, "变量与赋值", "在 Python 中使用等号赋值，变量无需提前声明类型。"),
     ):

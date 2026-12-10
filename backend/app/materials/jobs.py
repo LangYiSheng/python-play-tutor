@@ -95,7 +95,7 @@ def process_material(material_id: int):
 
             with SessionLocal() as db:
                 auto_enqueue_pipeline(db, material_id)
-        except Exception as exc:  # noqa: BLE001 -- auto-generation must never fail a ready upload
+        except Exception as exc:
             logging.getLogger(__name__).warning("Auto-enqueue narration pipeline failed for material %s: %s", material_id, exc)
 
 

@@ -21,8 +21,7 @@ import pytest
 from types import SimpleNamespace
 
 from app.narration import calibrate, repository
-from app.narration.input_policy import (DIGEST_TEXT_ONLY_THRESHOLD, IMAGE_POLICY, PDF_TEXT_ONLY_THRESHOLD,
-                                        TEXT_AS_IMAGE_BELOW, prefers_image)
+from app.narration.input_policy import DIGEST_TEXT_ONLY_THRESHOLD, IMAGE_POLICY, prefers_image
 from test_narration import material_fixture
 
 PRESENTATION = "presentation"
@@ -34,28 +33,9 @@ def material_of(kind: str):
     return SimpleNamespace(kind=kind)
 
 
-def policy_table():
-    return {kind: dict(entries) for kind, entries in IMAGE_POLICY.items()}
-
-
-# 生成：演示文稿按 60 字；PDF 仍是 200 字。
-GENERATION_POLICY = {PRESENTATION: TEXT_AS_IMAGE_BELOW, PDF: PDF_TEXT_ONLY_THRESHOLD}
-# 校准（校对整理稿）：和整理阶段同口径，600 字以下发图。
+# 校准（校对整理稿）与整理原文同口径：两种资料都按 600 字，宁多发图也不让整理稿缺块。
 CALIBRATION_POLICY = {PRESENTATION: DIGEST_TEXT_ONLY_THRESHOLD, PDF: DIGEST_TEXT_ONLY_THRESHOLD}
-# 整理原文：两种资料都按 600 字，宁多发图也不让整理稿缺块。
 DIGEST_POLICY = {PRESENTATION: DIGEST_TEXT_ONLY_THRESHOLD, PDF: DIGEST_TEXT_ONLY_THRESHOLD}
-
-
-
-def test_policy_table_is_the_single_source_of_truth():
-    assert policy_table() == {
-        PRESENTATION: {"generation": TEXT_AS_IMAGE_BELOW, "calibration": TEXT_AS_IMAGE_BELOW,
-                       "digest": DIGEST_TEXT_ONLY_THRESHOLD},
-        PDF: {"generation": PDF_TEXT_ONLY_THRESHOLD, "calibration": TEXT_AS_IMAGE_BELOW,
-              "digest": DIGEST_TEXT_ONLY_THRESHOLD},
-    }
-    assert TEXT_AS_IMAGE_BELOW == 60 and PDF_TEXT_ONLY_THRESHOLD == 200 and DIGEST_TEXT_ONLY_THRESHOLD == 600
-
 
 
 @pytest.mark.parametrize("kind", [PRESENTATION, PDF])
@@ -69,15 +49,6 @@ def test_calibration_image_policy(kind, chars):
 def test_digest_image_policy(kind, chars):
     """整理原文宁多发图：600 字以下都带页图，避免整理稿永久缺块。"""
     assert prefers_image(material_of(kind), "字" * chars, purpose="digest") is (chars < DIGEST_POLICY[kind])
-
-
-@pytest.mark.parametrize("kind", [PRESENTATION, PDF])
-@pytest.mark.parametrize("chars", [0, 30, 60, 150, 250])
-def test_both_paths_delegate_to_the_same_policy(kind, chars):
-    """两条链路必须给出相同判断，不能再各自维护一套阈值。"""
-    for purpose in ("generation", "calibration"):
-        assert prefers_image(material_of(kind), "字" * chars, purpose=purpose) == (
-            chars < IMAGE_POLICY[kind][purpose])
 
 
 @pytest.mark.parametrize("kind", [PRESENTATION, PDF])
@@ -170,6 +141,6 @@ def test_image_policy_changes_the_deck_fingerprint(db, classroom, monkeypatch):
     items = calibrate.participating(db, material)
     settings = config.settings(db)
     before = calibrate.deck_fingerprint(material, items, settings)
-    monkeypatch.setitem(IMAGE_POLICY[PDF], "calibration", PDF_TEXT_ONLY_THRESHOLD)
+    monkeypatch.setitem(IMAGE_POLICY[PDF], "digest", 300)
     after = calibrate.deck_fingerprint(material, items, settings)
     assert after != before

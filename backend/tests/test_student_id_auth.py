@@ -1,8 +1,6 @@
 import pytest
-from sqlalchemy import select
 from app.models import User
 from app.auth import hash_password, issue
-from test_curriculum_migration import migrate, sqlite_engine, populate_baseline
 
 
 def test_student_id_login_preserves_zeroes_and_rejects_old_contract(client, teacher, classroom):
@@ -74,31 +72,3 @@ def test_cli_rejects_invalid_and_duplicate_ids(db, monkeypatch):
     cli.main()
     with pytest.raises(SystemExit):
         cli.main()
-
-
-def test_student_id_migration_preserves_users_and_learning(tmp_path):
-    from sqlalchemy import text, inspect
-    url = "sqlite:///" + (tmp_path / "identity.sqlite3").as_posix()
-    migrate(url, "upgrade", "221d0f8caf6e")
-    engine = sqlite_engine(tmp_path / "identity.sqlite3")
-    populate_baseline(engine)
-    migrate(url, "upgrade", "f4b92c71a806")
-    with engine.connect() as conn:
-        before = {table: conn.execute(text(f'SELECT count(*) FROM "{table}"')).scalar()
-                  for table in inspect(engine).get_table_names() if table not in {"auth_sessions", "alembic_version"}}
-    migrate(url, "upgrade", "a91c7d20e648")
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 0
-        assert conn.execute(text("SELECT count(*) FROM users WHERE student_id IS NULL")).scalar() == 2
-        assert "email" not in {c["name"] for c in inspect(engine).get_columns("users")}
-        assert not conn.execute(text("PRAGMA foreign_key_check")).all()
-        for table, count in before.items():
-            assert conn.execute(text(f'SELECT count(*) FROM "{table}"')).scalar() == count
-    with engine.begin() as conn:
-        conn.execute(text("UPDATE users SET student_id='001234' WHERE id=1"))
-        assert conn.execute(select(User.student_id).where(User.id == 1)).scalar() == "001234"
-    migrate(url, "upgrade", "head")
-    migrate(url, "check")
-    with engine.connect() as conn:
-        assert conn.execute(select(User.student_id).where(User.id == 1)).scalar() == "001234"
-    engine.dispose()

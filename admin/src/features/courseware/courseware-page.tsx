@@ -142,6 +142,8 @@ function CoursewareInner({
   const course = useResource<Course>(scoped("/teacher/catalog?view=chapters", courseId));
   const matResource = useResource<MaterialsPayload>(scoped("/teacher/materials", courseId));
   const knowledge = useResource<KnowledgeOverview>(`/teacher/courses/${courseId}/course-studio/knowledge`);
+  const reloadMatResource = matResource.reload;
+  const reloadKnowledge = knowledge.reload;
   const [taskRev, setTaskRev] = useState(0);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [extractBusy, setExtractBusy] = useState(false);
@@ -151,7 +153,7 @@ function CoursewareInner({
   const handleCourseStudioJobDone = useCallback(
     (job: CourseStudioJob) => {
       if (job.kind === "knowledge_extract") {
-        knowledge.reload();
+        reloadKnowledge();
         const created = typeof job.result?.created === "number" ? job.result.created : null;
         const updated = typeof job.result?.updated === "number" ? job.result.updated : 0;
         toast.add({
@@ -163,7 +165,7 @@ function CoursewareInner({
         });
       }
     },
-    [knowledge.reload],
+    [reloadKnowledge],
   );
   const handleCourseStudioJobFailed = useCallback((job: CourseStudioJob) => {
     if (job.kind === "knowledge_extract" && job.status !== "cancelled") {
@@ -267,16 +269,20 @@ function CoursewareInner({
       ? polledMaterialsSnapshot.data
       : matResource.data;
 
-  const materials: Material[] = Array.isArray(effectiveMaterialsPayload)
-    ? effectiveMaterialsPayload
-    : effectiveMaterialsPayload?.items ?? [];
+  const materials: Material[] = useMemo(
+    () =>
+      Array.isArray(effectiveMaterialsPayload)
+        ? effectiveMaterialsPayload
+        : (effectiveMaterialsPayload?.items ?? []),
+    [effectiveMaterialsPayload],
+  );
   const chapters = course.data?.chapters ?? [];
 
   const reloadMaterials = useCallback(() => {
     materialsReloadGenRef.current += 1;
     setPolledMaterialsSnapshot(null);
-    matResource.reload();
-  }, [matResource.reload]);
+    reloadMatResource();
+  }, [reloadMatResource]);
 
   function reloadAll() {
     course.reload();
@@ -374,9 +380,9 @@ function CoursewareInner({
     }
     activePipelineKeys.current = current;
     if (finishedAny) {
-      knowledge.reload();
+      reloadKnowledge();
     }
-  }, [taskJobs, knowledge.reload]);
+  }, [taskJobs, reloadKnowledge]);
   const knowledgeChapters = useMemo(
     () => (Array.isArray(knowledge.data?.chapters) ? knowledge.data.chapters : []),
     [knowledge.data],
@@ -535,12 +541,12 @@ function CoursewareInner({
     }
     if (["pdf", "presentation"].includes(target.kind)) {
       toggleTree(false);
-      knowledge.reload();
+      reloadKnowledge();
     }
     if (pageNo !== null) {
       setRequestedPage((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
     }
-  }, [courseId, urlSearch, materials, matResource.loading, matResource.data, matResource.error, knowledge.reload, cancelPreviewRequest]);
+  }, [courseId, urlSearch, materials, matResource.loading, matResource.data, matResource.error, reloadKnowledge, cancelPreviewRequest]);
 
   function openMaterial(mat: Material, cid?: number | null, preserveIntent = false) {
     cancelPreviewRequest();

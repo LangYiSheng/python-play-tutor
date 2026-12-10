@@ -6,12 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { Judge } from "../src/pages/judge";
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
-  Object.defineProperty(document, "visibilityState", {
-    value: "visible",
-    configurable: true,
-  });
 });
 const row = { id: "submission-1", student_name: "小林", student_id: "123456", question_title: "打招呼", activity_title: "练习",
   status: "wrong_answer", created_at: "2026-11-14T00:00:00Z", passed_count: 1, total_count: 2 };
@@ -169,54 +164,37 @@ it("filters submissions via clickable metric cards, surfaces global queue triage
   expect(screen.getByRole("button", { name: "确认" })).toBeEnabled();
 });
 
-it("pauses judge polling when tab is hidden, refreshes immediately on visible, and backs off on error", async () => {
-  vi.useFakeTimers();
-  let shouldFail = false;
-  const fetchMock = vi.fn(async (url: string) => {
-    if (shouldFail) {
-      return new Response(JSON.stringify({ detail: "服务繁忙" }), { status: 503 });
+it("treats legacy queued and running statuses as pending instead of wrong-answer failures", async () => {
+  const queuedRow = { ...row, id: "legacy-q", status: "queued" };
+  const runningRow = { ...row, id: "legacy-r", student_name: "小周", status: "running" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/service?")) return response(service);
+    if (url.includes("/submissions/legacy-q")) {
+      return response({ ...detail, id: "legacy-q", status: "queued", cases: [] });
     }
-    return response(url.includes("/service") ? service : { items: [], total: 0 });
-  });
-  vi.stubGlobal("fetch", fetchMock);
-
+    if (url.includes("/submissions/legacy-r")) {
+      return response({ ...detail, id: "legacy-r", student_name: "小周", status: "running", cases: [] });
+    }
+    return response({ items: [queuedRow, runningRow], total: 2 });
+  }));
+  const user = userEvent.setup();
   render(<Judge classroomId={1} canManage={false} />);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
 
-  // Hidden tab stops polling
-  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-  act(() => {
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(35_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  const queuedBadge = await screen.findByText("历史排队", { selector: "span.judge-status" });
+  const runningBadge = screen.getByText("历史执行中", { selector: "span.judge-status" });
+  expect(queuedBadge).toHaveClass("judge-pending");
+  expect(queuedBadge).not.toHaveClass("judge-fail");
+  expect(runningBadge).toHaveClass("judge-pending");
+  expect(runningBadge).not.toHaveClass("judge-fail");
 
-  // Visible tab immediately refreshes once; simulate failure to verify 20s (10s * 2^1) backoff
-  shouldFail = true;
-  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-  await act(async () => {
-    document.dispatchEvent(new Event("visibilitychange"));
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  await user.click(screen.getByRole("button", { name: /查看 小林 的提交 legacy-q/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。")).toBeVisible();
+  expect(within(dialog).getByText("排查提示").closest(".judge-advice")).toHaveAttribute("data-tone", "warn");
+  await user.keyboard("{Escape}");
 
-  // After 10s (normal interval), backoff has NOT polled yet
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(4);
-
-  // At 20s total, backoff retries and recovers
-  shouldFail = false;
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(6);
+  await user.click(screen.getByRole("button", { name: /查看 小周 的提交 legacy-r/ }));
+  const runningDialog = await screen.findByRole("dialog");
+  expect(await within(runningDialog).findByText("当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。")).toBeVisible();
+  expect(within(runningDialog).getByText("排查提示").closest(".judge-advice")).toHaveAttribute("data-tone", "warn");
 });

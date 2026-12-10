@@ -193,6 +193,11 @@ function setup(withDirector = true) {
     },
   };
   const callbacks = {
+    position: vi.fn(),
+    transition: vi.fn(),
+    interact: vi.fn(),
+    hint: vi.fn(),
+    progress: vi.fn(),
     chapterTravel: vi.fn(async () => player as Player | null),
     travelPreview: vi.fn(
       (): ChapterTravelPreview => ({

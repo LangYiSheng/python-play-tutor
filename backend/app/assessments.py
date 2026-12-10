@@ -76,7 +76,7 @@ def _sheet_evidence(db, user_id, classroom_id, activity_id, ids, submission_ids)
 def _batch_bound_statuses(db: Session, user_id: int, classroom_id: int, activity_id: str, sub_ids_map: dict) -> dict[str, str | None]:
     sids = [sid for sid in sub_ids_map.values() if sid]
     if not sids:
-        return {key: None for key in sub_ids_map}
+        return dict.fromkeys(sub_ids_map)
     by_qid_sid: dict[tuple[str, str], str] = {}
     fb_source = Submission.feedback["source"].as_string()
     for s_chunk in _chunks(sids):

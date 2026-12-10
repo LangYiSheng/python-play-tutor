@@ -153,9 +153,9 @@ class ChapterUpdate(BaseModel):
 def commit_metadata(db, instance_id=None):
     try:
         commit_content(db, instance_id)
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "排序冲突或条目仍被引用，请刷新后重试")
+        raise HTTPException(409, "排序冲突或条目仍被引用，请刷新后重试") from exc
 
 
 @router.post("/chapters", status_code=201)

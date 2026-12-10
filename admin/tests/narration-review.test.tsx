@@ -1,6 +1,7 @@
 import { it, expect, vi, afterEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { CalibrationPanel } from "../src/features/materials/narration/calibration-panel";
 import { NarrationReview } from "../src/features/materials/narration/review";
 import { NarrationWorkbench } from "../src/features/materials/narration/workbench";
 
@@ -112,23 +113,32 @@ function stub(
   );
 }
 
-it("shows coverage and the generated draft with collapsible read-only PPT source", async () => {
+it("shows coverage, collapsible raw PPT text, draft editor, disabled audio actions, and respects initialPage", async () => {
   stub([]);
   const user = userEvent.setup();
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+  const { unmount } = render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
   await waitFor(() => expect(screen.getByText("共 2 页")).toBeTruthy());
   expect(screen.getByText("已生成 1")).toBeTruthy();
   expect(screen.getByText("待审 1")).toBeTruthy();
   expect(screen.getByText(/今日已生成 4 \/ 300/)).toBeTruthy();
   await waitFor(() => expect(screen.getByLabelText("讲解稿")).toHaveValue("这一页先看监督学习的定义。"));
-  const toggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await user.click(toggle);
-  expect(screen.getByText("监督学习的定义")).toBeTruthy();
-});
 
-it("opens the source page requested by the approval queue", async () => {
-  stub([]);
+  const rawToggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
+  expect(rawToggle).toHaveTextContent("12 字");
+  expect(rawToggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(rawToggle);
+  expect(rawToggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByLabelText("本页 PPT 原文")).toHaveTextContent("监督学习的定义");
+  expect(screen.queryByLabelText("本页标题")).toBeNull();
+  expect(screen.queryByLabelText(/整理稿正文/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /保存标题与标签/ })).toBeNull();
+
+  await waitFor(() => expect(screen.getByText("音色 Meilin · zonos3-mini")).toBeTruthy());
+  expect(screen.getByRole("button", { name: /生成音频/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /生成全文配音/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /试听/ })).toBeDisabled();
+  unmount();
+
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" initialPage={2} onClose={() => {}} />);
   expect(await screen.findByRole("button", { name: /第 2 页/ })).toHaveAttribute("aria-current", "true");
 });
@@ -152,17 +162,7 @@ it("accepting is blocked until an edited draft is saved", async () => {
   expect(saved.body).toEqual({ text: "这一页先看监督学习的定义。再看标签。" });
 });
 
-it("keeps audio generation disabled until the page is accepted", async () => {
-  stub([]);
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
-  await waitFor(() => expect(screen.getByText("音色 Meilin · zonos3-mini")).toBeTruthy());
-  const audio = screen.getByRole("button", { name: /生成音频/ });
-  expect(audio).toBeDisabled();
-  expect(screen.getByRole("button", { name: /生成全文配音/ })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /试听/ })).toBeDisabled();
-});
-
-it("queues the one-click lecture pipeline and shows 2-stage progress", async () => {
+it("queues the one-click pipeline and shows which stage is running", async () => {
   const calls: { url: string; method: string; body?: unknown }[] = [];
   stub(calls, {
     job: {
@@ -174,7 +174,7 @@ it("queues the one-click lecture pipeline and shows 2-stage progress", async () 
       chain: ["script", "knowledge"],
       done: 2,
       total: 2,
-      message: "讲义与知识点已生成",
+      message: "",
       failed: [],
     },
   });
@@ -186,51 +186,45 @@ it("queues the one-click lecture pipeline and shows 2-stage progress", async () 
   await waitFor(() => expect(calls.some((call) => call.url.endsWith("/pipeline"))).toBe(true));
   await waitFor(() => expect(screen.getAllByText(/生成讲义/).length).toBeGreaterThan(0));
   expect(screen.getAllByText(/抽取知识点/).length).toBeGreaterThan(0);
-  expect(screen.queryByText(/整册校准/)).toBeNull();
-  expect(screen.queryByText(/整理原文/)).toBeNull();
 });
 
-it("removes calibration tab and digest/tag inputs while preserving read-only PPT source toggle", async () => {
+it("hides legacy calibration tab in NarrationReview while CalibrationPanel still renders historical reports", async () => {
   stub([]);
-  const user = userEvent.setup();
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+  const { unmount } = render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
   await waitFor(() => expect(screen.getByLabelText("讲解稿")).toBeTruthy());
   expect(screen.queryByRole("tab", { name: /校准/ })).toBeNull();
-  expect(screen.queryByRole("tab", { name: /原文整理/ })).toBeNull();
-  expect(screen.queryByLabelText("本页标题")).toBeNull();
-  expect(screen.queryByLabelText(/标签/)).toBeNull();
-  expect(screen.queryByLabelText(/整理稿正文/)).toBeNull();
-  expect(screen.queryByRole("button", { name: /导出整理稿/ })).toBeNull();
+  unmount();
 
-  const toggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await user.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText("监督学习的定义")).toBeTruthy();
-  await user.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-});
-
-it("still renders legacy 5-stage progress badges for historical pipeline jobs", async () => {
-  stub([], {
-    job: {
-      running: false,
-      queued: false,
-      kind: "pipeline",
-      status: "done",
-      stage: "knowledge",
-      chain: ["digest", "calibrate", "apply", "script", "knowledge"],
-      done: 2,
-      total: 2,
-      message: "",
-      failed: [],
-    },
-  });
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
-  await waitFor(() => expect(screen.getAllByText(/整理原文/).length).toBeGreaterThan(0));
-  expect(screen.getAllByText(/整册校准/).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/生成讲义/).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/抽取知识点/).length).toBeGreaterThan(0);
+  render(
+    <CalibrationPanel
+      report={{
+        ...report,
+        fixes: [
+          {
+            page_no: 1,
+            before: "监督学习的定义是",
+            after: "监督学习的定义：",
+            reason: "补上漏掉的冒号",
+          },
+        ],
+        tag_map: { "监督学习算法": "监督学习", "监督学习模型": "监督学习" },
+        issues: [
+          { page_no: 1, kind: "ocr", detail: "import 与实例化不一致", status: "draft" },
+          { page_no: 1, kind: "flow", detail: "术语前后不统一", status: "draft" },
+        ],
+        tag_stats: { before: 2, after: 1, merged: 1 },
+      }}
+      setPageNo={() => {}}
+    />,
+  );
+  expect(screen.getByText(/校准修正已自动应用/)).toBeTruthy();
+  expect(screen.getByText(/原文修正（1 处，已自动应用）/)).toBeTruthy();
+  expect(screen.getByText("补上漏掉的冒号")).toBeTruthy();
+  expect(screen.getByText(/标签合并（1 个标准名，2 个别名）/)).toBeTruthy();
+  expect(screen.getByText("监督学习算法、监督学习模型")).toBeTruthy();
+  expect(screen.getByText(/需核对的问题（2 条）/)).toBeTruthy();
+  expect(screen.getByText("2 条 · 仅记录，未改整理稿")).toBeTruthy();
+  expect(screen.queryByText(/可自动重生成/)).toBeNull();
 });
 
 it("falls back to exact single-page /page-pdf when /page-image is unavailable", async () => {
@@ -303,44 +297,30 @@ it("renders a live progress bar with percentage and position while a job runs", 
   expect(screen.getByText("第 4 组 · 第 13–16 页")).toBeTruthy();
 });
 
-it("shows stale retry errors without starting a full audio generation and refreshes the cancelled task", async () => {
-  const calls: { url: string; method: string; body?: unknown }[] = [];
-  const job = { id: 20, material_id: 7, kind: "audio", status: "failed", running: false, queued: false,
-    failed: [{ page_no: 2, error: "服务超时" }], done: 1, total: 2, retryable: true, started_at: "2026-11-26T02:00:00Z" };
-  stub(calls, { job, jobAfterRetry: { ...job, status: "cancelled", retryable: false }, retryError: "任务已变化，请刷新" });
-  render(<NarrationReview courseId={3} materialId={7} title="测试" onClose={() => {}} />);
-  await userEvent.click(await screen.findByRole("button", { name: /一键重试失败页/ }));
-  expect(await screen.findByText("任务已变化，请刷新")).toBeVisible();
-  expect(await screen.findByText("全文配音 · 已取消")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /重试失败页|重试任务/ })).toBeNull();
-  expect(calls).toEqual([{ url: "/api/teacher/courses/3/synthesis/7/retry", method: "POST", body: { expected_started_at: job.started_at } }]);
-});
-
-it("offers a one-click retry failed pages button on failed audio jobs", async () => {
+it("offers one-click retry on failed audio jobs and handles stale retry 409 by refreshing cancelled state", async () => {
   const calls: { url: string; method: string; body?: unknown }[] = [];
   const startedAt = "2026-11-26T02:19:39.715835+00:00";
-  stub(calls, {
-    job: {
-      id: 20,
-      material_id: 7,
-      running: false,
-      queued: false,
-      kind: "audio",
-      status: "failed",
-      done: 62,
-      total: 62,
-      percent: 100,
-      progress_unit: "pages",
-      position: "失败页：第 4、8 页",
-      message: "音频完成 60 页，失败 2 页",
-      failed: [
-        { page_no: 4, error: "语音合成受到限流（HTTP 429），请稍后重试或降低并发" },
-        { page_no: 8, error: "语音合成受到限流（HTTP 429），请稍后重试或降低并发" },
-      ],
-      retryable: true,
-      started_at: startedAt,
-    },
-  });
+  const job = {
+    id: 20,
+    material_id: 7,
+    running: false,
+    queued: false,
+    kind: "audio",
+    status: "failed",
+    done: 62,
+    total: 62,
+    percent: 100,
+    progress_unit: "pages",
+    position: "失败页：第 4、8 页",
+    message: "音频完成 60 页，失败 2 页",
+    failed: [
+      { page_no: 4, error: "语音合成受到限流（HTTP 429），请稍后重试或降低并发" },
+      { page_no: 8, error: "语音合成受到限流（HTTP 429），请稍后重试或降低并发" },
+    ],
+    retryable: true,
+    started_at: startedAt,
+  };
+  stub(calls, { job, jobAfterRetry: { ...job, status: "cancelled", retryable: false }, retryError: "任务已变化，请刷新" });
   const user = userEvent.setup();
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
 
@@ -348,103 +328,110 @@ it("offers a one-click retry failed pages button on failed audio jobs", async ()
   expect(screen.getByText(/语音合成受到限流（HTTP 429）/)).toBeTruthy();
   await user.click(retryBtn);
 
-  await waitFor(() =>
-    expect(
-      calls.some(
-        (call) =>
-          call.url.endsWith("/teacher/courses/3/synthesis/7/retry") &&
-          call.method === "POST" &&
-          (call.body as { expected_started_at?: string })?.expected_started_at === startedAt,
-      ),
-    ).toBe(true),
-  );
+  expect(await screen.findByText("任务已变化，请刷新")).toBeVisible();
+  expect(await screen.findByText("全文配音 · 已取消")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /重试失败页|重试任务/ })).toBeNull();
+  expect(calls).toEqual([{ url: "/api/teacher/courses/3/synthesis/7/retry", method: "POST", body: { expected_started_at: startedAt } }]);
 });
 
 it("preserves unsaved per-page narration edits across slide switches and silent refreshes with zero network writes", async () => {
-  const writes: { url: string; method: string }[] = [];
-  let jobPolls = 0;
-  const twoPageList = {
-    ...list,
-    coverage: { pages: 2, covered: 2, missing: 0, draft: 2, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
-    pages: [
-      list.pages[0],
-      {
-        page_no: 2,
-        title: "无监督学习",
-        has_text: true,
-        source_chars: 14,
-        source_text: "聚类与降维概念",
-        raw_text: "聚类与降维概念",
-        digest: null,
-        narration: {
-          text: "第二页讲聚类与降维。",
-          bridge_in: "",
-          target_seconds: 60,
-          status: "draft",
-          source: "ai_generated",
-          model: "deepseek-flash",
-          image_used: false,
-          anchors: [],
-          edited_by_teacher: false,
-          reviewed_at: null,
-          stale_reason: null,
+  vi.useFakeTimers();
+  try {
+    const writes: { url: string; method: string }[] = [];
+    let jobPolls = 0;
+    const twoPageList = {
+      ...list,
+      coverage: { pages: 2, covered: 2, missing: 0, draft: 2, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+      pages: [
+        list.pages[0],
+        {
+          page_no: 2,
+          title: "无监督学习",
+          has_text: true,
+          source_chars: 14,
+          source_text: "聚类与降维概念",
+          raw_text: "聚类与降维概念",
+          digest: null,
+          narration: {
+            text: "第二页讲聚类与降维。",
+            bridge_in: "",
+            target_seconds: 60,
+            status: "draft",
+            source: "ai_generated",
+            model: "deepseek-flash",
+            image_used: false,
+            anchors: [],
+            edited_by_teacher: false,
+            reviewed_at: null,
+            stale_reason: null,
+          },
         },
-      },
-    ],
-  };
+      ],
+    };
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? "GET";
-      if (method !== "GET") writes.push({ url, method });
-      if (url.endsWith("/quota")) return json({ used_today: 4, daily_limit: 300, available: true });
-      if (url.endsWith("/audio")) return json({ available: true, voice: "Meilin", model: "zonos3-mini", pages: [] });
-      if (url.endsWith("/narrations")) return json(twoPageList);
-      if (url.endsWith("/job")) {
-        jobPolls += 1;
-        return json({
-          id: 31,
-          material_id: 7,
-          running: jobPolls < 2,
-          queued: false,
-          kind: "script",
-          status: jobPolls < 2 ? "running" : "done",
-          done: jobPolls,
-          total: 2,
-          message: "",
-          failed: [],
-        });
-      }
-      if (url.includes("/calibrate")) return json(report);
-      return json({});
-    }),
-  );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? "GET";
+        if (method !== "GET") writes.push({ url, method });
+        if (url.endsWith("/quota")) return json({ used_today: 4, daily_limit: 300, available: true });
+        if (url.endsWith("/audio")) return json({ available: true, voice: "Meilin", model: "zonos3-mini", pages: [] });
+        if (url.endsWith("/narrations")) return json(twoPageList);
+        if (url.endsWith("/job")) {
+          jobPolls += 1;
+          return json({
+            id: 31,
+            material_id: 7,
+            running: jobPolls < 2,
+            queued: false,
+            kind: "script",
+            status: jobPolls < 2 ? "running" : "done",
+            done: jobPolls,
+            total: 2,
+            message: "",
+            failed: [],
+          });
+        }
+        if (url.includes("/calibrate")) return json(report);
+        return json({});
+      }),
+    );
 
-  const user = userEvent.setup();
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+    const flush = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
 
-  const editor = await screen.findByLabelText("讲解稿");
-  await waitFor(() => expect(editor).toHaveValue("这一页先看监督学习的定义。"));
+    render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+    await flush();
 
-  await user.clear(editor);
-  await user.type(editor, "教师手改后的第一页草稿，暂未保存。");
-  expect(editor).toHaveValue("教师手改后的第一页草稿，暂未保存。");
+    const editor = screen.getByLabelText("讲解稿");
+    expect(editor).toHaveValue("这一页先看监督学习的定义。");
 
-  // Switch to page 2 -> shows page 2 text, zero network writes
-  await user.click(screen.getByRole("button", { name: /第 2 页/ }));
-  await waitFor(() => expect(screen.getByLabelText("讲解稿")).toHaveValue("第二页讲聚类与降维。"));
-  expect(writes).toHaveLength(0);
+    fireEvent.change(editor, { target: { value: "教师手改后的第一页草稿，暂未保存。" } });
+    expect(editor).toHaveValue("教师手改后的第一页草稿，暂未保存。");
 
-  // Wait for background job poll + silentRefresh to complete while on page 2
-  await waitFor(() => expect(jobPolls).toBeGreaterThanOrEqual(2), { timeout: 4000 });
+    // Switch to page 2 -> shows page 2 text, zero network writes
+    fireEvent.click(screen.getByRole("button", { name: /第 2 页/ }));
+    await flush();
+    expect(screen.getByLabelText("讲解稿")).toHaveValue("第二页讲聚类与降维。");
+    expect(writes).toHaveLength(0);
 
-  // Switch back to page 1 -> unsaved hand-edited draft is still intact!
-  await user.click(screen.getByRole("button", { name: /第 1 页/ }));
-  await waitFor(() =>
-    expect(screen.getByLabelText("讲解稿")).toHaveValue("教师手改后的第一页草稿，暂未保存。"),
-  );
-  expect(writes).toHaveLength(0);
+    // Advance 2s background job poll + silentRefresh while on page 2
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(jobPolls).toBeGreaterThanOrEqual(2);
+
+    // Switch back to page 1 -> unsaved hand-edited draft is still intact!
+    fireEvent.click(screen.getByRole("button", { name: /第 1 页/ }));
+    await flush();
+    expect(screen.getByLabelText("讲解稿")).toHaveValue("教师手改后的第一页草稿，暂未保存。");
+    expect(writes).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("aborts in-flight /page-image on rapid page switch without falsely falling back to /page-pdf, and backs off /job errors", async () => {
@@ -717,69 +704,78 @@ it("isolates in-flight material A save from overwriting material B UI or draft a
 
   expect(screen.getByLabelText("讲解稿")).toHaveValue("课件B新草稿");
   await user.click(screen.getByRole("button", { name: /查看 PPT 原文/ }));
-  expect(screen.getByText("信息增益")).toBeVisible();
+  expect(screen.getByLabelText("本页 PPT 原文")).toHaveTextContent("信息增益");
 });
 
 it("initializes pageNo when silentRefresh finishes ahead of initial load and still clears busy=load when load settles", async () => {
-  let resolveInitialList!: (res: Response) => void;
-  let listCalls = 0;
-  let jobCalls = 0;
+  vi.useFakeTimers();
+  try {
+    let resolveInitialList!: (res: Response) => void;
+    let listCalls = 0;
+    let jobCalls = 0;
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) => {
-      if (url.endsWith("/narrations")) {
-        listCalls += 1;
-        if (listCalls === 1) {
-          // Slow initial load()
-          return new Promise<Response>((resolve) => {
-            resolveInitialList = resolve;
-          });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/narrations")) {
+          listCalls += 1;
+          if (listCalls === 1) {
+            // Slow initial load()
+            return new Promise<Response>((resolve) => {
+              resolveInitialList = resolve;
+            });
+          }
+          // Fast silentRefresh()
+          return Promise.resolve(json(list));
         }
-        // Fast silentRefresh()
-        return Promise.resolve(json(list));
-      }
-      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
-      if (url.endsWith("/audio")) return Promise.resolve(json({ available: true, voice: "Meilin", model: "zonos3-mini", pages: [] }));
-      if (url.endsWith("/job")) {
-        jobCalls += 1;
-        return Promise.resolve(
-          json({
-            id: 55,
-            material_id: 7,
-            running: jobCalls === 1,
-            queued: false,
-            kind: "script",
-            status: jobCalls === 1 ? "running" : "done",
-            done: jobCalls,
-            total: 2,
-            message: "",
-            failed: [],
-          }),
-        );
-      }
-      if (url.includes("/calibrate")) return Promise.resolve(json(report));
-      return Promise.resolve(json({}));
-    }),
-  );
+        if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
+        if (url.endsWith("/audio")) return Promise.resolve(json({ available: true, voice: "Meilin", model: "zonos3-mini", pages: [] }));
+        if (url.endsWith("/job")) {
+          jobCalls += 1;
+          return Promise.resolve(
+            json({
+              id: 55,
+              material_id: 7,
+              running: jobCalls === 1,
+              queued: false,
+              kind: "script",
+              status: jobCalls === 1 ? "running" : "done",
+              done: jobCalls,
+              total: 2,
+              message: "",
+              failed: [],
+            }),
+          );
+        }
+        if (url.includes("/calibrate")) return Promise.resolve(json(report));
+        return Promise.resolve(json({}));
+      }),
+    );
 
-  render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+    render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
-  // Wait for 2s /job poll to complete -> triggers silentRefresh() while initial load() is still pending!
-  await waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2), { timeout: 4000 });
+    // Advance 2s /job poll -> triggers silentRefresh() while initial load() is still pending!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(listCalls).toBeGreaterThanOrEqual(2);
 
-  // silentRefresh already initialized pageNo=1 and rendered page 1 editor!
-  expect(await screen.findByLabelText("讲解稿")).toHaveValue("这一页先看监督学习的定义。");
+    // silentRefresh already initialized pageNo=1 and rendered page 1 editor!
+    expect(screen.getByLabelText("讲解稿")).toHaveValue("这一页先看监督学习的定义。");
 
-  // Now let the slow initial load() settle -> busy="load" MUST be cleared so buttons become enabled!
-  await act(async () => {
-    resolveInitialList(json(list));
-    await Promise.resolve();
-  });
+    // Now let the slow initial load() settle -> busy="load" MUST be cleared so buttons become enabled!
+    await act(async () => {
+      resolveInitialList(json(list));
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: /^接受$/ })).not.toBeDisabled(),
-  );
+    expect(screen.getByRole("button", { name: /^接受$/ })).not.toBeDisabled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("dispatches onKnowledgeUpdated at most once per pipeline job.id and retries explicit taskRevision checks on transient errors", async () => {

@@ -140,11 +140,27 @@ export interface Course {
   activities: Activity[];
   npcs: { key: string; name: string }[];
 }
+export type MaterialKind =
+  | "pdf"
+  | "presentation"
+  | "video"
+  | "markdown"
+  | "text"
+  | (string & {});
+
+export type MaterialStatus =
+  | "ready"
+  | "queued"
+  | "processing"
+  | "failed"
+  | "missing"
+  | (string & {});
+
 export interface Material {
   id: number;
   title: string;
-  kind: string;
-  status: string;
+  kind: MaterialKind;
+  status: MaterialStatus;
   error?: string;
   chapter_ids: number[];
   owner_id: number | null;

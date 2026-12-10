@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import type { RenderProp } from "../config/worldRender";
+import { resolveStaticSprite } from "./atlasRuntime";
 import type {
   WorldLight,
   WorldMote,
@@ -14,10 +15,11 @@ export function createLampGlow(
   prop: RenderProp,
 ): WorldLight | null {
   if (!/\/lamps\/|\/torches\//.test(prop.textureUrl)) return null;
-  if (!scene.textures.exists(GLOW_TEXTURE)) return null;
+  const glowRef = resolveStaticSprite(scene, GLOW_TEXTURE);
+  if (!glowRef) return null;
   const torch = prop.textureUrl.includes("/torches/");
   const image = scene.add
-    .image(prop.x, prop.y - (torch ? 8 : 9), GLOW_TEXTURE)
+    .image(prop.x, prop.y - (torch ? 8 : 9), glowRef.key, glowRef.frame)
     .setDisplaySize(torch ? 28 : 38, torch ? 28 : 38)
     .setTint(torch ? 0xffb45e : 0xffcf8a)
     .setBlendMode(Phaser.BlendModes.ADD)
@@ -32,7 +34,9 @@ export function createLampGlow(
 }
 
 function createMotes(scene: WorldSceneSurface, indoor: boolean): WorldMote[] {
-  if (indoor || !scene.textures.exists(GLOW_TEXTURE)) return [];
+  if (indoor) return [];
+  const glowRef = resolveStaticSprite(scene, GLOW_TEXTURE);
+  if (!glowRef) return [];
   const motes: WorldMote[] = [];
   const width = scene.width * 16;
   const height = scene.height * 16;
@@ -40,7 +44,7 @@ function createMotes(scene: WorldSceneSurface, indoor: boolean): WorldMote[] {
     const x = ((index * 137) % Math.max(1, width - 32)) + 16;
     const y = ((index * 83) % Math.max(1, height - 32)) + 16;
     const image = scene.add
-      .image(x, y, GLOW_TEXTURE)
+      .image(x, y, glowRef.key, glowRef.frame)
       .setDisplaySize(7, 7)
       .setDepth(103)
       .setBlendMode(Phaser.BlendModes.ADD)

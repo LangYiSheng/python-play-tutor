@@ -36,6 +36,7 @@ export function useGraphData<T>(url: string | null, revision: number, poll = 0) 
       try {
         const data = await api.get<T>(url, signal);
         if (!signal.aborted) setResult({ url, data });
+        return true;
       } catch (error) {
         if (!signal.aborted && !isAbortError(error)) {
           setResult({ url, error: errorMessage(error) });

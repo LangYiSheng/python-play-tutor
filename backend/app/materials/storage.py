@@ -47,7 +47,7 @@ def safe_key(key: str) -> str:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9/_.-]{0,250}", key):
         raise ValueError("非法存储键")
     for part in key.split("/"):
-        if part in {"", ".", ".."} or part.endswith(".") or part.endswith(" "):
+        if part in {"", ".", ".."} or part.endswith((".", " ")):
             raise ValueError("非法存储键")
         if part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
             raise ValueError("非法存储键")
@@ -102,7 +102,7 @@ def _open_local_shared_read(path: Path) -> BinaryIO:
 def _close_quietly(handle: Any) -> None:
     try:
         handle.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 

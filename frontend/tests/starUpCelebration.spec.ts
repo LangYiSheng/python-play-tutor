@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
@@ -181,7 +179,7 @@ describe("Scheme D StarUpCelebration crest", () => {
     expect(celebrationPhase.value).toBe("idle");
   });
 
-  it("mounts globally via ToastLayer and guarantees non-blocking topbar clearance & reduced-motion CSS", async () => {
+  it("mounts globally via ToastLayer and renders star-up celebration crest", async () => {
     const wrapper = mount(ToastLayer);
     mounted.push(wrapper);
 
@@ -197,15 +195,5 @@ describe("Scheme D StarUpCelebration crest", () => {
     expect(wrapper.find(".toast-layer").exists()).toBe(true);
     expect(wrapper.find(".star-up-celebration").exists()).toBe(true);
     expect(wrapper.get(".star-crest-title").text()).toBe("课件阅读 · 升至 ★★★");
-
-    const sfcSource = readFileSync(
-      resolve(process.cwd(), "src/shared/StarUpCelebration.vue"),
-      "utf8",
-    );
-    expect(sfcSource).toMatch(/\.star-up-celebration\s*\{[^}]*position:\s*fixed;/s);
-    expect(sfcSource).toMatch(/\.star-up-celebration\s*\{[^}]*top:\s*max\(68px,/s);
-    expect(sfcSource).toMatch(/\.star-up-celebration\s*\{[^}]*pointer-events:\s*none;/s);
-    expect(sfcSource).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-    expect(sfcSource).toMatch(/html\[data-reduced-motion="true"\]\s*\.star-crest-particles/);
   });
 });

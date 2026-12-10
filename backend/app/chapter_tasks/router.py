@@ -15,6 +15,7 @@ from app.chapter_tasks.service import chapter_materials, chapters_state_batch
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.course_scope import lock_course
 from app.db import get_db
+from app.market import ledger as market_ledger
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
 from app.db_locks import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
@@ -30,6 +31,8 @@ AUTHOR_PATH = "/teacher/courses/{course_id}/chapters/{chapter_id}/material-tasks
 @router.get("/chapter-tasks")
 def tasks(classroom_id: int, db: Db, user: Viewer):
     room = authorize_classroom(db, user, classroom_id)
+    if user.role == "student":
+        lock_learner(db, user.id)
     position = db.get(PlayerPosition, (user.id, room.id))
     state = resolve_chapter_world(db, user, room, position)
     chapters = state.chapters
@@ -42,14 +45,24 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
     items = chapters_state_batch(db, user, room, chapters,
                                 include_draft_activities=is_preview_student(db, user, room.id),
                                 bypass_locks=state.demo_pass)
-    if user.role == "student" and not state.demo_pass:
-        lock_learner(db, user.id)
-        for chapter in chapters:
-            if chapter.id in state.unlocked:
-                sync_chapter_progress_state(db, user.id, room, chapter, authorized=True)
+    pending = state.pending
+    wallet = None
+    if user.role == "student":
+        if not state.demo_pass:
+            for chapter in chapters:
+                if chapter.id in state.unlocked:
+                    sync_chapter_progress_state(db, user.id, room, chapter, authorized=True)
+        wallet = market_ledger.wallet(db, user.id, room.id)
         db.commit()
-    return {"demo_pass": state.demo_pass, "pending_amendment": state.pending, "chapters": items,
-            "player_position": player}
+    payload = {
+        "demo_pass": state.demo_pass,
+        "pending_amendment": pending,
+        "chapters": items,
+        "player_position": player,
+    }
+    if wallet is not None:
+        payload["wallet"] = wallet
+    return payload
 
 
 def material_item(row, material):

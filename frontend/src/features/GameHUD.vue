@@ -1,31 +1,166 @@
 <template>
   <div class="world-ui" :inert="blocked" :aria-hidden="blocked || undefined">
     <div
-      v-if="session.currentChapter || noOpenChapters"
+      v-if="session.currentChapter || noOpenChapters || inMarket || showPineconePill"
       class="hud-stage-corner"
-      aria-label="当前所在章节"
+      aria-label="当前所在区域与松果余额"
     >
-      <small
-        v-if="session.currentChapter"
-        class="hud-current-chapter"
-        :title="`所在 · 第 ${session.currentChapter.order_index} 章 · ${session.currentChapter.title}`"
-      >
-        <GameIcon name="compass" class="hud-chapter-icon" />
-        <span class="sr-only">所在 · </span>
-        <span class="hud-chapter-index">第 {{ session.currentChapter.order_index }} 章</span>
-        <span class="hud-chapter-sep" aria-hidden="true">·</span>
-        <span class="hud-chapter-title">{{ session.currentChapter.title }}</span>
-      </small>
-      <small v-else class="hud-current-chapter is-empty" title="当前班级暂未开放章节">
-        <GameIcon name="clock" class="hud-chapter-icon" />
-        <span class="hud-chapter-title">暂未开放章节</span>
-      </small>
+      <div class="hud-corner-row">
+        <div
+          v-if="showPineconePill"
+          ref="pineconeWrap"
+          class="hud-pinecone-wrap"
+          :class="{ 'is-open': pineconeOpen, 'is-dismissed': pineconeDismissed }"
+          @mouseenter="onPineconeEnter"
+          @mouseleave="onPineconeLeave"
+          @focusin="onPineconeFocusIn"
+          @focusout="onPineconeFocusOut"
+        >
+          <button
+            ref="pineconeTrigger"
+            type="button"
+            class="hud-pinecone-pill"
+            data-tutorial-target="hud-pinecone"
+            :class="{
+              'is-locked': !marketUnlocked,
+              'is-open': pineconeOpen,
+              'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_pinecone_intro',
+            }"
+            :aria-expanded="pineconeOpen"
+            aria-controls="hud-pinecone-popover"
+            :aria-label="`松果余额 ${pineconeBalance}，查看松果获取与使用说明`"
+            @click="togglePineconeCard"
+          >
+            <span
+              v-if="pineconePillIconStyle"
+              class="hud-pinecone-icon"
+              :style="pineconePillIconStyle"
+              aria-hidden="true"
+            />
+            <img
+              v-else
+              :src="pineconeCoinUrl"
+              alt=""
+              width="16"
+              height="16"
+              class="hud-pinecone-icon"
+            />
+            <span class="hud-pinecone-num">{{ pineconeBalance }}</span>
+          </button>
+
+          <div
+            id="hud-pinecone-popover"
+            class="hud-pinecone-card"
+            role="region"
+            aria-label="松果说明"
+            :aria-hidden="!pineconeOpen || undefined"
+          >
+            <span class="pinecone-card-arrow" aria-hidden="true" />
+            <div class="pinecone-card-scroll">
+              <div class="pinecone-card-hero">
+                <span class="pinecone-card-coin-frame" aria-hidden="true">
+                  <span
+                    v-if="pineconeCardIconStyle"
+                    class="pinecone-card-icon"
+                    :style="pineconeCardIconStyle"
+                  />
+                  <img
+                    v-else
+                    :src="pineconeCoinUrl"
+                    alt=""
+                    width="24"
+                    height="24"
+                    class="pinecone-card-icon"
+                  />
+                </span>
+                <div class="pinecone-card-hero-copy">
+                  <p class="pinecone-card-headline">
+                    你当前有 <strong class="pinecone-card-count">{{ pineconeBalance }}</strong> 个松果！
+                  </p>
+                  <p class="pinecone-card-ledger">
+                    累计已得 {{ pineconeTotalEarned }} · 已花 {{ pineconeTotalSpent }}
+                  </p>
+                </div>
+              </div>
+
+              <ul class="pinecone-card-rules">
+                <li>
+                  完成章节课件阅读、客观题或编程练习，每新增获得 <strong>1 颗星</strong>，自动获得
+                  <strong>+20 松果</strong>
+                </li>
+                <li>重复刷满星旧题与无限训练场不增加松果</li>
+              </ul>
+
+              <p class="pinecone-card-footer" :class="{ 'is-locked': !marketUnlocked }">
+                <GameIcon :name="marketUnlocked ? 'sparkles' : 'lock'" class="pinecone-footer-icon" />
+                <span>
+                  {{
+                    marketUnlocked
+                      ? "可在青松郡大地图前往「松荫集」兑换装束、伴宠与小屋家具"
+                      : "通关第 1 章后，在青松郡大地图进入松荫集使用"
+                  }}
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+        <template v-if="inMarket">
+          <small
+            class="hud-current-chapter is-market"
+            :title="`当前位于 · ${marketLocationTitle}`"
+          >
+            <GameIcon name="sparkles" class="hud-chapter-icon" />
+            <span class="hud-chapter-index">松荫集</span>
+            <template v-if="marketSubLocation">
+              <span class="hud-chapter-sep" aria-hidden="true">·</span>
+              <span class="hud-chapter-title">{{ marketSubLocation }}</span>
+            </template>
+          </small>
+          <button
+            v-if="showCottageDecorShortcut"
+            type="button"
+            class="hud-cottage-decor-btn"
+            data-tutorial-target="hud-cottage-decor"
+            :class="{ 'is-tutorial-focus': tutorialGuide.activeModuleId === 'market_cottage_entry' }"
+            aria-label="进入小屋装修模式"
+            @click="openCottageDecor"
+          >
+            <GameIcon name="building" class="hud-cottage-decor-icon" />
+            <span>装修小屋</span>
+          </button>
+        </template>
+        <small
+          v-else-if="session.currentChapter"
+          class="hud-current-chapter"
+          :title="`所在 · 第 ${session.currentChapter.order_index} 章 · ${session.currentChapter.title}`"
+        >
+          <GameIcon name="compass" class="hud-chapter-icon" />
+          <span class="sr-only">所在 · </span>
+          <span class="hud-chapter-index">第 {{ session.currentChapter.order_index }} 章</span>
+          <span class="hud-chapter-sep" aria-hidden="true">·</span>
+          <span class="hud-chapter-title">{{ session.currentChapter.title }}</span>
+        </small>
+        <small v-else-if="noOpenChapters" class="hud-current-chapter is-empty" title="当前班级暂未开放章节">
+          <GameIcon name="clock" class="hud-chapter-icon" />
+          <span class="hud-chapter-title">暂未开放章节</span>
+        </small>
+      </div>
     </div>
     <header class="game-hud">
       <div class="resident-badge">
         <div>
-          <strong>{{ session.user?.name }}</strong
-          ><small class="resident-classroom" :title="classroomName">{{ classroomName }}</small>
+          <span class="resident-name-row">
+            <span
+              v-if="equippedTitleLabel"
+              class="resident-title-pill"
+              :title="`当前称号 · ${equippedTitleLabel}`"
+            >
+              <GameIcon name="award" class="resident-title-icon" />
+              <span>{{ equippedTitleLabel }}</span>
+            </span>
+            <strong>{{ session.user?.name }}</strong>
+          </span>
+          <small class="resident-classroom" :title="classroomName">{{ classroomName }}</small>
         </div>
       </div>
     </header>
@@ -33,6 +168,7 @@
       v-if="showTracker"
       ref="tracker"
       class="quest-tracker hud-b-wrap"
+      data-tutorial-target="hud-tracker"
       :class="[
         `st-${hudState}`,
         {
@@ -40,6 +176,7 @@
           'is-boss-ready': hudState === 'boss_ready',
           'is-amendment': hudState === 'amendment',
           'is-cleared': hudState === 'cleared',
+          'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_tracker',
           'quest-tracker--status': !primaryAction,
         },
       ]"
@@ -140,21 +277,51 @@
       </div>
     </aside>
     <nav class="hud-dock" aria-label="小镇菜单">
-      <button data-world-focus @click="session.open({ kind: 'journal' })">
-        <GameIcon name="journal" /><span>任务日志</span><kbd>J</kbd>
+      <button
+        data-world-focus
+        data-tutorial-target="hud-dock-journal"
+        :class="{ 'is-tutorial-focus': tutorialGuide.activeModuleId === 'hud_journal_entry' }"
+        :title="dockTitle('任务日志', 'journal')"
+        @click="openJournalFromDock"
+      >
+        <GameIcon name="journal" /><span>任务日志</span>
       </button>
-      <button @click="session.open({ kind: 'library', scope: 'all' })">
+      <button
+        :title="dockTitle('资料总览', 'materials')"
+        @click="session.open({ kind: 'library', scope: 'all' })"
+      >
         <GameIcon name="book" /><span>资料总览</span>
       </button>
-      <button @click="session.open({ kind: 'map' })">
+      <button
+        :title="dockTitle('地图', 'map')"
+        @click="session.open({ kind: 'map' })"
+      >
         <GameIcon name="compass" /><span>地图</span>
       </button>
-      <button @click="session.open({ kind: 'classroom' })">
+      <button
+        :title="dockTitle('我的班级', 'class')"
+        @click="session.open({ kind: 'classroom' })"
+      >
         <GameIcon name="people" /><span>我的班级</span>
       </button>
-      <button aria-label="打开设置" @click="session.open({ kind: 'settings' })">
-        <GameIcon name="settings" /><span>设置</span><kbd>Esc</kbd>
+      <button
+        :title="dockTitle(hasUnreadRelease ? '设置 · 有新版本记录' : '设置', 'system.back')"
+        aria-label="打开设置"
+        :aria-describedby="hasUnreadRelease ? 'hud-settings-unread-desc' : undefined"
+        @click="session.open({ kind: 'settings' })"
+      >
+        <span
+          v-if="hasUnreadRelease"
+          class="hud-unread-dot"
+          aria-hidden="true"
+        />
+        <GameIcon name="settings" /><span>设置</span>
       </button>
+      <span
+        v-if="hasUnreadRelease"
+        id="hud-settings-unread-desc"
+        class="hud-sr-only"
+      >有新版本记录</span>
       <button v-if="canUseDevTools(session.user)" @click="session.open({ kind: 'developer' })">
         <GameIcon name="settings" /><span>开发工具</span>
       </button>
@@ -163,8 +330,18 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import {
+  getActionPrimaryLabel,
+  type ActionId,
+} from "../../../shared/input/actions";
 import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
+import { getWorldMap, isMarketMap } from "../game/config/worldConfig";
+import { withWorldAssetVersion } from "../game/config/srwAssets.config";
+import { atlasSpriteCssStyle } from "../../../shared/world/worldAtlas";
+import { getUnreadReleaseState } from "../shared/releases";
+import { useStudentPreferences } from "../shared/studentPreferences";
+import { useTutorialGuide } from "../shared/tutorialGuide";
 import {
   chapterGoals,
   chapterRequirements,
@@ -180,6 +357,7 @@ import {
 } from "../shared/chapterTasks";
 import { canUseDevTools } from "../shared/devTools";
 import type { NavigationRequest } from "../shared/types";
+import { resolveMarketUnlocked, showsPineconeBalance } from "./market/useMarketTravel";
 
 type HudVisualState =
   | "collecting"
@@ -205,8 +383,22 @@ const RING_CIRCUMFERENCE = Number((2 * Math.PI * RING_RADIUS).toFixed(1));
 
 const props = defineProps<{ blocked?: boolean }>();
 const session = useSession();
+const studentPrefs = useStudentPreferences();
+const tutorialGuide = useTutorialGuide();
 
-const emit = defineEmits<{ guide: [key: NavigationRequest] }>();
+function dockTitle(label: string, action: ActionId): string {
+  const key = getActionPrimaryLabel(studentPrefs.resolvedKeybindings, action, "");
+  return key ? `${label}（${key}）` : label;
+}
+
+const hasUnreadRelease = computed(() => {
+  if (studentPrefs.userId !== null && !studentPrefs.loaded) return false;
+  return getUnreadReleaseState(studentPrefs.lastSeenReleaseSeq).hasUnreadBadge;
+});
+
+const emit = defineEmits<{
+  guide: [key: NavigationRequest];
+}>();
 
 const drawerOpen = ref(false);
 const tracker = ref<HTMLElement>();
@@ -299,6 +491,7 @@ const noOpenChapters = computed(() =>
 );
 
 const showTracker = computed(() =>
+  !inMarket.value &&
   Boolean(
     tracked.value ||
       nextChapterGuidance.value ||
@@ -544,6 +737,9 @@ const checklistItems = computed<ChecklistItem[]>(() => {
 
 function toggleDrawer(event: MouseEvent) {
   if (!hasDrawer.value) return;
+  if (tutorialGuide.activeModuleId === "hud_tracker") {
+    tutorialGuide.completeModule("hud_tracker");
+  }
   drawerTrigger = event.currentTarget as HTMLElement;
   drawerOpen.value = !drawerOpen.value;
 }
@@ -570,6 +766,9 @@ watch(drawerOpen, (open, _, onCleanup) => {
 
 function triggerPrimaryAction() {
   if (!primaryAction.value) return;
+  if (tutorialGuide.activeModuleId === "hud_tracker") {
+    tutorialGuide.completeModule("hud_tracker");
+  }
   drawerOpen.value = false;
   emit("guide", primaryAction.value.request);
 }
@@ -585,6 +784,13 @@ function selectChecklistItem(item: ChecklistItem) {
 
 function openFullJournal() {
   drawerOpen.value = false;
+  session.open({ kind: "journal" });
+}
+
+function openJournalFromDock() {
+  if (tutorialGuide.activeModuleId === "hud_journal_entry") {
+    tutorialGuide.completeModule("hud_journal_entry");
+  }
   session.open({ kind: "journal" });
 }
 
@@ -627,9 +833,510 @@ watch(
 const classroomName = computed(
   () => session.classes.find((c) => c.id === session.classroomId)?.name ?? "我的班级",
 );
+
+const TITLE_LABEL_FALLBACK: Record<string, string> = {
+  pine_freshman: "青松行者",
+  star_collector_15: "摘星学徒",
+  star_collector_40: "星辉大师",
+  perfectionist_3: "满星执着者",
+  coding_artisan: "代码匠人",
+  zen_pythonista: "Pythonista",
+};
+
+const equippedTitleLabel = computed(() => {
+  const look = session.world?.appearance;
+  if (!look) return "";
+  if (look.title_label && look.title_label.trim()) return look.title_label.trim();
+  if (look.title_id) return TITLE_LABEL_FALLBACK[look.title_id] ?? "";
+  return "";
+});
+
+const inMarket = computed(() => isMarketMap(session.world?.player.map_key));
+const inCottage = computed(() => session.world?.player.map_key === "market_cottage");
+const showCottageDecorShortcut = computed(
+  () => inCottage.value && !props.blocked && !session.workspace,
+);
+const PINECONE_COIN_ASSET = "/assets/pixel/props/market/pinecone_coin.png";
+const pineconeCoinUrl = withWorldAssetVersion(PINECONE_COIN_ASSET);
+const pineconePillIconStyle = atlasSpriteCssStyle(PINECONE_COIN_ASSET, { scale: 1 });
+const pineconeCardIconStyle = atlasSpriteCssStyle(PINECONE_COIN_ASSET, { scale: 1.5 });
+const marketSubLocation = computed(() => {
+  const key = session.world?.player.map_key;
+  if (!key || !isMarketMap(key) || key === "market_hub") return "";
+  try {
+    return getWorldMap(key).label;
+  } catch {
+    return "";
+  }
+});
+const marketLocationTitle = computed(() =>
+  marketSubLocation.value ? `松荫集 · ${marketSubLocation.value}` : "松荫集",
+);
+const pineconeWrap = ref<HTMLElement | null>(null);
+const pineconeTrigger = ref<HTMLButtonElement | null>(null);
+const pineconePinned = ref(false);
+const pineconeHovered = ref(false);
+const pineconeFocused = ref(false);
+const pineconeDismissed = ref(false);
+
+const pineconeOpen = computed(
+  () =>
+    !pineconeDismissed.value &&
+    (pineconePinned.value || pineconeHovered.value || pineconeFocused.value),
+);
+
+const walletInfo = computed(() => session.wallet);
+const pineconeBalance = computed(() => walletInfo.value?.balance ?? 0);
+const pineconeTotalEarned = computed(
+  () => walletInfo.value?.total_earned ?? pineconeBalance.value,
+);
+const pineconeTotalSpent = computed(() => walletInfo.value?.total_spent ?? 0);
+
+const marketUnlocked = computed(() => resolveMarketUnlocked(session));
+const showPineconePill = computed(() => showsPineconeBalance(session));
+
+function closePineconeCard(dismiss = false) {
+  pineconePinned.value = false;
+  pineconeHovered.value = false;
+  pineconeFocused.value = false;
+  pineconeDismissed.value = dismiss;
+}
+
+function onPineconeEnter() {
+  pineconeDismissed.value = false;
+  pineconeHovered.value = true;
+}
+
+function onPineconeLeave() {
+  pineconeHovered.value = false;
+  pineconeDismissed.value = false;
+}
+
+function onPineconeFocusIn() {
+  pineconeDismissed.value = false;
+  pineconeFocused.value = true;
+}
+
+function onPineconeFocusOut(event: FocusEvent) {
+  const next = event.relatedTarget as Node | null;
+  if (next && pineconeWrap.value?.contains(next)) return;
+  pineconeFocused.value = false;
+  pineconeDismissed.value = false;
+}
+
+function togglePineconeCard() {
+  if (tutorialGuide.activeModuleId === "hud_pinecone_intro") {
+    tutorialGuide.completeModule("hud_pinecone_intro");
+  }
+  if (pineconePinned.value) {
+    closePineconeCard(true);
+    return;
+  }
+  pineconeDismissed.value = false;
+  pineconePinned.value = true;
+}
+
+function openCottageDecor() {
+  if (props.blocked || session.workspace) return;
+  if (tutorialGuide.activeModuleId === "market_cottage_entry") {
+    tutorialGuide.completeModule("market_cottage_entry");
+  }
+  drawerOpen.value = false;
+  closePineconeCard(false);
+  session.open({ kind: "marketCottage" });
+}
+
+watch(pineconeOpen, (open, _, onCleanup) => {
+  if (!open) return;
+  const outside = (event: PointerEvent) => {
+    if (pineconeWrap.value && !event.composedPath().includes(pineconeWrap.value)) {
+      closePineconeCard(false);
+    }
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePineconeCard(true);
+    pineconeTrigger.value?.focus({ preventScroll: true });
+  };
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", escape, true);
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape, true);
+  });
+});
+
+watch(
+  [
+    () => props.blocked,
+    () => session.workspace,
+    () => session.classroomId,
+    () => session.user?.id,
+  ],
+  () => {
+    closePineconeCard(false);
+  },
+);
 </script>
 
 <style scoped src="./world/hud.css"></style>
+<style scoped>
+.hud-corner-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.hud-pinecone-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.hud-pinecone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid rgba(242, 200, 114, 0.56);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(36, 48, 30, 0.9) 0%,
+    rgba(22, 34, 22, 0.94) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 6px 16px rgba(7, 20, 15, 0.34),
+    inset 0 1px 0 rgba(255, 240, 198, 0.16);
+  color: #ffe399;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    transform 0.14s ease;
+}
+
+.hud-pinecone-pill:hover,
+.hud-pinecone-pill:focus-visible,
+.hud-pinecone-pill.is-open {
+  border-color: rgba(252, 220, 142, 0.9);
+  color: #fff4cf;
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.hud-pinecone-pill.is-locked {
+  border-color: rgba(214, 184, 126, 0.38);
+  color: #e2cfa2;
+}
+
+.hud-pinecone-icon {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+}
+
+.hud-pinecone-num {
+  letter-spacing: 0.01em;
+}
+
+.hud-pinecone-card {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -6px;
+  width: min(21rem, calc(100vw - 2rem));
+  overflow: visible;
+  border: 1.5px solid #284b43;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fffaf0 0%, #fbf5e9 100%);
+  box-shadow:
+    0 14px 32px rgba(10, 26, 20, 0.34),
+    0 3px 10px rgba(10, 26, 20, 0.18),
+    inset 0 2px 0 #e6be76;
+  color: #243b33;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px);
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease,
+    visibility 0.16s ease;
+}
+
+.pinecone-card-scroll {
+  max-height: min(72dvh, 26rem);
+  overflow-y: auto;
+  padding: 0.875rem 1rem 0.8125rem;
+}
+
+/* Invisible hover bridge so moving pointer from pill into card never dismisses it */
+.hud-pinecone-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12px;
+  height: 12px;
+}
+
+.hud-pinecone-wrap.is-open .hud-pinecone-card,
+.hud-pinecone-wrap:not(.is-dismissed):hover .hud-pinecone-card,
+.hud-pinecone-wrap:not(.is-dismissed):focus-within .hud-pinecone-card {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.pinecone-card-arrow {
+  position: absolute;
+  top: -7px;
+  right: 1.35rem;
+  width: 12px;
+  height: 12px;
+  border-top: 1.5px solid #284b43;
+  border-left: 1.5px solid #284b43;
+  background: #fffaf0;
+  transform: rotate(45deg);
+}
+
+.pinecone-card-hero {
+  display: flex;
+  align-items: center;
+  gap: 0.6875rem;
+  padding-bottom: 0.6875rem;
+  border-bottom: 1px solid rgba(230, 190, 118, 0.55);
+}
+
+.pinecone-card-coin-frame {
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border: 1px solid #e6be76;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fff5dc 0%, #f7e4b6 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
+}
+
+.pinecone-card-icon {
+  display: inline-block;
+  width: 1.5rem;
+  height: 1.5rem;
+  image-rendering: pixelated;
+}
+
+.pinecone-card-hero-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.pinecone-card-headline {
+  margin: 0;
+  color: #1f3d35;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.pinecone-card-count {
+  color: #9e6312;
+  font-size: 1.1875rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.pinecone-card-ledger {
+  margin: 0.1875rem 0 0;
+  color: #65766c;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.pinecone-card-rules {
+  margin: 0.6875rem 0 0;
+  padding: 0.5625rem 0.75rem 0.5625rem 1.35rem;
+  border: 1px solid rgba(40, 75, 67, 0.14);
+  border-radius: 8px;
+  background: rgba(230, 190, 118, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  color: #2f463e;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.pinecone-card-rules li::marker {
+  color: #b77f24;
+}
+
+.pinecone-card-rules strong {
+  color: #1d4239;
+  font-weight: 700;
+}
+
+.pinecone-card-footer {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0.625rem 0 0;
+  color: #466156;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.pinecone-card-footer.is-locked {
+  color: #7c5c26;
+}
+
+.pinecone-footer-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-top: 0.1875rem;
+  flex-shrink: 0;
+  color: #b88329;
+}
+
+.world-ui .hud-stage-corner {
+  max-width: min(36rem, 100%);
+}
+
+.hud-cottage-decor-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 4px 12px 4px 10px;
+  border: 1px solid rgba(242, 200, 114, 0.72);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(36, 74, 58, 0.94) 0%,
+    rgba(20, 46, 36, 0.96) 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 6px 16px rgba(7, 20, 15, 0.34),
+    inset 0 1px 0 rgba(255, 244, 214, 0.18);
+  color: #ffeab3;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    transform 0.14s ease,
+    color 0.16s ease;
+}
+
+.hud-cottage-decor-btn:hover,
+.hud-cottage-decor-btn:focus-visible {
+  border-color: rgba(252, 224, 152, 0.96);
+  background: linear-gradient(
+    180deg,
+    rgba(48, 92, 73, 0.96) 0%,
+    rgba(28, 62, 49, 0.98) 100%
+  );
+  color: #fff8e2;
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.hud-cottage-decor-icon {
+  width: 14px;
+  height: 14px;
+  color: #f3ca6e;
+  flex-shrink: 0;
+}
+
+.hud-pinecone-pill.is-tutorial-focus,
+.hud-cottage-decor-btn.is-tutorial-focus {
+  border-color: #7ee3ab;
+  box-shadow:
+    0 6px 18px rgba(7, 20, 15, 0.38),
+    0 0 0 2px rgba(126, 227, 171, 0.34);
+}
+
+.resident-name-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.resident-title-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid rgba(236, 198, 122, 0.62);
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(24, 52, 41, 0.88) 0%,
+    rgba(14, 33, 26, 0.94) 100%
+  );
+  box-shadow: 0 3px 10px rgba(7, 20, 15, 0.28);
+  color: #f9df97;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  text-shadow: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.resident-title-icon {
+  width: 12px;
+  height: 12px;
+  color: #f1c665;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-pinecone-pill,
+  .hud-pinecone-card,
+  .hud-cottage-decor-btn {
+    transition: none;
+  }
+}
+
+html[data-reduced-motion="true"] .hud-pinecone-pill,
+html[data-reduced-motion="true"] .hud-pinecone-card,
+html[data-reduced-motion="true"] .hud-cottage-decor-btn {
+  transition: none;
+}
+</style>
 <style>
 html[data-reduced-motion="true"] .world-ui.is-entering .quest-tracker,
 html[data-reduced-motion="true"] .world-ui.is-entering .hud-stage-corner,

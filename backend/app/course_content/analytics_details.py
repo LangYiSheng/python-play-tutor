@@ -263,16 +263,16 @@ def mistake_details(
         for kid in q_kids:
             per_point[kid].appended += 1
 
-    for (uid, qid, cid), state in pairs.items():
+    for (uid, qid, pair_cid), state in pairs.items():
         overall.add_pair(uid, qid, state)
         per_question[qid].add_pair(uid, qid, state)
-        for kid in pair_points[(uid, qid, cid)]:
+        for kid in pair_points[(uid, qid, pair_cid)]:
             per_point[kid].add_pair(uid, qid, state)
 
-    for (uid, qid, cid, src), state in source_pairs.items():
+    for (uid, qid, pair_cid, src), state in source_pairs.items():
         overall.add_source_pair(src, state)
         per_question[qid].add_source_pair(src, state)
-        for kid in source_pair_points[(uid, qid, cid, src)]:
+        for kid in source_pair_points[(uid, qid, pair_cid, src)]:
             per_point[kid].add_source_pair(src, state)
 
     all_question_items: list[WrongQuestion] = []

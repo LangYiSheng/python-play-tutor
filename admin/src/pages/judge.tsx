@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, Copy, Eye, Pause, Play, RefreshCw, RotateCcw,
-  Search, ShieldAlert, ShieldCheck, SlidersHorizontal,
+  Activity, AlertTriangle, Calendar, Check, CheckCircle2, Clock, Copy, Eye, Pause, Play, RefreshCw, RotateCcw,
+  Search, ShieldAlert, ShieldCheck, SlidersHorizontal, X,
 } from "lucide-react";
+import { cn } from "cn";
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { DateRangePicker } from "@/components/date-range-picker";
-import { ListEmpty, PageHeader, ErrorNotice, Pager } from "@/components/common";
+import { ListEmpty, PageHeader, ErrorNotice, Pager, TableSearch } from "@/components/common";
 import { DialogSkeleton, TableSkeleton } from "@/components/skeletons";
 import { ManagementTable } from "@/components/management-table";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
@@ -114,7 +117,7 @@ function useJudgePolling<T>(path: string) {
 function Status({ value }: { value: string }) {
   const tone = value === "accepted"
     ? "judge-pass"
-    : ["prepared", "dispatching"].includes(value)
+    : ["prepared", "dispatching", "queued", "running"].includes(value)
       ? "judge-pending"
       : value === "submission_unknown"
         ? "judge-warn"
@@ -122,14 +125,28 @@ function Status({ value }: { value: string }) {
   return <span className={`judge-status ${tone}`}>{statuses[value] ?? value}</span>;
 }
 
-type JudgeProps = { classroomId?: number; canManage: boolean };
+type JudgeProps = {
+  classroomId?: number;
+  canManage: boolean;
+  embedded?: boolean;
+  refreshToken?: number;
+  onStatusChange?: (status: { paused: boolean; attentionCount: number }) => void;
+  onLiveStatusChange?: (status: { updatedAt: string; refreshing: boolean }) => void;
+};
 
 export function Judge(props: JudgeProps) {
   // A different class unmounts the entire page, including open private evidence.
   return <JudgePage key={props.classroomId ?? "global"} {...props} canManage={props.canManage && props.classroomId === undefined} />;
 }
 
-function JudgePage({ classroomId, canManage }: JudgeProps) {
+function JudgePage({
+  classroomId,
+  canManage,
+  embedded = false,
+  refreshToken = 0,
+  onStatusChange,
+  onLiveStatusChange,
+}: JudgeProps) {
   const [moreFilters, setMoreFilters] = useState(false);
   const [draftDates, setDraftDates] = useState<JudgeDates>(() => recentJudgeDates(7));
   const [dateQuery, setDateQuery] = useState(() => judgeDateQuery(recentJudgeDates(7)));
@@ -140,11 +157,29 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const action = useRef<AbortController | null>(null);
   useEffect(() => () => action.current?.abort(), []);
+  useEffect(() => {
+    if (!embedded) return;
+    const trimmed = search.trim();
+    if (trimmed === query) return;
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setQuery(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [embedded, search, query]);
   const scope = classroomId === undefined ? "" : `classroom_id=${classroomId}&`;
   const service = useJudgePolling<Service>(`/teacher/judge/service?${scope}${dateQuery.slice(1)}`);
   const submissions = useJudgePolling<{ items: Submission[]; total: number }>(`/teacher/judge/submissions?${scope}q=${encodeURIComponent(query)}&status=${status}&page=${page}&size=${size}${dateQuery}`);
   const state = service.data;
   const sharedLoadError = service.error === submissions.error ? service.error : "";
+
+  useEffect(() => {
+    if (!state || !onStatusChange) return;
+    const attentionCount =
+      (state.counts.submission_unknown ?? 0) +
+      (state.counts.infrastructure_error ?? 0);
+    onStatusChange({ paused: state.paused, attentionCount });
+  }, [state, onStatusChange]);
 
   function applyDates(next: JudgeDates | null, choice: typeof preset) {
     try {
@@ -196,16 +231,328 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
 
   const updatedAt = service.updatedAt || submissions.updatedAt;
   const isRefreshing = (service.refreshing || submissions.refreshing) && Boolean(state || submissions.data);
+  const lastRefreshToken = useRef(refreshToken);
+  useEffect(() => {
+    if (refreshToken !== lastRefreshToken.current) {
+      lastRefreshToken.current = refreshToken;
+      service.reload();
+      submissions.reload();
+    }
+  }, [refreshToken, service, submissions]);
+  useEffect(() => {
+    onLiveStatusChange?.({ updatedAt, refreshing: isRefreshing });
+  }, [onLiveStatusChange, updatedAt, isRefreshing]);
+  const unknownCount = state?.counts.submission_unknown ?? 0;
+  const infraCount = state?.counts.infrastructure_error ?? 0;
+  const issueTotal = unknownCount + infraCount;
+  const preparedCount = state?.counts.prepared ?? 0;
+  const dispatchingCount = state?.counts.dispatching ?? 0;
+  const pendingTotal =
+    preparedCount +
+    dispatchingCount +
+    (state?.counts.queued ?? 0) +
+    (state?.counts.running ?? 0);
+  const acceptedCount = state?.counts.accepted ?? 0;
+  const judgedTotal = state
+    ? Object.entries(state.counts)
+        .filter(
+          ([k]) =>
+            ![
+              "prepared",
+              "dispatching",
+              "queued",
+              "running",
+              "submission_unknown",
+              "infrastructure_error",
+            ].includes(k),
+        )
+        .reduce((sum, [, v]) => sum + v, 0)
+    : 0;
+  const passRate =
+    judgedTotal > 0 ? Math.round((acceptedCount / judgedTotal) * 100) : null;
 
-  return <>
-    <PageHeader title="评测管理">
+  const liveToolbar = (
+    <>
       {updatedAt && <span className="judge-live-meta" aria-live="polite">
         <span className="judge-live-dot" aria-hidden="true" />
         上次更新 {updatedAt}
       </span>}
-      <Button variant="outline" onClick={() => { service.reload(); submissions.reload(); }}>
+      <Button
+        variant="outline"
+        size="default"
+        onClick={() => { service.reload(); submissions.reload(); }}
+      >
         <RefreshCw className={isRefreshing ? "animate-spin" : ""} />刷新
       </Button>
+    </>
+  );
+
+  const dateFilterPanel = (
+    <Collapsible open={moreFilters} onOpenChange={setMoreFilters}>
+      <CollapsibleContent id="judge-date-filters">
+        <section className="judge-date-filter mb-4 rounded-lg border bg-muted/30 px-4" aria-label="评测日期筛选">
+          <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-medium">提交日期</span>
+            {[1, 7, 30].map(days => (
+              <Button key={days} size="sm" variant={preset === days ? "default" : "outline"} aria-pressed={preset === days} onClick={() => applyDates(recentJudgeDates(days), days)}>
+                <Calendar aria-hidden="true" />
+                近{days === 1 ? "一天" : days === 7 ? "七天" : "三十天"}
+              </Button>
+            ))}
+            <Button size="sm" variant={preset === "all" ? "default" : "outline"} aria-pressed={preset === "all"} onClick={() => applyDates(null, "all")}>
+              <Clock aria-hidden="true" />
+              全部时间
+            </Button>
+          </div>
+          <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); applyDates(draftDates, "custom"); }}>
+            <div className="min-w-0"><DateRangePicker start={preset === "all" ? "" : draftDates.start} end={preset === "all" ? "" : draftDates.end}
+              change={(start,end) => { setPreset("custom"); setDraftDates({ start,end }); }} /></div>
+            <Button type="submit" size="sm" variant="outline"><Check aria-hidden="true" />应用日期</Button>
+          </form>
+          <ErrorNotice message={dateError} />
+        </section>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+
+  const submissionsBody = (
+    <>
+      <ErrorNotice message={sharedLoadError ? "" : submissions.error} />
+      {!submissions.data ? submissions.error ? null : <TableSkeleton /> : submissions.data.items.length ? <>
+        <ManagementTable
+          toolsId={embedded ? undefined : "judge-columns-0"}
+          columnTools={!embedded}
+          pageSize={{value:size,total:submissions.data.total,change:v => {setSize(v);setPage(1);}}}
+          aria-label="Python 提交记录"
+        ><TableHeader><TableRow>{["学生", "题目 / 活动", "评测结果", "提交时间", "操作"].map(title => <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
+          <TableBody>{submissions.data.items.map(row => <TableRow key={row.id}>
+            <TableCell><span className="font-medium">{row.student_name}</span><p className="text-xs text-muted-foreground">{row.student_id ?? "无学号"}{classroomId === undefined && row.classroom_name && ` · ${row.classroom_name}`}</p></TableCell>
+            <TableCell className="max-w-xs whitespace-normal"><span>{row.question_title}</span><p className="text-xs text-muted-foreground">{row.activity_title}</p></TableCell>
+            <TableCell><Status value={row.status} />{row.total_count != null ? <p className="mt-1 text-xs text-muted-foreground">{row.passed_count} / {row.total_count} 通过</p> : null}</TableCell>
+            <TableCell>{timestamp(row.created_at)}</TableCell>
+            <TableCell><Button variant="outline" size="sm" onClick={() => setSelected(row.id)} aria-label={`查看 ${row.student_name} 的提交 ${row.id}`}><Eye />查看提交</Button></TableCell>
+          </TableRow>)}</TableBody></ManagementTable>
+      </> : <div className="surface"><ListEmpty filteredTitle="没有匹配的提交" title="暂无正式提交" description="这里只显示正式提交的 Python 答案。" filtered={Boolean(query || status) || preset !== "all"} reset={() => { setQuery(""); setSearch(""); setStatus(""); applyDates(null,"all"); }} /></div>}
+      {submissions.data && submissions.data.total > 0 ? <Pager page={page} size={size} total={submissions.data.total} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} /> : null}
+    </>
+  );
+
+  if (embedded) {
+    const issueTargetStatus =
+      unknownCount > 0
+        ? "submission_unknown"
+        : infraCount > 0
+          ? "infrastructure_error"
+          : "submission_unknown";
+    return (
+      <div className="space-y-4">
+        <ErrorNotice message={sharedLoadError} />
+        <ErrorNotice message={sharedLoadError ? "" : service.error} />
+        {state && unhealthy && (
+          <Alert variant="destructive" role="status">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            <AlertTitle>
+              {[
+                !healthy ? (state.health.detail ?? "等待首次检测") : "",
+                !state.worker_alive ? "队列处理器未收到近期心跳" : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </AlertTitle>
+            <AlertDescription>
+              测验提交将留在等待队列，不会误判为答错；请联系管理员排查评测服务（学生浏览器公开样例试运行不受影响）。
+            </AlertDescription>
+          </Alert>
+        )}
+        {state && state.paused && (
+          <Alert variant="warning" role="status">
+            <Pause className="size-4" aria-hidden="true" />
+            <AlertTitle>全站评测派发已暂停</AlertTitle>
+            <AlertDescription className="text-amber-900/90 dark:text-amber-200/90">
+              新测验提交会暂存在等待队列中，恢复后自动继续评测；练习浏览器公开样例试运行不受影响。
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Card size="sm">
+            <CardHeader>
+              <CardDescription className="flex items-center gap-1.5">
+                {unhealthy ? (
+                  <ShieldAlert className="size-3.5 text-destructive" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                )}
+                服务连接状态
+              </CardDescription>
+              <CardTitle
+                className={cn(
+                  "font-sans text-lg font-semibold",
+                  state
+                    ? unhealthy
+                      ? "text-destructive"
+                      : "text-emerald-700 dark:text-emerald-400"
+                    : "text-muted-foreground",
+                )}
+              >
+                {state ? (unhealthy ? "需要检查" : "连接正常") : "检测中…"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              {state
+                ? `${state.paused ? "派发已暂停" : "自动派发"}${state.health.latency_ms != null ? ` · 延迟 ${state.health.latency_ms}ms` : ""}`
+                : "正在获取服务心跳"}
+            </CardContent>
+          </Card>
+
+          <Card
+            size="sm"
+            role="button"
+            tabIndex={0}
+            aria-pressed={status === "submission_unknown" || status === "infrastructure_error"}
+            onClick={() => toggleStatusFilter(issueTargetStatus)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleStatusFilter(issueTargetStatus);
+              }
+            }}
+            className={cn(
+              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              (status === "submission_unknown" || status === "infrastructure_error") &&
+                "ring-2 ring-primary/50",
+            )}
+          >
+            <CardHeader>
+              <CardDescription className="flex items-center gap-1.5">
+                <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                待核查 / 异常数
+              </CardDescription>
+              <CardTitle
+                className={cn(
+                  "font-mono text-xl font-semibold tabular-nums",
+                  issueTotal > 0 ? "text-destructive" : "text-foreground",
+                )}
+              >
+                {state ? issueTotal : "—"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground tabular-nums">
+              待核查 {unknownCount} · 服务异常 {infraCount}
+            </CardContent>
+          </Card>
+
+          <Card
+            size="sm"
+            role="button"
+            tabIndex={0}
+            aria-pressed={status === "prepared"}
+            onClick={() => toggleStatusFilter("prepared")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleStatusFilter("prepared");
+              }
+            }}
+            className={cn(
+              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              status === "prepared" && "ring-2 ring-primary/50",
+            )}
+          >
+            <CardHeader>
+              <CardDescription className="flex items-center gap-1.5">
+                <Clock className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                排队 / 评测中
+              </CardDescription>
+              <CardTitle className="font-mono text-xl font-semibold tabular-nums">
+                {state ? pendingTotal : "—"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground tabular-nums">
+              等待 {preparedCount} · 评测中 {dispatchingCount}
+            </CardContent>
+          </Card>
+
+          <Card
+            size="sm"
+            role="button"
+            tabIndex={0}
+            aria-pressed={status === "accepted"}
+            onClick={() => toggleStatusFilter("accepted")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleStatusFilter("accepted");
+              }
+            }}
+            className={cn(
+              "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              status === "accepted" && "ring-2 ring-primary/50",
+            )}
+          >
+            <CardHeader>
+              <CardDescription className="flex items-center gap-1.5">
+                <CheckCircle2 className="size-3.5 text-(--chart-4)" aria-hidden="true" />
+                通过率
+              </CardDescription>
+              <CardTitle className="font-mono text-xl font-semibold tabular-nums">
+                {passRate !== null ? `${passRate}%` : "—"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground tabular-nums">
+              {judgedTotal > 0
+                ? `已通过 ${acceptedCount} / ${judgedTotal} 次提交`
+                : "所选日期暂无已判提交"}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <TableSearch
+            label="搜索提交"
+            placeholder="搜索学生姓名、学号、题目或提交编号"
+            value={search}
+            maxLength={100}
+            onValueChange={(value) => {
+              setSearch(value);
+              setPage(1);
+            }}
+          />
+          <SelectField
+            aria-label="评测状态"
+            value={status || "all"}
+            onValueChange={(v) => {
+              setStatus(v === "all" ? "" : v);
+              setPage(1);
+            }}
+          >
+            <option value="all">全部状态</option>
+            {Object.entries(statuses).map(([key, name]) => (
+              <option key={key} value={key}>{name}</option>
+            ))}
+          </SelectField>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={moreFilters}
+            aria-controls={moreFilters ? "judge-date-filters" : undefined}
+            onClick={() => setMoreFilters((open) => !open)}
+          >
+            <SlidersHorizontal />
+            更多筛选
+          </Button>
+        </div>
+
+        {dateFilterPanel}
+        {submissionsBody}
+        {selected ? <SubmissionDialog key={selected} classroomId={classroomId} id={selected} onClose={() => setSelected(null)} /> : null}
+      </div>
+    );
+  }
+
+  return <>
+    <PageHeader title="评测管理">
+      {liveToolbar}
     </PageHeader>
     <ErrorNotice message={sharedLoadError} />
     <ErrorNotice message={control === null ? error : ""} />
@@ -286,9 +633,9 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
           全站实时队列（全部日期）：等待 <strong>{globalPrepared}</strong> · 评测中 <strong>{globalDispatching}</strong> · 待核查 <strong>{globalUnknown}</strong> · 服务异常 <strong>{globalInfra}</strong>
         </span>
         {(globalUnknown > 0 || globalInfra > 0 || globalPrepared > 0) && <div className="judge-global-actions">
-          {globalUnknown > 0 && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("submission_unknown")}>查看全站待核查</Button>}
-          {globalInfra > 0 && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("infrastructure_error")}>查看全站异常</Button>}
-          {globalPrepared > 0 && state.paused && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("prepared")}>查看积压队列</Button>}
+          {globalUnknown > 0 && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("submission_unknown")}><Eye aria-hidden="true" />查看全站待核查</Button>}
+          {globalInfra > 0 && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("infrastructure_error")}><AlertTriangle aria-hidden="true" />查看全站异常</Button>}
+          {globalPrepared > 0 && state.paused && <Button type="button" size="xs" variant="outline" onClick={() => focusGlobalStatus("prepared")}><Clock aria-hidden="true" />查看积压队列</Button>}
         </div>}
       </div> : null}
       <div className="flex flex-wrap items-start justify-between gap-3 text-xs text-muted-foreground">
@@ -317,34 +664,8 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
         <Button type="button" variant="outline" aria-expanded={moreFilters} aria-controls={moreFilters ? "judge-date-filters" : undefined} onClick={() => setMoreFilters(open => !open)}><SlidersHorizontal/>更多筛选</Button>
         <span id="judge-columns-0" className="ml-auto" />
       </form>
-      <Collapsible open={moreFilters} onOpenChange={setMoreFilters}>
-        <CollapsibleContent id="judge-date-filters">
-          <section className="judge-date-filter mb-4 rounded-lg border bg-muted/30 px-4" aria-label="评测日期筛选">
-            <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-medium">提交日期</span>
-              {[1, 7, 30].map(days => <Button key={days} size="sm" variant={preset === days ? "default" : "outline"} aria-pressed={preset === days} onClick={() => applyDates(recentJudgeDates(days), days)}>近{days === 1 ? "一天" : days === 7 ? "七天" : "三十天"}</Button>)}
-              <Button size="sm" variant={preset === "all" ? "default" : "outline"} aria-pressed={preset === "all"} onClick={() => applyDates(null, "all")}>全部时间</Button>
-            </div>
-            <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); applyDates(draftDates, "custom"); }}>
-              <div className="min-w-0"><DateRangePicker start={preset === "all" ? "" : draftDates.start} end={preset === "all" ? "" : draftDates.end}
-                change={(start,end) => { setPreset("custom"); setDraftDates({ start,end }); }} /></div>
-              <Button type="submit" size="sm" variant="outline">应用日期</Button>
-            </form>
-            <ErrorNotice message={dateError} />
-          </section>
-        </CollapsibleContent>
-      </Collapsible>
-      <ErrorNotice message={sharedLoadError ? "" : submissions.error} />
-      {!submissions.data ? submissions.error ? null : <TableSkeleton /> : submissions.data.items.length ? <>
-        <ManagementTable toolsId="judge-columns-0" pageSize={{value:size,total:submissions.data.total,change:v => {setSize(v);setPage(1);}}} aria-label="Python 提交记录"><TableHeader><TableRow>{["学生", "题目 / 活动", "评测结果", "提交时间", "操作"].map(title => <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
-          <TableBody>{submissions.data.items.map(row => <TableRow key={row.id}>
-            <TableCell><span className="font-medium">{row.student_name}</span><p className="text-xs text-muted-foreground">{row.student_id ?? "无学号"}{classroomId === undefined && row.classroom_name && ` · ${row.classroom_name}`}</p></TableCell>
-            <TableCell className="max-w-xs whitespace-normal"><span>{row.question_title}</span><p className="text-xs text-muted-foreground">{row.activity_title}</p></TableCell>
-            <TableCell><Status value={row.status} />{row.total_count != null ? <p className="mt-1 text-xs text-muted-foreground">{row.passed_count} / {row.total_count} 通过</p> : null}</TableCell>
-            <TableCell>{timestamp(row.created_at)}</TableCell>
-            <TableCell><Button variant="outline" size="sm" onClick={() => setSelected(row.id)} aria-label={`查看 ${row.student_name} 的提交 ${row.id}`}><Eye />查看提交</Button></TableCell>
-          </TableRow>)}</TableBody></ManagementTable>
-      </> : <div className="surface"><ListEmpty filteredTitle="没有匹配的提交" title="暂无正式提交" description="这里只显示正式提交的 Python 答案。" filtered={Boolean(query || status) || preset !== "all"} reset={() => { setQuery(""); setSearch(""); setStatus(""); applyDates(null,"all"); }} /></div>}
-      {submissions.data && submissions.data.total > 0 ? <Pager page={page} size={size} total={submissions.data.total} onPage={setPage} onSize={v => { setSize(v); setPage(1); }} /> : null}
+      {dateFilterPanel}
+      {submissionsBody}
     </section>
     <Dialog open={control !== null} onOpenChange={open => { if (!open && !busy) setControl(null); }}>
       <DialogContent><DialogHeader>
@@ -361,11 +682,15 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
           <div className="judge-reason-presets" role="group" aria-label="常用操作原因">
             {(control ? pausePresets : resumePresets).map(text => (
               <Button key={text} type="button" size="xs" variant={reason === text ? "secondary" : "outline"} disabled={busy} onClick={() => setReason(text)}>
+                <Check aria-hidden="true" />
                 {text}
               </Button>
             ))}
           </div>
-          <DialogFooter className="mt-4"><Button type="button" variant="outline" disabled={busy} onClick={() => setControl(null)}>取消</Button><Button type="submit" disabled={busy || !reason.trim()}>{busy ? "保存中…" : "确认"}</Button></DialogFooter>
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setControl(null)}><X aria-hidden="true" />取消</Button>
+            <Button type="submit" disabled={busy || !reason.trim()}><Check aria-hidden="true" />{busy ? "保存中…" : "确认"}</Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
@@ -384,7 +709,7 @@ function SubmissionDialog({ classroomId, id, onClose }: { classroomId?: number; 
       toast.add({ title: "复制失败，请手动选中复制", type: "warning" });
     }
   }
-  const adviceTone = data?.status === "accepted" ? "ok" : ["submission_unknown", "infrastructure_error", "prepared", "dispatching"].includes(data?.status ?? "") ? "warn" : "normal";
+  const adviceTone = data?.status === "accepted" ? "ok" : ["submission_unknown", "infrastructure_error", "prepared", "dispatching", "queued", "running"].includes(data?.status ?? "") ? "warn" : "normal";
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="judge-detail sm:max-w-4xl">
     <DialogHeader><DialogTitle>提交详情</DialogTitle><DialogDescription>仅本班教师与管理员可见。用例来自提交时快照，题目名称为当前名称；隐藏用例与诊断不可转发给学生。</DialogDescription></DialogHeader>
     <ErrorNotice message={detail.error} />{detail.error ? <Button variant="outline" onClick={detail.reload}><RotateCcw />重试</Button> : null}
@@ -431,7 +756,7 @@ function Output({ title, value, tone = "" }: { title: string; value?: string; to
 function advice(data: Detail): string {
   if (data.status === "accepted") return "本次正式提交已通过全部用例。";
   if (data.status === "submission_unknown") return "请求可能已经执行，但完整结果未能确认。请保留提交编号，核对服务事件及执行记录；不要直接重跑或凭推测改成绩。";
-  if (["infrastructure_error", "prepared", "dispatching"].includes(data.status)) return "当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。";
+  if (["infrastructure_error", "prepared", "dispatching", "queued", "running"].includes(data.status)) return "当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。";
   if (data.status === "time_limit") return "可能存在无限循环或算法在较大输入下耗时过长。公开样例较小，不能覆盖正式用例的全部规模。";
   if (data.status === "memory_limit") return "检查是否创建了过大的列表、字符串，或数据随循环持续累积。正式运行有内存限制。";
   if (["runtime_error", "compile_error"].includes(data.status)) return "结合错误输出检查语法、缩进、输入解析和越界；也需考虑 Python 运行环境与第三方包差异。";

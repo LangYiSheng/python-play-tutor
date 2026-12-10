@@ -1,6 +1,6 @@
 [project]
 name = "pythontopia-reborn-backend"
-version = "0.1.0"
+version = "0.2.1"
 requires-python = ">=3.12,<3.14"
 dependencies = ["fastapi", "uvicorn", "sqlalchemy>=2,<3", "alembic", "psycopg[binary]", "pydantic>=2", "python-multipart", "httpx", "langchain", "langchain-openai", "cryptography>=50,<51", "pypdf", "boto3", "PyYAML>=6.0.3,<7", "openpyxl>=3.1,<4", "defusedxml>=0.7,<1", "Pillow>=12.3,<14"]
 
@@ -8,9 +8,40 @@ dependencies = ["fastapi", "uvicorn", "sqlalchemy>=2,<3", "alembic", "psycopg[bi
 dev = ["pytest", "ruff", "mypy"]
 
 [tool.mypy]
-# 只对讲解包做严格检查：其他模块尚未注解，全量打开会淹没真问题。
+# 渐进式严格类型检查：逐步将已完成完整注解的核心模块纳入 `files`，不放宽全局约束。
 python_version = "3.12"
-files = ["app/narration"]
+files = [
+  "app/narration",
+  "app/material_blocks",
+  "app/market",
+  "app/course_studio",
+  "app/config.py",
+  "app/interactive_practice.py",
+  "app/coding_questions.py",
+  "app/question_similarity.py",
+  "app/question_usages.py",
+  "app/question_types.py",
+  "app/judge.py",
+  "app/go_judge.py",
+  "app/assessment_grades.py",
+  "app/submission_grading.py",
+  "app/chapter_tasks/rules.py",
+  "app/chapter_tasks/override.py",
+  "app/materials/storage.py",
+  "app/materials/delivery.py",
+  "app/course_packages/exams.py",
+  "app/course_content/analytics_contracts.py",
+  "app/course_content/analytics_scope.py",
+  "app/course_content/analytics_details.py",
+  "app/course_content/assistant_analytics.py",
+  "app/course_content/assistant_contracts.py",
+  "app/course_content/assistant_views.py",
+  "app/course_content/insights_analytics.py",
+  "app/course_content/mistake_metrics.py",
+  "app/course_content/mistake_pairs.py",
+  "app/course_content/report_contracts.py",
+  "app/course_content/report_export.py",
+]
 follow_imports = "silent"
 ignore_missing_imports = true
 disallow_untyped_defs = true
@@ -22,9 +53,22 @@ strict_equality = true
 
 [tool.ruff]
 line-length = 150
+target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B", "DTZ", "T20", "PIE", "UP", "C4", "RET503", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "C408"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.File", "fastapi.Form"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/cli.py" = ["T201"]
+"app/course_media.py" = ["T201"]
+"app/course_packages/manifest.py" = ["T201"]
+"tests/fixture_*.py" = ["T201"]
+"tests/source_fixtures.py" = ["T201"]
+"tests/test_go_judge_postgres.py" = ["T201"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

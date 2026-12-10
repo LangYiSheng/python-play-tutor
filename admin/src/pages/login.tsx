@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { GraduationCap, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import brandIconUrl from "@/assets/favicon.svg";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,8 +39,15 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
     <main className="login">
       <div className="login-intro">
         <div className="brand">
-          <GraduationCap size={29} />
-          <span>游戏化Python教学智能体</span>
+          <img
+            src={brandIconUrl}
+            alt=""
+            className="login-brand-icon"
+            width={32}
+            height={32}
+            aria-hidden="true"
+          />
+          <span>Python游戏化教学智能体</span>
         </div>
         <h1>
           把课程，

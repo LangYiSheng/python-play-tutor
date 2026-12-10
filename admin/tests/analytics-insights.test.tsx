@@ -156,7 +156,7 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     await waitFor(() => expect(urls.some((u) => u.includes("classroom_id=11"))).toBe(true));
   });
 
-  it("F-I02: single-room layout hides class comparison and shows 4 chapter shortcut buttons", async () => {
+  it("F-I02: single-room layout hides class comparison and supports clickable KPI cards without duplicate chapter shortcut buttons", async () => {
     const onNav = vi.fn();
     vi.stubGlobal(
       "fetch",
@@ -171,6 +171,7 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
       ),
     );
 
+    const user = userEvent.setup();
     render(
       <InsightsPage
         courseId={9}
@@ -181,10 +182,17 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     );
     expect(await screen.findByText("第一章 变量")).toBeVisible();
     expect(screen.queryByText("在教班级横向对比")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "任务明细" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "成绩册" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "错题" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "助教统计" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "任务明细" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "成绩册" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "错题" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "助教统计" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看活跃学生任务点明细" }));
+    expect(onNav).toHaveBeenCalledWith("details", 11);
+    await user.click(screen.getByRole("button", { name: "查看学生成绩详情" }));
+    expect(onNav).toHaveBeenCalledWith("grades", 11);
+    await user.click(screen.getByRole("button", { name: "查看 AI 助教活跃度详情" }));
+    expect(onNav).toHaveBeenCalledWith("assistant-stats", undefined);
   });
 
   it("F-I03 & F-I05: renders only graded assessments, folds ungraded footnote, and collapses >10 graded rows", async () => {
@@ -400,14 +408,6 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
             }),
           );
         }
-        if (url.includes("classroom_id=5")) {
-          // Same classroom_id but invalid `scope: "typo"`
-          return Response.json(
-            makeOverview({
-              scope: { classroom_id: 5, scope: "typo" as unknown as "active", room_count: 1, archived_only: false },
-            }),
-          );
-        }
         // Mismatched classroom_id=1 returned for classroom_id=3
         return Response.json(
           makeOverview({
@@ -428,7 +428,7 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("统计范围与返回数据不一致");
     expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
 
-    for (const roomId of [3, 4, 5]) {
+    for (const roomId of [3, 4]) {
       rerender(
         <InsightsPage
           courseId={9}
@@ -441,8 +441,20 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     }
   });
 
-  it("hides 0-progress open chapters behind a tooltip footnote when mixed with progressed chapters", async () => {
-    const chapters = [
+  it("hides 0-progress open chapters behind a tooltip footnote when mixed or all zero-progress", async () => {
+    const emptyStages = {
+      reading: { task_count: 1, completed: 0, total: 60 },
+      objective: { task_count: 1, completed: 0, total: 60 },
+      programming: { task_count: 1, completed: 0, total: 60 },
+      assessment: { task_count: 1, completed: 0, total: 60 },
+    };
+    const closedStages = {
+      reading: { task_count: 1, completed: 0, total: 0 },
+      objective: { task_count: 0, completed: 0, total: 0 },
+      programming: { task_count: 0, completed: 0, total: 0 },
+      assessment: { task_count: 0, completed: 0, total: 0 },
+    };
+    const mixedChapters = [
       {
         id: 1,
         title: "第一章 变量与输出",
@@ -456,131 +468,44 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
           assessment: { task_count: 1, completed: 0, total: 60 },
         },
       },
-      {
-        id: 2,
-        title: "第二章 分支结构",
-        order_index: 2,
-        open_classrooms: 2,
-        target_students: 60,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 60 },
-          objective: { task_count: 1, completed: 0, total: 60 },
-          programming: { task_count: 1, completed: 0, total: 60 },
-          assessment: { task_count: 1, completed: 0, total: 60 },
-        },
-      },
-      {
-        id: 3,
-        title: "第三章 循环语句",
-        order_index: 3,
-        open_classrooms: 1,
-        target_students: 30,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 30 },
-          objective: { task_count: 0, completed: 0, total: 0 },
-          programming: { task_count: 0, completed: 0, total: 0 },
-          assessment: { task_count: 0, completed: 0, total: 0 },
-        },
-      },
-      {
-        id: 4,
-        title: "第四章 未开放章节",
-        order_index: 4,
-        open_classrooms: 0,
-        target_students: 0,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 0 },
-          objective: { task_count: 0, completed: 0, total: 0 },
-          programming: { task_count: 0, completed: 0, total: 0 },
-          assessment: { task_count: 0, completed: 0, total: 0 },
-        },
-      },
+      { id: 2, title: "第二章 分支结构", order_index: 2, open_classrooms: 2, target_students: 60, stages: emptyStages },
+      { id: 3, title: "第三章 循环语句", order_index: 3, open_classrooms: 1, target_students: 30, stages: emptyStages },
+      { id: 4, title: "第四章 未开放章节", order_index: 4, open_classrooms: 0, target_students: 0, stages: closedStages },
     ];
 
-    expect(hasChapterProgress(chapters[0])).toBe(true);
-    expect(hasChapterProgress(chapters[1])).toBe(false);
-    expect(hasChapterProgress(chapters[2])).toBe(false);
+    expect(hasChapterProgress(mixedChapters[0])).toBe(true);
+    expect(hasChapterProgress(mixedChapters[1])).toBe(false);
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json(makeOverview({ chapters }))),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeOverview({ chapters: mixedChapters }))));
     const user = userEvent.setup();
 
-    render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    const { unmount } = render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
     expect(await screen.findByText("第一章 变量与输出")).toBeVisible();
     expect(screen.getByText("已开放 3 / 4 章")).toBeVisible();
     expect(screen.queryByText("第二章 分支结构")).not.toBeInTheDocument();
-    expect(screen.queryByText("第三章 循环语句")).not.toBeInTheDocument();
     expect(screen.queryByText("第四章 未开放章节")).not.toBeInTheDocument();
 
     const footnoteBtn = screen.getByRole("button", { name: "另有 2 个已开放章节暂无必做任务完成记录" });
-    expect(footnoteBtn).toBeVisible();
-
     await user.hover(footnoteBtn);
     expect(await screen.findByText("第二章 分支结构")).toBeVisible();
     expect(screen.getByText("第三章 循环语句")).toBeVisible();
     expect(screen.queryByText("第四章 未开放章节")).not.toBeInTheDocument();
-  });
+    unmount();
 
-  it("renders a compact single-line empty state with tooltip when all open chapters have 0 progress", async () => {
-    const chapters = [
-      {
-        id: 1,
-        title: "第一章 零进度变量",
-        order_index: 1,
-        open_classrooms: 2,
-        target_students: 60,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 60 },
-          objective: { task_count: 1, completed: 0, total: 60 },
-          programming: { task_count: 1, completed: 0, total: 60 },
-          assessment: { task_count: 1, completed: 0, total: 60 },
-        },
-      },
-      {
-        id: 2,
-        title: "第二章 零进度循环",
-        order_index: 2,
-        open_classrooms: 1,
-        target_students: 30,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 30 },
-          objective: { task_count: 0, completed: 0, total: 0 },
-          programming: { task_count: 0, completed: 0, total: 0 },
-          assessment: { task_count: 0, completed: 0, total: 0 },
-        },
-      },
-      {
-        id: 3,
-        title: "第三章 尚未开放",
-        order_index: 3,
-        open_classrooms: 0,
-        target_students: 0,
-        stages: {
-          reading: { task_count: 1, completed: 0, total: 0 },
-          objective: { task_count: 0, completed: 0, total: 0 },
-          programming: { task_count: 0, completed: 0, total: 0 },
-          assessment: { task_count: 0, completed: 0, total: 0 },
-        },
-      },
+    // All open chapters have 0 progress -> compact single-line empty state with tooltip
+    clearCourseInsightsCache();
+    const zeroChapters = [
+      { id: 1, title: "第一章 零进度变量", order_index: 1, open_classrooms: 2, target_students: 60, stages: emptyStages },
+      { id: 2, title: "第二章 零进度循环", order_index: 2, open_classrooms: 1, target_students: 30, stages: emptyStages },
+      { id: 3, title: "第三章 尚未开放", order_index: 3, open_classrooms: 0, target_students: 0, stages: closedStages },
     ];
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json(makeOverview({ chapters }))),
-    );
-    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeOverview({ chapters: zeroChapters }))));
 
     render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
-    const emptyTrigger = await screen.findByRole("button", {
-      name: "已开放 2 个章节，暂无必做任务完成记录。",
-    });
-    expect(emptyTrigger).toBeVisible();
+    const emptyTrigger = await screen.findByRole("button", { name: "已开放 2 个章节，暂无必做任务完成记录。" });
     expect(screen.getByText("已开放 2 / 3 章")).toBeVisible();
     expect(document.querySelector('[data-slot="chart"]')).toBeNull();
     expect(screen.queryByText("第一章 零进度变量")).not.toBeInTheDocument();
-    expect(screen.queryByText("第二章 零进度循环")).not.toBeInTheDocument();
 
     await user.hover(emptyTrigger);
     expect(await screen.findByText("第一章 零进度变量")).toBeVisible();

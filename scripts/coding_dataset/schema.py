@@ -37,8 +37,12 @@ MAX_HINTS = 10
 MAX_HINT_LEN = 2_000
 MAX_EXPLANATION_LEN = 2_000
 
-FILL_START_RE = re.compile(r"^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*开始[ \t]*===[ \t]*$", re.ASCII)
-FILL_END_RE = re.compile(r"^[ \t]*#[ \t]*===[ \t]*填空区(?:[ \t]*([0-9]+))?[ \t]*结束[ \t]*===[ \t]*$", re.ASCII)
+FILL_START_RE = re.compile(
+    r"^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*开始[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$"
+)
+FILL_END_RE = re.compile(
+    r"^[ \t\u3000]*#[ \t\u3000]*[=＝]{3,}[ \t\u3000]*填空区(?:[ \t\u3000]*([0-9]+))?[ \t\u3000]*结束[ \t\u3000]*[=＝]{3,}[ \t\u3000]*$"
+)
 
 _NON_SELF_CONTAINED_RE = re.compile(
     r"第\s*[0-9一二三四五六七八九十百]+\s*页|如图所示|如下图所示|如上图所示|见下图|见上图|见下表|如表所示"

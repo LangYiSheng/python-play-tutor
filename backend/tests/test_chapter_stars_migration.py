@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ def test_populated_clean_break(tmp_path, monkeypatch, partial_paper):
     cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
     command.upgrade(cfg, "fc261203aa01")
     engine = sa.create_engine(url)
-    stamp = datetime.now(timezone.utc)
+    stamp = datetime.now(UTC)
     with engine.begin() as conn:
         meta = sa.MetaData()
         meta.reflect(conn)
@@ -146,9 +146,15 @@ def test_populated_clean_break(tmp_path, monkeypatch, partial_paper):
         assert all("required" not in {c["name"] for c in inspector.get_columns(t)} for t in ("material_chapters", "material_inserted_pages"))
         assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
         assert conn.exec_driver_sql("select task_role from material_chapters order by material_id").scalars().all() == ["required", "reference"]
-        from app.material_blocks.contracts import SubmitResult
-        receipt = SubmitResult.model_validate_json(conn.exec_driver_sql("select receipt from material_exercise_attempts").scalar_one())
-        assert receipt.attempt.answer == "A" and receipt.attempt.status == "accepted" and receipt.page_progress.all_correct
+        import json
+
+        from app.material_blocks.contracts import AttemptView, Progress
+
+        raw_receipt = json.loads(conn.exec_driver_sql("select receipt from material_exercise_attempts").scalar_one())
+        attempt_view = AttemptView.model_validate(raw_receipt["attempt"])
+        page_progress = Progress.model_validate(raw_receipt["page_progress"])
+        assert attempt_view.answer == "A" and attempt_view.status == "accepted" and page_progress.all_correct
+        assert raw_receipt["reading_stars"] == 3 and raw_receipt["chapter_stars_earned"] == 9 and raw_receipt["boss_unlocked"] is True
         assert conn.exec_driver_sql("select chapter_id from material_exercise_attempts").scalar_one() == 1
         assert conn.exec_driver_sql("select count(*) from submissions").scalar_one() == 3
         for table in ("assistant_calls", "assistant_sessions", "learning_records"):

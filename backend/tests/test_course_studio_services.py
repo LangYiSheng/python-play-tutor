@@ -819,7 +819,8 @@ def test_exercises_generate_persists_usage_and_retry_preserves_it(client, db, te
 
     monkeypatch.setattr(studio_llm.LLMClient, "chat_json", fake_chat_json)
 
-    for requested_usage, expected_source_usage in (("assessment", "assessment"), ("practice", "practice"), ("both", None)):
+    # Plan A: 'assessment' persists as 'assessment'; 'both' and legacy 'practice' normalize to general (None)
+    for requested_usage, expected_source_usage in (("assessment", "assessment"), ("practice", None), ("both", None)):
         res = client.post(
             f"/api/teacher/courses/{instance_id}/course-studio/chapters/{chapter.id}/exercises/generate",
             json={"material_id": mat.id, "counts": {"true_false": 1}, "usage": requested_usage},
@@ -834,13 +835,13 @@ def test_exercises_generate_persists_usage_and_retry_preserves_it(client, db, te
         q = db.get(Question, qid)
         assert (q.source or {}).get("usage") == expected_source_usage
 
-    # Retry preserves usage in payload
+    # Retry preserves canonical usage in payload (and normalizes legacy 'practice' -> 'both')
     failed_job = CourseStudioJob(
         course_instance_id=instance_id,
         kind="exercises_generate",
         scope_key=f"chapter:{chapter.id}:exercises",
         status="failed",
-        payload={"chapter_id": chapter.id, "material_id": mat.id, "counts": {"true_false": 1}, "difficulty": "balanced", "usage": "practice"},
+        payload={"chapter_id": chapter.id, "material_id": mat.id, "counts": {"true_false": 1}, "difficulty": "balanced", "usage": "assessment"},
         progress={"done": 0, "total": 1, "message": "failed"},
         error="boom",
     )
@@ -852,7 +853,7 @@ def test_exercises_generate_persists_usage_and_retry_preserves_it(client, db, te
     )
     assert retried.status_code == 202, retried.text
     new_job = db.get(CourseStudioJob, retried.json()["id"])
-    assert new_job.payload["usage"] == "practice"
+    assert new_job.payload["usage"] == "assessment"
 
     # Direct store helper test (covers fallback call path too)
     direct_ids, _ = exercise_store.persist_generated_questions(

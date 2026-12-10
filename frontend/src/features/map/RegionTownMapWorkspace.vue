@@ -15,10 +15,13 @@
           :view="view"
           :chapters="regionChapters"
           :current-chapter-id="currentChapterId"
-          :selected-chapter-id="regionSelectedId"
+          :selected-target="regionSelected"
+          :in-market="inMarket"
+          :market-unlocked="marketUnlocked"
+          :is-viewing-market="isViewingMarket"
           :can-open-region="canOpenRegion"
           :town-breadcrumb-title="townBreadcrumbTitle"
-          :is-preview="otherChapter"
+          :is-preview="isPreviewMode"
           :is-outdoor="isOutdoor"
           :town-star-chip="townStarChip"
           :zoom-label="zoomLabel"
@@ -27,6 +30,7 @@
           :has-player="Boolean(playerPosition)"
           @open-region="openRegionView"
           @select-chapter="handleToolbarSelectChapter"
+          @select-market="handleSelectMarket"
           @zoom="handleZoomStep"
           @fit-all="handleFitAll"
           @focus-here="handleFocusHere"
@@ -53,49 +57,90 @@
 
           <div class="map-label-layer">
             <template v-if="view === 'region'">
-              <button
-                v-for="item in regionLabelItems"
-                :key="item.chapter.id"
-                type="button"
-                class="region-marker"
-                :class="{
-                  'is-current': item.chapter.id === currentChapterId,
-                  'is-selected': item.chapter.id === regionSelectedId,
-                  'is-locked': !item.chapter.unlocked,
-                  'is-compact': item.compact,
-                }"
-                :style="{ transform: `translate3d(${item.x}px, ${item.y}px, 0)` }"
-                :data-chapter-id="item.chapter.id"
-                :title="`第 ${item.chapter.order} 章 · ${item.chapter.title}`"
-                :aria-label="`第 ${item.chapter.order} 章 ${item.chapter.title}`"
-                :aria-pressed="item.chapter.id === regionSelectedId"
-                @click.stop="onRegionMarkerClick(item.chapter)"
-                @dblclick.stop="onRegionMarkerDblClick(item.chapter)"
-              >
-                <span
-                  class="rm-num"
-                  :style="{ backgroundColor: item.badgeColor }"
+              <template v-for="item in regionLabelItems" :key="item.key">
+                <button
+                  v-if="item.kind === 'market'"
+                  type="button"
+                  class="region-marker region-marker--market"
+                  :class="{
+                    'is-current': inMarket,
+                    'is-selected': regionSelected?.kind === 'market',
+                    'is-locked': !marketUnlocked,
+                    'is-compact': item.compact,
+                  }"
+                  :style="{ transform: `translate3d(${item.x}px, ${item.y}px, 0)` }"
+                  data-target="market"
+                  title="松荫集 · 生活区"
+                  aria-label="松荫集"
+                  :aria-pressed="regionSelected?.kind === 'market'"
+                  @click.stop="onRegionMarketClick"
+                  @dblclick.stop="onRegionMarketDblClick"
                 >
-                  {{ item.chapter.order }}
-                </span>
-                <template v-if="!item.compact">
-                  <span class="rm-name">{{ item.chapter.shortTitle }}</span>
-                  <span v-if="item.chapter.id === currentChapterId" class="rm-here">当前所在</span>
-                  <span v-if="!item.chapter.unlocked" class="rm-status">
-                    <GameIcon name="lock" />
-                  </span>
-                  <span v-else-if="item.chapter.pendingRetry" class="rm-retry">待补答</span>
-                  <span v-else-if="item.chapter.completed" class="rm-status">
-                    <GameIcon name="check" />
-                  </span>
                   <span
-                    v-else-if="item.chapter.stars && item.chapter.stars.threshold > 0"
-                    class="rm-status"
+                    class="rm-num rm-num--market"
+                    :style="{ backgroundColor: item.badgeColor }"
                   >
-                    {{ item.chapter.stars.earned }}/{{ item.chapter.stars.threshold }}★
+                    集
                   </span>
-                </template>
-              </button>
+                  <template v-if="!item.compact">
+                    <span class="rm-name">松荫集</span>
+                    <span v-if="inMarket" class="rm-here">你在这里</span>
+                    <span v-else-if="!marketUnlocked" class="rm-status">
+                      <GameIcon name="lock" />
+                      <span>第 1 章通关后开放</span>
+                    </span>
+                    <span v-else class="rm-status rm-market-tag">生活区</span>
+                  </template>
+                </button>
+
+                <button
+                  v-else
+                  type="button"
+                  class="region-marker"
+                  :class="{
+                    'is-current': !inMarket && item.chapter.id === currentChapterId,
+                    'is-selected':
+                      regionSelected?.kind === 'chapter' && regionSelected.id === item.chapter.id,
+                    'is-locked': !item.chapter.unlocked,
+                    'is-compact': item.compact,
+                  }"
+                  :style="{ transform: `translate3d(${item.x}px, ${item.y}px, 0)` }"
+                  :data-chapter-id="item.chapter.id"
+                  :title="`第 ${item.chapter.order} 章 · ${item.chapter.title}`"
+                  :aria-label="`第 ${item.chapter.order} 章 ${item.chapter.title}`"
+                  :aria-pressed="
+                    regionSelected?.kind === 'chapter' && regionSelected.id === item.chapter.id
+                  "
+                  @click.stop="onRegionMarkerClick(item.chapter)"
+                  @dblclick.stop="onRegionMarkerDblClick(item.chapter)"
+                >
+                  <span
+                    class="rm-num"
+                    :style="{ backgroundColor: item.badgeColor }"
+                  >
+                    {{ item.chapter.order }}
+                  </span>
+                  <template v-if="!item.compact">
+                    <span class="rm-name">{{ item.chapter.shortTitle }}</span>
+                    <span v-if="!inMarket && item.chapter.id === currentChapterId" class="rm-here">
+                      当前所在
+                    </span>
+                    <span v-if="!item.chapter.unlocked" class="rm-status">
+                      <GameIcon name="lock" />
+                    </span>
+                    <span v-else-if="item.chapter.pendingRetry" class="rm-retry">待补答</span>
+                    <span v-else-if="item.chapter.completed" class="rm-status">
+                      <GameIcon name="check" />
+                    </span>
+                    <span
+                      v-else-if="item.chapter.stars && item.chapter.stars.threshold > 0"
+                      class="rm-status"
+                    >
+                      {{ item.chapter.stars.earned }}/{{ item.chapter.stars.threshold }}★
+                    </span>
+                  </template>
+                </button>
+              </template>
             </template>
 
             <template v-else>
@@ -169,6 +214,7 @@
                   class="town-marker-t1"
                   :class="{
                     'is-shrine': item.place.kind === 'shrine',
+                    'is-landmark': item.place.kind === 'landmark',
                     'is-main': Boolean(item.place.isMainQuest),
                     'is-selected': selectedPlaceKey === item.place.key,
                     'is-icon-only': item.compact,
@@ -251,10 +297,19 @@
         v-if="view === 'region'"
         :chapters="regionChapters"
         :current-chapter-id="currentChapterId"
-        :selected-chapter-id="regionSelectedId"
+        :selected-target="regionSelected"
+        :market-unlocked="marketUnlocked"
+        :in-market="inMarket"
+        :market-busy="marketBusy"
+        :market-locked-reason="marketLockedReason"
+        :return-chapter-label="returnChapterLabel"
         @select-chapter="handleSidebarSelectChapter"
+        @select-market="handleSelectMarket"
         @teleport="handleTeleportChapter"
         @view-town="openTownForChapter"
+        @view-market="openMarketPreview"
+        @enter-market="handleEnterMarket"
+        @leave-market="handleLeaveMarket"
       />
 
       <TownSidebar
@@ -264,12 +319,17 @@
         :selected-key="selectedPlaceKey"
         :main-goal="mainGoal"
         :is-outdoor="isOutdoor"
-        :other-chapter="otherChapter"
+        :other-chapter="otherChapter || (inMarket && !isViewingMarket)"
         :viewing-chapter-id="viewingChapterId"
         :viewing-chapter-unlocked="viewingChapterUnlocked"
         :viewing-chapter-lock-reason="viewingChapterLockReason"
         :can-open-region="canOpenRegion"
         :loading="loading"
+        :is-market-view="isViewingMarket"
+        :in-market="inMarket"
+        :market-unlocked="marketUnlocked"
+        :market-busy="marketBusy"
+        :return-chapter-label="returnChapterLabel"
         @update:filter="filter = $event"
         @select-place="selectTownPlace($event, true)"
         @locate-place="locateTownPlace($event)"
@@ -277,6 +337,9 @@
         @open-region="openRegionView"
         @preview-neighbor="previewNeighborChapter"
         @teleport-viewing="handleTeleportChapter"
+        @enter-market="handleEnterMarket"
+        @enter-market-and-go="handleEnterMarketAndGo"
+        @leave-market="handleLeaveMarket"
       />
     </div>
   </section>
@@ -297,8 +360,12 @@ import {
 } from "../../../../shared/world/chapterMap";
 import GameIcon from "../../shared/GameIcon.vue";
 import { useSession } from "../../shared/session";
-import { getWorldMap, stageContextFor, worldConfig } from "../../game/config/worldConfig";
-import type { MapFilterKind } from "../mapTargets";
+import {
+  getWorldMap,
+  stageContextFor,
+  worldConfig,
+} from "../../game/config/worldConfig";
+import { useMarketTravel } from "../market/useMarketTravel";
 import MapToolbar from "./MapToolbar.vue";
 import RegionSidebar from "./RegionSidebar.vue";
 import TownSidebar from "./TownSidebar.vue";
@@ -346,6 +413,7 @@ import {
 import {
   cancelPendingTownLoad,
   getCachedTownEntry,
+  isOutdoorMapKey,
   isTownLoadCurrent,
   loadTownPreviewEntry,
   syncMapCacheOwner,
@@ -362,6 +430,8 @@ import {
 import type {
   GateKind,
   MapEntryMode,
+  MapFilterKind,
+  MapTarget,
   MapViewKind,
   RegionCameraState,
   RegionChapterItem,
@@ -449,6 +519,15 @@ const emit = defineEmits<{
 }>();
 
 const session = useSession();
+const {
+  busy: marketBusy,
+  inMarket,
+  marketUnlocked,
+  marketLockedReason,
+  returnChapterLabel,
+  enterMarket,
+  leaveMarket,
+} = useMarketTravel();
 
 // Keep cache isolated per user & classroom
 const cacheOwner = computed(() => `${session.user?.id ?? "anon"}:${session.classroomId ?? "none"}`);
@@ -485,13 +564,16 @@ const workspaceAriaLabel = computed(() =>
   props.entryMode === "teleport" ? "开放章节" : "小镇地图",
 );
 
+function makeInitialTarget(): MapTarget | null {
+  if (inMarket.value) return { kind: "market" };
+  const cid = session.currentChapterId ?? regionChapters.value[0]?.id ?? null;
+  return cid != null ? { kind: "chapter", id: cid } : null;
+}
+
 const view = ref<MapViewKind>(props.entryMode === "teleport" ? "region" : "town");
-const viewingChapterId = ref<number | null>(
-  session.currentChapterId ?? regionChapters.value[0]?.id ?? null,
-);
-const regionSelectedId = ref<number | null>(
-  session.currentChapterId ?? regionChapters.value[0]?.id ?? null,
-);
+const viewingTarget = ref<MapTarget | null>(makeInitialTarget());
+const regionSelected = ref<MapTarget | null>(makeInitialTarget());
+const previewMarketHubOnly = ref(false);
 const filter = ref<MapFilterKind>("all");
 const selectedPlaceKey = ref("");
 const loading = ref(false);
@@ -521,12 +603,29 @@ const animQuarterSec = ref(0);
 const reducedMotion = ref(false);
 const isDragging = ref(false);
 
+const isViewingMarket = computed(() => viewingTarget.value?.kind === "market");
+const viewingChapterId = computed<number | null>(() =>
+  viewingTarget.value?.kind === "chapter" ? viewingTarget.value.id : null,
+);
+
 const otherChapter = computed(
   () =>
+    !isViewingMarket.value &&
     viewingChapterId.value != null &&
-    session.currentChapterId != null &&
-    viewingChapterId.value !== session.currentChapterId,
+    (inMarket.value ||
+      (session.currentChapterId != null &&
+        viewingChapterId.value !== session.currentChapterId)),
 );
+
+const isPreviewMode = computed(() => {
+  if (isViewingMarket.value) {
+    return (
+      !inMarket.value ||
+      (previewMarketHubOnly.value && session.world?.player.map_key !== "market_hub")
+    );
+  }
+  return inMarket.value || otherChapter.value;
+});
 
 const viewingChapter = computed(
   () => regionChapters.value.find((ch) => ch.id === viewingChapterId.value) ?? null,
@@ -534,23 +633,33 @@ const viewingChapter = computed(
 const viewingTaskChapter = computed(() =>
   session.taskChapters.find((ch) => ch.id === viewingChapterId.value),
 );
-const viewingChapterUnlocked = computed(
-  () => viewingChapterId.value == null || session.isChapterUnlocked(viewingChapterId.value),
+const viewingChapterUnlocked = computed(() =>
+  isViewingMarket.value
+    ? marketUnlocked.value
+    : viewingChapterId.value == null || session.isChapterUnlocked(viewingChapterId.value),
 );
 const viewingChapterLockReason = computed(() =>
-  session.chapterLockReason(viewingChapterId.value),
+  isViewingMarket.value
+    ? marketLockedReason.value
+    : session.chapterLockReason(viewingChapterId.value),
 );
 
-const previewMap = computed(() =>
-  otherChapter.value
+const previewMap = computed(() => {
+  if (isViewingMarket.value) {
+    if (inMarket.value && !previewMarketHubOnly.value) {
+      return session.world?.player.map_key ?? "market_hub";
+    }
+    return "market_hub";
+  }
+  return inMarket.value || otherChapter.value
     ? "town_hub"
-    : (session.world?.player.map_key ?? worldConfig.default_spawn.map_key),
-);
-const isOutdoor = computed(() => previewMap.value === "town_hub");
+    : (session.world?.player.map_key ?? worldConfig.default_spawn.map_key);
+});
+const isOutdoor = computed(() => isOutdoorMapKey(previewMap.value));
 
 const previewProceduralSpec = computed(() => {
   if (previewMap.value !== "town_hub") return null;
-  if (!otherChapter.value) {
+  if (!otherChapter.value && !inMarket.value) {
     const cm = session.world?.chapter_map;
     if (cm?.map_mode === "procedural" && cm.map_config) {
       return {
@@ -579,13 +688,15 @@ const previewProceduralSpec = computed(() => {
 });
 
 const viewingTheme = computed<RegionThemeId>(() => {
+  if (isViewingMarket.value) return "fixed_hub";
   if (previewProceduralSpec.value) return previewProceduralSpec.value.config.theme;
   if (viewingChapter.value) return viewingChapter.value.theme;
   return "fixed_hub";
 });
 
 const townCacheKey = computed(() => {
-  if (previewMap.value !== "town_hub") return `indoor:${previewMap.value}`;
+  if (previewMap.value === "market_hub") return "fixed:market_hub";
+  if (!isOutdoorMapKey(previewMap.value)) return `indoor:${previewMap.value}`;
   const spec = previewProceduralSpec.value;
   if (spec) {
     return `proc:${spec.chapterId ?? "none"}:${spec.mapRevision}:${spec.config.theme}:${spec.config.scale_mode}:${spec.config.seed}`;
@@ -638,7 +749,7 @@ const gateStates = computed(() =>
 );
 
 const mainGoal = computed(() =>
-  isOutdoor.value && viewingChapterUnlocked.value
+  isOutdoor.value && !isViewingMarket.value && viewingChapterUnlocked.value
     ? resolveTownMainGoal(viewingTaskChapter.value, session.world, session.trackedQuest)
     : null,
 );
@@ -676,14 +787,22 @@ const selectedTownPlace = computed(
   () => visibleTownPlaces.value.find((p) => p.key === selectedPlaceKey.value) ?? null,
 );
 
-const playerPosition = computed(() =>
-  !otherChapter.value && session.mapPosition?.map_key === previewMap.value
+const playerPosition = computed(() => {
+  if (isViewingMarket.value) {
+    return inMarket.value && session.mapPosition?.map_key === previewMap.value
+      ? session.mapPosition
+      : null;
+  }
+  return !inMarket.value && !otherChapter.value && session.mapPosition?.map_key === previewMap.value
     ? session.mapPosition
-    : null,
-);
+    : null;
+});
 
 // Requirement #3: ZERO procedural theme names in any UI copy
 const townBreadcrumbTitle = computed(() => {
+  if (isViewingMarket.value) {
+    return isOutdoor.value ? "松荫集" : `松荫集 · ${currentWorldMap.value.label}`;
+  }
   const ch = viewingChapter.value;
   if (!isOutdoor.value) {
     const indoorLabel = currentWorldMap.value.label;
@@ -693,6 +812,7 @@ const townBreadcrumbTitle = computed(() => {
 });
 
 const townStarChip = computed(() => {
+  if (isViewingMarket.value) return "";
   const s = viewingChapter.value?.stars;
   if (!s) return "";
   if (s.threshold > 0) return `${s.earned}/${s.threshold} ★`;
@@ -720,7 +840,8 @@ function returnToInitialView() {
   if (props.entryMode === "teleport") {
     openRegionView();
   } else {
-    viewingChapterId.value = session.currentChapterId ?? regionChapters.value[0]?.id ?? null;
+    previewMarketHubOnly.value = false;
+    viewingTarget.value = makeInitialTarget();
     selectedPlaceKey.value = "";
     filter.value = "all";
     if (view.value !== "town") {
@@ -731,8 +852,8 @@ function returnToInitialView() {
 }
 
 watch(
-  () => [props.entryMode, view.value, otherChapter.value] as const,
-  ([mode, currentView, isOther]) => {
+  () => [props.entryMode, view.value, isPreviewMode.value] as const,
+  ([mode, currentView, isPreview]) => {
     if (mode === "teleport") {
       emit(
         "subview-back",
@@ -741,7 +862,7 @@ watch(
     } else {
       emit(
         "subview-back",
-        currentView === "region" || isOther
+        currentView === "region" || isPreview
           ? { label: "当前地图", back: returnToInitialView }
           : null,
       );
@@ -775,15 +896,15 @@ function ensureRegionBake(): RegionBakeState | null {
   const features = sameWorld
     ? moduleRegionBake!.features
     : createRegionFeatures(layout, route, regionChapters.value);
-  const reqB = computeBakingBox(layout.R, Math.round(qW * dpr), Math.round(qH * dpr), dpr);
+  const reqB = computeBakingBox(layout.RWithMarket, Math.round(qW * dpr), Math.round(qH * dpr), dpr);
   const needsRebake = !sameWorld || !coversBox(moduleRegionBake!.B, reqB);
-  const defaultS = pickRegionDefaultStop(layout.R, w, h, dpr);
+  const defaultS = pickRegionDefaultStop(layout.RWithMarket, w, h, dpr);
   const allowedStops = getAllowedRegionStops(defaultS, dpr);
 
   if (needsRebake) {
     const B = sameWorld ? unionBox(moduleRegionBake!.B, reqB) : reqB;
     disposeRegionBake(moduleRegionBake);
-    const field = classifyTerrainGrid(B, layout.R, {
+    const field = classifyTerrainGrid(B, layout.RWithMarket, {
       mode: "region",
       seedHash: layout.seedHash,
       rotDeg: features.rotDeg,
@@ -867,7 +988,7 @@ function ensureRegionBake(): RegionBakeState | null {
   }
 
   const bake = moduleRegionBake!;
-  const statusSig = `${currentChapterId.value ?? "none"}:${currentOrder.value}:${regionChapters.value
+  const statusSig = `${currentChapterId.value ?? "none"}:${currentOrder.value}:${marketUnlocked.value ? 1 : 0}:${inMarket.value ? 1 : 0}:${regionChapters.value
     .map((c) => `${c.id}:${c.unlocked ? 1 : 0}:${c.completed ? 1 : 0}:${c.pendingRetry ? 1 : 0}`)
     .join(",")}`;
   if (bake.statusSig !== statusSig && bake.statusCanvas) {
@@ -880,7 +1001,12 @@ function ensureRegionBake(): RegionBakeState | null {
         bake.layout,
         bake.route,
         regionChapters.value,
-        { currentChapterId: currentChapterId.value, currentOrder: currentOrder.value },
+        {
+          currentChapterId: currentChapterId.value,
+          currentOrder: currentOrder.value,
+          marketUnlocked: marketUnlocked.value,
+          inMarket: inMarket.value,
+        },
         sBuf,
       );
       ctxS.putImageData(imgS, 0, 0);
@@ -901,7 +1027,12 @@ const currentRegionBake = computed(() => {
 const regionDefaultS = computed(() => {
   const bake = currentRegionBake.value;
   if (!bake) return dprState.value >= 1.5 ? 6 : 4;
-  return pickRegionDefaultStop(bake.layout.R, stageWidth.value, stageHeight.value, dprState.value);
+  return pickRegionDefaultStop(
+    bake.layout.RWithMarket,
+    stageWidth.value,
+    stageHeight.value,
+    dprState.value,
+  );
 });
 
 const regionAllowedStops = computed(() =>
@@ -946,8 +1077,27 @@ const zoomLabel = computed(() => {
   return scale < 1 ? `${scale.toFixed(1)}x` : Number.isInteger(scale) ? `${scale}x` : `${scale.toFixed(1)}x`;
 });
 
-// Compute region DOM marker placements
-const regionLabelItems = computed(() => {
+type RegionLabelRenderItem =
+  | {
+      kind: "chapter";
+      key: string;
+      chapter: RegionChapterItem;
+      x: number;
+      y: number;
+      compact: boolean;
+      badgeColor: string;
+    }
+  | {
+      kind: "market";
+      key: "market";
+      x: number;
+      y: number;
+      compact: boolean;
+      badgeColor: string;
+    };
+
+// Compute region DOM marker placements (chapters + detached market island participate together in greedy avoidance)
+const regionLabelItems = computed<RegionLabelRenderItem[]>(() => {
   void camRevision.value;
   const bake = currentRegionBake.value;
   if (!bake || view.value !== "region") return [];
@@ -955,7 +1105,7 @@ const regionLabelItems = computed(() => {
   const devW = Math.round(stageWidth.value * dpr);
   const devH = Math.round(stageHeight.value * dpr);
   const camCopy: RegionCameraState = { ...regionCam.value };
-  const tf = clampRegionCamera(camCopy, bake.layout.R, bake.B, devW, devH);
+  const tf = clampRegionCamera(camCopy, bake.layout.RWithMarket, bake.B, devW, devH);
   const s = camCopy.s;
   const gap = Math.round((10 * s) / dpr) + 4;
   const inputs: LabelPlacementInput[] = [];
@@ -970,14 +1120,14 @@ const regionLabelItems = computed(() => {
     if (ax < -48 || ax > stageWidth.value + 48 || ay < -48 || ay > stageHeight.value + 48) {
       continue;
     }
-    const isCurrent = ch.id === currentChapterId.value;
-    const isSelected = ch.id === regionSelectedId.value;
+    const isCurrent = !inMarket.value && ch.id === currentChapterId.value;
+    const isSelected = regionSelected.value?.kind === "chapter" && regionSelected.value.id === ch.id;
     const nameChars = Math.min(7, ch.shortTitle.length);
     const extraW =
       (isCurrent ? 52 : 0) +
       (!ch.unlocked ? 20 : ch.pendingRetry ? 44 : ch.completed ? 20 : ch.stars?.threshold ? 40 : 0);
     const fullW = Math.round(34 + nameChars * 13 + extraW);
-    const id = String(ch.id);
+    const id = `ch:${ch.id}`;
     byId.set(id, ch);
     inputs.push({
       id,
@@ -994,23 +1144,61 @@ const regionLabelItems = computed(() => {
     });
   }
 
+  if (bake.layout.marketNode) {
+    const mn = bake.layout.marketNode;
+    const ax = (tf.ox + ((mn.x - bake.B.x0) * REGION_TILE + 4) * s) / dpr;
+    const ay = (tf.oy + ((mn.y - bake.B.y0) * REGION_TILE + 4) * s) / dpr;
+    if (ax >= -48 && ax <= stageWidth.value + 48 && ay >= -48 && ay <= stageHeight.value + 48) {
+      const isSelected = regionSelected.value?.kind === "market";
+      const statusW = inMarket.value ? 52 : !marketUnlocked.value ? 104 : 40;
+      const fullW = Math.round(34 + 3 * 13 + statusW);
+      inputs.push({
+        id: "market",
+        ax,
+        ay,
+        w: fullW,
+        h: 26,
+        compactW: 26,
+        compactH: 26,
+        prio: inMarket.value ? 300 : isSelected ? 260 : marketUnlocked.value ? 195 : 135,
+        prefOrder: ["down", "up", "right", "left"],
+        gap: gap + 1,
+        canHide: false,
+      });
+    }
+  }
+
   const { placements } = placeLabelsGreedy(inputs, stageWidth.value, stageHeight.value);
-  const out: {
-    chapter: RegionChapterItem;
-    x: number;
-    y: number;
-    compact: boolean;
-    badgeColor: string;
-  }[] = [];
+  const out: RegionLabelRenderItem[] = [];
 
   for (const inp of inputs) {
     const pl = placements.get(inp.id);
+    if (!pl || !pl.visible) continue;
+    if (inp.id === "market") {
+      out.push({
+        kind: "market",
+        key: "market",
+        x: pl.x,
+        y: pl.y,
+        compact: pl.compact,
+        badgeColor: marketUnlocked.value ? "#c98a3a" : "#9e907b",
+      });
+      continue;
+    }
     const ch = byId.get(inp.id);
-    if (!pl || !pl.visible || !ch) continue;
+    if (!ch) continue;
     const badgeColor = ch.unlocked
       ? (TOWN_THEME_PALETTES[ch.theme] ?? TOWN_THEME_PALETTES.spring_academy).badgeColor
       : "#9e907b";
-    out.push({ chapter: ch, x: pl.x, y: pl.y, compact: pl.compact, badgeColor });
+    out.push({
+      kind: "chapter",
+      key: `ch:${ch.id}`,
+      chapter: ch,
+      x: pl.x,
+      y: pl.y,
+      compact: pl.compact,
+      badgeColor,
+    });
   }
   return out;
 });
@@ -1163,6 +1351,7 @@ const townLabelItems = computed(() => {
 
 function iconBoxStyle(place: TownPlaceItem): { backgroundColor: string; color: string } {
   if (place.kind === "shrine") return { backgroundColor: "#35808b", color: "#fbf5e9" };
+  if (place.kind === "landmark") return { backgroundColor: "#c98a3a", color: "#fbf5e9" };
   if (place.status === "done") return { backgroundColor: "#3a7d52", color: "#fbf5e9" };
   if (place.status === "retry") return { backgroundColor: "#f2b33d", color: "#513b28" };
   if (place.status === "locked") return { backgroundColor: "#8b7e6b", color: "#fbf5e9" };
@@ -1445,7 +1634,7 @@ function renderRegionCanvas(canvas: HTMLCanvasElement) {
 
   if (!bake) return;
 
-  const tf = clampRegionCamera(regionCam.value, bake.layout.R, bake.B, devW, devH);
+  const tf = clampRegionCamera(regionCam.value, bake.layout.RWithMarket, bake.B, devW, devH);
   const waterFrame = !reducedMotion.value && bake.frameBReady && animHalfSec.value === 1 ? 1 : 0;
   const terrainCanvas = waterFrame === 1 ? bake.terrainCanvasB : bake.terrainCanvasA;
   if (terrainCanvas) {
@@ -1464,7 +1653,7 @@ function renderRegionCanvas(canvas: HTMLCanvasElement) {
     tf.oy,
     regionChapters.value,
     {
-      selectedChapterId: regionSelectedId.value,
+      selectedTarget: regionSelected.value,
       animHalfSec: animHalfSec.value,
       reducedMotion: reducedMotion.value,
     },
@@ -1473,13 +1662,15 @@ function renderRegionCanvas(canvas: HTMLCanvasElement) {
   drawTransitionOverlay(ctx);
 }
 
-function buildGateSigForApron(): string {
+function buildGateSigForApron(isolated = false): string {
+  if (isolated) return "isolated";
   const gs = gateStates.value;
   return `${gs.entry.mode}:${gs.entry.passed ? 1 : 0}|${gs.exit.mode}:${gs.exit.passed ? 1 : 0}`;
 }
 
 function ensureTownApronCoversViewport(entry: TownCacheEntry, tf: ReturnType<typeof clampTownCamera>) {
   if (!entry.isOutdoor || !entry.edgeSample || tf.invariantOk) return;
+  const isolated = entry.mapKey === "market_hub";
   const minCss = townAllowedStops.value[0] ?? 8;
   const { Ax, Ay } = computeApronPadding(
     entry.W,
@@ -1488,8 +1679,10 @@ function ensureTownApronCoversViewport(entry: TownCacheEntry, tf: ReturnType<typ
     stageHeight.value,
     Math.min(minCss, townCam.value.cssPerTile),
   );
-  const gateSig = buildGateSigForApron();
-  const gateConfigs = buildGateConfigs(entry.W, entry.H, entry.edgeSample, gateStates.value);
+  const gateSig = buildGateSigForApron(isolated);
+  const gateConfigs = isolated
+    ? []
+    : buildGateConfigs(entry.W, entry.H, entry.edgeSample, gateStates.value);
   const far = bakeFarFieldF({
     W: entry.W,
     H: entry.H,
@@ -1499,6 +1692,7 @@ function ensureTownApronCoversViewport(entry: TownCacheEntry, tf: ReturnType<typ
     Ay,
     gateConfigs,
     seedHash: hashStr(regionSeedStr.value),
+    isolated,
   });
   if (entry.apron?.fCanvas) {
     entry.apron.fCanvas.width = 0;
@@ -1654,7 +1848,11 @@ function updateRoutePreview() {
   routeDots.value = sampleRouteDots(path);
 }
 
-function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
+function scheduleTownApronSlices(
+  entry: TownCacheEntry,
+  loadSeq: number,
+  options: { isolated?: boolean } = {},
+) {
   if (!entry.isOutdoor) {
     if (!entry.indoorFallbackHex) {
       entry.indoorFallbackHex = sampleIndoorFallbackHex(entry.canvas);
@@ -1664,7 +1862,8 @@ function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
     return;
   }
 
-  const gateSig = buildGateSigForApron();
+  const isolated = Boolean(options.isolated);
+  const gateSig = buildGateSigForApron(isolated);
   const minCss = townAllowedStops.value[0] ?? 8;
   const { Ax, Ay } = computeApronPadding(
     entry.W,
@@ -1678,7 +1877,7 @@ function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
   const runSlice1 = () => {
     if (!isTownLoadCurrent(loadSeq) || view.value !== "town" || activeEntry.value !== entry) return;
     if (!entry.edgeSample) {
-      const gatePoints = resolveTownGatePoints(entry.compiled);
+      const gatePoints = isolated ? {} : resolveTownGatePoints(entry.compiled);
       const blockedBitset = entry.compiled?.blocked_b64
         ? decodeBlockedBitset(entry.compiled.blocked_b64, entry.W, entry.H)
         : null;
@@ -1712,7 +1911,9 @@ function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
       entry.apron.Ax < Ax ||
       entry.apron.Ay < Ay;
     if (needsRebuild) {
-      const gateConfigs = buildGateConfigs(entry.W, entry.H, entry.edgeSample, gateStates.value);
+      const gateConfigs = isolated
+        ? []
+        : buildGateConfigs(entry.W, entry.H, entry.edgeSample, gateStates.value);
       const far = bakeFarFieldF({
         W: entry.W,
         H: entry.H,
@@ -1722,6 +1923,7 @@ function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
         Ay,
         gateConfigs,
         seedHash: hashStr(regionSeedStr.value),
+        isolated,
       });
       if (entry.apron?.fCanvas) {
         entry.apron.fCanvas.width = 0;
@@ -1763,6 +1965,7 @@ function scheduleTownApronSlices(entry: TownCacheEntry, loadSeq: number) {
         edgeSample: entry.edgeSample,
         gateConfigs: entry.apron.gateConfigs,
         seedHash: hashStr(regionSeedStr.value),
+        isolated,
       });
       entry.apron.nStrips = near.nStrips;
       entry.apron.signposts = near.signposts;
@@ -1823,7 +2026,7 @@ async function loadActiveTown() {
     let initCx = entry.W * 0.5;
     let initCy = entry.H * 0.5;
 
-    if (pendingLandingGate && entry.isOutdoor) {
+    if (pendingLandingGate && entry.isOutdoor && entry.mapKey === "town_hub") {
       const gp = resolveTownGatePoints(entry.compiled)[pendingLandingGate];
       initCx = gp.spawnX;
       initCy = gp.spawnY;
@@ -1847,7 +2050,7 @@ async function loadActiveTown() {
     camRevision.value++;
     loading.value = false;
     renderCurrentFrame();
-    scheduleTownApronSlices(entry, seq);
+    scheduleTownApronSlices(entry, seq, { isolated: entry.mapKey === "market_hub" });
   } catch (err) {
     if (request !== townRequest || view.value !== "town" || (err instanceof DOMException && err.name === "AbortError")) return;
     loading.value = false;
@@ -1872,8 +2075,8 @@ function openRegionView() {
   loading.value = false;
   loadError.value = "";
   startTransitionSnapshot();
-  if (viewingChapterId.value != null) {
-    regionSelectedId.value = viewingChapterId.value;
+  if (viewingTarget.value) {
+    regionSelected.value = { ...viewingTarget.value };
   }
   view.value = "region";
   ensureRegionBake();
@@ -1886,8 +2089,21 @@ function openTownForChapter(chapterId: number) {
   if (ch && !ch.unlocked) return;
   panAnim = null;
   startTransitionSnapshot();
-  viewingChapterId.value = chapterId;
-  regionSelectedId.value = chapterId;
+  previewMarketHubOnly.value = false;
+  viewingTarget.value = { kind: "chapter", id: chapterId };
+  regionSelected.value = { kind: "chapter", id: chapterId };
+  selectedPlaceKey.value = "";
+  filter.value = "all";
+  view.value = "town";
+}
+
+function openMarketPreview() {
+  if (!marketUnlocked.value) return;
+  panAnim = null;
+  startTransitionSnapshot();
+  previewMarketHubOnly.value = true;
+  viewingTarget.value = { kind: "market" };
+  regionSelected.value = { kind: "market" };
   selectedPlaceKey.value = "";
   filter.value = "all";
   view.value = "town";
@@ -1909,22 +2125,42 @@ function panToRegionChapter(chapterId: number) {
   startCameraPan("region", nd.x * REGION_TILE + 4, nd.y * REGION_TILE + 4);
 }
 
+function panToRegionMarket() {
+  const bake = currentRegionBake.value;
+  if (!bake?.layout.marketNode) return;
+  regionUserPanned = true;
+  startCameraPan(
+    "region",
+    bake.layout.marketNode.x * REGION_TILE + 4,
+    bake.layout.marketNode.y * REGION_TILE + 4,
+  );
+}
+
 function handleToolbarSelectChapter(chapterId: number) {
-  regionSelectedId.value = chapterId;
+  regionSelected.value = { kind: "chapter", id: chapterId };
   panToRegionChapter(chapterId);
 }
 
 function handleSidebarSelectChapter(chapterId: number) {
-  regionSelectedId.value = chapterId;
+  regionSelected.value = { kind: "chapter", id: chapterId };
   panToRegionChapter(chapterId);
 }
 
+function handleSelectMarket() {
+  regionSelected.value = { kind: "market" };
+  panToRegionMarket();
+}
+
 function onRegionMarkerClick(ch: RegionChapterItem) {
-  if (regionSelectedId.value === ch.id && ch.unlocked) {
+  if (
+    regionSelected.value?.kind === "chapter" &&
+    regionSelected.value.id === ch.id &&
+    ch.unlocked
+  ) {
     openTownForChapter(ch.id);
     return;
   }
-  regionSelectedId.value = ch.id;
+  regionSelected.value = { kind: "chapter", id: ch.id };
   panToRegionChapter(ch.id);
 }
 
@@ -1932,9 +2168,50 @@ function onRegionMarkerDblClick(ch: RegionChapterItem) {
   if (ch.unlocked) openTownForChapter(ch.id);
 }
 
-function handleTeleportChapter(chapterId: number) {
+function onRegionMarketClick() {
+  if (regionSelected.value?.kind === "market" && marketUnlocked.value) {
+    openMarketPreview();
+    return;
+  }
+  regionSelected.value = { kind: "market" };
+  panToRegionMarket();
+}
+
+function onRegionMarketDblClick() {
+  if (marketUnlocked.value) {
+    openMarketPreview();
+    return;
+  }
+  regionSelected.value = { kind: "market" };
+  panToRegionMarket();
+}
+
+async function handleEnterMarket() {
+  await enterMarket();
+}
+
+async function handleLeaveMarket() {
+  await leaveMarket();
+}
+
+async function handleEnterMarketAndGo(place: TownPlaceItem) {
+  if (loading.value || marketBusy.value || !marketUnlocked.value) return;
+  const res = await enterMarket();
+  if (!res) return;
+  session.guideTo(place.targetId);
+}
+
+async function handleTeleportChapter(chapterId: number) {
   if (!session.isChapterUnlocked(chapterId)) return;
   const mode = props.entryMode === "teleport" ? "statue" : "map_teleport";
+  if (inMarket.value) {
+    const result = await leaveMarket(chapterId);
+    if (!result) return;
+    if (!result.relocated && result.world.current_chapter_id !== chapterId) {
+      session.teleportToChapter(chapterId, "map_teleport");
+    }
+    return;
+  }
   session.teleportToChapter(chapterId, mode);
 }
 
@@ -1974,8 +2251,26 @@ function locateTownPlace(key: string) {
   }
 }
 
-function handleGoPlace(place: TownPlaceItem) {
+async function handleGoPlace(place: TownPlaceItem) {
   if (loading.value || place.navigationBlock) return;
+  if (isViewingMarket.value) {
+    if (!inMarket.value) {
+      await handleEnterMarketAndGo(place);
+      return;
+    }
+    session.guideTo(place.targetId);
+    return;
+  }
+  if (inMarket.value && viewingChapterId.value != null) {
+    const res = await leaveMarket(viewingChapterId.value);
+    if (!res || res.relocated) return;
+    session.guideTo(
+      res.world.current_chapter_id !== viewingChapterId.value
+        ? { target: place.targetId, chapterId: viewingChapterId.value }
+        : place.targetId,
+    );
+    return;
+  }
   session.guideTo(
     otherChapter.value && viewingChapterId.value != null
       ? { target: place.targetId, chapterId: viewingChapterId.value }
@@ -2030,8 +2325,13 @@ function handleFitAll() {
 
 function handleFocusHere() {
   if (view.value === "region") {
+    if (inMarket.value) {
+      regionSelected.value = { kind: "market" };
+      panToRegionMarket();
+      return;
+    }
     if (currentChapterId.value == null) return;
-    regionSelectedId.value = currentChapterId.value;
+    regionSelected.value = { kind: "chapter", id: currentChapterId.value };
     panToRegionChapter(currentChapterId.value);
   } else if (playerPosition.value) {
     startCameraPan("town", playerPosition.value.tile_x + 0.5, playerPosition.value.tile_y + 0.5);
@@ -2104,7 +2404,7 @@ function hitTestCanvasClick(clientX: number, clientY: number) {
     if (!bake) return;
     const tf = clampRegionCamera(
       { ...regionCam.value },
-      bake.layout.R,
+      bake.layout.RWithMarket,
       bake.B,
       Math.round(stageWidth.value * dpr),
       Math.round(stageHeight.value * dpr),
@@ -2119,6 +2419,16 @@ function hitTestCanvasClick(clientX: number, clientY: number) {
       const ny = (tf.oy + ((nd.y - bake.B.y0) * REGION_TILE + 4) * s) / dpr;
       if (Math.hypot(lx - nx, ly - ny) <= hitR) {
         onRegionMarkerClick(ch);
+        return;
+      }
+    }
+    if (bake.layout.marketNode) {
+      const mn = bake.layout.marketNode;
+      const mx = (tf.ox + ((mn.x - bake.B.x0) * REGION_TILE + 4) * s) / dpr;
+      const my = (tf.oy + ((mn.y - bake.B.y0) * REGION_TILE + 4) * s) / dpr;
+      const marketHitR = Math.max(20, (13 * s) / dpr);
+      if (Math.hypot(lx - mx, ly - my) <= marketHitR) {
+        onRegionMarketClick();
         return;
       }
     }
@@ -2176,7 +2486,7 @@ function onStageDblClick(e: MouseEvent) {
   const dpr = dprState.value;
   const tf = clampRegionCamera(
     { ...regionCam.value },
-    bake.layout.R,
+    bake.layout.RWithMarket,
     bake.B,
     Math.round(stageWidth.value * dpr),
     Math.round(stageHeight.value * dpr),
@@ -2191,6 +2501,16 @@ function onStageDblClick(e: MouseEvent) {
     const ny = (tf.oy + ((nd.y - bake.B.y0) * REGION_TILE + 4) * s) / dpr;
     if (Math.hypot(lx - nx, ly - ny) <= hitR) {
       openTownForChapter(ch.id);
+      return;
+    }
+  }
+  if (bake.layout.marketNode) {
+    const mn = bake.layout.marketNode;
+    const mx = (tf.ox + ((mn.x - bake.B.x0) * REGION_TILE + 4) * s) / dpr;
+    const my = (tf.oy + ((mn.y - bake.B.y0) * REGION_TILE + 4) * s) / dpr;
+    const marketHitR = Math.max(20, (13 * s) / dpr);
+    if (Math.hypot(lx - mx, ly - my) <= marketHitR) {
+      onRegionMarketDblClick();
       return;
     }
   }
@@ -2396,31 +2716,43 @@ function onVisibilityChange() {
 watch(
   () => session.currentChapterId,
   (nextId, prevId) => {
-    if (nextId !== prevId && viewingChapterId.value === prevId) {
-      viewingChapterId.value = nextId ?? regionChapters.value[0]?.id ?? null;
+    if (inMarket.value) return;
+    if (
+      nextId !== prevId &&
+      viewingTarget.value?.kind === "chapter" &&
+      viewingTarget.value.id === prevId
+    ) {
+      const cid = nextId ?? regionChapters.value[0]?.id ?? null;
+      viewingTarget.value = cid != null ? { kind: "chapter", id: cid } : null;
     }
-    if (nextId !== prevId && regionSelectedId.value === prevId) {
-      regionSelectedId.value = nextId ?? regionChapters.value[0]?.id ?? null;
+    if (
+      nextId !== prevId &&
+      regionSelected.value?.kind === "chapter" &&
+      regionSelected.value.id === prevId
+    ) {
+      const cid = nextId ?? regionChapters.value[0]?.id ?? null;
+      regionSelected.value = cid != null ? { kind: "chapter", id: cid } : null;
     }
   },
 );
 
 watch(regionChapters, (list) => {
   if (!list.length) {
-    regionSelectedId.value = null;
+    if (regionSelected.value?.kind === "chapter") regionSelected.value = null;
     return;
   }
-  if (
-    regionSelectedId.value == null ||
-    !list.some((c) => c.id === regionSelectedId.value)
-  ) {
-    regionSelectedId.value = currentChapterId.value ?? list[0]!.id;
+  const fallbackId = currentChapterId.value ?? list[0]!.id;
+  const curSel = regionSelected.value;
+  if (curSel == null || (curSel.kind === "chapter" && !list.some((c) => c.id === curSel.id))) {
+    regionSelected.value = inMarket.value
+      ? { kind: "market" }
+      : { kind: "chapter", id: fallbackId };
   }
-  if (
-    viewingChapterId.value == null ||
-    !list.some((c) => c.id === viewingChapterId.value)
-  ) {
-    viewingChapterId.value = currentChapterId.value ?? list[0]!.id;
+  const curView = viewingTarget.value;
+  if (curView == null || (curView.kind === "chapter" && !list.some((c) => c.id === curView.id))) {
+    viewingTarget.value = inMarket.value
+      ? { kind: "market" }
+      : { kind: "chapter", id: fallbackId };
   }
   if (view.value === "region") {
     ensureRegionBake();
@@ -2428,20 +2760,23 @@ watch(regionChapters, (list) => {
   }
 });
 
-watch([view, townCacheKey, viewingChapterId, cacheOwner], ([nextView], [, , , previousOwner]) => {
-  if (cacheOwner.value !== previousOwner) loadedEntry.value = null;
-  if (nextView === "town") {
-    selectedPlaceKey.value = "";
-    void loadActiveTown();
-  } else {
-    cancelPendingTownLoad();
-    cancelTownIdleSlice();
-    loading.value = false;
-    loadError.value = "";
-    ensureRegionBake();
-    renderCurrentFrame();
-  }
-});
+watch(
+  [view, townCacheKey, viewingTarget, cacheOwner],
+  ([nextView], [, , , previousOwner]) => {
+    if (cacheOwner.value !== previousOwner) loadedEntry.value = null;
+    if (nextView === "town") {
+      selectedPlaceKey.value = "";
+      void loadActiveTown();
+    } else {
+      cancelPendingTownLoad();
+      cancelTownIdleSlice();
+      loading.value = false;
+      loadError.value = "";
+      ensureRegionBake();
+      renderCurrentFrame();
+    }
+  },
+);
 
 watch(filter, () => {
   if (
@@ -2465,7 +2800,7 @@ watch(
 );
 
 watch(
-  () => [regionSelectedId.value, currentChapterId.value],
+  () => [regionSelected.value, currentChapterId.value, marketUnlocked.value, inMarket.value],
   () => {
     if (view.value === "region") {
       ensureRegionBake();

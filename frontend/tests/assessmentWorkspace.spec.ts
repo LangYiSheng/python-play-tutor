@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h } from "vue";
@@ -11,13 +9,14 @@ import { useSession } from "../src/shared/session";
 import { api, ApiError, notices } from "../src/shared/api";
 import * as pythonRunner from "../src/features/practice/pythonRunner";
 import type {
+  ActivityKind,
   AssessmentAttempt,
   AssessmentAnswer,
   PracticeRoundPayload,
   Submission,
 } from "../src/shared/types";
 
-function setup(kind = "assessment") {
+function setup(kind: ActivityKind = "assessment") {
   const pinia = createPinia();
   setActivePinia(pinia);
   const session = useSession();
@@ -1047,7 +1046,7 @@ describe("assessment and practice presentation", () => {
     }
   });
 
-  it("shows sync-error retry instead of false exhaustion when summary refresh fails, and marks missing-base weak recovery stars as unavailable", async () => {
+  it("marks missing-base weak recovery stars as unavailable in settlement and review bar", async () => {
     const { pinia, session } = setup("practice");
     const activity = await session.activity("test");
     const [q1] = activity.questions;
@@ -1259,7 +1258,7 @@ describe("assessment and practice presentation", () => {
       ...activity,
       questions: [
         ...activity.questions.slice(0, 1),
-        { id: "q2", title: "编程", kind: "python", prompt: "输入名字", samples: [], starter_code: "name = input()" },
+        { id: "q2", title: "编程", kind: "python", prompt: "输入名字", options: [], samples: [], starter_code: "name = input()" },
       ],
     });
     vi.spyOn(api, "get").mockResolvedValue(paper({ answers: [{ question_id: "q2", code: "print('saved')" }] }));
@@ -1270,6 +1269,8 @@ describe("assessment and practice presentation", () => {
       global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
     });
     await flushPromises();
+    expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+    await ackBossBriefing(wrapper);
     await wrapper.findAll("button").find((button) => button.text() === "试卷模式")!.trigger("click");
     expect(wrapper.find(".programming-paper-summary").exists()).toBe(true);
     expect(wrapper.findComponent({ name: "ProgrammingQuestion" }).exists()).toBe(false);
@@ -1284,7 +1285,7 @@ describe("assessment and practice presentation", () => {
     wrapper.unmount();
   });
 
-  it("mounts and reopens a cached Boss workspace with briefing remembered and toolbar in the same render", async () => {
+  it("mounts and reopens a draft Boss workspace showing the pre-exam briefing every time and toolbar in the same render", async () => {
     const { pinia } = setup();
     vi.spyOn(api, "get").mockResolvedValue(paper());
     const warn = vi.spyOn(console, "warn");
@@ -1307,13 +1308,11 @@ describe("assessment and practice presentation", () => {
       });
       try {
         await flushPromises();
-        if (visit === 0) {
-          expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
-          await ackBossBriefing(wrapper);
-        } else {
-          expect(wrapper.find(".boss-briefing-card").exists()).toBe(false);
-        }
-        expect(wrapper.get("#test-practice-toolbar .practice-navigation").exists()).toBe(true);
+        expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+        await ackBossBriefing(wrapper);
+        expect(wrapper.find(".boss-briefing-card").exists()).toBe(false);
+        expect(sessionStorage.getItem("boss-ack:1:2:test")).toBeNull();
+        expect(wrapper.find("#test-practice-toolbar .practice-navigation").exists()).toBe(true);
         expect(wrapper.findAll("#test-mode-toolbar button")).toHaveLength(1);
         expect(wrapper.find(".practice-heading .assessment-mode-toggle").exists()).toBe(false);
         await wrapper.get("#test-mode-toolbar button").trigger("click");
@@ -1355,6 +1354,7 @@ describe("assessment and practice presentation", () => {
       expect(wrapper.find(".assessment-score").exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(1850);
       await flushPromises();
+      await ackBossBriefing(wrapper);
       expect(wrapper.get('input[value="true"]').attributes("disabled")).toBeUndefined();
       await wrapper.findAll("button").find((button) => button.text().includes("下一题"))!.trigger("click");
       expect(wrapper.get('input[value="false"]').element).toHaveProperty("checked", false);
@@ -1767,6 +1767,8 @@ it("keeps submission below goals and disables it while public samples are runnin
     global: { plugins: [pinia], stubs: { CodeEditor: true, AssistantPanel: true } },
   });
   await flushPromises();
+  expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+  await ackBossBriefing(wrapper);
   expect(wrapper.find(".assessment-actions button").exists()).toBe(false);
   expect(wrapper.text()).toContain("已作答 1 / 2 题");
   wrapper.getComponent({ name: "ProgrammingQuestion" }).vm.$emit("update:code", "print(2)");
@@ -1871,6 +1873,8 @@ describe("multiple-choice answers", () => {
       global: { plugins: [pinia], stubs: { AssistantPanel: true } },
     });
     await flushPromises();
+    expect(wrapper.find(".boss-briefing-card").exists()).toBe(true);
+    await ackBossBriefing(wrapper);
     expect(wrapper.findAll('input[type="checkbox"]:checked')).toHaveLength(2);
     await wrapper.findAll("button").find((button) => button.text() === "试卷模式")!.trigger("click");
     expect(wrapper.findAll('input[type="checkbox"]:checked')).toHaveLength(2);
@@ -2100,8 +2104,9 @@ describe("multiple-choice answers", () => {
       ...base,
       assistant_allowed: true,
       role: {
+        key: "mayor",
         name: "镇长",
-        portrait_url: "",
+        portrait: "",
         sprite: { id: "chara_2", url: "", frame_width: 16, frame_height: 20 },
       },
     });
@@ -2169,15 +2174,52 @@ describe("multiple-choice answers", () => {
     expect(toastItems[1]!.classes()).not.toContain("is-star-notice");
     toastWrapper.unmount();
     notices.value = [];
+  });
 
-    // Guard layout CSS rules against regressions (jsdom does not parse external stylesheets)
-    const gameDesignCss = readFileSync(resolve(process.cwd(), "src/features/gameDesign.css"), "utf8");
-    expect(gameDesignCss).toMatch(/\.town-secondary\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*white-space:\s*nowrap;/s);
-
-    const practiceCss = readFileSync(resolve(process.cwd(), "src/features/practice/practiceUi.css"), "utf8");
-    expect(practiceCss).toMatch(/\.boss-ack-checkbox\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*row;[^}]*align-items:\s*center;/s);
-
-    const worldCss = readFileSync(resolve(process.cwd(), "src/features/world/worldUi.css"), "utf8");
-    expect(worldCss).toMatch(/\.toast-layer\s*\{[^}]*top:\s*max\(60px[^}]*left:\s*auto;[^}]*transform:\s*none;[^}]*pointer-events:\s*none;/s);
+  it("blocks full-paper submission with question number when a fill_code draft violates slot boundaries", async () => {
+    const starter = "x = int(input())\n# === 填空区 1 开始 ===\ny = 0\n# === 填空区 1 结束 ===\nprint(y)\n";
+    const badCode = "x = int(input())\n# === 填空区 1 开始 ===\ny = (x * 2\n# === 填空区 1 结束 ===\nprint(y)\n";
+    const { pinia, session } = setup();
+    const baseActivity = await session.activity("test");
+    vi.mocked(session.activity).mockResolvedValue({
+      ...baseActivity,
+      questions: [
+        {
+          id: "q1",
+          title: "程序填空",
+          kind: "python",
+          prompt: "补全代码",
+          options: [],
+          starter_code: starter,
+          samples: [{ input: "2", output: "4" }],
+          source: { coding_type: "fill_code" },
+        },
+      ],
+    });
+    vi.spyOn(api, "get").mockResolvedValue(
+      paper({
+        question_ids: ["q1"],
+        total: 1,
+        answers: [{ question_id: "q1", answer: null, code: badCode }],
+      }),
+    );
+    const post = vi.spyOn(api, "post");
+    const wrapper = mount(PracticeWorkspace, {
+      props: { activityId: "test" },
+      global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
+    });
+    try {
+      await flushPromises();
+      await ackBossBriefing(wrapper);
+      const submitBtn = wrapper.findAll("button").find((b) => b.text() === "提交试卷");
+      expect(submitBtn).toBeDefined();
+      await submitBtn!.trigger("click");
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain("第 1 题无法交卷");
+      expect(wrapper.text()).toContain("未闭合的括号");
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

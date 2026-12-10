@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -26,7 +26,7 @@ def visible_query(model: Any, instance_id: int, user: User) -> Any:
 
 def authoring_chapter(db: Session, user: User, chapter_id: int, instance_id: int) -> Chapter:
     """Resolve one chapter inside instance_id and enforce teacher authoring access."""
-    chapter = require_scope(db.get(Chapter, chapter_id), instance_id)
+    chapter = cast(Chapter, require_scope(db.get(Chapter, chapter_id), instance_id))
     if user.role != "admin" and chapter.owner_id not in {None, user.id}:
         raise HTTPException(403, "无权使用其他教师的私有章节")
     return chapter

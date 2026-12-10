@@ -377,6 +377,7 @@ export async function travelChapter(
     scene.transitioning = false;
     state.pressed.clear();
     if (!state.destroyed) {
+      scene.flushPendingVisualSync?.();
       callbacks.traveling?.(false);
       scene.refreshHint();
       scene.emitLabels(true);

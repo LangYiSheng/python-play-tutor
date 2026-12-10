@@ -41,13 +41,13 @@ export function UploadPreview({ courseId, files, title, chapters }: {
     {result && <div className="max-h-52 overflow-auto">
       <table className="w-full table-fixed text-left text-xs">
         <thead><tr className="border-b"><th scope="col">文件</th><th scope="col">归入章节</th><th scope="col">资料名称</th></tr></thead>
-        <tbody>{result.items.map(({ filename, title: material, chapter }, i) =>
+        <tbody>{(Array.isArray(result.items) ? result.items : []).map(({ filename, title: material, chapter }, i) =>
           <tr key={i} className="border-b align-top [&>td]:break-words [&>td]:py-2 [&>td]:pr-2">
             <td>{filename}</td>
             <td>{selected || (chapter ? `第 ${chapter.order_index} 章 · ${chapter.title}${chapter.new ? "（新建）" : ""}` : "未归类")}</td>
             <td>{material}</td>
           </tr>)}
-          {result.skipped.map((row, i) => <tr key={`skip-${i}`}><td className="break-words py-2">{row.filename}</td><td colSpan={2}>跳过 · {row.reason}</td></tr>)}
+          {(Array.isArray(result.skipped) ? result.skipped : []).map((row, i) => <tr key={`skip-${i}`}><td className="break-words py-2">{row.filename}</td><td colSpan={2}>跳过 · {row.reason}</td></tr>)}
         </tbody>
       </table>
     </div>}

@@ -18,7 +18,8 @@ from sqlalchemy import create_engine, event, inspect, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
-from app import assistant, auth, config, main as app_main, practice, student_accounts
+from app import assistant, auth, config, main as app_main, platform_roles, practice, student_accounts
+from app.platform_roles import PlatformRole
 from app.classrooms import service as classroom_service
 from app.classrooms.contracts import JoinInput
 from app.db import Base, build_engine, get_db
@@ -28,7 +29,8 @@ from app.models import Activity, ChapterRelease, Classroom, Membership, Question
 from conftest import bind_test_course, make_question, stage_server_submission
 from course_fixtures import empty_course
 from fixture_seed import seed
-from test_curriculum_migration import migrate, sqlite_engine
+from migration_helpers import migrate, sqlite_engine
+from datetime import UTC
 
 
 def test_alembic_high_concurrency_indexes_and_check(tmp_path):
@@ -829,15 +831,112 @@ def test_nginx_static_asset_immutable_cache_preserves_api_streaming_and_unhashed
     assert "proxy_buffering off;" in upload_batch_block
     assert "proxy_request_buffering off;" in upload_batch_block
 
-    for unhashed in ("location ^~ /assets/maps/", "location ^~ /assets/pixel/", "location = /index.html", "location = /teacher/index.html"):
+    for unhashed in ("location = /index.html", "location = /teacher/index.html"):
         block = _nginx_location_block(conf, unhashed)
         assert 'Cache-Control "no-cache"' in block
         assert "immutable" not in block
 
-    for hashed in ("location /teacher/assets/", "location /assets/", "location ~ ^/assets/.*\\.mjs$"):
+    for location_header, var_name in (
+        ("location ^~ /assets/maps/", "$map_asset_cache_control"),
+        ("location ^~ /assets/pixel/", "$pixel_asset_cache_control"),
+    ):
+        map_block = _nginx_location_block(conf, f"map $arg_v {var_name}")
+        assert '"" "no-cache";' in map_block
+        assert 'default "public, max-age=31536000, immutable";' in map_block
+        block = _nginx_location_block(conf, location_header)
+        assert "gzip_static on;" in block
+        assert f"add_header Cache-Control {var_name} always;" in block
+        assert "immutable" not in block
+
+    for hashed in ("location ^~ /python-runtime/", "location /teacher/assets/", "location /assets/", "location ~ ^/assets/.*\\.mjs$"):
         block = _nginx_location_block(conf, hashed)
         assert "gzip_static on;" in block
         assert 'Cache-Control "public, max-age=31536000, immutable"' in block
+
+
+def test_platform_role_resolves_legacy_builtin_png_portrait_to_live_webp_and_preserves_custom(db):
+    live_characters = json.loads(
+        (Path(__file__).resolve().parents[2] / "shared" / "world" / "characters.json").read_text(encoding="utf-8")
+    )
+    expected_professor = next(item for item in live_characters if item["id"] == "builtin:portrait:professor")
+    assert expected_professor["url"].endswith(".webp")
+
+    db.merge(
+        PlatformRole(
+            key="professor",
+            revision=3,
+            configuration={
+                "name": "老教授",
+                "persona": "循循善诱",
+                "portrait": {
+                    "id": "builtin:portrait:professor",
+                    "kind": "portrait",
+                    "name": "教授",
+                    "url": "/assets/pixel/portraits/galgame/professor.png",
+                },
+                "sprite": {
+                    "id": "builtin:sprite:chara_24",
+                    "kind": "sprite",
+                    "name": "像素角色 24",
+                    "url": "/assets/pixel/sprites/super-retro-world/characters/chara_24.png",
+                    "frame_width": 16,
+                    "frame_height": 20,
+                },
+            },
+        )
+    )
+    custom_portrait = {
+        "kind": "portrait",
+        "id": "custom",
+        "name": "自定义图片",
+        "url": "/api/teaching-roles/librarian/image/portrait?v=2",
+    }
+    db.merge(
+        PlatformRole(
+            key="librarian",
+            revision=2,
+            configuration={
+                "name": "图书管理员",
+                "persona": "护书馆长",
+                "portrait": custom_portrait,
+            },
+        )
+    )
+    db.commit()
+
+    prof = platform_roles.role(db, "professor")
+    assert prof.name == "老教授"
+    assert prof.revision == 3
+    assert prof.portrait == expected_professor
+    assert prof.portrait["url"].endswith(".webp")
+    assert prof.presentation()["portrait"] == expected_professor["url"]
+
+    built_prof = platform_roles._build_role("professor", db.get(PlatformRole, "professor"))
+    assert built_prof.portrait == expected_professor
+
+    lib = platform_roles.role(db, "librarian")
+    assert lib.portrait == custom_portrait
+    assert lib.presentation()["portrait"] == "/api/teaching-roles/librarian/image/portrait?v=2"
+
+    all_roles = {item.key: item for item in platform_roles.roles(db)}
+    assert all_roles["professor"].portrait == expected_professor
+    assert all_roles["librarian"].portrait == custom_portrait
+
+    # Unknown retired builtin id falls back to the stored descriptor without raising.
+    retired_row = PlatformRole(
+        key="coach",
+        revision=1,
+        configuration={
+            "portrait": {
+                "id": "builtin:portrait:retired_legacy",
+                "kind": "portrait",
+                "name": "旧立绘",
+                "url": "/assets/pixel/portraits/galgame/retired_legacy.png",
+            }
+        },
+    )
+    built_coach = platform_roles._build_role("coach", retired_row)
+    assert built_coach.portrait["url"] == "/assets/pixel/portraits/galgame/retired_legacy.png"
 
 
 def test_foreign_keys_on_python_staging_batch_and_rollback(tmp_path):
@@ -1000,7 +1099,7 @@ def test_worker_restart_preserves_live_api_stream_and_authoritative_interrupted_
     client, db, student, teacher, classroom, monkeypatch
 ):
     """P0-2 & P1-3/4/5: Worker restart only reclaims stale orphans; already-interrupted call never emits done/complete."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
     monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
@@ -1022,7 +1121,7 @@ def test_worker_restart_preserves_live_api_stream_and_authoritative_interrupted_
         session_id=other_session.id,
         status="running",
         reserved_tokens=77,
-        created_at=datetime.now(timezone.utc) - timedelta(minutes=10),
+        created_at=datetime.now(UTC) - timedelta(minutes=10),
     )
     db.add(stale_orphan)
     db.commit()
@@ -1450,7 +1549,7 @@ def test_assistant_deadline_persisted_survives_timeout_shrink_and_unifies_sse_te
     client, db, student, teacher, classroom, monkeypatch
 ):
     """P0-2: trace['deadline_at'] protects active calls when timeout_seconds shrinks; SSE emits single authoritative terminal status."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     monkeypatch.setenv("REBORN_AI_API_KEY", "test-only")
     monkeypatch.setenv("REBORN_AI_MODEL", "test-only")
@@ -1475,7 +1574,7 @@ def test_assistant_deadline_persisted_survives_timeout_shrink_and_unifies_sse_te
     student_user = db.get(User, student["id"])
     long_call = assistant.reserve_call(db, student_user, db.get(AssistantSession, sid_long), client_id="long-deadline-req")
     assert "deadline_at" in long_call.trace
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     long_call.created_at = now_utc - timedelta(seconds=60)
     long_call.trace = {**long_call.trace, "deadline_at": (now_utc + timedelta(seconds=150)).isoformat()}
 

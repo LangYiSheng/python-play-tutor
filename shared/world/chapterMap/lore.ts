@@ -1,3 +1,4 @@
+/* eslint-disable-next-line @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 /**
  * themes.js — 5 套章节地貌主题、可变尺幅规格与 Python 章节教学语境元数据

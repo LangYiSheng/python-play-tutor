@@ -35,7 +35,10 @@
           </template>
         </GamePanelHeader>
         <main ref="content" class="chapter-main-body town-content library-content" :aria-busy="loading">
-          <div class="town-toolbar library-toolbar">
+          <div
+            class="town-toolbar library-toolbar"
+            :data-tutorial-target="props.scope === 'all' ? 'library-overview-bar' : undefined"
+          >
             <div class="library-search">
               <GameIcon name="search" class="library-search-icon" />
               <input v-model="query" type="search" aria-label="搜索资料" placeholder="搜索资料名称或章节" autocomplete="off" @input="resetScroll"/>
@@ -61,6 +64,7 @@
                   <ChapterContentCard
                     v-for="material in group.courseware"
                     :key="material.id"
+                    :data-tutorial-target="isFirstMaterialCard(group.id, material.id) ? 'library-first-material' : undefined"
                     :title="material.title"
                     icon="book"
                     :badge="coursewareBadge(group.tasks.get(material.id), material)"
@@ -70,7 +74,7 @@
                     :max-stars="group.tasks.get(material.id)?.max_stars ?? 3"
                     :progress="cardProgress(material, group.tasks.get(material.id))"
                     :disabled="material.status !== 'ready'"
-                    :action="material.status === 'ready' ? '阅读' : material.status === 'failed' ? '处理失败' : '处理中'"
+                    :action="materialActionLabel(material)"
                     @click="open(material, group.id)"
                   >
                     {{ kindLabels[material.kind] ?? '课程课件' }}<template v-if="group.tasks.has(material.id)"> · {{ taskProgress(group.tasks.get(material.id)!) }}</template>
@@ -94,12 +98,13 @@
                   <ChapterContentCard
                     v-for="material in group.references"
                     :key="material.id"
+                    :data-tutorial-target="isFirstMaterialCard(group.id, material.id) ? 'library-first-material' : undefined"
                     :title="material.title"
                     :icon="material.kind === 'video' ? 'video' : 'book'"
                     badge="参考资料"
                     badge-tone="reference"
                     :disabled="material.status !== 'ready'"
-                    :action="material.status === 'ready' ? (material.kind === 'video' ? '观看' : '阅读') : material.status === 'failed' ? '处理失败' : '处理中'"
+                    :action="materialActionLabel(material, true)"
                     @click="open(material, group.id)"
                   >
                     {{ kindLabels[material.kind] ?? '参考资料' }}<template v-if="duration(material)"> · {{ duration(material) }}</template> · 不计星
@@ -112,6 +117,21 @@
         </main>
       </section>
     </div>
+    <TutorialSpotlight
+      module-id="library_overview"
+      target='[data-tutorial-target="library-overview-bar"]'
+      placement="bottom"
+      action-label="知道了"
+      :active="Boolean(props.scope === 'all' && !loading && !error)"
+    />
+    <TutorialSpotlight
+      module-id="library_pick"
+      target='[data-tutorial-target="library-first-material"]'
+      placement="bottom"
+      action-label="知道了"
+      :complete-on-target-click="true"
+      :active="Boolean(!loading && !error && firstMaterialTarget)"
+    />
   </section>
 </template>
 <script setup lang="ts">
@@ -128,16 +148,35 @@ import {
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { api, isAbortError, withGetSignal } from "../shared/api";
+import { assertNever } from "../shared/assertNever";
 import { useSession } from "../shared/session";
-import type { Material } from "../shared/types";
+import { useTutorialGuide } from "../shared/tutorialGuide";
+import type { Material, MaterialKind } from "../shared/types";
+import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
 
 type ChapterSelection = "all" | number;
 interface SavedView { query?: string; chapter?: ChapterSelection; scroll?: number; }
 const props = defineProps<{ scope?: "all" | "chapter"; chapterId?: number }>();
-const session = useSession(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
+const session = useSession(), tutorialGuide = useTutorialGuide(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
 const query = ref(""), chapter = ref<ChapterSelection>("all");
-const kindLabels: Record<string, string> = { text: "参考文本", pdf: "PDF 课件", presentation: "演示课件", video: "参考视频" };
+const kindLabels: Record<MaterialKind, string> = { text: "参考文本", pdf: "PDF 课件", presentation: "演示课件", video: "参考视频" };
 let ownerKey = "", generation = 0, disposed = false, scrollPosition = 0, loadController: AbortController | undefined;
+
+function materialActionLabel(material: Material, isReference = false): string {
+  switch (material.status) {
+    case "ready":
+      return isReference && material.kind === "video" ? "观看" : "阅读";
+    case "failed":
+      return "处理失败";
+    case "missing":
+      return "资料不可用";
+    case "queued":
+    case "processing":
+      return "处理中";
+    default:
+      return assertNever(material.status);
+  }
+}
 
 function isReferenceMaterial(material: Material, task?: ChapterTask): boolean {
   if (material.kind === "video" || material.kind === "text") return true;
@@ -247,6 +286,31 @@ const filteredChapters = computed(() =>
     .filter(group => group.materials.length),
 );
 const filteredCount = computed(() => new Set(filteredChapters.value.flatMap(group => group.materials.map(material => material.id))).size);
+const firstMaterialTarget = computed<{ chapterId: number; materialId: number } | null>(() => {
+  for (const group of filteredChapters.value) {
+    const candidate =
+      group.courseware.find((m) => m.status === "ready") ?? group.courseware[0];
+    if (candidate) {
+      return { chapterId: group.id, materialId: candidate.id };
+    }
+  }
+  if (query.value.trim()) {
+    for (const group of filteredChapters.value) {
+      const candidate =
+        group.references.find((m) => m.status === "ready") ?? group.references[0];
+      if (candidate) {
+        return { chapterId: group.id, materialId: candidate.id };
+      }
+    }
+  }
+  return null;
+});
+function isFirstMaterialCard(chapterId: number, materialId: number): boolean {
+  return (
+    firstMaterialTarget.value?.chapterId === chapterId &&
+    firstMaterialTarget.value?.materialId === materialId
+  );
+}
 function duration(material: Material) {
   const seconds = material.duration_seconds;
   if (material.kind !== "video" || typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return "";
@@ -264,7 +328,13 @@ function saveView() {
 function resetScroll() { scrollPosition = 0; if (content.value) content.value.scrollTop = 0; }
 function selectChapter(id: ChapterSelection) { chapter.value = id; resetScroll(); }
 function clearFilters() { query.value = ""; chapter.value = "all"; resetScroll(); }
-function open(material: Material, chapterId: number) { saveView(); session.navigate({ kind: "material", material_id: material.id, chapter_id: chapterId }); }
+function open(material: Material, chapterId: number) {
+  if (tutorialGuide.activeModuleId === "library_pick") {
+    tutorialGuide.completeModule("library_pick");
+  }
+  saveView();
+  session.navigate({ kind: "material", material_id: material.id, chapter_id: chapterId });
+}
 watch([query, chapter], saveView, { flush: "post" });
 watch(chapters, (list) => {
   if (!loading.value && chapter.value !== "all" && !list.some((item) => item.id === chapter.value)) {

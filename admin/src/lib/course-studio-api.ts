@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, download, errorMessage, fileBlob } from "@/lib/api";
 import { useVisibilityPoll } from "@/lib/use-visibility-poll";
 import type { PracticeGoal, QuestionUsageFields } from "@/lib/types";
+import type { CodingUsage } from "../../../shared/codingQuestions";
 
 export type ScriptStylePreset = "natural" | "concise" | "conversational";
 
@@ -67,18 +68,27 @@ export interface KnowledgeOverview {
   chapters: KnowledgeChapter[];
 }
 
+export type CourseStudioJobKind =
+  | "knowledge_extract"
+  | "exercises_generate"
+  | "coding_exercises_generate"
+  | "exam_fill_gaps"
+  | "video_export";
+
+export type CourseStudioJobStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
 export interface CourseStudioJob {
   id: string;
   course_instance_id: number;
-  kind:
-    | "knowledge_extract"
-    | "exercises_generate"
-    | "coding_exercises_generate"
-    | "exam_fill_gaps"
-    | "video_export"
-    | string;
+  kind: CourseStudioJobKind;
   scope_key: string;
-  status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted" | string;
+  status: CourseStudioJobStatus;
   progress: { done: number; total: number; message: string };
   result: Record<string, unknown> | null;
   error: string;
@@ -109,7 +119,7 @@ export interface ExerciseGeneratePayload {
 }
 
 export type CodingExerciseDifficulty = "balanced" | "易" | "中" | "难";
-export type CodingExerciseUsage = "both" | "practice" | "assessment";
+export type CodingExerciseUsage = CodingUsage;
 
 export interface CodingExerciseGeneratePayload {
   material_id?: number;
@@ -422,6 +432,7 @@ export interface CourseVideoItem {
   total_pages: number;
   playable_pages: number;
   accepted_pages: number;
+  inserted_exercise_count?: number;
   estimated_seconds: number;
   size_bytes: number;
   export: VideoExportInfo | null;

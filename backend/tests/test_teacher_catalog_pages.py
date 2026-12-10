@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from sqlalchemy import event, insert, select
 
@@ -15,7 +15,7 @@ def test_large_class_catalogues_page_before_loading_details(client, db, teacher,
     db.execute(insert(QuestionChapter), [{"chapter_id": chapter.id, "question_id": q["id"]} for q in questions])
     db.execute(insert(KnowledgePoint), [{**common, "chapter_id": chapter.id, "title": f"目录样例{i}"}
                                        for i in range(10000)])
-    removed = datetime.now(timezone.utc)
+    removed = datetime.now(UTC)
     db.get(Question, "bulk-0000").deleted_at = removed
     db.scalar(select(KnowledgePoint).where(KnowledgePoint.title == "目录样例0")).deleted_at = removed
     db.commit()
@@ -56,6 +56,10 @@ def test_large_class_catalogues_page_before_loading_details(client, db, teacher,
             "difficulty",
             "coding_type",
             "usage",
+            "usages",
+            "used_in_assessment",
+            "used_in_inserted_page",
+            "used_in_practice",
             "created_at",
         }
         assert get(f"questions/{row['id']}")["prompt"] == "100% Python"

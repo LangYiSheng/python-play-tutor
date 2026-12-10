@@ -884,6 +884,9 @@ def main():
         newline='\n',
     )
     emit_runtime_manifest(manifest, compute_asset_version())
+    # Rebuild packed runtime atlases and refresh full-scope SRW_ASSET_VERSION.
+    import build_world_atlases  # noqa: PLC0415
+    build_world_atlases.main()
 
     print(
         f'已生成绘本调色图集 {atlas_w}x{atlas_h} ({len(entries_raw)} 格), '

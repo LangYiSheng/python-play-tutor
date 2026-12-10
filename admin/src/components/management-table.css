@@ -13,6 +13,7 @@
 .main-content .surface:has(> .management-list), .main-content div.rounded-lg.border:has(> .management-list) { border:0; padding:0; overflow:visible; }
 .surface:has(> .management-list) > .toolbar { border:0; padding:0; gap:12px; margin-bottom:16px; }
 .main-content .pager { border:0; padding-inline:0; }
+.main-content :is(.surface, .rounded-lg.border, .rounded-xl.border, .management-frame) > .pager { border-top:1px solid var(--border); padding:12px 16px; }
 
 .range-calendar { width:max-content; max-width:calc(100vw - 16px); max-height:var(--available-height); overflow:auto; }
 

@@ -259,6 +259,39 @@
   color: #fbf5e9;
 }
 
+.map-workspace .idx-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: #cbb99a;
+  flex-shrink: 0;
+}
+
+.map-workspace .idx-pill--market {
+  border-color: #c98a3a;
+  background: #f6ead0;
+  color: #7a4c14;
+  font-family: inherit;
+}
+
+.map-workspace .idx-pill--market.is-selected {
+  border-color: #9e6318;
+  background: #f0d7a3;
+  color: #513b28;
+}
+
+.map-workspace .idx-pill--market.is-current {
+  background: #1f4a3d;
+  border-color: #e6be76;
+  color: #fbf5e9;
+}
+
+.map-workspace .idx-pill--market.is-locked {
+  background: #e3dacb;
+  border-color: #c5b8a4;
+  color: #8a7a66;
+}
+
 /* Zoom & Action Toolbar Controls */
 .map-workspace .zoom-group {
   display: inline-flex;
@@ -415,6 +448,40 @@
   color: #7d6b58;
 }
 
+.map-workspace .region-marker--market {
+  border-color: #c98a3a;
+  background: #fcf4e2;
+  color: #513b28;
+}
+
+.map-workspace .region-marker--market.is-selected {
+  border-color: #9e6318;
+  background: #f7e6bf;
+}
+
+.map-workspace .region-marker--market.is-current {
+  background: #1f4a3d;
+  border-color: #e6be76;
+  color: #fbf5e9;
+}
+
+.map-workspace .region-marker--market.is-locked {
+  background: #efe7d8;
+  border-color: #c9bba3;
+  color: #7d6b58;
+}
+
+.map-workspace .rm-num--market {
+  font-family: inherit;
+  font-size: 0.74rem;
+}
+
+.map-workspace .rm-market-tag {
+  font-family: inherit;
+  font-weight: 600;
+  color: #8a5615;
+}
+
 .map-workspace .rm-num {
   display: inline-flex;
   align-items: center;
@@ -497,6 +564,11 @@
 .map-workspace .town-marker-t1.is-shrine {
   background: #1d4f57;
   border-color: #0e2e33;
+}
+
+.map-workspace .town-marker-t1.is-landmark {
+  background: #3d4f3c;
+  border-color: #263526;
 }
 
 .map-workspace .town-marker-t1.is-icon-only {
@@ -893,6 +965,58 @@
   gap: 5px;
 }
 
+/* Market Return Bar at top of TownSidebar when inside 松荫集 */
+.map-workspace .market-return-card {
+  margin: 10px 10px 0;
+  padding: 9px 10px;
+  border: 1px solid #c98a3a;
+  border-radius: 8px;
+  background: #fcf4e1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.map-workspace .market-return-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.map-workspace .market-return-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--game-forest, #284b43);
+}
+
+.map-workspace .market-return-eyebrow > .game-icon {
+  width: 13px;
+  height: 13px;
+  color: #b87320;
+}
+
+.map-workspace .market-return-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f0dfb9;
+  color: #7a4c14;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.map-workspace .market-return-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
 /* Filters */
 .map-workspace .map-filters {
   align-self: stretch;
@@ -1020,6 +1144,44 @@
 .map-workspace .ch-status-icon.is-amber { color: #c27d12; }
 .map-workspace .ch-status-icon.is-locked { color: #8a7a66; }
 .map-workspace .ch-status-icon.is-open { color: #3f8384; }
+.map-workspace .ch-status-icon.is-market { color: #b87320; }
+
+.map-workspace .sidebar-list-divider {
+  margin-top: 4px;
+  padding: 6px 2px 1px;
+  border-top: 1px solid #e2d4b9;
+  color: var(--game-muted, #7c6b55);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.map-workspace .chapter-row--market {
+  border-color: #d7b880;
+  background: #fdf7e9;
+}
+
+.map-workspace .chapter-row--market.is-selected {
+  border-color: #b87320;
+  background: #f8ebd0;
+}
+
+.map-workspace .chapter-row--market.is-locked {
+  border-color: var(--map-border);
+  background: #f1eadc;
+}
+
+.map-workspace .ch-pill--market {
+  border-color: #d7b880;
+  background: #f5e6c5;
+  color: #7a4c14;
+}
+
+.map-workspace .market-row-badge {
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #8a5615;
+}
 
 .map-workspace .ch-pill {
   display: inline-flex;
@@ -1216,6 +1378,91 @@
   background: #e6dfd1;
   border-color: #c2b59e;
   color: #7d6b58;
+}
+
+.map-workspace .detail-tag.is-market {
+  background: #f5e6c5;
+  border-color: #d4a65a;
+  color: #7a4c14;
+}
+
+.map-workspace .market-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-workspace .market-lantern-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #c98a3a;
+  border-radius: 6px;
+  background: #f3e2bf;
+  color: #8f5414;
+  flex-shrink: 0;
+}
+
+.map-workspace .market-lantern-badge.is-current {
+  border-color: #284b43;
+  background: #1f4a3d;
+  color: #f8ecc8;
+}
+
+.map-workspace .market-lantern-badge.is-locked {
+  border-color: #c2b59e;
+  background: #e6dfd1;
+  color: #7d6b58;
+}
+
+.map-workspace .market-lantern-badge > .game-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.map-workspace .market-detail-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.map-workspace .market-detail-sub {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #8a5615;
+}
+
+.map-workspace .market-facility-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.map-workspace .market-facility-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 4px;
+  border: 1px solid #dfcca8;
+  border-radius: 6px;
+  background: var(--game-paper-raised, #fffaf0);
+  color: var(--game-ink, #513b28);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-workspace .market-facility-cell > .game-icon {
+  width: 12px;
+  height: 12px;
+  color: #9e651c;
+  flex-shrink: 0;
 }
 
 .map-workspace .region-progress-block {

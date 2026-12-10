@@ -11,7 +11,7 @@ import os
 import threading
 import time
 import weakref
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -187,7 +187,7 @@ def reserve_call(
     db.scalar(select(Classroom).where(Classroom.id == session.classroom_id).with_for_update())
     config = configuration(db, include_key=False)
     effective_timeout = _effective_timeout_seconds(config) if timeout_seconds is None else int(timeout_seconds)
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     active_rows = db.execute(
         select(AssistantCall.id, AssistantCall.created_at, AssistantCall.trace).where(
             AssistantCall.user_id == user.id,
@@ -747,7 +747,7 @@ def recover_interrupted_calls(*, stale_only: bool = False) -> int:
         if stale_only:
             cfg = configuration(db, include_key=False)
             effective_timeout = _effective_timeout_seconds(cfg)
-            now_utc = datetime.now(timezone.utc)
+            now_utc = datetime.now(UTC)
             active_rows = db.execute(
                 select(AssistantCall.id, AssistantCall.created_at, AssistantCall.trace).where(
                     AssistantCall.status.in_(["running", "cancel_requested"])

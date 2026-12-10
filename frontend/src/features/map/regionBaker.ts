@@ -19,6 +19,7 @@ import { TILE_ID } from "./tilesetC";
 import type { TerrainFieldResult } from "./terrainField";
 import type {
   LayoutNode,
+  MapTarget,
   RegionCameraState,
   RegionChapterItem,
   RegionLayout,
@@ -141,6 +142,31 @@ function drawChamferedBox(
   }
 }
 
+function drawOctagonalBox(
+  buf: Uint32Array,
+  pw: number,
+  ph: number,
+  cx: number,
+  cy: number,
+  size: number,
+  chamfer: number,
+  fill: number,
+  border: number,
+): void {
+  const half = (size - 1) >> 1;
+  const maxSum = 2 * half - chamfer;
+  for (let dy = -half; dy <= half; dy++) {
+    const ady = Math.abs(dy);
+    for (let dx = -half; dx <= half; dx++) {
+      const adx = Math.abs(dx);
+      const sum = adx + ady;
+      if (sum > maxSum) continue;
+      const onEdge = adx === half || ady === half || sum === maxSum;
+      setPx(buf, pw, ph, cx + dx, cy + dy, onEdge ? border : fill);
+    }
+  }
+}
+
 function drawSmallCumulusCloud(
   buf: Uint32Array,
   pw: number,
@@ -183,6 +209,8 @@ export function bakeRegionStatusLayer(
   stateInfo: {
     currentChapterId: number | null;
     currentOrder: number;
+    marketUnlocked?: boolean;
+    inMarket?: boolean;
   },
   statusBuf: Uint32Array,
   overrideNodes?: readonly LayoutNode[],
@@ -242,7 +270,7 @@ export function bakeRegionStatusLayer(
     if (!ch) continue;
     const cx = Math.round((nd.x - B.x0) * REGION_TILE + 4);
     const cy = Math.round((nd.y - B.y0) * REGION_TILE + 4);
-    const isCurrent = ch.id === stateInfo.currentChapterId;
+    const isCurrent = !stateInfo.inMarket && ch.id === stateInfo.currentChapterId;
 
     if (!ch.unlocked) {
       drawSmallCumulusCloud(statusBuf, pw, ph, cx, cy, 0);
@@ -283,6 +311,62 @@ export function bakeRegionStatusLayer(
       fillRectPx(statusBuf, pw, ph, sx, sy, 3, 3, U32.gold);
     }
   }
+
+  // Detached market island node: 4px-chamfer 17px amber octagonal pedestal + 7x7 lantern glyph
+  if (layout.marketNode) {
+    const mn = layout.marketNode;
+    const cx = Math.round((mn.x - B.x0) * REGION_TILE + 4);
+    const cy = Math.round((mn.y - B.y0) * REGION_TILE + 4);
+    const unlocked = Boolean(stateInfo.marketUnlocked);
+    const isCurrent = Boolean(stateInfo.inMarket);
+
+    if (!unlocked) {
+      // Desaturated dim veil over the 9x7 chamfered island body
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          if (Math.abs(dx) === 4 && Math.abs(dy) === 3) continue;
+          const px = (mn.x + dx - B.x0) * REGION_TILE;
+          const py = (mn.y + dy - B.y0) * REGION_TILE;
+          fillRectPx(statusBuf, pw, ph, px, py, REGION_TILE, REGION_TILE, U32.marketLockedVeil);
+        }
+      }
+      drawSmallCumulusCloud(statusBuf, pw, ph, cx, cy, 0);
+    }
+
+    drawOctagonalBox(
+      statusBuf,
+      pw,
+      ph,
+      cx,
+      cy,
+      17,
+      4,
+      isCurrent ? U32.pedestalCurrent : unlocked ? U32.marketPedFill : U32.pedestal,
+      isCurrent ? U32.goldDk : unlocked ? U32.marketPedBorder : U32.lockOut,
+    );
+
+    drawOctagonalBox(
+      statusBuf,
+      pw,
+      ph,
+      cx,
+      cy,
+      13,
+      2,
+      unlocked ? U32.marketBadgeFill : U32.lockBg,
+      unlocked ? U32.ink : U32.lockOut,
+    );
+
+    const glyph = unlocked ? GLYPHS_7X7.lantern : GLYPHS_7X7.lock;
+    drawAscii(statusBuf, pw, ph, cx - 3, cy - 3, glyph, { "#": U32.paper });
+
+    if (unlocked) {
+      const sx = cx + 5;
+      const sy = cy - 7;
+      fillRectPx(statusBuf, pw, ph, sx - 1, sy - 1, 5, 5, U32.ink);
+      fillRectPx(statusBuf, pw, ph, sx, sy, 3, 3, U32.gold);
+    }
+  }
 }
 
 /**
@@ -298,7 +382,8 @@ export function renderRegionOverlays(
   oy: number,
   chapters: readonly RegionChapterItem[],
   stateInfo: {
-    selectedChapterId: number | null;
+    selectedChapterId?: number | null;
+    selectedTarget?: MapTarget | null;
     animHalfSec: number;
     reducedMotion: boolean;
   },
@@ -307,6 +392,12 @@ export function renderRegionOverlays(
   const s = cam.s;
   const nodes = overrideNodes ?? layout.nodes;
   const animF = stateInfo.reducedMotion ? 0 : stateInfo.animHalfSec;
+  const selectedChapterId =
+    stateInfo.selectedTarget !== undefined
+      ? stateInfo.selectedTarget?.kind === "chapter"
+        ? stateInfo.selectedTarget.id
+        : null
+      : (stateInfo.selectedChapterId ?? null);
   let animCount = 0;
 
   for (let i = 0; i < nodes.length; i++) {
@@ -324,10 +415,17 @@ export function renderRegionOverlays(
       animCount++;
     }
 
-    if (ch.id === stateInfo.selectedChapterId) {
+    if (ch.id === selectedChapterId) {
       drawGoldenLBrackets(ctx, cx, cy, 10, 10, s, animF);
       animCount++;
     }
+  }
+
+  if (stateInfo.selectedTarget?.kind === "market" && layout.marketNode) {
+    const mx = ox + Math.round((layout.marketNode.x - B.x0) * REGION_TILE + 4) * s;
+    const my = oy + Math.round((layout.marketNode.y - B.y0) * REGION_TILE + 4) * s;
+    drawGoldenLBrackets(ctx, mx, my, 11, 11, s, animF);
+    animCount++;
   }
 
   return animCount;

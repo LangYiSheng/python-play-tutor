@@ -5,6 +5,7 @@ import type Phaser from "phaser";
 import type { TownScene } from "../src/game/world/scene";
 import type { WorldState } from "../src/game/world/types";
 import { stageContextFor } from "../src/game/config/worldConfig";
+import { WORLD_ATLAS_KEYS, hasSheetSprite } from "../src/game/world/atlasRuntime";
 import { TownSfx } from "../src/game/world/townAudio";
 
 // Use the installed browser build, including its real input and scene plugins.
@@ -17,7 +18,7 @@ function assetPath(url: string) {
 function installHeadlessAssets() {
   // jsdom has neither a canvas renderer nor an image decoder. Phaser only needs
   // PNG dimensions to construct the original texture frames and hit areas.
-  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (url) {
+  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (this: HTMLImageElement, url: string) {
     const png = url.startsWith("data:")
       ? Buffer.from(url.split(",")[1]!, "base64")
       : readFileSync(assetPath(url));
@@ -61,7 +62,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     hint: vi.fn(), progress: vi.fn(), error: message => { throw new Error(message); },
   }, value => { scene = value; });
   class LocalTown extends Scene {
-    preload() {
+    override preload() {
       // Feed the production loader local JSON instead of making HTTP requests.
       const json = this.load.json.bind(this.load);
       vi.spyOn(this.load, "json").mockImplementation((key, url) =>
@@ -76,13 +77,15 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
   try {
     await vi.waitFor(() => expect(scene?.townHub).toBeTruthy(), { timeout: 5000 });
     game.loop.sleep();
+    vi.useFakeTimers();
     let rendered = false;
     const renderedTwice = scene.waitForRender(2).then(() => { rendered = true; });
     game.events.emit(Phaser.Core.Events.POST_RENDER);
-    await new Promise(resolve => setTimeout(resolve, 180));
+    await vi.advanceTimersByTimeAsync(180);
     expect(rendered).toBe(false);
     game.events.emit(Phaser.Core.Events.POST_RENDER);
     await renderedTwice;
+    vi.useRealTimers();
     const input = scene.input as Phaser.Input.InputPlugin & {
       _list: Phaser.GameObjects.GameObject[];
       update(type: number, pointers: Phaser.Input.Pointer[]): boolean;
@@ -93,7 +96,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     const hits = (x: number, y: number) => {
       const camera = scene.cameras.main;
       camera.stopFollow().removeBounds().setZoom(1).setScroll(0, 0);
-      camera.preRender();
+      (camera as unknown as { preRender(): void }).preRender();
       input.activePointer.position.set(x, y);
       return input.hitTestPointer(input.activePointer);
     };
@@ -116,7 +119,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     expect(hits(x, y).includes(office)).toBe(true);
     const approach = vi.spyOn(scene, "approach");
     const press = () => {
-      input.activePointer.downElement = game.canvas;
+      (input.activePointer as unknown as { downElement: unknown }).downElement = game.canvas;
       input.update(Phaser.Input.MOUSE_DOWN, [input.activePointer]);
     };
     press();
@@ -152,9 +155,13 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     assertGone(oldObjects);
     const newSpriteUrl = "/assets/pixel/sprites/super-retro-world/characters/chara_13.png";
     state.npcs[0]!.sprite = { ...state.npcs[0]!.sprite, url: newSpriteUrl };
+    // Builtin characters are served from the packed character atlas without creating per-character textures.
+    expect(hasSheetSprite(scene, newSpriteUrl)).toBe(true);
     expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(false);
     await goTo(2, "mayor_hall");
-    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(true);
+    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(false);
+    expect(scene.activeNpcs[0]!.sprite.texture.key).toBe(WORLD_ATLAS_KEYS.world_characters);
+    expect(scene.activeNpcs[0]!.sprite.frame.name).toBe("chara_13#1");
     flush();
     expect(input._list.includes(scene.activeNpcs[0]!.sprite)).toBe(true);
     expect(input._list.includes(scene.portalMarkers[0]!.image)).toBe(true);
@@ -209,6 +216,147 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     expect(travel.mock.calls.map(([options]) => options.mode)).toEqual([
       "next_chapter", "prev_chapter", "prev_chapter", "next_chapter",
     ]);
+  } finally {
+    game.destroy(true);
+    game.headlessStep(0, 0);
+  }
+}, 20_000);
+
+it("keeps indoor cottage walking animation continuous across tiles, stops cleanly on walls/pause, and layers exit arrow beneath player", async () => {
+  installHeadlessAssets();
+  const { default: Phaser } = await import("phaser");
+  vi.spyOn(Phaser.Textures.CanvasTexture.prototype, "refresh").mockReturnThis();
+  const { createTownScene } = await import("../src/game/world/scene");
+  const chapters = [1].map((id) => ({ id, title: String(id), order_index: id, available: true }));
+  const player = { map_key: "town_hub", tile_x: 28, tile_y: 38, direction: "down" };
+  const state: WorldState = {
+    runtime: { stageContext: stageContextFor(1, chapters) },
+    npcs: [],
+    paused: false,
+    destroyed: false,
+    reducedMotion: true,
+    autoRun: true,
+    drifting: false,
+    driftStart: 0,
+    flags: [],
+    pressed: new Set(),
+    timeOverride: "day",
+    weatherOverride: "clear",
+    sfx: new TownSfx(),
+    debugConfig: { enabled: false, colliders: false, routes: false, anchors: false },
+  };
+  let scene!: TownScene;
+  const Scene = createTownScene(
+    player,
+    state,
+    {
+      position: vi.fn(),
+      interact: vi.fn(),
+      transition: vi.fn(),
+      chapterTravel: vi.fn(),
+      hint: vi.fn(),
+      progress: vi.fn(),
+      error: (message) => {
+        throw new Error(message);
+      },
+    },
+    (value) => {
+      scene = value;
+    },
+  );
+  class LocalCottageTown extends Scene {
+    override preload() {
+      const json = this.load.json.bind(this.load);
+      vi.spyOn(this.load, "json").mockImplementation((key, url) =>
+        json(key, JSON.parse(readFileSync(assetPath(String(url)), "utf8"))),
+      );
+      super.preload();
+    }
+  }
+  const game = new Phaser.Game({
+    type: Phaser.HEADLESS,
+    width: 1024,
+    height: 768,
+    banner: false,
+    scene: LocalCottageTown,
+    audio: { noAudio: true },
+    loader: { imageLoadType: "HTMLImageElement" },
+  });
+  try {
+    await vi.waitFor(() => expect(scene?.townHub).toBeTruthy(), { timeout: 5000 });
+    game.loop.sleep();
+
+    const cottagePos = { map_key: "market_cottage", tile_x: 9, tile_y: 6, direction: "up" };
+    await scene.prepareMapAssets(cottagePos);
+    scene.changeMap(cottagePos);
+
+    // North wall gallery strip y=2 must be blocked, y=3 remains walkable, and exit arrow sits beneath player.
+    expect(scene.blocked(9, 2)).toBe(true);
+    expect(scene.blocked(9, 3)).toBe(false);
+    expect(scene.portalMarkers).toHaveLength(1);
+    expect(scene.portalMarkers[0]!.image.depth).toBe(1);
+    expect(scene.portalMarkers[0]!.image.depth).toBeLessThan(scene.player.depth);
+
+    // Indoor walk animation uses symmetric 4-frame stride cycle on the packed character atlas.
+    const upAnim = scene.anims.get("chara_0-3");
+    expect(upAnim?.frames.map((f) => f.frame.name)).toEqual([
+      "chara_0#9",
+      "chara_0#10",
+      "chara_0#11",
+      "chara_0#10",
+    ]);
+
+    // Continuous multi-tile walk must NOT snap back to standing frame between tiles.
+    // Advance Date.now alongside game.headlessStep so Phaser's TweenManager and AnimationState both step deterministically.
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const stepLoop = (deltaMs: number) => {
+      now += deltaMs;
+      game.headlessStep(now, deltaMs);
+    };
+
+    const setFrameSpy = vi.spyOn(scene.player, "setFrame");
+    const observedFrames = new Set<string>();
+    state.pressed.add("w");
+    stepLoop(16);
+    expect(scene.tileY).toBe(5);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    expect(scene.player.anims.timeScale).toBe(1.25);
+    expect(setFrameSpy).not.toHaveBeenCalled();
+
+    // Advance across two full 96ms sprint tiles (y=6 -> 5 -> 4 -> 3) and verify stride frames progress smoothly.
+    for (let i = 0; i < 16; i += 1) {
+      stepLoop(16);
+      observedFrames.add(String(scene.player.frame.name));
+    }
+    expect(scene.tileY).toBe(3);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    expect(setFrameSpy).not.toHaveBeenCalled();
+    expect([...observedFrames].sort()).toEqual(["chara_0#10", "chara_0#11", "chara_0#9"]);
+
+    // Let y=3 step finish and keep holding "w" against blocked north wall y=2:
+    // animation must stop cleanly, reset timeScale, and settle onto standing frame chara_0#10.
+    for (let i = 0; i < 10; i += 1) {
+      stepLoop(16);
+    }
+    expect(scene.tileY).toBe(3);
+    expect(scene.player.anims.isPlaying).toBe(false);
+    expect(scene.player.anims.timeScale).toBe(1);
+    expect(setFrameSpy).toHaveBeenLastCalledWith("chara_0#10");
+
+    // Walk south once then pause: animation must stop and reset timeScale + standing frame.
+    state.pressed.clear();
+    state.pressed.add("s");
+    stepLoop(16);
+    expect(scene.tileY).toBe(4);
+    expect(scene.player.anims.isPlaying).toBe(true);
+    setFrameSpy.mockClear();
+
+    state.paused = true;
+    stepLoop(16);
+    expect(scene.player.anims.isPlaying).toBe(false);
+    expect(scene.player.anims.timeScale).toBe(1);
+    expect(setFrameSpy).toHaveBeenLastCalledWith("chara_0#1");
   } finally {
     game.destroy(true);
     game.headlessStep(0, 0);

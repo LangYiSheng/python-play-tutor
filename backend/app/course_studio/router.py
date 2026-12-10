@@ -464,7 +464,7 @@ def cancel_studio_job(course_id: int, job_id: str, db: Db, user: Teacher) -> dic
 
 
 @router.post("/jobs/{job_id}/dismiss")
-def dismiss_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
+def dismiss_studio_job(course_id: int, job_id: str, db: Db, user: Teacher) -> dict[str, Any]:
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     job = jobs.request_cancel(db, instance_id, job_id, failed_only=True)
     return {"queue_dismissed": True, "status": job.status}
@@ -472,7 +472,7 @@ def dismiss_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
 
 
 @router.post("/jobs/{job_id}/retry", status_code=202, response_model=JobSnapshot)
-def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
+def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher) -> dict[str, Any]:
     instance_id = teacher_instance_id(db, user, course_id, exclusive=True)
     job = jobs.get_job(db, instance_id, job_id)
     progress = job.progress or {}
@@ -510,9 +510,9 @@ def retry_studio_job(course_id: int, job_id: str, db: Db, user: Teacher):
                 include_subtitles=bool(payload.get("include_subtitles", True)),
                 force=True,
             )
-            if res["job"] is None:
+            if not isinstance(res.get("job"), dict):
                 raise HTTPException(409, "视频已是最新，无需重试")
-            return res["job"]
+            return dict(res["job"])
         else:
             raise HTTPException(409, "此任务类型不支持重试")
     except ValidationError as exc:

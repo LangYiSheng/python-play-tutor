@@ -36,6 +36,7 @@ from app.models import (
     PlayerQuest,
     PracticeRound,
     StorySession,
+    StudentPreference,
     Submission,
     User,
     WorldFlag,
@@ -173,6 +174,84 @@ def test_reset_is_atomic_scoped_and_repeatable(dev_client, db, student, teacher,
     assert dev_client.get("/api/auth/me", headers=student["headers"]).status_code == 200
 
 
+def test_full_reset_is_classroom_scoped_and_resets_tutorials(dev_client, db, student, teacher, classroom):
+    cid = classroom["id"]
+    other_classroom = Classroom(name="另一个体验班", course=empty_course(teacher["id"]), join_code=uuid4().hex[:20])
+    other_student = User(student_id="46844559636384", name="其他同学", role="student", password_hash="unused-test-only")
+    db.add_all([other_classroom, other_student])
+    db.flush()
+    db.add_all([
+        Membership(user_id=student["id"], classroom_id=other_classroom.id),
+        Membership(user_id=other_student.id, classroom_id=cid),
+    ])
+    custom_bindings = {
+        "schema": 1,
+        "bindings": {"interact": {"primary": "KeyF", "secondary": None}},
+        "pace_mode": "toggle",
+    }
+    db.add_all([
+        StudentPreference(
+            user_id=student["id"],
+            keybindings=custom_bindings,
+            tutorial_versions={"world_welcome": 1, "world_intro": 1, "coding": 1},
+            tutorials_muted=True,
+            last_seen_release_seq=1,
+            revision=3,
+        ),
+        StudentPreference(
+            user_id=other_student.id,
+            keybindings=custom_bindings,
+            tutorial_versions={"world_welcome": 1},
+            tutorials_muted=False,
+            last_seen_release_seq=1,
+            revision=1,
+        ),
+    ])
+    db.commit()
+    target_submission = add_progress(db, student["id"], cid)
+    other_class_submission = add_progress(db, student["id"], other_classroom.id)
+    other_student_submission = add_progress(db, other_student.id, cid)
+
+    response = dev_client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=student["headers"])
+    assert response.status_code == 200, response.text
+    reset_preferences = response.json()["preferences"]
+    assert reset_preferences == dev_client.get("/api/student/preferences", headers=student["headers"]).json()
+
+    db.expire_all()
+    assert db.get(Submission, target_submission) is None
+    assert db.get(Submission, other_class_submission) is not None
+    assert db.get(Submission, other_student_submission) is not None
+
+    # Full reset clears tutorial progress and unmutes tutorials while preserving keybindings & release seq.
+    pref = db.get(StudentPreference, student["id"])
+    assert pref is not None
+    assert pref.tutorial_versions == {}
+    assert pref.tutorials_muted is False
+    assert pref.keybindings == custom_bindings
+    assert pref.last_seen_release_seq == 1
+    assert pref.revision == 4
+    assert reset_preferences["updated_at"] is not None
+
+    other_pref = db.get(StudentPreference, other_student.id)
+    assert other_pref is not None
+    assert other_pref.tutorial_versions == {"world_welcome": 1}
+    assert other_pref.tutorials_muted is False
+    assert other_pref.keybindings == custom_bindings
+    assert other_pref.last_seen_release_seq == 1
+    assert other_pref.revision == 1
+
+    # Repeating full reset when tutorials are already initial does not bump revision again.
+    repeated = dev_client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=student["headers"])
+    assert repeated.status_code == 200, repeated.text
+    db.expire_all()
+    pref_after = db.get(StudentPreference, student["id"])
+    assert pref_after is not None
+    assert pref_after.tutorial_versions == {}
+    assert pref_after.tutorials_muted is False
+    assert pref_after.revision == 4
+    assert repeated.json()["preferences"] == reset_preferences
+
+
 @pytest.mark.parametrize("status", sorted(dev_tools.PENDING_SUBMISSIONS))
 def test_pending_judge_refuses_reset_without_mutation(dev_client, db, student, classroom, status):
     sid = add_progress(db, student["id"], classroom["id"])
@@ -268,6 +347,7 @@ def test_postgres_repeated_resets_are_serialized(monkeypatch):
             cid, user_id = classroom.id, actor.id
             db.add(Membership(user_id=user_id, classroom_id=cid))
             db.add(WorldFlag(user_id=user_id, classroom_id=cid, key="test-reset"))
+            db.add(StudentPreference(user_id=user_id, tutorial_versions={"coding": 1}))
             db.commit()
             headers = {"Authorization": "Bearer " + issue(db, actor)["access_token"]}
 
@@ -277,21 +357,29 @@ def test_postgres_repeated_resets_are_serialized(monkeypatch):
 
         app.dependency_overrides[get_db] = override
 
-        def reset(_):
+        def request(operation):
             client = TestClient(app)
             try:
-                response = client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=headers)
+                if operation == "tasks":
+                    response = client.get("/api/chapter-tasks", params={"classroom_id": cid}, headers=headers)
+                elif operation == "preferences":
+                    response = client.patch("/api/student/preferences", json={"last_seen_release_seq": 9}, headers=headers)
+                else:
+                    response = client.post(RESET_PATH, json={"classroom_id": cid, "confirmed": True}, headers=headers)
                 return response.status_code, response.json()
             finally:
                 client.close()
 
         with ThreadPoolExecutor(max_workers=4) as executor:
-            replies = list(executor.map(reset, range(4)))
+            replies = list(executor.map(request, ["reset", "tasks", "preferences", "reset", "reset", "reset"]))
         assert all(status == 200 for status, _ in replies), replies
-        assert sum(reply["deleted"]["world_flags"] for _, reply in replies) == 1
+        assert sum(reply["deleted"]["world_flags"] for _, reply in replies if "deleted" in reply) == 1
+        assert replies[1][1]["wallet"]["balance"] == 0
         with factory() as db:
             assert db.get(Membership, (user_id, cid)) and db.get(User, user_id)
             assert db.scalar(select(func.count()).select_from(WorldFlag)) == 0
+            pref = db.get(StudentPreference, user_id)
+            assert (pref.tutorial_versions, pref.last_seen_release_seq, pref.revision) == ({}, 9, 3)
     finally:
         engine.dispose()
         with admin.begin() as connection:

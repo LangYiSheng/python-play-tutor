@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from uuid import uuid4
 from app.course_content import access
 from app.auth import as_utc
@@ -7,7 +7,7 @@ from app.models import ChapterRelease, Material, MaterialParticipation, Submissi
 
 
 def test_shanghai_and_utc_release_inputs_store_the_same_instant_and_preserve_boundary(client, db, teacher, student, classroom, monkeypatch, branching_course):
-    instant = datetime(2026, 11, 3, 12, 0, 0, tzinfo=timezone.utc)
+    instant = datetime(2026, 11, 3, 12, 0, 0, tzinfo=UTC)
 
     class ControlledClock(datetime):
         current = instant - timedelta(seconds=1)
@@ -29,7 +29,7 @@ def test_shanghai_and_utc_release_inputs_store_the_same_instant_and_preserve_bou
         db.expire_all()
         stored = db.get(ChapterRelease, (classroom["id"], 180))
         assert stored.opens_at.tzinfo is None  # SQLite strips timezone but must retain the UTC wall clock.
-        assert stored.opens_at == datetime(2026, 11, 3, 12, 0, 0)
+        assert stored.opens_at == datetime(2026, 11, 3, 12, 0, 0)  # noqa: DTZ001 -- asserting SQLite strips tzinfo
         listing = client.get(f"/api/teacher/classrooms/{classroom['id']}/releases", headers=teacher["headers"]).json()
         item = next(row for row in listing if row["chapter_id"] == 180)
         assert item["opens_at"] == "2026-11-03T12:00:00+00:00"

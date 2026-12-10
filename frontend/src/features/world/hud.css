@@ -813,8 +813,45 @@
     inset 0 1px 2px rgba(7, 20, 15, 0.28);
 }
 
-.hud-dock kbd {
-  display: none;
+.quest-tracker.is-tutorial-focus .hud-b-ring-box {
+  border-color: #7ee3ab;
+}
+
+.quest-tracker.is-tutorial-focus .hud-b-strip {
+  border-color: rgba(126, 227, 171, 0.78);
+}
+
+.hud-dock button.is-tutorial-focus > .game-icon {
+  border-color: #7ee3ab;
+  box-shadow:
+    0 6px 18px rgba(7, 20, 15, 0.38),
+    0 0 0 2px rgba(126, 227, 171, 0.34);
+}
+
+.hud-unread-dot {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  z-index: 2;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #132c22;
+  background: #df6b42;
+  box-shadow: 0 0 0 2px rgba(223, 107, 66, 0.28);
+  pointer-events: none;
+}
+
+.hud-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (max-width: 700px) {

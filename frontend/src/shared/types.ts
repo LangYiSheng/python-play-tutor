@@ -5,12 +5,20 @@ import type {
   ChapterMapMode,
   ChapterMapWorldPayload,
 } from "../../../shared/world/chapterMap";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+  MarketOverview,
+  MarketWallet,
+} from "./marketTypes";
+
+export type UserRole = "student" | "teacher" | "admin";
 
 export interface User {
   id: number;
   student_id: string;
   name: string;
-  role: string;
+  role: UserRole;
   dev_tools_enabled?: boolean;
   town_preview?: boolean;
   must_change_password?: boolean;
@@ -65,6 +73,7 @@ export interface ChapterTasksResponse {
   pending_amendment?: PendingAmendment | null;
   chapters: import("./chapterTasks").TaskChapter[];
   player_position?: Player & { chapter_id: number | null };
+  wallet?: MarketWallet;
 }
 
 export interface StoryDialogue {
@@ -119,6 +128,10 @@ export interface World {
   building_access?: Record<string, BuildingAccess>;
   building_unlock?: string[];
   chapter_map?: ChapterMapWorldPayload | null;
+  market?: MarketOverview | null;
+  wallet?: MarketWallet | null;
+  appearance?: MarketAppearance | null;
+  cottage_decor?: CottageDecorState | null;
 }
 
 export interface BuildingAccess {
@@ -135,11 +148,14 @@ export interface Page {
   text: string;
 }
 
+export type MaterialKind = "pdf" | "presentation" | "video" | "text";
+export type MaterialStatus = "queued" | "processing" | "ready" | "failed" | "missing";
+
 export interface Material {
   id: number;
   title: string;
-  kind: string;
-  status: string;
+  kind: MaterialKind;
+  status: MaterialStatus;
   pages: Page[];
   media_url?: string | null;
   notice?: string;
@@ -273,13 +289,15 @@ export interface ArenaSubmitResponse extends Submission {
   session?: ArenaSessionPayload;
 }
 
+export type ActivityKind = "practice" | "assessment";
+
 export interface Activity {
   knowledge_points?: { id: number; title: string }[];
   role: CharacterIdentity | null;
   id: string;
   chapter_id: number;
   title: string;
-  kind: string;
+  kind: ActivityKind;
   npc_key: string | null;
   assistant_allowed: boolean;
   questions: Question[];
@@ -424,6 +442,14 @@ export interface ChapterTravel {
   followUpTarget?: string;
 }
 
+export type SettingsTab =
+  | "account"
+  | "interface"
+  | "learning"
+  | "controls"
+  | "updates"
+  | "about";
+
 export type Workspace =
   | {
       kind: "taskList";
@@ -452,12 +478,14 @@ export type Workspace =
     }
   | { kind: "library"; scope?: "all" | "chapter"; chapter_id?: number }
   | { kind: "journal"; chapter_id?: number }
+  | { kind: "marketTailor" }
+  | { kind: "marketPets" }
+  | { kind: "marketCottage" }
+  | { kind: "marketGallery"; initialTab?: "frames" | "trophies" }
+  | { kind: "marketZen" }
+  | { kind: "marketPlaza"; initialTab?: "bounty" | "ranking" | "photoWall" }
+  | { kind: "settings"; tab?: SettingsTab }
   | {
-      kind:
-        | "teleport"
-        | "classroom"
-        | "settings"
-        | "map"
-        | "developer";
+      kind: "teleport" | "classroom" | "map" | "developer";
     }
   | null;

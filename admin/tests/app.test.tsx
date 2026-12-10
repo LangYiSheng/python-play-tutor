@@ -4,13 +4,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import App from "../src/App";
 import { RouteErrorBoundary, lazyRoute, resetLazyRoutes } from "../src/components/route-error-boundary";
+import { parseClassroomIdParam, readAnalyticsScope, writeAnalyticsScope } from "../src/lib/analytics-scope";
 import { setToken } from "../src/lib/api";
 import { Toaster } from "../src/components/ui/toast";
+import type * as ChapterStudioModule from "../src/features/chapter-studio/chapter-studio-page";
 
 let shouldCrashSystemRoute = false;
 let shouldRejectVoicesChunk = false;
-let crashActivitiesClassroomId: number | null = null;
-let shouldCrashCoursePicker = false;
 let voicesMountedCount = 0;
 
 vi.mock("../src/features/management/settings", () => ({
@@ -30,80 +30,65 @@ vi.mock("../src/features/voices/my-voices-dialog", () => ({
     };
   },
 }));
-vi.mock("../src/features/activities/activities-page", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/features/activities/activities-page")>();
-  return {
-    ...actual,
-    LearningTasks: (props: Parameters<typeof actual.LearningTasks>[0]) => {
-      if (crashActivitiesClassroomId !== null && props.classroomId === crashActivitiesClassroomId) {
-        throw new Error(`班级 ${props.classroomId} 学习任务异常`);
-      }
-      return <actual.LearningTasks {...props} />;
-    },
-  };
-});
-vi.mock("../src/pages/course-workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/pages/course-workspace")>();
-  return {
-    ...actual,
-    CoursePicker: (props: Parameters<typeof actual.CoursePicker>[0]) => {
-      if (shouldCrashCoursePicker) {
-        throw new Error("课程卡片渲染异常");
-      }
-      return <actual.CoursePicker {...props} />;
-    },
-  };
-});
-vi.mock("../src/features/courseware/courseware-page", async () => {
-  const { useDraft } = await import("../src/lib/drafts");
-  return { CoursewarePage: () => { useDraft(true); return <input aria-label="未保存资料" defaultValue="保留草稿" />; } };
-});
 vi.mock("../src/features/content-workspace/knowledge-graph", () => ({
   KnowledgeGraph: ({ courseId }: { courseId: number }) => <h1>图谱课程 {courseId}</h1>,
 }));
+let mockStudioDraftMode = false;
+vi.mock("../src/features/chapter-studio/chapter-studio-page", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChapterStudioModule>();
+  const { useDraft } = await import("../src/lib/drafts");
+  return {
+    ...actual,
+    ChapterStudioPage: (props: Parameters<typeof actual.ChapterStudioPage>[0]) => {
+      useDraft(mockStudioDraftMode);
+      if (mockStudioDraftMode) {
+        return <input aria-label="未保存资料" defaultValue="保留草稿" />;
+      }
+      return <actual.ChapterStudioPage {...props} />;
+    },
+  };
+});
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
 const isClassroomsUrl = (url: string) => new URL(url, location.origin).pathname.endsWith("/classrooms");
 afterEach(() => {
   shouldCrashSystemRoute = false;
   shouldRejectVoicesChunk = false;
-  crashActivitiesClassroomId = null;
-  shouldCrashCoursePicker = false;
+  mockStudioDraftMode = false;
   voicesMountedCount = 0;
   resetLazyRoutes(true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   setToken(null);
+  localStorage.clear();
   history.replaceState({}, "", "/");
 });
 it("旧审核链接带资料 ID 刷新后重定向到课件工作区并保留资料定位", async () => {
   setToken("teacher-session");
+  mockStudioDraftMode = true;
   history.replaceState({}, "", "/teacher/content-review?course=10&material_id=16");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/auth/me")
     ? {id: 81, name: "教师", role: "teacher"} : url.endsWith("/teacher/courses") ? [{id: 10, name: "课程甲"}] : [])));
   render(<App/>);
-  expect(await screen.findByLabelText("未保存资料")).toBeVisible();
+  expect(await screen.findByLabelText("未保存资料", {}, { timeout: 5000 })).toBeVisible();
   expect(location.pathname).toBe("/teacher/courseware");
   expect(new URLSearchParams(location.search).get("course")).toBe("10");
   expect(new URLSearchParams(location.search).get("material")).toBe("16");
   expect(screen.queryByLabelText("当前班级")).not.toBeInTheDocument();
 });
-it("cancelling draft discard prevents class creation and keeps the current class and draft", async () => {
+it("cancelling draft discard prevents navigation and keeps the current draft", async () => {
   setToken("test-session");
+  mockStudioDraftMode = true;
   history.replaceState({}, "", "/teacher/materials?course=1");
-  const create = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-    if (init.method === "POST") { create(); return json({ id: 2, name: "新班级" }); }
-    return json(url.endsWith("/auth/me") ? { id: 1, name: "教师", role: "teacher" } : [{ id: 1, name: "原班级" }]);
-  }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    json(url.endsWith("/auth/me") ? { id: 1, name: "教师", role: "teacher" } : [{ id: 1, name: "原班级" }])));
   vi.spyOn(window, "confirm").mockReturnValue(false);
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByLabelText("未保存资料");
+  await screen.findByLabelText("未保存资料", undefined, { timeout: 5000 });
   expect(location.pathname + location.search).toBe("/teacher/courseware?course=1");
   expect(screen.queryByRole("button", { name: "创建班级" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("link", { name: "班级管理" }));
+  await user.click(screen.getByRole("link", { name: /班级与安排/ }));
   expect(window.confirm).toHaveBeenCalled();
-  expect(create).not.toHaveBeenCalled();
   expect(screen.queryByLabelText("当前班级")).not.toBeInTheDocument();
   expect(screen.getByLabelText("未保存资料")).toHaveValue("保留草稿");
 });
@@ -135,11 +120,13 @@ it("opens the administrator workspace before any class exists", async () => {
   setToken("admin-session");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/auth/me")
     ? { id: 1, name: "管理员", role: "admin" } : url.endsWith("/admin/overview") ? {items: []} : [])));
+  const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("heading", { name: "课程选择" });
-  expect(screen.queryByRole("link", { name: "教师管理" })).toBeNull();
-  await userEvent.click(screen.getByRole("link", { name: "进入后台" }));
-  for (const name of ["全局概览", "课程管理", "班级管理", "课程包管理", "教师管理", "学生管理", "任务管理", "评测管理", "全站设置"]) {
+  await screen.findByRole("heading", { name: "欢迎，管理员 老师" });
+  expect(screen.queryByRole("link", { name: "用户账号" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /管理员/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /进入平台管理台/ }));
+  for (const name of ["全站运行概览", "课程与班级", "用户账号", "服务与角色设置", "任务与判题运维"]) {
     expect(screen.getByRole("link", { name })).toBeVisible();
   }
   expect(screen.queryByRole("link", { name: "课程包" })).not.toBeInTheDocument();
@@ -165,48 +152,26 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   render(<App />);
   await screen.findByRole("heading", { name: "图谱课程 3" });
   expect(screen.queryByLabelText("待审批")).not.toBeInTheDocument();
-  for (const group of [
-    ["开课引导", "班级管理", "学情统计", "定时开放"], ["章节与课件", "题库与组卷", "学习任务", "任务管理", "评测管理"],
-  ]) {
-    const icons = group.map(name => {
-      const icon = screen.getByRole("link", { name }).querySelector("svg");
-      expect(icon).toHaveAttribute("aria-hidden", "true");
-      return icon!.innerHTML;
-    });
-    expect(new Set(icons).size).toBe(group.length);
-  }
+
+  const navNames = ["课程概览", "备课与章节", "题库与试卷", "班级与安排", "学期统计"];
+  const icons = navNames.map(name => {
+    const icon = screen.getByRole("link", { name: new RegExp(name) }).querySelector("svg");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    return icon!.innerHTML;
+  });
+  expect(new Set(icons).size).toBe(navNames.length);
+
   const toggle = screen.getByRole("button", { name: "收起导航" });
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(screen.getByRole("navigation", { name: "课程导航" }));
 
-  // Independent chevron button toggles the statistics submenu without changing the active route
-  const statsToggle = screen.getByRole("button", { name: "展开学情统计子菜单" });
-  expect(statsToggle).toHaveAttribute("aria-expanded", "false");
-  await user.click(statsToggle);
-  expect(screen.getByRole("button", { name: "收起学情统计子菜单" })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("link", { name: "任务点明细" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "学生成绩" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "AI 助教统计" })).toBeVisible();
-  expect(screen.queryByRole("link", { name: "学情洞察" })).not.toBeInTheDocument();
-  expect(location.pathname).toBe("/teacher/content-graph");
-
-  await user.click(screen.getByRole("button", { name: "收起学情统计子菜单" }));
-  expect(screen.queryByRole("link", { name: "学生成绩" })).toBeNull();
-
-  // Collapsing the sidebar removes hidden submenu chevron from Tab order and assistive tree,
-  // then clicking '学情统计' expands the sidebar, opens the submenu, and navigates to insights
   await user.click(toggle);
   expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("button", { name: /学情统计子菜单/ })).not.toBeInTheDocument();
-  const hiddenToggle = document.querySelector<HTMLButtonElement>(".nav-group-toggle")!;
-  expect(hiddenToggle).toHaveAttribute("tabindex", "-1");
-  expect(hiddenToggle).toHaveAttribute("aria-hidden", "true");
-  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  await user.click(screen.getByRole("link", { name: "学期统计" }));
   expect(location.pathname).toBe("/teacher/insights");
-  expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("button", { name: "收起学情统计子菜单" })).not.toHaveAttribute("tabindex", "-1");
-  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
+  for (const tabName of ["统计总览", "任务点明细", "学生成绩", "错题与薄弱点", "AI 助教统计", "判题监控"]) {
+    expect(await screen.findByRole("tab", { name: new RegExp(tabName) })).toBeVisible();
+  }
 });
 it("redirects a teacher from an admin deep link without loading site-wide data", async () => {
   setToken("teacher-session");
@@ -215,13 +180,13 @@ it("redirects a teacher from an admin deep link without loading site-wide data",
     ? { id: 2, name: "教师", role: "teacher" } : []));
   vi.stubGlobal("fetch", fetch);
   render(<App />);
-  await screen.findByRole("heading", { name: "课程选择" });
+  await screen.findByRole("heading", { name: "欢迎，教师 老师" });
   expect(location.pathname).toBe("/teacher/courses");
-  expect(screen.queryByRole("link", { name: "全局概览" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "全站运行概览" })).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => url.includes("/api/admin/"))).toBe(false);
 });
 
-it("已有班级的课程进入班级管理，洞察汇总两班，成绩页按所选班级显示零分、待判定和未交", async () => {
+it("已有班级的课程进入课程概览，洞察汇总两班，成绩页按所选班级显示零分、待判定和未交", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/courses");
   const rooms = [
@@ -232,6 +197,17 @@ it("已有班级的课程进入班级管理，洞察汇总两班，成绩页按�
     if (url.endsWith("/auth/me")) return json({id: 1, name: "王老师", role: "teacher"});
     if (url.endsWith("/teacher/courses")) return json([{id: 80, name: "计算思维与人工智能", teacher_name: "王老师", teacher_id: 1}]);
     if (isClassroomsUrl(url)) return json(rooms);
+    if (url.endsWith("/onboarding")) return json({
+      classrooms: rooms.map(r => ({ id: r.id, name: r.name, join_code: "PY1001", student_count: 100 })),
+      student_count: 200, chapter_count: 2, material_count: 1, ready_material_count: 1,
+      narratable_material_count: 0, narration_accepted_pages: 0, narration_draft_pages: 0,
+      audio_ready_pages: 0, knowledge_point_count: 3, ready_question_count: 4, draft_question_count: 0,
+      published_practice_count: 1, published_assessment_count: 1, required_reading_count: 1,
+      open_chapter_count: 1, scheduled_chapter_count: 0,
+    });
+    if (url.includes("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1 }], knowledge_points: [], activities: [] });
+    if (url.includes("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+    if (url.includes("/course-studio/jobs")) return json({ jobs: [] });
     if (url.includes("/insights")) return json({name: "计算思维与人工智能", teacher: "王老师",
       totals: {classrooms: 2, students: 200, materials: 1, points: 3, questions: 4}, usage: {},
       assistant: {learning: {sessions: 0, messages: 0}, practice: {sessions: 0, messages: 0}}});
@@ -246,15 +222,13 @@ it("已有班级的课程进入班级管理，洞察汇总两班，成绩页按�
   const user = userEvent.setup();
   render(<App/>);
   await user.click(await screen.findByRole("button", {name: "进入课程"}));
-  expect(location.pathname).toBe("/teacher/classes");
-  expect(await screen.findByRole("heading", {name: "班级管理"})).toBeVisible();
-  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  expect(location.pathname).toBe("/teacher/guide");
+  expect(await screen.findByRole("heading", {name: "计算思维与人工智能"})).toBeVisible();
+  await user.click(screen.getByRole("link", { name: /学期统计/ }));
   expect(location.pathname).toBe("/teacher/insights");
   expect(await screen.findByText("200")).toBeVisible();
   expect(screen.queryByLabelText("当前班级")).toBeNull();
-  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "AI 助教统计" })).toBeVisible();
-  await user.click(screen.getByRole("link", { name: "学生成绩" }));
+  await user.click(screen.getByRole("tab", { name: /学生成绩/ }));
   expect(screen.getByRole("button", {name:"当前班级"})).toHaveTextContent("下午班");
   expect(await screen.findByRole("cell", {name: "0"})).toBeVisible();
   expect(screen.getByRole("cell", {name: "待判定"})).toBeVisible();
@@ -279,13 +253,13 @@ it("shows only the signed-in teacher's courses, exports from the card and opens 
   const user = userEvent.setup();
   render(<App/>);
   await screen.findByRole("heading", {name:"循环"});
-  expect(screen.getByText(/教学班 · 周四班/)).toBeVisible();
+  expect(screen.getByText(/在教班：周四班/)).toBeVisible();
   expect(screen.queryByRole("heading", {name:"另一门课"})).toBeNull();
-  expect(screen.queryByRole("link", {name:"进入后台"})).toBeNull();
+  expect(screen.queryByRole("link", {name:"进入平台管理台"})).toBeNull();
   await user.click(screen.getByRole("button", {name:"循环的更多操作"}));
   await user.click(await screen.findByRole("menuitem", {name:"导出课程包"}));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/teacher/courses/31/export", expect.anything()));
-  await user.click(screen.getByRole("button", {name:/欢迎，林老师/}));
+  await user.click(screen.getByRole("button", {name:/林老师/}));
   expect(await screen.findByRole("menuitem", {name:"修改密码"})).toBeVisible();
   expect(screen.getByRole("menuitem", {name:"退出账号"})).toBeVisible();
 });
@@ -304,6 +278,12 @@ it("defaults course name to teacher/package name, respects custom input, and ent
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       if (init.body instanceof FormData) {
+        if (url.endsWith("/upload-preview")) {
+          return json({
+            items: [{ filename: "第一章讲义.md", title: String(init.body.get("title") ?? "第一章讲义"), chapter: null }],
+            skipped: [],
+          });
+        }
         writes.push({url, body: {title: init.body.get("title")}});
         return json({id: 501, title: String(init.body.get("title") ?? "")});
       }
@@ -319,60 +299,46 @@ it("defaults course name to teacher/package name, respects custom input, and ent
   }));
   const user = userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByRole("button", {name:"创建新课程"}));
+  const [createBtn] = await screen.findAllByRole("button", {name:/创建新课程/});
+  await user.click(createBtn);
   const nameInput = screen.getByLabelText("课程名称");
   expect(nameInput).toHaveValue("林老师的课程");
-  const submit = screen.getByRole("button", {name:"创建课程"});
-  expect(submit).toBeDisabled();
-  await user.click(screen.getByRole("radio", {name:"导入课程包"}));
+  const submit = screen.getByRole("button", {name:"创建并进入课程"});
+  expect(submit).toBeEnabled();
+  await user.click(screen.getByRole("radio", {name:/导入课程包/}));
   expect(submit).toBeDisabled();
   await user.click(screen.getByRole("combobox", {name:"课程包"}));
   await user.click(await screen.findByRole("option", {name:/长课程名称/}));
   expect(nameInput).toHaveValue("长课程名称");
-  await user.click(screen.getByRole("radio", {name:"创建空课程"}));
+  await user.click(screen.getByRole("radio", {name:/创建空课程/}));
   expect(nameInput).toHaveValue("林老师的课程");
   await user.clear(nameInput);
   await user.type(nameInput, "新课程");
-  await user.click(screen.getByRole("radio", {name:"导入课程包"}));
+  await user.click(screen.getByRole("radio", {name:/导入课程包/}));
   expect(nameInput).toHaveValue("新课程");
   await user.click(submit);
   await waitFor(() => expect(writes[0]).toMatchObject({url:"/api/teacher/course/packages/create-course",body:{name:"新课程",package_key:"sample",request_id:expect.any(String)}}));
   expect(location.pathname + location.search).toBe("/teacher/guide?course=42");
-  expect(await screen.findByRole("heading", {name: "开课引导"})).toBeVisible();
+  expect(await screen.findByRole("heading", {name: "新课程"})).toBeVisible();
+  expect(await screen.findByText(/开课准备 · 已完成 0 \/ 7 步/)).toBeVisible();
 
-  await user.click(screen.getByRole("link", {name: "返回课程选择"}));
-  await user.click(await screen.findByRole("button", {name:"创建新课程"}));
+  await user.click(screen.getByRole("link", {name: /全部课程与资源/}));
+  const [createBtn2] = await screen.findAllByRole("button", {name:/创建新课程/});
+  await user.click(createBtn2);
   expect(screen.getByLabelText("课程名称")).toHaveValue("林老师的课程");
-  await user.click(screen.getByRole("radio", {name:"创建空课程"}));
-  await user.click(screen.getByRole("button", {name:"创建课程"}));
+  await user.click(screen.getByRole("button", {name:"创建并进入课程"}));
   await waitFor(() => expect(writes[1]).toEqual({url:"/api/teacher/courses",body:{name:"林老师的课程"}}));
   expect(location.pathname + location.search).toBe("/teacher/guide?course=43");
-  await user.click(await screen.findByRole("button", {name: "创建第一个班级"}));
+  await user.click(await screen.findByRole("button", {name: /步骤 1.*创建教学班/}));
   expect(screen.getByLabelText("班级名称")).toHaveValue("一班");
   await user.click(within(screen.getByRole("dialog")).getByRole("button", {name: "创建班级"}));
   await waitFor(() => expect(writes[2]).toEqual({url:"/api/teacher/courses/43/classrooms",body:{name:"一班"}}));
 
-  await user.click(screen.getByRole("button", {name: "稍后设置"}));
-  expect(await screen.findByRole("heading", {name: "邀请或导入学生"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "下一步"}));
-  expect(await screen.findByRole("heading", {name: "创建章节并上传课件"})).toBeVisible();
-  expect(screen.getByRole("button", {name: "拖动课件至此或点击选择文件上传"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "上一步"}));
-  await user.click(screen.getByRole("button", {name: "上一步"}));
-  expect(await screen.findByRole("heading", {name: "创建第一个班级"})).toBeVisible();
-  expect(screen.getByText(/已跳过/)).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "全部步骤总览"}));
-  expect(screen.getByRole("list", {name: "开课步骤总览"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: /开放做好的章节/}));
-  expect(await screen.findByRole("heading", {name: "开放做好的章节"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "完成引导"}));
-  expect(await screen.findByRole("heading", {name: "基础引导已浏览完毕"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: /第 3 步：创建章节并上传课件/}));
-  const fileInput = document.querySelector<HTMLInputElement>(".setup-dropzone input[type='file']")!;
-  await user.upload(fileInput, new File(["# 讲义"], "第一章讲义.md", {type: "text/markdown"}));
-  const uploadDialog = await screen.findByRole("dialog", {name: "上传资料"});
-  expect(within(uploadDialog).getByLabelText("资料名称")).toHaveValue("第一章讲义");
-  await user.click(within(uploadDialog).getByRole("button", {name: "保存资料"}));
+  // Verify 7-step horizontal onboarding bar collapses and expands cleanly, and step 3 navigates to courseware
+  await user.click(screen.getByRole("button", {name: "收起"}));
+  expect(await screen.findByRole("button", {name: "展开"})).toBeVisible();
+  await user.click(screen.getByRole("button", {name: "展开"}));
+  await user.click(await screen.findByRole("button", {name: /上传课件资料/}));
   await waitFor(() => expect(location.pathname).toBe("/teacher/courseware"));
 });
 
@@ -468,19 +434,23 @@ it("remembers a roster selection per course and normalizes invalid class links",
   setToken("teacher-session");
   sessionStorage.setItem("classroom:17:30","32");
   history.replaceState({}, "", "/teacher/students?course=30&class=999");
-  const rooms = [{id:31,course_id:30,name:"甲班"}, {id:32,course_id:30,name:"乙班"}, {id:41,course_id:40,name:"丙班"}];
+  const rooms = [
+    {id:31,course_id:30,name:"甲班",status:"active",student_count:0,has_learning_records:false},
+    {id:32,course_id:30,name:"乙班",status:"active",student_count:0,has_learning_records:false},
+    {id:41,course_id:40,name:"丙班",status:"active",student_count:0,has_learning_records:false},
+  ];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({id:17,name:"老师",role:"teacher"});
     if (url.endsWith("/teacher/courses")) return json([{id:30,name:"甲课"},{id:40,name:"乙课"},{id:50,name:"新课"}]);
+    if (url.includes("/teacher/courses/30/classrooms")) return json(rooms.filter(r => r.course_id === 30));
     if (isClassroomsUrl(url)) return json(rooms);
     if (url.endsWith('/students')) return json([]);
     return json({items:[],total:0, students:[],activities:[]});
   }));
   render(<App/>);
-  expect(await screen.findByRole("button",{name:"当前班级"})).toHaveTextContent("乙班");
+  expect(await screen.findByRole("heading", { name: "乙班" })).toBeVisible();
   expect(location.search).toBe("?course=30&class=32");
-  expect(screen.getByRole("link",{name:"班级管理"})).toHaveAttribute("aria-current","location");
-  expect(screen.getByRole("link",{name:"返回班级列表"})).toBeVisible();
+  expect(screen.getByRole("link",{name:/班级与安排/})).toHaveAttribute("aria-current","location");
   await act(async()=>{ history.pushState({},"","/teacher/grades?course=40"); window.dispatchEvent(new PopStateEvent("popstate")); });
   expect(await screen.findByLabelText("当前班级")).toHaveTextContent("丙班");
   expect(screen.queryByRole("button",{name:"当前班级"})).toBeNull();
@@ -489,48 +459,55 @@ it("remembers a roster selection per course and normalizes invalid class links",
   expect(screen.getByRole("button",{name:"创建班级"})).toBeEnabled();
 });
 
-it("shows chapter numbers and release states for the selected classroom in learning tasks", async () => {
+it("shows chapter numbers and release states per classroom and opens highlighted teaching release settings across pages", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/activities?course=30&class=31&chapter=12");
-  const chapters = ["入门", "变量", "循环", "函数"].map((title, index) => ({ id: 11 + index, order_index: index + 1, title }));
+  const titles = ["入门", "变量", "循环", "函数", "列表", "字典", "集合", "文件", "异常", "模块", "类与对象", "综合实战"];
+  const chapters = titles.map((title, index) => ({ id: 11 + index, order_index: index + 1, title }));
+  const courseRooms = [
+    { id: 31, course_id: 30, name: "甲班", status: "active", student_count: 1, has_learning_records: false },
+    { id: 32, course_id: 30, name: "乙班", status: "active", student_count: 1, has_learning_records: false },
+  ];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 17, name: "老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "课程" }]);
-    if (isClassroomsUrl(url)) return json([{ id: 31, course_id: 30, name: "甲班" }, { id: 32, course_id: 30, name: "乙班" }]);
-    if (url.endsWith("/catalog")) return json({ chapters, knowledge_points: [], activities: [] });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "课程", teacher_id: 17 }]);
+    if (url.includes("/teacher/courses/30/classrooms") || isClassroomsUrl(url)) return json(courseRooms);
+    if (url.includes("/catalog")) return json({ chapters, knowledge_points: [], activities: [] });
+    if (url.includes("/material-tasks")) return json({ items: [] });
+    if (url.includes("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.includes("/course-studio/jobs")) return json({ jobs: [] });
     if (url.endsWith("/31/releases")) return json([
       { chapter_id: 11, status: "published", opens_at: null },
       { chapter_id: 12, status: "published", opens_at: "2099-01-01T00:00:00Z" },
       { chapter_id: 13, status: "paused", opens_at: null },
+      { chapter_id: 22, status: "paused", opens_at: null },
     ]);
     return json([]);
   }));
   const user = userEvent.setup();
   render(<App />);
   expect(await screen.findByRole("heading", { name: /第 2 章.*变量/ }, { timeout: 5000 })).toBeVisible();
-  expect(screen.getByRole("button", { name: "入门" })).toHaveAccessibleDescription("已开放");
-  expect(screen.getByRole("button", { name: "变量" })).toHaveAccessibleDescription("等待开放");
-  expect(screen.getByRole("button", { name: "循环" })).toHaveAccessibleDescription("已暂停");
-  expect(screen.getByRole("button", { name: "函数" })).toHaveAccessibleDescription("未开放");
-  await user.click(screen.getByRole("button", { name: "当前班级" }));
-  await user.click(await screen.findByRole("menuitemradio", { name: "乙班" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "入门" })).toHaveAccessibleDescription("未开放"));
-  expect(location.search).toBe("?course=30&class=32&chapter=12");
-  expect(screen.getByRole("button", { name: "变量" })).toHaveAttribute("aria-current", "page");
+  const [goReleaseBtn] = await screen.findAllByRole("button", { name: /去章节安排/ });
+  await user.click(goReleaseBtn);
+  expect(location.pathname + location.search).toBe("/teacher/teaching?course=30&class=31&chapter=12");
+  const varRow = (await screen.findByText("变量")).closest("tr")!;
+  expect(varRow).toHaveAttribute("data-focused", "true");
+  expect(varRow).toHaveAttribute("data-state", "selected");
+  expect(within(varRow).getByText("当前定位")).toBeVisible();
 });
 
 it("switches to an archived classroom via the archived submenu, hides town entry, and enforces read-only teaching view", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/grades?course=80");
   const rooms = [
-    { id: 14, name: "2026春一班", course_id: 80, status: "active" },
-    { id: 15, name: "2026春二班", course_id: 80, status: "active" },
-    { id: 21, name: "2025秋历史班", course_id: 80, status: "archived" },
+    { id: 14, name: "2026春一班", course_id: 80, status: "active", student_count: 1, has_learning_records: true },
+    { id: 15, name: "2026春二班", course_id: 80, status: "active", student_count: 1, has_learning_records: true },
+    { id: 21, name: "2025秋历史班", course_id: 80, status: "archived", student_count: 1, has_learning_records: true },
   ];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
     if (url.endsWith("/teacher/courses")) return json([{ id: 80, name: "Python程序设计", teacher_id: 1 }]);
-    if (isClassroomsUrl(url)) return json(rooms);
+    if (url.includes("/teacher/courses/80/classrooms") || isClassroomsUrl(url)) return json(rooms);
     if (url.includes("/activity-report")) {
       const archived = url.includes("/21/");
       return json({
@@ -538,7 +515,7 @@ it("switches to an archived classroom via the archived submenu, hides town entry
         activities: [{ id: "exam-1", title: "期中测验", chapter: "第一章", results: { 5: { score: archived ? 92 : 76 } } }],
       });
     }
-    if (url.endsWith("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1 }], knowledge_points: [], activities: [] });
+    if (url.includes("/catalog")) return json({ chapters: [{ id: 1, title: "第一章", order_index: 1 }], knowledge_points: [], activities: [] });
     if (url.includes("/releases")) return json([{ chapter_id: 1, status: "published", opens_at: null }]);
     return json([]);
   }));
@@ -548,7 +525,7 @@ it("switches to an archived classroom via the archived submenu, hides town entry
   const trigger = await screen.findByRole("button", { name: "当前班级" });
   expect(trigger).toHaveTextContent("2026春一班");
   expect(trigger).not.toHaveTextContent("已归档");
-  expect(screen.getByRole("button", { name: "进入小镇" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /体验小镇/ })).toBeVisible();
   expect(await screen.findByText(/当前学生/)).toBeVisible();
 
   await user.click(trigger);
@@ -564,41 +541,16 @@ it("switches to an archived classroom via the archived submenu, hides town entry
   expect(location.search).toBe("?course=80&class=21");
   expect(screen.getByRole("button", { name: "当前班级" })).toHaveTextContent("2025秋历史班");
   expect(screen.getByRole("button", { name: "当前班级" })).toHaveTextContent("已归档");
-  expect(screen.queryByRole("button", { name: "进入小镇" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /体验小镇/ })).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("已归档班级");
 
-  await user.click(screen.getByRole("link", { name: "定时开放" }));
-  expect(await screen.findByRole("heading", { name: "章节安排" })).toBeVisible();
+  await user.click(screen.getByRole("link", { name: /班级与安排/ }));
+  await user.click(await screen.findByRole("tab", { name: /章节安排/ }));
   expect(await screen.findByText("第一章")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已归档");
   expect(screen.queryByRole("button", { name: /暂停/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /立即发布/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /立即开放/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /设置定时/ })).not.toBeInTheDocument();
-});
-
-it("shows picker when 1 active and 1 archived class exist, and plain text when only 1 active class exists", async () => {
-  setToken("teacher-session");
-  history.replaceState({}, "", "/teacher/grades?course=81");
-  const rooms = [
-    { id: 101, name: "在教一班", course_id: 81, status: "active" },
-    { id: 102, name: "历史一班", course_id: 81, status: "archived" },
-    { id: 201, name: "唯一在教班", course_id: 82, status: "active" },
-  ];
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) return json([{ id: 81, name: "有归档课程", teacher_id: 1 }, { id: 82, name: "单班课程", teacher_id: 1 }]);
-    if (isClassroomsUrl(url)) return json(rooms);
-    return json({ students: [], activities: [] });
-  }));
-  render(<App />);
-
-  expect(await screen.findByRole("button", { name: "当前班级" })).toHaveTextContent("在教一班");
-  await act(async () => {
-    history.pushState({}, "", "/teacher/grades?course=82");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
-  expect(await screen.findByLabelText("当前班级")).toHaveTextContent("唯一在教班");
-  expect(screen.queryByRole("button", { name: "当前班级" })).toBeNull();
 });
 
 it("allows viewing grades and details directly when a course only has archived classrooms", async () => {
@@ -638,7 +590,7 @@ it("allows viewing grades and details directly when a course only has archived c
   const trigger = await screen.findByRole("button", { name: "当前班级" });
   expect(trigger).toHaveTextContent("2024秋归档班");
   expect(trigger).toHaveTextContent("已归档");
-  expect(screen.queryByRole("button", { name: "进入小镇" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /体验小镇/ })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
   expect(await screen.findByText("入门讲义")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已归档班级");
@@ -646,52 +598,6 @@ it("allows viewing grades and details directly when a course only has archived c
   await user.click(trigger);
   expect(await screen.findByText("暂无教学中班级")).toBeVisible();
   expect(screen.getByRole("menuitem", { name: /已归档/ })).toHaveTextContent("已归档（1）");
-});
-
-it("opens teaching release settings and highlights the clicked chapter from learning tasks, including across pages", async () => {
-  setToken("teacher-session");
-  history.replaceState({}, "", "/teacher/activities?course=30&class=31&chapter=12");
-  const titles = ["入门", "变量", "循环", "函数", "列表", "字典", "集合", "文件", "异常", "模块", "类与对象", "综合实战"];
-  const chapters = titles.map((title, index) => ({ id: 11 + index, order_index: index + 1, title }));
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.endsWith("/auth/me")) return json({ id: 17, name: "老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "课程", teacher_id: 17 }]);
-    if (isClassroomsUrl(url)) return json([{ id: 31, course_id: 30, name: "甲班", status: "active" }]);
-    if (url.endsWith("/catalog")) return json({ chapters, knowledge_points: [], activities: [] });
-    if (url.endsWith("/31/releases")) return json([
-      { chapter_id: 11, status: "published", opens_at: null },
-      { chapter_id: 12, status: "published", opens_at: "2099-01-01T00:00:00Z" },
-      { chapter_id: 22, status: "paused", opens_at: null },
-    ]);
-    return json([]);
-  }));
-  const user = userEvent.setup();
-  render(<App />);
-
-  expect(await screen.findByRole("heading", { name: /第 2 章.*变量/ })).toBeVisible();
-  const introSelect = screen.getByRole("button", { name: "入门" });
-  const introStatus = screen.getByRole("button", { name: "设置「入门」的定时开放（当前：已开放）" });
-  expect(introSelect).toHaveAccessibleDescription("已开放");
-  expect(introSelect.contains(introStatus)).toBe(false);
-
-  await user.click(introStatus);
-  expect(location.pathname + location.search).toBe("/teacher/teaching?course=30&class=31&chapter=11");
-  expect(await screen.findByRole("heading", { name: "章节安排" })).toBeVisible();
-  const introRow = (await screen.findByText("入门")).closest("tr")!;
-  expect(introRow).toHaveAttribute("data-focused", "true");
-  expect(introRow).toHaveAttribute("data-state", "selected");
-  expect(introRow).toHaveClass("bg-accent/60");
-  expect(within(introRow).getByText("当前定位")).toBeVisible();
-  expect(screen.getByText("变量").closest("tr")).not.toHaveAttribute("data-focused");
-
-  await user.click(screen.getByRole("link", { name: "学习任务" }));
-  const finalStatus = await screen.findByRole("button", { name: "设置「综合实战」的定时开放（当前：已暂停）" });
-  await user.click(finalStatus);
-  expect(location.pathname + location.search).toBe("/teacher/teaching?course=30&class=31&chapter=22");
-  const finalRow = (await screen.findByText("综合实战")).closest("tr")!;
-  expect(finalRow).toHaveAttribute("data-focused", "true");
-  expect(within(finalRow).getByText("当前定位")).toBeVisible();
-  expect(within(finalRow).getByRole("button", { name: "设置定时" })).toBeVisible();
 });
 
 it("shows a bottom-right warning toast instead of a global top error banner when popup is blocked on enterTown", async () => {
@@ -708,8 +614,10 @@ it("shows a bottom-right warning toast instead of a global top error banner when
 
   const user = userEvent.setup();
   render(<Toaster><App /></Toaster>);
-  const enterBtn = await screen.findByRole("button", { name: "进入小镇" });
+  const enterBtn = await screen.findByRole("button", { name: /体验小镇/ });
   await user.click(enterBtn);
+  const townDialog = await screen.findByRole("dialog");
+  await user.click(within(townDialog).getByRole("button", { name: /进入体验小镇/ }));
 
   expect(await screen.findByText("浏览器拦截了小镇标签页，请允许打开新标签页后重试")).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -873,8 +781,8 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
 
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByRole("heading", { name: "错题与薄弱点" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "错题与薄弱点" })).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByRole("heading", { name: "学期统计" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "学期统计" })).toHaveAttribute("aria-current", "location");
 
   // Jump from MistakesPage question detail to Question Bank preserving question, point, and chapter
   const pushSpy = vi.spyOn(history, "pushState");
@@ -890,11 +798,11 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
   expect(bankUrl.searchParams.get("point")).toBe("81");
   expect(bankUrl.searchParams.get("question")).toBe("q-jump-1");
 
-  await user.click(screen.getByRole("link", { name: "AI 助教统计" }));
-  expect(await screen.findByRole("heading", { name: "AI 助教统计" })).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "学期统计" }));
+  await user.click(await screen.findByRole("tab", { name: /AI 助教统计/ }));
   expect(location.pathname).toBe("/teacher/assistant-stats");
 
-  await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+  await user.click(await screen.findByRole("tab", { name: /课件页码/ }));
   await user.click(await screen.findByRole("button", { name: /打开 PPT 页/ }));
   expect(location.pathname + location.search).toBe("/teacher/courseware?course=80&material=5&page=2");
 });
@@ -1058,15 +966,15 @@ it("manages unified analytics scope across insights, mistakes, and assistant-sta
   expect(location.search).toContain("classroom_id=14");
 
   // F-G02: navigating to AI 助教统计 keeps classroom_id=14!
-  await user.click(screen.getByRole("link", { name: "AI 助教统计" }));
+  await user.click(screen.getByRole("tab", { name: /AI 助教统计/ }));
   expect(await screen.findByText("7 条")).toBeVisible();
   expect(location.pathname + location.search).toBe("/teacher/assistant-stats?course=80&classroom_id=14");
   expect(requestedUrls.some((u) => u.includes("/analytics/assistant") && u.includes("classroom_id=14"))).toBe(true);
 
-  // Switch to "全部班级（含已归档）" and navigate to 学情统计 -> requests scope=all!
+  // Switch to "全部班级（含已归档）" and navigate to 统计总览 -> requests scope=all!
   await user.click(screen.getByRole("button", { name: "统计班级" }));
   await user.click(await screen.findByRole("menuitemradio", { name: /全部班级（含已归档 1）/ }));
-  await user.click(screen.getByRole("link", { name: "学情统计" }));
+  await user.click(screen.getByRole("tab", { name: /统计总览/ }));
   await waitFor(() =>
     expect(requestedUrls.some((u) => u.includes("/insights") && u.includes("scope=all"))).toBe(true),
   );
@@ -1096,9 +1004,25 @@ it("manages unified analytics scope across insights, mistakes, and assistant-sta
 });
 
 it("degrades analytics topbar picker to plain text when course has only 1 active class, cleans invalid classroom_id (F-G03), and defaults archived-only course to scope=all (F-G05)", async () => {
+  // Pure analytics-scope URL param parsing & serialization edge cases
+  expect(parseClassroomIdParam("abc")).toBeNull();
+  expect(parseClassroomIdParam("0")).toBeNull();
+  expect(parseClassroomIdParam("42")).toBe(42);
+  expect(readAnalyticsScope("?course=85&classroom_id=abc&scope=all")).toEqual({ kind: "all" });
+  expect(readAnalyticsScope("?course=82&classroom_id=abc")).toEqual({ kind: "active" });
+  expect(readAnalyticsScope("?course=82&classroom_id=14")).toEqual({ kind: "room", id: 14 });
+  const params = new URLSearchParams("course=85&classroom_id=abc");
+  writeAnalyticsScope(params, { kind: "all" });
+  expect(params.toString()).toBe("course=85&scope=all");
+
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/insights?course=82&classroom_id=999");
   const urls: string[] = [];
+  let releaseArchivedClasses!: () => void;
+  const archivedClassesReady = new Promise<void>((resolve) => {
+    releaseArchivedClasses = resolve;
+  });
+  let delayClasses = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     urls.push(url);
     if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
@@ -1106,10 +1030,13 @@ it("degrades analytics topbar picker to plain text when course has only 1 active
       { id: 82, name: "单班课程", teacher_id: 1 },
       { id: 83, name: "仅归档课程", teacher_id: 1 },
     ]);
-    if (isClassroomsUrl(url)) return json([
-      { id: 201, name: "唯一在教班", course_id: 82, status: "active" },
-      { id: 301, name: "历史归档班", course_id: 83, status: "archived" },
-    ]);
+    if (isClassroomsUrl(url)) {
+      if (delayClasses) await archivedClassesReady;
+      return json([
+        { id: 201, name: "唯一在教班", course_id: 82, status: "active" },
+        { id: 301, name: "历史归档班", course_id: 83, status: "archived" },
+      ]);
+    }
     if (url.includes("/insights")) {
       const p = new URL(url, location.origin).searchParams;
       return json({
@@ -1135,93 +1062,15 @@ it("degrades analytics topbar picker to plain text when course has only 1 active
   expect(screen.queryByRole("button", { name: "统计班级" })).not.toBeInTheDocument();
   unmount();
 
-  // P2-8: malformed classroom_id=abc also shows notice and cleans param
-  history.replaceState({}, "", "/teacher/insights?course=82&classroom_id=abc");
-  const badView = render(<App />);
-  const malformedNotice = await screen.findByText(/链接中的班级不可用，已显示全部在教班级/);
-  expect(malformedNotice.closest('[role="status"]')).toBeVisible();
-  expect(location.search).toBe("?course=82");
-  badView.unmount();
-
-  // P2-8: malformed classroom_id=abc on archived-only course waits for classes and reports archived fallback
-  let releaseArchivedClasses!: () => void;
-  const archivedClassesReady = new Promise<void>((resolve) => {
-    releaseArchivedClasses = resolve;
-  });
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    urls.push(url);
-    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) {
-      return json([{ id: 83, name: "纯归档课", teacher_id: 1 }]);
-    }
-    if (isClassroomsUrl(url)) {
-      await archivedClassesReady;
-      return json([{ id: 302, name: "历史归档班", course_id: 83, status: "archived" }]);
-    }
-    if (url.includes("/83/insights")) {
-      const p = new URL(url, location.origin).searchParams;
-      return json({
-        name: "纯归档课",
-        teacher: "王老师",
-        scope: { classroom_id: null, scope: p.get("scope") ?? "active", room_count: 1, archived_only: false },
-        totals: { classrooms: 1, students: 10 },
-        usage: {},
-        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
-        classrooms: [],
-      });
-    }
-    return json([]);
-  }));
+  // P2-8 + F-G05: malformed classroom_id=abc on archived-only course waits for classes, defaults to scope=all, and reports archived fallback
+  delayClasses = true;
   history.replaceState({}, "", "/teacher/insights?course=83&classroom_id=abc");
-  const archBadView = render(<App />);
+  render(<App />);
   releaseArchivedClasses();
   const archNotice = await screen.findByText(/链接中的班级不可用，已显示全部班级（含归档）/);
   expect(archNotice.closest('[role="status"]')).toBeVisible();
   expect(location.search).toBe("?course=83&scope=all");
   expect(urls.some((u) => u.includes("/83/insights") && u.includes("scope=all"))).toBe(true);
-  archBadView.unmount();
-
-  // F-G05: archived-only course defaults to scope=all
-  history.replaceState({}, "", "/teacher/insights?course=83");
-  const archDefaultView = render(<App />);
-  await waitFor(() =>
-    expect(urls.some((u) => u.includes("/83/insights") && u.includes("scope=all"))).toBe(true),
-  );
-  expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级（含归档）");
-  archDefaultView.unmount();
-
-  // P2-8: malformed classroom_id=abc&scope=all on a mixed course keeps scope=all and notice matches archived fallback
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    urls.push(url);
-    if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "teacher" });
-    if (url.endsWith("/teacher/courses")) {
-      return json([{ id: 85, name: "混合课", teacher_id: 1 }]);
-    }
-    if (isClassroomsUrl(url)) {
-      return json([
-        { id: 501, name: "在教班", course_id: 85, status: "active" },
-        { id: 502, name: "历史班", course_id: 85, status: "archived" },
-      ]);
-    }
-    if (url.includes("/85/insights")) {
-      const p = new URL(url, location.origin).searchParams;
-      return json({
-        name: "混合课",
-        teacher: "王老师",
-        scope: { classroom_id: null, scope: p.get("scope") ?? "active", room_count: 2, archived_only: false },
-        totals: { classrooms: 2, students: 20 },
-        usage: {},
-        assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
-        classrooms: [],
-      });
-    }
-    return json([]);
-  }));
-  history.replaceState({}, "", "/teacher/insights?course=85&classroom_id=abc&scope=all");
-  render(<App />);
-  const mixedNotice = await screen.findByText(/链接中的班级不可用，已显示全部班级（含归档）/);
-  expect(mixedNotice.closest('[role="status"]')).toBeVisible();
-  expect(location.search).toBe("?course=85&scope=all");
   expect(await screen.findByRole("button", { name: "统计班级" })).toHaveTextContent("全部班级（含归档）");
 });
 
@@ -1275,10 +1124,11 @@ it("P1-3: restores previous active scope on browser back after switching to a si
   expect(sessionStorage.getItem("analytics-scope:1:84")).toBe("active");
 });
 
-it("keeps sidebar navigation usable when a route throws in RouteErrorBoundary, retries rejected lazy chunks, and defers MyVoicesDialog mount until opened", async () => {
+it("isolates route and floating MyVoicesDialog failures in App while keeping sidebar navigation and retry/close operable", async () => {
   const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   setToken("admin-session");
   shouldCrashSystemRoute = true;
+  shouldRejectVoicesChunk = true;
   history.replaceState({}, "", "/teacher/system");
   vi.stubGlobal(
     "fetch",
@@ -1290,40 +1140,75 @@ it("keeps sidebar navigation usable when a route throws in RouteErrorBoundary, r
   );
 
   const user = userEvent.setup();
-  const appView = render(<App />);
+  render(<App />);
 
-  // RouteErrorBoundary catches the subtree throw while keeping the sidebar interactive
+  // RouteErrorBoundary catches the subtree throw while keeping sidebar interactive and MyVoicesDialog deferred
   expect(await screen.findByRole("alert")).toHaveTextContent("全站设置渲染失败");
   expect(screen.getByRole("navigation", { name: "工作台导航" })).toBeVisible();
   expect(voicesMountedCount).toBe(0);
 
   // Navigating via sidebar automatically resets RouteErrorBoundary
-  await user.click(screen.getByRole("link", { name: "全局概览" }));
+  await user.click(screen.getByRole("link", { name: "全站运行概览" }));
   expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
   expect(location.pathname).toBe("/teacher/overview");
 
   // Navigating back to system and recovering via "重试"
-  await user.click(screen.getByRole("link", { name: "全站设置" }));
+  await user.click(screen.getByRole("link", { name: "服务与角色设置" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("全站设置渲染失败");
   shouldCrashSystemRoute = false;
   await user.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByRole("heading", { name: "全站设置面板" })).toBeVisible();
 
-  // MyVoicesDialog mounts only when user explicitly opens "我的声音"
+  // Trigger MyVoicesDialog lazy load rejection: workbench stays operable, close dismisses, retry recovers
   expect(voicesMountedCount).toBe(0);
   await user.click(screen.getByRole("button", { name: /管理员/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "我的声音" }));
+  await user.click(await screen.findByRole("menuitem", { name: "我的音色" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
+  await user.click(screen.getByRole("link", { name: "全站运行概览" }));
+  expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
+  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "关闭" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: /管理员/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "我的音色" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
+  shouldRejectVoicesChunk = false;
+  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "重试" }));
   expect(await screen.findByRole("dialog", { name: "我的声音弹窗" })).toBeVisible();
   expect(voicesMountedCount).toBeGreaterThan(0);
-  appView.unmount();
+  errSpy.mockRestore();
+});
 
-  // Rejected lazy import chunk recovers when clicking "重试" in RouteErrorBoundary
+it("resets RouteErrorBoundary automatically on resetKey change and retries rejected lazyRoute chunks", async () => {
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const user = userEvent.setup();
+
   let attempts = 0;
   const FlakyLazyPage = lazyRoute(async () => {
     attempts += 1;
     if (attempts === 1) throw new Error("异步分包下载失败");
     return { default: () => <h2>恢复后的懒加载页面</h2> };
   });
+
+  const ThrowOnRoomA = ({ room }: { room: string }) => {
+    if (room === "A") throw new Error("班级 A 异常");
+    return <h2>班级 {room} 正常</h2>;
+  };
+
+  const view = render(
+    <RouteErrorBoundary resetKey="room:A">
+      <ThrowOnRoomA room="A" />
+    </RouteErrorBoundary>,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent("班级 A 异常");
+  view.rerender(
+    <RouteErrorBoundary resetKey="room:B">
+      <ThrowOnRoomA room="B" />
+    </RouteErrorBoundary>,
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "班级 B 正常" })).toBeVisible();
+  view.unmount();
 
   render(
     <RouteErrorBoundary resetKey="flaky-1">
@@ -1332,110 +1217,9 @@ it("keeps sidebar navigation usable when a route throws in RouteErrorBoundary, r
       </Suspense>
     </RouteErrorBoundary>,
   );
-
   expect(await screen.findByRole("alert")).toHaveTextContent("异步分包下载失败");
   await user.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByRole("heading", { name: "恢复后的懒加载页面" })).toBeVisible();
   expect(attempts).toBe(2);
-  errSpy.mockRestore();
-});
-
-it("keeps workbench operable and allows retry/close when MyVoicesDialog chunk rejects, and isolates CoursePicker inside hub error boundary", async () => {
-  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-  setToken("admin-session");
-  shouldRejectVoicesChunk = true;
-  history.replaceState({}, "", "/teacher/overview");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
-      if (url.endsWith("/admin/overview")) return json({ items: [] });
-      if (url.includes("/admin/accounts")) return json({ items: [], total: 0 });
-      if (url.endsWith("/teacher/courses")) return json([{ id: 10, name: "Python导论", teacher_id: 1 }]);
-      return json([]);
-    }),
-  );
-
-  const user = userEvent.setup();
-  render(<App />);
-  expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
-
-  // Trigger MyVoicesDialog lazy load rejection
-  await user.click(screen.getByRole("button", { name: /管理员/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "我的声音" }));
-  const voicesAlert = await screen.findByRole("alert");
-  expect(voicesAlert).toHaveTextContent("声音分包加载失败");
-
-  // Workbench sidebar & main area remain interactive EVEN WHILE voices error alert is shown
-  await user.click(screen.getByRole("link", { name: "全站设置" }));
-  expect(await screen.findByRole("heading", { name: "全站设置面板" })).toBeVisible();
-  expect(screen.getByRole("alert")).toHaveTextContent("声音分包加载失败");
-
-  // Clicking "关闭" dismisses the voices error boundary cleanly
-  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "关闭" }));
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-  // Reopen "我的声音" (still rejecting), then recover via "重试"
-  await user.click(screen.getByRole("button", { name: /管理员/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "我的声音" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
-
-  shouldRejectVoicesChunk = false;
-  await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "重试" }));
-  expect(await screen.findByRole("dialog", { name: "我的声音弹窗" })).toBeVisible();
-
-  // Navigate to hub (/teacher/courses) while CoursePicker crashes -> hub header & tabs remain interactive!
-  await user.click(screen.getByRole("link", { name: "返回课程选择" }));
-  shouldCrashCoursePicker = true;
-  await user.click(screen.getByRole("tab", { name: "课程包管理" }));
-  await waitFor(() => expect(location.pathname).toBe("/teacher/packages"));
-  await user.click(screen.getByRole("tab", { name: "课程选择" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("课程卡片渲染异常");
-  expect(screen.getByRole("link", { name: "进入后台" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "课程包管理" })).toBeVisible();
-
-  // Switching tab to "课程包管理" resets the hub error boundary while keeping top navigation alive
-  await user.click(screen.getByRole("tab", { name: "课程包管理" }));
-  await waitFor(() => expect(location.pathname).toBe("/teacher/packages"));
-  expect(screen.queryByText("课程卡片渲染异常")).not.toBeInTheDocument();
-  errSpy.mockRestore();
-});
-
-it("automatically resets RouteErrorBoundary on activities page when switching from failing classroom A to healthy classroom B", async () => {
-  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-  setToken("teacher-session");
-  crashActivitiesClassroomId = 31;
-  history.replaceState({}, "", "/teacher/activities?course=30&class=31");
-  const chapters = [{ id: 11, order_index: 1, title: "入门与环境" }];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url.endsWith("/auth/me")) return json({ id: 17, name: "王老师", role: "teacher" });
-      if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "Python程序设计", teacher_id: 17 }]);
-      if (isClassroomsUrl(url)) {
-        return json([
-          { id: 31, course_id: 30, name: "甲班", status: "active" },
-          { id: 32, course_id: 30, name: "乙班", status: "active" },
-        ]);
-      }
-      if (url.endsWith("/catalog")) return json({ chapters, knowledge_points: [], activities: [] });
-      if (url.endsWith("/releases")) return json([{ chapter_id: 11, status: "published", opens_at: null }]);
-      return json([]);
-    }),
-  );
-
-  const user = userEvent.setup();
-  render(<App />);
-
-  // Classroom A (31) throws inside LearningTasks -> caught by RouteErrorBoundary while topbar class picker stays usable
-  expect(await screen.findByRole("alert")).toHaveTextContent("班级 31 学习任务异常");
-  expect(screen.getByRole("button", { name: "当前班级" })).toHaveTextContent("甲班");
-
-  // Switch topbar class picker to Classroom B (32) -> RouteErrorBoundary auto-resets and renders Class B tasks!
-  await user.click(screen.getByRole("button", { name: "当前班级" }));
-  await user.click(await screen.findByRole("menuitemradio", { name: "乙班" }));
-  expect(await screen.findByRole("heading", { name: /第 1 章.*入门与环境/ })).toBeVisible();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(location.search).toBe("?course=30&class=32");
   errSpy.mockRestore();
 });

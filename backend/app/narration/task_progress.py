@@ -1,6 +1,7 @@
 """Describe what this attempt actually recorded, including older group counters."""
+from itertools import pairwise
 import re
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from sqlalchemy import select
@@ -22,7 +23,7 @@ def safe_message(message: str) -> str:
 def page_label(pages: list[int]) -> str:
     if not pages:
         return ""
-    if len(pages) > 1 and all(right == left + 1 for left, right in zip(pages, pages[1:])):
+    if len(pages) > 1 and all(right == left + 1 for left, right in pairwise(pages)):
         return f"第 {pages[0]}–{pages[-1]} 页"
     return "第 " + "、".join(map(str, pages)) + " 页"
 
@@ -35,7 +36,7 @@ def legacy_calibration_pages(db: Session, job: NarrationJob | NarrationRun, done
                     .order_by(NarrationCalibration.id.desc()).limit(1))
     def utc(stamp: datetime) -> datetime:
         # SQLite reloads UTC without tzinfo; PostgreSQL returns aware timestamps.
-        return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
     if not row or utc(row.created_at) > utc(end):
         return []

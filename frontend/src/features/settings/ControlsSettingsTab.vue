@@ -1,6 +1,6 @@
 <template>
   <div class="settings-tab-stack">
-    <!-- 自动奔跑双卡片图形对照 -->
+    <!-- 自动奔跑双卡片图形对照 + 步速键切换方式 -->
     <section class="settings-block" aria-labelledby="heading-auto-run">
       <div class="settings-switch-row">
         <label for="settings-auto-run" class="setting-copy">
@@ -57,8 +57,15 @@
             </span>
           </div>
           <ul class="run-formula-list">
-            <li><kbd class="keycap-mini">WASD</kbd><span>默认<strong>奔跑</strong></span></li>
-            <li><span>按住</span><kbd class="keycap-mini">Shift</kbd><span>临时<strong>慢步</strong></span></li>
+            <li>
+              <KeyCap size="sm" :label="moveKeysSummary" />
+              <span>默认<strong>奔跑</strong></span>
+            </li>
+            <li>
+              <span>{{ paceVerb }}</span>
+              <KeyCap size="sm" action="move.pace" />
+              <span>{{ studentPrefs.paceMode === "toggle" ? "切换" : "临时" }}<strong>慢步</strong></span>
+            </li>
           </ul>
         </button>
 
@@ -97,105 +104,638 @@
             </span>
           </div>
           <ul class="run-formula-list">
-            <li><kbd class="keycap-mini">WASD</kbd><span>默认<strong>慢步</strong></span></li>
-            <li><span>按住</span><kbd class="keycap-mini">Shift</kbd><span>加速<strong>奔跑</strong></span></li>
+            <li>
+              <KeyCap size="sm" :label="moveKeysSummary" />
+              <span>默认<strong>慢步</strong></span>
+            </li>
+            <li>
+              <span>{{ paceVerb }}</span>
+              <KeyCap size="sm" action="move.pace" />
+              <span>{{ studentPrefs.paceMode === "toggle" ? "切换" : "加速" }}<strong>奔跑</strong></span>
+            </li>
           </ul>
         </button>
       </div>
+
+      <!-- 步速键切换方式 -->
+      <div class="pace-mode-bar">
+        <div class="pace-mode-copy">
+          <strong id="heading-pace-mode">步速键切换方式</strong>
+          <span class="setting-description">选择步速键的触发手感，立即生效。</span>
+        </div>
+        <div
+          class="pace-mode-segment"
+          role="radiogroup"
+          aria-labelledby="heading-pace-mode"
+        >
+          <button
+            type="button"
+            class="pace-mode-option"
+            :class="{ 'is-active': studentPrefs.paceMode === 'hold' }"
+            role="radio"
+            :aria-checked="studentPrefs.paceMode === 'hold'"
+            :tabindex="studentPrefs.paceMode === 'hold' ? 0 : -1"
+            data-pace-mode="hold"
+            @keydown="onPaceModeKeydown($event, 0)"
+            @click="studentPrefs.setPaceMode('hold')"
+          >
+            按住切换（默认）
+          </button>
+          <button
+            type="button"
+            class="pace-mode-option"
+            :class="{ 'is-active': studentPrefs.paceMode === 'toggle' }"
+            role="radio"
+            :aria-checked="studentPrefs.paceMode === 'toggle'"
+            :tabindex="studentPrefs.paceMode === 'toggle' ? 0 : -1"
+            data-pace-mode="toggle"
+            @keydown="onPaceModeKeydown($event, 1)"
+            @click="studentPrefs.setPaceMode('toggle')"
+          >
+            按一下切换（适合不想长按）
+          </button>
+        </div>
+      </div>
     </section>
 
-    <!-- 游戏风实体键帽集群操作指南 -->
-    <section class="settings-block settings-block--divider controls-guide" aria-label="操作指南">
-      <div class="settings-block-head">
+    <!-- 交互式按键绑定表 + 鼠标左键寻路说明 -->
+    <section
+      class="settings-block settings-block--divider controls-bindings"
+      aria-labelledby="heading-keybindings"
+    >
+      <div class="keybind-head">
         <div>
-          <h4>操作指南</h4>
-          <p class="setting-description">打开学习内容或对话时，角色会自动暂停移动。</p>
+          <h4 id="heading-keybindings">按键绑定</h4>
+          <p class="setting-description">
+            点击任意键帽即可重新录制；在备选槽或可选主键槽按 Backspace 可清空。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="keybind-reset-all"
+          :disabled="!canResetAll"
+          @click="confirmResetAll = true"
+        >
+          <GameIcon name="reset" />
+          <span>恢复全部默认</span>
+        </button>
+      </div>
+
+      <!-- 内联二次确认条（不弹 window.confirm） -->
+      <div
+        v-if="confirmResetAll"
+        class="keybind-confirm-bar"
+        role="region"
+        aria-label="确认恢复全部默认按键"
+      >
+        <span>确定要将所有自定义按键恢复为默认配置吗？</span>
+        <div class="keybind-confirm-actions">
+          <button
+            type="button"
+            class="keybind-confirm-yes"
+            @click="applyResetAll"
+          >
+            确认恢复
+          </button>
+          <button
+            type="button"
+            class="keybind-confirm-no"
+            @click="confirmResetAll = false"
+          >
+            取消
+          </button>
         </div>
       </div>
 
-      <div class="controls-board">
-        <!-- 左侧：WASD 倒 T 键帽簇 + 鼠标点击寻路 -->
-        <div class="controls-movement-zone">
-          <span class="controls-zone-label">角色移动</span>
-
-          <div class="wasd-cluster" aria-label="WASD 移动键">
-            <div class="wasd-row">
-              <kbd class="keycap keycap--sq">W</kbd>
-            </div>
-            <div class="wasd-row">
-              <kbd class="keycap keycap--sq">A</kbd>
-              <kbd class="keycap keycap--sq">S</kbd>
-              <kbd class="keycap keycap--sq">D</kbd>
-            </div>
-            <span class="wasd-alt-hint">也支持方向键 ↑ ← ↓ →</span>
-          </div>
-
-          <div class="controls-or-divider" aria-hidden="true"><span>或</span></div>
-
-          <div class="mouse-guide">
-            <svg class="mouse-svg" viewBox="0 0 42 52" fill="none" aria-hidden="true">
-              <rect x="6" y="4" width="30" height="44" rx="15" fill="#fffdf8" stroke="#bfa982" stroke-width="1.8" />
-              <path d="M21 4 V22 M6 22 H36" stroke="#cbb99a" stroke-width="1.4" />
-              <path d="M7.2 21 V18 A13.8 13.8 0 0 1 20.2 5.2 V21 Z" fill="#284b43" opacity="0.88" />
-              <rect x="19.2" y="10.5" width="3.6" height="7" rx="1.8" fill="#e6be76" />
-            </svg>
-            <div class="mouse-guide-copy">
-              <strong>左键点击道路</strong>
-              <small>自动规划路线前往目的地</small>
-            </div>
-          </div>
+      <!-- 按键录制表（录制时挂 data-escape-layer 拦截 Esc 不关闭设置面板） -->
+      <div
+        class="keybind-table"
+        :class="{ 'is-recording-active': Boolean(recording) }"
+        :data-escape-layer="recording ? 'true' : undefined"
+      >
+        <div class="keybind-table-head" aria-hidden="true">
+          <span>功能</span>
+          <span class="keybind-col-center">主键</span>
+          <span class="keybind-col-center">备选键</span>
+          <span class="keybind-col-center">还原</span>
         </div>
 
-        <!-- 右侧：常用快捷键帽标牌 -->
-        <div class="controls-shortcuts-zone">
-          <span class="controls-zone-label">互动与快捷入口</span>
-          <dl class="shortcut-list">
-            <div class="shortcut-item">
-              <dt><kbd class="keycap keycap--wide">Shift</kbd></dt>
-              <dd>
-                <strong>奔跑 / 慢步</strong>
-                <span>按住临时切换步行与奔跑速度</span>
-              </dd>
+        <ul class="keybind-list">
+          <li
+            v-for="item in rebindableActions"
+            :key="item.id"
+            class="keybind-row"
+            :class="{
+              'is-dimmed': Boolean(recording) && recording?.actionId !== item.id,
+              'is-active-row': recording?.actionId === item.id,
+            }"
+            :data-action="item.id"
+          >
+            <div class="keybind-action-copy">
+              <strong>{{ item.label }}</strong>
+              <span class="keybind-action-desc">{{ item.description }}</span>
+              <span
+                v-if="rowError?.actionId === item.id"
+                class="keybind-row-error"
+                role="alert"
+              >
+                {{ rowError.message }}
+              </span>
             </div>
-            <div class="shortcut-item">
-              <dt><kbd class="keycap keycap--sq">E</kbd></dt>
-              <dd>
-                <strong>互动</strong>
-                <span>也可点击附近人物，或使用触屏“互动”</span>
-              </dd>
+
+            <div class="keybind-slot-cell">
+              <button
+                type="button"
+                class="keybind-slot-btn"
+                :class="{
+                  'is-recording': isRecording(item.id, 'primary'),
+                  'is-shaking': isShaking(item.id, 'primary'),
+                }"
+                :aria-label="`${item.label}主键：${slotDisplay(item.id, 'primary')}，点击修改`"
+                :aria-pressed="isRecording(item.id, 'primary')"
+                :data-slot="'primary'"
+                @click="toggleRecording(item.id, 'primary')"
+              >
+                <span v-if="isRecording(item.id, 'primary')" class="keybind-recording-prompt">
+                  <strong>按下新键…</strong>
+                  <small>Esc 取消</small>
+                </span>
+                <KeyCap
+                  v-else
+                  size="md"
+                  :label="slotDisplay(item.id, 'primary')"
+                  empty-fallback="未设置"
+                />
+              </button>
             </div>
-            <div class="shortcut-item">
-              <dt><kbd class="keycap keycap--sq">J</kbd></dt>
-              <dd>
-                <strong>任务日志</strong>
-                <span>随时查看和追踪当前章节任务</span>
-              </dd>
+
+            <div class="keybind-slot-cell">
+              <button
+                type="button"
+                class="keybind-slot-btn"
+                :class="{
+                  'is-recording': isRecording(item.id, 'secondary'),
+                  'is-shaking': isShaking(item.id, 'secondary'),
+                }"
+                :aria-label="`${item.label}备选键：${slotDisplay(item.id, 'secondary')}，点击修改`"
+                :aria-pressed="isRecording(item.id, 'secondary')"
+                :data-slot="'secondary'"
+                @click="toggleRecording(item.id, 'secondary')"
+              >
+                <span v-if="isRecording(item.id, 'secondary')" class="keybind-recording-prompt">
+                  <strong>按下新键…</strong>
+                  <small>Esc 取消</small>
+                </span>
+                <KeyCap
+                  v-else
+                  size="md"
+                  :label="slotDisplay(item.id, 'secondary')"
+                  empty-fallback="未设置"
+                />
+              </button>
             </div>
-            <div class="shortcut-item">
-              <dt><kbd class="keycap keycap--wide">Esc</kbd></dt>
-              <dd>
-                <strong>返回 / 设置</strong>
-                <span>返回上一级；在小镇中打开设置</span>
-              </dd>
+
+            <div class="keybind-reset-cell">
+              <button
+                type="button"
+                class="keybind-reset-row"
+                :class="{ 'is-modified': isModified(item.id) }"
+                :disabled="!isModified(item.id)"
+                :aria-label="`恢复「${item.label}」默认按键`"
+                :title="`恢复「${item.label}」默认按键`"
+                @click="resetRow(item.id)"
+              >
+                <GameIcon name="reset" />
+              </button>
             </div>
-          </dl>
+          </li>
+
+          <!-- 系统固定只读项 -->
+          <li
+            class="keybind-row is-readonly"
+            :class="{ 'is-dimmed': Boolean(recording) }"
+            data-action="system.back"
+          >
+            <div class="keybind-action-copy">
+              <strong>{{ fixedBackAction.label }}</strong>
+              <span class="keybind-action-desc">{{ fixedBackAction.description }}</span>
+            </div>
+            <div class="keybind-slot-cell">
+              <KeyCap action="system.back" size="md" />
+            </div>
+            <div class="keybind-slot-cell">
+              <span class="keybind-dash" aria-hidden="true">—</span>
+            </div>
+            <div class="keybind-reset-cell">
+              <span class="keybind-fixed-badge">固定</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <!-- 冲突互换 5 秒撤销条 -->
+      <div
+        v-if="undoBanner"
+        class="keybind-undo-bar"
+        role="status"
+        aria-live="polite"
+      >
+        <span>已与『{{ undoBanner.swappedLabel }}』互换按键</span>
+        <button type="button" class="keybind-undo-btn" @click="undoSwap">
+          撤销
+        </button>
+      </div>
+
+      <!-- 鼠标左键寻路说明 -->
+      <div class="mouse-guide-card">
+        <svg class="mouse-svg" viewBox="0 0 42 52" fill="none" aria-hidden="true">
+          <rect
+            x="6"
+            y="4"
+            width="30"
+            height="44"
+            rx="15"
+            fill="#fffdf8"
+            stroke="#bfa982"
+            stroke-width="1.8"
+          />
+          <path d="M21 4 V22 M6 22 H36" stroke="#cbb99a" stroke-width="1.4" />
+          <path
+            d="M7.2 21 V18 A13.8 13.8 0 0 1 20.2 5.2 V21 Z"
+            fill="#284b43"
+            opacity="0.88"
+          />
+          <rect x="19.2" y="10.5" width="3.6" height="7" rx="1.8" fill="#e6be76" />
+        </svg>
+        <div class="mouse-guide-copy">
+          <strong>左键点击道路自动寻路</strong>
+          <small>点击道路、地标或人物即可自动规划路线前往；打开学习内容或对话时，角色会自动暂停移动。</small>
         </div>
       </div>
+    </section>
+
+    <!-- 新手引导管理 -->
+    <section
+      class="settings-block settings-block--divider tutorial-settings-section"
+      aria-labelledby="heading-tutorial-guide"
+    >
+      <div class="keybind-head">
+        <div>
+          <h4 id="heading-tutorial-guide">新手引导</h4>
+          <p class="setting-description">
+            控制小镇与学习工作区中的操作提示，也可随时重置全部引导。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="keybind-reset-all tutorial-reset-all-btn"
+          @click="resetAllTutorials"
+        >
+          <GameIcon name="reset" />
+          <span>重置全部引导</span>
+        </button>
+      </div>
+
+      <div class="settings-switch-row">
+        <label for="settings-tutorials-muted" class="setting-copy">
+          <strong>不再显示新手引导</strong>
+          <span class="setting-description">开启后跳过所有未看提示，之后可关闭开关或点击「重置全部引导」重新显示。</span>
+        </label>
+        <span class="game-switch">
+          <input
+            id="settings-tutorials-muted"
+            :checked="studentPrefs.tutorialsMuted"
+            type="checkbox"
+            role="switch"
+            @change="onToggleTutorialsMuted"
+          />
+          <span class="game-switch-track" aria-hidden="true"></span>
+        </span>
+      </div>
+
+      <p
+        v-if="tutorialStatusNote"
+        class="tutorial-settings-status"
+        role="status"
+        aria-live="polite"
+      >
+        {{ tutorialStatusNote }}
+      </p>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { handleRadioGroupKeydown } from "./radioKeyNav";
+import { computed, onBeforeUnmount, ref } from "vue";
+import {
+  ACTION_DEFINITIONS,
+  ACTION_REGISTRY,
+  formatKeyCode,
+  getActionPrimaryLabel,
+  hasCustomKeybindings,
+  isActionBindingDefault,
+  rebindAction,
+  tryResetActionBinding,
+  resetAllBindings,
+  type FixedActionDefinition,
+  type KeybindingConfig,
+  type KeybindingSlot,
+  type PaceMode,
+  type RebindableActionDefinition,
+  type RebindableActionId,
+} from "../../../../shared/input/actions";
 import GameIcon from "../../shared/GameIcon.vue";
+import KeyCap from "../../shared/KeyCap.vue";
+import { useStudentPreferences } from "../../shared/studentPreferences";
+import { useTutorialGuide } from "../../shared/tutorialGuide";
 import { useUiPreferences } from "../../shared/uiPreferences";
+import { handleRadioGroupKeydown } from "./radioKeyNav";
 
 const preferences = useUiPreferences();
+const studentPrefs = useStudentPreferences();
+const tutorialGuide = useTutorialGuide();
+
+const rebindableActions = ACTION_DEFINITIONS.filter(
+  (item): item is RebindableActionDefinition => !item.readonly,
+);
+const fixedBackAction = ACTION_REGISTRY["system.back"] as FixedActionDefinition;
+
+const recording = ref<{
+  actionId: RebindableActionId;
+  slot: KeybindingSlot;
+} | null>(null);
+const rowError = ref<{ actionId: RebindableActionId; message: string } | null>(
+  null,
+);
+const shakeTarget = ref<{
+  actionId: RebindableActionId;
+  slot: KeybindingSlot;
+} | null>(null);
+const undoBanner = ref<{
+  swappedLabel: string;
+  previousConfig: KeybindingConfig;
+} | null>(null);
+const confirmResetAll = ref(false);
+const tutorialStatusNote = ref("");
+
+let shakeTimer: ReturnType<typeof setTimeout> | undefined;
+let errorTimer: ReturnType<typeof setTimeout> | undefined;
+let undoTimer: ReturnType<typeof setTimeout> | undefined;
+let tutorialNoteTimer: ReturnType<typeof setTimeout> | undefined;
+
+function setTutorialNote(message: string) {
+  tutorialStatusNote.value = message;
+  if (tutorialNoteTimer) clearTimeout(tutorialNoteTimer);
+  tutorialNoteTimer = setTimeout(() => {
+    tutorialStatusNote.value = "";
+  }, 4000);
+}
+
+function onToggleTutorialsMuted(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  void studentPrefs.setTutorialsMuted(checked);
+  setTutorialNote(
+    checked ? "已关闭后续新手引导提示。" : "已重新开启新手引导提示。",
+  );
+}
+
+async function resetAllTutorials() {
+  setTutorialNote("已重置全部引导记录，再次进入对应场景时会重新提示。");
+  await tutorialGuide.resetAll();
+}
+
+const paceVerb = computed(() =>
+  studentPrefs.paceMode === "toggle" ? "按一下" : "按住",
+);
+
+const moveKeysSummary = computed(() => {
+  const labels = (
+    ["move.up", "move.left", "move.down", "move.right"] as const
+  ).map((id) => getActionPrimaryLabel(studentPrefs.resolvedKeybindings, id, "?"));
+  return labels.every((label) => label.length === 1)
+    ? labels.join("")
+    : labels.join("/");
+});
+
+const canResetAll = computed(() =>
+  hasCustomKeybindings(studentPrefs.keybindings),
+);
+
 function onModeKeydown(event: KeyboardEvent, index: number) {
-  void handleRadioGroupKeydown(event, [true, false], index, value => {
+  void handleRadioGroupKeydown(event, [true, false], index, (value) => {
     preferences.autoRun = value;
   });
 }
+
+function onPaceModeKeydown(event: KeyboardEvent, index: number) {
+  void handleRadioGroupKeydown<PaceMode>(
+    event,
+    ["hold", "toggle"],
+    index,
+    (value) => {
+      studentPrefs.setPaceMode(value);
+    },
+  );
+}
+
+function slotDisplay(actionId: RebindableActionId, slot: KeybindingSlot): string {
+  const code = studentPrefs.resolvedKeybindings[actionId][slot];
+  return formatKeyCode(code);
+}
+
+function isModified(actionId: RebindableActionId): boolean {
+  return !isActionBindingDefault(studentPrefs.resolvedKeybindings, actionId);
+}
+
+function isRecording(actionId: RebindableActionId, slot: KeybindingSlot): boolean {
+  return (
+    recording.value?.actionId === actionId && recording.value?.slot === slot
+  );
+}
+
+function isShaking(actionId: RebindableActionId, slot: KeybindingSlot): boolean {
+  return (
+    shakeTarget.value?.actionId === actionId && shakeTarget.value?.slot === slot
+  );
+}
+
+function showRowError(
+  actionId: RebindableActionId,
+  slot: KeybindingSlot,
+  message: string,
+) {
+  rowError.value = { actionId, message };
+  shakeTarget.value = { actionId, slot };
+  if (shakeTimer) clearTimeout(shakeTimer);
+  shakeTimer = setTimeout(() => {
+    shakeTarget.value = null;
+  }, 380);
+  if (errorTimer) clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    if (rowError.value?.actionId === actionId) {
+      rowError.value = null;
+    }
+  }, 3200);
+}
+
+function showUndoBanner(swappedLabel: string, previousConfig: KeybindingConfig) {
+  undoBanner.value = { swappedLabel, previousConfig };
+  if (undoTimer) clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => {
+    undoBanner.value = null;
+  }, 5000);
+}
+
+function clearUndoBanner() {
+  if (undoTimer) clearTimeout(undoTimer);
+  undoTimer = undefined;
+  undoBanner.value = null;
+}
+
+function cloneConfig(config: KeybindingConfig): KeybindingConfig {
+  const bindings: KeybindingConfig["bindings"] = {};
+  for (const [key, value] of Object.entries(config.bindings)) {
+    if (value) {
+      bindings[key as RebindableActionId] = {
+        primary: value.primary,
+        secondary: value.secondary,
+      };
+    }
+  }
+  return {
+    schema: 1,
+    bindings,
+    pace_mode: config.pace_mode,
+  };
+}
+
+function stopRecording() {
+  if (recording.value !== null) {
+    recording.value = null;
+    window.removeEventListener("keydown", onRecordKeydown, true);
+  }
+}
+
+function toggleRecording(actionId: RebindableActionId, slot: KeybindingSlot) {
+  confirmResetAll.value = false;
+  if (isRecording(actionId, slot)) {
+    stopRecording();
+    return;
+  }
+  rowError.value = null;
+  const hadRecording = recording.value !== null;
+  recording.value = { actionId, slot };
+  if (!hadRecording) {
+    window.addEventListener("keydown", onRecordKeydown, true);
+  }
+}
+
+function onRecordKeydown(event: KeyboardEvent) {
+  const active = recording.value;
+  if (!active) return;
+  if (event.isComposing || event.key === "Process") return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+
+  if (event.code === "Escape" || event.key === "Escape") {
+    stopRecording();
+    return;
+  }
+
+  const previousConfig = cloneConfig(studentPrefs.keybindings);
+
+  if (event.code === "Backspace" || event.key === "Backspace") {
+    const clearResult = rebindAction(
+      previousConfig,
+      active.actionId,
+      active.slot,
+      null,
+    );
+    if (!clearResult.ok) {
+      showRowError(active.actionId, active.slot, "该功能需要保留主键，无法清空");
+      return;
+    }
+    studentPrefs.updateKeybindings(clearResult.config);
+    rowError.value = null;
+    clearUndoBanner();
+    stopRecording();
+    return;
+  }
+
+  const result = rebindAction(
+    previousConfig,
+    active.actionId,
+    active.slot,
+    event.code,
+  );
+  if (!result.ok) {
+    if (result.reason === "forbidden") {
+      showRowError(active.actionId, active.slot, "该键为系统保留");
+    } else if (result.reason === "conflict_primary_required") {
+      const targetName = result.conflictWith?.label ?? "其他功能";
+      showRowError(
+        active.actionId,
+        active.slot,
+        `「${targetName}」需保留主键，请先调整该功能`,
+      );
+    } else {
+      showRowError(active.actionId, active.slot, "无法绑定该按键");
+    }
+    return;
+  }
+
+  studentPrefs.updateKeybindings(result.config);
+  rowError.value = null;
+  stopRecording();
+
+  if (result.swappedWith) {
+    showUndoBanner(result.swappedWith.label, previousConfig);
+  } else {
+    clearUndoBanner();
+  }
+}
+
+function undoSwap() {
+  if (!undoBanner.value) return;
+  studentPrefs.updateKeybindings(undoBanner.value.previousConfig);
+  clearUndoBanner();
+}
+
+function resetRow(actionId: RebindableActionId) {
+  stopRecording();
+  confirmResetAll.value = false;
+  clearUndoBanner();
+  const result = tryResetActionBinding(studentPrefs.keybindings, actionId);
+  if (!result.ok) {
+    const targetName = result.conflictWith?.label ?? "其他功能";
+    showRowError(
+      actionId,
+      "primary",
+      `「${targetName}」需保留主键，无法自动恢复该行默认键位`,
+    );
+    return;
+  }
+  rowError.value = null;
+  studentPrefs.updateKeybindings(result.config);
+}
+
+function applyResetAll() {
+  stopRecording();
+  confirmResetAll.value = false;
+  clearUndoBanner();
+  rowError.value = null;
+  studentPrefs.updateKeybindings(resetAllBindings(studentPrefs.keybindings));
+}
+
+onBeforeUnmount(() => {
+  stopRecording();
+  if (shakeTimer) clearTimeout(shakeTimer);
+  if (errorTimer) clearTimeout(errorTimer);
+  if (undoTimer) clearTimeout(undoTimer);
+  if (tutorialNoteTimer) clearTimeout(tutorialNoteTimer);
+});
 </script>
 
 <style scoped>
@@ -214,13 +754,6 @@ function onModeKeydown(event: KeyboardEvent, index: number) {
 .settings-block--divider {
   padding-top: 18px;
   border-top: 1px solid #e3d6be;
-}
-
-.settings-block-head h4 {
-  margin: 0 0 3px;
-  color: var(--game-forest);
-  font-size: 0.9375rem;
-  font-weight: 700;
 }
 
 .settings-switch-row {
@@ -375,119 +908,418 @@ function onModeKeydown(event: KeyboardEvent, index: number) {
   font-weight: 700;
 }
 
-.keycap-mini {
+/* 步速键切换方式 */
+.pace-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid #e3d6be;
+  border-radius: var(--game-radius);
+  background: #f8f2e5;
+}
+
+.pace-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pace-mode-copy strong {
+  color: var(--game-forest);
+  font-size: var(--game-label-size);
+  font-weight: 700;
+}
+
+.pace-mode-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #d7c7aa;
+  border-radius: var(--game-control-radius);
+  background: #efe6d4;
+}
+
+.pace-mode-option {
+  padding: 6px 11px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--game-control-radius) - 2px);
+  background: transparent;
+  color: #5c513e;
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.pace-mode-option:hover:not(.is-active) {
+  background: #f8f2e6;
+  color: var(--game-forest);
+}
+
+.pace-mode-option.is-active {
+  border-color: #b7c8a8;
+  background: #fffdf8;
+  color: var(--game-forest);
+  box-shadow: 0 1px 2px rgba(40, 75, 67, 0.08);
+}
+
+/* 交互式按键绑定表 */
+.keybind-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.keybind-head h4 {
+  margin: 0 0 3px;
+  color: var(--game-forest);
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.keybind-reset-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #cfc0a2;
+  border-radius: var(--game-control-radius);
+  background: #fffdf8;
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.keybind-reset-all:hover:not(:disabled) {
+  border-color: var(--game-forest);
+  background: #eef4e8;
+}
+
+.keybind-reset-all:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.keybind-reset-all > .game-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.keybind-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid #d4b077;
+  border-radius: var(--game-control-radius);
+  background: #fdf4e1;
+  color: #5d431e;
+  font-size: var(--game-label-size);
+}
+
+.keybind-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.keybind-confirm-yes,
+.keybind-confirm-no {
+  padding: 5px 12px;
+  border-radius: var(--game-control-radius);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.keybind-confirm-yes {
+  border: 1px solid var(--game-forest);
+  background: var(--game-forest);
+  color: #fff8e8;
+}
+
+.keybind-confirm-no {
+  border: 1px solid #cfbda0;
+  background: #fffdf8;
+  color: #5c513e;
+}
+
+.keybind-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #dfd2b9;
+  border-radius: var(--game-radius);
+  background: #f5eee0;
+  overflow: hidden;
+}
+
+.keybind-table-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px 112px 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #e3d6be;
+  color: var(--game-muted);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+}
+
+.keybind-col-center {
+  text-align: center;
+}
+
+.keybind-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.keybind-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px 112px 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--game-paper-raised);
+  border-bottom: 1px solid #ebe1ce;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.keybind-row:last-child {
+  border-bottom: none;
+}
+
+.keybind-row.is-dimmed {
+  opacity: 0.45;
+}
+
+.keybind-row.is-active-row {
+  background: #f1f6ec;
+}
+
+.keybind-row.is-readonly {
+  background: #f7f1e4;
+}
+
+.keybind-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.keybind-action-copy > strong {
+  color: var(--game-forest);
+  font-size: var(--game-label-size);
+  font-weight: 700;
+}
+
+.keybind-action-desc {
+  color: var(--game-muted);
+  font-size: var(--game-caption-size);
+  line-height: 1.4;
+}
+
+.keybind-row-error {
+  margin-top: 2px;
+  color: #b43c2c;
+  font-size: var(--game-caption-size);
+  font-weight: 600;
+}
+
+.keybind-slot-cell,
+.keybind-reset-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.keybind-slot-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  padding: 2px 7px;
-  border: 1px solid #cbbda3;
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: #fffdf8;
-  color: var(--game-forest);
-  font-family: inherit;
-  font-size: var(--game-caption-size);
-  font-weight: 700;
-  line-height: 1.3;
+  min-width: 92px;
+  min-height: 36px;
+  padding: 2px 6px;
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
-/* 实体键帽操作板 */
-.controls-board {
-  display: grid;
-  grid-template-columns: minmax(13.5rem, 0.9fr) minmax(0, 1.3fr);
-  gap: 14px;
-  align-items: stretch;
+.keybind-slot-btn:hover {
+  border-color: #cbb998;
+  background: #faf3e4;
 }
 
-.controls-movement-zone,
-.controls-shortcuts-zone {
+.keybind-slot-btn.is-recording {
+  border-color: var(--game-forest);
+  background: #e4efe0;
+  box-shadow: 0 0 0 2px rgba(40, 75, 67, 0.16);
+}
+
+.keybind-recording-prompt {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.keybind-recording-prompt > strong {
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+}
+
+.keybind-recording-prompt > small {
+  color: var(--game-muted);
+  font-size: 0.6875rem;
+}
+
+.keybind-slot-btn.is-shaking {
+  animation: keycap-shake 0.34s ease;
+}
+
+@keyframes keycap-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  45% {
+    transform: translateX(4px);
+  }
+  70% {
+    transform: translateX(-3px);
+  }
+  90% {
+    transform: translateX(2px);
+  }
+}
+
+.keybind-reset-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--game-control-radius);
+  background: transparent;
+  color: #a59882;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.keybind-reset-row:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.keybind-reset-row.is-modified {
+  border-color: #c5d4b7;
+  background: #eef4e8;
+  color: var(--game-forest);
+}
+
+.keybind-reset-row.is-modified:hover {
+  border-color: var(--game-forest);
+  background: #dfebd5;
+}
+
+.keybind-reset-row > .game-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.keybind-dash {
+  color: #a79a84;
+  font-size: var(--game-label-size);
+}
+
+.keybind-fixed-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eae0cd;
+  color: #776852;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* 冲突互换 5 秒撤销条 */
+.keybind-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 16px;
+  padding: 10px 14px;
+  border: 1px solid #b8cca9;
+  border-radius: var(--game-control-radius);
+  background: #eaf2e3;
+  color: var(--game-forest);
+  font-size: var(--game-label-size);
+  font-weight: 600;
+}
+
+.keybind-undo-btn {
+  padding: 4px 12px;
+  border: 1px solid var(--game-forest);
+  border-radius: var(--game-control-radius);
+  background: #fffdf8;
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.keybind-undo-btn:hover {
+  background: var(--game-forest);
+  color: #fff8e8;
+}
+
+/* 鼠标寻路说明 */
+.mouse-guide-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border: 1px solid #e3d6be;
   border-radius: var(--game-radius);
   background: #f5eee0;
 }
 
-.controls-zone-label {
-  color: var(--game-muted);
-  font-size: var(--game-caption-size);
-  font-weight: 700;
-}
-
-.wasd-cluster {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0;
-}
-
-.wasd-row {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-}
-
-.wasd-alt-hint {
-  margin-top: 4px;
-  color: var(--game-muted);
-  font-size: var(--game-caption-size);
-}
-
-.keycap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #c7b699;
-  border-bottom: 3px solid #bfa984;
-  border-radius: 7px;
-  background: linear-gradient(180deg, #fffdf8 0%, #f9f1e2 100%);
-  color: var(--game-forest);
-  font-family: inherit;
-  font-size: var(--game-label-size);
-  font-weight: 700;
-  line-height: 1;
-}
-
-.keycap--sq {
-  width: 40px;
-  height: 38px;
-}
-
-.keycap--wide {
-  min-width: 56px;
-  height: 36px;
-  padding: 0 10px;
-}
-
-.controls-or-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--game-muted);
-  font-size: 0.75rem;
-}
-
-.controls-or-divider::before,
-.controls-or-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: #dfd2b9;
-}
-
-.mouse-guide {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-}
-
 .mouse-svg {
-  width: 34px;
-  height: 42px;
+  width: 32px;
+  height: 40px;
   flex-shrink: 0;
 }
 
@@ -495,6 +1327,7 @@ function onModeKeydown(event: KeyboardEvent, index: number) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .mouse-guide-copy strong {
@@ -506,72 +1339,64 @@ function onModeKeydown(event: KeyboardEvent, index: number) {
 .mouse-guide-copy small {
   color: var(--game-muted);
   font-size: var(--game-caption-size);
-}
-
-.shortcut-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-}
-
-.shortcut-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: var(--game-control-radius);
-  background: var(--game-paper-raised);
-}
-
-.shortcut-item dt {
-  display: flex;
-  justify-content: center;
-  min-width: 58px;
-  flex-shrink: 0;
-}
-
-.shortcut-item dd {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  min-width: 0;
-}
-
-.shortcut-item dd strong {
-  color: var(--game-forest);
-  font-size: var(--game-label-size);
-  font-weight: 700;
-}
-
-.shortcut-item dd span {
-  color: var(--game-muted);
-  font-size: var(--game-caption-size);
   line-height: 1.45;
 }
 
-@media (max-width: 820px) {
-  .controls-board {
-    grid-template-columns: 1fr;
-  }
+/* 新手引导管理区块 */
+.tutorial-settings-status {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #b8cca9;
+  border-radius: var(--game-control-radius);
+  background: #eaf2e3;
+  color: var(--game-forest);
+  font-size: var(--game-caption-size);
+  font-weight: 600;
 }
 
 @media (max-width: 720px) {
   .run-mode-grid {
     grid-template-columns: 1fr;
   }
+
+  .keybind-table-head {
+    display: none;
+  }
+
+  .keybind-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+  }
+
+  .keybind-action-copy {
+    grid-column: 1 / -1;
+  }
+
+  .keybind-slot-cell {
+    justify-content: flex-start;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .run-mode-card {
+  .run-mode-card,
+  .pace-mode-option,
+  .keybind-row,
+  .keybind-slot-btn,
+  .keybind-reset-row {
     transition: none;
+  }
+
+  .keybind-slot-btn.is-shaking {
+    animation: none;
   }
 }
 </style>
 
 <style>
-html[data-reduced-motion="true"] .game-workspace .run-mode-card {
+html[data-reduced-motion="true"] .game-workspace .run-mode-card,
+html[data-reduced-motion="true"] .game-workspace .keybind-row,
+html[data-reduced-motion="true"] .game-workspace .keybind-slot-btn {
   transition: none;
+  animation: none;
 }
 </style>

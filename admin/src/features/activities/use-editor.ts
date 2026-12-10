@@ -276,6 +276,7 @@ export function useActivityEditor(
   }
   function confirmClearAndSave() {
     if (clearPrompt) return submitSave(true);
+    return undefined;
   }
   return {
     courseId,

@@ -2,7 +2,7 @@
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import pytest
@@ -11,7 +11,6 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from fixture_rounds import recorded_round
-from app.course_content.analytics_contracts import MIN_SAMPLE
 from app.integration_models import AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.models import (
@@ -172,13 +171,8 @@ def _scan_keys(obj: object, found: set[str]) -> None:
             _scan_keys(item, found)
 
 
-def test_sqlite_supports_window_functions() -> None:
-    assert sqlite3.sqlite_version_info >= (3, 25)
-    assert MIN_SAMPLE == 5
-
-
 def test_b_m01_repeated_errors_denoised(client: TestClient, db: Session, fx: FixtureCourse, teacher: Account) -> None:
-    base = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     for i in range(20):
         db.add(
             Submission(
@@ -244,7 +238,7 @@ def test_b_m01_repeated_errors_denoised(client: TestClient, db: Session, fx: Fix
 def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account
 ) -> None:
-    same_ts = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    same_ts = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     # B-M02 & B-M03: same timestamp, attempt_no=1 wrong, attempt_no=2 right, inserted_page_id=NULL
     db.add_all(
         [
@@ -334,7 +328,7 @@ def test_b_m02_m03_m05_inline_attempt_no_deleted_page_and_regression(
 def test_b_m04_cross_source_merge_and_assessment_only_correction_null(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account
 ) -> None:
-    t0 = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
     # student1: practice wrong -> exam right (corrected)
     # student2: exam wrong -> practice right (corrected)
     sub_e1 = Submission(
@@ -419,7 +413,7 @@ def test_b_m04_cross_source_merge_and_assessment_only_correction_null(
 def test_b_m06_m07_assessment_official_binding_draft_and_browser_receipt(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account
 ) -> None:
-    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     stu3 = User(name="学生丙", student_id="S2026003", role="student", password_hash="unused")
     db.add(stu3)
     db.flush()
@@ -538,7 +532,7 @@ def test_b_m10_m11_m12_m13_m15_m16_scope_cross_room_include_unlinked_and_privacy
     db.add(q_unlinked)
     db.flush()
     db.add(QuestionChapter(question_id=q_unlinked.id, chapter_id=fx.chapter1))
-    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     db.add_all(
         [
             # Same student in both active & archived on mp-q1 -> merged into 1 pair under scope=all (B-M11)
@@ -695,7 +689,7 @@ def test_b_m14_deterministic_sorts_and_low_sample_tail(
     )
     db.add_all([q_large, q_small])
     db.flush()
-    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     # q_large: 5 students (2 pass, 3 wrong -> 40% first pass, NOT low_sample)
     for idx, uid in enumerate([fx.student1, fx.student2, *(u.id for u in extra_users[:3])]):
         db.add(
@@ -739,7 +733,7 @@ def test_b_m14_deterministic_sorts_and_low_sample_tail(
 def test_b_m17_m18_constant_sql_and_1200_questions_sqlite_limit(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account
 ) -> None:
-    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     # Small dataset: 1 student x 2 questions
     db.add_all(
         [
@@ -816,7 +810,7 @@ def test_b_m17_m18_constant_sql_and_1200_questions_sqlite_limit(
 def test_b_i01_to_i06_insights_scope_echo_empty_and_denoised_difficult(
     client: TestClient, db: Session, fx: FixtureCourse, teacher: Account
 ) -> None:
-    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     # Active room: student1 fails mp-q1 5 times then passes (unresolved=0, first_wrong=1, failed_attempts=5)
     # Active room: student2 fails mp-q2 once and never passes (unresolved=1, first_wrong=1, failed_attempts=1)
     for i in range(5):
@@ -940,7 +934,7 @@ def test_p1_1_dual_inserted_pages_same_anchor_and_deleted_receipt_identity(
     db.add_all([page_a, page_b])
     db.flush()
 
-    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     db.add_all(
         [
             MaterialExerciseAttempt(
@@ -1039,7 +1033,7 @@ def test_p1_1_moved_inserted_page_anchor_preserves_attempt_order(
     db.add(page)
     db.flush()
 
-    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     db.add_all(
         [
             MaterialExerciseAttempt(
@@ -1153,7 +1147,7 @@ def test_p2_5_p2_6_b_m14_b_m16_b_i06_sorts_retired_appended_and_exact_top_keys(
         kind="single_choice",
         prompt="题干",
         options=["A", "B"],
-        deleted_at=datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
+        deleted_at=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
     )
     q_app = Question(
         id="mp-q-app",
@@ -1179,7 +1173,7 @@ def test_p2_5_p2_6_b_m14_b_m16_b_i06_sorts_retired_appended_and_exact_top_keys(
             ),
         ]
     )
-    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     db.add_all(
         [
             # mp-q-app: appended, 1st try right -> 0 wrong attempts

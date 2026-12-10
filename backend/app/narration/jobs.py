@@ -31,12 +31,15 @@ POLL_SECONDS = 2
 _RETRYABLE_OPERATIONS = {"generate_page", "generate_range", "audio_page", "audio_batch", "calibrate", "digest", "pipeline"}
 
 
-def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
+def state(material_id: int, job: NarrationJob | None, *, cancel_requested: bool = False) -> dict[str, Any]:
     """前端轮询用的任务快照；入队与 `GET /job` 共用这一份形状。"""
     progress = (job.progress or {}) if job else {}
     request = progress.get("request") or {}
     operation = request.get("operation")
+    running = bool(job and repository.job_running(job))
     status = repository.displayed_status(job)
+    if running and cancel_requested:
+        status = "cancelling"
     can_resume = status == "cancelled" or (status == "interrupted" and bool(progress.get("never_started")))
     retryable = bool(
         job
@@ -53,7 +56,7 @@ def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
         "material_id": material_id,
         "kind": job.kind if job else "",
         "status": status,
-        "running": bool(job and repository.job_running(job)),
+        "running": running,
         "queued": bool(job and (job.progress or {}).get("queued")),
         "done": progress.get("done", 0),
         "total": progress.get("total", 0),
@@ -66,7 +69,8 @@ def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
         "chain": progress.get("chain") or request.get("chain") or [],
         "retryable": retryable,
         "cancellable": bool(job and job.started_at and not progress.get("queue_dismissed") and (
-            job.status in {"failed", "interrupted"} or status == "running" and operation in _RETRYABLE_OPERATIONS - {"generate_page", "audio_page"})),
+            job.status in {"failed", "interrupted"}
+            or (status == "running" and operation in _RETRYABLE_OPERATIONS - {"generate_page", "audio_page"}))),
         "started_at": as_utc(job.started_at).isoformat() if job and job.started_at else None,
     }
 
@@ -113,7 +117,7 @@ def run(db: Session, material_id: int) -> bool:
             raise ValueError("未知的后台任务类型")
     except repository.CancellationRequested:
         repository.release(db, material_id, status="cancelled", message="任务已取消，已保存的结果可继续使用")
-    except BaseException as exc:  # noqa: BLE001 -- 一个任务失败不能拖垮 worker
+    except BaseException as exc:
         db.rollback()
         message = str(exc) if isinstance(exc, (LookupError, ValueError, RuntimeError)) else "任务未完成，请查看错误后重试"
         repository.release(db, material_id, status="failed", message=message or "任务未完成")
@@ -143,7 +147,7 @@ def _run_in_session(material_id: int) -> None:
     with SessionLocal() as session:
         try:
             run(session, material_id)
-        except Exception:  # noqa: BLE001 -- 线程里的异常必须自己消化，否则静默消失
+        except Exception:
             log.exception("narration job %s crashed", material_id)
 
 

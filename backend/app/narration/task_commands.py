@@ -255,10 +255,10 @@ def run_digest(db: Session, material: Material, request: dict[str, Any], *,
                     try:
                         pages_res, spent, model_name = fut.result()
                         outcomes.append((pages_res, spent, model_name, None))
-                    except BaseException as exc:  # noqa: BLE001
+                    except BaseException as exc:
                         outcomes.append((None, {}, "", exc))
 
-            for (group, _, states, _, _), (pages_out, spent, model_name, err) in zip(prepared, outcomes):
+            for (group, _, states, _, _), (pages_out, spent, model_name, err) in zip(prepared, outcomes, strict=True):
                 if err is not None:
                     if isinstance(err, (model_client.ModelFailed, ValueError)):
                         repository.release(db, material.id, status="failed", message=str(err), extra={

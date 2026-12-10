@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import PracticeQuestionCard from '../src/features/practice/PracticeQuestionCard.vue';
 import type { AssistantLocalRun } from '../src/shared/assistantState';
 import type { Submission } from '../src/shared/types';
-const question = { id: 'py', title: '问好', kind: 'python' as const, prompt: '读取名字并问好。', starter_code: 'name = input()', samples: [{ input: '小林', output: '你好，小林！' }, { input: 'Python', output: '你好，Python！' }] };
+const question = { id: 'py', title: '问好', kind: 'python' as const, prompt: '读取名字并问好。', options: [], starter_code: 'name = input()', samples: [{ input: '小林', output: '你好，小林！' }, { input: 'Python', output: '你好，Python！' }] };
 const props = { question, index: 14, answer: '', code: question.starter_code, paperMode: true };
 const run: AssistantLocalRun = { question_id: 'py', run_id: 'run', code: 'print(input())', completed_at: '', duration_ms: 1, error: '', stopped: false, cases: [{stdout: '', error: '', status: 'accepted'}, {stdout: '', error: '', status: 'wrong_answer'}] };
 describe('programming paper summary', () => {
@@ -35,6 +35,33 @@ describe('programming paper summary', () => {
     await wrapper.setProps({result:{...result,status:'submission_unknown'}});
     expect(wrapper.text()).toContain('判定状态待确认');
     expect(wrapper.text()).not.toContain('通过 2 / 4');
+    wrapper.unmount();
+  });
+
+  it('flags only genuinely broken fill_code drafts with clean guidance without exposing marker syntax', async () => {
+    const starter = 'x = int(input())\n# === 填空区 1 开始 ===\ny = 0\n# === 填空区 1 结束 ===\nprint(y)\n';
+    const fillQuestion = {
+      ...question,
+      id: 'fill-paper',
+      title: '填空汇总',
+      starter_code: starter,
+      source: { coding_type: 'fill_code' as const },
+    };
+    const validWithSyntaxErr = 'x = int(input())\n# === 填空区 1 开始 ===\ny = (x * 2\n# === 填空区 1 结束 ===\nprint(y)\n';
+    const wrapper = mount(PracticeQuestionCard, {
+      props: { question: fillQuestion, index: 0, answer: '', code: starter, paperMode: true },
+    });
+    expect(wrapper.text()).toContain('未作答');
+    expect(wrapper.text()).not.toContain('草稿异常');
+
+    await wrapper.setProps({ code: validWithSyntaxErr });
+    expect(wrapper.text()).toContain('已作答');
+    expect(wrapper.text()).not.toContain('草稿异常');
+    expect(wrapper.text()).not.toContain('# === 填空区');
+
+    await wrapper.setProps({ code: 'print(int(input()) * 2)\n' });
+    expect(wrapper.text()).toContain('草稿异常，请进入该题点击「恢复初始代码」后重填');
+    expect(wrapper.text()).not.toContain('# === 填空区');
     wrapper.unmount();
   });
 });

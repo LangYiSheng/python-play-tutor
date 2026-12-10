@@ -25,7 +25,7 @@ export function clearClassroomCaches(userId: number, classroomId: number, stores
   }
   clear(() => stores?.session ?? sessionStorage,
     [`read:${owner}:`, `draft:${owner}:`, `assistant:${owner}:`, `boss-ack:${owner}:`, `library-view:${owner}:chapter:`, `library-scroll:${owner}:chapter:`], [`library-view:${owner}`, `library-scroll:${owner}`]);
-  clear(() => stores?.local ?? localStorage, [`draft:${owner}:`]);
+  clear(() => stores?.local ?? localStorage, [`draft:${owner}:`], [`pythontopia:cottage-draft:${owner}`]);
   return { failedStorage };
 }
 

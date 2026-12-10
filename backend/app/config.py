@@ -30,11 +30,6 @@ def db_pool_settings() -> dict[str, int]:
     }
 
 
-DB_POOL_SIZE = _int_env("REBORN_DB_POOL_SIZE", 5, minimum=1)
-DB_MAX_OVERFLOW = _int_env("REBORN_DB_MAX_OVERFLOW", 10, minimum=0)
-DB_POOL_TIMEOUT = _int_env("REBORN_DB_POOL_TIMEOUT", 10, minimum=1)
-
-
 def process_role() -> str:
     role = os.getenv("REBORN_PROCESS_ROLE", "all").strip()
     if role not in VALID_PROCESS_ROLES:

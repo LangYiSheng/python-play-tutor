@@ -1,24 +1,26 @@
 """Validate and manage reusable questions while preserving private answer data."""
 
 from datetime import timedelta
+from itertools import batched
 
 from fastapi import HTTPException
 from app.course_scope import course_class_ids
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.coding_questions import CODING_TYPES
+from app.coding_questions import CODING_TYPES, normalize_question_source_usage, normalize_question_usage
 from app.content_relations import question_chapter_ids, question_knowledge_point_ids, set_question_chapters, set_question_knowledge_points
-from app.course_content.question_contracts import CodingBatchImportInput, QuestionInput, QuestionUpdate
+from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
 from app.course_content.review_catalog import question_scope
-from app.material_blocks.models import MaterialExerciseAttempt
+from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.models import (
     Activity,
     ActivityQuestion,
     AssessmentAttempt,
     Chapter,
     KnowledgePoint,
+    Material,
     Question,
     QuestionChapter,
     QuestionKnowledgePoint,
@@ -153,8 +155,8 @@ def validate_practice_question_edit(
     if question.kind is None:
         return
     old_points = set(question_knowledge_point_ids(db, question.id))
-    old_usage = (question.source or {}).get("usage")
-    new_usage = (body.source or {}).get("usage")
+    old_usage = normalize_question_usage((question.source or {}).get("usage"))
+    new_usage = normalize_question_usage((body.source or {}).get("usage"))
     available = practice_question_available(body.kind, body.status, bool(body.samples), new_usage)
     if (body.kind == question.kind and available and old_usage == new_usage
             and old_points.issubset(body.knowledge_point_ids)
@@ -219,8 +221,7 @@ def stage_question(db, user, question, body):
         raise HTTPException(409, "题目仍被活动引用，请先从活动移除再改为草稿或停用")
     if body.kind == "interactive" and any(activity.kind != "practice" for activity in bound):
         raise HTTPException(409, "交互练习题只能用于练习活动，请先从其他活动移除此题")
-    new_usage = (body.source or {}).get("usage")
-    old_usage = (question.source or {}).get("usage")
+    new_usage = normalize_question_usage((body.source or {}).get("usage"))
     for activity in bound:
         if activity.kind == "practice":
             coding = activity.content.get("practice_kind") == "programming"
@@ -228,13 +229,6 @@ def stage_question(db, user, question, body):
                 raise HTTPException(409, "题目仍被练习引用，请保留对应题型及编程练习的公开样例")
             if new_usage == "assessment":
                 raise HTTPException(409, "题目仍被练习引用，不能设为测验专用")
-            if new_usage == "inserted_page":
-                raise HTTPException(409, "题目仍被练习引用，不能设为随堂专用")
-        if activity.kind == "assessment":
-            if new_usage == "practice":
-                raise HTTPException(409, "题目仍被测验引用，不能设为练习专用")
-            if new_usage == "inserted_page":
-                raise HTTPException(409, "题目仍被测验引用，不能设为随堂专用")
     if any(activity.chapter_id not in body.chapter_ids for activity in bound):
         raise HTTPException(409, "题目仍被活动引用，不能移除所用章节")
     used_in_inserted_page = (
@@ -242,11 +236,8 @@ def stage_question(db, user, question, body):
         if question.kind is not None
         else False
     )
-    if used_in_inserted_page:
-        if new_usage == "assessment":
-            raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为测验专用")
-        if new_usage == "practice" and old_usage != "practice":
-            raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为练习专用")
+    if used_in_inserted_page and new_usage == "assessment":
+        raise HTTPException(409, "题目仍被课件随堂练习引用，不能设为测验专用")
     validate_practice_question_edit(
         db,
         question,
@@ -321,6 +312,27 @@ def list_questions(db: Session, user: User, course_id: int | None = None):
     return _teacher_questions_payload_batch(db, items, user)
 
 
+def _visible_inline_question_ids(db: Session, instance_id: int, user: User) -> set[str]:
+    """Return question IDs referenced by live exercise inserted pages visible to the teacher."""
+    pages = (
+        select(MaterialInsertedPage.config)
+        .join(Material, Material.id == MaterialInsertedPage.material_id)
+        .where(
+            MaterialInsertedPage.course_instance_id == instance_id,
+            Material.course_instance_id == instance_id,
+            Material.deleted_at.is_(None),
+            MaterialInsertedPage.block_type == "exercise",
+        )
+    )
+    if user.role != "admin":
+        pages = pages.where(Material.owner_id.is_(None) | (Material.owner_id == user.id))
+    bound: set[str] = set()
+    for config in db.scalars(pages):
+        if isinstance(config, dict):
+            bound.update(qid for qid in (config.get("question_ids") or ()) if isinstance(qid, str))
+    return bound
+
+
 def question_page(
     db,
     user,
@@ -338,9 +350,11 @@ def question_page(
     difficulty=None,
     coding_type=None,
     usage=None,
+    usage_state=None,
 ):
     from app.course_content.catalog import page_window, point_detail
 
+    instance_id = teacher_instance_id(db, user, course_id)
     difficulty_col = Question.source["difficulty"].as_string()
     coding_type_col = Question.source["coding_type"].as_string()
     usage_col = Question.source["usage"].as_string()
@@ -377,14 +391,38 @@ def question_page(
         query = query.where(Question.kind == "python", coding_type_col.is_(None) | (coding_type_col == ""))
     elif coding_type in CODING_TYPES:
         query = query.where(Question.kind == "python", coding_type_col == coding_type)
-    if usage == "both":
-        query = query.where(Question.kind != "interactive", usage_col.is_(None) | (usage_col == "") | (usage_col == "both"))
-    elif usage == "practice":
-        query = query.where((usage_col == "practice") | (Question.kind == "interactive"))
-    elif usage == "assessment":
+    if usage == "assessment":
         query = query.where(usage_col == "assessment")
-    elif usage == "inserted_page":
-        query = query.where(usage_col == "inserted_page")
+    elif usage in {"both", "practice", "inserted_page"}:
+        query = query.where(usage_col.is_(None) | (usage_col != "assessment"))
+    if usage_state in {"used", "unused"}:
+        bound_activities = (
+            select(ActivityQuestion.question_id)
+            .join(Activity, Activity.id == ActivityQuestion.activity_id)
+            .join(Chapter, Chapter.id == Activity.chapter_id)
+            .where(
+                Activity.course_instance_id == instance_id,
+                Activity.deleted_at.is_(None),
+                Activity.kind.in_(("assessment", "practice")),
+                Chapter.course_instance_id == instance_id,
+                Chapter.deleted_at.is_(None),
+            )
+        )
+        if user.role != "admin":
+            bound_activities = bound_activities.where(
+                Activity.owner_id.is_(None) | (Activity.owner_id == user.id),
+                Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id),
+            )
+        inline_qids = sorted(_visible_inline_question_ids(db, instance_id, user))
+        if usage_state == "used":
+            clauses = [Question.id.in_(bound_activities)]
+            for chunk in batched(inline_qids, 500):
+                clauses.append(Question.id.in_(chunk))
+            query = query.where(or_(*clauses))
+        else:
+            query = query.where(Question.id.not_in(bound_activities))
+            for chunk in batched(inline_qids, 500):
+                query = query.where(Question.id.not_in(chunk))
     meta, window = page_window(
         db,
         query.order_by(
@@ -400,7 +438,7 @@ def question_page(
             row,
             difficulty=(row.get("difficulty") or ""),
             coding_type=(row.get("coding_type") or ""),
-            usage=(row.get("usage") or ""),
+            usage=("assessment" if row.get("usage") == "assessment" else ""),
             created_at=(row.get("created_at") or ""),
             chapter_ids=[],
         )
@@ -456,6 +494,7 @@ def chapter_candidates(db, user, course_id, chapter_id):
     for row in db.execute(links.order_by(Question.id, QuestionKnowledgePoint.knowledge_point_id)).mappings():
         if row.id not in by_id:
             candidate = dict(row)
+            candidate["usage"] = "assessment" if candidate.get("usage") == "assessment" else ""
             del candidate["knowledge_point_id"]
             by_id[row.id] = dict(
                 candidate,
@@ -497,6 +536,56 @@ def update_question(question_id: str, body: QuestionUpdate, db: Session, user: U
     if body.expected_status is not None and question.status != body.expected_status:
         raise HTTPException(409, "题目状态已变更，请刷新后重试")
     return save_question(db, user, question, updated_question_input(db, question, user, body))
+
+
+def batch_update_question_usage(
+    body: QuestionBatchUsageInput,
+    db: Session,
+    user: User,
+    course_id: int,
+):
+    """Bulk-update static source.usage ('both' or 'assessment') while preserving all other metadata and invariants."""
+    from app.curriculum import editable
+
+    course = own_course(db, user, course_id, exclusive=True)
+    instance_id = course.id
+    unique_ids = list(dict.fromkeys(qid.strip() for qid in body.question_ids if isinstance(qid, str) and qid.strip()))
+    updated = 0
+    skipped = 0
+    errors: list[dict[str, str]] = []
+
+    for qid in unique_ids:
+        try:
+            question = editable(
+                db.scalar(select(Question).where(Question.id == qid).with_for_update()),
+                user,
+                instance_id,
+            )
+            current_source = dict(question.source or {})
+            current_norm = normalize_question_usage(current_source.get("usage"))
+            if body.usage == "both":
+                if "usage" not in current_source and current_norm == "both":
+                    skipped += 1
+                    continue
+                next_source = dict(current_source)
+                next_source.pop("usage", None)
+            else:
+                if current_norm == "assessment":
+                    skipped += 1
+                    continue
+                next_source = {**current_source, "usage": "assessment"}
+            validated = updated_question_input(db, question, user, QuestionUpdate(source=next_source))
+            with db.begin_nested():
+                stage_question(db, user, question, validated)
+            updated += 1
+        except HTTPException as exc:
+            errors.append({"id": qid, "detail": str(exc.detail)})
+        except IntegrityError:
+            errors.append({"id": qid, "detail": "题目内容同时更新，请刷新后重试"})
+
+    if updated > 0:
+        commit_content(db, instance_id)
+    return {"updated": updated, "skipped": skipped, "errors": errors}
 
 
 def delete_question(question_id: str, db: Session, user: User, course_id: int | None = None):
@@ -585,6 +674,7 @@ def _normalize_coding_import_item(
     for key in ("coding_type", "difficulty", "usage", "explanation", "tags", "provenance"):
         if key not in source and raw.get(key) not in (None, ""):
             source[key] = raw[key]
+    source = normalize_question_source_usage(source)
 
     # Only retain material_id/page_no if valid inside this course; otherwise strip foreign IDs safely.
     mid = source.get("material_id")

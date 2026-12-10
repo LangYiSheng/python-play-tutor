@@ -14,7 +14,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from sqlalchemy import func, select
@@ -192,13 +192,13 @@ def window_context(db: Session, material: Material, page_nos: list[int]) -> str:
         return ""
     blocks: list[str] = []
     if LOOKBACK_PAGES:
-        earlier = [no for no in range(max(1, page_nos[0] - LOOKBACK_PAGES), page_nos[0])]
+        earlier = list(range(max(1, page_nos[0] - LOOKBACK_PAGES), page_nos[0]))
         earlier_rows = [repository.row(db, material.id, no) for no in earlier]
         text = "\n".join(f"第 {row.page_no} 页：{row.text}" for row in earlier_rows if row and row.text.strip())
         if text:
             blocks.append("前面已经这样讲过（接着这个讲法，不要重复）：\n" + text[-2400:])
     if LOOKAHEAD_PAGES:
-        later = [no for no in range(page_nos[-1] + 1, page_nos[-1] + 1 + LOOKAHEAD_PAGES)]
+        later = list(range(page_nos[-1] + 1, page_nos[-1] + 1 + LOOKAHEAD_PAGES))
         later_rows = [repository.content_row(db, material.id, no) for no in later]
         text = "；".join(f"第 {row.page_no} 页：{row.text[:80]}" for row in later_rows if row and row.text.strip())
         if text:
@@ -332,7 +332,7 @@ def _call_window_with_repair(
     model_name = str(reply.get("model") or settings["model"])
     try:
         return parse(reply, page_nos), usage, model_name
-    except ValueError:
+    except ValueError as exc:
         if len(page_nos) <= 1:
             raise
         raw = reply.get("raw") or {}
@@ -370,7 +370,7 @@ def _call_window_with_repair(
         for page_no in page_nos:
             text = str(found[page_no].get("text") or "").strip()
             if not text:
-                raise ValueError(f"第 {page_no} 页讲稿为空")
+                raise ValueError(f"第 {page_no} 页讲稿为空") from exc
             anchors = [str(a).strip()[:200] for a in (found[page_no].get("anchors") or []) if str(a).strip()]
             out.append({"page_no": page_no, "text": text[:MAX_TEXT], "anchors": anchors[:MAX_ANCHORS]})
         return out, usage, model_name
@@ -648,7 +648,7 @@ def generate_range(
             try:
                 images_by_page = _window_images(db, material, group)
                 prep_err: BaseException | None = None
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 images_by_page = {}
                 prep_err = exc
             prepared.append((group, before, before_revision, context, body, images_by_page, prep_err))
@@ -666,7 +666,7 @@ def generate_range(
                         material_title, g, ctx, bdy, settings, images_by_page=img_map
                     )
                     outcomes.append((pages_res, model_name, None))
-                except BaseException as exc:  # noqa: BLE001
+                except BaseException as exc:
                     outcomes.append((None, settings["model"], exc))
         else:
             with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
@@ -684,17 +684,19 @@ def generate_range(
                     )
                     for g, _, _, ctx, bdy, img_map, prep_err in prepared
                 ]
-                for (_, _, _, _, _, _, prep_err), fut in zip(prepared, futs):
+                for (_, _, _, _, _, _, prep_err), fut in zip(prepared, futs, strict=True):
                     if prep_err is not None or fut is None:
                         outcomes.append((None, settings["model"], prep_err))
                         continue
                     try:
                         pages_res, _, model_name = fut.result()
                         outcomes.append((pages_res, model_name, None))
-                    except BaseException as exc:  # noqa: BLE001
+                    except BaseException as exc:
                         outcomes.append((None, settings["model"], exc))
 
-        for (group, before, before_revision, _, _, img_map, _), (pages_out, model_name, err) in zip(prepared, outcomes):
+        for (group, before, before_revision, _, _, img_map, _), (pages_out, model_name, err) in zip(
+            prepared, outcomes, strict=True
+        ):
             completed += 1
             try:
                 if err is not None:
@@ -741,7 +743,7 @@ def generate_range(
             except (NarrationUnavailable, LookupError, repository.CancellationRequested):
                 db.rollback()
                 raise
-            except Exception as exc:  # noqa: BLE001 -- 一窗失败不拖垮整批
+            except Exception as exc:
                 db.rollback()
                 log.warning("narration window %s failed: %s", group, exc)
                 results.extend({"page_no": no, "status": "failed", "error": str(exc)[:200]} for no in group)
@@ -752,7 +754,7 @@ def generate_range(
 
 
 def used_today(db: Session, instance_id: int) -> int:
-    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     return db.scalar(
         select(func.count()).select_from(PageNarration).join(
             Material, Material.id == PageNarration.material_id).where(

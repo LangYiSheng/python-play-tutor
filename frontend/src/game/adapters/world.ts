@@ -1,7 +1,12 @@
 import Phaser from "phaser";
+import type {
+  CottageDecorState,
+  MarketAppearance,
+} from "../../shared/marketTypes";
 import type { Npc, Player, World } from "../../shared/types";
 import { chapterMapSignature } from "../world/chapterMapRuntime";
 import { guideChapter, relocateChapterWorld } from "../world/chapterTravel";
+import { withWorldAssetVersion } from "../config/srwAssets.config";
 import type { WorldRuntime, WorldStageContext } from "../config/worldConfig";
 import { bindWorldKeyboard } from "../world/keyboard";
 import { createTownScene, type TownScene } from "../world/scene";
@@ -38,6 +43,10 @@ export function createWorld(
   runtime?: WorldRuntime,
   reducedMotion = false,
   stageContext?: WorldStageContext,
+  initialVisuals?: {
+    appearance?: MarketAppearance | null;
+    cottageDecor?: CottageDecorState | null;
+  },
 ): WorldHandle {
   if (instance) throw new Error("一个游戏会话只能创建一个世界实例");
   const sfx = new TownSfx();
@@ -52,6 +61,8 @@ export function createWorld(
     autoRun: true,
     npcs,
     flags,
+    appearance: initialVisuals?.appearance ?? null,
+    cottageDecor: initialVisuals?.cottageDecor ?? null,
     runtime: {
       building_access: runtime?.building_access,
       chapterMap: runtime?.chapterMap ?? null,
@@ -73,7 +84,10 @@ export function createWorld(
     },
     sfx,
   };
-  const ambient = new Audio("/assets/pixel/bgm/track_01.mp3");
+  const ambient = new Audio(
+    withWorldAssetVersion("/assets/pixel/bgm/track_01.mp3"),
+  );
+  ambient.preload = "none";
   ambient.loop = true;
   ambient.volume = 0.15;
   let scene: TownScene | undefined;
@@ -92,6 +106,10 @@ export function createWorld(
     pixelArt: true,
     roundPixels: true,
     banner: false,
+    loader: {
+      maxParallelDownloads: 6,
+      maxRetries: 2,
+    },
     scene: [Scene],
     scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   });
@@ -175,7 +193,7 @@ export function createWorld(
       if (JSON.stringify(value) !== JSON.stringify(state.npcs)) {
         state.npcs = value;
         if (scene?.player && !scene.transitioning && scene.mapKey !== "town_hub") {
-          if (scene.queueCharacterSprites()) {
+          if (scene.queueCharacterSprites(scene.mapKey)) {
             scene.load.once("complete", () => {
               if (!state.destroyed && !scene?.transitioning) scene?.build();
             });

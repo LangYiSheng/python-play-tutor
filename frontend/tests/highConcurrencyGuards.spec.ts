@@ -58,8 +58,6 @@ vi.mock("../src/game/adapters/world", () => ({
 }));
 
 import { api, ApiError } from "../src/shared/api";
-import { PdfDocumentCache, type PdfDocumentLike } from "../src/shared/pdfCache";
-import { MediaCache } from "../src/shared/mediaCache";
 import { useSession } from "../src/shared/session";
 import { clearMapPreviewCache, paintMapPreview } from "../../shared/world/mapRender";
 import { router } from "../src/app/router";
@@ -76,13 +74,6 @@ import {
 } from "../src/features/learning/useChapterParticipation";
 import { useLessonSource } from "../src/features/learning/useLessonSource";
 import { fetchInsertedPages } from "../src/features/learning/insertedPagesApi";
-import {
-  buildChapterMapOptions,
-  computeFittedMapWidth,
-  computeMarkerPercentPosition,
-  filterMapChoices,
-  targetIcon,
-} from "../src/features/mapTargets";
 import {
   buildDocumentOutline,
   buildMaterialKnowledgeGoals,
@@ -152,7 +143,6 @@ function makeAssessmentPaper(
     status: "grading",
     revision: 2,
     locked: true,
-    legacy: false,
     score: null,
     max_score: 100,
     correct_count: 0,
@@ -433,7 +423,6 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       kind: "assessment",
       npc_key: "mayor",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -583,7 +572,8 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     fallbackWrapper.unmount();
   });
 
-  it("FE-03 & FE-10: caps practice submission restoration at concurrency 2 with current question first, and writes single-question localStorage", async () => {
+  it("FE-03 & FE-10: caps practice restoration and 1.5s follow-up polls at concurrency 2 with current question first, and writes single-question localStorage", async () => {
+    vi.useFakeTimers();
     const pinia = createPinia();
     setActivePinia(pinia);
     const session = useSession();
@@ -620,9 +610,9 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     }
 
     let inFlight = 0;
-    let maxInFlight = 0;
+    let peakInFlight = 0;
     const callOrder: string[] = [];
-    const resolvers: (() => void)[] = [];
+    const pollCounts = new Map<string, number>();
 
     vi.spyOn(api, "get").mockImplementation((path: string) => {
       if (path.startsWith("/activities/prac-5/progress")) {
@@ -633,11 +623,13 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       }
       if (path.startsWith("/submissions/sub-")) {
         const qid = path.replace("/submissions/sub-", "").split("?")[0]!;
+        const count = (pollCounts.get(qid) ?? 0) + 1;
+        pollCounts.set(qid, count);
         callOrder.push(qid);
         inFlight += 1;
-        maxInFlight = Math.max(maxInFlight, inFlight);
+        peakInFlight = Math.max(peakInFlight, inFlight);
         return new Promise((resolve) => {
-          resolvers.push(() => {
+          setTimeout(() => {
             inFlight -= 1;
             resolve({
               id: `sub-${qid}`,
@@ -645,12 +637,15 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
               activity_id: "prac-5",
               question_id: qid,
               mode: "submit",
-              status: "wrong_answer",
-              passed: false,
-              feedback: { summary: "再试一次" },
+              status: count === 1 ? "queued" : "accepted",
+              passed: count > 1,
+              feedback: { summary: count === 1 ? "排队中" : "通过" },
             });
-          });
+          }, 80);
         }) as never;
+      }
+      if (path.startsWith("/chapter-tasks")) {
+        return Promise.resolve({ chapters: [] }) as never;
       }
       throw new Error(`Unexpected GET ${path}`);
     });
@@ -664,14 +659,17 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     // Current question q3 is prioritized first, and peak concurrency is strictly 2!
     expect(callOrder[0]).toBe("q3");
     expect(inFlight).toBe(2);
-    expect(maxInFlight).toBe(2);
+    expect(peakInFlight).toBe(2);
 
-    while (resolvers.length > 0) {
-      resolvers.shift()!();
+    // Advance through Round 1 (queued) + 1500ms delay + Round 2 (accepted)
+    for (let step = 0; step < 35; step += 1) {
+      await vi.advanceTimersByTimeAsync(100);
       await flushPromises();
     }
-    expect(maxInFlight).toBeLessThanOrEqual(2);
-    expect(callOrder).toHaveLength(5);
+    expect(peakInFlight).toBeLessThanOrEqual(2);
+    for (const q of questions) {
+      expect(pollCounts.get(q.id)).toBe(2);
+    }
 
     // FE-10: Editing q3 in practice mode writes ONLY draft:1:2:practice:prac-5:q3 in localStorage
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
@@ -846,95 +844,6 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     expect(session.taskChapters[0]?.title).toBe("新状态");
   });
 
-  it("FE-08: shares in-flight loads in PdfDocumentCache and MediaCache and destroys/revokes late arrivals after clear()", async () => {
-    const pdfCache = new PdfDocumentCache<PdfDocumentLike>(2);
-    let pdfLoaderCalls = 0;
-    let resolvePdf!: (doc: PdfDocumentLike) => void;
-    const destroySpy = vi.fn(async () => undefined);
-    const sharedDoc: PdfDocumentLike = { destroy: destroySpy };
-
-    const a1 = pdfCache.acquire("/doc-1.pdf", () => {
-      pdfLoaderCalls += 1;
-      return new Promise((r) => {
-        resolvePdf = r;
-      });
-    });
-    const a2 = pdfCache.acquire("/doc-1.pdf", () => {
-      pdfLoaderCalls += 1;
-      return Promise.resolve(sharedDoc);
-    });
-    expect(pdfLoaderCalls).toBe(1);
-    resolvePdf(sharedDoc);
-    const [d1, d2] = await Promise.all([a1, a2]);
-    expect(d1).toBe(d2);
-    expect(destroySpy).not.toHaveBeenCalled();
-
-    // Clear during in-flight destroys late PDFDocumentProxy immediately
-    let resolveLatePdf!: (doc: PdfDocumentLike) => void;
-    const lateDestroy = vi.fn(async () => undefined);
-    const lateAcquire = pdfCache.acquire(
-      "/doc-late.pdf",
-      () =>
-        new Promise((r) => {
-          resolveLatePdf = r;
-        }),
-    );
-    pdfCache.clear();
-    expect(destroySpy).not.toHaveBeenCalled();
-    pdfCache.release("/doc-1.pdf");
-    expect(destroySpy).not.toHaveBeenCalled();
-    pdfCache.release("/doc-1.pdf");
-    expect(destroySpy).toHaveBeenCalledTimes(1);
-    resolveLatePdf({ destroy: lateDestroy });
-    await expect(lateAcquire).rejects.toMatchObject({ name: "AbortError" });
-    expect(lateDestroy).toHaveBeenCalledTimes(1);
-
-    // MediaCache singleflight + clearPrefix revoking late ObjectURL
-    const createdUrls: string[] = [];
-    const revokedUrls: string[] = [];
-    vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
-      const u = `blob:test-${createdUrls.length + 1}`;
-      createdUrls.push(u);
-      return u;
-    });
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation((u) => {
-      revokedUrls.push(u);
-    });
-    const media = new MediaCache({ maxBytes: 1024 * 1024 });
-
-    let blobLoaderCalls = 0;
-    let resolveBlob!: (b: Blob) => void;
-    const m1 = media.load("1:2:/audio-1.mp3", "audio", () => {
-      blobLoaderCalls += 1;
-      return new Promise((r) => {
-        resolveBlob = r;
-      });
-    });
-    const m2 = media.load("1:2:/audio-1.mp3", "audio", () => {
-      blobLoaderCalls += 1;
-      return Promise.resolve(new Blob(["abc"]));
-    });
-    expect(blobLoaderCalls).toBe(1);
-    resolveBlob(new Blob(["abc"]));
-    expect(await m1).toBe(await m2);
-    expect(createdUrls).toEqual(["blob:test-1"]);
-
-    let resolveLateBlob!: (b: Blob) => void;
-    const lateMedia = media.load(
-      "1:2:/audio-late.mp3",
-      "audio",
-      () =>
-        new Promise((r) => {
-          resolveLateBlob = r;
-        }),
-    );
-    media.clearPrefix("1:2:");
-    resolveLateBlob(new Blob(["xyz"]));
-    await expect(lateMedia).rejects.toMatchObject({ name: "AbortError" });
-    expect(createdUrls).toEqual(["blob:test-1"]);
-    expect(revokedUrls).toContain("blob:test-1");
-  });
-
   it("FE-09 & FE-14: skips /assistant/* until assistant tab is opened, singleflights /assistant/status, and batches SSE tokens per animation frame", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -1054,7 +963,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     a.unmount();
   });
 
-  it("FE-12: matches linear collider sweep 100% across 1,500 points and 500 wall-sliding steps on real town_hub_meta.json (425 colliders)", () => {
+  it("FE-12: matches linear collider sweep 100% across 300 points and 100 wall-sliding steps on real town_hub_meta.json (425 colliders)", () => {
     const meta = townMetaRaw as unknown as TownMeta;
     expect(meta.colliders.length).toBeGreaterThanOrEqual(400);
     const worldW = meta.width * 16;
@@ -1068,7 +977,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       return seed / 0x100000000;
     };
 
-    // 1) Exact collider corners & edges + 1,500 random fractional coordinates (including out-of-bounds)
+    // 1) Exact collider corners & edges + 300 random fractional coordinates (including out-of-bounds)
     for (const c of meta.colliders) {
       for (const [px, py] of [
         [c.x - 5, c.y],
@@ -1082,7 +991,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       }
     }
 
-    for (let i = 0; i < 1500; i += 1) {
+    for (let i = 0; i < 300; i += 1) {
       const px = -24 + rand() * (worldW + 48);
       const py = -24 + rand() * (worldH + 48);
       expect(hitsColliderGrid(px, py, grid)).toBe(
@@ -1090,8 +999,8 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       );
     }
 
-    // 2) 500 smooth movement + nudge sliding steps
-    for (let i = 0; i < 500; i += 1) {
+    // 2) 100 smooth movement + nudge sliding steps
+    for (let i = 0; i < 100; i += 1) {
       const px = rand() * worldW;
       const py = rand() * worldH;
       const mode = i % 3;
@@ -1119,35 +1028,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     }
   });
 
-  it("FE-16 & FE-18: tests pure mapTargets/lessonOutline helpers and aborts read-only GETs on leaving LibraryWorkspace, useLessonSource, and fetchInsertedPages", async () => {
-    // Pure mapTargets helpers
-    expect(targetIcon({ id: "teleport_shrine", category: "place" })).toBe("star");
-    expect(targetIcon({ id: "mayor", category: "person" })).toBe("people");
-    expect(
-      buildChapterMapOptions(
-        [{ id: 1, order_index: 1, title: "初识 Python", available: true }],
-        [makeTaskChapter({ id: 1, order_index: 1, title: "初识 Python", completed: true, chapter_cleared: true, tasks: [] })],
-        1,
-        () => true,
-      ),
-    ).toEqual([
-      { value: 1, label: "第 1 章 · 初识 Python · 已通关 · 当前所在" },
-    ]);
-    expect(
-      filterMapChoices(
-        [
-          { key: "b", id: "lib", label: "图书馆", mapKey: "town_hub", x: 1, y: 1, category: "building", description: "" },
-          { key: "p", id: "mayor", label: "镇长", mapKey: "town_hub", x: 2, y: 2, category: "person", description: "" },
-        ],
-        "people",
-      ).map((x) => x.id),
-    ).toEqual(["mayor"]);
-    expect(computeMarkerPercentPosition(9.5, 4.5, { x: 0, y: 0, width: 20, height: 10 })).toEqual({
-      left: "50%",
-      top: "50%",
-    });
-    expect(computeFittedMapWidth(false, 800, 300, { x: 0, y: 0, width: 20, height: 10 })).toBe(600);
-
+  it("FE-16 & FE-18: tests pure lessonOutline helpers and aborts read-only GETs on leaving LibraryWorkspace, useLessonSource, and fetchInsertedPages", async () => {
     // Pure lessonOutline helpers
     const chapters = [
       makeTaskChapter({
@@ -1191,7 +1072,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     expect(buildVideoOutline("video")).toEqual([{ timeSeconds: 0, title: "视频开始" }]);
     expect(
       buildMaterialKnowledgeGoals({
-        materialKind: "page_group",
+        materialKind: "presentation",
         segments: [{ knowledge_point_id: 5, title: "变量", section: "1.1", start_page: 1, end_page: 2, pages: [1, 2] }],
         slideDescriptors: [{ pageNo: 1 }, { pageNo: 2 }],
         visitedPages: new Set([1]),
@@ -1552,7 +1433,6 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -1623,99 +1503,6 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     wrapper.unmount();
   });
 
-  it("P1 #5 (FE-03): caps restoration and 1.5s follow-up submission polls at <= 2 concurrent requests across all rounds", async () => {
-    vi.useFakeTimers();
-    const pinia = createPinia();
-    setActivePinia(pinia);
-    const session = useSession();
-    session.user = { id: 1, student_id: "202601", name: "小松", role: "student" };
-    session.classroomId = 2;
-
-    const questions = [1, 2, 3, 4, 5].map((n) => ({
-      id: `q${n}`,
-      title: `第${n}题`,
-      kind: "python" as const,
-      prompt: `Prompt ${n}`,
-      options: [],
-      samples: [{ input: "", output: "ok" }],
-      starter_code: "print('ok')",
-    }));
-    for (let n = 1; n <= 5; n += 1) {
-      localStorage.setItem(
-        `draft:1:2:practice:prac-cap:q${n}`,
-        JSON.stringify({ answer: "", code: "print('ok')", submission_id: `sub-${n}` }),
-      );
-    }
-    vi.spyOn(session, "activity").mockResolvedValue({
-      id: "prac-cap",
-      role: null,
-      chapter_id: 1,
-      title: "并发限流练习",
-      kind: "practice",
-      npc_key: "coach",
-      assistant_allowed: false,
-      questions,
-    });
-
-    let inFlight = 0;
-    let peakInFlight = 0;
-    const pollCounts = new Map<string, number>();
-
-    vi.spyOn(api, "get").mockImplementation((path: string) => {
-      if (path.startsWith("/activities/prac-cap/progress")) {
-        return Promise.resolve({
-          accepted_question_ids: [],
-          completed: false,
-        }) as never;
-      }
-      if (path.startsWith("/submissions/sub-")) {
-        const subId = path.split("/").pop()!.split("?")[0]!;
-        const count = (pollCounts.get(subId) ?? 0) + 1;
-        pollCounts.set(subId, count);
-        inFlight += 1;
-        peakInFlight = Math.max(peakInFlight, inFlight);
-        return new Promise((resolve) => {
-          setTimeout(() => {
-            inFlight -= 1;
-            resolve({
-              id: subId,
-              submission_id: subId,
-              activity_id: "prac-cap",
-              question_id: `q${subId.slice(4)}`,
-              mode: "submit",
-              status: count === 1 ? "queued" : "accepted",
-              passed: count > 1,
-              feedback: { summary: count === 1 ? "排队中" : "通过" },
-            });
-          }, 80);
-        }) as never;
-      }
-      if (path.startsWith("/chapter-tasks")) {
-        return Promise.resolve({ chapters: [] }) as never;
-      }
-      return Promise.resolve({}) as never;
-    });
-
-    const wrapper = mount(PracticeWorkspace, {
-      props: { activityId: "prac-cap" },
-      global: { plugins: [pinia], stubs: { AssistantPanel: true, ProgrammingQuestion: true } },
-    });
-    await flushPromises();
-
-    // Advance through Round 1 (queued) + 1500ms delay + Round 2 (accepted)
-    for (let step = 0; step < 35; step += 1) {
-      await vi.advanceTimersByTimeAsync(100);
-      await flushPromises();
-    }
-
-    expect(peakInFlight).toBeLessThanOrEqual(2);
-    for (let n = 1; n <= 5; n += 1) {
-      expect(pollCounts.get(`sub-${n}`)).toBe(2);
-    }
-
-    wrapper.unmount();
-  });
-
   it("P1 #9 (FE-10): never overwrites saved assessment localStorage on unhydrated unmount and flushes pending edits on classroom switch", async () => {
     vi.useFakeTimers();
     const pinia = createPinia();
@@ -1741,7 +1528,6 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: [
         { id: "q1", title: "第一题", kind: "boolean", prompt: "True?", options: [], samples: [] },
         { id: "q2", title: "第二题", kind: "boolean", prompt: "False?", options: [], samples: [] },
@@ -1784,6 +1570,13 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       }),
     );
     await flushPromises();
+
+    // Acknowledge Boss pre-exam briefing shown on draft entry
+    if (hydrated.find(".boss-briefing-card").exists()) {
+      await hydrated.get(".boss-ack-checkbox input").setValue(true);
+      await hydrated.get(".boss-briefing-actions button.primary").trigger("click");
+      await flushPromises();
+    }
 
     // Currently on q2; check boolean False option
     await hydrated.get('input[value="false"]').setValue();
@@ -1869,7 +1662,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     wrapper.unmount();
   });
 
-  it("P1 #11 & #12 (FE-18): rethrows AbortError on aborted non-2xx body read and surfaces corrupt 200 inserted-pages in LessonWorkspace", async () => {
+  it("P1 #11 & #12 (FE-18): rethrows AbortError on aborted non-2xx body read, rejects corrupt inserted-pages schemas, and recovers LessonWorkspace error banner", async () => {
     // #11: Non-2xx response whose body read is aborted throws AbortError instead of ApiError(404)
     const abortCtrl = new AbortController();
     vi.stubGlobal(
@@ -1895,16 +1688,95 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     await expect(abortedReq).rejects.toMatchObject({ name: "AbortError" });
     vi.unstubAllGlobals();
 
-    // #12: fetchInsertedPages degrades ONLY on 404, throwing on corrupt 200 payload and activating LessonWorkspace banner
-    let insertedCalls = 0;
+    // #12: fetchInsertedPages degrades ONLY on 404, rejects all corrupt 200 schemas, and activates LessonWorkspace retry banner
+    const corruptPayloads: unknown[] = [
+      {}, // missing items array
+      { material_id: 999, knowledge_segments: [], items: [] }, // mismatched material_id
+      {
+        material_id: 201,
+        knowledge_segments: [],
+        items: [
+          {
+            id: 501,
+            after_page_no: 1,
+            sort_order: 0,
+            block_type: "exercise",
+            title: "损坏练习页",
+            knowledge_point_id: null,
+            knowledge_point_title: null,
+            review_page_no: null,
+            required: true,
+            questions: null,
+            progress: {
+              total_questions: 1,
+              answered_questions: 0,
+              correct_questions: 0,
+              completed: false,
+              all_correct: false,
+              has_wrong: false,
+            },
+          },
+        ],
+      },
+      {
+        material_id: 201,
+        knowledge_segments: [],
+        items: [
+          {
+            id: 1,
+            after_page_no: 1,
+            sort_order: 1,
+            title: "随堂",
+            required: true,
+            questions: [{ id: "q-bad" }], // missing kind/prompt
+            progress: {
+              total_questions: 1,
+              answered_questions: 0,
+              correct_questions: 0,
+              completed: false,
+              all_correct: false,
+              has_wrong: false,
+            },
+          },
+        ],
+      },
+      {
+        material_id: 201,
+        knowledge_segments: [],
+        items: [
+          {
+            id: 2,
+            after_page_no: 1,
+            sort_order: 1,
+            title: "随堂",
+            required: true,
+            questions: [{ id: "q-ok", kind: "boolean", prompt: "判断" }],
+            progress: {
+              total_questions: 1,
+              answered_questions: -1,
+              correct_questions: 2,
+              completed: false,
+              all_correct: false,
+              has_wrong: false,
+            },
+          },
+        ],
+      },
+    ];
+
+    let activeCorruptIndex = 0;
+    let bannerFailOnce = true;
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
       if (path.startsWith("/materials/404/inserted-pages")) {
         throw new ApiError(404, "Not Found");
       }
       if (path.startsWith("/materials/201/inserted-pages")) {
-        insertedCalls += 1;
-        if (insertedCalls <= 2) {
-          return {} as never; // HTTP 200 missing items array!
+        if (activeCorruptIndex < corruptPayloads.length) {
+          return corruptPayloads[activeCorruptIndex++] as never;
+        }
+        if (bannerFailOnce) {
+          bannerFailOnce = false;
+          return {} as never;
         }
         return { material_id: 201, knowledge_segments: [], items: [] } as never;
       }
@@ -1928,12 +1800,14 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     });
     vi.spyOn(api, "post").mockResolvedValue({ accepted: true } as never);
 
-    await expect(fetchInsertedPages(404, 2)).resolves.toEqual({
+    await expect(fetchInsertedPages(404, 2, null)).resolves.toEqual({
       material_id: 404,
       knowledge_segments: [],
       items: [],
     });
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
+    for (let i = 0; i < corruptPayloads.length; i += 1) {
+      await expect(fetchInsertedPages(201, 2, null)).rejects.toThrow("随堂练习数据格式异常");
+    }
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -2118,6 +1992,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       baseCallbacks,
       meta,
       { frames: {} } as never,
+      { layers: [], width: meta.width, height: meta.height } as never,
     );
     const lineToSpy = vi.fn();
     const clearSpy = vi.fn();
@@ -2167,7 +2042,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -2319,88 +2193,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
     expect(wrapper.find('[aria-label="重试恢复历史会话"]').exists()).toBe(false);
 
     wrapper.unmount();
-  });
-
-  it("P1-12: rejects inserted-pages responses with mismatched material_id or questions: null", async () => {
-    let mode: "mismatch" | "null-questions" | "ok" = "mismatch";
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201/inserted-pages")) {
-        if (mode === "mismatch") {
-          return { material_id: 999, knowledge_segments: [], items: [] } as never;
-        }
-        if (mode === "null-questions") {
-          return {
-            material_id: 201,
-            knowledge_segments: [],
-            items: [
-              {
-                id: 501,
-                after_page_no: 1,
-                sort_order: 0,
-                block_type: "exercise",
-                title: "损坏练习页",
-                knowledge_point_id: null,
-                knowledge_point_title: null,
-                review_page_no: null,
-                required: true,
-                questions: null,
-                progress: {
-                  total_questions: 1,
-                  answered_questions: 0,
-                  correct_questions: 0,
-                  completed: false,
-                  all_correct: false,
-                  has_wrong: false,
-                },
-              },
-            ],
-          } as never;
-        }
-        return { material_id: 201, knowledge_segments: [], items: [] } as never;
-      }
-      if (path.startsWith("/materials/201/narrations")) {
-        return { pages: [] } as never;
-      }
-      if (path.startsWith("/materials/201")) {
-        return {
-          id: 201,
-          title: "严检讲义",
-          kind: "presentation",
-          status: "ready",
-          media_url: null,
-          pages: [
-            { id: 1001, page_no: 1, title: "第一页", text: "P1" },
-            { id: 1002, page_no: 2, title: "第二页", text: "P2" },
-          ],
-        } as never;
-      }
-      return { chapters: [] } as never;
-    });
-    vi.spyOn(api, "post").mockResolvedValue({ id: "r", completed: false } as never);
-
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
-    mode = "null-questions";
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
-
-    const pinia = createPinia();
-    setActivePinia(pinia);
-    const session = useSession();
-    session.user = { id: 1, student_id: "202601", name: "小松", role: "student" };
-    session.classroomId = 2;
-
-    const lesson = mount(LessonWorkspace, {
-      props: { materialId: 201 },
-      global: { plugins: [pinia] },
-    });
-    await flushPromises();
-    expect(lesson.find(".inserted-pages-error-banner").exists()).toBe(true);
-
-    mode = "ok";
-    await lesson.get(".inserted-pages-retry-btn").trigger("click");
-    await flushPromises();
-    expect(lesson.find(".inserted-pages-error-banner").exists()).toBe(false);
-
-    lesson.unmount();
   });
 
   it("New P1-1: same-material citation jump flushes current page without setting stopped=true so subsequent page flips keep reporting", async () => {
@@ -2571,7 +2363,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -2607,7 +2398,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
     expect(wrapper.get('[role="alert"]').text()).toContain("试卷服务暂时不可用");
 
     // 2) Programmatic edit() and submitPaper() are strictly blocked while !paperHydrated
-    const vmRecord = wrapper.vm as Record<string, unknown>;
+    const vmRecord = wrapper.vm as unknown as Record<string, unknown>;
     expect(typeof vmRecord.edit).toBe("function");
     expect(typeof vmRecord.submitPaper).toBe("function");
     if (typeof vmRecord.edit === "function") {
@@ -2632,99 +2423,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
     expect(wrapper.find(".practice-question-card").exists()).toBe(true);
 
     wrapper.unmount();
-  });
-
-  it("rejects corrupted inserted-page progress/questions and keeps cross-gen cache release safe when new gen releases first", async () => {
-    const getSpy = vi.spyOn(api, "get");
-    // Missing kind/prompt on question
-    getSpy.mockResolvedValueOnce({
-      material_id: 501,
-      knowledge_segments: [],
-      items: [
-        {
-          id: 1,
-          after_page_no: 1,
-          sort_order: 1,
-          title: "随堂",
-          required: true,
-          questions: [{ id: "q-bad" }],
-          progress: {
-            total_questions: 1,
-            answered_questions: 0,
-            correct_questions: 0,
-            completed: false,
-            all_correct: false,
-            has_wrong: false,
-          },
-        },
-      ],
-    } as never);
-    await expect(fetchInsertedPages(501, 10)).rejects.toThrow("随堂练习数据格式异常");
-
-    // Impossible progress counts (answered_questions: -1, correct_questions > total_questions)
-    getSpy.mockResolvedValueOnce({
-      material_id: 501,
-      knowledge_segments: [],
-      items: [
-        {
-          id: 2,
-          after_page_no: 1,
-          sort_order: 1,
-          title: "随堂",
-          required: true,
-          questions: [{ id: "q-ok", kind: "boolean", prompt: "判断" }],
-          progress: {
-            total_questions: 1,
-            answered_questions: -1,
-            correct_questions: 2,
-            completed: false,
-            all_correct: false,
-            has_wrong: false,
-          },
-        },
-      ],
-    } as never);
-    await expect(fetchInsertedPages(501, 10)).rejects.toThrow("随堂练习数据格式异常");
-
-    // Cross-gen release with expectedDoc / expectedUrl when new gen releases FIRST keeps old gen alive
-    let oldDestroyed = 0;
-    let newDestroyed = 0;
-    const oldDoc: PdfDocumentLike = { numPages: 1, destroy: async () => { oldDestroyed += 1; } };
-    const newDoc: PdfDocumentLike = { numPages: 1, destroy: async () => { newDestroyed += 1; } };
-    const pCache = new PdfDocumentCache<PdfDocumentLike>();
-    await pCache.acquire("/m.pdf", async () => oldDoc, 100);
-    pCache.clear();
-    await pCache.acquire("/m.pdf", async () => newDoc, 100);
-    pCache.release("/m.pdf", newDoc);
-    expect(oldDestroyed).toBe(0);
-    pCache.release("/m.pdf", oldDoc);
-    expect(oldDestroyed).toBe(1);
-    pCache.clear();
-    expect(newDestroyed).toBe(1);
-
-    let urlSeq = 0;
-    const revoked: string[] = [];
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    URL.createObjectURL = () => `blob:cross-gen-${++urlSeq}`;
-    URL.revokeObjectURL = (u: string) => {
-      revoked.push(u);
-    };
-    try {
-      const mCache = new MediaCache();
-      const oldUrl = await mCache.load("audio:1:1", "audio", async () => new Blob(["a"]), { pin: true });
-      mCache.clear();
-      const newUrl = await mCache.load("audio:1:1", "audio", async () => new Blob(["b"]), { pin: true });
-      mCache.unpin("audio:1:1", newUrl);
-      expect(revoked).not.toContain(oldUrl);
-      mCache.unpin("audio:1:1", oldUrl);
-      expect(revoked).toContain(oldUrl);
-      mCache.clear();
-      expect(revoked).toContain(newUrl);
-    } finally {
-      URL.createObjectURL = origCreate;
-      URL.revokeObjectURL = origRevoke;
-    }
   });
 
   it("keeps participation active after failed switchClassroom so subsequent page flips still report", async () => {

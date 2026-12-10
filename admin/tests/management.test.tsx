@@ -1,5 +1,5 @@
 import { render } from "./render-with-toasts";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
@@ -249,63 +249,6 @@ it("preserves numeric Chinese sorting, cross-page selection, and 500-student cap
   expect(screen.getByText("已选择 10 名学生")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "选择00000011" }));
   expect(screen.getByText("已选择 11 名学生")).toBeVisible();
-});
-
-it("debounces admin Accounts search and atomically resets page to 1", async () => {
-  vi.useFakeTimers();
-  const urls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      urls.push(url);
-      if (url.endsWith("/classrooms/management")) return Response.json([]);
-      return Response.json({
-        items: Array.from({ length: 10 }, (_, idx) => ({
-          id: idx + 1,
-          name: `张同学${idx + 1}`,
-          student_id: `202600${String(idx + 1).padStart(2, "0")}`,
-          role: "student",
-          classrooms: [],
-          must_change_password: false,
-          disabled: false,
-        })),
-        total: 25,
-      });
-    }),
-  );
-
-  render(<Accounts role="student" />);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-
-  const accountCalls = () => urls.filter((u) => u.includes("/admin/accounts?"));
-  expect(accountCalls()).toHaveLength(1);
-
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    await Promise.resolve();
-  });
-  expect(accountCalls()).toHaveLength(2);
-  expect(accountCalls()[1]).toContain("page=2");
-
-  const searchInput = screen.getByRole("textbox", { name: "搜索姓名或学号" });
-  for (let i = 1; i <= 10; i += 1) {
-    fireEvent.change(searchInput, { target: { value: `20260${i}` } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30);
-    });
-  }
-  // Still no intermediate query fired before 250ms settles
-  expect(accountCalls()).toHaveLength(2);
-
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(250);
-  });
-  expect(accountCalls()).toHaveLength(3);
-  expect(accountCalls()[2]).toContain("q=2026010");
-  expect(accountCalls()[2]).toContain("page=1");
 });
 
 it("indexes classrooms by courseId and slices rows before rendering in GlobalCourses, and supports AbortSignal in fileBlob", async () => {

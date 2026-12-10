@@ -3,6 +3,7 @@ import asyncio
 import json
 
 import pytest
+from pydantic import Field
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -22,7 +23,7 @@ from test_assistant import create_session
 
 class Model(BaseChatModel):
     calls: int = 0
-    inputs: list = []
+    inputs: list = Field(default_factory=list)
     fail_summary: bool = False
     use_tools: bool = False
 

@@ -5,10 +5,10 @@ import { nextTick } from "vue";
 import LibraryWorkspace from "../src/features/LibraryWorkspace.vue";
 import { useSession } from "../src/shared/session";
 import { api } from "../src/shared/api";
-import type { Material } from "../src/shared/types";
+import type { Material, MaterialKind } from "../src/shared/types";
 import { makeTaskChapter } from "./chapterTaskFixtures";
 
-const material = (id: number, chapter: number, title: string, kind = "pdf"): Material => ({
+const material = (id: number, chapter: number, title: string, kind: MaterialKind = "pdf"): Material => ({
   id,
   chapter_id: chapter,
   title,
@@ -202,10 +202,21 @@ describe("chapter library", () => {
 
   it("recovers from malformed optional view storage and keeps unready materials disabled", async () => {
     sessionStorage.setItem("library-view:1:2", "null");
-    vi.spyOn(api, "get").mockResolvedValue([{ ...material(199, 179, "等待处理"), status: "processing" }]);
+    vi.spyOn(api, "get").mockResolvedValue([
+      { ...material(199, 179, "等待处理"), status: "processing" },
+      { ...material(200, 179, "缺失课件"), status: "missing" },
+      { ...material(201, 179, "失败参考", "video"), status: "failed" },
+    ]);
     const wrapper = await library();
-    expect(wrapper.get(".library-card").attributes("disabled")).toBeDefined();
-    expect(wrapper.get(".library-card").text()).toContain("处理中");
+    const cards = wrapper.findAll(".library-card");
+    expect(cards).toHaveLength(3);
+    expect(cards[0]!.attributes("disabled")).toBeDefined();
+    expect(cards[0]!.text()).toContain("处理中");
+    expect(cards[1]!.attributes("disabled")).toBeDefined();
+    expect(cards[1]!.text()).toContain("资料不可用");
+    expect(cards[1]!.text()).not.toContain("处理中");
+    expect(cards[2]!.attributes("disabled")).toBeDefined();
+    expect(cards[2]!.text()).toContain("处理失败");
   });
 
   it("hides locked chapters and their materials in student overview while keeping demoPass full access", async () => {
