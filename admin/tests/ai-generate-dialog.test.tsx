@@ -169,8 +169,8 @@ it("defaults chapter mode to 10 questions, applies presets, and sends chosen dif
   });
 });
 
-it("shows 教学用途 selector in both objective modes and sends usage to generateExercises", async () => {
-  const submittedBodies: unknown[] = [];
+it("shows 教学用途 selector with only 通用 and 测验专用 in objective and coding modes", async () => {
+  const submittedBodies: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/course-studio/knowledge")) {
@@ -198,8 +198,11 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
         ],
       });
     }
-    if (url.pathname.endsWith("/exercises/generate") && init?.method === "POST") {
-      submittedBodies.push(JSON.parse(String(init.body)));
+    if (
+      (url.pathname.endsWith("/exercises/generate") || url.pathname.endsWith("/coding-exercises/generate"))
+      && init?.method === "POST"
+    ) {
+      submittedBodies.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
       return json({ id: "job-usage", kind: "exercises_generate", status: "queued" });
     }
     return json({});
@@ -210,19 +213,24 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
     <AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />,
   );
 
-  // Chapter mode: select 测验专用
+  // Chapter mode: only 通用 and 测验专用 options exist; select 测验专用
   const usageSelect = await screen.findByRole("combobox", { name: "教学用途" });
   expect(usageSelect).toBeVisible();
+  expect(usageSelect).toHaveTextContent("通用");
   await user.click(usageSelect);
-  await user.click(await screen.findByRole("option", { name: "测验专用" }));
+  expect(await screen.findByRole("option", { name: "通用" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "测验专用" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "随堂专用" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "测验专用" }));
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(1));
-  expect(submittedBodies[0]).toEqual({
+  expect(submittedBodies[0].body).toEqual({
     usage: "assessment",
     counts: { single: 4, multiple: 2, true_false: 2, fill_blank: 2 },
   });
 
-  // Reopen and switch to points mode: select 练习专用
+  // Reopen and switch to points mode: select 测验专用
   rerender(<AiGenerateDialog open={false} courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
   rerender(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
 
@@ -230,12 +238,29 @@ it("shows 教学用途 selector in both objective modes and sends usage to gener
   const pointsUsageSelect = screen.getByRole("combobox", { name: "教学用途" });
   expect(pointsUsageSelect).toBeVisible();
   await user.click(pointsUsageSelect);
-  await user.click(await screen.findByRole("option", { name: "练习专用" }));
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("option", { name: "测验专用" }));
   await user.click(screen.getByRole("button", { name: /各加 1 单选/ }));
   await user.click(screen.getByRole("button", { name: "开始生成草稿" }));
   await waitFor(() => expect(submittedBodies).toHaveLength(2));
-  expect(submittedBodies[1]).toEqual({
-    usage: "practice",
+  expect(submittedBodies[1].body).toEqual({
+    usage: "assessment",
     point_quotas: [{ knowledge_point_id: 21, single: 1, multiple: 0, true_false: 0, fill_blank: 0 }],
   });
+
+  // Reopen and switch to coding mode: only 通用 and 测验专用 exist, default 通用 submits usage="both"
+  rerender(<AiGenerateDialog open={false} courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+  rerender(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+
+  await user.click(await screen.findByRole("button", { name: /Python 编程题（自动验题）/ }));
+  const codingUsageSelect = screen.getByRole("combobox", { name: "教学用途" });
+  expect(codingUsageSelect).toHaveTextContent("通用");
+  await user.click(codingUsageSelect);
+  expect(await screen.findByRole("option", { name: "测验专用" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "练习专用" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "通用" }));
+  await user.click(screen.getByRole("button", { name: /生成并自动验题/ }));
+  await waitFor(() => expect(submittedBodies).toHaveLength(3));
+  expect(submittedBodies[2].path).toContain("/coding-exercises/generate");
+  expect(submittedBodies[2].body).toMatchObject({ usage: "both" });
 });

@@ -19,7 +19,6 @@ import { SelectField } from "@/components/select-field";
 import { TableSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -163,17 +162,17 @@ export function ChapterKpsView({
   return (
     <section
       aria-label={`第 ${chapterNumber} 章知识点管理`}
-      className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
+      className="mx-auto flex min-h-0 w-full max-w-[1280px] flex-1 flex-col gap-4"
     >
-      {/* Full-width top header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* Borderless top header matching chapter planning canvas */}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b pb-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <Button type="button" size="sm" variant="outline" onClick={onBack}>
             <ArrowLeft /> 返回本章
           </Button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-base font-semibold">
+              <h2 className="truncate text-lg font-bold tracking-tight text-foreground">
                 第 {chapterNumber} 章 · 知识点管理
               </h2>
               <Badge variant="secondary" className="tabular-nums">
@@ -227,71 +226,71 @@ export function ChapterKpsView({
 
       <ErrorNotice message={error} />
 
-      {/* Main filter & table card */}
-      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-        {/* Filter toolbar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-b px-4 py-3">
-          <div className="relative min-w-52 max-w-sm flex-1">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="搜索知识点"
-              placeholder="搜索知识点名称、小节或简介…"
-              className="pl-8"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-
-          <SelectField
-            aria-label="按小节筛选"
-            value={sectionFilter}
-            onValueChange={(value) => {
-              setSectionFilter(value);
+      {/* Borderless filter toolbar above the table */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="relative min-w-52 max-w-sm flex-1">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            aria-label="搜索知识点"
+            placeholder="搜索知识点名称、小节或简介…"
+            className="pl-8"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
               setPage(1);
             }}
-            className="w-44"
-          >
-            <option value="all">全部小节</option>
-            {sectionOptions.list.map((sec) => (
-              <option key={sec} value={sec}>
-                {sec}
-              </option>
-            ))}
-            {sectionOptions.hasEmpty && <option value="__none__">未分小节</option>}
-          </SelectField>
-
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/25 px-3 py-1.5 text-xs font-medium select-none">
-            <Switch
-              size="sm"
-              checked={onlyZeroQuestions}
-              onCheckedChange={(checked) => {
-                setOnlyZeroQuestions(Boolean(checked));
-                setPage(1);
-              }}
-            />
-            <span>仅看暂无可用题</span>
-            {zeroQuestionCount > 0 && (
-              <span className="text-muted-foreground tabular-nums">({zeroQuestionCount})</span>
-            )}
-          </label>
-
-          {isFiltered && (
-            <Button type="button" size="xs" variant="ghost" onClick={resetFilters}>
-              <RotateCcw /> 重置筛选
-            </Button>
-          )}
+          />
         </div>
 
+        <SelectField
+          aria-label="按小节筛选"
+          value={sectionFilter}
+          onValueChange={(value) => {
+            setSectionFilter(value);
+            setPage(1);
+          }}
+          className="w-44"
+        >
+          <option value="all">全部小节</option>
+          {sectionOptions.list.map((sec) => (
+            <option key={sec} value={sec}>
+              {sec}
+            </option>
+          ))}
+          {sectionOptions.hasEmpty && <option value="__none__">未分小节</option>}
+        </SelectField>
+
+        <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border bg-background px-3 text-xs font-medium select-none">
+          <Switch
+            size="sm"
+            checked={onlyZeroQuestions}
+            onCheckedChange={(checked) => {
+              setOnlyZeroQuestions(Boolean(checked));
+              setPage(1);
+            }}
+          />
+          <span>仅看暂无可用题</span>
+          {zeroQuestionCount > 0 && (
+            <span className="text-muted-foreground tabular-nums">({zeroQuestionCount})</span>
+          )}
+        </label>
+
+        {isFiltered && (
+          <Button type="button" size="xs" variant="ghost" onClick={resetFilters}>
+            <RotateCcw /> 重置筛选
+          </Button>
+        )}
+      </div>
+
+      {/* Single rounded table container with aligned pagination footer */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
         {/* Scrollable table body */}
-        <CardContent className="min-h-0 flex-1 overflow-y-auto px-0 [scrollbar-width:thin]">
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
           {loading && points.length === 0 ? (
-            <div className="p-4">
+            <div className="p-5">
               <TableSkeleton rows={6} />
             </div>
           ) : filteredPoints.length === 0 ? (
@@ -451,11 +450,11 @@ export function ChapterKpsView({
               </TableBody>
             </Table>
           )}
-        </CardContent>
+        </div>
 
         {/* Pagination footer */}
         {filteredPoints.length > 0 && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/15 px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/15 px-5 py-2.5 text-xs text-muted-foreground">
             <span className="tabular-nums">
               第 {(safePage - 1) * pageSize + 1}–
               {Math.min(safePage * pageSize, filteredPoints.length)} 条，共{" "}
@@ -509,7 +508,7 @@ export function ChapterKpsView({
             </div>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* AI Extract Knowledge Dialog */}
       <KnowledgeExtractDialog

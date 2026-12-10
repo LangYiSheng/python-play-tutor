@@ -138,6 +138,25 @@ const CODING_SLOTS: readonly CodingSlotKey[] = ["fill_code", "debug", "design"];
 const PAPER_PAGE_SIZES = [6, 12, 24] as const;
 const MAX_KP_SELECTION = 65;
 
+export const DEFAULT_GOAL_BASE = 1;
+export const DEFAULT_GOAL_RESERVE = 4;
+export const GOAL_POOL_PRESETS: readonly {
+  key: string;
+  label: string;
+  base: number;
+  reserve: number;
+  description: string;
+}[] = [
+  { key: "recommended", label: "推荐 1+4", base: 1, reserve: 4, description: "每轮 1 题 + 补充池 4 题" },
+  { key: "intensive", label: "强化 2+6", base: 2, reserve: 6, description: "每轮 2 题 + 补充池 6 题" },
+];
+
+export type PublishGateStatus = "blocked" | "degraded" | "full";
+export interface PublishGateState {
+  status: PublishGateStatus;
+  reason: string;
+}
+
 export function allocateCountsByRatios<K extends string>(
   total: number,
   ratios: Record<K, number>,
@@ -438,7 +457,7 @@ export function BatchAiFillPanel({
       await courseStudioApi.generateExercises(courseId, chapterId, {
         point_quotas: pointQuotas,
         difficulty: mapObjectiveDifficulty(fillDiff),
-        usage: "practice",
+        usage: "both",
       });
       toast.add({ title: `已提交 AI 批量补题任务（${kpPlanTotal} 道待审题）`, type: "success" });
       onJobSubmitted();
@@ -472,7 +491,7 @@ export function BatchAiFillPanel({
       setError("单次 AI 编程补题最多生成 12 道，请调小编程题补题数量。");
       return;
     }
-    const usage = category === "assessment" ? "assessment" : "practice";
+    const usage = category === "assessment" ? "assessment" : "both";
     setSubmitting(true);
     setError("");
     try {
@@ -945,8 +964,6 @@ function checkCandidateEligibility(
 
   if (category === "assessment") {
     if (q.kind === "interactive") return { ok: false, reason: "交互题仅支持练习活动" };
-    if (q.usage === "practice") return { ok: false, reason: "已标记为练习专用" };
-    if (q.usage === "inserted_page") return { ok: false, reason: "已标记为随堂专用" };
     if (
       !editingQuestionIdSet.has(q.id)
       && (q.conflicts_with_assessment ?? (q.used_in_practice || q.used_in_inserted_page))
@@ -960,7 +977,6 @@ function checkCandidateEligibility(
     if (q.kind !== "python") return { ok: false, reason: "非 Python 编程题" };
     if (!q.has_samples) return { ok: false, reason: "缺少公开样例（编程练习必选）" };
     if (q.usage === "assessment") return { ok: false, reason: "已标记为测验专用" };
-    if (q.usage === "inserted_page") return { ok: false, reason: "已标记为随堂专用" };
     if (
       !editingQuestionIdSet.has(q.id)
       && (q.conflicts_with_practice ?? (q.used_in_assessment || q.used_in_inserted_page))
@@ -973,7 +989,6 @@ function checkCandidateEligibility(
   // objective_practice
   if (q.kind === "python") return { ok: false, reason: "编程题请配置到编程题练习" };
   if (q.usage === "assessment") return { ok: false, reason: "已标记为测验专用" };
-  if (q.usage === "inserted_page") return { ok: false, reason: "已标记为随堂专用" };
   if (
     !editingQuestionIdSet.has(q.id)
     && (q.conflicts_with_practice ?? (q.used_in_assessment || q.used_in_inserted_page))
@@ -1097,8 +1112,8 @@ function ActivityWizardBody({
   const [kpInitialized, setKpInitialized] = useState(() => Boolean(editing));
   const [includeUntagged, setIncludeUntagged] = useState(false);
   const [kpSearch, setKpSearch] = useState("");
-  const [batchBaseCount, setBatchBaseCount] = useState("2");
-  const [batchReserve, setBatchReserve] = useState("1");
+  const [batchBaseCount, setBatchBaseCount] = useState(String(DEFAULT_GOAL_BASE));
+  const [batchReserve, setBatchReserve] = useState(String(DEFAULT_GOAL_RESERVE));
 
   const [goalsMap, setGoalsMap] = useState<Record<number, ActivityAssemblyGoalItem>>(() => {
     const map: Record<number, ActivityAssemblyGoalItem> = {};
@@ -1111,8 +1126,8 @@ function ActivityWizardBody({
       }
       map[g.knowledge_point_id] = {
         knowledge_point_id: g.knowledge_point_id,
-        total: g.total || 2,
-        reserve: 1,
+        total: g.total || DEFAULT_GOAL_BASE,
+        reserve: DEFAULT_GOAL_RESERVE,
         by_kind: cleaned,
       };
     }
@@ -1122,6 +1137,7 @@ function ActivityWizardBody({
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
   );
+  const [quotasEdited, setQuotasEdited] = useState(false);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>(
     () => editing?.question_ids ?? [],
   );
@@ -1139,7 +1155,11 @@ function ActivityWizardBody({
 
   // Step 2 states
   const [assembling, setAssembling] = useState(false);
-  const [goalsPreview, setGoalsPreview] = useState<ActivityAssemblyPreviewResponse | null>(null);
+  const [goalsPreviewState, setGoalsPreviewState] = useState<{
+    sig: string;
+    data: ActivityAssemblyPreviewResponse | null;
+    error: string;
+  } | null>(null);
   const [selPage, setSelPage] = useState(1);
   const [selPageSize, setSelPageSize] = useState<number>(6);
   const [poolSearch, setPoolSearch] = useState("");
@@ -1156,6 +1176,7 @@ function ActivityWizardBody({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [clearPrompt, setClearPrompt] = useState<ClearRecordsPrompt | null>(null);
+  const [pendingClearPublished, setPendingClearPublished] = useState(true);
   const saveBtnRef = useRef<HTMLButtonElement>(null);
 
   const handleAiJobDone = useCallback((job: CourseStudioJob) => {
@@ -1208,7 +1229,12 @@ function ActivityWizardBody({
               const next = { ...prev };
               for (const pid of allIds) {
                 if (!next[pid]) {
-                  next[pid] = { knowledge_point_id: pid, total: 2, reserve: 1, by_kind: {} };
+                  next[pid] = {
+                    knowledge_point_id: pid,
+                    total: DEFAULT_GOAL_BASE,
+                    reserve: DEFAULT_GOAL_RESERVE,
+                    by_kind: {},
+                  };
                 }
               }
               return next;
@@ -1266,11 +1292,22 @@ function ActivityWizardBody({
     () =>
       points.map((pt) => {
         const enabled = selectedKpSet.has(pt.id);
-        const goal = goalsMap[pt.id] ?? { knowledge_point_id: pt.id, total: 2, reserve: 1, by_kind: {} };
+        const goal = goalsMap[pt.id] ?? {
+          knowledge_point_id: pt.id,
+          total: DEFAULT_GOAL_BASE,
+          reserve: DEFAULT_GOAL_RESERVE,
+          by_kind: {},
+        };
         const byKindSum = Object.values(goal.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
-        const need = enabled ? Math.max(goal.total, byKindSum) + (goal.reserve ?? 0) : 0;
+        const base = Math.max(goal.total, byKindSum);
+        const buffer = Math.max(0, goal.reserve ?? DEFAULT_GOAL_RESERVE);
+        const need = enabled ? base + buffer : 0;
         const gap = Math.max(0, need - pt.ready_total);
-        return { pt, enabled, goal, need, gap };
+        const localByKindShortage = Object.entries(goal.by_kind).some(([k, cnt]) => {
+          if (!cnt || cnt <= 0) return false;
+          return (pt.ready_by_slot[k] ?? 0) < cnt;
+        });
+        return { pt, enabled, goal, base, buffer, need, gap, localByKindShortage };
       }),
     [points, selectedKpSet, goalsMap],
   );
@@ -1321,16 +1358,172 @@ function ActivityWizardBody({
         .filter((pt) => selectedKpSet.has(pt.id))
         .slice(0, MAX_KP_SELECTION)
         .map((pt) => {
-          const raw = goalsMap[pt.id] ?? { knowledge_point_id: pt.id, total: 2, reserve: 1, by_kind: {} };
+          const raw = goalsMap[pt.id] ?? {
+            knowledge_point_id: pt.id,
+            total: DEFAULT_GOAL_BASE,
+            reserve: DEFAULT_GOAL_RESERVE,
+            by_kind: {},
+          };
           return {
             knowledge_point_id: pt.id,
             total: Math.max(0, Math.min(500, Math.floor(raw.total || 0))),
-            reserve: Math.max(0, Math.min(500, Math.floor(raw.reserve ?? 0))),
+            reserve: Math.max(0, Math.min(500, Math.floor(raw.reserve ?? DEFAULT_GOAL_RESERVE))),
             by_kind: raw.by_kind ?? {},
           };
         }),
     [points, selectedKpSet, goalsMap],
   );
+
+  const goalsSig = useMemo(
+    () => `${refreshTick}:${JSON.stringify(goalsList)}`,
+    [refreshTick, goalsList],
+  );
+  const activeGoalsPreview =
+    goalsPreviewState && goalsPreviewState.sig === goalsSig ? goalsPreviewState.data : null;
+  const activeGoalsPreviewError =
+    goalsPreviewState && goalsPreviewState.sig === goalsSig ? goalsPreviewState.error : "";
+
+  const publishGate = useMemo<PublishGateState>(() => {
+    if (loading && !inventory) {
+      return { status: "blocked", reason: "正在加载本章题库库存，请稍候后再发布。" };
+    }
+    if (loadError || !inventory) {
+      return { status: "blocked", reason: "本章题库库存加载失败，暂不可发布，可先保存草稿或重试。" };
+    }
+    if (mode === "goals") {
+      const selectedRows = allGoalRows.filter((r) => r.enabled);
+      if (selectedRows.length === 0) {
+        return { status: "blocked", reason: "尚未勾选知识点，暂不可发布，请先选择知识点或保存草稿。" };
+      }
+      if (subView === "paper" && assembling) {
+        return { status: "blocked", reason: "正在核验各知识点抽题可行性，请稍候…" };
+      }
+      if (activeGoalsPreviewError) {
+        return {
+          status: "blocked",
+          reason: `抽题核验失败（${activeGoalsPreviewError}），暂不可发布，请重新核验或先保存草稿。`,
+        };
+      }
+      if (subView === "paper" && !activeGoalsPreview) {
+        return { status: "blocked", reason: "抽题核验尚未返回结果，请稍候或点击「重新核验」。" };
+      }
+
+      const evaluated = selectedRows.map((r) => {
+        const srv = activeGoalsPreview?.goal_rows.find(
+          (g) => g.knowledge_point_id === r.pt.id,
+        );
+        const avail = srv ? srv.available_ready : r.pt.ready_total;
+        const base = srv ? srv.required_total : r.base;
+        const buffer = srv ? (srv.reserve ?? 0) : r.buffer;
+        const hasByKindShortage = srv
+          ? Object.values(srv.by_kind_shortages).some((v) => v > 0)
+          : r.localByKindShortage;
+        return {
+          title: r.pt.title,
+          avail,
+          base,
+          buffer,
+          hasByKindShortage,
+          meetsBase: base > 0 && avail >= base && !hasByKindShortage,
+          meetsFull: base > 0 && avail >= base + buffer && !hasByKindShortage,
+        };
+      });
+
+      const baseShort = evaluated.filter((e) => !e.meetsBase);
+      if (baseShort.length > 0) {
+        const first = baseShort[0];
+        const detail =
+          first.base <= 0
+            ? `${first.title} 基础题数需大于 0`
+            : first.hasByKindShortage && first.avail >= first.base
+              ? `${first.title} 未满足指定题型保底`
+              : `${first.title} 仅 ${first.avail} 题 / 需基础 ${first.base} 题`;
+        const suffix = baseShort.length > 1 ? `等 ${baseShort.length} 个知识点` : "";
+        return {
+          status: "blocked",
+          reason: `部分知识点可用题不足基础要求（如 ${detail}${suffix}），仅可保存草稿或先 AI 补题。`,
+        };
+      }
+
+      if (activeGoalsPreview && !activeGoalsPreview.ok && activeGoalsPreview.feasible_goals) {
+        const byId = new Map(activeGoalsPreview.feasible_goals.map((fg) => [fg.knowledge_point_id, fg]));
+        const baseFeasible = goalsList.every((g) => {
+          const f = byId.get(g.knowledge_point_id);
+          if (!f || f.total < g.total) return false;
+          return Object.entries(g.by_kind).every(([k, cnt]) => {
+            if (!cnt || cnt <= 0) return true;
+            return (f.by_kind[k as ObjectivePracticeKind] ?? 0) >= cnt;
+          });
+        });
+        if (!baseFeasible) {
+          return {
+            status: "blocked",
+            reason: "所选知识点存在共用题目冲突，无法同时满足基础题数要求，仅可保存草稿或先 AI 补题。",
+          };
+        }
+      }
+
+      const bufferShort = evaluated.filter((e) => !e.meetsFull);
+      if (bufferShort.length > 0 || (activeGoalsPreview && !activeGoalsPreview.ok)) {
+        return {
+          status: "degraded",
+          reason: "所有知识点均满足基础题数，部分知识点补充池不足，将按现有可用题降级发布。",
+        };
+      }
+
+      return {
+        status: "full",
+        reason: "全部知识点基础题数与补充池均已满足，可直接发布。",
+      };
+    }
+
+    if (selectedQuestionIds.length === 0) {
+      return {
+        status: "blocked",
+        reason:
+          eligibleAll.length === 0
+            ? "当前本章暂无可用题目，暂不可发布，仅可保存草稿或先 AI 补题。"
+            : "当前已选题数为 0 题，请先自动抽卷或手动选题后再发布，也可先保存草稿。",
+      };
+    }
+    if (category === "assessment" && selectedQuestionIds.length > 100) {
+      return {
+        status: "blocked",
+        reason: `章末测验最多 100 题（当前已选 ${selectedQuestionIds.length} 题），请减少题目后再发布。`,
+      };
+    }
+    const effectiveFixedTarget =
+      editing && !editing.practice_rules && !quotasEdited && editing.question_ids.length > 0
+        ? editing.question_ids.length
+        : totalTargetCount;
+    if (effectiveFixedTarget > 0 && selectedQuestionIds.length < effectiveFixedTarget) {
+      return {
+        status: "degraded",
+        reason: `当前已选 ${selectedQuestionIds.length} 题，少于目标配额 ${effectiveFixedTarget} 题，将按现有已选题降级发布。`,
+      };
+    }
+    return {
+      status: "full",
+      reason: "已选题数满足目标配额，可直接发布。",
+    };
+  }, [
+    loading,
+    inventory,
+    loadError,
+    mode,
+    allGoalRows,
+    subView,
+    assembling,
+    activeGoalsPreviewError,
+    activeGoalsPreview,
+    goalsList,
+    selectedQuestionIds.length,
+    eligibleAll.length,
+    category,
+    editing,
+    quotasEdited,
+    totalTargetCount,
+  ]);
 
   function toggleGoalKp(kpId: number, checked: boolean) {
     setSelectedKpIds((prev) => {
@@ -1341,7 +1534,15 @@ function ActivityWizardBody({
       setGoalsMap((prev) =>
         prev[kpId]
           ? prev
-          : { ...prev, [kpId]: { knowledge_point_id: kpId, total: 2, reserve: 1, by_kind: {} } },
+          : {
+              ...prev,
+              [kpId]: {
+                knowledge_point_id: kpId,
+                total: DEFAULT_GOAL_BASE,
+                reserve: DEFAULT_GOAL_RESERVE,
+                by_kind: {},
+              },
+            },
       );
     }
   }
@@ -1352,15 +1553,38 @@ function ActivityWizardBody({
     setGoalsMap((prev) => {
       const next = { ...prev };
       for (const id of ids) {
-        if (!next[id]) next[id] = { knowledge_point_id: id, total: 2, reserve: 1, by_kind: {} };
+        if (!next[id]) {
+          next[id] = {
+            knowledge_point_id: id,
+            total: DEFAULT_GOAL_BASE,
+            reserve: DEFAULT_GOAL_RESERVE,
+            by_kind: {},
+          };
+        }
+      }
+      return next;
+    });
+  }
+
+  function applyGoalPreset(base: number, reserve: number) {
+    setBatchBaseCount(String(base));
+    setBatchReserve(String(reserve));
+    setGoalsMap((prev) => {
+      const next = { ...prev };
+      for (const pid of selectedKpIds) {
+        const cur = next[pid] ?? { knowledge_point_id: pid, total: base, reserve, by_kind: {} };
+        next[pid] = { ...cur, total: base, reserve };
       }
       return next;
     });
   }
 
   function applyBatchGoals() {
-    const base = Math.max(1, Math.min(20, Math.floor(Number(batchBaseCount) || 2)));
-    const res = Math.max(0, Math.min(20, Math.floor(Number(batchReserve) || 0)));
+    const base = Math.max(1, Math.min(20, Math.floor(Number(batchBaseCount) || DEFAULT_GOAL_BASE)));
+    const resRaw = batchReserve.trim() === "" ? 0 : Number(batchReserve);
+    const res = Math.max(0, Math.min(20, Math.floor(Number.isFinite(resRaw) ? resRaw : DEFAULT_GOAL_RESERVE)));
+    setBatchBaseCount(String(base));
+    setBatchReserve(String(res));
     setGoalsMap((prev) => {
       const next = { ...prev };
       for (const pid of selectedKpIds) {
@@ -1371,11 +1595,12 @@ function ActivityWizardBody({
     });
   }
 
-  async function runGoalsPreview() {
+  const runGoalsPreview = useCallback(async () => {
     if (goalsList.length === 0) {
       setError("请至少勾选一个知识点。");
       return;
     }
+    const sig = goalsSig;
     setAssembling(true);
     setError("");
     try {
@@ -1388,13 +1613,22 @@ function ActivityWizardBody({
         include_untagged: false,
         goals: goalsList,
       });
-      setGoalsPreview(res);
+      setGoalsPreviewState({ sig, data: res, error: "" });
     } catch (e) {
-      setError(errorMessage(e));
+      const msg = errorMessage(e);
+      setGoalsPreviewState({ sig, data: null, error: msg });
+      setError(msg);
     } finally {
       setAssembling(false);
     }
-  }
+  }, [courseId, chapterId, category, selectedKpIds, goalsList, goalsSig]);
+
+  useEffect(() => {
+    if (subView !== "paper" || mode !== "goals" || goalsList.length === 0) return;
+    if (loading || !inventory || assembling) return;
+    if (goalsPreviewState && goalsPreviewState.sig === goalsSig) return;
+    void runGoalsPreview();
+  }, [subView, mode, goalsList.length, loading, inventory, assembling, goalsPreviewState, goalsSig, runGoalsPreview]);
 
   async function handleAutoAssemble(reroll = false) {
     if (selectedKpIds.length === 0 && !includeUntagged && points.length > 0) {
@@ -1410,6 +1644,7 @@ function ActivityWizardBody({
       setError("请至少设置一种题型的目标抽取题数。");
       return;
     }
+    setQuotasEdited(true);
     setAssembling(true);
     setError("");
     try {
@@ -1507,6 +1742,10 @@ function ActivityWizardBody({
       setError("请填写活动名称。");
       return;
     }
+    if (targetPublished && publishGate.status === "blocked") {
+      setError(publishGate.reason);
+      return;
+    }
     if (mode === "goals") {
       if (goalsList.length === 0) {
         setError("请至少选择一个知识点。");
@@ -1520,7 +1759,7 @@ function ActivityWizardBody({
         return;
       }
     } else if (targetPublished && selectedQuestionIds.length === 0) {
-      setError("固定题单发布前请至少选入 1 道题目，或先存为草稿。");
+      setError("固定题单发布前请至少选入 1 道题目，或先保存草稿。");
       return;
     }
 
@@ -1535,13 +1774,11 @@ function ActivityWizardBody({
       const isGoalPractice = kind === "practice" && practiceKind === "objective" && mode === "goals";
 
       const runtimeGoals: PracticeGoal[] = isGoalPractice
-        ? (targetPublished && goalsPreview && !goalsPreview.ok && goalsPreview.feasible_goals?.length
-            ? goalsPreview.feasible_goals
-            : goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
-                knowledge_point_id,
-                total,
-                by_kind,
-              })))
+        ? goalsList.map(({ knowledge_point_id, total, by_kind }) => ({
+            knowledge_point_id,
+            total,
+            by_kind,
+          }))
         : [];
 
       const body = {
@@ -1577,7 +1814,9 @@ function ActivityWizardBody({
             notice
             ?? (clearExistingRecords && clearPrompt?.classrooms.length
               ? "已清除原有记录并保存活动"
-              : "活动修改已保存"),
+              : targetPublished && publishGate.status === "degraded"
+                ? "活动修改已降级发布"
+                : "活动修改已保存"),
           type: "success",
         });
       } else {
@@ -1588,7 +1827,11 @@ function ActivityWizardBody({
           ...body,
         });
         toast.add({
-          title: targetPublished ? "活动已创建并发布" : "活动草稿已保存",
+          title: !targetPublished
+            ? "活动草稿已保存"
+            : publishGate.status === "degraded"
+              ? "活动已降级发布"
+              : "活动已创建并发布",
           type: "success",
         });
       }
@@ -1598,6 +1841,7 @@ function ActivityWizardBody({
     } catch (e) {
       const prompt = parseClearPrompt(e);
       if (editing && prompt) {
+        setPendingClearPublished(targetPublished);
         setClearPrompt(prompt);
       } else {
         setClearPrompt(null);
@@ -1729,12 +1973,7 @@ function ActivityWizardBody({
             size="sm"
             variant={subView === "paper" ? "default" : "ghost"}
             className="h-8 rounded-md"
-            onClick={() => {
-              setSubView("paper");
-              if (mode === "goals" && goalsList.length > 0) {
-                void runGoalsPreview();
-              }
-            }}
+            onClick={() => setSubView("paper")}
           >
             <ListChecks aria-hidden="true" />
             {mode === "goals"
@@ -1837,7 +2076,7 @@ function ActivityWizardBody({
                     aria-pressed={mode === "goals"}
                     onClick={() => {
                       setMode("goals");
-                      setGoalsPreview(null);
+                      setGoalsPreviewState(null);
                     }}
                     className={cn(
                       "rounded-lg border p-3 text-left transition-colors",
@@ -1935,6 +2174,32 @@ function ActivityWizardBody({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-medium">批量设配额：</span>
+                    {GOAL_POOL_PRESETS.map((preset) => {
+                      const active =
+                        Number(batchBaseCount) === preset.base
+                        && Number(batchReserve) === preset.reserve
+                        && selectedKpIds.length > 0
+                        && selectedKpIds.every((pid) => {
+                          const g = goalsMap[pid];
+                          return g
+                            ? g.total === preset.base && (g.reserve ?? DEFAULT_GOAL_RESERVE) === preset.reserve
+                            : preset.base === DEFAULT_GOAL_BASE && preset.reserve === DEFAULT_GOAL_RESERVE;
+                        });
+                      return (
+                        <Button
+                          key={preset.key}
+                          type="button"
+                          size="xs"
+                          variant={active ? "secondary" : "outline"}
+                          aria-pressed={active}
+                          title={preset.description}
+                          onClick={() => applyGoalPreset(preset.base, preset.reserve)}
+                        >
+                          <Layers aria-hidden="true" />
+                          {preset.label}
+                        </Button>
+                      );
+                    })}
                     <span className="text-muted-foreground">每轮</span>
                     <Input
                       type="number"
@@ -2063,9 +2328,15 @@ function ActivityWizardBody({
                               {r.pt.draft_total > 0 && (
                                 <span className="ml-1 text-muted-foreground">(+{r.pt.draft_total}草稿)</span>
                               )}
-                              {r.gap > 0 ? (
+                              {r.enabled && (r.pt.ready_total < r.base || r.localByKindShortage) ? (
                                 <Badge variant="destructive" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
-                                  缺 {r.gap} 题
+                                  {r.pt.ready_total < r.base
+                                    ? `基础缺 ${r.base - r.pt.ready_total} 题`
+                                    : "题型不足"}
+                                </Badge>
+                              ) : r.enabled && r.gap > 0 ? (
+                                <Badge variant="warning" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
+                                  补充池缺 {r.gap} 题
                                 </Badge>
                               ) : r.enabled ? (
                                 <Badge variant="success" className="ml-1.5 h-4.5 px-1.5 text-[10px]">
@@ -2217,12 +2488,13 @@ function ActivityWizardBody({
                               aria-label={`${r.label}目标题数`}
                               className="h-7 w-16 px-1.5 text-center text-xs tabular-nums"
                               value={r.need}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                setQuotasEdited(true);
                                 setQuotas((prev) => ({
                                   ...prev,
                                   [r.slot]: Math.max(0, Math.min(cap, Math.floor(Number(e.target.value) || 0))),
-                                }))
-                              }
+                                }));
+                              }}
                             />
                             <span className="text-[11px] text-muted-foreground tabular-nums">
                               可用 {r.avail}
@@ -2266,19 +2538,30 @@ function ActivityWizardBody({
           </div>
         ) : mode === "goals" ? (
           <div className="space-y-3">
-            <Alert variant={totalGap > 0 || (goalsPreview && !goalsPreview.ok) ? "warning" : "success"}>
-              {totalGap > 0 || (goalsPreview && !goalsPreview.ok) ? (
-                <AlertTriangle aria-hidden="true" />
-              ) : (
+            <Alert
+              variant={
+                publishGate.status === "blocked"
+                  ? "destructive"
+                  : publishGate.status === "degraded"
+                    ? "warning"
+                    : "success"
+              }
+            >
+              {publishGate.status === "full" ? (
                 <Check aria-hidden="true" />
+              ) : (
+                <AlertTriangle aria-hidden="true" />
               )}
               <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs leading-relaxed">
                   <strong>动态抽题核验：</strong>已选 <strong>{goalsList.length}</strong> 个知识点，学生每轮作答{" "}
                   <strong>{totalTargetCount}</strong> 题，答错自动追加同知识点巩固题。
-                  {totalGap > 0 || (goalsPreview && !goalsPreview.ok)
-                    ? ` 当前存在 ${goalsPreview?.total_shortage ?? totalGap} 道题池缺口，仍可降配发布或回第 1 步 AI 批量补题。`
-                    : " 全部知识点题池充足，可稳定支撑多轮练习与补星。"}
+                  {" "}
+                  {publishGate.status === "blocked"
+                    ? publishGate.reason
+                    : publishGate.status === "degraded"
+                      ? `当前存在 ${activeGoalsPreview?.total_shortage ?? totalGap} 道补充池缺口，${publishGate.reason}`
+                      : "全部知识点基础题数与补充池均充足，可稳定支撑多轮练习与补星。"}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button type="button" size="xs" variant="outline" disabled={assembling} onClick={() => void runGoalsPreview()}>
@@ -2301,7 +2584,7 @@ function ActivityWizardBody({
                     <TableHead className="w-24">每轮题数</TableHead>
                     <TableHead className="w-24">补充池</TableHead>
                     <TableHead className="w-24">可用题</TableHead>
-                    <TableHead className="w-28">状态</TableHead>
+                    <TableHead className="w-32">状态</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -2315,20 +2598,31 @@ function ActivityWizardBody({
                     allGoalRows
                       .filter((r) => r.enabled)
                       .map((r) => {
-                        const srv = goalsPreview?.goal_rows.find(
+                        const srv = activeGoalsPreview?.goal_rows.find(
                           (g) => g.knowledge_point_id === r.pt.id,
                         );
-                        const shortage = srv ? srv.shortage : r.gap;
+                        const avail = srv ? srv.available_ready : r.pt.ready_total;
+                        const base = srv ? srv.required_total : r.base;
+                        const buffer = srv ? (srv.reserve ?? 0) : r.buffer;
+                        const shortage = srv ? srv.shortage : Math.max(0, base + buffer - avail);
+                        const hasByKindShortage = srv
+                          ? Object.values(srv.by_kind_shortages).some((v) => v > 0)
+                          : r.localByKindShortage;
+                        const belowBase = avail < base || hasByKindShortage;
                         return (
                           <TableRow key={r.pt.id}>
                             <TableCell className="font-medium">{r.pt.title}</TableCell>
-                            <TableCell className="tabular-nums">{r.goal.total}</TableCell>
-                            <TableCell className="tabular-nums">{r.goal.reserve ?? 0}</TableCell>
-                            <TableCell className="tabular-nums">{srv?.available_ready ?? r.pt.ready_total} 题</TableCell>
+                            <TableCell className="tabular-nums">{base}</TableCell>
+                            <TableCell className="tabular-nums">{buffer}</TableCell>
+                            <TableCell className="tabular-nums">{avail} 题</TableCell>
                             <TableCell>
-                              {shortage > 0 ? (
+                              {belowBase ? (
                                 <Badge variant="destructive" className="tabular-nums">
-                                  缺 {shortage} 题
+                                  {avail < base ? `基础缺 ${base - avail} 题` : "题型不足"}
+                                </Badge>
+                              ) : shortage > 0 ? (
+                                <Badge variant="warning" className="tabular-nums">
+                                  补充池缺 {shortage} 题
                                 </Badge>
                               ) : (
                                 <Badge variant="success">题池充足</Badge>
@@ -2661,41 +2955,82 @@ function ActivityWizardBody({
         )}
       </div>
 
-      <DialogFooter className="shrink-0 flex-wrap items-center justify-between gap-2 sm:justify-between">
-        <span className="text-xs text-muted-foreground">
-          {totalGap > 0
-            ? "题池有缺口时仍可降配发布或先存草稿"
-            : "保存后即时同步至本章活动列表"}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-            <X aria-hidden="true" />
-            取消
-          </Button>
-          {!editing && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={() => void handleSave(false)}
-            >
-              <Save aria-hidden="true" />
-              先存草稿
+      <DialogFooter className="shrink-0 flex-col items-stretch gap-2.5 sm:flex-col sm:justify-normal">
+        {published && publishGate.status === "blocked" && (
+          <Alert variant="destructive" className="py-2 text-xs">
+            <AlertTriangle aria-hidden="true" />
+            <AlertDescription className="text-xs text-destructive">
+              {publishGate.reason}
+            </AlertDescription>
+          </Alert>
+        )}
+        {published && publishGate.status === "degraded" && (
+          <Alert variant="warning" className="py-2 text-xs">
+            <AlertTriangle aria-hidden="true" />
+            <AlertDescription className="text-xs text-amber-900 dark:text-amber-200">
+              {publishGate.reason}
+            </AlertDescription>
+          </Alert>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {!published
+              ? "将保存为草稿，不会立即向学生开放"
+              : publishGate.status === "full"
+                ? "全部要求已满足，保存后即时同步至本章活动列表"
+                : publishGate.status === "degraded"
+                  ? "已满足基础要求，可降级发布或先保存草稿补题"
+                  : "暂不满足发布条件，请先保存草稿或补齐题目"}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+              <X aria-hidden="true" />
+              取消
             </Button>
-          )}
-          <Button
-            ref={saveBtnRef}
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave(published)}
-          >
-            {saving ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            ) : (
-              <Check aria-hidden="true" />
+            {published && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => void handleSave(false)}
+              >
+                <Save aria-hidden="true" />
+                保存草稿
+              </Button>
             )}
-            {saving ? "保存中…" : editing ? "保存活动修改" : published ? "创建并发布" : "创建活动"}
-          </Button>
+            <Button
+              ref={saveBtnRef}
+              type="button"
+              className={cn(
+                published && publishGate.status === "degraded"
+                  ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-600 dark:hover:bg-amber-500"
+                  : undefined,
+              )}
+              disabled={saving || (published && publishGate.status === "blocked")}
+              onClick={() => void handleSave(published)}
+            >
+              {saving ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : !published ? (
+                <Save aria-hidden="true" />
+              ) : publishGate.status === "degraded" ? (
+                <AlertTriangle aria-hidden="true" />
+              ) : (
+                <Check aria-hidden="true" />
+              )}
+              {saving
+                ? "保存中…"
+                : !published
+                  ? "保存草稿"
+                  : publishGate.status === "degraded"
+                    ? editing
+                      ? "降级保存并发布"
+                      : "降级发布"
+                    : editing
+                      ? "保存并发布"
+                      : "创建并发布"}
+            </Button>
+          </div>
         </div>
       </DialogFooter>
 
@@ -2771,7 +3106,7 @@ function ActivityWizardBody({
               type="button"
               variant="destructive"
               disabled={saving}
-              onClick={() => void handleSave(published, true)}
+              onClick={() => void handleSave(pendingClearPublished, true)}
             >
               {saving ? (
                 <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />

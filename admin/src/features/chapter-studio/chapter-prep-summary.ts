@@ -1,5 +1,4 @@
 import { isStarCoursewareKind } from "@/features/activities/chapter-progression-card";
-import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
 import type {
@@ -49,13 +48,10 @@ export function getDeckVideoStatus(
 export type PrepActionKind =
   | "upload_deck"
   | "open_deck_script"
-  | "open_deck_video"
-  | "manage_kps"
-  | "manage_kps_zero"
+  | "open_deck_inserted"
   | "create_practice"
   | "publish_activity"
   | "create_assessment"
-  | "adjust_threshold"
   | "open_release"
   | "open_jobs";
 
@@ -107,7 +103,7 @@ export interface ChapterPrepInput {
   chapter: Chapter;
   chapterMaterials: Material[];
   materialTasks?: ChapterMaterialTask[];
-  chapterPoints: KnowledgePointItem[];
+  chapterPoints?: KnowledgePointItem[];
   activities: Activity[];
   videosByMaterialId?: Map<number, CourseVideoItem>;
   liveVideoJobsByMaterialId?: Map<number, CourseStudioJob>;
@@ -135,14 +131,26 @@ function detectThresholdTierLabel(
   return "自定义";
 }
 
+/**
+ * Compute minimal 7-step chapter readiness:
+ * Stage 1 (课件准备, 4 checks):
+ *   1. 导入至少 1 份 PPT / PDF 课件且就绪
+ *   2. 一键梳理完成（就绪课件逐页讲稿全部接受）
+ *   3. 生成配音完成（就绪课件全部页面配音就绪）
+ *   4. 随堂测试已配置（本章就绪课件已配置随堂练习插页）
+ * Stage 2 (练习与测验, 2 checks):
+ *   5. 至少 1 个已发布练习
+ *   6. 至少 1 个已发布章末测验
+ * Stage 3 (开放安排, 1 check):
+ *   7. 参考班已开放或已定时开放本章
+ */
 export function computeChapterPrepSummary({
   chapter,
   chapterMaterials,
   materialTasks,
-  chapterPoints,
+  chapterPoints = [],
   activities,
   videosByMaterialId,
-  liveVideoJobsByMaterialId,
   failedTaskJobs,
   activeClassrooms,
   refClassroom,
@@ -161,7 +169,7 @@ export function computeChapterPrepSummary({
   );
   const readyDecks = decks.filter((m) => m.status === "ready");
 
-  // Failed/interrupted background narration/pipeline jobs for this chapter's decks
+  // Surface genuinely failed/interrupted background tasks for this chapter's decks
   if (failedTaskJobs?.length) {
     for (const job of failedTaskJobs) {
       if (!deckIds.has(job.material_id)) continue;
@@ -180,7 +188,7 @@ export function computeChapterPrepSummary({
     }
   }
 
-  // Check 1: 教学课件是否已上传并就绪
+  // Check 1: 导入至少 1 份 PPT / PDF 课件且就绪
   const check1DecksReady =
     decks.length > 0 && problemDecks.length === 0 && convertingDecks.length === 0;
   if (decks.length === 0) {
@@ -188,10 +196,10 @@ export function computeChapterPrepSummary({
       key: "decks-missing",
       stage: 1,
       level: "warn",
-      text: "本章尚未上传课件",
-      sub: "上传 PPT 或 PDF 后，学生可在图书馆阅读并获取星级",
+      text: "尚未导入本章 PPT / PDF 课件",
+      sub: "导入课件后即可开始一键梳理、生成配音与配置随堂测试",
       actionKind: "upload_deck",
-      actionLabel: "上传课件",
+      actionLabel: "导入课件",
     });
   } else if (problemDecks.length > 0) {
     todos.push({
@@ -210,186 +218,162 @@ export function computeChapterPrepSummary({
       stage: 1,
       level: "warn",
       text: `${readyDecks.length} / ${decks.length} 份课件已就绪，其余转换中`,
-      sub: "转换完成后即可开始梳理讲稿与配置随堂练习",
+      sub: "转换完成后即可开始一键梳理、配音与随堂测试",
     });
   }
 
-  // Check 2: 课件讲稿是否有待审/未梳理 (结合 videos.items 的 accepted_pages / total_pages 与 playable_pages)
-  let check2ScriptsReady = decks.length > 0;
-  if (videosByMaterialId) {
+  // Checks 2, 3, 4: 一键梳理、生成配音、随堂测试（有就绪课件后开始逐项提示）
+  let check2ScriptsReady = false;
+  let check3AudioReady = false;
+  let check4InsertedReady = false;
+
+  if (readyDecks.length > 0 && videosByMaterialId) {
+    check2ScriptsReady = true;
+    check3AudioReady = true;
+
+    let chapterInsertedCount = 0;
+
     for (const deck of readyDecks) {
       const info = videosByMaterialId.get(deck.id);
-      if (!info || info.total_pages <= 0) continue;
       const name = shortName(deck.title, 22);
-      const unaccepted = Math.max(0, info.total_pages - info.accepted_pages);
-      if (info.accepted_pages === 0) {
+      const totalPages = info?.total_pages ?? 0;
+      const acceptedPages = info?.accepted_pages ?? 0;
+      const playablePages = info?.playable_pages ?? 0;
+      chapterInsertedCount += info?.inserted_exercise_count ?? 0;
+
+      if (!info || (totalPages > 0 && acceptedPages < totalPages)) {
         check2ScriptsReady = false;
-        todos.push({
-          key: `script-empty-${deck.id}`,
-          stage: 1,
-          level: "warn",
-          text: `「${name}」尚未生成或接受讲稿`,
-          sub: `共 ${info.total_pages} 页，一键梳理可同步产出整理稿、逐页讲稿与知识点`,
-          actionKind: "open_deck_script",
-          actionLabel: "去梳理 / 审校",
-          materialId: deck.id,
-        });
-      } else if (unaccepted > 0) {
-        check2ScriptsReady = false;
-        todos.push({
-          key: `script-pending-${deck.id}`,
-          stage: 1,
-          level: "warn",
-          text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
-          sub: `已接受 ${info.accepted_pages}/${info.total_pages} 页，接受后学生可见讲稿并支持合成配音`,
-          actionKind: "open_deck_script",
-          actionLabel: "审校讲稿",
-          materialId: deck.id,
-        });
+        const unaccepted = Math.max(0, totalPages - acceptedPages);
+        if (acceptedPages === 0) {
+          todos.push({
+            key: `script-empty-${deck.id}`,
+            stage: 1,
+            level: "warn",
+            text: `「${name}」尚未一键梳理`,
+            sub:
+              totalPages > 0
+                ? `共 ${totalPages} 页，一键梳理将同步产出整理稿、逐页讲稿与知识点`
+                : "进入课件工作台执行一键梳理",
+            actionKind: "open_deck_script",
+            actionLabel: "去一键梳理",
+            materialId: deck.id,
+          });
+        } else {
+          todos.push({
+            key: `script-pending-${deck.id}`,
+            stage: 1,
+            level: "warn",
+            text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
+            sub: `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
+            actionKind: "open_deck_script",
+            actionLabel: "去审校讲稿",
+            materialId: deck.id,
+          });
+        }
       }
-      const unvoicedAccepted = Math.max(0, info.accepted_pages - info.playable_pages);
-      if (unvoicedAccepted > 0) {
+
+      if (!info || (totalPages > 0 && playablePages < totalPages)) {
+        check3AudioReady = false;
         todos.push({
-          key: `audio-missing-${deck.id}`,
+          key: `audio-pending-${deck.id}`,
           stage: 1,
-          level: "info",
-          text: `「${name}」有 ${unvoicedAccepted} 页已审讲稿尚未配音`,
-          sub: "补齐配音后支持连播试听与合成讲解视频",
+          level: "warn",
+          text:
+            playablePages === 0
+              ? `「${name}」尚未生成配音`
+              : `「${name}」配音未完成（${playablePages}/${totalPages} 页）`,
+          sub:
+            acceptedPages > 0
+              ? "进入课件工作台一键补全配音"
+              : "一键梳理并接受讲稿后即可批量生成配音",
           actionKind: "open_deck_script",
-          actionLabel: "去配音",
+          actionLabel: "去生成配音",
           materialId: deck.id,
         });
       }
     }
-  }
 
-  // Check 3: 课件视频是否过期/失败
-  let check3VideosHealthy = true;
-  for (const deck of readyDecks) {
-    const info = videosByMaterialId?.get(deck.id);
-    const liveJob = liveVideoJobsByMaterialId?.get(deck.id) ?? null;
-    const vs = getDeckVideoStatus(info, liveJob);
-    const name = shortName(deck.title, 22);
-    if (vs.state === "failed") {
-      check3VideosHealthy = false;
+    check4InsertedReady = chapterInsertedCount > 0;
+    if (!check4InsertedReady) {
+      const targetDeck = readyDecks[0];
       todos.push({
-        key: `video-failed-${deck.id}`,
-        stage: 1,
-        level: "danger",
-        text: `「${name}」讲解视频合成失败`,
-        sub: vs.error || "请前往视频面板核对原因并重新合成",
-        actionKind: "open_deck_video",
-        actionLabel: "处理视频",
-        materialId: deck.id,
-      });
-    } else if (vs.state === "stale") {
-      check3VideosHealthy = false;
-      todos.push({
-        key: `video-stale-${deck.id}`,
+        key: `inserted-empty-${chapter.id}`,
         stage: 1,
         level: "warn",
-        text: `「${name}」讲解视频已过期`,
-        sub: "讲稿或配音有更新，重新合成即可同步最新内容",
-        actionKind: "open_deck_video",
-        actionLabel: "更新视频",
-        materialId: deck.id,
+        text: "本章尚未配置随堂测试",
+        sub: `在课件「${shortName(targetDeck.title, 20)}」中按知识点推荐并插入随堂小测`,
+        actionKind: "open_deck_inserted",
+        actionLabel: "去配置随堂",
+        materialId: targetDeck.id,
       });
     }
   }
 
-  // Check 4: 本章知识点及无题知识点检测
-  const totalKps = chapterPoints.length;
-  const zeroQuestionKps = chapterPoints.filter((pt) => pt.question_count === 0);
-  const check4KpsReady = totalKps > 0 && zeroQuestionKps.length === 0;
-  if (totalKps === 0) {
-    todos.push({
-      key: "kps-empty",
-      stage: 1,
-      level: "warn",
-      text: "本章尚未建立知识点",
-      sub: "知识点用于驱动智能练习抽题与随堂小测推荐",
-      actionKind: "manage_kps",
-      actionLabel: "管理知识点",
-    });
-  } else if (zeroQuestionKps.length === 1) {
-    todos.push({
-      key: `kp-zero-${zeroQuestionKps[0].id}`,
-      stage: 1,
-      level: "warn",
-      text: `知识点「${cleanGraphLabel(zeroQuestionKps[0].title)}」暂无可用题`,
-      sub: "建议补充至少 2 道题以支撑练习与测验",
-      actionKind: "manage_kps_zero",
-      actionLabel: "查看知识点",
-    });
-  } else if (zeroQuestionKps.length > 1) {
-    const names = zeroQuestionKps
-      .slice(0, 3)
-      .map((k) => cleanGraphLabel(k.title))
-      .join("、");
-    todos.push({
-      key: "kps-zero-multi",
-      stage: 1,
-      level: "warn",
-      text: `有 ${zeroQuestionKps.length} 个知识点暂无可用题`,
-      sub: `${names}${zeroQuestionKps.length > 3 ? " 等" : ""}`,
-      actionKind: "manage_kps_zero",
-      actionLabel: "查看知识点",
-    });
-  }
-
-  // Stage 2: 练习与测验
+  // Stage 2: 练习与测验 (2 checks)
   const practices = activities.filter((a) => a.kind === "practice");
   const assessments = activities.filter((a) => a.kind === "assessment");
   const publishedPractices = practices.filter((a) => a.published !== false);
   const publishedAssessments = assessments.filter((a) => a.published !== false);
-  const draftActivities = activities.filter(
-    (a) =>
-      (a.kind === "practice" || a.kind === "assessment") &&
-      a.published === false,
-  );
+  const draftPractices = practices.filter((a) => a.published === false);
+  const draftAssessments = assessments.filter((a) => a.published === false);
 
-  // Check 5: 练习是否已发布（及草稿未发布检测）
-  const check5PracticesReady =
-    publishedPractices.length > 0 && draftActivities.length === 0;
-  if (publishedPractices.length === 0) {
-    todos.push({
-      key: "practices-empty",
-      stage: 2,
-      level: "warn",
-      text: "本章暂无已发布的练习",
-      sub: "练习是学生获取过程星级的主要任务",
-      actionKind: "create_practice",
-      actionLabel: "新建练习",
-    });
-  }
-  for (const draft of draftActivities) {
-    todos.push({
-      key: `activity-draft-${draft.id}`,
-      stage: 2,
-      level: "warn",
-      text: `「${shortName(draft.title, 24)}」仍为草稿状态`,
-      sub: "发布后对学生可见，并计入本章星级规则",
-      actionKind: "publish_activity",
-      actionLabel: "立即发布",
-      activityId: draft.id,
-    });
+  // Check 5: 至少 1 个已发布练习
+  const check5PracticeReady = publishedPractices.length > 0;
+  if (!check5PracticeReady) {
+    if (draftPractices.length > 0) {
+      const draft = draftPractices[0];
+      todos.push({
+        key: `practice-draft-${draft.id}`,
+        stage: 2,
+        level: "warn",
+        text: `练习「${shortName(draft.title, 22)}」尚未发布`,
+        sub: "发布后学生即可开始练习",
+        actionKind: "publish_activity",
+        actionLabel: "立即发布",
+        activityId: draft.id,
+      });
+    } else {
+      todos.push({
+        key: "practices-empty",
+        stage: 2,
+        level: "warn",
+        text: "本章尚未创建练习",
+        sub: "创建并发布至少 1 个练习",
+        actionKind: "create_practice",
+        actionLabel: "新建练习",
+      });
+    }
   }
 
-  // Check 6: 章节测验是否已发布
+  // Check 6: 至少 1 个已发布测验
   const check6AssessmentReady = publishedAssessments.length > 0;
   if (!check6AssessmentReady) {
-    todos.push({
-      key: "assessment-empty",
-      stage: 2,
-      level: "info",
-      text: "尚未布置已发布的章末测验",
-      sub: "未布置测验时，学生达星级门槛即自动通关",
-      actionKind: "create_assessment",
-      actionLabel: "新建测验",
-    });
+    if (draftAssessments.length > 0) {
+      const draft = draftAssessments[0];
+      todos.push({
+        key: `assessment-draft-${draft.id}`,
+        stage: 2,
+        level: "warn",
+        text: `测验「${shortName(draft.title, 22)}」尚未发布`,
+        sub: "发布后学生方可进入章末测验",
+        actionKind: "publish_activity",
+        actionLabel: "立即发布",
+        activityId: draft.id,
+      });
+    } else {
+      todos.push({
+        key: "assessment-empty",
+        stage: 2,
+        level: "warn",
+        text: "本章尚未创建测验",
+        sub: "创建并发布至少 1 个章末测验",
+        actionKind: "create_assessment",
+        actionLabel: "新建测验",
+      });
+    }
   }
 
-  // Stage 3: 门槛与安排
+  // Computed star threshold metrics (kept for Star Threshold card display only; NOT a prep blocker)
   const hasTasksSnapshot = Array.isArray(materialTasks);
   const starTasks = hasTasksSnapshot
     ? materialTasks.filter((item) => isStarCoursewareKind(item.kind))
@@ -421,53 +405,42 @@ export function computeChapterPrepSummary({
     savedThreshold,
     requiredCount,
   );
+  const zeroQuestionKpCount = chapterPoints.filter(
+    (pt) => pt.question_count === 0,
+  ).length;
 
-  // Check 7: 星级门槛是否超出必做满星上限
-  const check7ThresholdOk = requiredCount > 0 && !thresholdOutOfRange;
-  if (requiredCount === 0) {
+  // Stage 3: 开放安排 (1 check — 需要被开放或定时)
+  let check7ReleaseReady = false;
+  if (activeClassrooms.length === 0) {
     todos.push({
-      key: "threshold-no-required",
+      key: "release-no-class",
       stage: 3,
       level: "warn",
-      text: "当前未设置必做计星任务",
-      sub: "章节星级门槛按必做任务数动态计算",
-      actionKind: "adjust_threshold",
-      actionLabel: "调整门槛",
+      text: "尚未创建班级并开放本章",
+      sub: "创建班级后，在章节安排中开放或定时开放本章",
+      actionKind: "open_release",
+      actionLabel: "去章节安排",
     });
-  } else if (thresholdOutOfRange) {
-    todos.push({
-      key: "threshold-exceeds",
-      stage: 3,
-      level: "danger",
-      text: `星级门槛（${savedThreshold}★）超出必做满星上限（${maxStars}★）`,
-      sub: `目前按 ${maxStars}★ 生效，建议重新设定合适档位`,
-      actionKind: "adjust_threshold",
-      actionLabel: "调整门槛",
-    });
-  }
-
-  // Check 8: 活跃班开放安排
-  let check8ReleaseOk = true;
-  if (activeClassrooms.length > 0 && releasesLoaded) {
+  } else if (releasesLoaded) {
     const targetRoom = refClassroom ?? activeClassrooms[0] ?? null;
     if (targetRoom) {
       const list = releasesByClassroom.get(targetRoom.id) ?? [];
       const rel = list.find((r) => r.chapter_id === chapter.id);
       const state = chapterReleaseState(rel);
       const opened = state === "published" || state === "scheduled";
-      check8ReleaseOk = opened;
+      check7ReleaseReady = opened;
       if (!opened) {
         todos.push({
           key: `release-${targetRoom.id}`,
           stage: 3,
-          level: "info",
+          level: "warn",
           text: `${targetRoom.name}尚未开放本章`,
           sub:
             state === "paused"
-              ? "该班当前已暂停开放本章"
-              : "备课就绪后可在章节安排中立即开放或定时开放",
+              ? "该班当前已暂停开放，请在章节安排中重新开放或定时开放"
+              : "备课就绪后请在章节安排中立即开放或定时开放本章",
           actionKind: "open_release",
-          actionLabel: "去章节安排",
+          actionLabel: "去开放 / 定时",
         });
       }
     }
@@ -480,23 +453,23 @@ export function computeChapterPrepSummary({
   }[] = [
     {
       key: 1,
-      label: "资料与知识",
+      label: "课件准备",
       checks: [
         check1DecksReady,
         check2ScriptsReady,
-        check3VideosHealthy,
-        check4KpsReady,
+        check3AudioReady,
+        check4InsertedReady,
       ],
     },
     {
       key: 2,
       label: "练习与测验",
-      checks: [check5PracticesReady, check6AssessmentReady],
+      checks: [check5PracticeReady, check6AssessmentReady],
     },
     {
       key: 3,
-      label: "门槛与安排",
-      checks: [check7ThresholdOk, check8ReleaseOk],
+      label: "开放安排",
+      checks: [check7ReleaseReady],
     },
   ];
 
@@ -542,7 +515,7 @@ export function computeChapterPrepSummary({
     deckCount: decks.length,
     practiceCount: practices.length,
     assessmentCount: assessments.length,
-    zeroQuestionKpCount: zeroQuestionKps.length,
+    zeroQuestionKpCount,
     thresholdOutOfRange,
     requiredCount,
     optionalCount,

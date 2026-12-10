@@ -146,10 +146,8 @@ interface SynthesisOverview {
 }
 
 const USAGE_LABELS: Record<string, string> = {
-  both: "通用（练习/测验）",
-  practice: "仅练习",
-  assessment: "仅测验",
-  inserted_page: "随堂小测",
+  both: "通用",
+  assessment: "测验专用",
 };
 
 function dismissedStorageKey(scope: string): string {
@@ -193,6 +191,18 @@ function isRowRunning(row: SynthesisRow): boolean {
     return row.job.status === "queued" || row.job.status === "running";
   }
   return Boolean(row.running || row.queued || row.status === "running" || row.status === "cancelling");
+}
+
+function hasStudioJobActions(job: CourseStudioJob): boolean {
+  if (job.status === "running" || job.status === "queued") return true;
+  return !job.retried && (job.status === "failed" || job.status === "interrupted");
+}
+
+function hasTaskButtons(row: TaskSnapshot): boolean {
+  return Boolean(
+    (row.cancellable && (row.run_id || row.started_at)) ||
+      (row.retryable && row.started_at),
+  );
 }
 
 function extractQuestionRefPage(q: Question): { materialId: number; pageNo: number } | null {
@@ -853,8 +863,8 @@ export function GlobalInboxSheet({
                   ? Math.min(100, Math.round((j.progress.done / j.progress.total) * 100))
                   : 0;
                 return (
-                  <Card key={`studio-${j.id}`} size="sm">
-                    <CardContent className="space-y-2 py-2.5">
+                  <Card key={`studio-${j.id}`} size="sm" className="gap-0 py-0">
+                    <CardContent className="space-y-1.5 px-3.5 py-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -874,21 +884,23 @@ export function GlobalInboxSheet({
                         </Badge>
                       </div>
                       {hasTotal && <Progress value={pct} />}
-                      <div className="flex justify-end">
-                        <StudioJobActions
-                          job={j}
-                          courseId={j.course_instance_id || courseId || 0}
-                          refresh={triggerRefresh}
-                        />
-                      </div>
+                      {hasStudioJobActions(j) && (
+                        <div className="flex justify-end">
+                          <StudioJobActions
+                            job={j}
+                            courseId={j.course_instance_id || courseId || 0}
+                            refresh={triggerRefresh}
+                          />
+                        </div>
+                      )}
                     </CardContent>
                   </Card>
                 );
               }
               const pct = taskPercent(row);
               return (
-                <Card key={`narration-${row.id}`} size="sm">
-                  <CardContent className="space-y-2 py-2.5">
+                <Card key={`narration-${row.id}`} size="sm" className="gap-0 py-0">
+                  <CardContent className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -909,13 +921,15 @@ export function GlobalInboxSheet({
                       </Badge>
                     </div>
                     <Progress value={pct} />
-                    <div className="flex justify-end">
-                      <TaskButtons
-                        job={row}
-                        material={row.title}
-                        request={taskCommands.request}
-                      />
-                    </div>
+                    {hasTaskButtons(row) && (
+                      <div className="flex justify-end">
+                        <TaskButtons
+                          job={row}
+                          material={row.title}
+                          request={taskCommands.request}
+                        />
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               );
@@ -968,17 +982,30 @@ export function GlobalInboxSheet({
                   j.kind === "exam_fill_gaps";
                 const isVideoJob = j.kind === "video_export";
 
+                const showReviewDraftBtn = !isAdminMode && isQuestionJob && createdCnt > 0;
+                const showVideoBtn = !isAdminMode && isVideoJob && Boolean(onOpenVideos);
+                const showOpenCourseBtn =
+                  isAdminMode && j.course_instance_id > 0 && Boolean(onOpenCourse);
+                const showStudioActions = hasStudioJobActions(j);
+                const showDismissBtn = failed && !dismissed;
+                const hasStudioFooterActions =
+                  showReviewDraftBtn ||
+                  showVideoBtn ||
+                  showOpenCourseBtn ||
+                  showStudioActions ||
+                  showDismissBtn;
+
                 return (
                   <Card
                     key={`hist-studio-${j.id}`}
                     size="sm"
                     className={
                       failed && !dismissed
-                        ? "border-destructive/40 bg-destructive/5"
-                        : undefined
+                        ? "gap-0 border-destructive/40 bg-destructive/5 py-0"
+                        : "gap-0 py-0"
                     }
                   >
-                    <CardContent className="space-y-2 py-2.5">
+                    <CardContent className="space-y-1.5 px-3.5 py-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1028,59 +1055,63 @@ export function GlobalInboxSheet({
                         </ul>
                       )}
 
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        {!isAdminMode && isQuestionJob && createdCnt > 0 && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => setTab("review")}
-                          >
-                            <FileQuestionMark aria-hidden />
-                            审校已保留草稿
-                          </Button>
-                        )}
-                        {!isAdminMode && isVideoJob && onOpenVideos && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onOpenVideos();
-                            }}
-                          >
-                            <Film aria-hidden />
-                            打开视频管理
-                          </Button>
-                        )}
-                        {isAdminMode && j.course_instance_id > 0 && onOpenCourse && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onOpenCourse(j.course_instance_id);
-                            }}
-                          >
-                            <ArrowUpRight aria-hidden />
-                            进入课程
-                          </Button>
-                        )}
-                        <StudioJobActions
-                          job={j}
-                          courseId={j.course_instance_id || courseId || 0}
-                          refresh={triggerRefresh}
-                        />
-                        {failed && !dismissed && (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => dismissJob(row)}
-                          >
-                            <Archive aria-hidden />
-                            忽略并归档
-                          </Button>
-                        )}
-                      </div>
+                      {hasStudioFooterActions && (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {showReviewDraftBtn && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => setTab("review")}
+                            >
+                              <FileQuestionMark aria-hidden />
+                              审校已保留草稿
+                            </Button>
+                          )}
+                          {showVideoBtn && onOpenVideos && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onOpenVideos();
+                              }}
+                            >
+                              <Film aria-hidden />
+                              打开视频管理
+                            </Button>
+                          )}
+                          {showOpenCourseBtn && onOpenCourse && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                onOpenChange(false);
+                                onOpenCourse(j.course_instance_id);
+                              }}
+                            >
+                              <ArrowUpRight aria-hidden />
+                              进入课程
+                            </Button>
+                          )}
+                          {showStudioActions && (
+                            <StudioJobActions
+                              job={j}
+                              courseId={j.course_instance_id || courseId || 0}
+                              refresh={triggerRefresh}
+                            />
+                          )}
+                          {showDismissBtn && (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => dismissJob(row)}
+                            >
+                              <Archive aria-hidden />
+                              忽略并归档
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </CardContent>
                   </Card>
                 );
@@ -1093,16 +1124,28 @@ export function GlobalInboxSheet({
                 failedList.length > 0
                   ? failedList.length
                   : Math.max(0, (row.total || 0) - (row.done || 0));
+              const showOpenMaterialBtn = !isAdminMode && row.material_id > 0;
+              const showOpenCourseBtn =
+                isAdminMode && Boolean(row.course_id) && Boolean(onOpenCourse);
+              const showNarrationTaskBtns = failed && hasTaskButtons(row);
+              const showNarrationDismissBtn = failed && !dismissed;
+              const hasNarrationFooterActions =
+                showOpenMaterialBtn ||
+                showOpenCourseBtn ||
+                showNarrationTaskBtns ||
+                showNarrationDismissBtn;
 
               return (
                 <Card
                   key={`hist-narration-${row.id}`}
                   size="sm"
                   className={
-                    failed && !dismissed ? "border-destructive/40 bg-destructive/5" : undefined
+                    failed && !dismissed
+                      ? "gap-0 border-destructive/40 bg-destructive/5 py-0"
+                      : "gap-0 py-0"
                   }
                 >
-                  <CardContent className="space-y-2 py-2.5">
+                  <CardContent className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1158,50 +1201,52 @@ export function GlobalInboxSheet({
                       </ul>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {!isAdminMode && row.material_id > 0 && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            onOpenChange(false);
-                            onOpenMaterial(
-                              row.material_id,
-                              failedList[0]?.page_no,
-                            );
-                          }}
-                        >
-                          <BookOpen aria-hidden />
-                          打开课件工作台
-                        </Button>
-                      )}
-                      {isAdminMode && row.course_id && onOpenCourse && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            onOpenChange(false);
-                            onOpenCourse(row.course_id!);
-                          }}
-                        >
-                          <ArrowUpRight aria-hidden />
-                          进入课程
-                        </Button>
-                      )}
-                      {failed && (
-                        <TaskButtons
-                          job={row}
-                          material={row.title}
-                          request={taskCommands.request}
-                        />
-                      )}
-                      {failed && !dismissed && (
-                        <Button size="xs" variant="ghost" onClick={() => dismissJob(row)}>
-                          <Archive aria-hidden />
-                          忽略并归档
-                        </Button>
-                      )}
-                    </div>
+                    {hasNarrationFooterActions && (
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {showOpenMaterialBtn && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onOpenMaterial(
+                                row.material_id,
+                                failedList[0]?.page_no,
+                              );
+                            }}
+                          >
+                            <BookOpen aria-hidden />
+                            打开课件工作台
+                          </Button>
+                        )}
+                        {showOpenCourseBtn && onOpenCourse && row.course_id && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onOpenCourse(row.course_id!);
+                            }}
+                          >
+                            <ArrowUpRight aria-hidden />
+                            进入课程
+                          </Button>
+                        )}
+                        {showNarrationTaskBtns && (
+                          <TaskButtons
+                            job={row}
+                            material={row.title}
+                            request={taskCommands.request}
+                          />
+                        )}
+                        {showNarrationDismissBtn && (
+                          <Button size="xs" variant="ghost" onClick={() => dismissJob(row)}>
+                            <Archive aria-hidden />
+                            忽略并归档
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               );
@@ -1314,8 +1359,8 @@ export function GlobalInboxSheet({
                               .join("、")}${uniquePages.length > 8 ? ` 等共 ${item.narration_count} 页` : `（共 ${item.narration_count} 页）`}`
                           : `待审或失效：P${item.first_page_no} 起（共 ${item.narration_count} 页）`;
                       return (
-                        <Card key={item.material_id} size="sm">
-                          <CardContent className="flex items-center justify-between gap-3 py-2.5">
+                        <Card key={item.material_id} size="sm" className="gap-0 py-0">
+                          <CardContent className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                             <div className="flex min-w-0 items-center gap-2.5">
                               {item.material_kind === "presentation" ? (
                                 <Presentation
@@ -1467,8 +1512,8 @@ export function GlobalInboxSheet({
                           : new Set<number>();
 
                       return (
-                        <Card key={q.id} size="sm" className="overflow-hidden">
-                          <CardContent className="space-y-2 py-2.5">
+                        <Card key={q.id} size="sm" className="gap-0 overflow-hidden py-0">
+                          <CardContent className="space-y-1.5 px-3.5 py-2.5">
                             <div className="flex items-start justify-between gap-2">
                               <button
                                 type="button"
@@ -1655,7 +1700,7 @@ export function GlobalInboxSheet({
                                       )}
                                       {usageVal && (
                                         <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
-                                          用途：{USAGE_LABELS[usageVal] ?? usageVal}
+                                          用途：{USAGE_LABELS[usageVal] ?? "通用"}
                                         </Badge>
                                       )}
                                       {(detail.knowledge_point_ids ?? []).map((kpId) => (

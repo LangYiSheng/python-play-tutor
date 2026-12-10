@@ -17,6 +17,7 @@ from ...coding_questions import (
     CODING_TYPES,
     CODING_USAGES,
     extract_fill_template,
+    normalize_question_usage,
     validate_fill_submission,
 )
 from . import exercises as exercises_engine
@@ -320,7 +321,7 @@ def normalize_coding_candidate(
         "title": title,
         "coding_type": coding_type,
         "difficulty": difficulty,
-        "usage": usage,
+        "usage": normalize_question_usage(usage),
         "prompt": prompt,
         "starter_code": starter_code,
         "reference_solution": reference_solution,
@@ -343,7 +344,7 @@ def validate_coding_item_static(item: dict[str, Any]) -> tuple[list[str], list[s
     prompt = str(item.get("prompt") or "").strip()
     coding_type = str(item.get("coding_type") or "")
     difficulty = str(item.get("difficulty") or "")
-    usage = str(item.get("usage") or "both")
+    usage = normalize_question_usage(item.get("usage"))
     starter = str(item.get("starter_code") or "")
     ref = str(item.get("reference_solution") or "")
     explanation = str(item.get("explanation") or "").strip()

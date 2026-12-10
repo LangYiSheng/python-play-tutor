@@ -662,6 +662,7 @@ function Workbench() {
     ) {
       url.searchParams.set("class", String(classroomId));
       history.replaceState(history.state, "", url);
+      setRouteSearch(url.search);
     }
   }, [classroomId, usesClassPicker, classPage, storageKey, requestedClass, page]);
 
@@ -793,6 +794,7 @@ function Workbench() {
                 adminKeySet.has(location.pathname.split("/")[2])
               ) {
                 setPage(returnToCourses());
+                setRouteSearch("");
               }
               setUser(u);
             }
@@ -860,17 +862,17 @@ function Workbench() {
     const pop = () => {
       if (canLeave()) {
         const next = currentPage();
+        const allowedNext =
+          user?.role !== "admin" && adminKeySet.has(next)
+            ? returnToCourses()
+            : next;
         setCourseId(Number(new URLSearchParams(location.search).get("course")));
         setRequestedClass(
           Number(new URLSearchParams(location.search).get("class")) || null,
         );
         setRouteSearch(location.search);
         setRouteHistoryScope(readHistoryAnalyticsScope(history.state));
-        setPage(
-          user?.role !== "admin" && adminKeySet.has(next)
-            ? returnToCourses()
-            : next,
-        );
+        setPage(allowedNext);
       } else {
         history.pushState({}, "", pageUrl(page));
       }
@@ -885,7 +887,11 @@ function Workbench() {
     if (next === "courseware" && isStudioRoute(page)) {
       // Re-clicking 「备课与章节」 exits Deck Focus Mode back to chapter planning
       setStudioResetFocusSeq((n) => n + 1);
-      if (page !== "courseware" || location.search.includes("material=")) {
+      if (
+        page !== "courseware" ||
+        location.search.includes("material=") ||
+        location.search.includes("view=")
+      ) {
         pushUrl(pageUrl("courseware"));
         setPage("courseware");
       }
@@ -1121,6 +1127,8 @@ function Workbench() {
           onLogin={(u) => {
             setError("");
             setPage(returnToCourses());
+            setRouteSearch("");
+            setRouteHistoryScope(null);
             setUser(u);
           }}
         />
@@ -1536,7 +1544,7 @@ function Workbench() {
         ? "bg-blue-500 animate-pulse"
         : !globalPage && inboxBadge.reviewCount > 0
           ? "bg-amber-500"
-          : "bg-emerald-500";
+          : null;
 
   const brand = (
     <a
@@ -1738,10 +1746,12 @@ function Workbench() {
               onClick={() => openInbox()}
               aria-label={globalPage ? "后台任务" : "待处理"}
             >
-              <span
-                className={`size-2 shrink-0 rounded-full ${pillDotClass}`}
-                aria-hidden
-              />
+              {pillDotClass && (
+                <span
+                  className={`size-2 shrink-0 rounded-full ${pillDotClass}`}
+                  aria-hidden
+                />
+              )}
               <Bell className="size-3.5 text-muted-foreground" aria-hidden />
               <span>{globalPage ? "后台任务" : "待处理"}</span>
               {pillTotalCount > 0 && (

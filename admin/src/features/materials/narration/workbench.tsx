@@ -738,7 +738,8 @@ function FocusInsertedPanel({
   onReload,
   onJumpSlidePage,
   onOpenPageScript,
-  recommendTriggerSeq,
+  recommendRequest,
+  onConsumeRecommendRequest,
 }: {
   courseId: number;
   materialId: number;
@@ -753,7 +754,8 @@ function FocusInsertedPanel({
   onReload: () => Promise<void>;
   onJumpSlidePage: (pageNo: number) => void;
   onOpenPageScript: (pageNo: number) => void;
-  recommendTriggerSeq: number;
+  recommendRequest: { seq: number } | null;
+  onConsumeRecommendRequest: (seq: number) => void;
 }) {
   const sortedItems = useMemo(
     () =>
@@ -782,13 +784,13 @@ function FocusInsertedPanel({
     page: InsertedPageItem;
   } | null>(null);
 
-  const lastRecommendSeqRef = useRef(recommendTriggerSeq);
   useEffect(() => {
-    if (recommendTriggerSeq > lastRecommendSeqRef.current) {
-      lastRecommendSeqRef.current = recommendTriggerSeq;
-      if (hasAvailablePages) setRecommendOpen(true);
+    if (!recommendRequest) return;
+    if (hasAvailablePages) {
+      setRecommendOpen(true);
     }
-  }, [recommendTriggerSeq, hasAvailablePages]);
+    onConsumeRecommendRequest(recommendRequest.seq);
+  }, [recommendRequest, hasAvailablePages, onConsumeRecommendRequest]);
 
   const toDraft = (item: InsertedPageItem): FocusInsertedDraft => ({
     mode: "edit",
@@ -1430,7 +1432,11 @@ export function NarrationWorkbench({
   const [mismatchConfirmOpen, setMismatchConfirmOpen] = useState(false);
   const [customInstructionOpen, setCustomInstructionOpen] = useState(false);
   const [customInstructionDraft, setCustomInstructionDraft] = useState("");
-  const [recommendTriggerSeq, setRecommendTriggerSeq] = useState(0);
+  const recommendSeqRef = useRef(0);
+  const [recommendRequest, setRecommendRequest] = useState<{ seq: number } | null>(null);
+  const consumeRecommendRequest = useCallback((seq: number) => {
+    setRecommendRequest((prev) => (prev && prev.seq === seq ? null : prev));
+  }, []);
 
   useEffect(() => {
     if (expandVoiceSettingsToken > 0) {
@@ -1639,7 +1645,7 @@ export function NarrationWorkbench({
     }
   }
 
-  if (!data || busy === "load") {
+  if (!data) {
     return (
       <>
         <ErrorNotice message={error} />
@@ -1705,6 +1711,10 @@ export function NarrationWorkbench({
     );
   const insertedConfigured = insertedCount > 0;
   const canOpenInserted = isFocus || Boolean(onOpenRecommendInserted || onOpenInserted);
+  const hasReadyPages = Boolean(page) && data.pages.length > 0;
+  const isMaterialConverting =
+    focusContext?.materialStatus === "queued" || focusContext?.materialStatus === "processing";
+  const insertedActionDisabled = isMaterialConverting || !hasReadyPages;
 
   const activeVoiceLabel =
     audioState?.voice_name ||
@@ -2232,11 +2242,13 @@ export function NarrationWorkbench({
                 type="button"
                 size="xs"
                 variant={insertedConfigured ? "outline" : "default"}
-                disabled={busyNow}
+                disabled={insertedActionDisabled}
+                title={insertedActionDisabled ? "课件页面就绪后即可配置随堂小测" : undefined}
                 onClick={() => {
                   focusContext.onPanelChange("inserted");
                   if (!insertedConfigured) {
-                    setRecommendTriggerSeq((n) => n + 1);
+                    recommendSeqRef.current += 1;
+                    setRecommendRequest({ seq: recommendSeqRef.current });
                   }
                 }}
               >
@@ -2516,7 +2528,8 @@ export function NarrationWorkbench({
                       setPageNo(targetNo);
                       focusContext.onPanelChange("script");
                     }}
-                    recommendTriggerSeq={recommendTriggerSeq}
+                    recommendRequest={recommendRequest}
+                    onConsumeRecommendRequest={consumeRecommendRequest}
                   />
                 )}
                 {activePanel === "video" && (
@@ -2727,7 +2740,7 @@ export function NarrationWorkbench({
               type="button"
               size="xs"
               variant={insertedConfigured ? "outline" : "secondary"}
-              disabled={busyNow || !canOpenInserted}
+              disabled={!hasReadyPages || !canOpenInserted}
               title={!canOpenInserted ? "请在课件工作区的随堂练习页签中配置" : undefined}
               onClick={() => {
                 if (onOpenRecommendInserted) onOpenRecommendInserted();

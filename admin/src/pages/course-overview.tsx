@@ -72,6 +72,7 @@ import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release"
 import {
   courseStudioApi,
   type CourseStudioJob,
+  type CourseVideoItem,
   type KnowledgeOverview,
   type KnowledgePointItem,
 } from "@/lib/course-studio-api";
@@ -122,6 +123,7 @@ interface ReviewSummary {
 interface CourseExtrasSnapshot {
   courseId: number;
   materials: Material[];
+  videos: CourseVideoItem[];
   knowledge: KnowledgeOverview | null;
   jobs: CourseStudioJob[];
   reviewSummary: ReviewSummary | null;
@@ -144,6 +146,7 @@ interface OnboardingStepItem {
 }
 
 const EMPTY_MATERIALS: Material[] = [];
+const EMPTY_VIDEOS: CourseVideoItem[] = [];
 const EMPTY_JOBS: CourseStudioJob[] = [];
 const EMPTY_RELEASES_MAP = new Map<number, ChapterRelease[]>();
 const EMPTY_ROOM_ID_SET = new Set<number>();
@@ -232,6 +235,7 @@ export function CourseOverview({
   const [extrasState, setExtrasState] = useState<CourseExtrasSnapshot>({
     courseId,
     materials: EMPTY_MATERIALS,
+    videos: EMPTY_VIDEOS,
     knowledge: null,
     jobs: EMPTY_JOBS,
     reviewSummary: null,
@@ -244,13 +248,14 @@ export function CourseOverview({
         scoped("/teacher/materials", courseId),
         controller.signal,
       ),
+      courseStudioApi.listVideos(courseId, controller.signal),
       courseStudioApi.listKnowledge(courseId, controller.signal),
       courseStudioApi.listJobs(courseId, 20, controller.signal),
       api.get<ReviewSummary>(
         `/teacher/courses/${courseId}/content-review/summary`,
         controller.signal,
       ),
-    ]).then(([matRes, knowledgeRes, jobsRes, reviewRes]) => {
+    ]).then(([matRes, videosRes, knowledgeRes, jobsRes, reviewRes]) => {
       if (controller.signal.aborted) return;
       setExtrasState({
         courseId,
@@ -258,6 +263,11 @@ export function CourseOverview({
           matRes.status === "fulfilled"
             ? normalizeMaterials(matRes.value)
             : EMPTY_MATERIALS,
+        videos:
+          videosRes.status === "fulfilled" &&
+          Array.isArray(videosRes.value?.items)
+            ? videosRes.value.items
+            : EMPTY_VIDEOS,
         knowledge:
           knowledgeRes.status === "fulfilled" &&
           Array.isArray(knowledgeRes.value?.chapters)
@@ -280,6 +290,13 @@ export function CourseOverview({
 
   const currentExtras = extrasState.courseId === courseId ? extrasState : null;
   const materials = currentExtras?.materials ?? EMPTY_MATERIALS;
+  const videosByMaterialId = useMemo(() => {
+    const map = new Map<number, CourseVideoItem>();
+    for (const item of currentExtras?.videos ?? EMPTY_VIDEOS) {
+      map.set(item.material_id, item);
+    }
+    return map;
+  }, [currentExtras?.videos]);
   const knowledge = currentExtras?.knowledge ?? null;
   const studioJobs = currentExtras?.jobs ?? EMPTY_JOBS;
   const reviewSummary = currentExtras?.reviewSummary ?? null;
@@ -687,6 +704,7 @@ export function CourseOverview({
         chapterMaterials,
         chapterPoints,
         activities: chapterActivities,
+        videosByMaterialId,
         activeClassrooms: prepClassrooms,
         refClassroom: refRoom,
         releasesByClassroom,
@@ -697,6 +715,7 @@ export function CourseOverview({
   }, [
     chapters,
     materials,
+    videosByMaterialId,
     knowledgePointsByChapter,
     catalog.data?.activities,
     prepClassrooms,

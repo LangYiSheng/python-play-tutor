@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..coding_questions import CODING_TYPES
+from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..models import (
     Activity,
     ActivityQuestion,
@@ -171,21 +171,20 @@ def _is_eligible_for_category(
     if category == "assessment":
         return (
             record.kind in {"single_choice", "multiple_choice", "boolean", "fill", "python"}
-            and record.usage not in {"practice", "inserted_page"}
             and record.id not in practice_occupied
             and record.id not in inserted_page_occupied
         )
     if category == "objective_practice":
         return (
             record.kind in OBJECTIVE_SLOTS
-            and record.usage not in {"assessment", "inserted_page"}
+            and record.usage != "assessment"
             and record.id not in assessment_occupied
             and record.id not in inserted_page_occupied
         )
     return (
         record.kind == "python"
         and record.has_samples
-        and record.usage not in {"assessment", "inserted_page"}
+        and record.usage != "assessment"
         and record.id not in assessment_occupied
         and record.id not in inserted_page_occupied
     )
@@ -312,7 +311,8 @@ def _load_chapter_records(
         raw_coding_type = str(source.get("coding_type") or "").strip()
         coding_type = raw_coding_type if (q.kind == "python" and raw_coding_type in CODING_TYPES) else ""
         difficulty = str(source.get("difficulty") or "").strip()
-        usage = str(source.get("usage") or "").strip()
+        raw_usage = normalize_question_usage(source.get("usage"))
+        usage = raw_usage if raw_usage == "assessment" else ""
         created_at = str(source.get("created_at") or "").strip()
         has_samples = isinstance(q.samples, list) and len(q.samples) > 0
         kp_ids = tuple(q_kp_map.get(q.id, ()))

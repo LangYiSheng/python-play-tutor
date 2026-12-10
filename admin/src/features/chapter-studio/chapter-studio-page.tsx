@@ -51,6 +51,7 @@ import {
   GripVertical,
   Link2,
   ListTodo,
+  LoaderCircle,
   Lock,
   LockOpen,
   Map as MapIcon,
@@ -142,6 +143,9 @@ import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release"
 import {
   courseStudioApi,
   useCourseStudioJobs,
+  type ActivityAssemblyGoalItem,
+  type ActivityAssemblyPreviewResponse,
+  type ActivityPreviewGoalRow,
   type CourseStudioJob,
   type CourseVideoItem,
   type CourseVideosResponse,
@@ -159,6 +163,8 @@ import type {
   Course,
   Material,
   MaterialTaskRole,
+  ObjectivePracticeKind,
+  PracticeGoal,
   Question,
   QuestionCandidate,
   ReadingTaskRule,
@@ -311,6 +317,67 @@ function parseStudioRouteParams(search: string): ParsedStudioRoute {
     view,
   };
 }
+
+function buildStudioSearch(courseId: number, extra?: Record<string, string>): string {
+  const params = new URLSearchParams();
+  params.set("course", String(courseId));
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      params.set(k, v);
+    }
+  }
+  return `?${params.toString()}`;
+}
+
+type PracticeGoalWithReserve = PracticeGoal & {
+  reserve?: number;
+  supplement?: number;
+  pool_target?: number;
+};
+
+function resolveGoalReserve(goal: PracticeGoalWithReserve): number {
+  if (typeof goal.reserve === "number" && Number.isFinite(goal.reserve) && goal.reserve >= 0) {
+    return Math.floor(goal.reserve);
+  }
+  if (
+    typeof goal.supplement === "number" &&
+    Number.isFinite(goal.supplement) &&
+    goal.supplement >= 0
+  ) {
+    return Math.floor(goal.supplement);
+  }
+  if (typeof goal.pool_target === "number" && Number.isFinite(goal.pool_target)) {
+    const base = Math.max(0, Math.floor(goal.total || 0));
+    return Math.max(0, Math.floor(goal.pool_target) - base);
+  }
+  return 1;
+}
+
+interface PublishGateGoalIssue {
+  knowledgePointId: number;
+  title: string;
+  available: number;
+  baseRequired: number;
+  reserve: number;
+  recommendedTotal: number;
+  byKindShortage: number;
+  draftCount: number;
+}
+
+type PublishGateState =
+  | {
+      mode: "blocked";
+      activity: Activity;
+      reason: "empty_fixed" | "empty_goals" | "base_shortage" | "cross_kp_shortage";
+      message: string;
+      issues: PublishGateGoalIssue[];
+    }
+  | {
+      mode: "degraded";
+      activity: Activity;
+      message: string;
+      issues: PublishGateGoalIssue[];
+    };
 
 function formatReadingRuleConcise(rule: ReadingTaskRule): string {
   const parts: string[] = [];
@@ -1756,6 +1823,7 @@ function ChapterStudioInner({
   const [enteringTown, setEnteringTown] = useState(false);
   const [reorderingChapter, setReorderingChapter] = useState(false);
   const [updatingActivityId, setUpdatingActivityId] = useState<string | null>(null);
+  const [publishGate, setPublishGate] = useState<PublishGateState | null>(null);
   const [extractBusy, setExtractBusy] = useState(false);
   const [pendingDrop, setPendingDrop] = useState<{
     chapterId: number;
@@ -1766,8 +1834,20 @@ function ChapterStudioInner({
   const previewSeqRef = useRef(0);
   const previewAbortRef = useRef<AbortController | null>(null);
   const appliedDeepLinkRef = useRef<string | null>(null);
+  const lastSyncedUrlSearchRef = useRef(initialSearch);
+  const activityActionBusyRef = useRef(false);
   const lastResetFocusSeqRef = useRef(resetFocusSeq ?? 0);
   const prevInitialViewRef = useRef(initialView);
+
+  const syncLocalNavigation = useCallback(
+    (nextView: ChapterStudioView, extra?: Record<string, string>) => {
+      const nextSearch = buildStudioSearch(courseId, extra);
+      lastSyncedUrlSearchRef.current = nextSearch;
+      setUrlSearch(nextSearch);
+      onViewChange?.(nextView, extra);
+    },
+    [courseId, onViewChange],
+  );
 
   // Sync external routeSearch / initialView / resetFocusSeq
   useEffect(() => {
@@ -1809,6 +1889,9 @@ function ChapterStudioInner({
       const nextSearch = location.search;
       setUrlSearch(nextSearch);
       const parsed = parseStudioRouteParams(nextSearch);
+      if (!parsed.materialId) {
+        setSelectedMaterialId(null);
+      }
       if (parsed.view) {
         setView(parsed.view);
       } else if (initialView) {
@@ -2333,16 +2416,28 @@ function ChapterStudioInner({
     setRequestedPage((prev) => (prev && prev.seq === seq ? null : prev));
   }, []);
 
+  // Sync chapter/view ONLY on genuine external URL changes (never overwritten by materials/resource updates)
   useEffect(() => {
+    if (urlSearch === lastSyncedUrlSearchRef.current) return;
+    lastSyncedUrlSearchRef.current = urlSearch;
     const parsed = parseStudioRouteParams(urlSearch);
     if (parsed.chapterId !== null) {
       setSelectedChapterId(parsed.chapterId);
     }
+    if (parsed.view) {
+      setView(parsed.view);
+    }
+  }, [urlSearch]);
+
+  // Material deep-link synchronization (only acts when URL specifies ?material=...)
+  useEffect(() => {
+    const parsed = parseStudioRouteParams(urlSearch);
     if (!parsed.materialId) {
       appliedDeepLinkRef.current = null;
       setMissingMaterialNotice(null);
       return;
     }
+    if (view === "videos") return;
     const linkKey = `${courseId}:${parsed.materialId}:${parsed.pageNo ?? ""}:${parsed.tab ?? ""}:${urlSearch}`;
     if (appliedDeepLinkRef.current === linkKey) return;
     if (matResource.loading || matResource.data === null || matResource.error) return;
@@ -2379,6 +2474,7 @@ function ChapterStudioInner({
   }, [
     courseId,
     urlSearch,
+    view,
     materials,
     matResource.loading,
     matResource.data,
@@ -2395,7 +2491,7 @@ function ChapterStudioInner({
     setSelectedChapterId(chapterId);
     setPrepShowAll(false);
     setView("chapter");
-    onViewChange?.("chapter", { chapter: String(chapterId) });
+    syncLocalNavigation("chapter", { chapter: String(chapterId) });
   }
 
   function selectSideView(nextView: "graph" | "videos" | "unassigned") {
@@ -2404,9 +2500,9 @@ function ChapterStudioInner({
     setSelectedMaterialId(null);
     setView(nextView);
     if (nextView === "unassigned") {
-      onViewChange?.("unassigned", { view: "unassigned" });
+      syncLocalNavigation("unassigned", { view: "unassigned" });
     } else {
-      onViewChange?.(nextView);
+      syncLocalNavigation(nextView);
     }
   }
 
@@ -2416,7 +2512,7 @@ function ChapterStudioInner({
     setSelectedMaterialId(null);
     setKpsInitialOnlyZero(onlyZero);
     setView("kps");
-    onViewChange?.("kps", { chapter: String(activeChapter.id), view: "kps" });
+    syncLocalNavigation("kps", { chapter: String(activeChapter.id), view: "kps" });
   }
 
   function openDeckFocus(
@@ -2470,7 +2566,9 @@ function ChapterStudioInner({
     if (targetChapterId !== null) extra.chapter = String(targetChapterId);
     if (options?.pageNo) extra.page = String(options.pageNo);
     if (options?.tab) extra.tab = options.tab;
-    onViewChange?.("chapter", extra);
+    const nextSearch = buildStudioSearch(courseId, extra);
+    appliedDeepLinkRef.current = `${courseId}:${mat.id}:${options?.pageNo ?? ""}:${options?.tab ?? ""}:${nextSearch}`;
+    syncLocalNavigation("chapter", extra);
   }
 
   function openDeckById(
@@ -2488,6 +2586,7 @@ function ChapterStudioInner({
 
   const exitDeckFocus = useCallback(() => {
     cancelPreviewRequest();
+    appliedDeepLinkRef.current = null;
     setSelectedMaterialId(null);
     setRequestedTab(null);
     setRequestedFocusPanel(null);
@@ -2499,20 +2598,20 @@ function ChapterStudioInner({
     setView(destView);
     if (destChapter !== null && destView === "kps") {
       setSelectedChapterId(destChapter);
-      onViewChange?.("kps", { chapter: String(destChapter), view: "kps" });
+      syncLocalNavigation("kps", { chapter: String(destChapter), view: "kps" });
     } else if (destChapter !== null && destView === "chapter") {
       setSelectedChapterId(destChapter);
-      onViewChange?.("chapter", { chapter: String(destChapter) });
+      syncLocalNavigation("chapter", { chapter: String(destChapter) });
     } else if (destView === "unassigned") {
-      onViewChange?.("unassigned", { view: "unassigned" });
+      syncLocalNavigation("unassigned", { view: "unassigned" });
     } else {
-      onViewChange?.(destView);
+      syncLocalNavigation(destView);
     }
   }, [
     cancelPreviewRequest,
     returnTarget,
     activeChapter?.id,
-    onViewChange,
+    syncLocalNavigation,
     reloadVideos,
     reloadMaterialTasks,
   ]);
@@ -2538,6 +2637,7 @@ function ChapterStudioInner({
             materialEditor.open ||
             wizardState.open ||
             previewActivity ||
+            publishGate ||
             thresholdDialogOpen ||
             starRulesOpen ||
             focusRuleTask ||
@@ -2575,6 +2675,7 @@ function ChapterStudioInner({
     materialEditor.open,
     wizardState.open,
     previewActivity,
+    publishGate,
     thresholdDialogOpen,
     starRulesOpen,
     focusRuleTask,
@@ -2749,12 +2850,28 @@ function ChapterStudioInner({
     else location.assign(`/teacher/teaching?course=${courseId}&chapter=${chapterId}`);
   }
 
+  function openActivityWizard(activity: Activity) {
+    const isAssessment = activity.kind === "assessment";
+    const isProgramming =
+      activity.kind === "practice" && activity.practice_kind === "programming";
+    setWizardState({
+      open: true,
+      editing: activity,
+      initialKind: isAssessment
+        ? "assessment"
+        : isProgramming
+          ? "programming"
+          : "objective",
+    });
+  }
+
   async function updateActivityFlags(
     activity: Activity,
     patch: { published?: boolean; required?: boolean },
     toastTitle: string,
-  ) {
-    if (updatingActivityId) return;
+  ): Promise<boolean> {
+    if (activityActionBusyRef.current) return false;
+    activityActionBusyRef.current = true;
     setUpdatingActivityId(activity.id);
     const isGoalPractice =
       activity.kind === "practice" &&
@@ -2788,10 +2905,201 @@ function ChapterStudioInner({
       );
       toast.add({ title: toastTitle, type: "success" });
       reloadCourse();
+      return true;
     } catch (cause) {
       toast.add({ title: errorMessage(cause), type: "error" });
+      return false;
     } finally {
+      activityActionBusyRef.current = false;
       setUpdatingActivityId(null);
+    }
+  }
+
+  async function requestPublishActivity(activity: Activity) {
+    if (activityActionBusyRef.current) return;
+
+    const isObjectivePractice =
+      activity.kind === "practice" && activity.practice_kind !== "programming";
+    const hasPracticeRules = isObjectivePractice && Boolean(activity.practice_rules);
+    const rawGoals = hasPracticeRules
+      ? ((activity.practice_rules?.goals ?? []) as PracticeGoalWithReserve[])
+      : [];
+
+    // Fixed paper (fixed objective practice / programming practice / assessment)
+    if (!hasPracticeRules) {
+      if ((activity.question_ids?.length ?? 0) === 0) {
+        setPublishGate({
+          mode: "blocked",
+          activity,
+          reason: "empty_fixed",
+          message: "当前尚未选入任何题目，请先进入编辑 / 组题后再发布。",
+          issues: [],
+        });
+        return;
+      }
+      await updateActivityFlags(activity, { published: true }, `已发布「${activity.title}」`);
+      return;
+    }
+
+    // Knowledge-point practice without goals
+    if (rawGoals.length === 0) {
+      setPublishGate({
+        mode: "blocked",
+        activity,
+        reason: "empty_goals",
+        message: "当前尚未配置任何知识点目标，请先进入编辑配置知识点与题数后再发布。",
+        issues: [],
+      });
+      return;
+    }
+
+    // Knowledge-point practice: verify real-time available pool via backend preview API
+    const goalsPayload: ActivityAssemblyGoalItem[] = rawGoals.map((g) => {
+      const cleanedByKind: PracticeGoal["by_kind"] = {};
+      for (const [k, v] of Object.entries(g.by_kind ?? {})) {
+        if (k !== "python" && typeof v === "number" && Number.isFinite(v) && v > 0) {
+          cleanedByKind[k as ObjectivePracticeKind] = Math.floor(v);
+        }
+      }
+      const byKindSum = Object.values(cleanedByKind).reduce((sum, n) => sum + (n ?? 0), 0);
+      const baseTotal = Math.max(Math.floor(g.total || 0), byKindSum);
+      return {
+        knowledge_point_id: g.knowledge_point_id,
+        total: baseTotal,
+        reserve: resolveGoalReserve(g),
+        by_kind: cleanedByKind,
+      };
+    });
+
+    let preview: ActivityAssemblyPreviewResponse;
+    activityActionBusyRef.current = true;
+    setUpdatingActivityId(activity.id);
+    try {
+      preview = await courseStudioApi.previewActivityAssembly(courseId, {
+        chapter_id: activity.chapter_id,
+        category: "objective_practice",
+        mode: "goals",
+        difficulty: "all",
+        knowledge_point_ids: goalsPayload.map((g) => g.knowledge_point_id),
+        include_untagged: false,
+        goals: goalsPayload,
+      });
+    } catch (cause) {
+      toast.add({
+        title: "发布前题池核验失败",
+        description: errorMessage(cause),
+        type: "error",
+      });
+      return;
+    } finally {
+      activityActionBusyRef.current = false;
+      setUpdatingActivityId(null);
+    }
+
+    const toIssue = (row: ActivityPreviewGoalRow): PublishGateGoalIssue => {
+      const baseRequired = row.required_total;
+      const reserve = row.reserve ?? 0;
+      const recommendedTotal = row.target_pool_total ?? baseRequired + reserve;
+      const byKindShortage = Object.values(row.by_kind_shortages ?? {}).reduce(
+        (sum, n) => sum + (n ?? 0),
+        0,
+      );
+      return {
+        knowledgePointId: row.knowledge_point_id,
+        title: cleanGraphLabel(row.title) || `知识点 #${row.knowledge_point_id}`,
+        available: row.available_ready,
+        baseRequired,
+        reserve,
+        recommendedTotal,
+        byKindShortage,
+        draftCount: row.available_draft,
+      };
+    };
+
+    // Case 1: Any KP fails base per-round requirement (or required by_kind quota) -> BLOCK publish
+    const baseShortIssues = preview.goal_rows
+      .filter((row) => {
+        const byKindShort = Object.values(row.by_kind_shortages ?? {}).reduce(
+          (sum, n) => sum + (n ?? 0),
+          0,
+        );
+        return row.available_ready < row.required_total || byKindShort > 0;
+      })
+      .map(toIssue);
+
+    if (baseShortIssues.length > 0) {
+      setPublishGate({
+        mode: "blocked",
+        activity,
+        reason: "base_shortage",
+        message: "以下知识点的可用题数未满足每轮基础题数要求，请先补题或调整配置后再发布：",
+        issues: baseShortIssues,
+      });
+      return;
+    }
+
+    // Cross-KP distinct-question check: base allocation itself is infeasible due to shared questions
+    if (!preview.ok && Array.isArray(preview.feasible_goals)) {
+      const feasibleByKp = new Map(
+        preview.feasible_goals.map((g) => [g.knowledge_point_id, g]),
+      );
+      const crossKpIssues = preview.goal_rows
+        .filter((row) => {
+          const feasible = feasibleByKp.get(row.knowledge_point_id);
+          return !feasible || feasible.total < row.required_total;
+        })
+        .map(toIssue);
+
+      if (crossKpIssues.length > 0) {
+        setPublishGate({
+          mode: "blocked",
+          activity,
+          reason: "cross_kp_shortage",
+          message:
+            preview.global_error ||
+            "所选知识点共享题目较多，去重后无法同时满足以下知识点的每轮基础题数，请先补题或调整配置：",
+          issues: crossKpIssues,
+        });
+        return;
+      }
+    }
+
+    // Case 2: Base met, but supplementary pool (base + reserve) is short -> Degraded publish confirmation
+    const reserveShortIssues = preview.goal_rows
+      .filter((row) => {
+        const recommended = row.target_pool_total ?? row.required_total + (row.reserve ?? 0);
+        return row.available_ready < recommended || row.shortage > 0;
+      })
+      .map(toIssue);
+
+    if (!preview.ok || reserveShortIssues.length > 0) {
+      setPublishGate({
+        mode: "degraded",
+        activity,
+        message:
+          "全部已选知识点均已满足每轮基础题数，但以下知识点的巩固 / 补星补充池题数不足。确认降级发布后，答错巩固或补星抽新题时可能复用已有题目。",
+        issues:
+          reserveShortIssues.length > 0
+            ? reserveShortIssues
+            : preview.goal_rows.map(toIssue),
+      });
+      return;
+    }
+
+    // Case 3: Full base + supplementary pool satisfied -> Publish directly
+    await updateActivityFlags(activity, { published: true }, `已发布「${activity.title}」`);
+  }
+
+  async function handleConfirmDegradedPublish() {
+    if (!publishGate || publishGate.mode !== "degraded") return;
+    const target = publishGate.activity;
+    const ok = await updateActivityFlags(
+      target,
+      { published: true },
+      `已降级发布「${target.title}」`,
+    );
+    if (ok) {
+      setPublishGate(null);
     }
   }
 
@@ -2804,14 +3112,8 @@ function ChapterStudioInner({
       case "open_deck_script":
         if (todo.materialId) openDeckById(todo.materialId, null, "script");
         break;
-      case "open_deck_video":
-        if (todo.materialId) openDeckById(todo.materialId, null, "video");
-        break;
-      case "manage_kps":
-        openKpsView(false);
-        break;
-      case "manage_kps_zero":
-        openKpsView(true);
+      case "open_deck_inserted":
+        if (todo.materialId) openDeckById(todo.materialId, null, "inserted");
         break;
       case "create_practice":
         setWizardState({ open: true, editing: null, initialKind: "objective" });
@@ -2822,13 +3124,10 @@ function ChapterStudioInner({
       case "publish_activity": {
         const target = chapterActivities.find((a) => a.id === todo.activityId);
         if (target) {
-          void updateActivityFlags(target, { published: true }, `已发布「${target.title}」`);
+          void requestPublishActivity(target);
         }
         break;
       }
-      case "adjust_threshold":
-        setThresholdDialogOpen(true);
-        break;
       case "open_release":
         openReleaseForChapter(activeChapter.id);
         break;
@@ -3046,15 +3345,17 @@ function ChapterStudioInner({
               checked={isPublished}
               disabled={rowBusy}
               aria-label={`切换「${activity.title}」发布状态`}
-              onCheckedChange={(checked) =>
-                void updateActivityFlags(
-                  activity,
-                  { published: Boolean(checked) },
-                  checked
-                    ? `已发布「${activity.title}」`
-                    : `已将「${activity.title}」设为草稿`,
-                )
-              }
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  void requestPublishActivity(activity);
+                } else {
+                  void updateActivityFlags(
+                    activity,
+                    { published: false },
+                    `已将「${activity.title}」设为草稿`,
+                  );
+                }
+              }}
             />
             <span
               className={
@@ -3164,9 +3465,9 @@ function ChapterStudioInner({
       : prepSummary.todos.slice(0, 5)
     : [];
   const stageNameMap: Record<1 | 2 | 3, string> = {
-    1: "资料与知识",
+    1: "课件准备",
     2: "练习与测验",
-    3: "门槛与安排",
+    3: "开放安排",
   };
 
   return (
@@ -3350,11 +3651,12 @@ function ChapterStudioInner({
               onOpenChapterKps={
                 focusChapter
                   ? () => {
+                      appliedDeepLinkRef.current = null;
                       setSelectedMaterialId(null);
                       setSelectedChapterId(focusChapter.id);
                       setKpsInitialOnlyZero(false);
                       setView("kps");
-                      onViewChange?.("kps", { chapter: String(focusChapter.id), view: "kps" });
+                      syncLocalNavigation("kps", { chapter: String(focusChapter.id), view: "kps" });
                     }
                   : undefined
               }
@@ -3362,9 +3664,10 @@ function ChapterStudioInner({
               onPreview={previewMaterial}
               onListen={setListening}
               onOpenVideo={(matId) => {
+                appliedDeepLinkRef.current = null;
                 setSelectedMaterialId(null);
                 setView("videos");
-                onViewChange?.("videos", { material: String(matId) });
+                syncLocalNavigation("videos", { material: String(matId) });
               }}
               onEdit={editMaterial}
               onDelete={askDeleteMaterial}
@@ -3376,7 +3679,7 @@ function ChapterStudioInner({
         /* =============================================================== */
         /* 2. Full-Width Chapter Knowledge Points View (D9)                 */
         /* =============================================================== */
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 py-5 lg:px-10 lg:py-7">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background px-6 py-5 lg:px-10 lg:py-7">
           <Suspense fallback={<WorkspaceSkeleton />}>
             <ChapterKpsView
               courseId={courseId}
@@ -3679,7 +3982,7 @@ function ChapterStudioInner({
 
                         <div
                           className="flex items-baseline gap-1.5"
-                          title="按 8 项备课检查实时计算"
+                          title="按 7 项核心备课步骤实时计算（课件导入、一键梳理、配音、随堂测试、练习、测验、开放安排）"
                         >
                           <strong
                             className={cn(
@@ -3700,7 +4003,7 @@ function ChapterStudioInner({
                       {prepSummary.todos.length === 0 ? (
                         <div className="flex items-center gap-2 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/25 dark:text-emerald-400">
                           <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                          <span>本章内容已备齐，可在章节安排中向班级开放。</span>
+                          <span>本章备课已就绪，并已配置开放安排。</span>
                         </div>
                       ) : (
                         <div className="space-y-1">
@@ -3713,23 +4016,18 @@ function ChapterStudioInner({
                                     ? todo.actionLabel?.includes("配音")
                                       ? Mic
                                       : Pencil
-                                    : todo.actionKind === "open_deck_video"
-                                      ? Film
-                                      : todo.actionKind === "manage_kps" ||
-                                          todo.actionKind === "manage_kps_zero"
-                                        ? Network
-                                        : todo.actionKind === "create_practice" ||
-                                            todo.actionKind === "create_assessment"
-                                          ? Plus
-                                          : todo.actionKind === "publish_activity"
-                                            ? Send
-                                            : todo.actionKind === "adjust_threshold"
-                                              ? SlidersHorizontal
-                                              : todo.actionKind === "open_jobs"
-                                                ? RefreshCw
-                                                : todo.actionKind === "open_release"
-                                                  ? CalendarDays
-                                                  : ArrowRight;
+                                    : todo.actionKind === "open_deck_inserted"
+                                      ? ListTodo
+                                      : todo.actionKind === "create_practice" ||
+                                          todo.actionKind === "create_assessment"
+                                        ? Plus
+                                        : todo.actionKind === "publish_activity"
+                                          ? Send
+                                          : todo.actionKind === "open_jobs"
+                                            ? RefreshCw
+                                            : todo.actionKind === "open_release"
+                                              ? CalendarDays
+                                              : ArrowRight;
 
                               return (
                                 <li
@@ -3822,12 +4120,6 @@ function ChapterStudioInner({
                         >
                           <Network />
                           <span>管理知识点 ({activeChapterKps.length})</span>
-                          {prepSummary && prepSummary.zeroQuestionKpCount > 0 && (
-                            <span
-                              className="size-2 rounded-full bg-amber-500"
-                              title={`${prepSummary.zeroQuestionKpCount} 个知识点暂无可用题`}
-                            />
-                          )}
                         </Button>
                         <Button
                           type="button"
@@ -3966,7 +4258,9 @@ function ChapterStudioInner({
                                           variant="outline"
                                           onClick={() => {
                                             setView("videos");
-                                            onViewChange?.("videos", { material: String(mat.id) });
+                                            syncLocalNavigation("videos", {
+                                              material: String(mat.id),
+                                            });
                                           }}
                                         >
                                           <Film /> 在视频管理查看
@@ -4520,19 +4814,151 @@ function ChapterStudioInner({
           chapterPoints={activeChapterKps}
           onClose={() => setPreviewActivity(null)}
           onEdit={() => {
-            const act = previewActivity;
-            setWizardState({
-              open: true,
-              editing: act,
-              initialKind:
-                act.kind === "assessment"
-                  ? "assessment"
-                  : act.practice_kind === "programming"
-                    ? "programming"
-                    : "objective",
-            });
+            openActivityWizard(previewActivity);
           }}
         />
+      )}
+
+      {publishGate && (
+        <Dialog
+          open
+          onOpenChange={(next) => {
+            if (!next && updatingActivityId !== publishGate.activity.id) {
+              setPublishGate(null);
+            }
+          }}
+        >
+          <DialogContent
+            className="sm:max-w-lg"
+            showCloseButton={updatingActivityId !== publishGate.activity.id}
+          >
+            <DialogHeader>
+              <div className="flex items-start gap-3 pr-6">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border",
+                    publishGate.mode === "blocked"
+                      ? "border-destructive/20 bg-destructive/10 text-destructive"
+                      : "border-amber-300/70 bg-amber-50 text-amber-700 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300",
+                  )}
+                >
+                  <AlertTriangle className="size-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <DialogTitle>
+                    {publishGate.mode === "blocked"
+                      ? `暂不可发布「${publishGate.activity.title}」`
+                      : `降级发布确认 · ${publishGate.activity.title}`}
+                  </DialogTitle>
+                  <DialogDescription>{publishGate.message}</DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+
+            {publishGate.issues.length > 0 && (
+              <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/25 p-3 text-xs [scrollbar-width:thin]">
+                {publishGate.issues.map((item) => (
+                  <li
+                    key={item.knowledgePointId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-foreground" title={item.title}>
+                        {item.title}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                        {publishGate.mode === "blocked" ? (
+                          <>
+                            每轮需基础 {item.baseRequired} 题
+                            {item.byKindShortage > 0
+                              ? ` · 指定题型缺 ${item.byKindShortage} 题`
+                              : ""}
+                            {item.draftCount > 0 ? ` · 另有 ${item.draftCount} 道待审草稿` : ""}
+                          </>
+                        ) : (
+                          <>
+                            基础 {item.baseRequired} + 补充池 {item.reserve} 题
+                            {item.draftCount > 0 ? ` · 另有 ${item.draftCount} 道待审草稿` : ""}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <Badge
+                      variant={publishGate.mode === "blocked" ? "destructive" : "warning"}
+                      className="shrink-0 tabular-nums"
+                    >
+                      {publishGate.mode === "blocked"
+                        ? `可用 ${item.available} 题 / 需基础 ${item.baseRequired} 题`
+                        : `可用 ${item.available} / 推荐 ${item.recommendedTotal} 题`}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <DialogFooter className="flex-wrap gap-2">
+              {publishGate.mode === "blocked" ? (
+                <>
+                  <Button type="button" variant="outline" onClick={() => setPublishGate(null)}>
+                    <X /> 关闭
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      const target = publishGate.activity;
+                      setPublishGate(null);
+                      openActivityWizard(target);
+                    }}
+                  >
+                    <Pencil />
+                    {publishGate.reason === "empty_fixed" ? "去编辑 / 组题" : "去编辑 / 补题"}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={updatingActivityId === publishGate.activity.id}
+                    onClick={() => setPublishGate(null)}
+                  >
+                    <X /> 取消
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={updatingActivityId === publishGate.activity.id}
+                    onClick={() => {
+                      const target = publishGate.activity;
+                      setPublishGate(null);
+                      openActivityWizard(target);
+                    }}
+                  >
+                    <Pencil /> 去补题
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={updatingActivityId === publishGate.activity.id}
+                    onClick={() => void handleConfirmDegradedPublish()}
+                  >
+                    {updatingActivityId === publishGate.activity.id ? (
+                      <LoaderCircle
+                        className="animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Send />
+                    )}
+                    {updatingActivityId === publishGate.activity.id
+                      ? "发布中…"
+                      : "确认降级发布"}
+                  </Button>
+                </>
+              )}
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       {taskCommands.feedback}

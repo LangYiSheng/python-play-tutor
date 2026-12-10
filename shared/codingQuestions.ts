@@ -9,23 +9,20 @@ export const codingTypeLabels: Record<CodingType, string> = {
   design: "程序设计",
 };
 
-export const CODING_USAGES = ["both", "practice", "assessment"] as const;
+export const CODING_USAGES = ["both", "assessment"] as const;
 export type CodingUsage = (typeof CODING_USAGES)[number];
 
 export const codingUsageLabels: Record<CodingUsage, string> = {
   both: "通用",
-  practice: "练习专用",
   assessment: "测验专用",
 };
 
-export const QUESTION_USAGES = ["both", "practice", "assessment", "inserted_page"] as const;
+export const QUESTION_USAGES = ["both", "assessment"] as const;
 export type QuestionUsage = (typeof QUESTION_USAGES)[number];
 
 export const questionUsageLabels: Record<QuestionUsage, string> = {
   both: "通用",
-  practice: "练习专用",
   assessment: "测验专用",
-  inserted_page: "随堂专用",
 };
 
 export const FILL_START_RE =
@@ -107,13 +104,11 @@ export function readCodingType(source: Record<string, unknown> | undefined | nul
 }
 
 export function readCodingUsage(source: Record<string, unknown> | undefined | null): CodingUsage {
-  const raw = source?.usage;
-  return isCodingUsage(raw) ? raw : "both";
+  return source?.usage === "assessment" ? "assessment" : "both";
 }
 
 export function readQuestionUsage(source: Record<string, unknown> | undefined | null): QuestionUsage {
-  const raw = source?.usage;
-  return isQuestionUsage(raw) ? raw : "both";
+  return source?.usage === "assessment" ? "assessment" : "both";
 }
 
 export function readReferenceSolution(answer: unknown): string {

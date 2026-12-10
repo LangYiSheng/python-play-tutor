@@ -9,7 +9,6 @@ import type { Case, CodingType, QuestionUsage } from "./types";
 import { editorPayload, questionEditors, type EditorAnswer } from "./editor-registry";
 import {
   readCodingType,
-  readCodingUsage,
   readQuestionUsage,
   readReferenceSolution,
 } from "../../../../shared/codingQuestions";
@@ -80,9 +79,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setUsage(
       q?.kind === "interactive"
         ? "both"
-        : q?.kind === "python"
-          ? readCodingUsage(q?.source)
-          : readQuestionUsage(q?.source),
+        : readQuestionUsage(q?.source),
     );
     setHints(q?.hints?.join("\n") ?? "");
     setStarterCode(q?.starter_code ?? "");
@@ -165,8 +162,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
       if (kind === "python" && codingType) source.coding_type = codingType;
       else delete source.coding_type;
       if (kind !== "interactive") {
-        const effectiveUsage = kind === "python" && usage === "inserted_page" ? "both" : usage;
-        if (effectiveUsage !== "both") source.usage = effectiveUsage;
+        if (usage === "assessment") source.usage = "assessment";
         else delete source.usage;
       } else {
         delete source.usage;

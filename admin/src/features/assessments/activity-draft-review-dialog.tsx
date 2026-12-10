@@ -382,16 +382,6 @@ function DraftReviewRow({
                   测验专用
                 </Badge>
               )}
-              {item.usage === "practice" && (
-                <Badge variant="info" className="h-4.5 px-1.5 text-[11px]">
-                  练习专用
-                </Badge>
-              )}
-              {item.usage === "inserted_page" && (
-                <Badge variant="warning" className="h-4.5 px-1.5 text-[11px]">
-                  随堂专用
-                </Badge>
-              )}
               {item.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
                 <Badge
                   key={`${item.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`}

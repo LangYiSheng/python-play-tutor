@@ -129,6 +129,10 @@ def import_bundle(db, instance, bundle, root):
         for source, row in values:
             fields = {field: source[field] for field in FIELDS[model] if field in source}
             converted = remap_references(fields, maps)
+            if model is Question:
+                from app.coding_questions import normalize_question_source_usage
+                if isinstance(converted.get("source"), dict):
+                    converted["source"] = normalize_question_source_usage(converted["source"])
             if model is Question and source["id"] in existing[Question]:
                 secret = db.get(QuestionSecret, row.id)
                 incoming_secret = secret_sources[source["id"]]

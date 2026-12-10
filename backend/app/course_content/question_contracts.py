@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 
-from app.coding_questions import validate_coding_metadata
+from app.coding_questions import normalize_question_source_usage, validate_coding_metadata
 from app.question_types import QuestionKind, question_type
 from app.interactive_practice import InteractiveContent
 
@@ -42,6 +42,11 @@ class QuestionInput(BaseModel):
         if not value.strip():
             raise ValueError("题目标识、标题与题干不能为空白")
         return value.strip()
+
+    @field_validator("source")
+    @classmethod
+    def normalize_source_usage(cls, value: dict) -> dict:
+        return normalize_question_source_usage(value)
 
     @field_validator("source", "options", "answer")
     @classmethod
@@ -83,6 +88,12 @@ class CodingBatchImportInput(BaseModel):
     items: list[dict] = Field(min_length=1, max_length=100)
     default_chapter_id: int | None = Field(default=None, ge=1)
     skip_existing: bool = True
+
+
+class QuestionBatchUsageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question_ids: list[str] = Field(min_length=1, max_length=500)
+    usage: Literal["both", "assessment"]
 
 
 class QuestionUpdate(BaseModel):

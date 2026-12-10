@@ -262,6 +262,7 @@ export function ChapterNavRail({
               return (
                 <li key={chapter.id}>
                   <div
+                    onClick={() => onSelectChapter(chapter.id)}
                     onDragOver={(e) => {
                       if (!hasDraggedFiles(e)) return;
                       e.preventDefault();
@@ -291,7 +292,7 @@ export function ChapterNavRail({
                       }
                     }}
                     className={cn(
-                      "rounded-lg border p-2 transition-colors",
+                      "cursor-pointer rounded-lg border p-2 transition-colors",
                       isSelected
                         ? "border-transparent bg-accent text-accent-foreground"
                         : "border-transparent hover:bg-muted/60",
@@ -304,7 +305,10 @@ export function ChapterNavRail({
                       <button
                         type="button"
                         aria-current={isSelected ? "page" : undefined}
-                        onClick={() => onSelectChapter(chapter.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectChapter(chapter.id);
+                        }}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span
@@ -357,12 +361,7 @@ export function ChapterNavRail({
                     </div>
 
                     {/* Mini progress bar + % */}
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => onSelectChapter(chapter.id)}
-                      className="mt-1.5 flex w-full items-center gap-2 text-left"
-                    >
+                    <div className="mt-1.5 flex w-full items-center gap-2 text-left">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                         <div
                           className={cn(
@@ -377,15 +376,10 @@ export function ChapterNavRail({
                       <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
                         {percent}%
                       </span>
-                    </button>
+                    </div>
 
                     {/* Meta row */}
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => onSelectChapter(chapter.id)}
-                      className="mt-1 flex w-full items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums"
-                    >
+                    <div className="mt-1 flex w-full items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
                       <span className="truncate">
                         课件 {decks.length} · 练习 {practiceCount} · 测验 {assessmentCount}
                       </span>
@@ -398,11 +392,14 @@ export function ChapterNavRail({
                           已就绪
                         </span>
                       )}
-                    </button>
+                    </div>
 
                     {/* Selected chapter expanded zone */}
                     {isSelected && (
-                      <div className="mt-2 space-y-1.5 border-t border-border/70 pt-2">
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2 cursor-default space-y-1.5 border-t border-border/70 pt-2"
+                      >
                         {decks.length >= 2 && (
                           <ul className="space-y-0.5">
                             {decks.map((mat) => {
@@ -417,7 +414,10 @@ export function ChapterNavRail({
                                 <li key={mat.id}>
                                   <button
                                     type="button"
-                                    onClick={() => onSelectDeck(mat, chapter.id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectDeck(mat, chapter.id);
+                                    }}
                                     title={`进入课件工作台：${mat.title}`}
                                     className={cn(
                                       "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -463,7 +463,10 @@ export function ChapterNavRail({
                               variant="ghost"
                               className="h-6 px-1.5 text-[11px]"
                               title={`打开本章课件工作台：${decks[0].title}`}
-                              onClick={() => onSelectDeck(decks[0], chapter.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectDeck(decks[0], chapter.id);
+                              }}
                             >
                               <BookOpen className="size-3" /> 编辑课件
                             </Button>
@@ -474,7 +477,10 @@ export function ChapterNavRail({
                             variant="ghost"
                             className="h-6 px-1.5 text-[11px]"
                             title="上传资料到本章"
-                            onClick={() => onUploadToChapter(chapter.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUploadToChapter(chapter.id);
+                            }}
                           >
                             <Upload className="size-3" /> 上传
                           </Button>
@@ -487,7 +493,10 @@ export function ChapterNavRail({
                             disabled={idx === 0 || reorderingChapter}
                             aria-label={`上移章节：${chapter.title}`}
                             title="上移一章"
-                            onClick={() => onMoveChapter(chapter, -1)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveChapter(chapter, -1);
+                            }}
                           >
                             <ArrowUp className="size-3" />
                           </Button>
@@ -499,7 +508,10 @@ export function ChapterNavRail({
                             disabled={idx === chapters.length - 1 || reorderingChapter}
                             aria-label={`下移章节：${chapter.title}`}
                             title="下移一章"
-                            onClick={() => onMoveChapter(chapter, 1)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveChapter(chapter, 1);
+                            }}
                           >
                             <ArrowDown className="size-3" />
                           </Button>

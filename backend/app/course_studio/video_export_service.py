@@ -21,10 +21,11 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import as_utc
+from ..material_blocks.models import MaterialInsertedPage
 from ..materials.access import teacher_material as access_teacher_material
 from ..materials.storage import get_storage, storage_root
 from ..models import Chapter, Material, MaterialChapter, User, now
@@ -895,8 +896,20 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
     contents_by_mat: dict[int, dict[int, PageContent]] = defaultdict(dict)
     exports_by_mat: dict[int, MaterialVideoExport] = {}
     jobs_by_mat: dict[int, CourseStudioJob] = {}
+    inserted_counts_by_mat: dict[int, int] = defaultdict(int)
 
     if narratable_ids:
+        for mid, cnt in db.execute(
+            select(MaterialInsertedPage.material_id, func.count(MaterialInsertedPage.id))
+            .where(
+                MaterialInsertedPage.course_instance_id == instance_id,
+                MaterialInsertedPage.material_id.in_(narratable_ids),
+                MaterialInsertedPage.block_type == "exercise",
+            )
+            .group_by(MaterialInsertedPage.material_id)
+        ):
+            inserted_counts_by_mat[int(mid)] = int(cnt or 0)
+
         for row in db.scalars(
             select(PageNarration)
             .where(PageNarration.material_id.in_(narratable_ids))
@@ -953,6 +966,7 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
                     "total_pages": 0,
                     "playable_pages": 0,
                     "accepted_pages": 0,
+                    "inserted_exercise_count": 0,
                     "estimated_seconds": 0,
                     "size_bytes": int(content.get("size") or 0),
                     "export": None,
@@ -993,6 +1007,7 @@ def list_course_videos(db: Session, user: User, course_id: int) -> dict[str, Any
                 "total_pages": len(pages),
                 "playable_pages": len(playable),
                 "accepted_pages": accepted_count,
+                "inserted_exercise_count": inserted_counts_by_mat.get(mat.id, 0),
                 "estimated_seconds": sum(int(p["audio_seconds"]) for p in playable),
                 "size_bytes": int(export.size_bytes) if export else 0,
                 "export": _serialize_export(course_id, mat.id, export, current_fingerprint=current_fp),

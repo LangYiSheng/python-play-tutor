@@ -240,14 +240,8 @@ def validate_bundle(bundle, root):
                     raise PackageError("固定编程题须配置至少一个公开样例")
                 if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "assessment":
                     raise PackageError("测验专用题目不能用于练习活动")
-                if row["kind"] == "practice" and (question.get("source") or {}).get("usage") == "inserted_page":
-                    raise PackageError("随堂专用题目不能用于练习活动")
                 if question["kind"] == "interactive" and row["kind"] != "practice":
                     raise PackageError("交互练习题只能用于练习活动")
-                if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "practice":
-                    raise PackageError("练习专用题目不能用于测验活动")
-                if row["kind"] == "assessment" and (question.get("source") or {}).get("usage") == "inserted_page":
-                    raise PackageError("随堂专用题目不能用于测验活动")
                 if row["chapter_id"] not in question["chapter_ids"] or question["status"] != "ready":
                     raise PackageError("活动题目必须已就绪并属于当前章节")
             if row["kind"] == "assessment":

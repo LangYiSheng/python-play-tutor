@@ -58,6 +58,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   X,
 } from "lucide-react";
@@ -106,6 +107,14 @@ type QuestionPageResponse = {
   items: QuestionRow[];
   page: number;
   total: number;
+};
+
+type UsageStateFilter = "all" | "unused" | "used";
+
+type BatchUsageResponse = {
+  updated: number;
+  skipped: number;
+  errors: Array<{ id: string; detail: string }>;
 };
 
 export interface QuestionsActionsHandle {
@@ -239,6 +248,7 @@ export function Questions({
     [sourceFilter, setSourceFilter] = useState("all"),
     [difficultyFilter, setDifficultyFilter] = useState("all"),
     [usageFilter, setUsageFilter] = useState<"all" | QuestionUsage>("all"),
+    [usageStateFilter, setUsageStateFilter] = useState<UsageStateFilter>("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [codingTypeFilter, setCodingTypeFilter] = useState("all"),
     [moreFiltersOpen, setMoreFiltersOpen] = useState(false),
@@ -264,6 +274,7 @@ export function Questions({
     source: sourceFilter,
     difficulty: difficultyFilter,
     usage: usageFilter,
+    usage_state: usageStateFilter,
     kind: kindFilter,
     coding_type: kindFilter === "python" ? codingTypeFilter : "all",
     chapter_id: chapterFilter,
@@ -283,6 +294,7 @@ export function Questions({
     kindFilter !== "all" ||
     difficultyFilter !== "all" ||
     usageFilter !== "all" ||
+    usageStateFilter !== "all" ||
     sourceFilter !== "all";
 
   const isAnyFiltered = hasScopeFilters || status !== "all";
@@ -333,6 +345,7 @@ export function Questions({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [batchApproving, setBatchApproving] = useState(false);
+  const [batchUpdatingUsage, setBatchUpdatingUsage] = useState(false);
   const [approveAllOpen, setApproveAllOpen] = useState(false);
   const [approveAllLoading, setApproveAllLoading] = useState(false);
   const [approveAllLoadError, setApproveAllLoadError] = useState("");
@@ -451,6 +464,13 @@ export function Questions({
   }, [deletion.selected.length, allFilteredSelected]);
 
   const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
+  const selectedAssessmentRows = deletion.selected.filter((row) => row.usage === "assessment");
+  const selectedUsageTargets =
+    selectedAssessmentRows.length > 0
+      ? selectedAssessmentRows
+      : usageFilter === "assessment"
+        ? deletion.selected
+        : [];
   const pageAllSelected = visible.length > 0 && visible.every((row) => deletion.isSelected(row));
 
   async function selectAllFilteredResults() {
@@ -481,6 +501,7 @@ export function Questions({
         if (sourceFilter !== "all") params.set("source", sourceFilter);
         if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
         if (usageFilter !== "all") params.set("usage", usageFilter);
+        if (usageStateFilter !== "all") params.set("usage_state", usageStateFilter);
         if (kindFilter !== "all") params.set("kind", kindFilter);
         if (kindFilter === "python" && codingTypeFilter !== "all") {
           params.set("coding_type", codingTypeFilter);
@@ -521,7 +542,7 @@ export function Questions({
   }
 
   async function quickApprove(row: QuestionRow) {
-    if (approvingId || batchApproving) return;
+    if (approvingId || batchApproving || batchUpdatingUsage) return;
     setApprovingId(row.id);
     setDetailError("");
     try {
@@ -541,7 +562,7 @@ export function Questions({
   }
 
   async function batchApprove(rows: QuestionRow[]) {
-    if (!rows.length || batchApproving) return;
+    if (!rows.length || batchApproving || batchUpdatingUsage) return;
     setBatchApproving(true);
     setDetailError("");
     let okCount = 0;
@@ -577,6 +598,54 @@ export function Questions({
     }
   }
 
+  async function batchSetUsageToBoth(rows: QuestionRow[]) {
+    if (!rows.length || batchUpdatingUsage || batchApproving || deletion.busy) return;
+    setBatchUpdatingUsage(true);
+    setDetailError("");
+    try {
+      const res = await api.post<BatchUsageResponse>(
+        scoped("/teacher/questions/batch-usage", courseId),
+        {
+          question_ids: rows.map((row) => row.id),
+          usage: "both",
+        },
+      );
+      const updated = typeof res?.updated === "number" ? res.updated : 0;
+      const skipped = typeof res?.skipped === "number" ? res.skipped : 0;
+      const errors = Array.isArray(res?.errors) ? res.errors : [];
+
+      if (updated > 0 || errors.length === 0) {
+        deletion.clear();
+        setAllFilteredSelected(false);
+        handleMutatedReload();
+      }
+      if (errors.length > 0) {
+        const firstErr = errors[0]?.detail || "部分题目无法更新用途";
+        setDetailError(
+          `已设为通用 ${updated} 道${skipped > 0 ? `，跳过 ${skipped} 道` : ""}，${errors.length} 道失败：${firstErr}`,
+        );
+        toast.add({
+          title: `已设为通用 ${updated} 道，${errors.length} 道失败`,
+          description: skipped > 0 ? `另有 ${skipped} 道无需修改已跳过` : firstErr,
+          type: "error",
+        });
+      } else {
+        toast.add({
+          title: skipped > 0
+            ? `已将 ${updated} 道题目设为通用，跳过 ${skipped} 道`
+            : `已将 ${updated} 道题目设为通用`,
+          type: "success",
+        });
+      }
+    } catch (cause) {
+      const msg = errorMessage(cause);
+      setDetailError(msg);
+      toast.add({ title: msg, type: "error" });
+    } finally {
+      setBatchUpdatingUsage(false);
+    }
+  }
+
   function handleApproveAllOpenChange(next: boolean) {
     if (!next && approveAllSubmitting) return;
     if (!next) {
@@ -592,7 +661,7 @@ export function Questions({
   }
 
   async function openApproveAllDialog() {
-    if (batchApproving || approveAllSubmitting) return;
+    if (batchApproving || batchUpdatingUsage || approveAllSubmitting) return;
     approveAllAbortRef.current?.abort();
     const controller = new AbortController();
     approveAllAbortRef.current = controller;
@@ -623,6 +692,7 @@ export function Questions({
         if (sourceFilter !== "all") params.set("source", sourceFilter);
         if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
         if (usageFilter !== "all") params.set("usage", usageFilter);
+        if (usageStateFilter !== "all") params.set("usage_state", usageStateFilter);
         if (kindFilter !== "all") params.set("kind", kindFilter);
         if (kindFilter === "python" && codingTypeFilter !== "all") {
           params.set("coding_type", codingTypeFilter);
@@ -816,6 +886,7 @@ export function Questions({
     status !== "all" ||
     difficultyFilter !== "all" ||
     usageFilter !== "all" ||
+    usageStateFilter !== "all" ||
     sourceFilter !== "all";
 
   function clearSelectionAndFirstPage() {
@@ -830,6 +901,7 @@ export function Questions({
     setCodingTypeFilter("all");
     setDifficultyFilter("all");
     setUsageFilter("all");
+    setUsageStateFilter("all");
     setSourceFilter("all");
     setHighlightedQuestionId(null);
     if (status !== "all") onStatusChange("all");
@@ -1027,6 +1099,20 @@ export function Questions({
             ))}
           </SelectField>
 
+          <SelectField
+            aria-label="使用状态"
+            className="h-8 bg-background text-xs"
+            value={usageStateFilter}
+            onValueChange={(value) => {
+              setUsageStateFilter(value as UsageStateFilter);
+              clearSelectionAndFirstPage();
+            }}
+          >
+            <option value="all">全部使用状态</option>
+            <option value="unused">未被使用（闲置）</option>
+            <option value="used">已被使用</option>
+          </SelectField>
+
           {pointId && (
             <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-xs font-medium text-primary">
               <Filter className="size-3" aria-hidden="true" />
@@ -1095,7 +1181,7 @@ export function Questions({
                   type="button"
                   size="sm"
                   className="h-8 bg-emerald-600 text-xs text-white hover:bg-emerald-700"
-                  disabled={batchApproving}
+                  disabled={batchApproving || batchUpdatingUsage}
                   onClick={() => void openApproveAllDialog()}
                 >
                   <CheckCircle2 aria-hidden="true" />
@@ -1191,23 +1277,45 @@ export function Questions({
         <DeleteSelection
           actions={deletion}
           extraActions={
-            selectedApprovable.length > 0 ? (
-              <Button
-                type="button"
-                size="sm"
-                disabled={batchApproving || deletion.busy}
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
-                onClick={() => void batchApprove(selectedApprovable)}
-              >
-                {batchApproving ? (
-                  <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                ) : (
-                  <CheckCheck aria-hidden="true" />
+            selectedApprovable.length > 0 || selectedUsageTargets.length > 0 ? (
+              <>
+                {selectedApprovable.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={batchApproving || batchUpdatingUsage || deletion.busy}
+                    className="bg-emerald-600 text-white hover:bg-emerald-700"
+                    onClick={() => void batchApprove(selectedApprovable)}
+                  >
+                    {batchApproving ? (
+                      <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    ) : (
+                      <CheckCheck aria-hidden="true" />
+                    )}
+                    {batchApproving
+                      ? "正在通过…"
+                      : `批量通过审核（${selectedApprovable.length}）`}
+                  </Button>
                 )}
-                {batchApproving
-                  ? "正在通过…"
-                  : `批量通过审核（${selectedApprovable.length}）`}
-              </Button>
+                {selectedUsageTargets.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={batchUpdatingUsage || batchApproving || deletion.busy}
+                    onClick={() => void batchSetUsageToBoth(selectedUsageTargets)}
+                  >
+                    {batchUpdatingUsage ? (
+                      <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    ) : (
+                      <Unlock aria-hidden="true" />
+                    )}
+                    {batchUpdatingUsage
+                      ? "正在设为通用…"
+                      : `设为通用（${selectedUsageTargets.length}）`}
+                  </Button>
+                )}
+              </>
             ) : null
           }
         />
@@ -1371,14 +1479,6 @@ export function Questions({
                           >
                             测验专用
                           </Badge>
-                        ) : q.usage === "practice" ? (
-                          <Badge variant="info" className="h-5 px-1.5 text-[11px]">
-                            练习专用
-                          </Badge>
-                        ) : q.usage === "inserted_page" ? (
-                          <Badge variant="warning" className="h-5 px-1.5 text-[11px]">
-                            随堂专用
-                          </Badge>
                         ) : (
                           <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
                             通用
@@ -1404,7 +1504,7 @@ export function Questions({
                             variant="outline"
                             size="xs"
                             title="通过审核"
-                            disabled={approvingId === q.id || batchApproving}
+                            disabled={approvingId === q.id || batchApproving || batchUpdatingUsage}
                             aria-label={`通过${q.title}`}
                             className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-300"
                             onClick={() => void quickApprove(q)}

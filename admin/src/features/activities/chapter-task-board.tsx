@@ -156,9 +156,8 @@ export function ChapterTaskBoard({
     (q) =>
       q.status === "ready" &&
       (editor.kind === "assessment"
-        ? q.kind !== "interactive" && q.usage !== "practice" && q.usage !== "inserted_page"
+        ? q.kind !== "interactive"
         : q.usage !== "assessment" &&
-          q.usage !== "inserted_page" &&
           (q.kind === "python") === (editor.practiceKind === "programming") &&
           (q.kind !== "python" || q.has_samples)),
   );
