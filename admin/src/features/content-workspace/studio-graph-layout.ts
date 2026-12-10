@@ -18,7 +18,7 @@ export const NODE_RADIUS: Record<GraphNodeKind, number> = {
   course: 11,
   chapter: 8,
   section: 6,
-  point: 4.5,
+  point: 4,
 };
 
 const FONT_SIZE: Record<GraphNodeKind, number> = {

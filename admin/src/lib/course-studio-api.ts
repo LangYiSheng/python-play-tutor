@@ -129,6 +129,15 @@ export interface ExerciseValidateResult {
   warnings: string[];
 }
 
+export interface QuestionAiEditResult {
+  prompt: string;
+  title: string;
+  options: string[];
+  answer: unknown;
+  explanation: string;
+  difficulty: string;
+}
+
 export type ExamSectionType = "single" | "multiple" | "true_false" | "fill_blank";
 
 export interface ExamSectionConfig {
@@ -499,17 +508,39 @@ export const courseStudioApi = {
   },
   exportExercises: (
     courseId: number,
-    fmt: "xuexitong_xlsx" | "xuexitong_txt" | "xlsx",
+    fmt: "xuexitong_xlsx" | "xuexitong_docx" | "xuexitong_txt" | "xlsx",
     opts?: { chapterId?: number; status?: "all" | "ready" | "draft"; label?: string },
   ) => {
     const q = new URLSearchParams({ fmt });
     if (opts?.chapterId) q.set("chapter_id", String(opts.chapterId));
     if (opts?.status) q.set("status", opts.status);
-    const ext = fmt === "xuexitong_txt" ? "txt" : "xlsx";
+    const ext = fmt === "xuexitong_txt" ? "txt" : fmt === "xuexitong_docx" ? "docx" : "xlsx";
     const suffix =
-      fmt === "xuexitong_xlsx" ? "学习通导入" : fmt === "xuexitong_txt" ? "学习通智能导入" : "客观题汇总";
+      fmt === "xuexitong_xlsx"
+        ? "学习通导入"
+        : fmt === "xuexitong_docx" || fmt === "xuexitong_txt"
+          ? "学习通智能导入"
+          : "客观题汇总";
     return downloadFrom(`${root(courseId)}/exercises/export?${q}`, `${opts?.label ?? "课程题库"}-${suffix}.${ext}`);
   },
+  aiEditQuestion: (
+    courseId: number,
+    questionId: string,
+    body: {
+      instruction: string;
+      current?: {
+        prompt?: string;
+        options?: string[];
+        answer?: unknown;
+        explanation?: string;
+        difficulty?: string;
+      };
+    },
+  ) =>
+    api.post<QuestionAiEditResult>(
+      `${root(courseId)}/questions/${encodeURIComponent(questionId)}/ai-edit`,
+      body,
+    ),
   listExams: (courseId: number, signal?: AbortSignal) =>
     api.get<{ exams: ExamRecord[] }>(`${root(courseId)}/exams`, signal),
   getExam: (courseId: number, examId: string, signal?: AbortSignal) =>
@@ -540,7 +571,7 @@ export const courseStudioApi = {
   exportExam: (
     courseId: number,
     examId: string,
-    kind: "student_docx" | "teacher_docx" | "blueprint_xlsx" | "xuexitong_xlsx" | "xuexitong_txt" | "zip",
+    kind: "student_docx" | "teacher_docx" | "blueprint_xlsx" | "xuexitong_xlsx" | "xuexitong_docx" | "xuexitong_txt" | "zip",
     variant: "A" | "B",
     title: string,
     abMode = true,
@@ -551,6 +582,7 @@ export const courseStudioApi = {
       teacher_docx: `${title}${vTag}-答案解析卷.docx`,
       blueprint_xlsx: `${title}-命题双向细目表.xlsx`,
       xuexitong_xlsx: `${title}${vTag}-学习通导入.xlsx`,
+      xuexitong_docx: `${title}${vTag}-学习通智能导入.docx`,
       xuexitong_txt: `${title}${vTag}-学习通智能导入.txt`,
       zip: `${title}-试卷包.zip`,
     };

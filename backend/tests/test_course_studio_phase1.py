@@ -1482,3 +1482,266 @@ def test_exercise_replenishment_after_dedup_underdelivery_and_cross_kind_overlap
     assert len(res_c["questions"]) == 3
     assert sum(1 for q in res_c["questions"] if q["knowledge_points"][0] == "变量命名") == 2
     assert sum(1 for q in res_c["questions"] if q["knowledge_points"][0] == "运算符") == 1
+
+
+def test_safe_ast_evaluator_blocks_rce_and_verifies_valid_python() -> None:
+    # 1. Classic dunder/subclass sandbox escape must be rejected by AST whitelist AND never executed
+    rce_payload = "print(().__class__.__base__.__subclasses__())"
+    assert exercises._is_safe_pure_python(rce_payload) == (False, False)
+    assert exercises._run_pure_python(rce_payload) == (False, "")
+
+    # 2. Import, dunder attribute access, and lambda/dynamic calls must be blocked
+    assert exercises._is_safe_pure_python("import os\nprint(os.getcwd())") == (False, False)
+    assert exercises._is_safe_pure_python("f = (lambda x: x)\nprint(f(1))") == (False, False)
+
+    # 3. Resource-exhaustion payloads (infinite loop, giant pow, huge string repeat) abort cleanly in-memory
+    assert exercises._run_pure_python("while True:\n    pass\nprint(1)") == (False, "")
+    assert exercises._run_pure_python("print(2 ** 10000)") == (False, "")
+    assert exercises._run_pure_python("print('a' * 50000)") == (False, "")
+
+    # 4. Valid teaching Python snippets (loops, comprehensions, methods, functions) evaluate accurately
+    ok, out = exercises._run_pure_python(
+        "def double(n):\n"
+        "    return n * 2\n"
+        "nums = [double(i) for i in range(1, 4) if i % 2 == 1]\n"
+        "print('-'.join([str(x) for x in nums]))"
+    )
+    assert ok is True
+    assert out == "2-6"
+
+    # 5. End-to-end objective verification still catches wrong printed output
+    issue = exercises.verify_python_objective_question(
+        "执行以下 Python 代码后，输出结果是？\ns = 'python'\nprint(s[1:4].upper())",
+        "single",
+        {"a": "YTH", "b": "PYT", "c": "THO", "d": "YTHO"},
+        "b",
+    )
+    assert issue is not None and "'YTH'" in issue
+
+
+def test_question_similarity_2gram_and_cross_kind_answer_guard() -> None:
+    # Reordered concept paraphrase caught by order-insensitive 2-gram Jaccard
+    assert exercises.is_near_duplicate_stem(
+        "关于面向对象程序设计中的封装机制与数据隐藏，下列说法正确的是？",
+        "关于数据隐藏与面向对象程序设计中的封装机制，以下叙述正确的是？",
+        same_kind=True,
+    )
+    # Same-kind stem+answer joint 2-gram twin (stem alone 0.45..0.62, combined >= 0.76)
+    s1 = "Python 面向对象编程中封装机制核心作用是？"
+    s2 = "Python 面向对象编程中封装机制主要目的为？"
+    ans = "将对象的内部属性与实现细节隐藏起来，仅对外暴露公共访问接口以保障数据安全与模块化"
+    assert not exercises.is_near_duplicate_stem(s1, s2, same_kind=True)
+    assert exercises.is_near_duplicate_stem(
+        s1,
+        s2,
+        same_kind=True,
+        candidate_answer=ans,
+        existing_answer=ans,
+    )
+    # Cross-kind guard: distinct specific answers on the same topic must NOT be collapsed
+    assert not exercises.is_near_duplicate_stem(
+        "Python 中列表切片操作用于提取子序列的语法特征是什么？",
+        "Python 中列表切片操作用于提取子序列的语法特征是____。",
+        same_kind=False,
+        candidate_answer="左闭右开区间",
+        existing_answer="步长参数可为负数",
+    )
+
+
+def test_xuexitong_live_verified_exports_and_word_smart_import() -> None:
+    qs = [
+        {
+            "id": "q-short",
+            "type": "short_answer",
+            "question": "请回答：解释变量作用域。\n\n常见漏答：忽略闭包。",
+            "options": {},
+            "answer": "评分要点：局部变量与全局变量区分清楚，要点：LEGB 查找顺序。",
+            "explanation": "总结要点：理解查找链。",
+            "difficulty": "难",
+            "knowledge_points": ["作用域", "LEGB"],
+            "page": 5,
+        },
+        {
+            "id": "q-single",
+            "type": "single",
+            "question": "Python 中定义函数的关键字是？",
+            "options": {"a": "def", "b": "func", "c": "fn", "d": "define"},
+            "answer": "a",
+            "explanation": "def 用于定义函数。",
+            "difficulty": "易",
+            "knowledge_points": ["函数定义"],
+            "page": 2,
+        },
+    ]
+
+    # 1. xlsx uses sheet name "课程题库" and preserve_order=True keeps input order
+    xlsx_bytes = exercises.export_xuexitong_xlsx(qs, catalog_name="第二章", preserve_order=True)
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        sheet_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'name="课程题库"' in wb_xml
+    assert sheet_xml.index("解释变量作用域") < sheet_xml.index("定义函数的关键字")
+
+    # 2. Smart-import TXT folds blank lines, avoids field-split keywords, and includes difficulty + KPs
+    txt = exercises.export_xuexitong_txt(qs, preserve_order=True)
+    assert "请回答：" not in txt and "请说明：" in txt
+    assert "常见漏答：" not in txt and "常见遗漏：" in txt
+    assert "评分要点：" not in txt and "评分标准：" in txt
+    assert "要点：" not in txt
+    assert "难易程度：难" in txt
+    assert "知识点：作用域；LEGB" in txt
+
+    # 3. Word smart-import .docx is a valid OOXML package containing the same lines
+    docx_bytes = exercises.export_xuexitong_docx(qs, preserve_order=True)
+    with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+        assert "word/document.xml" in zf.namelist()
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    assert "1.【简答题】" in doc_xml
+    assert "难易程度：易" in doc_xml
+    assert "知识点：函数定义" in doc_xml
+
+    # 4. Exam ZIP archive includes 学习通智能导入.docx and preserves order in exam xlsx
+    exam = {
+        "title": "期中测试",
+        "abMode": False,
+        "totalScore": 10,
+        "variants": {"A": {"label": "A卷", "totalScore": 10, "questions": qs}},
+    }
+    zip_bytes = exams.export_exam_zip(exam)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        names = set(zf.namelist())
+        assert "期中测试-学习通智能导入.docx" in names
+        assert "期中测试-学习通导入.xlsx" in names
+        with zipfile.ZipFile(io.BytesIO(zf.read("期中测试-学习通导入.xlsx"))) as xzf:
+            s_xml = xzf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            assert s_xml.index("解释变量作用域") < s_xml.index("定义函数的关键字")
+
+
+def test_ai_edit_objective_question_normalizes_and_verifies_python() -> None:
+    cur = {
+        "type": "single",
+        "question": "Python 中列表添加单个元素的方法是？",
+        "options": {"a": "append", "b": "add", "c": "push", "d": "insert_end"},
+        "answer": "a",
+        "explanation": "append() 在列表末尾追加元素。",
+        "difficulty": "易",
+        "knowledge_points": ["列表方法"],
+        "page": 3,
+    }
+
+    class GoodEditLLM:
+        def chat_json(self, messages, **kwargs):
+            return (
+                {
+                    "question": "执行以下 Python 代码后，输出结果是？\na = [1, 2]\na.append([3, 4])\nprint(len(a))",
+                    "options": {"a": "2", "b": "3", "c": "4", "d": "报错"},
+                    "answer": "b",
+                    "difficulty": "中",
+                    "explanation": "append() 将 [3, 4] 作为整体追加为列表第 3 个元素，因此 len(a) 为 3。",
+                },
+                {},
+            )
+
+    revised = exercises.ai_edit_objective_question(
+        cur,
+        "改成考查 append 追加列表后长度变化的进阶题",
+        GoodEditLLM(),  # type: ignore[arg-type]
+        page_text="list.append(x) 将 x 作为单个元素追加到列表末尾。",
+        valid_pages={3},
+    )
+    assert revised["answer"] == "b"
+    assert revised["difficulty"] == "中"
+    assert "len(a)" in revised["question"]
+
+    class WrongPythonEditLLM:
+        def chat_json(self, messages, **kwargs):
+            return (
+                {
+                    "question": "执行以下 Python 代码后，输出结果是？\na = [1, 2]\na.append([3, 4])\nprint(len(a))",
+                    "options": {"a": "2", "b": "3", "c": "4", "d": "5"},
+                    "answer": "c",
+                    "difficulty": "中",
+                    "explanation": "列表包含四个元素所以输出 4。",
+                },
+                {},
+            )
+
+    with pytest.raises(ValueError, match="实际运行结果"):
+        exercises.ai_edit_objective_question(
+            cur,
+            "提高难度",
+            WrongPythonEditLLM(),  # type: ignore[arg-type]
+        )
+
+
+def test_verify_python_option_expressions_and_choice_explanation_contradiction() -> None:
+    # Exact user-reported screenshot case: round(2.5) == 2 in Python 3, so AB misses D!
+    opts = {
+        "a": "abs(-2)",
+        "b": "divmod(7, 3)[0]",
+        "c": "pow(2, 3, 5)",
+        "d": "round(2.5)",
+    }
+    stem = "在Python中，下列表达式的值等于2的有（ ）。"
+    issue = exercises.verify_python_objective_question(stem, "multiple", opts, ["a", "b"])
+    assert issue is not None and "ABD" in issue and "AB" in issue
+
+    # Correct full set ABD passes cleanly
+    assert exercises.verify_python_objective_question(stem, "multiple", opts, ["a", "b", "d"]) is None
+
+    # Single-choice question with hidden second matching option (e.g. round(2.5) == 2) is also rejected
+    single_issue = exercises.verify_python_objective_question(
+        "在Python中，下列表达式的值等于2的是（ ）。",
+        "single",
+        opts,
+        "a",
+    )
+    assert single_issue is not None and "ABD" in single_issue
+
+    # Negated target + inline setup variable + type safety (str(2) != int 2)
+    neg_opts = {"a": "x // 2", "b": "abs(-2)", "c": "str(2)", "d": "round(2.5)"}
+    assert (
+        exercises.verify_python_objective_question(
+            "已知 x = 5，下列表达式的值不等于 2 的是（ ）。",
+            "single",
+            neg_opts,
+            "c",
+        )
+        is None
+    )
+    assert (
+        exercises.verify_python_objective_question(
+            "已知 x = 5，下列表达式的值不等于 2 的是（ ）。",
+            "single",
+            neg_opts,
+            "a",
+        )
+        is not None
+    )
+
+    # Choice explanation contradicting marked answer letters is rejected
+    assert (
+        exercises.check_explanation_clean(
+            "abs(-2) 与 round(2.5) 都等于 2，因此选 A 和 B。",
+            canon_type="multiple",
+            answer=["a", "b", "d"],
+        )
+        == "选择题答案与解析结论中的选项字母自相矛盾"
+    )
+    # Matching letters or non-letter English words like 'append' do NOT false-positive
+    assert (
+        exercises.check_explanation_clean(
+            "核心依据：append() 用于末尾追加元素，因此选 append 方法。",
+            canon_type="single",
+            answer="b",
+        )
+        is None
+    )
+    assert (
+        exercises.check_explanation_clean(
+            "核心依据：abs(-2)、divmod(7, 3)[0]、round(2.5) 均为 2，因此选 ABD。",
+            canon_type="multiple",
+            answer=["a", "b", "d"],
+        )
+        is None
+    )

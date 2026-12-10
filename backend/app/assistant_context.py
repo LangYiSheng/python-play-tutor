@@ -211,15 +211,27 @@ def build_context(db, user, session, activity, body):
                 and (not raw_title or re.fullmatch(r"第\s*\d+\s*页", raw_title) or getattr(row, "source", None) == "teacher")
                 else raw_title
             )
-            # 整理稿是讲解、校准与检索的共同来源；还没整理的页明确标注为原始解析文本。
-            excerpt = digest_text or raw
+            # 优先整理稿或原始解析文本；纯图页无文本层时直接回退使用教师已接受的讲义文本（方案 A）。
+            narration = narrations.get(int(p["page_no"]))
+            if digest_text:
+                excerpt = digest_text
+                excerpt_source = "digest"
+            elif raw.strip():
+                excerpt = raw
+                excerpt_source = "raw"
+            elif narration:
+                excerpt = narration
+                excerpt_source = "narration"
+            else:
+                excerpt = raw
+                excerpt_source = "raw"
             pages.append({"material_id": material.id, "material_title": material.title,
                           "page_no": int(p["page_no"]), "page_id": p.get("id"),
                           "title": page_title, "excerpt": excerpt,
-                          "excerpt_source": "digest" if digest_text else "raw"})
+                          "excerpt_source": excerpt_source})
         for page in pages:
             narration = narrations.get(page["page_no"]) if page["material_id"] == material.id else None
-            if narration:
+            if narration and page.get("excerpt_source") != "narration":
                 page["excerpt"] += "\n\n教师已审校的辅助讲解（不替代原文）：\n" + narration
     page = next((p for p in pages if p["material_id"] == session.material_id and p["page_no"] == state.page_no), None)
     if state.page_no is not None and page is None:

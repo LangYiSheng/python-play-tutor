@@ -1,7 +1,6 @@
 import {
   narrationApi,
   canRetryNarrationJob,
-  type CalibrationReport,
   type MaterialVoiceMode,
   type NarrationAudioStatus,
   type NarrationJobState,
@@ -67,7 +66,6 @@ export function useNarrationReview(
 ) {
   const [data, setData] = useState<NarrationList | null>(null);
   const [quota, setQuota] = useState<NarrationQuota | null>(null);
-  const [report, setReport] = useState<CalibrationReport | null>(null);
   const [audioState, setAudioState] = useState<NarrationAudioStatus | null>(
     null,
   );
@@ -137,7 +135,6 @@ export function useNarrationReview(
     }
     setData(null);
     setQuota(null);
-    setReport(null);
     setAudioState(null);
     setPageNo(null);
     setJob(null);
@@ -702,23 +699,6 @@ export function useNarrationReview(
     }
   }, [taskRevision]);
 
-  useEffect(() => {
-    const epoch = materialEpochRef.current;
-    const controller = new AbortController();
-    // 展示上一次的（可能未完成的）报告：中断的运行也能看到跑到第几窗。
-    narrationApi
-      .calibration(courseId, materialId, true, controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted && isCurrentEpoch(epoch)) {
-          setReport(value);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [courseId, materialId, isCurrentEpoch]);
-
   async function run(
     label: string,
     action: (epoch: number) => Promise<unknown>,
@@ -782,24 +762,19 @@ export function useNarrationReview(
     try {
       await narrationApi.pipeline(courseId, materialId, scriptOptions());
       if (!isCurrentEpoch(epoch)) return;
-      if (captured === token()) toast.add({ title: "已提交一键梳理", type: "info" });
+      if (captured === token()) toast.add({ title: "已提交一键生成讲义", type: "info" });
       const state = await waitForJob();
       if (!isCurrentEpoch(epoch)) return;
-      const next = await narrationApi
-        .calibration(courseId, materialId, true)
-        .catch(() => null);
-      if (!isCurrentEpoch(epoch)) return;
-      if (next) setReport(next);
       if (captured === token()) {
         toast.add(
           state.status === "done"
             ? {
-                title: "梳理、校准、讲解稿与知识点已完成",
-                description: "校准修正与章节知识点已自动更新。",
+                title: "讲义与知识点已生成",
+                description: "逐页讲义与章节知识点已自动更新。",
                 type: "success",
               }
             : {
-                title: "一键梳理未完成",
+                title: "讲义生成未完成",
                 description: state.message,
                 type: "warning",
               },
@@ -1014,13 +989,6 @@ export function useNarrationReview(
       }
       const state = await waitForJob();
       if (!isCurrentEpoch(epoch)) return;
-      if (isPipeline) {
-        const next = await narrationApi
-          .calibration(courseId, materialId, true)
-          .catch(() => null);
-        if (!isCurrentEpoch(epoch)) return;
-        if (next) setReport(next);
-      }
       if (captured === token()) {
         toast.add(
           state.status === "done"
@@ -1028,7 +996,7 @@ export function useNarrationReview(
                 title: isAudio
                   ? `失败页配音已补齐（${state.done}/${state.total} 页）`
                   : isPipeline
-                    ? "梳理、校准、讲解稿与知识点已完成"
+                    ? "讲义与知识点已生成"
                     : "重试已完成",
                 type: "success",
               }
@@ -1091,8 +1059,6 @@ export function useNarrationReview(
     setData,
     quota,
     setQuota,
-    report,
-    setReport,
     audioState,
     setAudioState,
     pageNo,

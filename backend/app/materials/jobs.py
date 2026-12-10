@@ -77,6 +77,7 @@ def process_material(material_id: int):
     except Exception as exc:
         status = "failed"
         error = str(exc) if isinstance(exc, ValueError) else "资料处理失败，请检查存储或处理依赖"
+    became_ready = False
     with SessionLocal() as db:
         instance_id = _material_course_lock(db, material_id)
         # A replacement upload may have arrived while this file was processing.
@@ -86,7 +87,16 @@ def process_material(material_id: int):
             .where(Material.id == material_id, Material.storage_key == key, Material.status == "processing")
             .values(status=status, error=error, content=metadata)
         )
+        became_ready = bool(result.rowcount) and status == "ready"
         commit_content(db, instance_id if result.rowcount else None)
+    if became_ready:
+        try:
+            from app.narration.task_commands import auto_enqueue_pipeline
+
+            with SessionLocal() as db:
+                auto_enqueue_pipeline(db, material_id)
+        except Exception as exc:  # noqa: BLE001 -- auto-generation must never fail a ready upload
+            logging.getLogger(__name__).warning("Auto-enqueue narration pipeline failed for material %s: %s", material_id, exc)
 
 
 def _recover_material_jobs():

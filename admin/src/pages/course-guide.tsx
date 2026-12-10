@@ -131,7 +131,6 @@ export function CourseGuide({
   onEnterTown,
   onCreateClass,
   onOpenStudents,
-  onOpenReview,
   pageHref,
   onNavigate,
 }: {
@@ -142,7 +141,6 @@ export function CourseGuide({
   onEnterTown: (classroomId: number) => void;
   onCreateClass: () => void;
   onOpenStudents: (classroomId: number) => void;
-  onOpenReview: () => void;
   pageHref: (target: GuideTarget, extra?: Record<string, string>) => string;
   onNavigate: (target: GuideTarget, extra?: Record<string, string>) => void;
 }) {
@@ -380,12 +378,8 @@ export function CourseGuide({
                   (d.narratable_material_count === 0 || (d.narration_accepted_pages > 0 && d.audio_ready_pages > 0)),
                 Sparkles,
               )}
-              {d.narration_draft_pages > 0 && (
-                <Button variant="outline" onClick={onOpenReview}>
-                  <NotebookPen />
-                  审校待审讲稿（{d.narration_draft_pages} 页）
-                </Button>
-              )}
+              {d.narration_draft_pages > 0 &&
+                navButton("courseware", `审校待审讲稿（${d.narration_draft_pages} 页）`, true, NotebookPen)}
               {navButton("content-graph", "查看知识图谱", true, Network)}
             </>
           ),

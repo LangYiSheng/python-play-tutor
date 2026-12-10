@@ -112,15 +112,19 @@ function stub(
   );
 }
 
-it("shows coverage and the generated draft next to the page source", async () => {
+it("shows coverage and the generated draft with collapsible read-only PPT source", async () => {
   stub([]);
+  const user = userEvent.setup();
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
   await waitFor(() => expect(screen.getByText("共 2 页")).toBeTruthy());
   expect(screen.getByText("已生成 1")).toBeTruthy();
   expect(screen.getByText("待审 1")).toBeTruthy();
   expect(screen.getByText(/今日已生成 4 \/ 300/)).toBeTruthy();
-  expect(screen.getByText("监督学习的定义")).toBeTruthy();
   await waitFor(() => expect(screen.getByLabelText("讲解稿")).toHaveValue("这一页先看监督学习的定义。"));
+  const toggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(screen.getByText("监督学习的定义")).toBeTruthy();
 });
 
 it("opens the source page requested by the approval queue", async () => {
@@ -158,7 +162,7 @@ it("keeps audio generation disabled until the page is accepted", async () => {
   expect(screen.getByRole("button", { name: /试听/ })).toBeDisabled();
 });
 
-it("queues the one-click pipeline and shows which stage is running", async () => {
+it("queues the one-click lecture pipeline and shows 2-stage progress", async () => {
   const calls: { url: string; method: string; body?: unknown }[] = [];
   stub(calls, {
     job: {
@@ -166,70 +170,67 @@ it("queues the one-click pipeline and shows which stage is running", async () =>
       queued: false,
       kind: "pipeline",
       status: "done",
-      stage: "calibrate",
-      chain: ["calibrate", "apply", "script", "knowledge"],
-      done: 0,
-      total: 0,
-      message: "",
+      stage: "script",
+      chain: ["script", "knowledge"],
+      done: 2,
+      total: 2,
+      message: "讲义与知识点已生成",
       failed: [],
     },
   });
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const user = userEvent.setup();
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
-  await waitFor(() => expect(screen.getByRole("button", { name: /一键梳理文本/ })).toBeTruthy());
-  await user.click(screen.getByRole("button", { name: /一键梳理文本/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /一键生成讲义/ })).toBeTruthy());
+  await user.click(screen.getByRole("button", { name: /一键生成讲义/ }));
   await waitFor(() => expect(calls.some((call) => call.url.endsWith("/pipeline"))).toBe(true));
-  await waitFor(() => expect(screen.getAllByText(/整理原文/).length).toBeGreaterThan(0));
-  expect(screen.getAllByText(/整册校准/).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/生成讲解稿/).length).toBeGreaterThan(0);
+  await waitFor(() => expect(screen.getAllByText(/生成讲义/).length).toBeGreaterThan(0));
   expect(screen.getAllByText(/抽取知识点/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/整册校准/)).toBeNull();
+  expect(screen.queryByText(/整理原文/)).toBeNull();
 });
 
-it("lists calibration fixes and tag merges, and says the fixes were applied", async () => {
-  stub([], {
-    calibration: {
-      ...report,
-      fixes: [
-        {
-          page_no: 1,
-          before: "监督学习的定义是",
-          after: "监督学习的定义：",
-          reason: "补上漏掉的冒号",
-        },
-      ],
-      tag_map: { "监督学习算法": "监督学习", "监督学习模型": "监督学习" },
-      issues: [
-        { page_no: 1, kind: "ocr", detail: "import 与实例化不一致", status: "draft" },
-        { page_no: 1, kind: "flow", detail: "术语前后不统一", status: "draft" },
-      ],
-      tag_stats: { before: 2, after: 1, merged: 1 },
-    },
-  });
+it("removes calibration tab and digest/tag inputs while preserving read-only PPT source toggle", async () => {
+  stub([]);
   const user = userEvent.setup();
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
-  await waitFor(() => expect(screen.getByRole("tab", { name: /校准/ })).toBeTruthy());
-  await user.click(screen.getByRole("tab", { name: /校准/ }));
-  await waitFor(() => expect(screen.getByText(/校准修正已自动应用/)).toBeTruthy());
-  expect(screen.getByText(/原文修正（1 处，已自动应用）/)).toBeTruthy();
-  expect(screen.getByText("补上漏掉的冒号")).toBeTruthy();
-  expect(screen.getByText(/标签合并（1 个标准名，2 个别名）/)).toBeTruthy();
-  expect(screen.getByText("监督学习算法、监督学习模型")).toBeTruthy();
-  expect(screen.getByText(/需核对的问题（2 条）/)).toBeTruthy();
-  expect(screen.getByText("2 条 · 仅记录，未改整理稿")).toBeTruthy();
-  expect(screen.queryByText(/可自动重生成/)).toBeNull();
+  await waitFor(() => expect(screen.getByLabelText("讲解稿")).toBeTruthy());
+  expect(screen.queryByRole("tab", { name: /校准/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: /原文整理/ })).toBeNull();
+  expect(screen.queryByLabelText("本页标题")).toBeNull();
+  expect(screen.queryByLabelText(/标签/)).toBeNull();
+  expect(screen.queryByLabelText(/整理稿正文/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /导出整理稿/ })).toBeNull();
+
+  const toggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("监督学习的定义")).toBeTruthy();
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
 });
 
-it("shows the digest read-only and folds the raw text", async () => {
-  stub([]);
+it("still renders legacy 5-stage progress badges for historical pipeline jobs", async () => {
+  stub([], {
+    job: {
+      running: false,
+      queued: false,
+      kind: "pipeline",
+      status: "done",
+      stage: "knowledge",
+      chain: ["digest", "calibrate", "apply", "script", "knowledge"],
+      done: 2,
+      total: 2,
+      message: "",
+      failed: [],
+    },
+  });
   render(<NarrationReview courseId={3} materialId={7} title="第 1 讲" onClose={() => {}} />);
-  await waitFor(() => expect(screen.getByText("整理后的监督学习定义")).toBeTruthy());
-  expect(screen.getByText("监督学习")).toBeTruthy();
-  expect(screen.getByText("这一页讲监督学习的定义")).toBeTruthy();
-  expect(screen.getByText("标签：监督学习")).toBeTruthy();
-  expect(screen.getByText(/原始文本（12 字）/)).toBeTruthy();
-  expect(screen.queryByLabelText("本页标题")).toBeNull();
-  expect(screen.queryByRole("button", { name: /保存标题与标签/ })).toBeNull();
+  await waitFor(() => expect(screen.getAllByText(/整理原文/).length).toBeGreaterThan(0));
+  expect(screen.getAllByText(/整册校准/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/生成讲义/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/抽取知识点/).length).toBeGreaterThan(0);
 });
 
 it("falls back to exact single-page /page-pdf when /page-image is unavailable", async () => {
@@ -715,6 +716,7 @@ it("isolates in-flight material A save from overwriting material B UI or draft a
   });
 
   expect(screen.getByLabelText("讲解稿")).toHaveValue("课件B新草稿");
+  await user.click(screen.getByRole("button", { name: /查看 PPT 原文/ }));
   expect(screen.getByText("信息增益")).toBeVisible();
 });
 
@@ -858,7 +860,7 @@ it("dispatches onKnowledgeUpdated at most once per pipeline job.id and retries e
 
     // Run pipeline -> job 71 transitions running -> done -> fires onKnowledgeUpdated ONCE (not twice!)
     await act(async () => {
-      screen.getByRole("button", { name: /一键梳理文本/ }).click();
+      screen.getByRole("button", { name: /一键生成讲义/ }).click();
       await Promise.resolve();
     });
     nowMs += 2000;

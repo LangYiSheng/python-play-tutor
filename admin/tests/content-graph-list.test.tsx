@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KnowledgeGraph } from "../src/features/content-workspace/knowledge-graph";
 import { cleanGraphLabel } from "../src/features/content-workspace/studio-graph-layout";
@@ -133,9 +133,28 @@ it("renders PPT knowledge graph in tree/radial/list views and triggers AI extrac
   expect(screen.getByText("变量课件")).toBeVisible();
   expect(screen.getByRole("button", { name: "删除知识点" })).toBeVisible();
 
-  // Switch to radial view
+  // Switch to radial Astrolabe view: defaults to progressive mode with expandable rings & breadcrumbs
   await user.click(screen.getByRole("button", { name: "环形" }));
   expect(screen.getByRole("button", { name: "环形" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "逐层展开" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "全部展开" })).toHaveAttribute("aria-pressed", "false");
+
+  // Clicking Ring 1 section expands Ring 2 leaf points and reveals floating breadcrumb bar
+  await user.click(screen.getByRole("button", { name: "变量" }));
+  expect(await screen.findByRole("navigation", { name: "展开层级路径" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "一级全览" })).toBeVisible();
+  const radialCanvas = screen.getByRole("group", { name: "PPT 知识点图谱画布" });
+  expect(within(radialCanvas).getByRole("button", { name: "变量定义" })).toBeVisible();
+
+  // Switch to expand-all Astrolabe mode and toggle right details panel off/on
+  await user.click(screen.getByRole("button", { name: "全部展开" }));
+  expect(screen.getByRole("button", { name: "全部展开" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "收起至一层" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "收起详情" }));
+  expect(screen.queryByRole("complementary", { name: "知识点详情" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "展开详情" }));
+  expect(screen.getByRole("complementary", { name: "知识点详情" })).toBeVisible();
 
   // Top toolbar has prominent AI 生成知识图谱 entry
   await user.click(screen.getByRole("button", { name: "AI 生成知识图谱" }));

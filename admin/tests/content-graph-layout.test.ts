@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { graphLayout, type GraphData, type GraphQuestion, type Job, type MaterialDetail, type PointDetail } from "@/features/content-workspace/graph-layout";
 import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
 import { buildKnowledgeTree } from "@/features/content-workspace/studio-graph-layout";
+import { computeRadialScene } from "@/features/content-workspace/studio-graph-radial";
 import type { KnowledgeOverview } from "@/lib/course-studio-api";
 
 afterEach(() => {
@@ -175,5 +176,49 @@ describe("教师课程图谱", () => {
     // Subsequent click after pointercancel is NOT blocked by stale dragRef.moved
     fireEvent.click(pointNode);
     expect(onSelect).toHaveBeenCalledTimes(3);
+  });
+
+  it("两章星盘全部展开时严格左右对称分居，避免大章跨半圆绕中心长弧线", () => {
+    const ch1Points = Array.from({ length: 16 }, (_, idx) => ({
+      id: 100 + idx,
+      stable_id: `kp-1-${idx}`,
+      chapter_id: 1,
+      title: `第一章知识点 ${idx + 1}`,
+      section: idx < 8 ? "1.1 基础概念" : "1.2 进阶操作",
+      brief: "",
+      question_count: 1,
+      sources: [],
+    }));
+    const ch2Points = Array.from({ length: 4 }, (_, idx) => ({
+      id: 200 + idx,
+      stable_id: `kp-2-${idx}`,
+      chapter_id: 2,
+      title: `第二章知识点 ${idx + 1}`,
+      section: "2.1 流程控制",
+      brief: "",
+      question_count: 1,
+      sources: [],
+    }));
+    const overview: KnowledgeOverview = {
+      chapters: [
+        { id: 1, stable_id: "ch-1", title: "第一章", order_index: 1, materials: [], points: ch1Points },
+        { id: 2, stable_id: "ch-2", title: "第二章", order_index: 2, materials: [], points: ch2Points },
+      ],
+    };
+    const root = buildKnowledgeTree(overview, "Python 课程", "all");
+    const scene = computeRadialScene(root, "all", [], false);
+    expect(scene).not.toBeNull();
+    const ring1 = scene!.rings.find((r) => r.depth === 1)?.nodes ?? [];
+    expect(ring1).toHaveLength(2);
+    expect(ring1[0].theta).toBeCloseTo(0, 5);
+    expect(ring1[1].theta).toBeCloseTo(Math.PI, 5);
+
+    const ch1Leaves = scene!.allNodes.filter((n) => n.groupId === ring1[0].id && n.node.kind === "point");
+    const ch2Leaves = scene!.allNodes.filter((n) => n.groupId === ring1[1].id && n.node.kind === "point");
+    expect(ch1Leaves).toHaveLength(16);
+    expect(ch2Leaves).toHaveLength(4);
+    // Chapter 1 strictly stays in right hemisphere (cos > 0), Chapter 2 strictly in left hemisphere (cos < 0)
+    expect(ch1Leaves.every((n) => Math.cos(n.theta) > 0)).toBe(true);
+    expect(ch2Leaves.every((n) => Math.cos(n.theta) < 0)).toBe(true);
   });
 });

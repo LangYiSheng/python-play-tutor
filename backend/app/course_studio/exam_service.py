@@ -474,7 +474,7 @@ def export_exam(
     course_id: int,
     exam_id: str,
     *,
-    kind: Literal["student_docx", "teacher_docx", "blueprint_xlsx", "xuexitong_xlsx", "xuexitong_txt", "zip"],
+    kind: Literal["student_docx", "teacher_docx", "blueprint_xlsx", "xuexitong_xlsx", "xuexitong_docx", "xuexitong_txt", "zip"],
     variant: Literal["A", "B"] = "A",
 ) -> tuple[bytes, str, str]:
     instance_id = teacher_instance_id(db, user, course_id)
@@ -492,6 +492,8 @@ def export_exam(
             return exams_engine.export_blueprint_xlsx(exam_dict), xlsx_mime, f"{base}-命题双向细目表.xlsx"
         if kind == "xuexitong_xlsx":
             return exams_engine.export_exam_xuexitong_xlsx(exam_dict, variant), xlsx_mime, f"{base}{v_tag}-学习通导入.xlsx"
+        if kind == "xuexitong_docx":
+            return exams_engine.export_exam_xuexitong_docx(exam_dict, variant), docx_mime, f"{base}{v_tag}-学习通智能导入.docx"
         if kind == "xuexitong_txt":
             return exams_engine.export_exam_xuexitong_txt(exam_dict, variant).encode("utf-8"), "text/plain; charset=utf-8", f"{base}{v_tag}-学习通智能导入.txt"
         return exams_engine.export_exam_zip(exam_dict), "application/zip", f"{base}-试卷包.zip"

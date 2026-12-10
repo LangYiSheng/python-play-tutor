@@ -12,10 +12,11 @@ import threading
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..course_scope import lock_course_content
-from ..models import Material, User
+from ..models import CourseInstance, Material, User
 from ..teacher_scope import require_scope, teacher_instance_id
 from . import audio, calibrate, config, defaults, digest, repository, service, tts, voices
 from . import client as model_client
@@ -25,12 +26,12 @@ from .models import NarrationJob
 from .request_contracts import AudioBatchInput, GenerateInput, PageGenerateInput, PipelineInput, RangeInput
 
 
-PIPELINE = ("digest", "calibrate", "apply", "script", "knowledge")
+PIPELINE = ("script", "knowledge")
 STAGE_LABELS = {
     "digest": "梳理文本",
     "calibrate": "整册校准",
     "apply": "应用修正",
-    "script": "生成讲解稿",
+    "script": "生成讲义",
     "knowledge": "抽取知识点",
 }
 _DEFAULT_AUDIO_WORKERS = 4
@@ -538,7 +539,53 @@ def run_pipeline(db: Session, material: Material, request: dict[str, Any]) -> No
         chain.pop(0)
         repository.set_chain(db, material.id, chain, chain[0] if chain else "done")
         db.commit()
-    repository.release(db, material.id, message="梳理、校准、讲解稿与知识点已完成", extra={"done": 1, "total": 1})
+    repository.release(db, material.id, message="讲义与知识点已生成", extra={"done": 1, "total": 1})
+
+
+def auto_enqueue_pipeline(db: Session, material_id: int) -> bool:
+    """Best-effort auto-enqueue direct script+knowledge generation right after upload parsing finishes."""
+    material = db.get(Material, material_id)
+    if material is None or material.status != "ready" or material.kind not in {"pdf", "presentation"}:
+        return False
+    instance_id = material.course_instance_id
+    if instance_id is None:
+        return False
+    pages = repository.page_map(material)
+    if not pages:
+        return False
+    if config.unavailable_reason(db) is not None:
+        return False
+    settings = config.settings(db)
+    if service.used_today(db, instance_id) >= settings["daily_pages"]:
+        return False
+    if repository.rows(db, material.id):
+        return False
+    existing_job = repository.job_of(db, material.id)
+    if existing_job is not None and existing_job.status == "running":
+        return False
+    requester_id = material.owner_id
+    if requester_id is None:
+        course = db.get(CourseInstance, instance_id)
+        requester_id = course.teacher_id if course is not None else None
+    requester = db.scalar(select(User).where(User.id == requester_id)) if requester_id is not None else None
+    if requester is None:
+        return False
+    try:
+        repository.enqueue(
+            db,
+            material,
+            "pipeline",
+            requester,
+            request={
+                "operation": "pipeline",
+                "body": {"first_page": 1, "last_page": max(pages)},
+                "chain": list(PIPELINE),
+                "only_pages": None,
+            },
+        )
+        return True
+    except HTTPException:
+        return False
 
 
 def synthesize_audio(

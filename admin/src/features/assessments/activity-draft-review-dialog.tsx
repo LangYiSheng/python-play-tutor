@@ -396,7 +396,6 @@ function DraftReviewBody({
               type="button"
               size="sm"
               disabled={selectedIds.length === 0 || busy}
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
               onClick={() => void batchApprove()}
             >
               <CheckCheck />

@@ -24,9 +24,9 @@ export function NarrationReview({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-6xl max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>课程生成 · {title}</DialogTitle>
+          <DialogTitle>讲义生成与审校 · {title}</DialogTitle>
           <DialogDescription>
-            一键完成原文整理、整册校准、讲解稿与知识点抽取；草稿需要老师逐页接受才会出现在学生端。
+            自动或一键生成逐页讲义与知识点；草稿经教师接受后才会出现在学生端。
           </DialogDescription>
         </DialogHeader>
         <NarrationWorkbench

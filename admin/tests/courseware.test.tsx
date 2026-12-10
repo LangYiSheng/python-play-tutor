@@ -51,8 +51,8 @@ it("graph editing reads the selected point and saves through the curriculum edit
   });
 });
 
-it("shows chapter-material tree, auto-collapses on PPT open, and edits digest text", async () => {
-  const savedContents: unknown[] = [];
+it("shows chapter-material tree, auto-collapses on PPT open, and edits script with read-only PPT source", async () => {
+  const savedScripts: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
@@ -60,9 +60,9 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
       expect(url.searchParams.has("size")).toBe(false);
       return json([deck]);
     }
-    if (url.pathname.endsWith("/narrations/1/content") && init?.method === "PUT") {
-      savedContents.push(JSON.parse(String(init.body)));
-      return json({ page_no: 1, title: "封面", topic: "导入", tags: ["变量"], text: "修订后的整理稿", source: "teacher" });
+    if (url.pathname.endsWith("/narrations/1") && init?.method === "PUT") {
+      savedScripts.push(JSON.parse(String(init.body)));
+      return json({ page_no: 1, text: "修订后的讲义正文", status: "draft" });
     }
     if (url.pathname.endsWith("/narrations")) {
       return json({
@@ -74,11 +74,23 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
             source_chars: 12,
             source_text: "Python 变量概念",
             raw_text: "Python 变量概念",
-            digest: { title: "封面", topic: "导入", tags: ["变量"], text: "Python 变量概念", status: "draft", source: "ai", image_state: "none", model: "m" },
-            narration: null,
+            digest: null,
+            narration: {
+              text: "原始讲义",
+              bridge_in: "",
+              target_seconds: 60,
+              status: "draft",
+              source: "ai_generated",
+              model: "m",
+              image_used: false,
+              anchors: [],
+              edited_by_teacher: false,
+              reviewed_at: null,
+              stale_reason: null,
+            },
           },
         ],
-        coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
+        coverage: { pages: 1, covered: 1, missing: 0, draft: 1, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
       });
     }
     if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
@@ -138,8 +150,9 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
   render(<CoursewarePage courseId={12} />);
   expect(await screen.findByRole("complementary", { name: "章节与资料目录" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "打开工作区" }));
-  expect(await screen.findByRole("tab", { name: "原文整理" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "口播与配音" })).toBeVisible();
+  expect(await screen.findByRole("tab", { name: "讲义与配音" })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "原文整理" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: /校准/ })).not.toBeInTheDocument();
   const knowledgeTab = screen.getByRole("tab", { name: /^知识点\s*1$/ });
   expect(knowledgeTab).toBeVisible();
   expect(knowledgeTab.textContent).not.toContain("（1）");
@@ -161,21 +174,29 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
   await user.click(screen.getByRole("button", { name: "收起章节目录" }));
   expect(screen.queryByRole("complementary", { name: "章节与资料目录" })).not.toBeInTheDocument();
 
-  // Teacher can directly edit and save the digest text in 原文整理
-  const digestBox = await screen.findByLabelText(/整理稿正文/);
-  await user.clear(digestBox);
-  await user.type(digestBox, "修订后的整理稿");
-  await user.click(screen.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(savedContents).toHaveLength(1));
-  expect(savedContents[0]).toMatchObject({ text: "修订后的整理稿" });
+  // Read-only PPT source is collapsed by default; no digest/tag inputs remain
+  expect(screen.queryByLabelText(/整理稿正文/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/标签/)).not.toBeInTheDocument();
+  const rawToggle = screen.getByRole("button", { name: /查看 PPT 原文/ });
+  expect(rawToggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(rawToggle);
+  expect(rawToggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Python 变量概念")).toBeVisible();
+
+  // Teacher can directly edit and save the lecture script
+  const scriptBox = await screen.findByLabelText("讲解稿");
+  await user.clear(scriptBox);
+  await user.type(scriptBox, "修订后的讲义正文");
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  await waitFor(() => expect(savedScripts).toHaveLength(1));
+  expect(savedScripts[0]).toEqual({ text: "修订后的讲义正文" });
 
   // Knowledge tab lists sections + clickable page jump back to slide
   await user.click(screen.getByRole("tab", { name: /^知识点\s*1$/ }));
   expect(await screen.findByText("理解变量绑定")).toBeVisible();
   await user.click(screen.getByRole("button", { name: /第 1 页/ }));
-  expect(await screen.findByLabelText(/整理稿正文/)).toBeVisible();
+  expect(await screen.findByLabelText("讲解稿")).toBeVisible();
 
-  await user.click(screen.getByRole("tab", { name: "口播与配音" }));
   expect(screen.queryByRole("button", { name: "测算节奏" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /展开配音与风格设置/ }));
   expect(await screen.findByRole("button", { name: "测算节奏" })).toBeVisible();

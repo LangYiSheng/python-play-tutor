@@ -807,10 +807,14 @@ def export_blueprint_xlsx(exam: dict[str, Any]) -> bytes:
 
 
 def export_exam_xuexitong_xlsx(exam: dict[str, Any], variant: str = "A") -> bytes:
-    """Export one exam variant to Xuexitong .xlsx."""
+    """Export one exam variant to Xuexitong .xlsx preserving paper question order."""
     key, v_obj = _variant_or_raise(exam, variant)
     suffix = f"-{v_obj.get('label') or f'{key}卷'}" if exam.get("abMode") else ""
-    return exercises_mod.export_xuexitong_xlsx(v_obj["questions"], catalog_name=f"{exam.get('title', '试卷')}{suffix}")
+    return exercises_mod.export_xuexitong_xlsx(
+        v_obj["questions"],
+        catalog_name=f"{exam.get('title', '试卷')}{suffix}",
+        preserve_order=True,
+    )
 
 
 export_xuexitong_paper_xlsx = export_exam_xuexitong_xlsx
@@ -819,10 +823,19 @@ export_xuexitong_paper_xlsx = export_exam_xuexitong_xlsx
 def export_exam_xuexitong_txt(exam: dict[str, Any], variant: str = "A") -> str:
     """Export one exam variant to Xuexitong smart-import .txt."""
     _, v_obj = _variant_or_raise(exam, variant)
-    return exercises_mod.export_xuexitong_txt(v_obj["questions"], preserve_order=True)
+    return exercises_mod.export_xuexitong_txt(v_obj["questions"], preserve_order=True, include_score=False)
 
 
 export_xuexitong_paper_txt = export_exam_xuexitong_txt
+
+
+def export_exam_xuexitong_docx(exam: dict[str, Any], variant: str = "A") -> bytes:
+    """Export one exam variant to Xuexitong Word smart-import .docx."""
+    _, v_obj = _variant_or_raise(exam, variant)
+    return exercises_mod.export_xuexitong_docx(v_obj["questions"], preserve_order=True, include_score=False)
+
+
+export_xuexitong_paper_docx = export_exam_xuexitong_docx
 
 
 def safe_exam_filename(title: str) -> str:
@@ -843,6 +856,7 @@ def export_exam_zip(exam: dict[str, Any]) -> bytes:
             zf.writestr(f"{base}{tag}-学生卷.docx", export_student_docx(exam, key))
             zf.writestr(f"{base}{tag}-答案解析卷.docx", export_teacher_docx(exam, key))
             zf.writestr(f"{base}{tag}-学习通导入.xlsx", export_exam_xuexitong_xlsx(exam, key))
+            zf.writestr(f"{base}{tag}-学习通智能导入.docx", export_exam_xuexitong_docx(exam, key))
             zf.writestr(f"{base}{tag}-学习通智能导入.txt", export_exam_xuexitong_txt(exam, key).encode("utf-8"))
         zf.writestr(f"{base}-命题双向细目表.xlsx", export_blueprint_xlsx(exam))
     return buf.getvalue()

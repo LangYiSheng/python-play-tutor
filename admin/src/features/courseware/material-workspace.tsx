@@ -93,7 +93,7 @@ export function MaterialWorkspace({
   onDelete: (m: Material) => void;
   onRetry?: (m: Material) => void;
 }) {
-  const [activeTab, setActiveTab] = useState("source");
+  const [activeTab, setActiveTab] = useState("script");
   const [jumpTarget, setJumpTarget] = useState<{ pageNo: number; seq: number } | null>(null);
   const [unavailablePageNotice, setUnavailablePageNotice] = useState("");
   const [expandVoiceToken, setExpandVoiceToken] = useState(0);
@@ -150,6 +150,10 @@ export function MaterialWorkspace({
       setExpandVoiceToken((n) => n + 1);
       return;
     }
+    if (target === "source") {
+      setActiveTab("script");
+      return;
+    }
     setActiveTab(target);
   }, []);
 
@@ -164,7 +168,7 @@ export function MaterialWorkspace({
     if (readyNarratable) {
       setUnavailablePageNotice("");
       setJumpTarget((prev) => ({ pageNo: requestedPage.pageNo, seq: (prev?.seq ?? 0) + 1 }));
-      setActiveTab("source");
+      setActiveTab("script");
       onConsumePageIntent?.(requestedPage.seq);
       return;
     }
@@ -178,7 +182,7 @@ export function MaterialWorkspace({
 
   function jumpToSlide(pageNo: number) {
     setJumpTarget((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
-    setActiveTab("source");
+    setActiveTab("script");
   }
 
   const handleOpenInsertedPage = useCallback((insertedPageId: number) => {
@@ -355,8 +359,7 @@ export function MaterialWorkspace({
           className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden"
         >
           <TabsList variant="line" aria-label="课件工作区" className="shrink-0">
-            <TabsTrigger value="source">原文整理</TabsTrigger>
-            <TabsTrigger value="script">口播与配音</TabsTrigger>
+            <TabsTrigger value="script">讲义与配音</TabsTrigger>
             <TabsTrigger value="inserted">
               <span>随堂练习</span>
               {insertedPages.length > 0 && (
@@ -383,9 +386,9 @@ export function MaterialWorkspace({
           </TabsList>
 
           <div
-            hidden={activeTab !== "source" && activeTab !== "script"}
+            hidden={activeTab !== "script"}
             className={
-              activeTab === "source" || activeTab === "script"
+              activeTab === "script"
                 ? "flex min-h-0 flex-1 flex-col overflow-hidden"
                 : "hidden"
             }
@@ -404,7 +407,7 @@ export function MaterialWorkspace({
               onOpenKnowledgeTab={() => setActiveTab("knowledge")}
               onKnowledgeUpdated={onKnowledgeUpdated}
               taskRevision={taskRevision}
-              mode={activeTab === "script" ? "script" : "source"}
+              mode="script"
             />
           </div>
 
@@ -471,8 +474,8 @@ export function MaterialWorkspace({
           {narratable && (
             <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
               {material.status === "failed"
-                ? "资料转换失败，请检查错误或重新上传后再进行原文整理与口播制作。"
-                : "资料正在转换处理中，就绪后将开放原文整理与口播配音工作区。"}
+                ? "资料转换失败，请检查错误或重新上传后再生成讲义与配音。"
+                : "资料正在转换处理中，就绪后将自动生成讲义并开放审校与配音工作区。"}
             </p>
           )}
           {settingsPane}

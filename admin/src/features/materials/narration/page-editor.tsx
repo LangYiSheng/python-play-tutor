@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -7,7 +7,9 @@ import { useDraft } from "@/lib/drafts";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   ChevronRight,
+  FileText,
   Play,
   Save,
   Sparkles,
@@ -51,6 +53,7 @@ export function NarrationPageEditor({
     next,
   } = review;
   const { clip, audioLoading, loadPageAudio, invalidateAudio } = media;
+  const [rawOpen, setRawOpen] = useState(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   useDraft(anyDirty);
   useEffect(() => {
@@ -350,6 +353,38 @@ export function NarrationPageEditor({
         <p className="hint">
           音频只对已接受的讲解生成；改稿后旧录音会失效，需要重新合成。
         </p>
+      </section>
+      <section className="rounded border bg-muted/15 text-xs">
+        <button
+          type="button"
+          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-medium text-foreground/85 hover:bg-muted/35 select-none"
+          aria-expanded={rawOpen}
+          onClick={() => setRawOpen((prev) => !prev)}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <FileText size={13} className="shrink-0 text-muted-foreground" />
+            <span>查看 PPT 原文</span>
+            <span className="font-normal text-muted-foreground tabular-nums">
+              （{page.source_chars} 字）
+            </span>
+          </span>
+          <ChevronDown
+            size={13}
+            className={`shrink-0 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              rawOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+        {rawOpen && (
+          <div className="border-t px-3 py-2">
+            <div
+              aria-label="本页 PPT 原文"
+              className="max-h-44 overflow-y-auto overscroll-contain rounded border bg-background p-2 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap break-words [scrollbar-width:thin]"
+            >
+              {page.raw_text || page.source_text || "本页无文本层，生成讲义时将自动识别页面图像"}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

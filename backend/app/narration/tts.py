@@ -13,9 +13,12 @@ Weights for a self-hosted engine are fetched outside the image; nothing is baked
 """
 
 import base64
+import ipaddress
 import random
+import socket
 import time
 from typing import cast
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
@@ -30,6 +33,8 @@ DASHSCOPE_SAMPLE_RATE = 24000
 MAX_TTS_RETRIES = 3
 TTS_RETRY_DELAYS = (0.8, 1.8, 3.2)
 NO_RETRY_TRANSPORT = (httpx.LocalProtocolError, httpx.UnsupportedProtocol, httpx.InvalidURL)
+MAX_AUDIO_DOWNLOAD_BYTES = 32 * 1024 * 1024
+MAX_AUDIO_REDIRECTS = 3
 
 
 def _sleep(seconds: float) -> None:
@@ -194,6 +199,56 @@ def synthesize(text: str, *, settings_override: SpeechSettings | None = None) ->
     return audio
 
 
+def _is_non_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_audio_download_url(url: str) -> str:
+    """Validate DashScope-returned audio URLs against SSRF (HTTPS-only, no userinfo, no private/loopback hosts)."""
+    raw = str(url or "").strip()
+    if not raw:
+        raise SpeechFailed("语音合成没有返回音频")
+    try:
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower()
+        _ = parts.port
+    except ValueError as exc:
+        raise SpeechFailed("语音合成返回的音频地址格式无效") from exc
+    if scheme != "https" or not host or parts.username or parts.password:
+        raise SpeechFailed("语音合成返回的音频地址不安全")
+    if host == "localhost" or host.endswith(".localhost"):
+        raise SpeechFailed("语音合成返回的音频地址不允许指向本机或内网")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if _is_non_public_ip(ip_obj):
+            raise SpeechFailed("语音合成返回的音频地址不允许指向本机或内网")
+        return raw
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return raw
+    for info in infos:
+        addr = info[4][0]
+        try:
+            resolved = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if _is_non_public_ip(resolved):
+            raise SpeechFailed("语音合成返回的音频地址解析为内网或回环地址，已拦截")
+    return raw
+
+
 def _dashscope_audio(config: SpeechSettings, response: httpx.Response) -> bytes:
     """阿里百炼非流式返回 JSON：优先 base64 数据，否则下载 24 小时有效的音频 URL。"""
     try:
@@ -208,18 +263,38 @@ def _dashscope_audio(config: SpeechSettings, response: httpx.Response) -> bytes:
             audio = base64.b64decode(data)
         except (ValueError, TypeError) as exc:
             raise SpeechFailed("语音合成返回的音频数据无法解码") from exc
+        if len(audio) > MAX_AUDIO_DOWNLOAD_BYTES:
+            raise SpeechFailed("语音合成返回的音频体积过大")
     else:
-        url = str(audio_info.get("url") or "").strip()
-        if not url:
-            raise SpeechFailed("语音合成没有返回音频")
+        url = _validate_audio_download_url(str(audio_info.get("url") or "").strip())
+        audio = b""
         try:
-            with httpx.Client(timeout=config["timeout"]) as client:
-                download = client.get(url)
+            with httpx.Client(timeout=config["timeout"], follow_redirects=False) as client:
+                current_url = url
+                for _hop in range(MAX_AUDIO_REDIRECTS + 1):
+                    _validate_audio_download_url(current_url)
+                    download = client.get(current_url)
+                    if download.status_code in {301, 302, 303, 307, 308}:
+                        headers = getattr(download, "headers", None) or {}
+                        location = str(headers.get("location") or headers.get("Location") or "").strip()
+                        if not location:
+                            raise SpeechFailed(f"语音合成音频下载失败（{download.status_code}）")
+                        current_url = urljoin(current_url, location)
+                        continue
+                    if download.status_code != 200:
+                        raise SpeechFailed(f"语音合成音频下载失败（{download.status_code}）")
+                    headers = getattr(download, "headers", None) or {}
+                    declared = str(headers.get("content-length") or headers.get("Content-Length") or "").strip()
+                    if declared.isdigit() and int(declared) > MAX_AUDIO_DOWNLOAD_BYTES:
+                        raise SpeechFailed("语音合成返回的音频体积过大")
+                    audio = download.content
+                    if len(audio) > MAX_AUDIO_DOWNLOAD_BYTES:
+                        raise SpeechFailed("语音合成返回的音频体积过大")
+                    break
+                else:
+                    raise SpeechFailed("语音合成音频下载重定向次数过多")
         except httpx.HTTPError as exc:
             raise SpeechFailed(f"语音合成音频下载{transport_reason(exc)}") from exc
-        if download.status_code != 200:
-            raise SpeechFailed(f"语音合成音频下载失败（{download.status_code}）")
-        audio = download.content
     if len(audio) < 512:
         raise SpeechFailed("语音合成返回的音频为空或过短")
     return audio

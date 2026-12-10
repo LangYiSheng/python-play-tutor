@@ -59,8 +59,7 @@ vi.mock("../src/features/courseware/courseware-page", async () => {
   return { CoursewarePage: () => { useDraft(true); return <input aria-label="未保存资料" defaultValue="保留草稿" />; } };
 });
 vi.mock("../src/features/content-workspace/knowledge-graph", () => ({
-  KnowledgeGraph: ({ courseId, initialReview }: { courseId: number; initialReview?: { materialId?: number } }) =>
-    <><h1>图谱课程 {courseId}</h1>{initialReview && <aside aria-label="待审批">{initialReview.materialId ?? "全部课件"}</aside>}</>,
+  KnowledgeGraph: ({ courseId }: { courseId: number }) => <h1>图谱课程 {courseId}</h1>,
 }));
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
 const isClassroomsUrl = (url: string) => new URL(url, location.origin).pathname.endsWith("/classrooms");
@@ -76,15 +75,16 @@ afterEach(() => {
   setToken(null);
   history.replaceState({}, "", "/");
 });
-it("带课程 ID 的审核链接在刷新后仍定位到原资料", async () => {
+it("旧审核链接带资料 ID 刷新后重定向到课件工作区并保留资料定位", async () => {
   setToken("teacher-session");
   history.replaceState({}, "", "/teacher/content-review?course=10&material_id=16");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/auth/me")
     ? {id: 81, name: "教师", role: "teacher"} : url.endsWith("/teacher/courses") ? [{id: 10, name: "课程甲"}] : [])));
   render(<App/>);
-  expect(await screen.findByRole("heading", {name: "图谱课程 10"})).toBeVisible();
-  expect(location.pathname).toBe("/teacher/content-graph");
-  expect(screen.getByLabelText("待审批")).toHaveTextContent("16");
+  expect(await screen.findByLabelText("未保存资料")).toBeVisible();
+  expect(location.pathname).toBe("/teacher/courseware");
+  expect(new URLSearchParams(location.search).get("course")).toBe("10");
+  expect(new URLSearchParams(location.search).get("material")).toBe("16");
   expect(screen.queryByLabelText("当前班级")).not.toBeInTheDocument();
 });
 it("cancelling draft discard prevents class creation and keeps the current class and draft", async () => {

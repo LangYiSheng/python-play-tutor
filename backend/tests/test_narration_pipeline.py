@@ -1,4 +1,4 @@
-"""一键链：梳理 → 校准 → 应用 → 讲解稿 → 抽取知识点；失败停在该段，重试从断点继续。"""
+"""一键生成讲义流水线：生成讲义 → 抽取知识点；支持纯图页多模态直出与上传自动触发。"""
 from collections.abc import Callable
 from typing import Any
 
@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.course_studio import adapter as studio_adapter
 from app.models import KnowledgePoint, MaterialChapter
 from app.narration import client as model_client
+from app.narration import render as narration_render
 from app.narration import repository, task_commands
 
 from test_narration import material_fixture, url
@@ -18,12 +20,13 @@ from test_narration import material_fixture, url
 def authoring_key(monkeypatch):
     monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
     monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "deepseek-flash")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_VISION_MODEL", "qwen-vl-test")
     monkeypatch.setenv("REBORN_AUTHORING_AI_EFFORT", "none")
     monkeypatch.setenv("REBORN_AUTHORING_AI_MAX_TOKENS", "8000")
 
 
 def fake_chat(monkeypatch, failing: dict[str, bool]):
-    calls = {"digest": 0, "calibrate": 0, "script": 0, "knowledge": 0}
+    calls: dict[str, Any] = {"digest": 0, "calibrate": 0, "script": 0, "knowledge": 0, "script_calls": []}
 
     def chat(messages, *, settings, model, **kwargs):
         system = messages[0]["content"]
@@ -62,6 +65,7 @@ def fake_chat(monkeypatch, failing: dict[str, bool]):
                 "model": model,
             }
         calls["script"] += 1
+        calls["script_calls"].append({"model": model, "user": messages[1]["content"]})
         if failing.get("script"):
             raise model_client.ModelFailed("讲稿生成失败")
         pages = [{"page_no": 1, "text": "这一页讲变量。", "anchors": ["变量"]},
@@ -72,25 +76,23 @@ def fake_chat(monkeypatch, failing: dict[str, bool]):
     return calls
 
 
-def test_pipeline_runs_every_stage_and_writes_digest_script_and_knowledge(client, db, classroom, teacher, run_jobs, monkeypatch):
+def test_pipeline_runs_script_and_knowledge_without_digest_or_calibrate(client, db, classroom, teacher, run_jobs, monkeypatch):
     calls = fake_chat(monkeypatch, {})
-    material = material_fixture(db, classroom, ["原始文本抬", "第二页原文"])
+    material = material_fixture(db, classroom, ["这一页讲变量概念", "第二页讲变量赋值"])
     db.commit()
 
     response = client.post(url(classroom, material, "/pipeline"), headers=teacher["headers"])
     assert response.status_code == 202, response.text
-    assert response.json()["job"]["chain"] == ["digest", "calibrate", "apply", "script", "knowledge"]
+    assert response.json()["job"]["chain"] == ["script", "knowledge"]
     run_jobs()
 
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
     assert job.progress["chain"] == []
-    content = repository.content_row(db, material.id, 1)
-    assert content.text == "模型修正后的第一页" and content.tags == ["变量"]
-    assert "变量" in repository.tag_map(db, material.course_instance_id)
+    assert repository.content_row(db, material.id, 1) is None
     row = repository.row(db, material.id, 1)
-    assert row.status == "draft" and row.text == "这一页讲变量。"
-    assert calls == {"digest": 1, "calibrate": 1, "script": 1, "knowledge": 1}
+    assert row is not None and row.status == "draft" and row.text == "这一页讲变量。"
+    assert (calls["digest"], calls["calibrate"], calls["script"], calls["knowledge"]) == (0, 0, 1, 1)
 
     kps = list(db.scalars(select(KnowledgePoint).where(KnowledgePoint.course_instance_id == material.course_instance_id)))
     titles = {kp.title for kp in kps}
@@ -100,21 +102,21 @@ def test_pipeline_runs_every_stage_and_writes_digest_script_and_knowledge(client
     assert src == {"material_stable_id": material.stable_id, "pages": [1]}
 
 
-def test_pipeline_failure_stops_there_and_retry_resumes(client, db, classroom, teacher, run_jobs, monkeypatch):
-    failing = {"digest": True}
+def test_pipeline_failure_stops_at_script_and_retry_resumes(client, db, classroom, teacher, run_jobs, monkeypatch):
+    failing = {"script": True}
     calls = fake_chat(monkeypatch, failing)
-    material = material_fixture(db, classroom, ["原始文本抬", "第二页原文"])
+    material = material_fixture(db, classroom, ["第一页变量原文", "第二页赋值原文"])
     db.commit()
 
     response = client.post(url(classroom, material, "/pipeline"), headers=teacher["headers"])
     assert response.status_code == 202, response.text
     run_jobs()
     job = repository.job_of(db, material.id)
-    assert job.status == "failed" and job.progress["failed_stage"] == "digest"
-    assert job.progress["chain"] == ["digest", "calibrate", "apply", "script", "knowledge"]
-    assert calls["calibrate"] == 0 and calls["script"] == 0 and calls["knowledge"] == 0
+    assert job.status == "failed" and job.progress["failed_stage"] == "script"
+    assert job.progress["chain"] == ["script", "knowledge"]
+    assert calls["digest"] == 0 and calls["calibrate"] == 0 and calls["knowledge"] == 0
 
-    failing["digest"] = False
+    failing["script"] = False
     retry = client.post(f"/api/teacher/courses/{classroom['course_id']}/synthesis/{material.id}/retry",
                         json={"expected_started_at": job.started_at.isoformat()}, headers=teacher["headers"])
     assert retry.status_code == 200, retry.text
@@ -123,14 +125,13 @@ def test_pipeline_failure_stops_there_and_retry_resumes(client, db, classroom, t
 
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
-    assert calls == {"digest": 2, "calibrate": 1, "script": 1, "knowledge": 1}
-    assert repository.content_row(db, material.id, 1).text == "模型修正后的第一页"
+    assert (calls["digest"], calls["calibrate"], calls["script"], calls["knowledge"]) == (0, 0, 2, 1)
     assert repository.row(db, material.id, 1).status == "draft"
 
 
 def test_pipeline_skips_knowledge_when_material_has_no_chapter(client, db, classroom, teacher, run_jobs, monkeypatch):
     calls = fake_chat(monkeypatch, {})
-    material = material_fixture(db, classroom, ["原始文本抬", "第二页原文"])
+    material = material_fixture(db, classroom, ["第一页变量原文", "第二页赋值原文"])
     db.execute(delete(MaterialChapter).where(MaterialChapter.material_id == material.id))
     db.commit()
 
@@ -140,13 +141,13 @@ def test_pipeline_skips_knowledge_when_material_has_no_chapter(client, db, class
 
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
-    assert calls == {"digest": 1, "calibrate": 1, "script": 1, "knowledge": 0}
+    assert (calls["digest"], calls["calibrate"], calls["script"], calls["knowledge"]) == (0, 0, 1, 0)
 
 
 def test_pipeline_knowledge_failure_retries_only_knowledge_stage(client, db, classroom, teacher, run_jobs, monkeypatch):
     failing = {"knowledge": True}
     calls = fake_chat(monkeypatch, failing)
-    material = material_fixture(db, classroom, ["原始文本抬", "第二页原文"])
+    material = material_fixture(db, classroom, ["第一页变量原文", "第二页赋值原文"])
     db.commit()
 
     assert client.post(url(classroom, material, "/pipeline"), headers=teacher["headers"]).status_code == 202
@@ -163,7 +164,7 @@ def test_pipeline_knowledge_failure_retries_only_knowledge_stage(client, db, cla
 
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
-    assert calls == {"digest": 1, "calibrate": 1, "script": 1, "knowledge": 2}
+    assert (calls["digest"], calls["calibrate"], calls["script"], calls["knowledge"]) == (0, 0, 1, 2)
 
 
 def test_pipeline_retry_after_queued_cancel_keeps_remaining_stages(
@@ -172,7 +173,7 @@ def test_pipeline_retry_after_queued_cancel_keeps_remaining_stages(
 ) -> None:
     failing = {"script": True}
     calls = fake_chat(monkeypatch, failing)
-    material = material_fixture(db, classroom, ["原始文本", "第二页原文"])
+    material = material_fixture(db, classroom, ["第一页变量原文", "第二页赋值原文"])
     db.commit()
     headers = teacher["headers"]
     path = f"/api/teacher/courses/{classroom['course_id']}/synthesis/{material.id}"
@@ -190,10 +191,6 @@ def test_pipeline_retry_after_queued_cancel_keeps_remaining_stages(
     job = repository.job_of(db, material.id)
     assert "chain" not in job.progress and job.progress["request"]["chain"] == ["script", "knowledge"]
 
-    def unexpected_apply(*args: Any, **kwargs: Any) -> None:
-        pytest.fail("续跑不能再次应用校准结果")
-
-    monkeypatch.setattr(task_commands, "_apply_latest", unexpected_apply)
     failing["script"] = False
     retry = client.post(path + "/retry", json={"expected_started_at": cancelled.json()["started_at"]}, headers=headers)
     assert retry.status_code == 200 and retry.json()["stages"] == ["script", "knowledge"], retry.text
@@ -201,4 +198,66 @@ def test_pipeline_retry_after_queued_cancel_keeps_remaining_stages(
     run_jobs()
     job = repository.job_of(db, material.id)
     assert job.status == "done", job.message
-    assert calls == {"digest": 1, "calibrate": 1, "script": 2, "knowledge": 1}
+    assert (calls["digest"], calls["calibrate"], calls["script"], calls["knowledge"]) == (0, 0, 2, 1)
+
+
+def test_pure_image_slide_uses_vision_model_and_feeds_downstream_adapter(
+    client: TestClient, db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    run_jobs: Callable[[], None], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = fake_chat(monkeypatch, {})
+    material = material_fixture(db, classroom, ["", "第二页讲变量赋值与类型" * 12])
+    material.content = {**material.content, "preview_key": "previews/demo.pdf"}
+    db.commit()
+
+    monkeypatch.setattr(narration_render, "render_page", lambda _mat, pno: b"\xff\xd8\xff\xe0fake-jpeg" if pno == 1 else None)
+
+    response = client.post(url(classroom, material, "/pipeline"), headers=teacher["headers"])
+    assert response.status_code == 202, response.text
+    run_jobs()
+
+    job = repository.job_of(db, material.id)
+    assert job.status == "done", job.message
+    assert calls["script"] == 1
+    script_call = calls["script_calls"][0]
+    assert script_call["model"] == "qwen-vl-test"
+    assert isinstance(script_call["user"], list)
+    assert any(part.get("type") == "image_url" for part in script_call["user"])
+
+    row1 = repository.row(db, material.id, 1)
+    assert row1 is not None and row1.image_used is True and row1.text == "这一页讲变量。"
+    assert row1.anchors == ["变量"]
+
+    # Scheme A: downstream consumers (knowledge extraction & exercise generation) see generated script on pure-image pages.
+    studio_pages = studio_adapter.material_pages(db, material)
+    assert studio_pages[0]["text"] == "这一页讲变量。"
+    assert "第二页讲变量赋值与类型" in studio_pages[1]["text"]
+
+
+def test_auto_enqueue_pipeline_runs_once_and_skips_when_already_covered_or_unconfigured(
+    db: Session, classroom: dict[str, Any], teacher: dict[str, Any],
+    run_jobs: Callable[[], None], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = fake_chat(monkeypatch, {})
+    material = material_fixture(db, classroom, ["第一页变量原文", "第二页赋值原文"])
+    db.commit()
+
+    assert task_commands.auto_enqueue_pipeline(db, material.id) is True
+    job = repository.job_of(db, material.id)
+    assert job is not None and job.kind == "pipeline"
+    assert job.progress["request"]["chain"] == ["script", "knowledge"]
+
+    # Idempotent while already queued/running.
+    assert task_commands.auto_enqueue_pipeline(db, material.id) is False
+    run_jobs()
+
+    assert (calls["script"], calls["knowledge"]) == (1, 1)
+    assert repository.row(db, material.id, 1) is not None
+    # Skips once narrations already exist.
+    assert task_commands.auto_enqueue_pipeline(db, material.id) is False
+
+    # Skips cleanly when authoring AI key is unconfigured.
+    monkeypatch.delenv("REBORN_AUTHORING_AI_API_KEY", raising=False)
+    fresh = material_fixture(db, classroom, ["另一份课件"])
+    db.commit()
+    assert task_commands.auto_enqueue_pipeline(db, fresh.id) is False

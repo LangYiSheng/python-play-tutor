@@ -1,6 +1,7 @@
 import { toast } from "@/components/ui/toast";
 import { formatAmendmentSummary } from "@/features/activities/use-editor";
 import { api, errorMessage, scoped } from "@/lib/api";
+import { courseStudioApi } from "@/lib/course-studio-api";
 import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
 import type { AssessmentAmendmentSummary, Question } from "@/lib/types";
@@ -18,6 +19,12 @@ import { isInteractiveValue } from "../../../../shared/interactiveValues";
 import { validateInteractiveSource } from "./validate-interactive";
 
 const emptyInteractiveSource = { html: "", css: "", js: "" };
+const AI_EDITABLE_KINDS = new Set<Question["kind"]>([
+  "single_choice",
+  "multiple_choice",
+  "boolean",
+  "fill",
+]);
 
 function deriveTitle(promptText: string): string {
   const first = promptText.trim().split(/\r?\n/)[0]?.trim() ?? "";
@@ -53,10 +60,19 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [error, setError] = useState(""),
     [savedWarning, setSavedWarning] = useState(""),
     [busy, setBusy] = useState(false),
+    [aiInstruction, setAiInstruction] = useState(""),
+    [aiBusy, setAiBusy] = useState(false),
     [dirty, setDirty] = useState(false);
   useDraft(open && dirty);
   const activeSave = useRef<AbortController | null>(null);
-  useEffect(() => () => activeSave.current?.abort(), [courseId]);
+  const aiEpoch = useRef(0);
+  useEffect(() => {
+    const epochRef = aiEpoch;
+    return () => {
+      activeSave.current?.abort();
+      epochRef.current += 1;
+    };
+  }, [courseId]);
 
   function edit(q: Question | null) {
     if (activeSave.current) return;
@@ -130,8 +146,71 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     );
     setError("");
     setSavedWarning("");
+    setAiInstruction("");
+    setAiBusy(false);
+    aiEpoch.current += 1;
     setDirty(false);
     setOpen(true);
+  }
+
+  const canAiEdit = Boolean(editing && editing.kind === kind && AI_EDITABLE_KINDS.has(kind));
+
+  async function runAiEdit(): Promise<boolean> {
+    if (!editing || !canAiEdit || busy || aiBusy) return false;
+    const instruction = aiInstruction.trim();
+    if (!instruction) {
+      setError("请输入 AI 修改要求。");
+      return false;
+    }
+    const epoch = ++aiEpoch.current;
+    setError("");
+    setAiBusy(true);
+    try {
+      const serialized = questionEditors[kind].serialize({
+        answer,
+        options,
+        hints,
+        starterCode,
+        referenceSolution,
+        codingType,
+        samples,
+        cases,
+        editing,
+        interactive,
+      });
+      const res = await courseStudioApi.aiEditQuestion(courseId, editing.id, {
+        instruction,
+        current: {
+          prompt,
+          options: Array.isArray(serialized.options) ? serialized.options : options,
+          answer: serialized.answer,
+          explanation,
+          difficulty,
+        },
+      });
+      if (aiEpoch.current !== epoch) return false;
+      setPrompt(res.prompt);
+      if (!titleTouched) {
+        setTitle(res.title || deriveTitle(res.prompt));
+      }
+      if (kind === "single_choice" || kind === "multiple_choice") {
+        setOptions(res.options.length ? res.options : ["", ""]);
+      }
+      setAnswer(questionEditors[kind].restore(res.answer));
+      setExplanation(res.explanation);
+      if (["易", "中", "难"].includes(res.difficulty)) {
+        setDifficulty(res.difficulty);
+      }
+      setAiInstruction("");
+      setDirty(true);
+      toast.add({ title: "AI 已生成修改，请核对后保存", type: "success" });
+      return true;
+    } catch (e) {
+      if (aiEpoch.current === epoch) setError(errorMessage(e));
+      return false;
+    } finally {
+      if (aiEpoch.current === epoch) setAiBusy(false);
+    }
   }
 
   async function commitSave(
@@ -332,6 +411,11 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setError,
     busy,
     setBusy,
+    aiInstruction,
+    setAiInstruction,
+    aiBusy,
+    canAiEdit,
+    runAiEdit,
     dirty,
     setDirty,
     edit,

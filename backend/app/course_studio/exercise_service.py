@@ -28,6 +28,7 @@ from . import adapter, exercise_store, jobs
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
 from .engine import knowledge as knowledge_engine
+from .engine import llm as llm_engine
 from .models import CourseStudioJob
 
 
@@ -472,11 +473,11 @@ def export_exercises(
     user: User,
     course_id: int,
     *,
-    fmt: Literal["xuexitong_xlsx", "xuexitong_txt", "xlsx"],
+    fmt: Literal["xuexitong_xlsx", "xuexitong_txt", "xuexitong_docx", "xlsx"],
     chapter_id: int | None = None,
     status: Literal["all", "ready", "draft"] = "all",
 ) -> tuple[bytes, str, str]:
-    """Export objective questions as Xuexitong XLSX/TXT or readable XLSX."""
+    """Export objective questions as Xuexitong XLSX/DOCX/TXT or readable XLSX."""
     items, _, catalog_name = _collect_exportable_questions(db, user, course_id, chapter_id=chapter_id, status=status)
     if not items:
         raise HTTPException(409, "当前筛选条件下没有可导出的客观题")
@@ -485,6 +486,12 @@ def export_exercises(
             exercises_engine.export_xuexitong_xlsx(items, catalog_name=catalog_name),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             f"{catalog_name}-学习通题库导入.xlsx",
+        )
+    if fmt == "xuexitong_docx":
+        return (
+            exercises_engine.export_xuexitong_docx(items),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            f"{catalog_name}-学习通智能导入.docx",
         )
     if fmt == "xuexitong_txt":
         return (
@@ -497,6 +504,163 @@ def export_exercises(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         f"{catalog_name}-客观题汇总.xlsx",
     )
+
+
+def _overlay_current_editor_state(
+    stored: dict[str, Any],
+    reborn_kind: str,
+    current: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge unsaved editor fields (in Reborn Question shape) into a studio question dict."""
+    if not current:
+        return stored
+    merged = dict(stored)
+    cur_prompt = str(current.get("prompt") or "").strip()
+    if cur_prompt:
+        merged["question"] = cur_prompt
+    cur_exp = str(current.get("explanation") or "").strip()
+    if cur_exp:
+        merged["explanation"] = cur_exp
+    cur_diff = str(current.get("difficulty") or "").strip()
+    if cur_diff in {"易", "中", "难"}:
+        merged["difficulty"] = cur_diff
+
+    raw_opts = current.get("options")
+    opts_list = [str(o).strip() for o in raw_opts if str(o).strip()] if isinstance(raw_opts, list) else []
+    raw_ans = current.get("answer")
+    if reborn_kind in {"single_choice", "multiple_choice"}:
+        if opts_list:
+            merged["options"] = {chr(97 + idx): val for idx, val in enumerate(opts_list[:8])}
+        opt_map: dict[str, str] = merged.get("options") if isinstance(merged.get("options"), dict) else {}
+        if reborn_kind == "single_choice" and isinstance(raw_ans, str) and raw_ans.strip():
+            ans_str = raw_ans.strip()
+            matched = next((k for k, v in opt_map.items() if v == ans_str), "")
+            if not matched and len(ans_str) == 1 and ans_str.lower() in opt_map:
+                matched = ans_str.lower()
+            if matched:
+                merged["answer"] = matched
+        elif reborn_kind == "multiple_choice" and isinstance(raw_ans, list):
+            selected: list[str] = []
+            for item in raw_ans:
+                s = str(item).strip()
+                k = next((key for key, val in opt_map.items() if val == s), "")
+                if not k and len(s) == 1 and s.lower() in opt_map:
+                    k = s.lower()
+                if k and k not in selected:
+                    selected.append(k)
+            if selected:
+                merged["answer"] = sorted(selected)
+    elif reborn_kind == "boolean":
+        if raw_ans is True or str(raw_ans).strip().lower() == "true":
+            merged["answer"] = "a"
+        elif raw_ans is False or str(raw_ans).strip().lower() == "false":
+            merged["answer"] = "b"
+    elif reborn_kind == "fill":
+        if isinstance(raw_ans, list):
+            cleaned = [str(x).strip() for x in raw_ans if str(x).strip()]
+            if cleaned:
+                merged["answer"] = [" / ".join(cleaned)]
+        elif isinstance(raw_ans, str) and raw_ans.strip():
+            merged["answer"] = [raw_ans.strip()]
+    return merged
+
+
+def ai_edit_question(
+    db: Session,
+    user: User,
+    course_id: int,
+    question_id: str,
+    *,
+    instruction: str,
+    current: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Revise one existing objective question with AI and return draft fields without mutating DB."""
+    course = own_course(db, user, course_id, exclusive=True)
+    instance_id = course.id
+    reason = adapter.authoring_unavailable_reason(db)
+    if reason:
+        raise HTTPException(409, reason)
+
+    question = db.scalar(
+        adapter.visible_query(Question, instance_id, user).where(
+            (Question.id == question_id) | (Question.stable_id == question_id)
+        )
+    )
+    if question is None:
+        raise HTTPException(404, "未找到该题目")
+    if question.kind not in exercise_store.REBORN_TO_STUDIO:
+        raise HTTPException(422, "目前仅支持对单选、多选、判断、填空题进行 AI 修改")
+
+    secret = db.get(QuestionSecret, question.id)
+    kp_titles = list(
+        db.scalars(
+            select(KnowledgePoint.title)
+            .join(QuestionKnowledgePoint, QuestionKnowledgePoint.knowledge_point_id == KnowledgePoint.id)
+            .where(QuestionKnowledgePoint.question_id == question.id)
+        )
+    )
+    stored_studio = exercise_store.reborn_question_to_studio(
+        question,
+        secret,
+        chapter_label="",
+        point_titles=[t for t in kp_titles if t],
+    )
+    if stored_studio is None:
+        raise HTTPException(422, "目前仅支持对单选、多选、判断、填空题进行 AI 修改")
+
+    cur_studio = _overlay_current_editor_state(stored_studio, question.kind, current)
+
+    page_text = ""
+    valid_pages: set[int] = set()
+    source = question.source if isinstance(question.source, dict) else {}
+    mat_id = source.get("material_id")
+    page_no = source.get("page_no")
+    if isinstance(mat_id, int):
+        mat = db.scalar(
+            adapter.visible_query(Material, instance_id, user).where(Material.id == mat_id)
+        )
+        if mat is not None:
+            pages = [p for p in adapter.material_pages(db, mat) if str(p.get("text") or "").strip()]
+            valid_pages = {int(p["page_no"]) for p in pages}
+            if isinstance(page_no, int):
+                page_text = next((str(p["text"]) for p in pages if int(p["page_no"]) == page_no), "")
+            if not page_text and pages:
+                page_text = str(pages[0]["text"])
+
+    llm = adapter.build_llm_client(db)
+    try:
+        normalized = exercises_engine.ai_edit_objective_question(
+            cur_studio,
+            instruction,
+            llm,
+            page_text=page_text,
+            valid_pages=valid_pages,
+        )
+    except llm_engine.LLMUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except llm_engine.LLMFailed as exc:
+        raise HTTPException(502, f"AI 改题调用失败：{exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    converted = exercise_store.convert_generated_to_reborn(
+        normalized,
+        stable_id=question.stable_id or question.id,
+        chapter_id=0,
+        knowledge_point_ids=[],
+        source={},
+    )
+    if converted is None:
+        raise HTTPException(422, "AI 改写结果与当前题型不兼容，请重试")
+
+    return {
+        "prompt": converted["prompt"],
+        "title": str(normalized.get("title") or "").strip(),
+        "options": list(converted["options"]),
+        "answer": converted["answer"],
+        "explanation": str(normalized.get("explanation") or "").strip(),
+        "difficulty": str(normalized.get("difficulty") or cur_studio.get("difficulty") or "").strip(),
+    }
 
 
 def coding_sandbox_unavailable_reason() -> str | None:

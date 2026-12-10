@@ -182,7 +182,7 @@ export function KnowledgeExtractDialog({
                   </div>
                 )}
                 <p className="hint">
-                  若课件已执行「一键梳理文本」，将优先基于整理稿抽取，准确率更高。
+                  纯图片或少字页面在生成讲义后，知识点抽取将自动结合讲义内容补全。
                 </p>
               </div>
             </>

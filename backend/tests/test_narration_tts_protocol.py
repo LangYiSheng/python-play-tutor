@@ -342,3 +342,101 @@ def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monke
         settings_override={**base, "model": "qwen-audio-3.1-tts-flash", "instruction": "   "},
     )
     assert "instruction" not in posts[-1]["input"]
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://oss.example/audio.wav",
+        "https://127.0.0.1/audio.wav",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.5/audio.wav",
+        "https://localhost/audio.wav",
+        "https://user:pass@oss.example/audio.wav",
+        "file:///etc/passwd",
+    ],
+)
+def test_dashscope_audio_download_blocks_ssrf_urls(monkeypatch, bad_url):
+    get_called = False
+
+    class FakeResponse:
+        status_code = 200
+        content = b""
+
+        def json(self):
+            return {"output": {"audio": {"data": "", "url": bad_url}}}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            return FakeResponse()
+
+        def get(self, url):
+            nonlocal get_called
+            get_called = True
+            return FakeResponse()
+
+    monkeypatch.setattr(tts.httpx, "Client", FakeClient)
+    base = {
+        "protocol": "dashscope",
+        "base_url": "https://workspace.cn-beijing.maas.aliyuncs.com",
+        "api_key": "k",
+        "model": "qwen-audio-3.1-tts-flash",
+        "voice": "longshu_v3.1",
+        "format": "wav",
+        "speed": 1.0,
+        "timeout": 30,
+    }
+    with pytest.raises(tts.SpeechFailed, match="不安全|本机或内网"):
+        tts.synthesize("测试 SSRF 拦截", settings_override=base)
+    assert get_called is False
+
+
+def test_dashscope_audio_download_blocks_unsafe_redirect(monkeypatch):
+    class FakeResponse:
+        def __init__(self, status_code=200, json_body=None, headers=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self.content = b""
+            self._json = json_body
+
+        def json(self):
+            return self._json
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            assert kwargs.get("follow_redirects") is False or kwargs == {"timeout": 30}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            return FakeResponse(200, {"output": {"audio": {"data": "", "url": "https://oss.example/a.wav"}}})
+
+        def get(self, url):
+            return FakeResponse(302, headers={"Location": "http://127.0.0.1:8080/internal"})
+
+    monkeypatch.setattr(tts.httpx, "Client", FakeClient)
+    base = {
+        "protocol": "dashscope",
+        "base_url": "https://workspace.cn-beijing.maas.aliyuncs.com",
+        "api_key": "k",
+        "model": "qwen-audio-3.1-tts-flash",
+        "voice": "longshu_v3.1",
+        "format": "wav",
+        "speed": 1.0,
+        "timeout": 30,
+    }
+    with pytest.raises(tts.SpeechFailed, match="不安全|本机或内网"):
+        tts.synthesize("测试重定向拦截", settings_override=base)

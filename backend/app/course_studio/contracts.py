@@ -222,6 +222,42 @@ class ExerciseValidateResponse(BaseModel):
     warnings: list[str]
 
 
+class QuestionAiEditCurrent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(default="", max_length=30000)
+    options: list[str] | None = Field(default=None, max_length=8)
+    answer: Any = None
+    explanation: str = Field(default="", max_length=2000)
+    difficulty: str = Field(default="", max_length=16)
+
+
+class QuestionAiEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instruction: str = Field(min_length=1, max_length=600)
+    current: QuestionAiEditCurrent | None = None
+
+    @field_validator("instruction")
+    @classmethod
+    def strip_instruction(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("请输入修改要求")
+        return cleaned
+
+
+class QuestionAiEditResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str
+    title: str = ""
+    options: list[str]
+    answer: Any
+    explanation: str
+    difficulty: str
+
+
 CodingDifficulty = Literal["balanced", "易", "中", "难"]
 CodingUsage = Literal["both", "practice", "assessment"]
 

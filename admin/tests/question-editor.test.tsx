@@ -453,3 +453,61 @@ it('displays precise amendment_summary toasts when editing a question in use by 
   expect(await screen.findByText('题目已保存')).toBeVisible();
   expect(put).toHaveBeenCalledTimes(3);
 });
+
+it('revises an objective question inline with AI edit without auto-saving until confirmed', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    prompt: '执行 print(len([1, [2, 3], 4])) 的输出是？',
+    title: '嵌套列表长度',
+    options: ['2', '3', '4', '5'],
+    answer: '3',
+    explanation: '内层列表算作外层列表的单个元素，因此输出 3。',
+    difficulty: '难',
+  });
+  const put = vi.spyOn(api, 'put').mockResolvedValue({});
+  const user = userEvent.setup();
+  const singleQ: Question = {
+    ...question,
+    kind: 'single_choice',
+    prompt: '获取列表长度的函数是？',
+    title: '获取列表长度的函数是？',
+    options: ['len', 'size', 'count', 'length'],
+    answer: 'len',
+    source: { explanation: '原解析', difficulty: '易' },
+  };
+
+  renderWithToasts(<Host initial={singleQ} />);
+  await user.click(screen.getByText('打开'));
+
+  const aiInput = screen.getByLabelText('AI 修改要求');
+  await user.type(aiInput, '提高难度，改成嵌套列表长度题');
+  await user.click(screen.getByRole('button', { name: 'AI 修改' }));
+
+  expect(post).toHaveBeenCalledWith(
+    expect.stringContaining('/teacher/courses/1/course-studio/questions/q/ai-edit'),
+    expect.objectContaining({
+      instruction: '提高难度，改成嵌套列表长度题',
+      current: expect.objectContaining({
+        prompt: '获取列表长度的函数是？',
+        options: ['len', 'size', 'count', 'length'],
+        answer: 'len',
+      }),
+    }),
+  );
+  // AI edit fills form fields but does NOT auto-save to DB
+  expect(put).not.toHaveBeenCalled();
+  expect(await screen.findByText('AI 已生成修改，请核对后保存')).toBeVisible();
+  expect(screen.getByLabelText('题干')).toHaveValue('执行 print(len([1, [2, 3], 4])) 的输出是？');
+  expect(screen.getByLabelText('答案解析（可选）')).toHaveValue('内层列表算作外层列表的单个元素，因此输出 3。');
+  expect(screen.getByLabelText('难度')).toHaveTextContent('难');
+
+  await user.click(screen.getByText('保存题目'));
+  expect(put).toHaveBeenCalledWith(
+    expect.stringContaining('/teacher/courses/1/questions/q'),
+    expect.objectContaining({
+      prompt: '执行 print(len([1, [2, 3], 4])) 的输出是？',
+      options: ['2', '3', '4', '5'],
+      answer: '3',
+      source: expect.objectContaining({ difficulty: '难' }),
+    }),
+  );
+});

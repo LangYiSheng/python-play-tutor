@@ -982,3 +982,93 @@ def test_persist_and_existing_items_block_cross_kind_twin_and_report_requested(
     assert snap["status"] == "done"
     assert snap["result"]["requested"] == 2
     assert snap["result"]["created"] == 1
+
+
+def test_question_ai_edit_and_xuexitong_docx_endpoints(client, db, teacher, classroom, monkeypatch) -> None:
+    import io
+    import zipfile
+
+    from app.course_studio import exercise_store
+
+    monkeypatch.setenv("REBORN_AUTHORING_AI_API_KEY", "test-key")
+    monkeypatch.setenv("REBORN_AUTHORING_AI_MODEL", "deepseek-chat")
+    instance_id = db.info["fixture_course_instance_id"]
+    chapter = db.scalar(select(Chapter).where(Chapter.course_instance_id == instance_id).order_by(Chapter.id))
+    mat = _sample_material(db, instance_id, chapter.id, teacher["id"])
+    kp = db.scalar(
+        select(KnowledgePoint).where(KnowledgePoint.course_instance_id == instance_id, KnowledgePoint.chapter_id == chapter.id)
+    )
+
+    created_ids, _ = exercise_store.persist_generated_questions(
+        db,
+        instance_id=instance_id,
+        chapter_id=chapter.id,
+        raw_questions=[
+            {
+                "type": "single",
+                "title": "列表长度函数",
+                "question": "在 Python 中，获取列表元素个数的内置函数是？",
+                "options": {"a": "len", "b": "size", "c": "count", "d": "length"},
+                "answer": "a",
+                "explanation": "len() 返回序列或集合长度。",
+                "difficulty": "易",
+                "knowledge_points": [kp.title],
+                "page": 2,
+            }
+        ],
+        page_origin={2: (mat.id, 2)},
+    )
+    qid = created_ids[0]
+    original_prompt = db.get(Question, qid).prompt
+
+    def fake_chat_json(self, messages, **kwargs):
+        return (
+            {
+                "title": "嵌套列表长度计算",
+                "question": "执行以下 Python 代码后，输出结果是？\nprint(len([1, [2, 3], 4]))",
+                "options": {"a": "2", "b": "3", "c": "4", "d": "5"},
+                "answer": "b",
+                "difficulty": "中",
+                "explanation": "内层列表 [2, 3] 仅占外层列表的 1 个元素位置，因此 len 返回 3。",
+            },
+            {},
+        )
+
+    monkeypatch.setattr(studio_llm.LLMClient, "chat_json", fake_chat_json)
+
+    res = client.post(
+        f"/api/teacher/courses/{instance_id}/course-studio/questions/{qid}/ai-edit",
+        json={
+            "instruction": "改为考查嵌套列表长度的进阶题",
+            "current": {
+                "prompt": original_prompt,
+                "options": ["len", "size", "count", "length"],
+                "answer": "len",
+                "explanation": "len() 返回长度。",
+                "difficulty": "易",
+            },
+        },
+        headers=teacher["headers"],
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["options"] == ["2", "3", "4", "5"]
+    assert body["answer"] == "3"
+    assert body["difficulty"] == "中"
+    assert "len([1, [2, 3], 4])" in body["prompt"]
+    # AI edit must NOT mutate database directly
+    db.expire_all()
+    assert db.get(Question, qid).prompt == original_prompt
+
+    # Export as Xuexitong Word smart import (.docx)
+    docx_res = client.get(
+        f"/api/teacher/courses/{instance_id}/course-studio/exercises/export",
+        params={"fmt": "xuexitong_docx", "chapter_id": chapter.id, "status": "all"},
+        headers=teacher["headers"],
+    )
+    assert docx_res.status_code == 200, docx_res.text
+    assert "wordprocessingml.document" in docx_res.headers["content-type"]
+    with zipfile.ZipFile(io.BytesIO(docx_res.content)) as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    assert "获取列表元素个数的内置函数" in doc_xml
+    assert "难易程度：易" in doc_xml

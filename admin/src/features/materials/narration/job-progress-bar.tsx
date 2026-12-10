@@ -4,19 +4,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { canRetryNarrationJob, type NarrationJobState } from "./api";
 
-const PIPELINE_STAGES: [string, string][] = [
-  ["digest", "整理原文"],
-  ["calibrate", "整册校准"],
-  ["apply", "应用修正"],
-  ["script", "生成讲解稿"],
-  ["knowledge", "抽取知识点"],
-];
-
-const KIND_LABELS: Record<string, string> = {
-  pipeline: "一键梳理",
+const STAGE_LABELS: Record<string, string> = {
   digest: "整理原文",
   calibrate: "整册校准",
-  generate: "生成讲解稿",
+  apply: "应用修正",
+  script: "生成讲义",
+  knowledge: "抽取知识点",
+};
+
+const DEFAULT_PIPELINE_CHAIN = ["script", "knowledge"] as const;
+
+const KIND_LABELS: Record<string, string> = {
+  pipeline: "生成讲义",
+  digest: "整理原文",
+  calibrate: "整册校准",
+  generate: "生成讲义",
   audio: "全文配音",
 };
 
@@ -70,8 +72,11 @@ export function JobProgressBar({
   const jobKey = `${job.id ?? ""}:${job.started_at ?? ""}:${job.status}`;
   if (!active && dismissedKey === jobKey) return null;
 
-  const currentStage = job.stage || chain[0] || "";
-  const stageIndex = PIPELINE_STAGES.findIndex(([key]) => key === currentStage);
+  const visibleStages: [string, string][] = (
+    chain.length > 0 ? chain : [...DEFAULT_PIPELINE_CHAIN]
+  ).map((key) => [key, STAGE_LABELS[key] ?? key]);
+  const currentStage = job.stage || visibleStages[0]?.[0] || "";
+  const stageIndex = visibleStages.findIndex(([key]) => key === currentStage);
   const total = job.total || 0;
   const done = Math.min(job.done || 0, total || job.done || 0);
   const computedPercent =
@@ -122,7 +127,7 @@ export function JobProgressBar({
         {hasStages ? (
           <div className="flex flex-wrap items-center gap-1">
             {cancelled && <span>已取消</span>}
-            {PIPELINE_STAGES.map(([key, label], index) => {
+            {visibleStages.map(([key, label], index) => {
               const isDone = finished || (stageIndex >= 0 && index < stageIndex);
               const isCurrent = !isDone && key === currentStage;
               const isFailedStage = isCurrent && failed;

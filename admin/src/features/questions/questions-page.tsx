@@ -719,7 +719,6 @@ export function Questions({
                 </Button>
                 <Button
                   type="button"
-                  className="bg-emerald-600 text-white hover:bg-emerald-700"
                   disabled={batchApproving}
                   onClick={() => void openApproveAllDialog()}
                 >
@@ -882,7 +881,6 @@ export function Questions({
                 type="button"
                 size="sm"
                 disabled={batchApproving || deletion.busy}
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
                 onClick={() => void batchApprove(selectedApprovable)}
               >
                 <CheckCheck />
@@ -1185,7 +1183,6 @@ export function Questions({
             </Button>
             <Button
               type="button"
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
               disabled={
                 approveAllLoading ||
                 approveAllSubmitting ||

@@ -1,57 +1,8 @@
 import { useMemo } from "react";
-import { Check, Headphones, Sparkles } from "lucide-react";
+import { Check, Headphones } from "lucide-react";
 import { PageTourDialog, type TourStep } from "@/components/page-tour-dialog";
 
 export type CoursewareTourTarget = "source" | "script" | "voice" | "inserted";
-
-function SourceScene() {
-  return (
-    <div className="flex w-full max-w-md items-center justify-center gap-3" aria-hidden="true">
-      <div className="tour-pop flex w-40 flex-col gap-2 rounded-xl border bg-background p-3 shadow-xs">
-        <div className="flex items-center justify-between">
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-            第 2 页 PPT
-          </span>
-          <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-            <Sparkles size={10} /> 一键梳理
-          </span>
-        </div>
-        <div className="space-y-1.5 rounded-md border bg-muted/35 p-2">
-          <div className="h-2 w-20 rounded-full bg-foreground/20" />
-          <div className="h-1.5 w-full rounded-full bg-muted-foreground/25" />
-          <div className="h-1.5 w-4/5 rounded-full bg-muted-foreground/20" />
-        </div>
-      </div>
-
-      <svg width="26" height="20" viewBox="0 0 26 20" fill="none" className="tour-pop-1 shrink-0 text-muted-foreground">
-        <path
-          d="M2 10h20m0 0-5-5m5 5-5 5"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-
-      <div className="tour-float tour-pop-2 flex w-44 flex-col gap-2 rounded-xl border border-primary/25 bg-background p-3 shadow-sm">
-        <div className="flex items-center justify-between text-[11px] font-medium">
-          <span>整理稿正文</span>
-          <kbd className="tour-pulse rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground">
-            Ctrl+S
-          </kbd>
-        </div>
-        <div className="space-y-1.5">
-          <div className="h-1.5 w-full rounded-full bg-emerald-600/35" />
-          <div className="h-1.5 w-5/6 rounded-full bg-emerald-600/25" />
-          <div className="h-1.5 w-2/3 rounded-full bg-emerald-600/20" />
-        </div>
-        <div className="flex items-center gap-1 text-[10px] text-emerald-700">
-          <Check size={11} /> 已保存整理稿
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function ScriptReviewScene() {
   return (
@@ -167,28 +118,14 @@ export function CoursewareTourDialog({
   const steps: TourStep[] = useMemo(
     () => [
       {
-        id: "source",
-        badge: "步骤 1 · 原文整理",
-        title: "整理原文",
-        summary:
-          "在「原文整理」标签选中幻灯片，点击「一键梳理文本」自动整理全册原文与知识点，也可在右侧直接手改整理稿并按 Ctrl+S 保存。",
-        highlights: [
-          "支持鼠标滚轮、方向键与页码输入框快速翻页",
-          "左侧目录支持按快捷键 [ 平滑收起与展开",
-        ],
-        actionLabel: "前往这一步",
-        onAction: onNavigateStep ? () => onNavigateStep("source") : undefined,
-        scene: <SourceScene />,
-      },
-      {
         id: "script",
-        badge: "步骤 2 · 审校讲稿",
-        title: "审校与接受讲稿",
+        badge: "步骤 1 · 讲义审校",
+        title: "自动生成与审校讲义",
         summary:
-          "切到「口播与配音」检查或微调逐页讲稿；确认无误后可点击「一键接受全部草稿」，或使用「接受并下一页」快速逐页通过。",
+          "上传 PPT/PDF 解析完成后将自动生成逐页讲义与知识点，也可在「讲义与配音」点击「一键生成讲义」重新生成；确认无误后可点「一键接受全部草稿」或逐页通过。",
         highlights: [
-          "只有教师接受后的讲稿才会开放给学生端与配音合成",
-          "可导出整理稿或口播讲稿的 Word / Markdown 文档",
+          "支持鼠标滚轮、方向键与页码输入框快速翻页，右侧可展开查看只读 PPT 原文",
+          "只有教师接受后的讲义才会开放给学生端与配音合成，支持导出 Word / Markdown",
         ],
         actionLabel: "前往这一步",
         onAction: onNavigateStep ? () => onNavigateStep("script") : undefined,
@@ -196,7 +133,7 @@ export function CoursewareTourDialog({
       },
       {
         id: "voice",
-        badge: "步骤 3 · 合成试听",
+        badge: "步骤 2 · 合成试听",
         title: "选音色、配音与试听",
         summary:
           "展开配音与风格设置即可切换个人或系统音色、朗读语气与语速；点击「生成全文配音」后，可在右上角点击「试听配音」实时检验效果。",
@@ -210,7 +147,7 @@ export function CoursewareTourDialog({
       },
       {
         id: "inserted",
-        badge: "步骤 4 · 活态教材",
+        badge: "步骤 3 · 活态教材",
         title: "随堂练习插页编排",
         summary:
           "在「随堂练习」点击「按知识点一键推荐插页」或经 AI 生成审核后插入随堂检验题；学生的随堂与全课错题可在左侧「学情统计 → 错题与薄弱点」统一分析并一键回溯 PPT 原页。",
@@ -231,7 +168,7 @@ export function CoursewareTourDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="课件工作台使用教程"
-      subtitle="四步完成课件梳理、讲稿审校、语音合成与随堂练习插页编排"
+      subtitle="三步完成讲义审校、语音合成与随堂练习插页编排"
       steps={steps}
       initialStep={initialStep}
     />

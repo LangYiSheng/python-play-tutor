@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { QuestionUsageBadges } from "@/components/question-usage-badges";
 import { SelectField } from "@/components/select-field";
@@ -92,6 +92,11 @@ export function QuestionDialog({
     setReferencePage,
     error,
     busy,
+    aiInstruction,
+    setAiInstruction,
+    aiBusy,
+    canAiEdit,
+    runAiEdit,
     dirty,
     setDirty,
     save,
@@ -99,7 +104,7 @@ export function QuestionDialog({
   } = editor;
 
   const TypeFields = questionEditors[kind].Fields;
-  const navBusy = busy || Boolean(queue?.loading);
+  const navBusy = busy || aiBusy || Boolean(queue?.loading);
 
   const navigateQueue = useCallback(
     (go: () => void) => {
@@ -380,6 +385,43 @@ export function QuestionDialog({
             )}
             <div className="grid gap-5 pt-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,1fr)]">
               <div className="flex min-w-0 flex-col gap-4">
+                {canAiEdit && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-2">
+                    <Sparkles
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      id="q-ai-instruction"
+                      aria-label="AI 修改要求"
+                      value={aiInstruction}
+                      disabled={navBusy}
+                      maxLength={600}
+                      placeholder="输入 AI 修改要求（如：提高难度、换个生活场景、优化干扰项）"
+                      className="h-8 min-w-[180px] flex-1 bg-background text-xs"
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        setAiInstruction(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void runAiEdit();
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={navBusy || !aiInstruction.trim()}
+                      onClick={() => void runAiEdit()}
+                    >
+                      {aiBusy ? "改写中…" : "AI 修改"}
+                    </Button>
+                  </div>
+                )}
                 <div className="field !mb-0">
                   <Label htmlFor="q-prompt">题干</Label>
                   <Textarea
@@ -502,7 +544,6 @@ export function QuestionDialog({
                 <Button
                   type="button"
                   disabled={navBusy}
-                  className="bg-emerald-600 text-white hover:bg-emerald-700"
                   onClick={() => void approveAndAdvance()}
                 >
                   <Check />

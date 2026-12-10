@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { MyVoicesDialog } from "@/features/voices/my-voices-dialog";
 import { errorMessage } from "@/lib/api";
@@ -34,10 +33,9 @@ import {
 } from "@/lib/course-studio-api";
 import type { InsertedPageItem } from "@/lib/material-blocks-api";
 import type { NarrationPage } from "./api";
-import { CalibrationPanel } from "./calibration-panel";
 import { JobProgressBar } from "./job-progress-bar";
 import { NarrationPageEditor } from "./page-editor";
-import { NarrationPagePreview, NarrationSourceInspector } from "./page-preview";
+import { NarrationPagePreview } from "./page-preview";
 import {
   buildSlidePageGroups,
   SlidePageRail,
@@ -90,7 +88,6 @@ export function NarrationWorkbench({
   const {
     data,
     quota,
-    report,
     audioState,
     pageNo,
     setPageNo,
@@ -123,7 +120,6 @@ export function NarrationWorkbench({
     load,
   } = review;
   const media = usePageMedia(courseId, materialId, pageNo, saved);
-  const [tab, setTab] = useState("review");
   const [railMode, setRailMode] = useState<SlideRailMode>("knowledge");
   const [exporting, setExporting] = useState(false);
   const [pacingInfo, setPacingInfo] = useState<PacingPreview | null>(null);
@@ -139,12 +135,6 @@ export function NarrationWorkbench({
       setVoiceSettingsOpen(true);
     }
   }, [expandVoiceSettingsToken]);
-
-  useEffect(() => {
-    if (jumpTarget?.seq) {
-      setTab("review");
-    }
-  }, [jumpTarget?.seq]);
 
   useEffect(() => {
     if (data?.pages) {
@@ -252,8 +242,6 @@ export function NarrationWorkbench({
     void synthesizeAllAudio();
   }
 
-  const calibrationCount = (report?.fixes?.length ?? 0) + (report?.issues?.length ?? 0);
-
   const pointsByPage = useMemo(() => {
     const map = new Map<number, KnowledgePointItem[]>();
     for (const pt of materialPoints) {
@@ -291,11 +279,11 @@ export function NarrationWorkbench({
     return map;
   }, [insertedPages]);
 
-  async function handleExport(kind: "source" | "script", fmt: "docx" | "md") {
+  async function handleExport(fmt: "docx" | "md") {
     setExporting(true);
     try {
-      await courseStudioApi.exportMaterial(courseId, materialId, kind, fmt, title);
-      toast.add({ title: `已导出${kind === "source" ? "整理稿" : "口播讲稿"}`, type: "success" });
+      await courseStudioApi.exportMaterial(courseId, materialId, "script", fmt, title);
+      toast.add({ title: "已导出口播讲稿", type: "success" });
     } catch (e) {
       toast.add({ title: errorMessage(e), type: "error" });
     } finally {
@@ -326,6 +314,7 @@ export function NarrationWorkbench({
 
   const fullHeight = mode !== "full";
   const wideRail = hasKnowledgeGroups || insertedPages.length > 0;
+  const allCovered = data.coverage.pages > 0 && data.coverage.covered >= data.coverage.pages;
 
   const pageList = (
     <SlidePageRail
@@ -343,9 +332,6 @@ export function NarrationWorkbench({
     />
   );
 
-  const showSourceExport = mode === "source" || mode === "full";
-  const showScriptExport = mode === "script" || mode === "full";
-  const digestedCount = data.pages.filter((p) => Boolean(p.digest?.text?.trim())).length;
   const activeVoiceLabel =
     audioState?.voice_name ||
     (currentVoiceMode === "auto" && defaultPersonalVoice ? defaultPersonalVoice.name : "") ||
@@ -364,9 +350,7 @@ export function NarrationWorkbench({
           : "自定义语气";
 
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(value) => setTab(String(value))}
+    <div
       className={fullHeight ? "flex flex-1 min-h-0 flex-col gap-2 overflow-hidden" : "space-y-3"}
     >
       <ErrorNotice message={error} />
@@ -396,81 +380,59 @@ export function NarrationWorkbench({
           onClick={() => {
             if (
               !window.confirm(
-                `将依次整理原文、校准、生成全部 ${data.coverage.pages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+                `将依次生成全部 ${data.coverage.pages} 页讲义并抽取知识点；已完成的页不会重复计费。继续？`,
               )
             )
               return;
             void runPipeline();
           }}
         >
-          <Sparkles /> {busy === "pipeline" ? "正在梳理…" : "一键梳理文本"}
+          <Sparkles />{" "}
+          {busy === "pipeline"
+            ? "正在生成讲义…"
+            : allCovered
+              ? "重新生成讲义"
+              : "一键生成讲义"}
         </Button>
-        {mode !== "source" && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busyNow || audioState?.available === false || data.coverage.accepted === 0}
-            onClick={handleSynthesizeAllClick}
-          >
-            <Volume2 />{" "}
-            {busy === "audio-all"
-              ? "生成中…"
-              : mismatchedCount > 0
-                ? `生成全文配音（${mismatchedCount} 页旧音色）`
-                : "生成全文配音"}
-          </Button>
-        )}
-        {(mode !== "source" || data.coverage.draft > 0) && (
-          <Button
-            size="xs"
-            variant={data.coverage.draft > 0 ? "secondary" : "outline"}
-            disabled={busyNow || data.coverage.draft === 0}
-            title="一键接受全部待审讲稿，无需逐页点击确认"
-            onClick={() => void acceptAllDrafts()}
-          >
-            <Check /> {busy === "accept-all" ? "接受中…" : `一键接受全部草稿（${data.coverage.draft}）`}
-          </Button>
-        )}
-        {showSourceExport && (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="xs" variant="outline" disabled={exporting} />}>
-              <Download /> 导出整理稿
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onClick={() => void handleExport("source", "docx")}>Word 文档 (.docx)</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void handleExport("source", "md")}>Markdown (.md)</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {showScriptExport && (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button size="xs" variant="outline" disabled={exporting} />}>
-              <Download /> 导出讲稿
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onClick={() => void handleExport("script", "docx")}>Word 文档 (.docx)</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void handleExport("script", "md")}>Markdown (.md)</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busyNow || audioState?.available === false || data.coverage.accepted === 0}
+          onClick={handleSynthesizeAllClick}
+        >
+          <Volume2 />{" "}
+          {busy === "audio-all"
+            ? "生成中…"
+            : mismatchedCount > 0
+              ? `生成全文配音（${mismatchedCount} 页旧音色）`
+              : "生成全文配音"}
+        </Button>
+        <Button
+          size="xs"
+          variant={data.coverage.draft > 0 ? "secondary" : "outline"}
+          disabled={busyNow || data.coverage.draft === 0}
+          title="一键接受全部待审讲稿，无需逐页点击确认"
+          onClick={() => void acceptAllDrafts()}
+        >
+          <Check /> {busy === "accept-all" ? "接受中…" : `一键接受全部草稿（${data.coverage.draft}）`}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button size="xs" variant="outline" disabled={exporting} />}>
+            <Download /> 导出讲稿
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onClick={() => void handleExport("docx")}>Word 文档 (.docx)</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void handleExport("md")}>Markdown (.md)</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         <div
           aria-label="课件进度摘要"
           className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-muted/45 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums"
         >
           <span className="font-medium text-foreground/85">共 {data.coverage.pages} 页</span>
-          {mode === "source" && (
-            <>
-              <span aria-hidden="true" className="text-border">·</span>
-              <span>已整理 {digestedCount}</span>
-            </>
-          )}
-          {mode === "full" && (
-            <>
-              <span aria-hidden="true" className="text-border">·</span>
-              <span>已生成 {data.coverage.covered}</span>
-            </>
-          )}
+          <span aria-hidden="true" className="text-border">·</span>
+          <span>已生成 {data.coverage.covered}</span>
           <span aria-hidden="true" className="text-border">·</span>
           <span className={data.coverage.draft > 0 ? "font-medium text-amber-700" : undefined}>
             待审 {data.coverage.draft}
@@ -487,26 +449,17 @@ export function NarrationWorkbench({
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
-          {quota && (
-            <span className={fullHeight ? "hint hidden text-[11px] 2xl:inline" : "hint text-xs"}>
+        {quota && (
+          <div className="ml-auto flex items-center gap-2">
+            <span className={fullHeight ? "hint hidden text-[11px] 2xl:inline tabular-nums" : "hint text-xs tabular-nums"}>
               今日已生成 {quota.used_today} / {quota.daily_limit}
               {!quota.available && " · 作者期模型未配置，暂不可生成"}
             </span>
-          )}
-          <TabsList variant="default" className="h-7">
-            <TabsTrigger value="review" className="px-2 text-xs">
-              {mode === "source" ? `整理对照（${data.coverage.pages}）` : `审校（${data.coverage.covered}/${data.coverage.pages}）`}
-            </TabsTrigger>
-            <TabsTrigger value="calibration" className="px-2 text-xs">
-              校准{calibrationCount ? ` · ${calibrationCount}` : ""}
-            </TabsTrigger>
-          </TabsList>
-        </div>
+          </div>
+        )}
       </div>
 
-      {mode !== "source" && (
-        <div className="shrink-0 rounded-md border bg-muted/20 text-xs">
+      <div className="shrink-0 rounded-md border bg-muted/20 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
               <SlidersHorizontal size={13} className="shrink-0 text-muted-foreground" />
@@ -727,27 +680,21 @@ export function NarrationWorkbench({
             </div>
           </div>
         </div>
-      )}
 
       <JobProgressBar job={job} onRetry={() => void retryFailedJob()} retrying={busy === "retry"} />
 
-      <TabsContent
-        value="review"
-        className={fullHeight ? "mt-0 min-h-0 flex-1 overflow-hidden [&:not([hidden])]:flex [&:not([hidden])]:flex-col" : "mt-2"}
+      <div
+        className={fullHeight ? "mt-0 min-h-0 flex-1 overflow-hidden flex flex-col" : "mt-2"}
       >
         <div
           className={
-            mode === "source"
+            fullHeight
               ? wideRail
-                ? "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[184px_minmax(0,1fr)_256px] xl:grid-cols-[204px_minmax(0,1fr)_280px] 2xl:grid-cols-[224px_minmax(0,1fr)_312px]"
-                : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[96px_minmax(0,1fr)_256px] xl:grid-cols-[104px_minmax(0,1fr)_280px] 2xl:grid-cols-[112px_minmax(0,1fr)_320px]"
-              : mode === "script"
-                ? wideRail
-                  ? "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[184px_minmax(0,1fr)_308px] xl:grid-cols-[204px_minmax(0,1fr)_348px] 2xl:grid-cols-[224px_minmax(0,1fr)_372px]"
-                  : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[96px_minmax(0,1fr)_320px] xl:grid-cols-[104px_minmax(0,1fr)_360px]"
-                : wideRail
-                  ? "grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)_380px]"
-                  : "grid gap-4 lg:grid-cols-[140px_minmax(0,1fr)_400px]"
+                ? "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[184px_minmax(0,1fr)_308px] xl:grid-cols-[204px_minmax(0,1fr)_348px] 2xl:grid-cols-[224px_minmax(0,1fr)_372px]"
+                : "grid flex-1 gap-2.5 lg:h-full lg:min-h-0 lg:grid-cols-[96px_minmax(0,1fr)_320px] xl:grid-cols-[104px_minmax(0,1fr)_360px]"
+              : wideRail
+                ? "grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)_380px]"
+                : "grid gap-4 lg:grid-cols-[140px_minmax(0,1fr)_400px]"
           }
         >
           {pageList}
@@ -763,32 +710,15 @@ export function NarrationWorkbench({
                 totalMaterialPoints={materialPoints.length}
                 onOpenKnowledgeTab={onOpenKnowledgeTab}
               />
-              {mode === "source" ? (
-                <NarrationSourceInspector
-                  review={review}
-                  courseId={courseId}
-                  materialId={materialId}
-                />
-              ) : (
-                <div className={fullHeight ? "min-h-0 lg:h-full lg:overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]" : ""}>
-                  <NarrationPageEditor review={review} media={media} courseId={courseId} materialId={materialId} />
-                </div>
-              )}
+              <div className={fullHeight ? "min-h-0 lg:h-full lg:overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]" : ""}>
+                <NarrationPageEditor review={review} media={media} courseId={courseId} materialId={materialId} />
+              </div>
             </>
           ) : (
             <p className="hint lg:col-span-2">这份资料没有可展示的页。</p>
           )}
         </div>
-      </TabsContent>
-      <TabsContent value="calibration" className={fullHeight ? "mt-0 flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1" : "mt-2"}>
-        <CalibrationPanel
-          report={report}
-          setPageNo={(targetPage) => {
-            setPageNo(targetPage);
-            setTab("review");
-          }}
-        />
-      </TabsContent>
+      </div>
 
       <MyVoicesDialog
         open={voicesOpen}
@@ -844,6 +774,6 @@ export function NarrationWorkbench({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Tabs>
+    </div>
   );
 }

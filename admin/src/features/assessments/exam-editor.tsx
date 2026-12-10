@@ -116,7 +116,7 @@ export function ExamEditor({
   }
 
   async function handleExport(
-    kind: "student_docx" | "teacher_docx" | "blueprint_xlsx" | "xuexitong_xlsx" | "xuexitong_txt" | "zip",
+    kind: "student_docx" | "teacher_docx" | "blueprint_xlsx" | "xuexitong_xlsx" | "xuexitong_docx" | "xuexitong_txt" | "zip",
   ) {
     setBusy(true);
     setError("");
@@ -194,6 +194,9 @@ export function ExamEditor({
                 </DropdownMenuItem>
                 <DropdownMenuItem className="whitespace-nowrap" onClick={() => void handleExport("xuexitong_xlsx")}>
                   学习通导入表 (.xlsx)
+                </DropdownMenuItem>
+                <DropdownMenuItem className="whitespace-nowrap" onClick={() => void handleExport("xuexitong_docx")}>
+                  学习通 Word 智能导入 (.docx)
                 </DropdownMenuItem>
                 <DropdownMenuItem className="whitespace-nowrap" onClick={() => void handleExport("xuexitong_txt")}>
                   学习通智能导入 (.txt)

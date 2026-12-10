@@ -18,6 +18,11 @@
 }
 
 .lg-workspace {
+  --lg-accent: #0c7483;
+  --lg-accent-weak: color-mix(in srgb, #0c7483 12%, var(--card));
+  --lg-warn: #b45309;
+  --lg-warn-fill: #d97706;
+  --lg-warn-weak: color-mix(in srgb, #d97706 16%, transparent);
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -27,14 +32,22 @@
   background: var(--background);
 }
 
+.dark .lg-workspace {
+  --lg-accent: #38bdf8;
+  --lg-accent-weak: color-mix(in srgb, #38bdf8 16%, var(--card));
+  --lg-warn: #fbbf24;
+  --lg-warn-fill: #f59e0b;
+  --lg-warn-weak: color-mix(in srgb, #f59e0b 20%, transparent);
+}
+
 .lg-toolbar {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 16px;
+  gap: 6px 10px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
@@ -44,7 +57,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .lg-title-group {
@@ -63,6 +76,7 @@
 .lg-title-stats {
   font-size: 12px;
   color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 
 .lg-body {
@@ -72,12 +86,17 @@
   grid-template-columns: minmax(0, 1fr) clamp(310px, 31%, 390px);
 }
 
+.lg-body.lg-panel-off,
 .lg-body.lg-list-mode {
   grid-template-columns: minmax(0, 1fr);
 }
 
 .lg-body.lg-list-mode.lg-list-with-panel {
   grid-template-columns: minmax(0, 1fr) clamp(310px, 31%, 390px);
+}
+
+.lg-body.lg-panel-off .lg-canvas-wrap {
+  border-right: 0;
 }
 
 .lg-canvas-wrap {
@@ -90,6 +109,65 @@
   background: var(--background);
 }
 
+/* ------------------------------------------------------------ 逐层展开面包屑 */
+
+.radial-crumbs {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 28px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--card) 90%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+.radial-crumbs::-webkit-scrollbar {
+  display: none;
+}
+
+.rc-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rc-btn:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.rc-btn.current {
+  background: var(--lg-accent-weak);
+  color: var(--lg-accent);
+  font-weight: 600;
+}
+
+.rc-sep {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  opacity: 0.7;
+  user-select: none;
+}
+
+/* ------------------------------------------------------------ 画布背景 */
+
 .lg-svg {
   flex: 1;
   min-height: 0;
@@ -97,36 +175,333 @@
   height: 100%;
   display: block;
   background-color: color-mix(in oklch, var(--muted) 32%, var(--background));
-  background-image: radial-gradient(circle, color-mix(in oklch, var(--border) 90%, transparent) 1px, transparent 1px);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--border) 90%, transparent) 1px,
+    transparent 1px
+  );
   background-size: 22px 22px;
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
 
+.lg-svg.view-radial {
+  --af-halo: #f6f7f9;
+  --af-node-surface: #ffffff;
+  --af-ring-guide: rgba(15, 23, 42, 0.085);
+  --af-ring-guide-active: rgba(12, 116, 131, 0.24);
+  background-color: var(--af-halo);
+  background-image:
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(12, 116, 131, 0.055) 0%,
+      transparent 52%
+    ),
+    radial-gradient(rgba(15, 23, 42, 0.048) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    24px 24px;
+}
+
+.lg-svg.view-radial.is-dark {
+  --af-halo: #0b0f17;
+  --af-node-surface: #141a24;
+  --af-ring-guide: rgba(255, 255, 255, 0.09);
+  --af-ring-guide-active: rgba(94, 234, 212, 0.28);
+  background-color: var(--af-halo);
+  background-image:
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(56, 189, 248, 0.095) 0%,
+      rgba(15, 118, 110, 0.045) 32%,
+      transparent 56%
+    ),
+    radial-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    24px 24px;
+}
+
 .lg-svg.grabbing {
   cursor: grabbing;
 }
 
-.lg-orbits .lg-orbit-glow {
-  fill: color-mix(in srgb, #0c7483 6%, transparent);
+/* ------------------------------------------------------------ 环形星盘 */
+
+@keyframes afRingAppear {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes afNodeFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.af-nebula {
+  opacity: 0.055;
+  transition: opacity 220ms ease;
   pointer-events: none;
 }
 
-.lg-orbits .lg-orbit-ring {
+.lg-svg.view-radial.is-dark .af-nebula {
+  opacity: 0.11;
+}
+
+.af-nebula.soft {
+  opacity: 0.032;
+}
+
+.lg-svg.view-radial.is-dark .af-nebula.soft {
+  opacity: 0.068;
+}
+
+.af-nebula.dimmed {
+  opacity: 0.012 !important;
+}
+
+.af-nebula.active {
+  opacity: 0.085 !important;
+}
+
+.lg-svg.view-radial.is-dark .af-nebula.active {
+  opacity: 0.145 !important;
+}
+
+.af-orbit {
   fill: none;
-  stroke: var(--border);
-  stroke-opacity: 0.72;
-  stroke-width: 1;
-  stroke-dasharray: 4 6;
+  stroke: var(--af-ring-guide);
+  stroke-width: 0.95;
+  pointer-events: none;
+  transition: stroke 220ms ease, opacity 220ms ease;
+}
+
+.af-orbit.outer-fresh {
+  stroke: var(--af-ring-guide-active);
+  stroke-dasharray: 4 4;
+  animation: afRingAppear 260ms ease-out;
+}
+
+.af-orbit.inner-dimmed {
+  opacity: 0.65;
+}
+
+.af-orbit.all-r1 {
+  stroke-dasharray: 2 5;
+}
+
+.af-constellation {
+  fill: none;
+  stroke-dasharray: 2.5 3.5;
+  opacity: 0.26;
+  transition: opacity 170ms ease;
   pointer-events: none;
 }
+
+.lg-svg.view-radial.is-dark .af-constellation {
+  opacity: 0.36;
+}
+
+.af-constellation.dimmed {
+  opacity: 0.08;
+}
+
+.af-edge {
+  fill: none;
+  stroke-linecap: round;
+  transition: opacity 200ms ease, stroke-width 170ms ease;
+}
+
+.af-edge.dimmed {
+  opacity: 0.15;
+}
+
+.af-edge.fresh {
+  animation: afNodeFadeIn 240ms ease-out;
+}
+
+.af-node {
+  cursor: pointer;
+  transition: opacity 200ms ease;
+}
+
+.af-node:focus-visible {
+  outline: none;
+}
+
+.af-node.dimmed {
+  opacity: 0.25;
+}
+
+.lg-svg.view-radial.is-dark .af-node.dimmed {
+  opacity: 0.3;
+}
+
+.af-node.dimmed.hovered {
+  opacity: 0.72;
+}
+
+.af-node.fresh {
+  animation: afNodeFadeIn 240ms ease-out;
+}
+
+.af-sel-halo {
+  fill: var(--lg-warn-weak);
+  stroke: var(--lg-warn-fill);
+  stroke-width: 1.45;
+  stroke-opacity: 0.85;
+  pointer-events: none;
+}
+
+.af-label {
+  dominant-baseline: central;
+}
+
+.af-r1-label {
+  font-size: 13px;
+  font-weight: 680;
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--af-halo);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.af-r2-branch-label {
+  font-size: 12.5px;
+  font-weight: 560;
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--af-halo);
+  stroke-width: 4.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: fill 150ms ease, font-weight 150ms ease;
+}
+
+.af-r2-label {
+  font-size: 12px;
+  font-weight: 500;
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--af-halo);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: fill 150ms ease, font-weight 150ms ease;
+}
+
+.af-r2-meta {
+  font-size: 11px;
+  font-weight: 500;
+  fill: var(--muted-foreground);
+  stroke: var(--af-halo);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font-variant-numeric: tabular-nums;
+}
+
+.af-r2-radial-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--af-halo);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: fill 150ms ease, font-weight 150ms ease;
+}
+
+.af-r3-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  fill: var(--foreground);
+  paint-order: stroke;
+  stroke: var(--af-halo);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: fill 150ms ease, font-weight 150ms ease;
+}
+
+.af-node.hovered .af-r1-label,
+.af-node.hovered .af-lbl-main,
+.af-node.hovered .af-r2-radial-label,
+.af-node.hovered .af-r3-label {
+  font-weight: 680;
+}
+
+.af-node.selected .af-r1-label,
+.af-node.selected .af-lbl-main,
+.af-node.selected .af-r2-radial-label,
+.af-node.selected .af-r3-label {
+  fill: var(--lg-warn);
+  font-weight: 700;
+}
+
+.af-center {
+  cursor: pointer;
+}
+
+.af-center:focus-visible {
+  outline: none;
+}
+
+.af-center-compass {
+  fill: none;
+  stroke: var(--lg-accent);
+  stroke-width: 1.2;
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.af-center-disc {
+  fill: var(--af-node-surface);
+  stroke: var(--border);
+  stroke-width: 1.4;
+}
+
+.af-center-inner {
+  fill: none;
+  stroke: var(--lg-accent);
+  stroke-width: 1.1;
+  opacity: 0.32;
+  pointer-events: none;
+}
+
+.af-center-title {
+  fill: var(--foreground);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.af-center-sub {
+  fill: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------ 树形分支 */
 
 .lg-edges path {
   fill: none;
   stroke: var(--edge-color, #94a3b8);
-  stroke-opacity: 0.45;
-  stroke-width: 1.4;
+  stroke-opacity: 0.44;
+  stroke-width: 1.35;
   stroke-linecap: round;
   transition: stroke 140ms, stroke-width 140ms, stroke-opacity 140ms, opacity 140ms;
 }
@@ -136,19 +511,19 @@
 }
 
 .lg-edges path.to-chapter {
-  stroke-width: 2.5;
+  stroke-width: 2.6;
   stroke-opacity: 0.72;
 }
 
 .lg-edges path.to-section {
-  stroke-width: 1.9;
+  stroke-width: 1.95;
   stroke-opacity: 0.64;
 }
 
 .lg-edges path.hot {
-  stroke: var(--edge-color, #0c7483);
+  stroke: var(--edge-color, var(--lg-accent));
   stroke-opacity: 1;
-  stroke-width: 2.5;
+  stroke-width: 2.55;
 }
 
 .lg-node {
@@ -156,8 +531,12 @@
   transition: opacity 140ms;
 }
 
+.lg-node:focus-visible {
+  outline: none;
+}
+
 .lg-node.dim {
-  opacity: 0.32;
+  opacity: 0.34;
 }
 
 .lg-node .lg-dot {
@@ -165,135 +544,35 @@
   transition: stroke 140ms, stroke-width 140ms, filter 140ms, fill 140ms;
 }
 
-.lg-node .lg-halo,
-.lg-pill-halo {
-  fill: color-mix(in srgb, #d97706 16%, transparent);
-  stroke: #d97706;
+.lg-node .lg-halo {
+  fill: var(--lg-warn-weak);
+  stroke: var(--lg-warn-fill);
   stroke-width: 1.4;
+  stroke-opacity: 0.78;
   pointer-events: none;
-}
-
-.lg-hub-aura {
-  fill: color-mix(in srgb, #0c7483 12%, transparent);
-  stroke: color-mix(in srgb, #0c7483 28%, transparent);
-  stroke-width: 1;
-  pointer-events: none;
-}
-
-.lg-hub-pill {
-  fill: #0c7483;
-  stroke: color-mix(in srgb, #ffffff 30%, #0c7483);
-  stroke-width: 1.5;
-}
-
-.lg-node text.lg-hub-text {
-  fill: #ffffff;
-  stroke: none;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.lg-card-pill {
-  fill: var(--card);
-  stroke: color-mix(in srgb, var(--node-color, #0c7483) 50%, var(--border));
-  stroke-width: 1.4;
-}
-
-.lg-pill-gem {
-  fill: var(--node-color, #0c7483);
-  stroke: var(--card);
-  stroke-width: 1.5;
-}
-
-.lg-node text.lg-pill-text {
-  fill: var(--foreground);
-  stroke: none;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.lg-k-chapter text.lg-pill-text {
-  font-size: 13.5px;
-  font-weight: 700;
-}
-
-.lg-leaf-pill {
-  fill: var(--card);
-  stroke: color-mix(in srgb, var(--node-color, #0c7483) 35%, var(--border));
-  stroke-width: 1;
-}
-
-.lg-node.empty .lg-leaf-pill {
-  fill: var(--background);
-  stroke: var(--border);
-  stroke-dasharray: 3 3;
-}
-
-.lg-node text.lg-leaf-text {
-  fill: var(--foreground);
-  stroke: none;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.lg-node.empty text.lg-leaf-text {
-  fill: var(--muted-foreground);
-}
-
-.view-radial .lg-k-point .lg-dot {
-  fill: var(--node-color, #0c7483);
-  stroke: var(--card);
-  stroke-width: 1.5;
-}
-
-.view-radial .lg-node.empty .lg-dot {
-  fill: var(--background);
-  stroke: var(--muted-foreground);
-  stroke-dasharray: 2 2;
-}
-
-.lg-node:hover .lg-card-pill,
-.lg-node.path:not(.on) .lg-card-pill {
-  fill: color-mix(in srgb, var(--node-color, #0c7483) 10%, var(--card));
-  stroke: var(--node-color, #0c7483);
-  stroke-width: 1.8;
-}
-
-.lg-node:hover .lg-leaf-pill,
-.lg-node.path:not(.on) .lg-leaf-pill {
-  fill: color-mix(in srgb, var(--node-color, #0c7483) 12%, var(--card));
-  stroke: var(--node-color, #0c7483);
-  stroke-width: 1.3;
-}
-
-.lg-node.on .lg-card-pill,
-.lg-node.on .lg-leaf-pill {
-  fill: color-mix(in srgb, #d97706 14%, var(--card));
-  stroke: #d97706;
-  stroke-width: 1.8;
 }
 
 .view-tree .lg-k-course .lg-dot {
-  fill: #0c7483;
-  stroke: #0c7483;
+  fill: var(--lg-accent);
+  stroke: var(--lg-accent);
   stroke-width: 2;
 }
 
 .view-tree .lg-k-chapter .lg-dot {
-  fill: var(--node-color, #0c7483);
+  fill: var(--node-color, var(--lg-accent));
   stroke: var(--card);
   stroke-width: 2;
 }
 
 .view-tree .lg-k-section .lg-dot {
   fill: var(--card);
-  stroke: var(--node-color, #0c7483);
+  stroke: var(--node-color, var(--lg-accent));
   stroke-width: 2;
 }
 
 .view-tree .lg-k-point .lg-dot {
-  fill: color-mix(in srgb, var(--node-color, #0c7483) 22%, var(--card));
-  stroke: var(--node-color, #0c7483);
+  fill: color-mix(in srgb, var(--node-color, var(--lg-accent)) 22%, var(--card));
+  stroke: var(--node-color, var(--lg-accent));
 }
 
 .view-tree .lg-node.empty .lg-dot {
@@ -302,10 +581,19 @@
   stroke-dasharray: 2.5 2;
 }
 
+.view-tree .lg-node:hover .lg-dot {
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--node-color, var(--lg-accent)) 55%, transparent)
+  );
+}
+
 .view-tree .lg-node.on .lg-dot {
-  fill: #d97706;
+  fill: var(--lg-warn-fill);
   stroke: var(--card);
-  stroke-width: 2.2;
+  stroke-width: 2.4;
+  filter: drop-shadow(
+    0 0 8px color-mix(in srgb, var(--lg-warn-fill) 48%, transparent)
+  );
 }
 
 .view-tree .lg-node text {
@@ -316,6 +604,7 @@
   stroke-width: 4px;
   stroke-linejoin: round;
   stroke-linecap: round;
+  transition: fill 140ms ease;
 }
 
 .view-tree .lg-k-course text {
@@ -333,11 +622,28 @@
   font-weight: 600;
 }
 
+.view-tree .lg-node.empty text {
+  fill: var(--muted-foreground);
+}
+
+.view-tree .lg-node.path:not(.on) text,
+.view-tree .lg-node:hover text {
+  fill: var(--node-color, var(--lg-accent));
+}
+
+.view-tree .lg-node.on text {
+  fill: var(--lg-warn);
+  font-weight: 700;
+}
+
+/* ------------------------------------------------------------ 图例 & 缩放控制 */
+
 .lg-legend {
   position: absolute;
   left: 14px;
   bottom: 14px;
   z-index: 4;
+  max-width: calc(100% - 170px);
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -356,6 +662,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+}
+
+.lg-leg-hint {
+  opacity: 0.85;
 }
 
 .lg-leg-dot {
@@ -363,6 +674,29 @@
   height: 9px;
   border-radius: 50%;
   display: inline-block;
+}
+
+.lg-leg-chapter {
+  background: var(--lg-accent);
+}
+
+.lg-leg-section {
+  background: var(--card);
+  border: 2px solid var(--lg-accent);
+}
+
+.lg-leg-point {
+  background: var(--lg-accent-weak);
+  border: 1.5px solid var(--lg-accent);
+}
+
+.lg-leg-empty {
+  background: var(--background);
+  border: 1.5px dashed var(--muted-foreground);
+}
+
+.lg-leg-selected {
+  background: var(--lg-warn-fill);
 }
 
 .lg-zoom {
@@ -380,15 +714,57 @@
   backdrop-filter: blur(8px);
 }
 
+.lg-zoom-back-btn {
+  height: 24px;
+  padding: 0 9px;
+  margin-right: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.lg-zoom-back-btn:hover {
+  background: var(--muted);
+  color: var(--lg-accent);
+}
+
 .lg-panel {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 16px;
   background: var(--card);
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .af-orbit.outer-fresh,
+  .af-edge.fresh,
+  .af-node.fresh {
+    animation: none;
+  }
+  .af-nebula,
+  .af-orbit,
+  .af-constellation,
+  .af-edge,
+  .af-node,
+  .lg-edges path,
+  .lg-node,
+  .lg-node .lg-dot,
+  .rc-btn,
+  .lg-zoom-back-btn {
+    transition: none;
+  }
 }
 
 @media (max-width: 960px) {
@@ -397,8 +773,14 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 55%) minmax(240px, 1fr);
   }
+  .lg-body.lg-panel-off {
+    grid-template-rows: minmax(0, 1fr);
+  }
   .lg-canvas-wrap {
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+  .lg-body.lg-panel-off .lg-canvas-wrap {
+    border-bottom: 0;
   }
 }

@@ -220,9 +220,13 @@ function currentPage(): Page {
     const params = new URLSearchParams(location.search);
     const rawMaterial = params.get("material_id") ?? "";
     const id = Number(rawMaterial);
-    const initialReview = { materialId: /^\d+$/.test(rawMaterial) && Number.isSafeInteger(id) && id > 0 ? id : undefined };
-    history.replaceState({ ...history.state, initialReview }, "", "/teacher/content-graph?" + params);
-    return "content-graph";
+    params.delete("material_id");
+    if (/^\d+$/.test(rawMaterial) && Number.isSafeInteger(id) && id > 0) {
+      params.set("material", String(id));
+    }
+    const qs = params.toString();
+    history.replaceState(history.state, "", `/teacher/courseware${qs ? `?${qs}` : ""}`);
+    return "courseware";
   }
   if (part === "classroom") {
     const url = new URL(location.href);
@@ -982,12 +986,6 @@ function Workbench() {
       onEnterTown={id => void enterTown(id)}
       onCreateClass={openNewClassDialog}
       onOpenStudents={id => void openClass(id)}
-      onOpenReview={() => {
-        if (!canLeave()) return;
-        const url = pageUrl("content-graph", course.id, guideClassroomId);
-        history.pushState({ initialReview: {} }, "", url);
-        setPage("content-graph");
-      }}
       pageHref={(target: GuideTarget, extra) => pageUrl(target, course.id, guideClassroomId, extra)}
       onNavigate={(target: GuideTarget, extra) => {
         if (!canLeave()) return;
@@ -1058,10 +1056,7 @@ function Workbench() {
     if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id} archived={isArchivedClassroom}/>;
     if (page === "judge") return <Judge classroomId={classroom!.id} canManage={false} />;
     if (page === "content-graph") {
-      const entry = history.state;
-      const initialReview = entry?.initialReview && entry.courseGraph && entry.courseGraph.courseId !== course.id
-        ? {} : entry?.initialReview;
-      return <KnowledgeGraph courseId={course.id} initialReview={initialReview} />;
+      return <KnowledgeGraph courseId={course.id} />;
     }
     if (page === "courseware") {
       return (

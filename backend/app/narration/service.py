@@ -8,6 +8,7 @@
 只处理「缺讲稿、整理稿已变、或换了提示词/模型」的页；教师已接受的页不覆盖。
 """
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -24,7 +25,7 @@ from ..course_studio.engine import pacing
 from ..de_ai import strip_ai_crutches
 from ..models import Material, now
 from . import client as model_client
-from . import config, defaults, prompts, repository
+from . import config, defaults, input_policy, prompts, render, repository
 from .contracts import AuthoringSettings, ChatReply, GeneratedPage, Quota
 from .models import PageNarration
 
@@ -104,6 +105,48 @@ def page_source(db: Session, material: Material, page_no: int) -> str | None:
     return row.text if row is not None and row.text.strip() else raw
 
 
+def _page_wants_image(db: Session, material: Material, page_no: int) -> bool:
+    """Scheme A: sparse or image-only slides send page images directly during script generation."""
+    text = (page_source(db, material, page_no) or "").strip()
+    return bool(render.source_key(material)) and input_policy.prefers_image(material, text, purpose="generation")
+
+
+def _page_can_generate(db: Session, material: Material, page_no: int) -> bool:
+    text = (page_source(db, material, page_no) or "").strip()
+    return bool(text) or bool(render.source_key(material))
+
+
+class _EmptyPageSourceError(ValueError):
+    """Page has neither readable text nor a renderable slide image."""
+
+
+def _window_images(db: Session, material: Material, page_nos: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """Render page images for sparse/image-only pages in the window (best-effort when text exists)."""
+    images_by_page: dict[int, list[dict[str, Any]]] = {}
+    if not render.source_key(material):
+        return images_by_page
+    for no in page_nos:
+        text = (page_source(db, material, no) or "").strip()
+        if not input_policy.prefers_image(material, text, purpose="generation"):
+            continue
+        try:
+            image = render.render_page(material, no)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            if not text:
+                raise _EmptyPageSourceError("这一页没有可讲解的内容") from exc
+            log.warning("narration page %s image render failed, falling back to text: %s", no, exc)
+            continue
+        if image is None:
+            if not text:
+                raise _EmptyPageSourceError("这一页没有可讲解的内容")
+            continue
+        images_by_page[no] = [
+            {"type": "text", "text": f"第 {no} 页原图"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")}},
+        ]
+    return images_by_page
+
+
 def page_hash(db: Session, material: Material, page_no: int) -> str:
     """整理稿（或原文）变了，这一页就该重写。"""
     return repository.narration_hash(db, material, page_no)
@@ -135,6 +178,8 @@ def input_hash(
             parts.append(f"custom:{clean_custom}")
         if char_budget is not None:
             parts.append(f"budget:{char_budget}")
+    if _page_wants_image(db, material, page_no):
+        parts.append(f"vision:{settings['vision_model']}")
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -199,12 +244,22 @@ def payload(
     return context, json.dumps({"pages": pages}, ensure_ascii=False, sort_keys=True)
 
 
-def call(material: Material | str, context: str, body: str, settings: AuthoringSettings) -> ChatReply:
+def call(
+    material: Material | str,
+    context: str,
+    body: str,
+    settings: AuthoringSettings,
+    *,
+    images: list[dict[str, Any]] | None = None,
+) -> ChatReply:
     del material
     template = prompts.WINDOW_TEMPLATE.replace("{context}", (context + "\n") if context else "")
+    prompt_text = template + "\n本窗每页的整理稿：\n" + body
+    user_content: Any = [{"type": "text", "text": prompt_text}, *images] if images else prompt_text
+    model = settings["vision_model"] if images else settings["model"]
     messages = [{"role": "system", "content": prompts.WINDOW_SYSTEM},
-                {"role": "user", "content": template + "\n本窗每页的整理稿：\n" + body}]
-    return model_client.chat(messages, settings=settings, model=settings["model"],
+                {"role": "user", "content": user_content}]
+    return model_client.chat(messages, settings=settings, model=model,
                              effort=settings["effort"] or "none",
                              max_tokens=settings["max_tokens"], require_text=False)
 
@@ -262,9 +317,13 @@ def _call_window_with_repair(
     context: str,
     body: str,
     settings: AuthoringSettings,
+    *,
+    images_by_page: dict[int, list[dict[str, Any]]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int], str]:
     """线程安全的纯模型调用与解析；多页窗偶发漏页时自动对缺失页补调一次。"""
-    reply = call(material, context, body, settings)
+    img_map = images_by_page or {}
+    all_images = [part for no in page_nos for part in img_map.get(no, ())]
+    reply = call(material, context, body, settings, images=all_images) if all_images else call(material, context, body, settings)
     usage_raw = reply.get("usage") or {}
     usage = {
         key: int(usage_raw.get(key) or 0)
@@ -295,7 +354,12 @@ def _call_window_with_repair(
         if not all(no in by_no for no in missing):
             raise
         repair_body = json.dumps({"pages": [by_no[no] for no in missing]}, ensure_ascii=False, sort_keys=True)
-        repair_reply = call(material, context, repair_body, settings)
+        repair_images = [part for no in missing for part in img_map.get(no, ())]
+        repair_reply = (
+            call(material, context, repair_body, settings, images=repair_images)
+            if repair_images
+            else call(material, context, repair_body, settings)
+        )
         r_usage = repair_reply.get("usage") or {}
         for key in usage:
             usage[key] += int(r_usage.get(key) or 0)
@@ -326,6 +390,7 @@ def _commit_window_pages(
     budget_map: dict[int, dict[str, Any]],
     *,
     skip_concurrent_edits: bool = False,
+    image_pages: set[int] | None = None,
 ) -> list[int]:
     """主线程对齐课程锁序复核并发修改并落库；批处理窗内遇到教师新保存手稿安全跳过。"""
     material_id = material.id
@@ -370,9 +435,13 @@ def _commit_window_pages(
             log.info("narration page %s: skipped overwrite because wording changed concurrently", pno)
             continue
         reference = page_source(db, fresh_material, pno) or ""
-        anchors, dropped = repository.grounded_anchors(reference, page["anchors"])
-        if dropped:
-            log.info("narration page %s: dropped anchors not found on page: %s", pno, dropped)
+        used_image = pno in (image_pages or set())
+        if used_image and not reference.strip():
+            anchors = list(page["anchors"])
+        else:
+            anchors, dropped = repository.grounded_anchors(reference, page["anchors"])
+            if dropped:
+                log.info("narration page %s: dropped anchors not found on page: %s", pno, dropped)
         item = existing_rows.get(pno) or PageNarration(material_id=material_id, page_no=pno)
         item.text = page["text"]
         item.bridge_in = ""
@@ -388,7 +457,7 @@ def _commit_window_pages(
         )
         item.prompt_version = prompts.WINDOW_VERSION
         item.model = model_name
-        item.image_used = False
+        item.image_used = used_image
         item.anchors = anchors
         item.edited_by_teacher = False
         item.reviewed_by = None
@@ -420,11 +489,25 @@ def run_window(
     before = {no: page_hash(db, material, no) for no in page_nos}
     before_revision = {no: repository.revision(repository.row(db, material.id, no)) for no in page_nos}
     context, body = payload(db, material, page_nos, seconds, options=opts, budgets=budget_map)
+    images_by_page = _window_images(db, material, page_nos)
     material_title = material.title
     db.commit()
-    pages, usage, model_name = _call_window_with_repair(material_title, page_nos, context, body, settings)
+    pages, usage, model_name = _call_window_with_repair(
+        material_title, page_nos, context, body, settings, images_by_page=images_by_page
+    )
     written = _commit_window_pages(
-        db, material, page_nos, pages, model_name, before, before_revision, settings, seconds, opts, budget_map
+        db,
+        material,
+        page_nos,
+        pages,
+        model_name,
+        before,
+        before_revision,
+        settings,
+        seconds,
+        opts,
+        budget_map,
+        image_pages=set(images_by_page),
     )
     return written, usage
 
@@ -448,7 +531,7 @@ def generate_page(
         raise NarrationUnavailable(reason)
     if repository.page_text(material, page_no) is None:
         raise LookupError("本页不存在或页码超出范围")
-    if not (page_source(db, material, page_no) or "").strip():
+    if not _page_can_generate(db, material, page_no):
         raise NarrationUnavailable("这一页没有可讲解的内容")
     settings = config.settings(db)
     seconds = repository.trim_seconds(target_seconds)
@@ -478,10 +561,19 @@ def generate_page(
         return reused_result
     if used_today(db, instance_id) >= settings["daily_pages"]:
         raise NarrationUnavailable("本班今日讲解生成额度已用完，请明天再试")
-    run_window(db, material, [page_no], settings, seconds, options=opts, budgets=budgets)
+    try:
+        run_window(db, material, [page_no], settings, seconds, options=opts, budgets=budgets)
+    except _EmptyPageSourceError as exc:
+        raise NarrationUnavailable(str(exc)) from exc
     row = repository.row(db, material.id, page_no)
-    return {"page_no": page_no, "status": row.status if row else "draft", "reused": False,
-            "model": row.model if row else "", "chars": len(row.text) if row else 0, "image_used": False}
+    return {
+        "page_no": page_no,
+        "status": row.status if row else "draft",
+        "reused": False,
+        "model": row.model if row else "",
+        "chars": len(row.text) if row else 0,
+        "image_used": bool(row.image_used) if row else False,
+    }
 
 
 def generate_range(
@@ -527,7 +619,7 @@ def generate_range(
         )
         if existing is not None and existing.input_hash == fp and existing.status in {"draft", "accepted"}:
             results.append({"page_no": page_no, "status": existing.status, "reused": True, "model": existing.model})
-        elif not (page_source(db, material, page_no) or "").strip():
+        elif not _page_can_generate(db, material, page_no):
             results.append({"page_no": page_no, "status": "failed", "error": "这一页没有可讲解的内容"})
         else:
             todo.append(page_no)
@@ -546,37 +638,63 @@ def generate_range(
         repository.beat(db, material.id, checkpoint={"group": start + 1, "pages": batch_pages[:WINDOW * 2]})
         db.commit()
 
-        prepared: list[tuple[list[int], dict[int, str], dict[int, str], str, str]] = []
+        prepared: list[
+            tuple[list[int], dict[int, str], dict[int, str], str, str, dict[int, list[dict[str, Any]]], BaseException | None]
+        ] = []
         for group in batch:
             before = {no: page_hash(db, material, no) for no in group}
             before_revision = {no: repository.revision(repository.row(db, material.id, no)) for no in group}
             context, body = payload(db, material, group, seconds, options=opts, budgets=budgets)
-            prepared.append((group, before, before_revision, context, body))
+            try:
+                images_by_page = _window_images(db, material, group)
+                prep_err: BaseException | None = None
+            except Exception as exc:  # noqa: BLE001
+                images_by_page = {}
+                prep_err = exc
+            prepared.append((group, before, before_revision, context, body, images_by_page, prep_err))
 
         material_title = material.title
         db.commit()
         outcomes: list[tuple[list[dict[str, Any]] | None, str, BaseException | None]] = []
         if len(prepared) == 1:
-            g, _, _, ctx, bdy = prepared[0]
-            try:
-                pages_res, _, model_name = _call_window_with_repair(material_title, g, ctx, bdy, settings)
-                outcomes.append((pages_res, model_name, None))
-            except BaseException as exc:  # noqa: BLE001
-                outcomes.append((None, settings["model"], exc))
+            g, _, _, ctx, bdy, img_map, prep_err = prepared[0]
+            if prep_err is not None:
+                outcomes.append((None, settings["model"], prep_err))
+            else:
+                try:
+                    pages_res, _, model_name = _call_window_with_repair(
+                        material_title, g, ctx, bdy, settings, images_by_page=img_map
+                    )
+                    outcomes.append((pages_res, model_name, None))
+                except BaseException as exc:  # noqa: BLE001
+                    outcomes.append((None, settings["model"], exc))
         else:
             with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
                 futs = [
-                    pool.submit(_call_window_with_repair, material_title, g, ctx, bdy, settings)
-                    for g, _, _, ctx, bdy in prepared
+                    None
+                    if prep_err is not None
+                    else pool.submit(
+                        _call_window_with_repair,
+                        material_title,
+                        g,
+                        ctx,
+                        bdy,
+                        settings,
+                        images_by_page=img_map,
+                    )
+                    for g, _, _, ctx, bdy, img_map, prep_err in prepared
                 ]
-                for fut in futs:
+                for (_, _, _, _, _, _, prep_err), fut in zip(prepared, futs):
+                    if prep_err is not None or fut is None:
+                        outcomes.append((None, settings["model"], prep_err))
+                        continue
                     try:
                         pages_res, _, model_name = fut.result()
                         outcomes.append((pages_res, model_name, None))
                     except BaseException as exc:  # noqa: BLE001
                         outcomes.append((None, settings["model"], exc))
 
-        for (group, before, before_revision, _, _), (pages_out, model_name, err) in zip(prepared, outcomes):
+        for (group, before, before_revision, _, _, img_map, _), (pages_out, model_name, err) in zip(prepared, outcomes):
             completed += 1
             try:
                 if err is not None:
@@ -595,6 +713,7 @@ def generate_range(
                     opts,
                     budgets,
                     skip_concurrent_edits=True,
+                    image_pages=set(img_map),
                 )
                 written_set = set(written)
                 for no in group:

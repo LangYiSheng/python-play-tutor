@@ -31,8 +31,16 @@ _BLANK_MARKER_RE = re.compile(r"_{2,}|(?<![A-Za-z0-9_])[（(]\s*[)）]|【\s*】
 
 SAME_KIND_DUP_RATIO = 0.84
 CROSS_KIND_DUP_RATIO = 0.90
+SAME_KIND_BIGRAM_RATIO = 0.62
+CROSS_KIND_BIGRAM_RATIO = 0.78
 _DEDUP_MIN_LEN = 10
 _CROSS_KIND_MIN_LEN = 14
+_STEM_BOILERPLATE_RE = re.compile(
+    r"下列关于|以下关于|关于|说法正确的是|说法错误的是|描述正确的是|描述错误的是|"
+    r"叙述正确的是|叙述错误的是|正确的是|错误的是|下列哪项|以下哪项|哪一项|"
+    r"下列说法中|以下说法中|下列说法|以下说法|叙述中|属于|的是"
+)
+_DEDUP_PARTICLES_RE = re.compile(r"[的和与及在中对将把被了]")
 
 _CODE_TOKEN_RE = re.compile(
     r"//|\*\*|==|!=|<=|>=|\+=|-=|\*=|/=|\d+[a-zA-Z_][a-zA-Z0-9_]*|\d+(?:\.\d+)?|[+\-*/%<>=#]|[a-zA-Z_][a-zA-Z0-9_]*"
@@ -102,6 +110,18 @@ def _has_negation(stem: str) -> bool:
 
 def _dedup_text(stem: str) -> str:
     return _squeeze(_BLANK_MARKER_RE.sub("", stem or ""))
+
+
+def _dedup_bigrams(text: str) -> frozenset[str]:
+    """Order-insensitive CJK 2-grams + ASCII tokens after stripping boilerplate and particles."""
+    stripped = _DEDUP_PARTICLES_RE.sub("", _STEM_BOILERPLATE_RE.sub("", _dedup_text(text)))
+    grams: set[str] = set()
+    for tok in re.findall(r"[a-z0-9_]{2,}", stripped):
+        grams.add(tok)
+    cjk = "".join(re.findall(r"[\u4e00-\u9fff]", stripped))
+    for i in range(max(0, len(cjk) - 1)):
+        grams.add(cjk[i : i + 2])
+    return frozenset(grams)
 
 
 def _norm_candidate_item(text: str) -> str:
@@ -325,8 +345,10 @@ def is_near_duplicate_stem(
     existing_stem: str,
     *,
     same_kind: bool = True,
+    candidate_answer: str = "",
+    existing_answer: str = "",
 ) -> bool:
-    """Detect exact or near-duplicate stems while protecting distinct code expressions and polarity."""
+    """Detect exact or near-duplicate stems (sequence, 2-gram, and stem+answer) while guarding code and polarity."""
     k1 = stem_key(candidate_stem)
     k2 = stem_key(existing_stem)
     if not k1 or not k2:
@@ -352,11 +374,29 @@ def is_near_duplicate_stem(
     if (sig1 or sig2) and sig1 != sig2:
         return False
 
+    if not same_kind and candidate_answer and existing_answer:
+        ca, ea = _norm_candidate_item(candidate_answer), _norm_candidate_item(existing_answer)
+        if ca != ea and _bigram_jaccard(_dedup_bigrams(candidate_answer), _dedup_bigrams(existing_answer)) < 0.5:
+            return False
+
     threshold = SAME_KIND_DUP_RATIO if same_kind else CROSS_KIND_DUP_RATIO
     max_len = max(len(d1), len(d2))
-    if min(len(d1), len(d2)) / max_len < threshold:
-        return False
-    return SequenceMatcher(None, d1, d2).ratio() >= threshold
+    if min(len(d1), len(d2)) / max_len >= threshold and SequenceMatcher(None, d1, d2).ratio() >= threshold:
+        return True
+
+    g1, g2 = _dedup_bigrams(candidate_stem), _dedup_bigrams(existing_stem)
+    bg_thresh = SAME_KIND_BIGRAM_RATIO if same_kind else CROSS_KIND_BIGRAM_RATIO
+    stem_jac = _bigram_jaccard(g1, g2)
+    if min(len(g1), len(g2)) >= 6 and stem_jac >= bg_thresh:
+        return True
+
+    if same_kind and candidate_answer and existing_answer and stem_jac >= 0.45:
+        ag1 = _dedup_bigrams(candidate_stem + " " + candidate_answer)
+        ag2 = _dedup_bigrams(existing_stem + " " + existing_answer)
+        if min(len(ag1), len(ag2)) >= 6 and _bigram_jaccard(ag1, ag2) >= 0.76:
+            return True
+
+    return False
 
 
 def is_near_duplicate_question(fp1: QuestionFingerprint, fp2: QuestionFingerprint) -> bool:
@@ -371,7 +411,15 @@ def is_near_duplicate_question(fp1: QuestionFingerprint, fp2: QuestionFingerprin
         return False
 
     same_kind = bool(fp1.kind and fp2.kind and fp1.kind == fp2.kind) or not fp1.kind or not fp2.kind
-    if is_near_duplicate_stem(fp1.stem, fp2.stem, same_kind=same_kind):
+    ans1 = "" if _is_generic_answer(fp1.answer_key) else fp1.answer_key
+    ans2 = "" if _is_generic_answer(fp2.answer_key) else fp2.answer_key
+    if is_near_duplicate_stem(
+        fp1.stem,
+        fp2.stem,
+        same_kind=same_kind,
+        candidate_answer=ans1,
+        existing_answer=ans2,
+    ):
         return True
 
     same_specific_answer = bool(

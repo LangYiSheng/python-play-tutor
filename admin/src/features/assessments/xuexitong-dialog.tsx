@@ -68,7 +68,7 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
     }
   }
 
-  async function runExport(fmt: "xuexitong_xlsx" | "xuexitong_txt" | "xlsx") {
+  async function runExport(fmt: "xuexitong_xlsx" | "xuexitong_docx" | "xuexitong_txt" | "xlsx") {
     setBusy(true);
     setError("");
     try {
@@ -132,6 +132,9 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
             </Button>
             <Button type="button" disabled={busy} onClick={() => void runExport("xuexitong_xlsx")}>
               <FileSpreadsheet /> 学习通批量导入 (.xlsx)
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void runExport("xuexitong_docx")}>
+              <FileText /> 学习通 Word 智能导入 (.docx)
             </Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => void runExport("xuexitong_txt")}>
               <FileText /> 学习通智能导入 (.txt)

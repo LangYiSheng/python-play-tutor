@@ -155,7 +155,7 @@ it("simplifies chapter tree actions into compact dropdown, animates collapse, an
 
   // Open material workspace and test '?' interactive animated tour
   await user.click(screen.getByRole("button", { name: "打开工作区" }));
-  expect(await screen.findByRole("tab", { name: "原文整理" })).toBeVisible();
+  expect(await screen.findByRole("tab", { name: "讲义与配音" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "随堂练习" })).toBeVisible();
   expect(screen.queryByRole("tab", { name: "错点统计" })).not.toBeInTheDocument();
 
@@ -166,24 +166,25 @@ it("simplifies chapter tree actions into compact dropdown, animates collapse, an
   expect(screen.getByRole("menuitem", { name: "删除资料" })).toBeVisible();
   await user.keyboard("{Escape}");
 
-  // Open '?' tour dialog, step through, and jump directly to Step 4 ('随堂练习')
+  // Open '?' tour dialog, step through, and jump directly to Step 3 ('随堂练习')
   await user.click(screen.getByRole("button", { name: "页面使用教程" }));
   const tourDialog = await screen.findByRole("dialog", { name: "课件工作台使用教程" });
-  expect(within(tourDialog).getByText("第 1 / 4 步")).toBeVisible();
+  expect(within(tourDialog).getByText("第 1 / 3 步")).toBeVisible();
 
   await user.click(within(tourDialog).getByRole("button", { name: "下一步" }));
-  expect(within(tourDialog).getByText("第 2 / 4 步")).toBeVisible();
+  expect(within(tourDialog).getByText("第 2 / 3 步")).toBeVisible();
 
-  // Click step 3 directly and jump to voice settings
+  // Click step 2 directly and jump to voice settings
   await user.click(within(tourDialog).getByRole("button", { name: /选音色、配音与试听/ }));
-  expect(within(tourDialog).getByText("第 3 / 4 步")).toBeVisible();
+  expect(within(tourDialog).getByText("第 2 / 3 步")).toBeVisible();
   await user.click(within(tourDialog).getByRole("button", { name: "前往这一步" }));
   expect(await screen.findByRole("button", { name: "测算节奏" })).toBeVisible();
 
-  // Reopen tour and jump from step 4 to '随堂练习' tab
+  // Reopen tour and jump from step 3 to '随堂练习' tab
   await user.click(screen.getByRole("button", { name: "页面使用教程" }));
   const tourAgain = await screen.findByRole("dialog", { name: "课件工作台使用教程" });
   await user.click(within(tourAgain).getByRole("button", { name: /随堂练习插页编排/ }));
+  expect(within(tourAgain).getByText("第 3 / 3 步")).toBeVisible();
   await user.click(within(tourAgain).getByRole("button", { name: "前往这一步" }));
   expect(await screen.findByRole("button", { name: "按知识点一键推荐插页" })).toBeVisible();
 });
@@ -425,7 +426,7 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
 
   // Verify slide rail embeds inserted page as an independent full-width row (no '练1' badge)
   // Single-click arms it with hint; clicking another slide cancels arming; second click or double-click jumps to editor
-  await user.click(screen.getByRole("tab", { name: "原文整理" }));
+  await user.click(screen.getByRole("tab", { name: "讲义与配音" }));
   const rail = await screen.findByLabelText("幻灯片页码概览");
   expect(within(rail).queryByText(/^练\d*$/)).not.toBeInTheDocument();
   const railExerciseRow = await within(rail).findByRole("button", { name: /变量概念 · 随堂练习/ });
@@ -447,7 +448,7 @@ it("supports recommending inserted pages, manual creation, required toggles, sli
   expect(await screen.findByLabelText("随堂练习插页配置")).toBeVisible();
 
   // Double-clicking directly opens the inserted page editor too
-  await user.click(screen.getByRole("tab", { name: "原文整理" }));
+  await user.click(screen.getByRole("tab", { name: "讲义与配音" }));
   const railAgain = await screen.findByLabelText("幻灯片页码概览");
   fireEvent.doubleClick(within(railAgain).getByRole("button", { name: /变量概念 · 随堂练习/ }));
   expect(await screen.findByLabelText("随堂练习插页配置")).toBeVisible();
@@ -1082,20 +1083,17 @@ it("handles 0-page empty decks, sparse real page numbers, and disables AI for un
 
 it("applies URL deep-link ?material=9&page=3 once without snapping back after saving edits on another slide", async () => {
   history.replaceState({}, "", "/teacher/courseware?course=12&material=9&page=3");
-  let digestSaveCount = 0;
+  let scriptSaveCount = 0;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
     if (url.pathname.endsWith("/materials")) return json([deck]);
-    if (url.pathname.endsWith("/narrations/1/content") && init?.method === "PUT") {
-      digestSaveCount += 1;
+    if (url.pathname.endsWith("/narrations/1") && init?.method === "PUT") {
+      scriptSaveCount += 1;
       return json({
         page_no: 1,
-        title: "封面导入",
-        topic: "主题 1",
-        tags: ["变量"],
-        text: "已修改第1页整理稿",
-        source: "teacher",
+        text: "已修改第1页讲义",
+        status: "draft",
       });
     }
     if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
@@ -1115,14 +1113,14 @@ it("applies URL deep-link ?material=9&page=3 once without snapping back after sa
   render(<CoursewarePage courseId={12} />);
   expect(await screen.findByText("第 3 / 3 页")).toBeVisible();
 
-  // Navigate to slide 1, edit and save digest: must STAY on slide 1 (not snap back to 3)
+  // Navigate to slide 1, edit and save lecture script: must STAY on slide 1 (not snap back to 3)
   await user.click(screen.getByRole("button", { name: /第 1 页/ }));
   expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
-  const digestBox = await screen.findByLabelText(/整理稿正文/);
-  await user.clear(digestBox);
-  await user.type(digestBox, "已修改第1页整理稿");
-  await user.click(screen.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(digestSaveCount).toBe(1));
+  const scriptBox = await screen.findByLabelText("讲解稿");
+  await user.clear(scriptBox);
+  await user.type(scriptBox, "已修改第1页讲义");
+  await user.click(screen.getByRole("button", { name: "保存修改" }));
+  await waitFor(() => expect(scriptSaveCount).toBe(1));
   expect(screen.getByText("第 1 / 3 页")).toBeVisible();
 });
 
@@ -1165,17 +1163,17 @@ it("consumes chapter tour navigation intent once and keeps narrow-screen chapter
   expect(treeAside.parentElement?.className).toContain("max-h-[60vh]");
   expect(treeAside.parentElement?.className).not.toMatch(/(^|\s)overflow-hidden(\s|$)/);
 
-  // Trigger chapter tour step 3 ('voice') -> opens deck 1 on '口播与配音' with voice settings expanded
+  // Trigger chapter tour step 2 ('voice') -> opens deck 1 on '讲义与配音' with voice settings expanded
   await user.click(screen.getByRole("button", { name: "页面使用教程" }));
   const tourDialog = await screen.findByRole("dialog", { name: "课件工作台使用教程" });
   await user.click(within(tourDialog).getByRole("button", { name: /选音色、配音与试听/ }));
   await user.click(within(tourDialog).getByRole("button", { name: "前往这一步" }));
   expect(await screen.findByRole("button", { name: "测算节奏" })).toBeVisible();
 
-  // Switch to deck 2: tour intent must be consumed already, so deck 2 opens on default '原文整理'
+  // Switch to deck 2: tour intent must be consumed already, so deck 2 opens with voice settings collapsed
   await user.click(screen.getByRole("button", { name: "展开章节目录" }));
   await user.click(screen.getByRole("button", { name: /循环语句课件/ }));
-  expect(await screen.findByLabelText(/整理稿正文/)).toBeVisible();
+  expect(await screen.findByLabelText("讲解稿")).toBeVisible();
   expect(screen.queryByRole("button", { name: "测算节奏" })).not.toBeInTheDocument();
 });
 

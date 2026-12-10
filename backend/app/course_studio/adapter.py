@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import service_connections
 from ..models import Chapter, Material, User
-from ..narration.models import PageContent
+from ..narration.models import PageContent, PageNarration
 from ..teacher_scope import commit_content, require_scope
 from .engine.llm import LLMClient
 
@@ -67,10 +67,19 @@ def commit_course_content(db: Session, instance_id: int) -> None:
 
 
 def material_pages(db: Session, material: Material) -> list[dict[str, Any]]:
-    """Build ordered page dicts preferring digested PageContent over raw parsed pages."""
+    """Build ordered page dicts: legacy digest -> raw parsed text -> generated lecture script (Scheme A)."""
     digested = {
         row.page_no: row
         for row in db.scalars(select(PageContent).where(PageContent.material_id == material.id))
+    }
+    narrated = {
+        row.page_no: row
+        for row in db.scalars(
+            select(PageNarration).where(
+                PageNarration.material_id == material.id,
+                PageNarration.status.in_(("draft", "accepted")),
+            )
+        )
     }
     raw_pages = (material.content or {}).get("pages") or []
     by_no: dict[int, dict[str, Any]] = {}
@@ -82,7 +91,10 @@ def material_pages(db: Session, material: Material) -> list[dict[str, Any]]:
             continue
         raw_text = str(item.get("text") or "")
         pc = digested.get(page_no)
-        text = pc.text.strip() if pc is not None and pc.text.strip() else raw_text
+        nar = narrated.get(page_no)
+        digest_text = pc.text.strip() if pc is not None and pc.text.strip() else ""
+        nar_text = nar.text.strip() if nar is not None and nar.text.strip() else ""
+        text = digest_text or (raw_text if raw_text.strip() else nar_text)
         title = pc.title.strip() if pc is not None and pc.title.strip() else str(item.get("title") or "")
         by_no[page_no] = {
             "page_no": page_no,

@@ -47,6 +47,8 @@ from .contracts import (
     KnowledgeExtractRequest,
     KnowledgeOverviewResponse,
     PacingPreviewResponse,
+    QuestionAiEditRequest,
+    QuestionAiEditResponse,
     VideoExportBatchRequest,
     VideoExportBatchResponse,
     VideoExportRequest,
@@ -284,7 +286,7 @@ def export_exercises(
     course_id: int,
     db: Db,
     user: Teacher,
-    fmt: Literal["xuexitong_xlsx", "xuexitong_txt", "xlsx"] = Query("xuexitong_xlsx"),
+    fmt: Literal["xuexitong_xlsx", "xuexitong_docx", "xuexitong_txt", "xlsx"] = Query("xuexitong_xlsx"),
     chapter_id: int | None = Query(None, ge=1),
     status: Literal["all", "ready", "draft"] = Query("all"),
 ) -> Response:
@@ -295,6 +297,24 @@ def export_exercises(
         content=data,
         media_type=media_type,
         headers=script_export_service.download_headers(filename),
+    )
+
+
+@router.post("/questions/{question_id}/ai-edit", response_model=QuestionAiEditResponse)
+def ai_edit_question(
+    course_id: int,
+    question_id: str,
+    body: QuestionAiEditRequest,
+    db: Db,
+    user: Teacher,
+) -> dict[str, Any]:
+    return exercise_service.ai_edit_question(
+        db,
+        user,
+        course_id,
+        question_id,
+        instruction=body.instruction,
+        current=body.current.model_dump() if body.current is not None else None,
     )
 
 
@@ -354,7 +374,7 @@ def export_exam(
     exam_id: str,
     db: Db,
     user: Teacher,
-    kind: Literal["student_docx", "teacher_docx", "blueprint_xlsx", "xuexitong_xlsx", "xuexitong_txt", "zip"] = Query("zip"),
+    kind: Literal["student_docx", "teacher_docx", "blueprint_xlsx", "xuexitong_xlsx", "xuexitong_docx", "xuexitong_txt", "zip"] = Query("zip"),
     variant: Literal["A", "B"] = Query("A"),
 ) -> Response:
     data, media_type, filename = exam_service.export_exam(

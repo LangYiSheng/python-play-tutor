@@ -1,23 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Network, RotateCcw, Save } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ChevronLeft, ChevronRight, Network } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { narrationApi } from "@/features/materials/narration/api";
-import { useDraft } from "@/lib/drafts";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
-
-function parseTags(raw: string): string[] {
-  return raw
-    .split(/[、,，;；\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -25,187 +13,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   return Boolean(target.closest("[role='combobox'],[role='listbox'],[role='dialog']"));
-}
-
-export function NarrationSourceInspector({
-  review,
-  courseId,
-  materialId,
-}: {
-  review: ReturnType<typeof useNarrationReview>;
-  courseId: number;
-  materialId: number;
-}) {
-  const { data, page, busy, run } = review;
-  const digest = page?.digest ?? null;
-
-  const savedTitle = digest?.title ?? page?.title ?? "";
-  const savedTopic = digest?.topic ?? "";
-  const savedTags = (digest?.tags ?? []).join("、");
-  const savedText = digest?.text ?? "";
-
-  const [title, setTitle] = useState(savedTitle);
-  const [topic, setTopic] = useState(savedTopic);
-  const [tagsText, setTagsText] = useState(savedTags);
-  const [text, setText] = useState(savedText);
-
-  useEffect(() => {
-    setTitle(savedTitle);
-    setTopic(savedTopic);
-    setTagsText(savedTags);
-    setText(savedText);
-  }, [page?.page_no, savedTitle, savedTopic, savedTags, savedText]);
-
-  const dirty =
-    title !== savedTitle ||
-    topic !== savedTopic ||
-    tagsText !== savedTags ||
-    text !== savedText;
-  useDraft(dirty);
-
-  if (!page || !data) return null;
-
-  async function saveDigest() {
-    if (!page || !text.trim() || busy) return;
-    await run(
-      "save-content",
-      () =>
-        narrationApi.saveContent(courseId, materialId, page.page_no, {
-          title: title.trim(),
-          topic: topic.trim(),
-          tags: parseTags(tagsText),
-          text: text.trim(),
-        }),
-      "整理稿已保存",
-    );
-  }
-
-  return (
-    <aside
-      aria-label="本页原文与整理稿"
-      className="flex min-w-0 flex-col gap-2.5 rounded-md border bg-muted/15 p-3 text-sm lg:h-full lg:min-h-0 lg:overflow-y-auto overscroll-contain [scrollbar-width:thin]"
-      onKeyDown={(event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-          event.preventDefault();
-          if (dirty && text.trim()) void saveDigest();
-        }
-      }}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b pb-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="font-semibold truncate">第 {page.page_no} 页整理稿</span>
-          {digest?.source === "teacher" && (
-            <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
-              已手改
-            </Badge>
-          )}
-          {digest && digest.image_state !== "sent" && (
-            <Badge
-              variant="secondary"
-              className="h-5 px-1.5 text-[10px]"
-              title="整理这页时没有带页图，内容可能缺少图里的信息"
-            >
-              无图证据
-            </Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          {dirty && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={Boolean(busy)}
-              onClick={() => {
-                setTitle(savedTitle);
-                setTopic(savedTopic);
-                setTagsText(savedTags);
-                setText(savedText);
-              }}
-            >
-              <RotateCcw /> 还原
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="xs"
-            disabled={Boolean(busy) || !dirty || !text.trim()}
-            onClick={() => void saveDigest()}
-          >
-            <Save /> {busy === "save-content" ? "保存中…" : "保存"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <div className="space-y-1">
-          <Label htmlFor="digest-title" className="text-xs text-muted-foreground">
-            本页标题
-          </Label>
-          <Input
-            id="digest-title"
-            className="h-7 bg-background text-xs"
-            value={title}
-            maxLength={80}
-            placeholder="本页主题标题"
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="digest-topic" className="text-xs text-muted-foreground">
-            核心要点
-          </Label>
-          <Textarea
-            id="digest-topic"
-            rows={2}
-            className="min-h-0 resize-y bg-background text-xs leading-relaxed"
-            value={topic}
-            maxLength={200}
-            placeholder="一句话概括本页重点"
-            onChange={(e) => setTopic(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="digest-tags" className="text-xs text-muted-foreground">
-            标签（顿号或逗号分隔）
-          </Label>
-          <Input
-            id="digest-tags"
-            className="h-7 bg-background text-xs"
-            value={tagsText}
-            placeholder="例如：计算工具、计算思维"
-            onChange={(e) => setTagsText(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="digest-text" className="text-xs text-muted-foreground">
-              整理稿正文（{text.trim().length} 字）
-            </Label>
-            {dirty && <span className="text-[11px] text-amber-700">未保存</span>}
-          </div>
-          <Textarea
-            id="digest-text"
-            rows={7}
-            className="bg-background text-xs leading-relaxed"
-            value={text}
-            maxLength={12000}
-            placeholder="可点上方「一键梳理文本」生成，也可直接在此手工录入或编辑（Ctrl+S 保存）"
-            onChange={(e) => setText(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <section className="space-y-1 border-t pt-2">
-        <p className="text-xs font-medium text-muted-foreground">
-          原始文本（{page.source_chars} 字）
-        </p>
-        <div className="max-h-36 overflow-y-auto rounded border bg-background p-2 text-xs leading-relaxed whitespace-pre-wrap break-words [scrollbar-width:thin]">
-          {page.raw_text || page.source_text || "（无文本层，内容在页面图像里）"}
-        </div>
-      </section>
-    </aside>
-  );
 }
 
 export function NarrationPagePreview({
@@ -529,46 +336,13 @@ export function NarrationPagePreview({
         </span>
         <div className="ml-auto">{jumpControl}</div>
       </div>
-      <div className="space-y-1 rounded border p-2 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">
-            {digest?.title || page.title || `第 ${page.page_no} 页`}
-          </span>
-          {digest?.topic && <span className="hint">{digest.topic}</span>}
-          {digest && digest.image_state !== "sent" && (
-            <Badge
-              variant="secondary"
-              title="整理这页时没有带页图，内容可能缺少图里的信息"
-            >
-              本页无图证据
-            </Badge>
-          )}
-        </div>
-        {digest?.tags?.length ? (
-          <p className="hint">标签：{digest.tags.join("、")}</p>
-        ) : null}
-        {!digest && (
-          <p className="hint">
-            这页还没有整理稿，点「一键梳理文本」生成；未整理时讲解会退回解析原文。
-          </p>
-        )}
+      <div className="flex flex-wrap items-center gap-2 rounded border px-2.5 py-1.5 text-sm">
+        <span className="font-medium">
+          {digest?.title || page.title || `第 ${page.page_no} 页`}
+        </span>
       </div>
       <div className="flex max-h-[62vh] min-h-[280px] items-center justify-center overflow-hidden rounded border bg-muted/30 p-2">
         {stageBody}
-      </div>
-      <div className="grid gap-2 text-sm sm:grid-cols-2">
-        <section className="min-w-0 space-y-1 rounded border p-2">
-          <p className="font-medium">整理稿（{digest?.text.length ?? 0} 字）</p>
-          <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs">
-            {digest?.text || "（这页还没有整理稿）"}
-          </pre>
-        </section>
-        <section className="min-w-0 space-y-1 rounded border p-2">
-          <p className="font-medium">原始文本（{page.source_chars} 字）</p>
-          <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs">
-            {page.raw_text || page.source_text || "（无文本层，内容在页面图像里）"}
-          </pre>
-        </section>
       </div>
     </div>
   );
