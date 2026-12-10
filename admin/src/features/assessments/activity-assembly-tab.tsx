@@ -1104,7 +1104,7 @@ function ActivityAssemblyInner({
       if (bufferShort.length > 0 || !preview.ok) {
         return {
           status: "degraded",
-          reason: "所有知识点均满足基础题数，部分知识点补充池不足，将按现有可用题降级发布。",
+          reason: "所有知识点均满足基础题数，部分知识点补充池不足，将按现有题池发布。",
         };
       }
       return {
@@ -1128,7 +1128,7 @@ function ActivityAssemblyInner({
     if (!preview.ok || (manuallyEdited && draftQuestions.length < preview.total_requested)) {
       return {
         status: "degraded",
-        reason: `当前已选 ${draftQuestions.length} 题，少于目标配额 ${preview.total_requested} 题，将按现有已选题降级发布。`,
+        reason: `当前已选 ${draftQuestions.length} 题，少于目标配额 ${preview.total_requested} 题，将按现有题单发布。`,
       };
     }
     return {
@@ -1188,8 +1188,8 @@ function ActivityAssemblyInner({
         ? "活动草稿已保存"
         : publishGate.status === "degraded"
           ? mode === "fixed"
-            ? `已按现有 ${draftQuestions.length} 题降级发布活动`
-            : "已按现有可用题降级发布活动"
+            ? `已按现有 ${draftQuestions.length} 题发布活动`
+            : "已按现有题池发布活动"
           : "活动已创建并发布到本章任务";
       toast.add({
         title: successTitle,
@@ -1264,7 +1264,7 @@ function ActivityAssemblyInner({
     busy === "save_publish"
       ? "发布中…"
       : publishGate.status === "degraded"
-        ? "降级发布"
+        ? "按现有题池发布"
         : "创建并发布";
 
   const batchFillPoints = useMemo<BatchAiFillPointItem[]>(() => {

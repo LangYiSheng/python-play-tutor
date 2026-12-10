@@ -376,7 +376,10 @@ it("accepts drag-and-drop audio upload and rejects non-audio files", async () =>
   const user = userEvent.setup();
   render(<MyVoicesDialog open onOpenChange={() => {}} />);
 
-  await user.click(await screen.findByRole("button", { name: /开始复刻我的声音/ }));
+  // Empty state converges to a single primary enroll CTA without duplicating top-banner actions
+  const startCloneBtn = await screen.findByRole("button", { name: /开始复刻我的声音/ });
+  expect(screen.queryByRole("button", { name: /复刻新声音/ })).not.toBeInTheDocument();
+  await user.click(startCloneBtn);
   const dropzone = await screen.findByTestId("voice-upload-dropzone");
 
   // Non-audio drop is rejected with a clear message

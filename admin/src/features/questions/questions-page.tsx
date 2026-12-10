@@ -3,7 +3,7 @@ import {
   ErrorNotice,
   Pager,
 } from "@/components/common";
-import { QuestionUsageBadges } from "@/components/question-usage-badges";
+import { QuestionUsageBadges, type QuestionUsageEntry } from "@/components/question-usage-badges";
 import { TableSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
 import {
@@ -37,7 +37,7 @@ import { toast } from "@/components/ui/toast";
 import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
 import { api, errorMessage, scoped } from "@/lib/api";
 import type { CourseStudioJob } from "@/lib/course-studio-api";
-import type { Course, Material, Point, Question, QuestionUsageRef } from "@/lib/types";
+import type { Course, Material, Point, Question } from "@/lib/types";
 import { useCatalogPage } from "@/lib/use-catalog-page";
 import { useResource } from "@/lib/use-resource";
 import {
@@ -85,18 +85,21 @@ type QuestionRow = Pick<
   | "status"
   | "source_type"
   | "chapter_ids"
-  | "usages"
   | "used_in_assessment"
   | "used_in_practice"
   | "used_in_inserted_page"
   | "activities"
 > & {
+  usages?: QuestionUsageEntry[] | null;
+  used_in_dynamic_practice?: boolean | null;
+  dynamic_practice_count?: number | null;
   difficulty?: string | null;
   coding_type?: string | null;
   usage?: string | null;
   created_at?: string | null;
   prompt?: string | null;
   prompt_preview?: string | null;
+  stem_preview?: string | null;
   knowledge_point_titles?: string[] | null;
   source?: Record<string, unknown> | null;
   material_id?: number | null;
@@ -241,7 +244,7 @@ export function Questions({
   onStatsChange?: (stats: { total: number; filtered: boolean }) => void;
   onMutated?: () => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
-  onUsageClick?: (ref: QuestionUsageRef) => void;
+  onUsageClick?: (ref: QuestionUsageEntry) => void;
 }) {
   const [query, setQuery] = useState(""),
     [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
@@ -1343,7 +1346,7 @@ export function Questions({
                 const fresh = isFreshQuestion(q, combinedRecentIds);
                 const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
-                const promptSnippet = (q.prompt_preview ?? q.prompt ?? "").trim();
+                const promptSnippet = (q.prompt_preview ?? q.stem_preview ?? q.prompt ?? "").trim();
                 const { materialId, pageNo } = readRowSourcePage(q);
                 const kpTitles = Array.isArray(q.knowledge_point_titles)
                   ? q.knowledge_point_titles.filter(Boolean)
@@ -1405,7 +1408,10 @@ export function Questions({
                         )}
                       </div>
                       {promptSnippet && promptSnippet !== q.title && (
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        <p
+                          className="mt-0.5 line-clamp-1 truncate text-xs text-muted-foreground"
+                          title={promptSnippet}
+                        >
                           {promptSnippet}
                         </p>
                       )}
@@ -1417,10 +1423,24 @@ export function Questions({
                           </Badge>
                         )}
                         {kpTitles.slice(0, 3).map((kp, idx) => (
-                          <Badge key={`${q.id}-kp-${idx}`} variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                          <Badge
+                            key={`${q.id}-kp-${idx}`}
+                            variant="secondary"
+                            title={kp}
+                            className="h-4.5 max-w-44 truncate px-1.5 text-[10px] font-normal"
+                          >
                             {kp}
                           </Badge>
                         ))}
+                        {kpTitles.length > 3 && (
+                          <Badge
+                            variant="outline"
+                            title={kpTitles.join("、")}
+                            className="h-4.5 px-1.5 text-[10px] font-normal tabular-nums text-muted-foreground"
+                          >
+                            +{kpTitles.length - 3}
+                          </Badge>
+                        )}
                         {materialId && pageNo && (
                           <Button
                             type="button"

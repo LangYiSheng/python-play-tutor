@@ -160,17 +160,28 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   });
   expect(new Set(icons).size).toBe(navNames.length);
 
-  const toggle = screen.getByRole("button", { name: "收起导航" });
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const toggle = screen.getByRole("button", { name: "展开导航" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(screen.getByRole("navigation", { name: "课程导航" }));
 
+  // Can manually expand inside content-graph, and re-collapse
   await user.click(toggle);
+  expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
+  await user.click(screen.getByRole("button", { name: "收起导航" }));
   expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
+
+  // Leaving content-graph restores the user's prior expanded sidebar state
   await user.click(screen.getByRole("link", { name: "学期统计" }));
   expect(location.pathname).toBe("/teacher/insights");
+  expect(screen.getByRole("button", { name: "收起导航" })).toHaveAttribute("aria-expanded", "true");
   for (const tabName of ["统计总览", "任务点明细", "学生成绩", "错题与薄弱点", "AI 助教统计", "判题监控"]) {
     expect(await screen.findByRole("tab", { name: new RegExp(tabName) })).toBeVisible();
   }
+
+  // Entering courseware auto-collapses the sidebar again
+  await user.click(screen.getByRole("link", { name: "备课与章节" }));
+  expect(location.pathname).toBe("/teacher/courseware");
+  expect(screen.getByRole("button", { name: "展开导航" })).toHaveAttribute("aria-expanded", "false");
 });
 it("redirects a teacher from an admin deep link without loading site-wide data", async () => {
   setToken("teacher-session");
@@ -620,6 +631,75 @@ it("shows a bottom-right warning toast instead of a global top error banner when
 
   expect(await screen.findByText("浏览器拦截了小镇标签页，请允许打开新标签页后重试")).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("操作通知")).toHaveClass("z-[120]");
+  expect(within(townDialog).getByText("新标签页已被浏览器拦截")).toBeVisible();
+  expect(within(townDialog).getByRole("button", { name: "在当前标签页打开" })).toBeVisible();
+  const backupLink = within(townDialog).getByRole("link", { name: "新标签页备用链接" });
+  expect(backupLink).toHaveAttribute("target", "_blank");
+  expect(backupLink).toHaveAttribute("rel", "noopener noreferrer");
+  expect(backupLink.getAttribute("href")).toMatch(/\/world$/);
+});
+
+it("probes /teacher/judge/service without 404 overview paths, exposes admin Hub topbar button, hides 0 hub tab badges, and omits duplicate sidebar export", async () => {
+  setToken("admin-session");
+  const requestedUrls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    requestedUrls.push(url);
+    if (url.endsWith("/auth/me")) return json({ id: 1, name: "管理员", role: "admin" });
+    if (url.endsWith("/teacher/courses")) return json([{ id: 30, name: "Python入门", teacher_id: 1 }]);
+    if (isClassroomsUrl(url)) return json([{ id: 31, course_id: 30, name: "一班", status: "active" }]);
+    if (url.endsWith("/teacher/course/packages")) return json({ items: [], unavailable: 0 });
+    if (url.includes("/teacher/judge/service")) {
+      return json({
+        paused: true,
+        counts: { submission_unknown: 2, infrastructure_error: 1 },
+        global_counts: { submission_unknown: 2, infrastructure_error: 1 },
+      });
+    }
+    if (url.endsWith("/admin/overview")) return json({ items: [] });
+    if (url.endsWith("/onboarding")) return json({
+      classrooms: [{ id: 31, name: "一班", join_code: "PY1001", student_count: 10 }],
+      student_count: 10, chapter_count: 0, material_count: 0, ready_material_count: 0,
+      narratable_material_count: 0, narration_accepted_pages: 0, narration_draft_pages: 0,
+      audio_ready_pages: 0, knowledge_point_count: 0, ready_question_count: 0, draft_question_count: 0,
+      published_practice_count: 0, published_assessment_count: 0, required_reading_count: 0,
+      open_chapter_count: 0, scheduled_chapter_count: 0,
+    });
+    if (url.includes("/catalog")) return json({ chapters: [], knowledge_points: [], activities: [] });
+    return json({ items: [], jobs: [], material_count: 0, question_count: 0 });
+  }));
+
+  const user = userEvent.setup();
+  render(<App />);
+
+  // Hub topbar exposes direct 平台管理台 button for admins
+  const adminBtn = await screen.findByRole("button", { name: "平台管理台" });
+  expect(adminBtn).toBeVisible();
+
+  // Switching to empty 课程包中心 tab does not render a "0" count badge
+  await user.click(screen.getByRole("tab", { name: /课程包中心/ }));
+  await screen.findByText("暂无可用的课程包");
+  expect(screen.getByRole("tab", { name: /课程包中心/ })).not.toHaveTextContent("0");
+
+  // Click direct topbar 平台管理台 button -> probes /teacher/judge/service and renders 已暂停 badge
+  await user.click(adminBtn);
+  expect(location.pathname).toBe("/teacher/overview");
+  await waitFor(() =>
+    expect(requestedUrls.some((u) => u === "/api/teacher/judge/service")).toBe(true),
+  );
+  expect(requestedUrls.some((u) => u.includes("/judge/overview"))).toBe(false);
+  expect(await screen.findByText("已暂停")).toBeVisible();
+
+  // Navigate back to Hub and enter course -> probes classroom /teacher/judge/service and omits duplicate sidebar export
+  await user.click(screen.getByRole("link", { name: /返回教师工作台/ }));
+  await user.click(await screen.findByRole("button", { name: "进入课程" }));
+  await waitFor(() =>
+    expect(requestedUrls.some((u) => u === "/api/teacher/judge/service?classroom_id=31")).toBe(true),
+  );
+  expect(requestedUrls.some((u) => u.includes("/judge/overview"))).toBe(false);
+  expect(await screen.findByText("判题暂停")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "导出当前课程包" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "导出课程包" })).toBeVisible();
 });
 
 it("navigates across mistakes, assistant stats, and deep-links directly to courseware material & page", async () => {

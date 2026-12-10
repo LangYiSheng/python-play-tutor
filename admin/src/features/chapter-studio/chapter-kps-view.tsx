@@ -40,6 +40,7 @@ import type {
   KnowledgePointItem,
 } from "@/lib/course-studio-api";
 import type { Chapter } from "@/lib/types";
+import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
@@ -161,7 +162,7 @@ export function ChapterKpsView({
 
   return (
     <section
-      aria-label={`第 ${chapterNumber} 章知识点管理`}
+      aria-label={`${formatChapterLabel(chapter.title, chapterNumber)} 知识点管理`}
       className="mx-auto flex min-h-0 w-full max-w-[1280px] flex-1 flex-col gap-4"
     >
       {/* Borderless top header matching chapter planning canvas */}
@@ -173,7 +174,9 @@ export function ChapterKpsView({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-bold tracking-tight text-foreground">
-                第 {chapterNumber} 章 · 知识点管理
+                {hasChapterPrefix(chapter.title)
+                  ? `${chapter.title} · 知识点管理`
+                  : `第 ${chapterNumber} 章 · 知识点管理`}
               </h2>
               <Badge variant="secondary" className="tabular-nums">
                 {points.length} 个知识点
@@ -184,7 +187,9 @@ export function ChapterKpsView({
                 </Badge>
               )}
             </div>
-            <p className="truncate text-xs text-muted-foreground">{chapter.title}</p>
+            {!hasChapterPrefix(chapter.title) && (
+              <p className="truncate text-xs text-muted-foreground">{chapter.title}</p>
+            )}
           </div>
         </div>
 

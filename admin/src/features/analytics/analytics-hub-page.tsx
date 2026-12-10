@@ -45,6 +45,7 @@ import { api, token } from "@/lib/api";
 import { judgeDateQuery, recentJudgeDates } from "@/lib/judge-dates";
 import type { Classroom } from "@/lib/types";
 import { exportActivityReport } from "./export-report";
+import type { AttentionDrillTarget } from "./insights/insights-attention-card";
 import type { AnalyticsTarget } from "./insights-page";
 import { ArchivedScopeNotice } from "./shared/archived-scope-notice";
 
@@ -144,6 +145,11 @@ export function AnalyticsHubPage({
   const [detailsCanExport, setDetailsCanExport] = useState(true);
   const [gradesCanExport, setGradesCanExport] = useState(true);
   const [pendingExamId, setPendingExamId] = useState<string | null>(null);
+  const [pendingDetailsDrill, setPendingDetailsDrill] = useState<{
+    view: "matrix";
+    studentScope?: "all" | "lagging" | "below_threshold";
+    query?: string;
+  } | null>(null);
   const [pendingAssistantDrill, setPendingAssistantDrill] = useState<{
     questionId?: string | null;
     chapterId?: number | null;
@@ -511,6 +517,14 @@ export function AnalyticsHubPage({
                     handleNavigateFromInsights(target, roomId)
                   }
                   onNavigateAnalytics={handleNavigateFromInsights}
+                  onOpenAttentionStudents={(target: AttentionDrillTarget) => {
+                    setPendingDetailsDrill({
+                      view: "matrix",
+                      studentScope: target.studentScope ?? "lagging",
+                      query: target.query,
+                    });
+                    handleNavigateFromInsights("details", target.classroomId);
+                  }}
                   onOpenAssessment={(activityId, roomId) => {
                     setPendingExamId(activityId);
                     handleNavigateFromInsights("grades", roomId);
@@ -531,6 +545,8 @@ export function AnalyticsHubPage({
                   classroomId={room.id}
                   classroomName={room.name}
                   archived={room.status === "archived"}
+                  initialDrill={pendingDetailsDrill}
+                  onConsumeInitialDrill={() => setPendingDetailsDrill(null)}
                   onExportReady={setDetailsCanExport}
                   embedded
                 />

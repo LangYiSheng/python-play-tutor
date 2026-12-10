@@ -49,7 +49,7 @@
   overflow: hidden;
 }
 .question-links-aside .knowledge-columns > :last-child {
-  height: 188px;
+  height: 236px;
   overflow: hidden;
 }
 .question-links-aside .knowledge-rows {
@@ -59,10 +59,5 @@
 .question-links-aside .knowledge-rows label {
   min-height: 2rem;
   padding: 4px 6px;
-  font-size: 12px;
-}
-.question-links-aside .pager {
-  flex-wrap: wrap;
-  gap: 6px;
   font-size: 12px;
 }

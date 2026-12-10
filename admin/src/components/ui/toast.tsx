@@ -76,7 +76,7 @@ function Toaster({ children }: { children: ReactNode }) {
   return <Toast.Provider toastManager={toast}>
     {children}
     <Toast.Portal>
-      <Toast.Viewport aria-label="操作通知" className="pointer-events-none fixed inset-x-4 bottom-4 z-50 mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full">
+      <Toast.Viewport aria-label="操作通知" className="pointer-events-none fixed inset-x-4 bottom-4 z-[120] mx-auto w-auto max-w-sm outline-none sm:right-4 sm:left-auto sm:mx-0 sm:w-full">
         <ToastList />
       </Toast.Viewport>
     </Toast.Portal>

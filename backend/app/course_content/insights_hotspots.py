@@ -37,6 +37,13 @@ class AssistantHotspotItem(TypedDict):
     learners: int
     sessions: int
     messages: int
+    questions: int
+
+
+class AssistantQuestionCounts(TypedDict):
+    learning: int
+    practice: int
+    total: int
 
 
 def compute_assistant_hotspots(
@@ -44,11 +51,19 @@ def compute_assistant_hotspots(
     course_id: int,
     rooms: RoomScope,
     chapter_titles: dict[int, str],
-) -> tuple[set[int], Counter[int], list[AssistantHotspotItem]]:
+) -> tuple[
+    set[int],
+    Counter[int],
+    Counter[int],
+    AssistantQuestionCounts,
+    list[AssistantHotspotItem],
+]:
     assistant_learners: set[int] = set()
     room_assistant_msgs: Counter[int] = Counter()
+    room_assistant_questions: Counter[int] = Counter()
+    empty_questions: AssistantQuestionCounts = {"learning": 0, "practice": 0, "total": 0}
     if not rooms.ids:
-        return assistant_learners, room_assistant_msgs, []
+        return assistant_learners, room_assistant_msgs, room_assistant_questions, empty_questions, []
 
     students = formal_students()
     activity_lookup = {
@@ -79,8 +94,11 @@ def compute_assistant_hotspots(
 
     hotspot_sessions: Counter[str] = Counter()
     hotspot_messages: Counter[str] = Counter()
+    hotspot_questions: Counter[str] = Counter()
     hotspot_learners: dict[str, set[int]] = defaultdict(set)
     hotspot_meta: dict[str, tuple[str, str, str | None]] = {}
+    learning_questions = 0
+    practice_questions = 0
 
     sess_rows = db.scalars(
         select(AssistantSession)
@@ -91,17 +109,30 @@ def compute_assistant_hotspots(
         .execution_options(include_deleted=True)
     )
     for sess in sess_rows:
-        if not any(m.get("role") == "user" for m in sess.messages):
+        if not any(isinstance(m, dict) and m.get("role") == "user" for m in sess.messages):
             continue
-        msg_count = sum(1 for m in sess.messages if m.get("role") in {"user", "assistant"})
+        msg_count = sum(1 for m in sess.messages if isinstance(m, dict) and m.get("role") in {"user", "assistant"})
+        q_count = sum(
+            1
+            for m in sess.messages
+            if isinstance(m, dict)
+            and m.get("role") == "user"
+            and isinstance(m.get("content"), str)
+            and m["content"].strip()
+        )
         assistant_learners.add(sess.user_id)
         room_assistant_msgs[sess.classroom_id] += msg_count
+        room_assistant_questions[sess.classroom_id] += q_count
+        act = activity_lookup.get(sess.activity_id) if sess.activity_id else None
+        if act is not None and act.kind == "practice":
+            practice_questions += q_count
+        else:
+            learning_questions += q_count
         if sess.material_id and sess.material_id in material_lookup:
             mat = material_lookup[sess.material_id]
             hkey = f"material:{mat.id}"
             hotspot_meta[hkey] = ("material", mat.title, mat_chapter_map.get(mat.id) or None)
-        elif sess.activity_id and sess.activity_id in activity_lookup:
-            act = activity_lookup[sess.activity_id]
+        elif act is not None:
             kind = "practice" if act.kind == "practice" else "learning"
             hkey = f"activity:{act.id}"
             hotspot_meta[hkey] = (kind, act.title, chapter_titles.get(act.chapter_id))
@@ -109,11 +140,12 @@ def compute_assistant_hotspots(
             continue
         hotspot_sessions[hkey] += 1
         hotspot_messages[hkey] += msg_count
+        hotspot_questions[hkey] += q_count
         hotspot_learners[hkey].add(sess.user_id)
 
     ranked_hotspots = sorted(
         hotspot_meta.keys(),
-        key=lambda k: (hotspot_messages[k], hotspot_sessions[k], len(hotspot_learners[k]), k),
+        key=lambda k: (hotspot_questions[k], hotspot_messages[k], hotspot_sessions[k], len(hotspot_learners[k]), k),
         reverse=True,
     )[:8]
     items: list[AssistantHotspotItem] = [
@@ -125,10 +157,16 @@ def compute_assistant_hotspots(
             "learners": len(hotspot_learners[k]),
             "sessions": hotspot_sessions[k],
             "messages": hotspot_messages[k],
+            "questions": hotspot_questions[k],
         }
         for k in ranked_hotspots
     ]
-    return assistant_learners, room_assistant_msgs, items
+    question_counts: AssistantQuestionCounts = {
+        "learning": learning_questions,
+        "practice": practice_questions,
+        "total": learning_questions + practice_questions,
+    }
+    return assistant_learners, room_assistant_msgs, room_assistant_questions, question_counts, items
 
 
 def compute_difficult_questions(

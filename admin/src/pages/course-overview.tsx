@@ -150,6 +150,12 @@ const EMPTY_VIDEOS: CourseVideoItem[] = [];
 const EMPTY_JOBS: CourseStudioJob[] = [];
 const EMPTY_RELEASES_MAP = new Map<number, ChapterRelease[]>();
 const EMPTY_ROOM_ID_SET = new Set<number>();
+const CHAPTER_PREFIX_RE =
+  /^第\s*(?:\d+|[零一二三四五六七八九十百千万两]+)\s*章/;
+
+function chapterTitleHasPrefix(title: string): boolean {
+  return CHAPTER_PREFIX_RE.test(title.trim());
+}
 
 function onboardingCollapsedKey(courseId: number) {
   return `pythontopia_onboard_collapsed_${courseId}`;
@@ -1254,7 +1260,7 @@ export function CourseOverview({
           </div>
 
           {/* C3: Middle 2-Column Section (Chapter Prep Progress + Today's Action Items) */}
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
             <Card className="gap-0 pb-0">
               <CardHeader className="border-b">
                 <CardTitle>
@@ -1297,12 +1303,14 @@ export function CourseOverview({
                       onClick={() => onOpenChapter(chapter.id)}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <Badge
-                          variant="secondary"
-                          className="shrink-0 font-mono tabular-nums"
-                        >
-                          第 {chapter.order_index || index + 1} 章
-                        </Badge>
+                        {!chapterTitleHasPrefix(chapter.title) && (
+                          <Badge
+                            variant="secondary"
+                            className="shrink-0 font-mono tabular-nums"
+                          >
+                            第 {chapter.order_index || index + 1} 章
+                          </Badge>
+                        )}
                         <span className="truncate font-medium">
                           {chapter.title}
                         </span>

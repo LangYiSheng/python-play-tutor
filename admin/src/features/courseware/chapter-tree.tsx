@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { formatChapterLabel, hasChapterPrefix } from "@/features/chapter-studio/chapter-title";
 import { materialKindLabel, materialStatusLabel } from "@/lib/material-kind";
 import type { Chapter, Material } from "@/lib/types";
 
@@ -230,7 +231,7 @@ export function ChapterTree({
       </div>
 
       <div className="flex shrink-0 gap-1.5">
-        <Button size="xs" className="flex-1" onClick={onAddChapter}>
+        <Button size="xs" variant="outline" className="flex-1" onClick={onAddChapter}>
           <Plus /> 新增章节
         </Button>
         <Button size="xs" variant="outline" className="flex-1" onClick={() => onUploadMaterial()}>
@@ -288,11 +289,13 @@ export function ChapterTree({
                       aria-current={active ? "true" : undefined}
                       className="min-w-0 flex-1 truncate text-left text-[13px]"
                       onClick={() => onSelectChapter(ch.id)}
-                      title={`第 ${ch.order_index} 章 ${ch.title}`}
+                      title={formatChapterLabel(ch.title, ch.order_index)}
                     >
-                      <span className="mr-1 text-xs text-muted-foreground tabular-nums">
-                        {ch.order_index}.
-                      </span>
+                      {!hasChapterPrefix(ch.title) && (
+                        <span className="mr-1 text-xs text-muted-foreground tabular-nums">
+                          {ch.order_index}.
+                        </span>
+                      )}
                       {ch.title}
                     </button>
                     <span

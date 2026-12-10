@@ -1,7 +1,7 @@
 import { ListEmpty } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { useState, type FormEvent } from "react";
-import { Copy, Ellipsis, ExternalLink, IdCard, LoaderCircle, Plus, Users } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, Ellipsis, ExternalLink, IdCard, LoaderCircle, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorNotice, PageHeader, TableSearch } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
@@ -9,11 +9,11 @@ import { SelectField } from "@/components/select-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, request, token } from "@/lib/api";
-import { openTownPreview } from "@/lib/town-preview";
+import { isTownPopupBlockedError, openTownPreview } from "@/lib/town-preview";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 
@@ -89,7 +89,12 @@ export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpe
     try {
       await openTownPreview(id);
     } catch (err) {
-      if (captured === token()) toast.add({ title: errorMessage(err), type: "error" });
+      if (captured === token()) {
+        toast.add({
+          title: errorMessage(err),
+          type: isTownPopupBlockedError(err) ? "warning" : "error",
+        });
+      }
     } finally {
       setOpeningTownId(null);
     }
@@ -185,10 +190,11 @@ export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpe
         {(row.status === "active" || row.status === "archived") && <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} />}><Ellipsis /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "rename" })}>改名</DropdownMenuItem>}
-            {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "archive" })}>归档</DropdownMenuItem>}
-            {row.status === "archived" && <DropdownMenuItem onClick={() => setChange({ row, action: "restore" })}>恢复教学</DropdownMenuItem>}
-            {(isAdmin || !row.has_learning_records) && <DropdownMenuItem variant="destructive" onClick={() => setChange({ row, action: "delete" })}>正式删除</DropdownMenuItem>}
+            {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "rename" })}><Pencil aria-hidden="true" />改名</DropdownMenuItem>}
+            {row.status === "active" && <DropdownMenuItem onClick={() => setChange({ row, action: "archive" })}><Archive aria-hidden="true" />归档</DropdownMenuItem>}
+            {row.status === "archived" && <DropdownMenuItem onClick={() => setChange({ row, action: "restore" })}><ArchiveRestore aria-hidden="true" />恢复教学</DropdownMenuItem>}
+            {(isAdmin || !row.has_learning_records) && <DropdownMenuSeparator />}
+            {(isAdmin || !row.has_learning_records) && <DropdownMenuItem variant="destructive" onClick={() => setChange({ row, action: "delete" })}><Trash2 aria-hidden="true" />正式删除</DropdownMenuItem>}
           </DropdownMenuContent></DropdownMenu>}
       </div></TableCell>
     </TableRow>)}</TableBody></ManagementTable> : <div className="surface"><ListEmpty title="尚未创建班级" filtered={isFiltered} reset={() => { setStatus("active"); setQuery(""); setTeacherFilter("all"); }} action={onCreate ? <Button onClick={onCreate}>创建第一个班级</Button> : undefined} /></div>)}

@@ -132,7 +132,10 @@ import {
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
 import { useTaskCommands } from "@/features/content-workspace/task-queue";
-import { useGraphData } from "@/features/content-workspace/use-graph-data";
+import {
+  hasActiveCourseGraphTasks,
+  useGraphData,
+} from "@/features/content-workspace/use-graph-data";
 import type { CoursewareTourTarget } from "@/features/courseware/courseware-tour";
 import type { FocusInspectorPanel } from "@/features/materials/narration/workbench";
 import type { MaterialPreview } from "@/features/materials/types";
@@ -184,6 +187,7 @@ import {
   type ChapterPrepSummary,
   type ChapterPrepTodoItem,
 } from "./chapter-prep-summary";
+import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 import "@/features/activities/workspace.css";
 
 const KnowledgeGraph = lazyRoute(() =>
@@ -1073,6 +1077,7 @@ function DeckRowItem({
   const acceptedPages = videoInfo?.accepted_pages ?? 0;
   const totalPages = videoInfo?.total_pages ?? 0;
   const unacceptedPages = Math.max(0, totalPages - acceptedPages);
+  const isScriptDone = hasScriptStats && unacceptedPages === 0;
 
   const videoStatus = getDeckVideoStatus(videoInfo, liveVideoJob);
   const videoChipLabel =
@@ -1177,19 +1182,30 @@ function DeckRowItem({
             (material && isReady ? (
               <button
                 type="button"
+                data-script-status={isScriptDone ? "done" : "pending"}
                 onClick={() => onOpenDeckPanel(material, "script")}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums transition-colors",
-                  unacceptedPages > 0
-                    ? "border-amber-300/70 bg-amber-50/70 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300"
-                    : "border-emerald-300/70 bg-emerald-50/70 text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300",
+                  isScriptDone
+                    ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-700 hover:bg-emerald-100/70 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "border-amber-300/70 bg-amber-50/70 text-amber-800 hover:bg-amber-100/60 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300",
                 )}
               >
+                {isScriptDone && <Check className="size-3 shrink-0" aria-hidden="true" />}
                 讲稿 {acceptedPages}/{totalPages}
                 {unacceptedPages > 0 ? ` · ${unacceptedPages} 待审` : ""}
               </button>
             ) : (
-              <span className="inline-flex items-center rounded-md border bg-muted/30 px-1.5 py-0.5 text-muted-foreground tabular-nums">
+              <span
+                data-script-status={isScriptDone ? "done" : "pending"}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 tabular-nums",
+                  isScriptDone
+                    ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "bg-muted/30 text-muted-foreground",
+                )}
+              >
+                {isScriptDone && <Check className="size-3 shrink-0" aria-hidden="true" />}
                 讲稿 {acceptedPages}/{totalPages}
               </span>
             ))}
@@ -1272,6 +1288,7 @@ function DeckRowItem({
           <Button
             type="button"
             size="xs"
+            variant="secondary"
             onClick={() => onOpenDeck(material)}
           >
             <Pencil /> 精编课件
@@ -1688,7 +1705,7 @@ function UnassignedMaterialsView({
                       </option>
                       {chapters.map((ch, idx) => (
                         <option key={ch.id} value={ch.id}>
-                          第 {ch.order_index ?? idx + 1} 章 · {ch.title}
+                          {formatChapterLabel(ch.title, ch.order_index ?? idx + 1, " · ")}
                         </option>
                       ))}
                     </SelectField>
@@ -1765,11 +1782,10 @@ function ChapterStudioInner({
   const initialSearch = routeSearch ?? location.search;
   const initialParsed = useMemo(() => parseStudioRouteParams(initialSearch), [initialSearch]);
 
+  const initialResolvedView: ChapterStudioView = initialView ?? initialParsed.view ?? "chapter";
   const [urlSearch, setUrlSearch] = useState(initialSearch);
-  const [view, setView] = useState<ChapterStudioView>(
-    () => initialView ?? initialParsed.view ?? "chapter",
-  );
-  const [railOpen, setRailOpen] = useState(true);
+  const [view, setView] = useState<ChapterStudioView>(initialResolvedView);
+  const [railOpen, setRailOpen] = useState(() => initialResolvedView !== "graph");
   const [selectedChapterId, setSelectedChapterId] = useState<number | null>(
     () => initialParsed.chapterId,
   );
@@ -1817,7 +1833,10 @@ function ChapterStudioInner({
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [previewData, setPreviewData] = useState<MaterialPreview | null>(null);
-  const [listening, setListening] = useState<Material | null>(null);
+  const [listening, setListening] = useState<{
+    material: Material;
+    initialPage?: number | null;
+  } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [enteringTown, setEnteringTown] = useState(false);
@@ -1858,6 +1877,7 @@ function ChapterStudioInner({
 
   useEffect(() => {
     if (initialView === prevInitialViewRef.current) return;
+    const prevView = prevInitialViewRef.current;
     prevInitialViewRef.current = initialView;
     if (!initialView) return;
     const parsed = parseStudioRouteParams(routeSearch ?? location.search);
@@ -1867,6 +1887,11 @@ function ChapterStudioInner({
         ? parsed.view
         : initialView;
     setView(resolvedView);
+    if (resolvedView === "graph") {
+      setRailOpen(false);
+    } else if (prevView === "graph") {
+      setRailOpen(true);
+    }
     if (resolvedView !== "chapter") {
       setSelectedMaterialId(null);
     }
@@ -1894,8 +1919,10 @@ function ChapterStudioInner({
       }
       if (parsed.view) {
         setView(parsed.view);
+        if (parsed.view === "graph") setRailOpen(false);
       } else if (initialView) {
         setView(initialView);
+        if (initialView === "graph") setRailOpen(false);
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -1986,11 +2013,14 @@ function ChapterStudioInner({
   );
 
   // Studio & pipeline background tasks
+  // 在「全课知识图谱」视图下由 KnowledgeGraph 自身管理任务队列，避免双路并发轮询；
+  // 并且仅在存在 running/queued 任务时维持定时轮询，空闲时立即停止。
   const [taskRev, setTaskRev] = useState(0);
   const taskList = useGraphData<TaskSnapshot[]>(
-    scoped("/teacher/course-graph/tasks", courseId),
+    view === "graph" && !tasksOpen ? null : scoped("/teacher/course-graph/tasks", courseId),
     taskRev,
     4000,
+    { shouldPoll: hasActiveCourseGraphTasks },
   );
   const refreshTasks = useCallback(() => setTaskRev((n) => n + 1), []);
   const taskCommands = useTaskCommands(courseId, refreshTasks);
@@ -2499,6 +2529,9 @@ function ChapterStudioInner({
     setMissingMaterialNotice(null);
     setSelectedMaterialId(null);
     setView(nextView);
+    if (nextView === "graph") {
+      setRailOpen(false);
+    }
     if (nextView === "unassigned") {
       syncLocalNavigation("unassigned", { view: "unassigned" });
     } else {
@@ -3540,7 +3573,7 @@ function ChapterStudioInner({
                           onClick={exitDeckFocus}
                           className="max-w-44 truncate text-xs text-muted-foreground transition-colors hover:text-foreground"
                         >
-                          第 {focusChapterNumber} 章 · {focusChapter.title}
+                          {formatChapterLabel(focusChapter.title, focusChapterNumber, " · ")}
                         </button>
                       </BreadcrumbItem>
                       <BreadcrumbSeparator />
@@ -3645,7 +3678,10 @@ function ChapterStudioInner({
               onConsumeFocusPanel={consumeRequestedFocusPanel}
               requestedPage={requestedPage}
               onConsumePageIntent={consumeRequestedPage}
-              onOpenTasks={() => setTasksOpen(true)}
+              onOpenTasks={() => {
+                refreshTasks();
+                setTasksOpen(true);
+              }}
               onExtractKnowledge={() => void extractMaterialKnowledge(activeMaterial)}
               onKnowledgeUpdated={reloadKnowledge}
               onOpenChapterKps={
@@ -3662,7 +3698,7 @@ function ChapterStudioInner({
               }
               taskRevision={taskRev}
               onPreview={previewMaterial}
-              onListen={setListening}
+              onListen={(mat, pageNo) => setListening({ material: mat, initialPage: pageNo ?? null })}
               onOpenVideo={(matId) => {
                 appliedDeepLinkRef.current = null;
                 setSelectedMaterialId(null);
@@ -3826,7 +3862,7 @@ function ChapterStudioInner({
               /* Single-Page Chapter Planning Canvas */
               <section
                 key={activeChapter.id}
-                aria-label={`第 ${activeChapterNumber} 章 ${activeChapter.title}`}
+                aria-label={formatChapterLabel(activeChapter.title, activeChapterNumber)}
                 className="min-h-0 flex-1 overflow-y-auto px-6 py-5 pb-12 lg:px-10 lg:py-7 [scrollbar-width:thin]"
               >
                 <div className="mx-auto w-full max-w-[1160px] space-y-6">
@@ -3835,12 +3871,14 @@ function ChapterStudioInner({
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <h2 className="flex min-w-0 items-center gap-2.5 text-xl font-bold tracking-tight text-foreground">
-                          <Badge
-                            variant="secondary"
-                            className="h-6 shrink-0 px-2 text-xs font-semibold tabular-nums"
-                          >
-                            第 {activeChapterNumber} 章
-                          </Badge>
+                          {!hasChapterPrefix(activeChapter.title) && (
+                            <Badge
+                              variant="secondary"
+                              className="h-6 shrink-0 px-2 text-xs font-semibold tabular-nums"
+                            >
+                              第 {activeChapterNumber} 章
+                            </Badge>
+                          )}
                           <span className="min-w-0 truncate">{activeChapter.title}</span>
                         </h2>
                         {refClassroom && activeChapterRefMeta && ActiveRefReleaseIcon && (
@@ -3870,7 +3908,10 @@ function ChapterStudioInner({
                           type="button"
                           size="xs"
                           variant="secondary"
-                          onClick={() => setTasksOpen(true)}
+                          onClick={() => {
+                            refreshTasks();
+                            setTasksOpen(true);
+                          }}
                         >
                           <ListTodo /> 制作任务 {taskJobs.length}
                         </Button>
@@ -4151,6 +4192,7 @@ function ChapterStudioInner({
                               <Button
                                 type="button"
                                 size="sm"
+                                variant="secondary"
                                 onClick={() => openUploadDialog(activeChapter.id)}
                               >
                                 <Upload /> 上传课件 / 资料
@@ -4343,6 +4385,7 @@ function ChapterStudioInner({
                         <Button
                           type="button"
                           size="xs"
+                          variant="outline"
                           onClick={() =>
                             setWizardState({
                               open: true,
@@ -4484,6 +4527,7 @@ function ChapterStudioInner({
                             <Button
                               type="button"
                               size="xs"
+                              variant="secondary"
                               onClick={() => setThresholdDialogOpen(true)}
                             >
                               <SlidersHorizontal /> 调整门槛
@@ -4541,6 +4585,7 @@ function ChapterStudioInner({
                             <Button
                               type="button"
                               size="xs"
+                              variant="secondary"
                               onClick={() => setMapChapter(activeChapter)}
                             >
                               <MapIcon />
@@ -4705,10 +4750,11 @@ function ChapterStudioInner({
 
         {listening && (
           <NarrationPlayer
-            key={`${courseId}:${listening.id}`}
+            key={`${courseId}:${listening.material.id}`}
             courseId={courseId}
-            materialId={listening.id}
-            title={listening.title}
+            materialId={listening.material.id}
+            title={listening.material.title}
+            initialPage={listening.initialPage}
             onClose={() => setListening(null)}
           />
         )}

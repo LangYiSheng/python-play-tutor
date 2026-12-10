@@ -463,6 +463,9 @@ export function DeckVideoStage({
   totalPages,
   previousPage,
   nextPage,
+  pageImage,
+  imageFailed = false,
+  onImageError,
   onSelectPage,
   onListenAll,
 }: {
@@ -471,6 +474,9 @@ export function DeckVideoStage({
   totalPages: number;
   previousPage: number | null;
   nextPage: number | null;
+  pageImage?: string;
+  imageFailed?: boolean;
+  onImageError?: () => void;
   onSelectPage: (pageNo: number) => void;
   onListenAll: () => void;
 }) {
@@ -556,35 +562,63 @@ export function DeckVideoStage({
             </Button>
           </div>
         ) : (
-          <div className="flex h-full w-full flex-col justify-between p-5">
-            <div className="flex items-center justify-between text-xs text-slate-300">
+          <div className="flex h-full w-full flex-col justify-between p-3.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 pb-2 text-xs text-slate-300">
               <span>
                 {video.videoState === "running"
                   ? "正在后台合成视频…"
-                  : "尚未合成 MP4 视频"}
+                  : "尚未合成 MP4 视频 · 当前页画面与字幕预览"}
               </span>
-              <span className="tabular-nums">
+              <span className="shrink-0 tabular-nums">
                 可收录 {video.playablePages} / {video.totalPages} 页 · 约{" "}
                 {formatDuration(video.durationSeconds)}
               </span>
             </div>
 
-            <div className="my-auto space-y-3 py-6 text-center">
-              <div className="text-lg font-semibold text-white">
-                P{page.page_no} · {pageTitle}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-black/80">
+              {pageImage && !imageFailed ? (
+                <img
+                  src={pageImage}
+                  alt={`第 ${page.page_no} 页视频画面预览`}
+                  onError={() => onImageError?.()}
+                  className="max-h-full max-w-full object-contain"
+                />
+              ) : pageImage === "" && !imageFailed ? (
+                <div className="flex flex-col items-center gap-2 px-4 text-center text-xs text-slate-300">
+                  <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  <span>正在加载第 {page.page_no} 页画面…</span>
+                </div>
+              ) : (
+                <div className="space-y-1.5 px-4 py-6 text-center">
+                  <div className="text-base font-semibold text-white">
+                    P{page.page_no} · {pageTitle}
+                  </div>
+                  <p className="text-xs text-slate-400">当前页暂无法加载幻灯片图像</p>
+                </div>
+              )}
+
+              {/* WYSIWYG subtitle bar preview */}
+              <div className="pointer-events-none absolute inset-x-3 bottom-3 flex justify-center">
+                {!inVideo ? (
+                  <p className="rounded-md bg-amber-950/85 px-3 py-1.5 text-center text-xs text-amber-100 shadow-sm ring-1 ring-amber-400/40 backdrop-blur-[2px]">
+                    这一页讲稿尚未接受或尚未配音，合成视频时暂不会收录本页。
+                  </p>
+                ) : video.includeSubtitles && scriptExcerpt ? (
+                  <p
+                    aria-label="字幕叠加预览"
+                    className="line-clamp-2 max-w-[92%] rounded-md bg-black/75 px-3.5 py-2 text-center text-xs leading-relaxed text-white shadow-sm ring-1 ring-white/15 backdrop-blur-[2px]"
+                  >
+                    {scriptExcerpt}
+                  </p>
+                ) : !video.includeSubtitles ? (
+                  <span className="rounded bg-black/60 px-2.5 py-1 text-[11px] text-slate-200 ring-1 ring-white/10">
+                    已关闭硬字幕叠加
+                  </span>
+                ) : null}
               </div>
-              {!inVideo ? (
-                <p className="mx-auto max-w-md text-xs text-slate-300">
-                  这一页讲稿尚未接受或尚未配音，合成视频时暂不会收录本页。
-                </p>
-              ) : scriptExcerpt ? (
-                <p className="mx-auto inline-block max-w-lg rounded-md bg-black/60 px-3 py-2 text-xs leading-relaxed text-slate-100">
-                  {scriptExcerpt.length > 90 ? `${scriptExcerpt.slice(0, 90)}…` : scriptExcerpt}
-                </p>
-              ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+            <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
               <Button
                 type="button"
                 size="xs"

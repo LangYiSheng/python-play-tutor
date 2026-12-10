@@ -87,6 +87,10 @@ class ProgressComputation:
     room_exam_submitted: Counter[int]
     room_exam_expected: Counter[int]
     room_scores: dict[int, list[int]]
+    student_req_completed: Counter[tuple[int, int]]
+    student_req_total: Counter[tuple[int, int]]
+    student_below_threshold: Counter[tuple[int, int]]
+    student_threshold_chapters: Counter[tuple[int, int]]
 
 
 def _evaluate_paper(
@@ -142,6 +146,10 @@ def compute_chapter_and_assessment_progress(
     room_exam_submitted: Counter[int] = Counter()
     room_exam_expected: Counter[int] = Counter()
     room_scores: dict[int, list[int]] = defaultdict(list)
+    student_req_completed: Counter[tuple[int, int]] = Counter()
+    student_req_total: Counter[tuple[int, int]] = Counter()
+    student_below_threshold: Counter[tuple[int, int]] = Counter()
+    student_threshold_chapters: Counter[tuple[int, int]] = Counter()
 
     exam_expected = exam_submitted = exam_graded = exam_grading = exam_attention = exam_reopened = exam_pass = 0
     all_scores: list[int] = []
@@ -190,12 +198,22 @@ def compute_chapter_and_assessment_progress(
         task_keys = [f"reading:{cid}:{m.id}" for link, m in chapter_materials[cid] if link.task_role in {"required", "optional"}]
         task_keys.extend(a.id for a in published_by_chapter[cid] if a.kind == "practice")
         total_stars = unlocked_count = 0
+        chapter_req_count = (
+            len(req_readings) + len(req_objective) + len(req_programming) + len(assessments)
+        )
         for room in open_rooms:
             roster = roster_by_room[room.id]
             for uid in roster:
+                student_key = (room.id, uid)
+                student_req_total[student_key] += chapter_req_count
                 earned = sum(bests.get((room.id, task, uid), 0) for task in task_keys)
                 total_stars += earned
-                unlocked_count += (room.id, cid, uid) in unlocked or earned >= threshold
+                is_unlocked = (room.id, cid, uid) in unlocked or earned >= threshold
+                unlocked_count += is_unlocked
+                if threshold > 0:
+                    student_threshold_chapters[student_key] += 1
+                    if not is_unlocked:
+                        student_below_threshold[student_key] += 1
             n_students = len(roster)
             room_stages: dict[str, ChapterStageCounts] = {
                 stage: {
@@ -205,9 +223,7 @@ def compute_chapter_and_assessment_progress(
                 }
                 for stage, counts in ch_stages.items()
             }
-            room_req_total[room.id] += (
-                len(req_readings) + len(req_objective) + len(req_programming) + len(assessments)
-            ) * n_students
+            room_req_total[room.id] += chapter_req_count * n_students
             room_exam_expected[room.id] += len(assessments) * n_students
             exam_expected += len(assessments) * n_students
 
@@ -216,11 +232,16 @@ def compute_chapter_and_assessment_progress(
                 for uid in roster:
                     if bests.get((room.id, f"reading:{cid}:{mat.id}", uid), 0) >= 1:
                         done += 1
+                        student_req_completed[(room.id, uid)] += 1
                 room_stages["reading"]["completed"] += done
 
             for stage_key, group in (("objective", req_objective), ("programming", req_programming)):
                 for act in group:
-                    done = sum(bests.get((room.id, act.id, uid), 0) >= 1 for uid in roster)
+                    done = 0
+                    for uid in roster:
+                        if bests.get((room.id, act.id, uid), 0) >= 1:
+                            done += 1
+                            student_req_completed[(room.id, uid)] += 1
                     room_stages[stage_key]["completed"] += done
 
             for act in assessments:
@@ -244,6 +265,7 @@ def compute_chapter_and_assessment_progress(
                         room_exam_submitted[room.id] += 1
                     if status == "graded" and score is not None:
                         done += 1
+                        student_req_completed[(room.id, uid)] += 1
                         grades[act.id].append(score)
                         exam_graded += 1
                         all_scores.append(score)
@@ -330,4 +352,8 @@ def compute_chapter_and_assessment_progress(
         room_exam_submitted=room_exam_submitted,
         room_exam_expected=room_exam_expected,
         room_scores=room_scores,
+        student_req_completed=student_req_completed,
+        student_req_total=student_req_total,
+        student_below_threshold=student_below_threshold,
+        student_threshold_chapters=student_threshold_chapters,
     )

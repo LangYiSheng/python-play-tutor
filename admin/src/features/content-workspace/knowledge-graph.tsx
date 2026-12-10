@@ -33,7 +33,7 @@ import { StudioGraphInspector } from "./studio-graph-inspector";
 import { buildKnowledgeTree, cleanGraphLabel, type GNode } from "./studio-graph-layout";
 import { outstandingJob, StudioJobList } from "./studio-job-list";
 import type { TaskSnapshot } from "./task-presentation";
-import { useGraphData } from "./use-graph-data";
+import { hasActiveCourseGraphTasks, useGraphData } from "./use-graph-data";
 import "./inspector-content.css";
 import "./studio-graph.css";
 
@@ -69,6 +69,7 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
   const [reviewScope, setReviewScope] = useState(initialReview);
   const [bookmarkNotice, setBookmarkNotice] = useState("");
   const [revision, setRevision] = useState(0);
+  const [tasksRevision, setTasksRevision] = useState(0);
   const [reviewRevision, setReviewRevision] = useState(0);
   const [action, setAction] = useState<ContentAction | null>(null);
   const [extractingChapterId, setExtractingChapterId] = useState<number | null>(null);
@@ -89,7 +90,12 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
     `/teacher/courses/${courseId}/content-review/summary`,
     revision + reviewRevision,
   );
-  const pipelineTasks = useGraphData<TaskSnapshot[]>(endpoint("/tasks"), revision, 4000);
+  const pipelineTasks = useGraphData<TaskSnapshot[]>(
+    endpoint("/tasks"),
+    revision + tasksRevision,
+    4000,
+    { shouldPoll: hasActiveCourseGraphTasks },
+  );
   const activePipelineKeys = useRef<Set<string>>(new Set());
   useEffect(() => {
     const jobs = Array.isArray(pipelineTasks?.data) ? pipelineTasks.data : [];
@@ -351,7 +357,13 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
               variant={overlay === "tasks" ? "secondary" : "outline"}
               size="sm"
               aria-expanded={overlay === "tasks"}
-              onClick={() => setOverlay((cur) => (cur === "tasks" ? null : "tasks"))}
+              onClick={() =>
+                setOverlay((cur) => {
+                  const next = cur === "tasks" ? null : "tasks";
+                  if (next === "tasks") setTasksRevision((n) => n + 1);
+                  return next;
+                })
+              }
             >
               <ListTodo />
               抽取任务{activeGraphJobs > 0 ? ` 进行中 ${activeGraphJobs}` : totalTaskCount > 0 ? ` ${totalTaskCount} 项` : ""}

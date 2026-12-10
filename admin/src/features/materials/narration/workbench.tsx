@@ -36,6 +36,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -103,6 +108,7 @@ import {
 import { StatusBadge } from "./status-badge";
 import { usePageMedia } from "./use-page-media";
 import { useNarrationReview } from "./use-review";
+import { formatVoiceDisplayName } from "./voice-labels";
 
 export type WorkbenchMode = "full" | "source" | "script" | "focus";
 export type FocusInspectorPanel = "script" | "source" | "inserted" | "video";
@@ -120,7 +126,7 @@ export interface FocusWorkbenchContext {
   canRetry?: boolean;
   materialStatus?: string;
   onPreview?: () => void;
-  onListen?: () => void;
+  onListen?: (pageNo?: number | null) => void;
   onOpenVideoManager?: () => void;
   onExtractKnowledge?: () => void;
   onEditMaterial?: () => void;
@@ -176,7 +182,6 @@ function FocusScriptPanel({
     busyNow,
     audioPage,
     setPageNo,
-    next,
   } = review;
   const { clip, audioLoading, loadPageAudio, invalidateAudio } = media;
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -203,7 +208,11 @@ function FocusScriptPanel({
     data.pages.find(
       (item) => item.page_no !== page.page_no && isPendingStatus(item.narration?.status),
     )?.page_no ??
-    next;
+    null;
+  const allPagesAccepted =
+    data.pages.length > 0 &&
+    data.pages.every((item) => item.narration?.status === "accepted");
+  const isCompletedIdle = isAccepted && !dirty && !nextPendingPage;
 
   const estSec = Math.max(5, Math.round(draft.trim().length / 4.2));
 
@@ -282,18 +291,22 @@ function FocusScriptPanel({
         <Button
           type="button"
           size="xs"
-          disabled={pageBusy || (!isAccepted && !draft.trim()) || (isAccepted && !dirty && !nextPendingPage)}
+          variant={isCompletedIdle ? "secondary" : "default"}
+          className={isCompletedIdle ? "text-muted-foreground" : undefined}
+          disabled={pageBusy || (!isAccepted && !draft.trim()) || isCompletedIdle}
           onClick={() => void acceptAndJumpNext()}
         >
-          <Check />
+          {isCompletedIdle && allPagesAccepted ? <CheckCircle2 /> : <Check />}
           <span>
-            {isAccepted && !dirty
-              ? nextPendingPage
-                ? "跳到下一待审"
+            {isCompletedIdle
+              ? allPagesAccepted
+                ? "全部已审"
                 : "本页已接受"
-              : nextPendingPage
-                ? "接受，跳到下一待审"
-                : "接受本页"}
+              : isAccepted && !dirty
+                ? "跳到下一待审"
+                : nextPendingPage
+                  ? "接受，跳到下一待审"
+                  : "接受本页"}
           </span>
         </Button>
 
@@ -483,6 +496,7 @@ function FocusSourcePanel({
   const [topic, setTopic] = useState(savedTopic);
   const [tagsText, setTagsText] = useState(savedTags);
   const [text, setText] = useState(savedText);
+  const [techDetailsOpen, setTechDetailsOpen] = useState(false);
 
   useEffect(() => {
     setTitle(savedTitle);
@@ -561,9 +575,10 @@ function FocusSourcePanel({
           <Label htmlFor="focus-src-topic" className="text-xs text-muted-foreground">
             核心要点
           </Label>
-          <Input
+          <Textarea
             id="focus-src-topic"
-            className="h-7 bg-background text-xs"
+            rows={2}
+            className="min-h-[3.25rem] resize-y bg-background text-xs leading-relaxed"
             value={topic}
             maxLength={200}
             placeholder="一句话概括本页重点"
@@ -688,9 +703,7 @@ function FocusSourcePanel({
         {report && (
           <div className="space-y-1.5 rounded-md bg-muted/20 p-2 text-[11px] text-muted-foreground">
             <p className="tabular-nums">
-              全册：自动修正 {allFixes.length} 处 · 待核对 {allIssues.length} 处 · 校准窗口{" "}
-              {report.windows} 个
-              {cacheRate !== null ? ` · 缓存命中 ${cacheRate}%` : ""}
+              全册：自动修正 {allFixes.length} 处 · 待核对 {allIssues.length} 处
             </p>
             {otherCalPages.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
@@ -707,6 +720,35 @@ function FocusSourcePanel({
                 ))}
               </div>
             )}
+            <Collapsible
+              open={techDetailsOpen}
+              onOpenChange={setTechDetailsOpen}
+              className="border-t border-border/60 pt-1.5"
+            >
+              <CollapsibleTrigger
+                type="button"
+                className="flex w-full items-center justify-between gap-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span>技术详情 / 校准明细</span>
+                <ChevronDown
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    techDetailsOpen && "rotate-180",
+                  )}
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-1 text-[11px] text-muted-foreground tabular-nums">
+                <p>
+                  校准窗口 {report.windows} 个
+                  {cacheRate !== null ? ` · 缓存命中 ${cacheRate}%` : ""}
+                  {totalCacheTokens > 0
+                    ? `（${usage?.cache_hit_tokens ?? 0} / ${totalCacheTokens} tokens）`
+                    : ""}
+                </p>
+                {report.reused && <p className="mt-0.5">整册输入未变，复用了上一次校准结果。</p>}
+              </CollapsibleContent>
+            </Collapsible>
           </div>
         )}
       </div>
@@ -806,8 +848,44 @@ function FocusInsertedPanel({
     () => sortedItems.find((it) => it.id === selectedId) ?? null,
     [sortedItems, selectedId],
   );
+  const currentPageKpIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const pt of materialPoints) {
+      if (pt.sources.some((s) => s.material_id === materialId && s.pages.includes(currentPageNo))) {
+        ids.add(pt.id);
+      }
+    }
+    return ids;
+  }, [materialPoints, materialId, currentPageNo]);
+  const matchedForCurrentPage = useMemo(
+    () =>
+      sortedItems.find((it) => it.after_page_no === currentPageNo) ??
+      sortedItems.find(
+        (it) => it.knowledge_point_id != null && currentPageKpIds.has(it.knowledge_point_id),
+      ) ??
+      null,
+    [sortedItems, currentPageNo, currentPageKpIds],
+  );
+  const prevPageNoRef = useRef<number | null>(null);
+  const itemButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   useEffect(() => {
+    const pageChanged =
+      prevPageNoRef.current !== null && prevPageNoRef.current !== currentPageNo;
+    prevPageNoRef.current = currentPageNo;
+
+    if (pageChanged && draft?.mode !== "create" && matchedForCurrentPage) {
+      if (matchedForCurrentPage.id !== selectedId) {
+        onSelectId(matchedForCurrentPage.id);
+      }
+      setDraft((prev) =>
+        prev?.mode === "edit" && prev.id === matchedForCurrentPage.id
+          ? prev
+          : toDraft(matchedForCurrentPage),
+      );
+      return;
+    }
+
     if (selectedItem) {
       setDraft((prev) =>
         prev?.mode === "edit" && prev.id === selectedItem.id ? prev : toDraft(selectedItem),
@@ -815,15 +893,26 @@ function FocusInsertedPanel({
       return;
     }
     if (draft?.mode === "create") return;
-    const atCurrent = sortedItems.find((it) => it.after_page_no === currentPageNo);
-    const fallback = atCurrent ?? sortedItems[0] ?? null;
+    const fallback = matchedForCurrentPage ?? sortedItems[0] ?? null;
     if (fallback) {
       onSelectId(fallback.id);
       setDraft(toDraft(fallback));
     } else {
       setDraft(null);
     }
-  }, [selectedItem, sortedItems, currentPageNo, onSelectId, draft?.mode]);
+  }, [selectedItem, selectedId, sortedItems, currentPageNo, matchedForCurrentPage, onSelectId, draft?.mode]);
+
+  useEffect(() => {
+    const targetId =
+      draft?.mode === "edit" && draft.id !== null
+        ? draft.id
+        : (matchedForCurrentPage?.id ?? null);
+    if (targetId === null) return;
+    const el = itemButtonRefs.current.get(targetId);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [draft?.mode, draft?.id, matchedForCurrentPage?.id, currentPageNo]);
 
   const totalQuestions = sortedItems.reduce(
     (sum, item) => sum + (item.questions?.length ?? item.config?.question_ids?.length ?? 0),
@@ -998,45 +1087,85 @@ function FocusInsertedPanel({
         </Button>
       </div>
 
-      {/* Compact list of inserted pages */}
+      {/* Compact bounded list of inserted pages */}
       {sortedItems.length === 0 && draft?.mode !== "create" ? (
         <p className="rounded-md border border-dashed p-3 text-center text-muted-foreground">
           这份课件还没有随堂小测。可点击上方「插在第 {currentPageNo} 页后」或「按知识点推荐随堂」配置。
         </p>
       ) : (
         <div className="space-y-1">
-          {sortedItems.map((ip) => {
-            const active = draft?.mode === "edit" && draft.id === ip.id;
-            const qCount = ip.questions?.length ?? ip.config?.question_ids?.length ?? 0;
-            return (
-              <button
-                key={ip.id}
-                type="button"
-                onClick={() => {
-                  setActionError("");
-                  onSelectId(ip.id);
-                  setDraft(toDraft(ip));
-                }}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors",
-                  active
-                    ? "border-primary/50 bg-primary/8 font-medium text-foreground"
-                    : "border-border/70 bg-background hover:bg-muted/60",
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="font-semibold text-primary tabular-nums">
-                    P{ip.after_page_no} 后
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span className="font-medium tabular-nums">已挂载随堂（{sortedItems.length} 处）</span>
+            {matchedForCurrentPage ? (
+              <span className="truncate text-primary tabular-nums">
+                已联动定位至 P{matchedForCurrentPage.after_page_no} 后
+              </span>
+            ) : (
+              <span className="truncate tabular-nums">当前浏览第 {currentPageNo} 页</span>
+            )}
+          </div>
+          <div
+            data-testid="focus-inserted-list"
+            className="max-h-44 space-y-1 overflow-y-auto overscroll-contain rounded-md border bg-muted/10 p-1 [scrollbar-width:thin]"
+          >
+            {sortedItems.map((ip) => {
+              const active = draft?.mode === "edit" && draft.id === ip.id;
+              const isExactPage = ip.after_page_no === currentPageNo;
+              const isCurrentKp =
+                !isExactPage &&
+                ip.knowledge_point_id != null &&
+                currentPageKpIds.has(ip.knowledge_point_id);
+              const qCount = ip.questions?.length ?? ip.config?.question_ids?.length ?? 0;
+              return (
+                <button
+                  key={ip.id}
+                  ref={(el) => {
+                    if (el) itemButtonRefs.current.set(ip.id, el);
+                    else itemButtonRefs.current.delete(ip.id);
+                  }}
+                  type="button"
+                  data-page-match={isExactPage ? "exact" : isCurrentKp ? "kp" : undefined}
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => {
+                    setActionError("");
+                    onSelectId(ip.id);
+                    setDraft(toDraft(ip));
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-1.5 rounded-md border px-2 py-1.5 text-left transition-colors",
+                    active
+                      ? "border-primary/50 bg-primary/8 font-medium text-foreground"
+                      : isExactPage || isCurrentKp
+                        ? "border-primary/25 bg-primary/4 hover:bg-muted/60"
+                        : "border-border/70 bg-background hover:bg-muted/60",
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="font-semibold text-primary tabular-nums">
+                      P{ip.after_page_no} 后
+                    </span>
+                    {" · "}
+                    {ip.title}
                   </span>
-                  {" · "}
-                  {ip.title}
-                </span>
-                <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[10px] tabular-nums">
-                  {qCount} 题
-                </Badge>
-              </button>
-            );
-          })}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {isExactPage && (
+                      <span className="rounded bg-primary/15 px-1 py-0.5 text-[10px] font-medium text-primary">
+                        当前页
+                      </span>
+                    )}
+                    {isCurrentKp && (
+                      <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                        本知识点
+                      </span>
+                    )}
+                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px] tabular-nums">
+                      {qCount} 题
+                    </Badge>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -1339,6 +1468,7 @@ export function NarrationWorkbench({
   onOpenRecommendInserted,
   onOpenInsertedPage,
   onPagesLoaded,
+  onPageChange,
   expandVoiceSettingsToken = 0,
   onOpenKnowledgeTab,
   onKnowledgeUpdated,
@@ -1358,6 +1488,7 @@ export function NarrationWorkbench({
   onOpenRecommendInserted?: () => void;
   onOpenInsertedPage?: (insertedPageId: number) => void;
   onPagesLoaded?: (pages: NarrationPage[]) => void;
+  onPageChange?: (pageNo: number | null) => void;
   expandVoiceSettingsToken?: number;
   onOpenKnowledgeTab?: () => void;
   onKnowledgeUpdated?: () => void;
@@ -1455,6 +1586,10 @@ export function NarrationWorkbench({
       onPagesLoaded?.(data.pages);
     }
   }, [data?.pages, onPagesLoaded]);
+
+  useEffect(() => {
+    onPageChange?.(pageNo);
+  }, [pageNo, onPageChange]);
 
   const readyMyVoices = useMemo(() => myVoices.filter((v) => v.status === "ready"), [myVoices]);
   const voiceSelectValue =
@@ -1716,12 +1851,17 @@ export function NarrationWorkbench({
     focusContext?.materialStatus === "queued" || focusContext?.materialStatus === "processing";
   const insertedActionDisabled = isMaterialConverting || !hasReadyPages;
 
-  const activeVoiceLabel =
+  const systemVoiceLabel = formatVoiceDisplayName(
+    undefined,
+    audioState?.system_voice || audioState?.voice,
+    "系统音色",
+  );
+  const activeVoiceLabel = formatVoiceDisplayName(
     audioState?.voice_name ||
-    (currentVoiceMode === "auto" && defaultPersonalVoice ? defaultPersonalVoice.name : "") ||
-    audioState?.system_voice ||
-    audioState?.voice ||
-    "默认音色";
+      (currentVoiceMode === "auto" && defaultPersonalVoice ? defaultPersonalVoice.name : ""),
+    audioState?.system_voice || audioState?.voice,
+    "默认音色",
+  );
   const activeSpeedLabel = audioState?.effective_speed ? `${audioState.effective_speed}x` : "默认语速";
   const activeInstructionLabel = !audioState?.instruction_supported
     ? ""
@@ -1816,9 +1956,7 @@ export function NarrationWorkbench({
         >
           <option value="auto">
             自动（默认：
-            {defaultPersonalVoice
-              ? defaultPersonalVoice.name
-              : audioState?.system_voice || audioState?.voice || "系统音色"}
+            {defaultPersonalVoice ? defaultPersonalVoice.name : systemVoiceLabel}
             ）
           </option>
           {readyMyVoices.map((v) => (
@@ -1828,7 +1966,7 @@ export function NarrationWorkbench({
             </option>
           ))}
           <option value="system">
-            系统默认（{audioState?.system_voice || audioState?.voice || "全站音色"}）
+            系统默认（{systemVoiceLabel}）
           </option>
           <option value="__manage__">＋ 复刻 / 管理我的声音…</option>
         </SelectField>
@@ -1952,7 +2090,7 @@ export function NarrationWorkbench({
                   : `已配音 ${readyAudioCount} / ${totalPages} 页`}
             </DialogTitle>
             <DialogDescription>
-              当前课件音色为「{audioState?.voice_name || audioState?.voice}」。你可以只补齐未生成的页面，或用当前音色与朗读风格重新合成全部已接受页面。
+              当前课件音色为「{activeVoiceLabel}」。你可以只补齐未生成的页面，或用当前音色与朗读风格重新合成全部已接受页面。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-wrap gap-2">
@@ -2119,44 +2257,76 @@ export function NarrationWorkbench({
                     <span>{busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}</span>
                   </Button>
                 )}
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={
-                    pipelineUntouched || (!pipelineCompleted && untouchedCount > 0)
-                      ? "default"
-                      : "outline"
-                  }
-                  aria-label="一键梳理文本"
-                  disabled={!quota?.available || busyNow}
-                  onClick={() => {
-                    if (
-                      !window.confirm(
-                        `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+                {pipelineCompleted && busy !== "pipeline" ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      disabled={!quota?.available || busyNow}
+                      render={
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label="更多一键梳理操作"
+                          title="已全部审完，展开更多操作"
+                        />
+                      }
+                    >
+                      <MoreHorizontal />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuItem
+                        disabled={!quota?.available || busyNow}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `当前全部 ${totalPages} 页讲稿均已审校接受。确认重新梳理并检查未完成阶段？（已完成的阶段和页不会重复计费）`,
+                            )
+                          )
+                            return;
+                          void runPipeline();
+                        }}
+                      >
+                        <RefreshCw /> 重新生成全册讲稿
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={
+                      pipelineUntouched || (!pipelineCompleted && untouchedCount > 0)
+                        ? "default"
+                        : "outline"
+                    }
+                    aria-label="一键梳理文本"
+                    disabled={!quota?.available || busyNow}
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+                        )
                       )
-                    )
-                      return;
-                    void runPipeline();
-                  }}
-                >
-                  {busy === "pipeline" ? (
-                    <>
-                      <RefreshCw className="animate-spin" /> 梳理中…
-                    </>
-                  ) : pipelineCompleted ? (
-                    <>
-                      <RefreshCw /> 重新生成
-                    </>
-                  ) : pipelineUntouched ? (
-                    <>
-                      <Sparkles /> 去完成
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles /> 补充完成
-                    </>
-                  )}
-                </Button>
+                        return;
+                      void runPipeline();
+                    }}
+                  >
+                    {busy === "pipeline" ? (
+                      <>
+                        <RefreshCw className="animate-spin" /> 梳理中…
+                      </>
+                    ) : pipelineUntouched ? (
+                      <>
+                        <Sparkles /> 去完成
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles /> 补充完成
+                      </>
+                    )}
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -2189,34 +2359,58 @@ export function NarrationWorkbench({
                         }`}
                 </p>
               </div>
-              <Button
-                type="button"
-                size="xs"
-                variant={
-                  !audioCompleted && acceptedCount > 0 ? "default" : "outline"
-                }
-                aria-label="生成全文配音"
-                disabled={busyNow || audioState?.available === false || acceptedCount === 0}
-                onClick={handleSynthesizeAllClick}
-              >
-                {busy === "audio-all" ? (
-                  <>
-                    <RefreshCw className="animate-spin" /> 生成中…
-                  </>
-                ) : audioCompleted ? (
-                  <>
-                    <RefreshCw /> 重新生成
-                  </>
-                ) : audioUntouched ? (
-                  <>
-                    <Mic /> 去完成
-                  </>
-                ) : (
-                  <>
-                    <Mic /> 补充完成
-                  </>
-                )}
-              </Button>
+              {audioCompleted && busy !== "audio-all" ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label="更多配音操作"
+                        title="配音已全部就绪，展开更多操作"
+                      />
+                    }
+                  >
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem
+                      disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                      onClick={handleSynthesizeAllClick}
+                    >
+                      <RefreshCw /> 重新生成全文配音
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={
+                    !audioCompleted && acceptedCount > 0 ? "default" : "outline"
+                  }
+                  aria-label="生成全文配音"
+                  disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                  onClick={handleSynthesizeAllClick}
+                >
+                  {busy === "audio-all" ? (
+                    <>
+                      <RefreshCw className="animate-spin" /> 生成中…
+                    </>
+                  ) : audioUntouched ? (
+                    <>
+                      <Mic /> 去完成
+                    </>
+                  ) : (
+                    <>
+                      <Mic /> 补充完成
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
 
             {/* 3. 随堂测试 */}
@@ -2304,7 +2498,7 @@ export function NarrationWorkbench({
                   type="button"
                   size="xs"
                   variant="outline"
-                  onClick={focusContext.onListen}
+                  onClick={() => focusContext.onListen?.(pageNo)}
                 >
                   <Headphones /> 试听连播
                 </Button>
@@ -2421,8 +2615,11 @@ export function NarrationWorkbench({
                   totalPages={totalPages}
                   previousPage={previous}
                   nextPage={next}
+                  pageImage={media.pageImage}
+                  imageFailed={media.imageFailed}
+                  onImageError={() => media.setImageFailed(true)}
                   onSelectPage={setPageNo}
-                  onListenAll={() => focusContext.onListen?.()}
+                  onListenAll={() => focusContext.onListen?.(pageNo)}
                 />
               </div>
             ) : (
@@ -2611,44 +2808,75 @@ export function NarrationWorkbench({
                   <span>{busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}</span>
                 </Button>
               )}
-              <Button
-                type="button"
-                size="xs"
-                variant={pipelineUntouched ? "default" : "outline"}
-                aria-label="一键梳理文本"
-                disabled={!quota?.available || busyNow}
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+              {pipelineCompleted && busy !== "pipeline" ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    disabled={!quota?.available || busyNow}
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label="更多一键梳理操作"
+                        title="已全部审完，展开更多操作"
+                      />
+                    }
+                  >
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem
+                      disabled={!quota?.available || busyNow}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `当前全部 ${totalPages} 页讲稿均已审校接受。确认重新梳理并检查未完成阶段？（已完成的阶段和页不会重复计费）`,
+                          )
+                        )
+                          return;
+                        void runPipeline();
+                      }}
+                    >
+                      <RefreshCw /> 重新生成全册讲稿
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={pipelineUntouched ? "default" : "outline"}
+                  aria-label="一键梳理文本"
+                  disabled={!quota?.available || busyNow}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+                      )
                     )
-                  )
-                    return;
-                  void runPipeline();
-                }}
-              >
-                {busy === "pipeline" ? (
-                  <>
-                    <RefreshCw className="animate-spin" />
-                    <span>正在梳理…</span>
-                  </>
-                ) : pipelineCompleted ? (
-                  <>
-                    <RefreshCw />
-                    <span>重新生成</span>
-                  </>
-                ) : pipelineUntouched ? (
-                  <>
-                    <Sparkles />
-                    <span>去完成</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles />
-                    <span>补充完成</span>
-                  </>
-                )}
-              </Button>
+                      return;
+                    void runPipeline();
+                  }}
+                >
+                  {busy === "pipeline" ? (
+                    <>
+                      <RefreshCw className="animate-spin" />
+                      <span>正在梳理…</span>
+                    </>
+                  ) : pipelineUntouched ? (
+                    <>
+                      <Sparkles />
+                      <span>去完成</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles />
+                      <span>补充完成</span>
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
           <p className="truncate text-[11px] text-muted-foreground tabular-nums">
@@ -2672,40 +2900,63 @@ export function NarrationWorkbench({
                 {audioCompleted ? "已完成" : "未完成"}
               </Badge>
             </div>
-            <Button
-              type="button"
-              size="xs"
-              variant={audioUntouched && acceptedCount > 0 ? "default" : "outline"}
-              aria-label={
-                mismatchedCount > 0
-                  ? `生成全文配音（${mismatchedCount} 页旧音色）`
-                  : "生成全文配音"
-              }
-              disabled={busyNow || audioState?.available === false || acceptedCount === 0}
-              onClick={handleSynthesizeAllClick}
-            >
-              {busy === "audio-all" ? (
-                <>
-                  <RefreshCw className="animate-spin" />
-                  <span>生成中…</span>
-                </>
-              ) : audioCompleted ? (
-                <>
-                  <RefreshCw />
-                  <span>重新生成</span>
-                </>
-              ) : audioUntouched ? (
-                <>
-                  <Mic />
-                  <span>去完成</span>
-                </>
-              ) : (
-                <>
-                  <Mic />
-                  <span>补充完成</span>
-                </>
-              )}
-            </Button>
+            {audioCompleted && busy !== "audio-all" ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label="更多配音操作"
+                      title="配音已全部就绪，展开更多操作"
+                    />
+                  }
+                >
+                  <MoreHorizontal />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem
+                    disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                    onClick={handleSynthesizeAllClick}
+                  >
+                    <RefreshCw /> 重新生成全文配音
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Button
+                type="button"
+                size="xs"
+                variant={audioUntouched && acceptedCount > 0 ? "default" : "outline"}
+                aria-label={
+                  mismatchedCount > 0
+                    ? `生成全文配音（${mismatchedCount} 页旧音色）`
+                    : "生成全文配音"
+                }
+                disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                onClick={handleSynthesizeAllClick}
+              >
+                {busy === "audio-all" ? (
+                  <>
+                    <RefreshCw className="animate-spin" />
+                    <span>生成中…</span>
+                  </>
+                ) : audioUntouched ? (
+                  <>
+                    <Mic />
+                    <span>去完成</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic />
+                    <span>补充完成</span>
+                  </>
+                )}
+              </Button>
+            )}
           </div>
           <p className="truncate text-[11px] text-muted-foreground tabular-nums">
             {audioCompleted

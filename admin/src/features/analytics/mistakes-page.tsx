@@ -15,6 +15,7 @@ import { MistakeKpis } from "./mistakes/mistake-kpis";
 import { MistakeQuestionsTab } from "./mistakes/mistake-questions-tab";
 import { PointDiagnosisPanel } from "./mistakes/point-diagnosis-panel";
 import { QuestionDetailSheet } from "./mistakes/question-detail-sheet";
+import { formatChapterLabel } from "./types";
 import type {
   MistakeKnowledgePoint,
   MistakeQuestionItem,
@@ -308,7 +309,7 @@ export function MistakesPage({
       {!embedded ? (
         <PageHeader
           title="错题与薄弱点"
-          description="按学生×题去重汇总随堂小测、闯关练习与章末测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
+          description="按每人每题去重汇总随堂小测、闯关练习与章末测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
         >
           {refreshButton}
         </PageHeader>
@@ -371,7 +372,7 @@ export function MistakesPage({
             <option value="all">全部章节</option>
             {report.chapters.map((ch) => (
               <option key={ch.id} value={String(ch.id)}>
-                第 {ch.order_index} 章 · {ch.title}
+                {formatChapterLabel(ch.title, ch.order_index)}
               </option>
             ))}
           </SelectField>

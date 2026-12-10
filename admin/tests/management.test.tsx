@@ -3,10 +3,13 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
+import { ClassesHubPage } from "@/features/management/classes-hub-page";
+import { GlobalInboxSheet } from "@/features/inbox/global-inbox-sheet";
 import { Accounts } from "@/features/management/accounts";
 import { GlobalCourses } from "@/features/management/global-courses";
 import { GlobalOverview } from "@/features/management/overview";
 import { ApiError, fileBlob, setToken } from "@/lib/api";
+import { CourseOverview } from "@/pages/course-overview";
 import { RecordViewer } from "@/pages/teaching";
 import { Students } from "@/pages/students";
 
@@ -357,4 +360,193 @@ it("indexes classrooms by courseId and slices rows before rendering in GlobalCou
     status: 503,
     message: "文件读取失败或无权访问",
   });
+});
+
+it("tucks rename, archive, and delete classroom actions into the overflow menu in ClassesHubPage", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/classrooms")) return Response.json([{ ...row, has_learning_records: false }]);
+      return Response.json([]);
+    }),
+  );
+  const user = userEvent.setup();
+  render(
+    <ClassesHubPage
+      courseId={3}
+      isAdmin={false}
+      selectedClassroomId={7}
+      activeTab="roster"
+      onSelectClassroom={vi.fn()}
+      onTabChange={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+
+  expect(await screen.findByRole("button", { name: "体验小镇" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "学期统计" })).toBeVisible();
+  // Destructive & secondary management buttons are tucked away in the ··· menu
+  expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "归档班级" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "删除班级" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "管理 一班" }));
+  expect(await screen.findByRole("menuitem", { name: "改名" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "归档班级" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "删除班级" })).toBeVisible();
+});
+
+it("avoids duplicate chapter prefix badges and keeps Today's Action Items card natural height in CourseOverview", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/onboarding")) {
+        return Response.json({
+          classrooms: [{ id: 7, name: "一班", join_code: "PY1001", student_count: 10 }],
+          student_count: 10,
+          chapter_count: 2,
+          material_count: 0,
+          ready_material_count: 0,
+          narratable_material_count: 0,
+          narration_accepted_pages: 0,
+          narration_draft_pages: 0,
+          audio_ready_pages: 0,
+          knowledge_point_count: 0,
+          ready_question_count: 0,
+          draft_question_count: 0,
+          published_practice_count: 0,
+          published_assessment_count: 0,
+          required_reading_count: 0,
+          open_chapter_count: 1,
+          scheduled_chapter_count: 0,
+        });
+      }
+      if (url.includes("/catalog")) {
+        return Response.json({
+          chapters: [
+            { id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 },
+            { id: 2, order_index: 2, title: "变量与表达式", owner_id: 1 },
+          ],
+          knowledge_points: [],
+          activities: [],
+          npcs: [],
+        });
+      }
+      if (url.includes("/content-review/summary")) {
+        return Response.json({ material_count: 0, question_count: 0, narration_count: 0 });
+      }
+      return Response.json({ items: [], jobs: [], chapters: [] });
+    }),
+  );
+
+  render(
+    <CourseOverview
+      courseId={3}
+      courseName="Python程序设计"
+      classroomId={7}
+      openingTown={false}
+      onEnterTown={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenStudents={vi.fn()}
+      onOpenSchedule={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onOpenReview={vi.fn()}
+      onOpenChapter={vi.fn()}
+      pageHref={() => "/teacher/guide"}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  const ch1Btn = (await screen.findByText("第一章：Python 入门")).closest("button")!;
+  expect(within(ch1Btn).queryByText("第 1 章")).not.toBeInTheDocument();
+
+  const ch2Btn = screen.getByText("变量与表达式").closest("button")!;
+  expect(within(ch2Btn).getByText("第 2 章")).toBeVisible();
+
+  const todayCardHeading = screen.getByRole("heading", { name: "今天要处理" });
+  const twoColGrid = todayCardHeading.closest("div.grid");
+  expect(twoColGrid).toHaveClass("items-start");
+});
+
+it("uses natural completed-job wording in GlobalInboxSheet when all drafts are reviewed while keeping partial-failure wording", async () => {
+  const onOpenQuestionBank = vi.fn();
+  const onOpenChange = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/content-review/materials")) {
+        return Response.json({ items: [], total: 0, page: 1, question_count: 0 });
+      }
+      if (url.includes("/questions?")) {
+        return Response.json({ items: [], total: 0, page: 1, size: 10 });
+      }
+      if (url.includes("/synthesis?view=running")) {
+        return Response.json({ items: [], total: 0, counts: {} });
+      }
+      if (url.includes("/synthesis?view=history")) {
+        return Response.json({
+          items: [
+            {
+              source: "studio",
+              job: {
+                id: "job-done",
+                course_instance_id: 3,
+                kind: "exercises_generate",
+                status: "done",
+                progress: { done: 1, total: 1, message: "" },
+                result: { created: 6 },
+                error: "",
+                retried: false,
+                created_at: "2026-12-10T01:00:00Z",
+                finished_at: "2026-12-10T01:01:00Z",
+              },
+            },
+            {
+              source: "studio",
+              job: {
+                id: "job-partial",
+                course_instance_id: 3,
+                kind: "exercises_generate",
+                status: "failed",
+                progress: { done: 1, total: 2, message: "" },
+                result: { created: 2 },
+                error: "模型超时",
+                retried: false,
+                created_at: "2026-12-10T00:30:00Z",
+                finished_at: "2026-12-10T00:31:00Z",
+              },
+            },
+          ],
+          total: 2,
+          counts: {},
+        });
+      }
+      return Response.json({ knowledge_points: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <GlobalInboxSheet
+      open
+      onOpenChange={onOpenChange}
+      courseId={3}
+      initialTab="jobs"
+      onOpenMaterial={vi.fn()}
+      onOpenQuestionBank={onOpenQuestionBank}
+    />,
+  );
+
+  expect(await screen.findByText("已生成 6 题（均已审结）")).toBeVisible();
+  expect(screen.getByText("已保留 2 项成功")).toBeVisible();
+  expect(screen.queryByText("已保留 6 项成功")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "审校已保留草稿" })).not.toBeInTheDocument();
+
+  const viewResultButtons = screen.getAllByRole("button", { name: "查看生成结果" });
+  expect(viewResultButtons.length).toBe(2);
+  await user.click(viewResultButtons[0]);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(onOpenQuestionBank).toHaveBeenCalledOnce();
 });

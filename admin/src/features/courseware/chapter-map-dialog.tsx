@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   AlertTriangle,
   Copy,
@@ -49,6 +49,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ApiError, api, errorMessage } from "@/lib/api";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { openTownPreview } from "@/lib/town-preview";
 import type { Chapter, ChapterMapDetail, Classroom } from "@/lib/types";
 
@@ -244,6 +245,44 @@ function buildFixedHubPins(townMeta: Record<string, unknown> | null): LandmarkPi
     },
   );
   return pins;
+}
+
+const PIN_EDGE_PAD_PX = 8;
+const PIN_EDGE_BAND_X = 0.18;
+const PIN_EDGE_BAND_Y = 0.14;
+
+/**
+ * 为 2D 地图预览上的地标气泡计算带水平与垂直安全边界钳位的定位样式：
+ * 靠近四条边时自动向画布内侧锚定（0% ~ -100%）并预留 8px 内边距，防止左右/上下边缘气泡被裁切。
+ */
+export function computeLandmarkPinStyle(
+  pin: Pick<LandmarkPin, "x" | "y">,
+  mapWidth: number,
+  mapHeight: number,
+): CSSProperties {
+  const safeW = Math.max(1, mapWidth);
+  const safeH = Math.max(1, mapHeight);
+  const u = Math.min(1, Math.max(0, (pin.x + 0.5) / safeW));
+  const v = Math.min(1, Math.max(0, (pin.y + 0.5) / safeH));
+
+  const tx =
+    u < PIN_EDGE_BAND_X
+      ? -(u / PIN_EDGE_BAND_X) * 50
+      : u > 1 - PIN_EDGE_BAND_X
+        ? -50 - ((u - (1 - PIN_EDGE_BAND_X)) / PIN_EDGE_BAND_X) * 50
+        : -50;
+  const ty =
+    v < PIN_EDGE_BAND_Y
+      ? -(v / PIN_EDGE_BAND_Y) * 50
+      : v > 1 - PIN_EDGE_BAND_Y
+        ? -50 - ((v - (1 - PIN_EDGE_BAND_Y)) / PIN_EDGE_BAND_Y) * 50
+        : -50;
+
+  return {
+    left: `calc(${PIN_EDGE_PAD_PX}px + ${(u * 100).toFixed(2)}% - ${(u * 2 * PIN_EDGE_PAD_PX).toFixed(2)}px)`,
+    top: `calc(${PIN_EDGE_PAD_PX}px + ${(v * 100).toFixed(2)}% - ${(v * 2 * PIN_EDGE_PAD_PX).toFixed(2)}px)`,
+    transform: `translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%)`,
+  };
 }
 
 const DIALOG_BUNDLE_CACHE = new Map<string, GeneratedChapterMapBundle>();
@@ -740,7 +779,9 @@ export function ChapterMapDialog({
             <MapIcon size={18} className="text-muted-foreground" aria-hidden="true" />
             <span>
               章节地图设置
-              {chapter ? ` · 第 ${detail?.order_index ?? chapter.order_index} 章 ${detail?.title ?? chapter.title}` : ""}
+              {chapter
+                ? ` · ${formatChapterLabel(detail?.title ?? chapter.title, detail?.order_index ?? chapter.order_index)}`
+                : ""}
             </span>
           </DialogTitle>
           <DialogDescription>
@@ -829,17 +870,15 @@ export function ChapterMapDialog({
                     pins.map((pin) => (
                       <span
                         key={pin.id}
-                        className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium shadow-sm ring-1 ${
+                        data-pin-id={pin.id}
+                        className={`pointer-events-none absolute max-w-[calc(100%-16px)] truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium shadow-sm ring-1 ${
                           pin.tone === "shrine"
                             ? "bg-teal-950/90 text-teal-100 ring-teal-400/60"
                             : pin.tone === "gate"
                               ? "bg-amber-950/90 text-amber-100 ring-amber-400/60"
                               : "bg-slate-950/85 text-white ring-white/25"
                         }`}
-                        style={{
-                          left: `${((pin.x + 0.5) / activeWidth) * 100}%`,
-                          top: `${((pin.y + 0.5) / activeHeight) * 100}%`,
-                        }}
+                        style={computeLandmarkPinStyle(pin, activeWidth, activeHeight)}
                       >
                         {pin.label}
                       </span>

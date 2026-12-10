@@ -401,3 +401,80 @@ def test_p1_2_p2_3_p2_7_withdrawn_coverage_page_no_filter_and_date_bounds(
             headers=teacher["headers"],
         ).json()
         assert sorted_pages["page_items"]["items"][0]["page_no"] == expected_first
+
+
+def test_messages_include_paired_assistant_reply_from_call_trace_and_history(
+    client: TestClient, db: Session, afx: AssistantCourse, teacher: Account
+) -> None:
+    t1 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 2, 10, 5, tzinfo=UTC)
+    s_traced = AssistantSession(
+        id="reply-traced",
+        user_id=afx.student1,
+        classroom_id=afx.active,
+        material_id=afx.mat1,
+        created_at=t1,
+        messages=[
+            {"role": "user", "content": "切片为什么左闭右开？"},
+            {"role": "assistant", "content": "这样区间长度刚好等于右端点减左端点。", "status": "complete"},
+            {"role": "user", "content": "历史未追踪的追问"},
+            {"role": "assistant", "content": "历史会话中的助教回复内容。", "status": "complete"},
+        ],
+    )
+    s_failed = AssistantSession(
+        id="reply-failed",
+        user_id=afx.student2,
+        classroom_id=afx.active,
+        material_id=afx.mat1,
+        created_at=t2,
+        messages=[
+            {"role": "user", "content": "超时未回复的问题"},
+            {"role": "assistant", "content": "", "status": "failed"},
+        ],
+    )
+    db.add_all([s_traced, s_failed])
+    db.flush()
+    db.add_all(
+        [
+            AssistantCall(
+                id="call-reply-1",
+                session_id=s_traced.id,
+                user_id=afx.student1,
+                classroom_id=afx.active,
+                status="complete",
+                created_at=t1,
+                trace={
+                    "message": "切片为什么左闭右开？",
+                    "reply": "左闭右开方便拼接和计算长度。",
+                    "state": {"material_id": afx.mat1, "page_no": 4},
+                },
+            ),
+            AssistantCall(
+                id="call-reply-2",
+                session_id=s_failed.id,
+                user_id=afx.student2,
+                classroom_id=afx.active,
+                status="failed",
+                created_at=t2,
+                trace={
+                    "message": "超时未回复的问题",
+                    "state": {"material_id": afx.mat1, "page_no": 5},
+                },
+            ),
+        ]
+    )
+    db.commit()
+
+    res = client.get(
+        afx.url,
+        params={"classroom_id": afx.active, "view": "messages"},
+        headers=teacher["headers"],
+    )
+    assert res.status_code == 200, res.text
+    by_content = {m["content"]: m for m in res.json()["messages"]["items"]}
+    assert by_content["切片为什么左闭右开？"]["reply"] == "左闭右开方便拼接和计算长度。"
+    assert by_content["切片为什么左闭右开？"]["reply_status"] == "complete"
+    assert by_content["历史未追踪的追问"]["reply"] == "历史会话中的助教回复内容。"
+    assert by_content["历史未追踪的追问"]["reply_status"] == "complete"
+    assert by_content["超时未回复的问题"]["reply"] is None
+    assert by_content["超时未回复的问题"]["reply_status"] == "failed"

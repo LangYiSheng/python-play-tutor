@@ -1,8 +1,17 @@
 import { ListEmpty, Pager } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { SelectField } from "@/components/select-field";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Archive, CalendarClock, Info, Pause, Unlock, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  CalendarClock,
+  CheckCircle2,
+  Info,
+  Pause,
+  Unlock,
+  X,
+} from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,11 +38,18 @@ import {
   TableSearch,
 } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
+import { isStarCoursewareKind } from "@/features/activities/chapter-progression-card";
+import {
+  computeChapterPrepSummary,
+  type ChapterPrepSummary,
+  type ChapterPrepTodoItem,
+} from "@/features/chapter-studio/chapter-prep-summary";
 import { api, scoped, errorMessage } from "@/lib/api";
+import { courseStudioApi, type CourseVideoItem } from "@/lib/course-studio-api";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 import { toast } from "@/components/ui/toast";
-import type { Chapter, Course } from "@/lib/types";
+import type { Chapter, ChapterMaterialTask, Course, Material } from "@/lib/types";
 import { formatTimestamp, isoToLocalDateTime, localDateTimeToIso, TIME_ZONE } from "@/lib/time";
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
@@ -47,35 +63,167 @@ const releaseLabels = {
   scheduled: "定时开放",
   published: "已开放",
 };
-function formatChapterSummary(chapter: Chapter, course?: Course | null): string {
-  const activities = (course?.activities ?? []).filter(
-    (a) => a.chapter_id === chapter.id && a.published !== false,
+
+type MaterialsPayload =
+  | Material[]
+  | { items?: Material[]; total?: number; page?: number };
+
+interface PrepExtrasSnapshot {
+  key: string;
+  loaded: boolean;
+  materials: Material[];
+  hasVideos: boolean;
+  videosByMaterialId: Map<number, CourseVideoItem>;
+  materialTasksByChapter: Map<number, ChapterMaterialTask[]>;
+}
+
+const EMPTY_RELEASES_MAP = new Map<number, ChapterRelease[]>();
+
+function normalizeMaterials(payload: MaterialsPayload | null | undefined): Material[] {
+  const raw = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.items)
+      ? payload.items
+      : [];
+  return raw.map((item) => ({
+    ...item,
+    kind: typeof item.kind === "string" ? item.kind : "",
+    chapter_ids: Array.isArray(item.chapter_ids) ? item.chapter_ids : [],
+  }));
+}
+
+function shortTodoLabel(todo: ChapterPrepTodoItem): string {
+  if (todo.key === "decks-missing") return "缺课件";
+  if (todo.key === "decks-problem") return "课件异常";
+  if (todo.key === "decks-converting") return "课件转换中";
+  if (todo.key.startsWith("script-empty-")) return "未梳理讲稿";
+  if (todo.key.startsWith("script-pending-")) return "讲稿待审";
+  if (todo.key.startsWith("audio-pending-")) return "配音未完";
+  if (todo.key.startsWith("inserted-empty-")) return "未配随堂测";
+  if (todo.key.startsWith("practice-draft-")) return "练习未发布";
+  if (todo.key === "practices-empty") return "缺练习";
+  if (todo.key.startsWith("assessment-draft-")) return "测验未发布";
+  if (todo.key === "assessment-empty") return "缺测验";
+  return todo.text;
+}
+
+interface ChapterContentReadiness {
+  summaryText: string;
+  prepLoaded: boolean;
+  contentPercent: number;
+  contentDone: number;
+  contentTotal: number;
+  contentTodos: ChapterPrepTodoItem[];
+  missingShortLabels: string[];
+  isContentReady: boolean;
+}
+
+function computeChapterReadiness(
+  chapter: Chapter,
+  course: Course | null | undefined,
+  extras: PrepExtrasSnapshot | null,
+): ChapterContentReadiness {
+  const chapterActivities = (course?.activities ?? []).filter(
+    (a) => a.chapter_id === chapter.id,
   );
-  const bossCount = activities.filter((a) => a.kind === "assessment").length;
-  const requiredCount = activities.filter(
-    (a) => a.kind !== "assessment" && a.required !== false,
-  ).length;
-  const optionalCount = activities.filter(
-    (a) => a.kind !== "assessment" && a.required === false,
-  ).length;
+  const publishedActivities = chapterActivities.filter((a) => a.published !== false);
+  const publishedPractices = publishedActivities.filter((a) => a.kind === "practice");
+  const publishedAssessments = publishedActivities.filter((a) => a.kind === "assessment");
   const kpCount = (course?.knowledge_points ?? []).filter(
     (kp) => kp.chapter_id === chapter.id,
   ).length;
 
+  const prepLoaded = Boolean(extras?.loaded);
+  const chapterMaterials = prepLoaded
+    ? extras!.materials.filter((m) => m.chapter_ids.includes(chapter.id))
+    : [];
+  const materialTasks = prepLoaded
+    ? extras!.materialTasksByChapter.get(chapter.id)
+    : undefined;
+  const videosMap =
+    prepLoaded && extras!.hasVideos ? extras!.videosByMaterialId : undefined;
+
+  const prep: ChapterPrepSummary = computeChapterPrepSummary({
+    chapter,
+    chapterMaterials,
+    materialTasks,
+    activities: chapterActivities,
+    videosByMaterialId: videosMap,
+    activeClassrooms: [],
+    releasesByClassroom: EMPTY_RELEASES_MAP,
+    releasesLoaded: false,
+  });
+
+  // Compute required materials count with exact same rule as chapter-prep-summary
+  const decks = chapterMaterials.filter((m) => isStarCoursewareKind(m.kind));
+  const hasTasksSnapshot = Array.isArray(materialTasks);
+  const requiredMaterials = hasTasksSnapshot
+    ? materialTasks
+        .filter((item) => isStarCoursewareKind(item.kind))
+        .filter((item) => item.task_role === "required").length
+    : decks.length;
+  const requiredPractices = publishedPractices.filter(
+    (item) => item.required !== false,
+  ).length;
+
   const parts: string[] = [];
-  if (requiredCount > 0) parts.push(`必做 ${requiredCount}`);
-  if (optionalCount > 0) parts.push(`选做 ${optionalCount}`);
+  if (prep.requiredCount > 0) {
+    const breakdown: string[] = [];
+    if (requiredMaterials > 0) breakdown.push(`课件 ${requiredMaterials}`);
+    if (requiredPractices > 0) breakdown.push(`练习 ${requiredPractices}`);
+    parts.push(
+      breakdown.length > 0
+        ? `必做 ${prep.requiredCount}（${breakdown.join(" · ")}）`
+        : `必做 ${prep.requiredCount}`,
+    );
+  }
+  if (prep.optionalCount > 0) parts.push(`选做 ${prep.optionalCount}`);
+  if (publishedAssessments.length > 0) {
+    parts.push(`测验 ${publishedAssessments.length}`);
+  }
   if (chapter.boss_star_threshold != null) {
     parts.push(`门槛 ${chapter.boss_star_threshold}★`);
+  } else if (prep.requiredCount > 0) {
+    parts.push(`门槛 ${prep.effectiveThreshold}★`);
   }
-  if (bossCount > 0) parts.push(`测验 ${bossCount}`);
   if (parts.length === 0 && kpCount > 0) parts.push(`知识点 ${kpCount}`);
-  return parts.length > 0 ? parts.join(" · ") : "暂未编排活动";
+  const summaryText = parts.length > 0 ? parts.join(" · ") : "暂未编排内容";
+
+  const contentTodos = prep.todos.filter((t) => t.stage === 1 || t.stage === 2);
+  const stage1 = prep.stages.find((s) => s.key === 1);
+  const stage2 = prep.stages.find((s) => s.key === 2);
+  const useFullStage1 = Boolean(extras?.hasVideos || decks.length === 0);
+  const contentDone = useFullStage1
+    ? (stage1?.passed ?? 0) + (stage2?.passed ?? 0)
+    : (decks.length > 0 && decks.every((d) => d.status === "ready") ? 1 : 0) +
+      (stage2?.passed ?? 0);
+  const contentTotal = useFullStage1
+    ? (stage1?.total ?? 4) + (stage2?.total ?? 2)
+    : 3;
+  const contentPercent =
+    contentTotal > 0 ? Math.round((contentDone / contentTotal) * 100) : 0;
+  const isContentReady =
+    prepLoaded && contentTodos.length === 0 && contentDone === contentTotal;
+
+  const missingShortLabels = [...new Set(contentTodos.map(shortTodoLabel))];
+
+  return {
+    summaryText,
+    prepLoaded,
+    contentPercent,
+    contentDone,
+    contentTotal,
+    contentTodos,
+    missingShortLabels,
+    isContentReady,
+  };
 }
+
 function parseFocusedChapter() {
   const value = Number(new URLSearchParams(location.search).get("chapter"));
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
+
 export function Teaching({
   classroomId,
   courseId,
@@ -92,6 +240,10 @@ export function Teaching({
       `/teacher/classrooms/${classroomId}/releases`,
     );
   const [editing, setEditing] = useState<Chapter | null>(null),
+    [confirmingOpen, setConfirmingOpen] = useState<{
+      chapter: Chapter;
+      readiness: ChapterContentReadiness;
+    } | null>(null),
     [opensAt, setOpensAt] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -103,6 +255,96 @@ export function Teaching({
     [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const focusedRowRef = useRef<HTMLTableRowElement | null>(null);
   const scrolledChapterRef = useRef<number | null>(null);
+
+  const chapterIdsKey = useMemo(
+    () => (course.data?.chapters ?? []).map((ch) => ch.id).join(","),
+    [course.data?.chapters],
+  );
+  const prepScopeKey = `${courseId}:${chapterIdsKey}`;
+  const [prepExtras, setPrepExtras] = useState<PrepExtrasSnapshot>({
+    key: "",
+    loaded: false,
+    materials: [],
+    hasVideos: false,
+    videosByMaterialId: new Map(),
+    materialTasksByChapter: new Map(),
+  });
+
+  useEffect(() => {
+    if (!course.data) return;
+    const chapterIds = chapterIdsKey
+      ? chapterIdsKey
+          .split(",")
+          .map((v) => Number(v))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      : [];
+    const controller = new AbortController();
+
+    async function loadPrepExtras() {
+      const [matRes, videosRes] = await Promise.allSettled([
+        api.get<MaterialsPayload>(
+          scoped("/teacher/materials", courseId),
+          controller.signal,
+        ),
+        courseStudioApi.listVideos(courseId, controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+
+      const materials =
+        matRes.status === "fulfilled" ? normalizeMaterials(matRes.value) : [];
+      const hasVideos =
+        videosRes.status === "fulfilled" &&
+        Boolean(videosRes.value) &&
+        Array.isArray(videosRes.value.items);
+      const videosByMaterialId = new Map<number, CourseVideoItem>();
+      if (hasVideos && videosRes.status === "fulfilled") {
+        for (const item of videosRes.value.items) {
+          videosByMaterialId.set(item.material_id, item);
+        }
+      }
+
+      const materialTasksByChapter = new Map<number, ChapterMaterialTask[]>();
+      if (chapterIds.length > 0) {
+        let cursor = 0;
+        const workerCount = Math.min(4, chapterIds.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < chapterIds.length && !controller.signal.aborted) {
+              const chId = chapterIds[cursor];
+              cursor += 1;
+              try {
+                const res = await api.get<{ items?: ChapterMaterialTask[] }>(
+                  scoped(`/teacher/chapters/${chId}/material-tasks`, courseId),
+                  controller.signal,
+                );
+                if (!controller.signal.aborted && Array.isArray(res?.items)) {
+                  materialTasksByChapter.set(chId, res.items);
+                }
+              } catch {
+                // Fault-tolerant fallback: computeChapterPrepSummary uses decks.length
+              }
+            }
+          }),
+        );
+      }
+
+      if (controller.signal.aborted) return;
+      setPrepExtras({
+        key: prepScopeKey,
+        loaded: true,
+        materials,
+        hasVideos,
+        videosByMaterialId,
+        materialTasksByChapter,
+      });
+    }
+
+    void loadPrepExtras();
+    return () => controller.abort();
+  }, [course.data, courseId, chapterIdsKey, prepScopeKey]);
+
+  const currentExtras = prepExtras.key === prepScopeKey ? prepExtras : null;
+
   useEffect(() => {
     const syncFocusedChapter = () => {
       setFocusedChapterId(parseFocusedChapter());
@@ -148,6 +390,7 @@ export function Teaching({
         },
       );
       setEditing(null);
+      setConfirmingOpen(null);
       setDirty(false);
       toast.add({ title: "章节安排已保存", type: "success" });
       releases.reload();
@@ -165,7 +408,8 @@ export function Teaching({
   const chapters = (course.data?.chapters ?? []).map((chapter) => {
     const release = releaseByChapter.get(chapter.id);
     const state = chapterReleaseState(release);
-    return { chapter, release, state } as const;
+    const readiness = computeChapterReadiness(chapter, course.data, currentExtras);
+    return { chapter, release, state, readiness } as const;
   }).filter(({ chapter, state }) =>
     embedded
       ? true
@@ -224,7 +468,7 @@ export function Teaching({
         message={
           course.error ||
           releases.error ||
-          (!editing ? error : "")
+          (!editing && !confirmingOpen ? error : "")
         }
       />
       {!embedded && (
@@ -288,8 +532,9 @@ export function Teaching({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleChapters.map(({ chapter: c, release: r, state }) => {
+              {visibleChapters.map(({ chapter: c, release: r, state, readiness }) => {
                 const isFocused = focusedChapterId === c.id;
+                const isIncomplete = readiness.prepLoaded && !readiness.isContentReady;
                 return (
                   <TableRow
                     key={c.id}
@@ -304,8 +549,38 @@ export function Teaching({
                         {isFocused && <Badge variant="info">当前定位</Badge>}
                       </span>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatChapterSummary(c, course.data)}
+                    <TableCell className="max-w-md whitespace-normal">
+                      <div className="text-xs text-muted-foreground tabular-nums">
+                        {readiness.summaryText}
+                      </div>
+                      {readiness.prepLoaded && (
+                        readiness.isContentReady ? (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
+                            <span>
+                              备课已就绪（{readiness.contentDone}/{readiness.contentTotal}）
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400"
+                            title={readiness.contentTodos.map((t) => t.text).join("；")}
+                          >
+                            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                            <span className="font-medium tabular-nums">
+                              备课 {readiness.contentPercent}%
+                            </span>
+                            {readiness.missingShortLabels.length > 0 && (
+                              <span>
+                                · 待补：{readiness.missingShortLabels.slice(0, 3).join("、")}
+                                {readiness.missingShortLabels.length > 3
+                                  ? ` 等 ${readiness.missingShortLabels.length} 项`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      )}
                     </TableCell>
                     <TableCell>
                       {state === "published" ? (
@@ -339,9 +614,22 @@ export function Teaching({
                           ) : (
                             <>
                               <Button
+                                variant={isIncomplete ? "outline" : "default"}
                                 size="xs"
                                 disabled={busy}
-                                onClick={() => void updateRelease(c, "published")}
+                                title={
+                                  isIncomplete
+                                    ? "本章尚有未备齐内容，点击将核对缺项后确认开放"
+                                    : undefined
+                                }
+                                onClick={() => {
+                                  if (isIncomplete) {
+                                    setError("");
+                                    setConfirmingOpen({ chapter: c, readiness });
+                                  } else {
+                                    void updateRelease(c, "published");
+                                  }
+                                }}
                               >
                                 <Unlock />
                                 立即开放
@@ -378,6 +666,68 @@ export function Teaching({
             />
           )}
         </>
+      )}
+      {!archived && (
+        <Dialog
+          open={!!confirmingOpen}
+          onOpenChange={(v) => {
+            if (!v && !busy) setConfirmingOpen(null);
+          }}
+        >
+          <DialogContent showCloseButton={!busy}>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                确认提前开放本章？
+              </DialogTitle>
+              <DialogDescription>
+                「{confirmingOpen?.chapter.title}」当前备课完成度{" "}
+                {confirmingOpen?.readiness.contentPercent ?? 0}%，仍有{" "}
+                {confirmingOpen?.readiness.contentTodos.length ?? 0} 项内容未备齐。立即开放后，本班学生即可进入本章学习。
+              </DialogDescription>
+            </DialogHeader>
+            <ErrorNotice message={error} />
+            {confirmingOpen && confirmingOpen.readiness.contentTodos.length > 0 && (
+              <ul className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-amber-200/80 bg-amber-50/50 p-3 text-xs dark:border-amber-900/60 dark:bg-amber-950/20">
+                {confirmingOpen.readiness.contentTodos.map((todo) => (
+                  <li key={todo.key} className="space-y-0.5">
+                    <div className="font-medium text-amber-950 dark:text-amber-100">
+                      · {todo.text}
+                    </div>
+                    {todo.sub && (
+                      <div className="pl-2.5 text-muted-foreground">
+                        {todo.sub}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setConfirmingOpen(null)}
+              >
+                <X aria-hidden="true" />
+                取消
+              </Button>
+              <Button
+                type="button"
+                disabled={busy || !confirmingOpen}
+                onClick={() => {
+                  if (confirmingOpen) {
+                    void updateRelease(confirmingOpen.chapter, "published");
+                  }
+                }}
+              >
+                <Unlock aria-hidden="true" />
+                {busy ? "开放中…" : "仍然立即开放"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {!archived && (
         <Dialog

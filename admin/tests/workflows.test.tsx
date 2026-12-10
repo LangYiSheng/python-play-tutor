@@ -185,10 +185,7 @@ it("renders archived classrooms in read-only mode while keeping search available
   expect(screen.queryByLabelText("选择本页学生")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("选择0001")).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("button", { name: "重置学生甲（0001）的密码" }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "将学生甲（0001）移出班级" }),
+    screen.queryByRole("button", { name: /更多操作/ }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("columnheader", { name: "操作" })).not.toBeInTheDocument();
 
@@ -236,8 +233,10 @@ it("requires explicit confirmation and sends only selected students for removal"
   const user = userEvent.setup();
   render(<Students classroomId={31} />);
   await user.click(await screen.findByLabelText("选择0001"));
-  screen.getByRole("button", { name: "重置学生乙（0002）的密码" }).focus();
+  const moreBtn = screen.getByRole("button", { name: "更多操作 · 学生乙（0002）" });
+  moreBtn.focus();
   await user.keyboard("{Enter}");
+  await user.click(await screen.findByRole("menuitem", { name: "重置密码" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("0002");
   await user.click(screen.getByRole("button", { name: "确认操作" }));
   await waitFor(() => expect(mutation).toHaveBeenCalledWith({
@@ -246,7 +245,8 @@ it("requires explicit confirmation and sends only selected students for removal"
   }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   mutation.mockClear();
-  await user.click(screen.getByRole("button", { name: "将学生乙（0002）移出班级" }));
+  await user.click(screen.getByRole("button", { name: "更多操作 · 学生乙（0002）" }));
+  await user.click(await screen.findByRole("menuitem", { name: "移出班级" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("0002");
   await user.click(screen.getByRole("button", { name: "取消" }));
   await user.click(screen.getByRole("button", { name: "移出班级" }));
@@ -287,8 +287,9 @@ it("supports single-student and batch stage progress reset for all or selected c
   const user = userEvent.setup();
   render(<Students classroomId={31} />);
 
-  // Single student per-chapter reset
-  await user.click(await screen.findByRole("button", { name: "重置学生甲（0001）的关卡状态" }));
+  // Single student per-chapter reset via row more menu
+  await user.click(await screen.findByRole("button", { name: "更多操作 · 学生甲（0001）" }));
+  await user.click(await screen.findByRole("menuitem", { name: "重置进度" }));
   const dialog = await screen.findByRole("dialog", { name: "重置学生关卡状态" });
   await user.click(within(dialog).getByRole("radio", { name: /按章节重置/ }));
   const confirmBtn = within(dialog).getByRole("button", { name: "确认重置" });
@@ -339,8 +340,17 @@ it("does not grant a student access to the teacher app", async () => {
     user = userEvent.setup();
   render(<Login onLogin={logged} />);
   await user.type(screen.getByLabelText("工号"), "001");
-  await user.type(screen.getByLabelText("密码"), "password");
-  await user.click(screen.getByRole("button", { name: "进入工作台" }));
+  const passwordInput = screen.getByLabelText("密码");
+  expect(passwordInput).toHaveAttribute("type", "password");
+  await user.click(screen.getByRole("button", { name: "显示密码" }));
+  expect(passwordInput).toHaveAttribute("type", "text");
+  await user.click(screen.getByRole("button", { name: "隐藏密码" }));
+  expect(passwordInput).toHaveAttribute("type", "password");
+  expect(screen.getByText("忘记密码请联系管理员重置")).toBeVisible();
+  await user.type(passwordInput, "password");
+  const submitBtn = screen.getByRole("button", { name: "进入工作台" });
+  expect(submitBtn).toHaveClass("login-submit");
+  await user.click(submitBtn);
   await screen.findByRole("alert");
   expect(logged).not.toHaveBeenCalled();
   expect(sessionStorage.getItem("pythontopia-reborn-session")).toBeNull();

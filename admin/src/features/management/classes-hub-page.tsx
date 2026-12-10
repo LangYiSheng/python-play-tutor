@@ -6,6 +6,7 @@ import {
   ChartNoAxesCombined,
   Check,
   Copy,
+  Ellipsis,
   ExternalLink,
   LoaderCircle,
   Pencil,
@@ -32,6 +33,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -46,7 +54,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { api, errorMessage, request, token } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
-import { openTownPreview } from "@/lib/town-preview";
+import { isTownPopupBlockedError, openTownPreview } from "@/lib/town-preview";
 import { useResource } from "@/lib/use-resource";
 
 const Students = lazyRoute(() =>
@@ -256,7 +264,10 @@ export function ClassesHubPage({
       await openTownPreview(id);
     } catch (err) {
       if (captured === token()) {
-        toast.add({ title: errorMessage(err), type: "error" });
+        toast.add({
+          title: errorMessage(err),
+          type: isTownPopupBlockedError(err) ? "warning" : "error",
+        });
       }
     } finally {
       setOpeningTownId(null);
@@ -479,28 +490,7 @@ export function ClassesHubPage({
                       <ChartNoAxesCombined />
                       学期统计
                     </Button>
-                    {selected.status === "active" && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "rename" })}
-                      >
-                        <Pencil />
-                        改名
-                      </Button>
-                    )}
-                    {selected.status === "active" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "archive" })}
-                      >
-                        <Archive />
-                        归档班级
-                      </Button>
-                    ) : (
+                    {selected.status === "archived" && (
                       <Button
                         type="button"
                         size="xs"
@@ -510,16 +500,55 @@ export function ClassesHubPage({
                         恢复教学
                       </Button>
                     )}
-                    {(isAdmin || !selected.has_learning_records) && (
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="xs"
-                        onClick={() => setChange({ row: selected, action: "delete" })}
-                      >
-                        <Trash2 />
-                        删除班级
-                      </Button>
+                    {(selected.status === "active" ||
+                      isAdmin ||
+                      !selected.has_learning_records) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon-xs"
+                              aria-label={`管理 ${selected.name}`}
+                              title="更多班级操作"
+                            />
+                          }
+                        >
+                          <Ellipsis aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {selected.status === "active" && (
+                            <DropdownMenuItem
+                              onClick={() => setChange({ row: selected, action: "rename" })}
+                            >
+                              <Pencil aria-hidden="true" />
+                              改名
+                            </DropdownMenuItem>
+                          )}
+                          {selected.status === "active" && (
+                            <DropdownMenuItem
+                              onClick={() => setChange({ row: selected, action: "archive" })}
+                            >
+                              <Archive aria-hidden="true" />
+                              归档班级
+                            </DropdownMenuItem>
+                          )}
+                          {selected.status === "active" &&
+                            (isAdmin || !selected.has_learning_records) && (
+                              <DropdownMenuSeparator />
+                            )}
+                          {(isAdmin || !selected.has_learning_records) && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setChange({ row: selected, action: "delete" })}
+                            >
+                              <Trash2 aria-hidden="true" />
+                              删除班级
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     )}
                   </div>
                 </div>

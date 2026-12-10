@@ -29,6 +29,8 @@ class Message(TypedDict):
     question_title: str | None
     is_inline_exercise: bool
     content: str
+    reply: str | None
+    reply_status: str | None
 
 
 class HotspotCounts(TypedDict):

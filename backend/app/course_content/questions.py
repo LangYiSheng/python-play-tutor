@@ -29,7 +29,12 @@ from app.models import (
     User,
     now,
 )
-from app.question_usages import chapter_question_bindings, inserted_page_question_ids, question_usages
+from app.question_usages import (
+    chapter_question_bindings,
+    dynamic_practice_question_ids,
+    inserted_page_question_ids,
+    question_usages,
+)
 from app.teacher_scope import commit_content, require_scope, scoped_key, own_course, teacher_instance_id
 
 
@@ -362,6 +367,7 @@ def question_page(
     query = visible_questions(db, user, course_id, reviewable=reviewable).with_only_columns(
         Question.id,
         Question.title,
+        func.substr(Question.prompt, 1, 240).label("prompt_raw"),
         Question.kind,
         Question.source_type,
         Question.status,
@@ -413,15 +419,18 @@ def question_page(
                 Activity.owner_id.is_(None) | (Activity.owner_id == user.id),
                 Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id),
             )
-        inline_qids = sorted(_visible_inline_question_ids(db, instance_id, user))
+        extra_used_qids = sorted(
+            _visible_inline_question_ids(db, instance_id, user)
+            | dynamic_practice_question_ids(db, instance_id, user)
+        )
         if usage_state == "used":
             clauses = [Question.id.in_(bound_activities)]
-            for chunk in batched(inline_qids, 500):
+            for chunk in batched(extra_used_qids, 500):
                 clauses.append(Question.id.in_(chunk))
             query = query.where(or_(*clauses))
         else:
             query = query.where(Question.id.not_in(bound_activities))
-            for chunk in batched(inline_qids, 500):
+            for chunk in batched(extra_used_qids, 500):
                 query = query.where(Question.id.not_in(chunk))
     meta, window = page_window(
         db,
@@ -434,27 +443,59 @@ def question_page(
         size,
     )
     items = [
-        dict(
-            row,
-            difficulty=(row.get("difficulty") or ""),
-            coding_type=(row.get("coding_type") or ""),
-            usage=("assessment" if row.get("usage") == "assessment" else ""),
-            created_at=(row.get("created_at") or ""),
-            chapter_ids=[],
-        )
+        {
+            **{k: v for k, v in row.items() if k != "prompt_raw"},
+            "prompt_preview": " ".join(str(row.get("prompt_raw") or "").split())[:160],
+            "difficulty": (row.get("difficulty") or ""),
+            "coding_type": (row.get("coding_type") or ""),
+            "usage": ("assessment" if row.get("usage") == "assessment" else ""),
+            "created_at": (row.get("created_at") or ""),
+            "chapter_ids": [],
+            "knowledge_point_titles": [],
+        }
         for row in db.execute(window).mappings()
     ]
     by_id = {item["id"]: item for item in items}
     if by_id:
-        usage_by_id = question_usages(db, course_id, user, by_id)
+        usage_by_id = question_usages(db, instance_id, user, by_id)
         for qid, item in by_id.items():
             item.update(usage_by_id[qid])
-        chapters = select(QuestionChapter.question_id, Chapter.id).join(Chapter, Chapter.id == QuestionChapter.chapter_id).where(
-            QuestionChapter.question_id.in_(by_id))
+        chapters = (
+            select(QuestionChapter.question_id, Chapter.id)
+            .join(Chapter, Chapter.id == QuestionChapter.chapter_id)
+            .where(
+                QuestionChapter.question_id.in_(by_id),
+                Chapter.deleted_at.is_(None),
+            )
+        )
         if user.role != "admin":
             chapters = chapters.where(Chapter.owner_id.is_(None) | (Chapter.owner_id == user.id))
-        for question_id, chapter_id in db.execute(chapters.order_by(Chapter.id)):
-            by_id[question_id]["chapter_ids"].append(chapter_id)
+        for question_id, cid in db.execute(chapters.order_by(Chapter.id)):
+            by_id[question_id]["chapter_ids"].append(cid)
+
+        points = (
+            select(
+                QuestionKnowledgePoint.question_id,
+                KnowledgePoint.id,
+                KnowledgePoint.chapter_id,
+                KnowledgePoint.title,
+            )
+            .join(KnowledgePoint, KnowledgePoint.id == QuestionKnowledgePoint.knowledge_point_id)
+            .where(
+                QuestionKnowledgePoint.question_id.in_(by_id),
+                KnowledgePoint.course_instance_id == instance_id,
+                KnowledgePoint.deleted_at.is_(None),
+            )
+            .order_by(KnowledgePoint.id)
+        )
+        if user.role != "admin":
+            points = points.where(KnowledgePoint.owner_id.is_(None) | (KnowledgePoint.owner_id == user.id))
+        for question_id, _kp_id, kp_cid, kp_title in db.execute(points):
+            if user.role != "admin" and kp_cid not in by_id[question_id]["chapter_ids"]:
+                continue
+            cleaned_title = (kp_title or "").strip()
+            if cleaned_title and cleaned_title not in by_id[question_id]["knowledge_point_titles"]:
+                by_id[question_id]["knowledge_point_titles"].append(cleaned_title)
     return {**meta, "items": items}
 
 

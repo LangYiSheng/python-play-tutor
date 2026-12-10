@@ -64,6 +64,11 @@ export function InsightsKpis({
   const learningMessages = assistant.learning?.messages ?? 0;
   const practiceMessages = assistant.practice?.messages ?? 0;
   const totalMessages = learningMessages + practiceMessages;
+  const hasQuestionCounts = data.assistant_questions != null;
+  const learningQuestions = data.assistant_questions?.learning ?? learningMessages;
+  const practiceQuestions = data.assistant_questions?.practice ?? practiceMessages;
+  const totalQuestions =
+    data.assistant_questions?.total ?? learningQuestions + practiceQuestions;
 
   const interactiveCardClass = canNavigate
     ? "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -117,9 +122,9 @@ export function InsightsKpis({
               </TooltipContent>
             </Tooltip>
           </CardAction>
-          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             <span>{totalStudents > 0 ? `${coveragePct}%` : "—"}</span>
-            <span className="text-xs font-normal text-muted-foreground">
+            <span className="text-xs font-normal tracking-normal text-muted-foreground">
               {embedded ? (
                 <>
                   <span>{activeStudents}</span> / <span>{totalStudents}</span> 人已学习
@@ -168,9 +173,9 @@ export function InsightsKpis({
                   : "待开放章节"}
             </Badge>
           </CardAction>
-          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             <span>{reqTotal > 0 ? `${reqPct}%` : "—"}</span>
-            <span className="text-xs font-normal text-muted-foreground">
+            <span className="text-xs font-normal tracking-normal text-muted-foreground">
               {reqTotal > 0 ? `${reqCompleted} / ${reqTotal} 人次` : "暂无开放必做项"}
             </span>
           </CardTitle>
@@ -236,9 +241,9 @@ export function InsightsKpis({
               <Badge variant="outline">及格率 {examPassPct}%</Badge>
             ) : null}
           </CardAction>
-          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             <span>{exam?.average_score != null ? `${exam.average_score} 分` : "—"}</span>
-            <span className="text-xs font-normal text-muted-foreground">已出分均分</span>
+            <span className="text-xs font-normal tracking-normal text-muted-foreground">已出分均分</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="flex-1 space-y-2.5">
@@ -273,40 +278,47 @@ export function InsightsKpis({
               {data.assistant_students ?? 0} 人提问
             </Badge>
           </CardAction>
-          <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
-            <span>{totalMessages}</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              条对话消息 · {totalSessions} 次会话
+          <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
+            <span>{hasQuestionCounts ? totalQuestions : totalMessages}</span>
+            <span className="text-xs font-normal tracking-normal text-muted-foreground">
+              {hasQuestionCounts
+                ? `条学生提问 · ${totalSessions} 次会话`
+                : `条对话消息 · ${totalSessions} 次会话`}
             </span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="flex-1 space-y-2.5">
+        <CardContent className="flex-1 space-y-2">
           <SegmentedProgress
-            total={Math.max(1, totalMessages)}
-            aria-label="助教消息场景占比"
+            total={Math.max(1, hasQuestionCounts ? totalQuestions : totalMessages)}
+            aria-label={hasQuestionCounts ? "学生提问场景占比" : "助教消息场景占比"}
             segments={[
               {
                 key: "learning",
                 label: "学习答疑",
-                value: learningMessages,
+                value: learningQuestions,
                 colorClassName: "bg-(--chart-1)",
               },
               {
                 key: "practice",
                 label: "练习辅导",
-                value: practiceMessages,
+                value: practiceQuestions,
                 colorClassName: "bg-(--chart-3)",
               },
             ]}
           />
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>
-              学习答疑 <strong className="font-mono font-medium text-foreground">{learningMessages}</strong>（{learningSessions} 会话）
+              学习答疑 <strong className="font-mono font-medium text-foreground">{learningQuestions}</strong>（{learningSessions} 会话）
             </span>
             <span>
-              练习辅导 <strong className="font-mono font-medium text-foreground">{practiceMessages}</strong>（{practiceSessions} 会话）
+              练习辅导 <strong className="font-mono font-medium text-foreground">{practiceQuestions}</strong>（{practiceSessions} 会话）
             </span>
           </div>
+          {hasQuestionCounts && (
+            <p className="text-[11px] text-muted-foreground tabular-nums">
+              含助教回复共 {totalMessages} 条消息
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>

@@ -170,15 +170,39 @@ it("lets admin confirm and clean up unavailable exchange directories and refresh
   expect(screen.queryByText(/未通过格式或清单校验/)).not.toBeInTheDocument();
 });
 
-it("does not show the unavailable cleanup button in regular teacher mode", async () => {
+it("does not show the unavailable cleanup button in regular teacher mode and expands unavailable details", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     items: [
       { key: "preset", mine: false, shared: true, protected: true, name: "系统预置课", directory: "supplied-1", chapter_count: 7, question_count: 48, can_delete: false },
     ],
     unavailable: 2,
   }))));
+  const user = userEvent.setup();
   render(<Packages courses={[{ id: 31, name: "目标课" }]} onCreated={() => {}} />);
 
   expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
   expect(screen.queryByRole("button", { name: "清理无效目录" })).not.toBeInTheDocument();
+
+  const toggle = screen.getByRole("button", { name: "查看原因" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  expect(screen.getByRole("button", { name: "收起详情" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/manifest\.yaml/)).toBeVisible();
+});
+
+it("renders unavailable package names and validation reasons when backend supplies detail items", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    items: [],
+    unavailable: 1,
+    unavailable_items: [
+      { directory: "broken-export-1", reason: "缺少 manifest.yaml" },
+    ],
+  }))));
+  const user = userEvent.setup();
+  render(<Packages courses={[]} onCreated={() => {}} />);
+
+  expect(await screen.findByText("有 1 份课程包暂不可用。")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "查看原因" }));
+  expect(screen.getByText("broken-export-1")).toBeVisible();
+  expect(screen.getByText("缺少 manifest.yaml")).toBeVisible();
 });

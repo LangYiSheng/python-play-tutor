@@ -212,6 +212,8 @@ function makeBase(url: string): AssistantStatsReport {
           question_title: "循环边界题",
           is_inline_exercise: true,
           content: "请问第 4 页的切片为什么不含右端点？",
+          reply: "Python 切片采用左闭右开区间，这样 s[a:b] 的长度恰好是 b - a，拼接 s[:k] + s[k:] 也不会重复边界元素。",
+          reply_status: "complete",
         },
       ],
     },
@@ -597,5 +599,76 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     // P1-2 edge: room 15 roster=0 with 2 withdrawn asking students -> shows withdrawn count
     rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 15 }} />);
     expect(await screen.findByText("当前范围暂无在籍学生（含 2 名已退班）")).toBeVisible();
+  });
+
+  it("opens a Sheet drawer displaying the full AI assistant reply when clicking a message row and closes on scope switch", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "messages") {
+          base.messages = {
+            total: 2,
+            page: 1,
+            size: 10,
+            items: [
+              ...base.messages!.items,
+              {
+                id: "m-2",
+                session_id: "s-2",
+                created_at: "2026-12-03T01:00:00Z",
+                user_id: 102,
+                student_id: "2026002",
+                student_name: "李四",
+                classroom_id: 1,
+                classroom_name: "软件一班",
+                scene: "practice",
+                material_id: null,
+                material_title: null,
+                page_no: null,
+                activity_id: "act-1",
+                activity_title: "第一章练习",
+                question_id: "q-shared",
+                question_title: "循环边界题",
+                is_inline_exercise: false,
+                content: "为什么这题超时了？",
+                reply: null,
+                reply_status: "failed",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const user = userEvent.setup();
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=messages");
+    const { rerender } = render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+
+    // Enlarged 24px KPI CardTitle
+    const totalQuestionsTitle = (await screen.findByText("24 条")).closest('[data-slot="card-title"]');
+    expect(totalQuestionsTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+
+    // Click 查看回复 on first message -> Sheet opens with student question and AI reply
+    const viewButtons = await screen.findAllByRole("button", { name: "查看回复" });
+    await user.click(viewButtons[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("师生问答详情");
+    expect(dialog).toHaveTextContent("请问第 4 页的切片为什么不含右端点？");
+    expect(dialog).toHaveTextContent("Python 切片采用左闭右开区间");
+
+    // Close and inspect failed/missing reply row
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(viewButtons[1]);
+    const failedDialog = await screen.findByRole("dialog");
+    expect(failedDialog).toHaveTextContent("回复失败");
+    expect(failedDialog).toHaveTextContent("本次助教回复未正常完成");
+
+    // Switching classroom scope automatically closes open Sheet
+    rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 2 }} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

@@ -794,6 +794,7 @@ export function GlobalInboxSheet({
     [matPage],
   );
   const totalDraftQuestions = qData?.total ?? matPage?.question_count ?? 0;
+  const reviewCountsLoaded = qData !== null || matPage !== null;
   const reviewBadgeCount = totalDraftPages + totalDraftQuestions;
   const qTotal = qData?.total ?? 0;
   const qTotalPages = Math.max(1, Math.ceil(qTotal / qPageSize));
@@ -981,6 +982,29 @@ export function GlobalInboxSheet({
                   j.kind === "coding_exercises_generate" ||
                   j.kind === "exam_fill_gaps";
                 const isVideoJob = j.kind === "video_export";
+                const isPartialFallback =
+                  j.status !== "done" || failed || failItems.length > 0;
+                const allQuestionsReviewed =
+                  !isAdminMode && reviewCountsLoaded && totalDraftQuestions === 0;
+                const createdBadgeText =
+                  createdCnt > 0
+                    ? isPartialFallback
+                      ? `已保留 ${createdCnt} 项成功`
+                      : isQuestionJob
+                        ? allQuestionsReviewed
+                          ? `已生成 ${createdCnt} 题（均已审结）`
+                          : `已生成 ${createdCnt} 题`
+                        : j.kind === "knowledge_extract"
+                          ? `新增 ${createdCnt} 个知识点`
+                          : `已生成 ${createdCnt} 项`
+                    : null;
+                const questionActionLabel = isPartialFallback
+                  ? allQuestionsReviewed
+                    ? "查看生成结果"
+                    : "审校已保留草稿"
+                  : allQuestionsReviewed
+                    ? "查看生成结果"
+                    : "审校新生成题目";
 
                 const showReviewDraftBtn = !isAdminMode && isQuestionJob && createdCnt > 0;
                 const showVideoBtn = !isAdminMode && isVideoJob && Boolean(onOpenVideos);
@@ -1027,9 +1051,9 @@ export function GlobalInboxSheet({
                               {retried ? "已重试" : STATUS_LABELS[j.status] ?? j.status}
                             </Badge>
                             {dismissed && failed && <Badge variant="outline">已忽略</Badge>}
-                            {createdCnt > 0 && (
+                            {createdBadgeText && (
                               <Badge variant="success" className="tabular-nums">
-                                已保留 {createdCnt} 项成功
+                                {createdBadgeText}
                               </Badge>
                             )}
                           </div>
@@ -1061,10 +1085,17 @@ export function GlobalInboxSheet({
                             <Button
                               size="xs"
                               variant="outline"
-                              onClick={() => setTab("review")}
+                              onClick={() => {
+                                if (allQuestionsReviewed) {
+                                  onOpenChange(false);
+                                  onOpenQuestionBank();
+                                } else {
+                                  setTab("review");
+                                }
+                              }}
                             >
                               <FileQuestionMark aria-hidden />
-                              审校已保留草稿
+                              {questionActionLabel}
                             </Button>
                           )}
                           {showVideoBtn && onOpenVideos && (

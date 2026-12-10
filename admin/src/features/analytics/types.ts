@@ -40,6 +40,7 @@ export interface ClassroomInsight {
   assessment_expected: number;
   average_score: number | null;
   assistant_messages: number;
+  assistant_questions?: number;
 }
 
 export interface DifficultQuestion {
@@ -65,6 +66,36 @@ export interface AssistantHotspot {
   learners: number;
   sessions: number;
   messages: number;
+  questions?: number;
+}
+
+export interface AssistantQuestionCounts {
+  learning: number;
+  practice: number;
+  total: number;
+}
+
+export type AttentionReason = "not_started" | "below_threshold" | "lagging";
+
+export interface AttentionStudentItem {
+  user_id: number;
+  student_id: string | null;
+  name: string;
+  classroom_id: number;
+  classroom_name: string;
+  reason: AttentionReason;
+  required_completed: number;
+  required_total: number;
+  below_threshold_chapters: number;
+  open_chapters: number;
+}
+
+export interface AttentionStudentsSummary {
+  total: number;
+  not_started: number;
+  below_threshold: number;
+  lagging: number;
+  items: AttentionStudentItem[];
 }
 
 export interface AssessmentAverage {
@@ -109,6 +140,8 @@ export interface InsightsOverview {
   };
   active_students?: number;
   assistant_students?: number;
+  assistant_questions?: AssistantQuestionCounts;
+  attention_students?: AttentionStudentsSummary;
   completion?: {
     required_completed: number;
     required_total: number;
@@ -334,6 +367,44 @@ export function questionLabel(kind?: string | null): string {
 export function pct(numerator: number, denominator: number): number {
   if (denominator <= 0) return 0;
   return Math.round((numerator / denominator) * 100);
+}
+
+const CHAPTER_PREFIX_RE =
+  /^(?:第\s*[0-9一二三四五六七八九十百千两〇零]+\s*(?:章|单元|讲|课)|Chapter\s+\d+)\s*[：:·\-—\s]*/i;
+
+export function normalizeChapterTitle(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "";
+  let current = trimmed;
+  while (true) {
+    const match = current.match(CHAPTER_PREFIX_RE);
+    if (!match) break;
+    const rest = current.slice(match[0].length).trim();
+    if (!rest || !CHAPTER_PREFIX_RE.test(rest)) break;
+    current = rest;
+  }
+  return current;
+}
+
+export function stripLeadingChapterPrefix(title: string): string {
+  const normalized = normalizeChapterTitle(title);
+  if (!normalized) return "";
+  const match = normalized.match(CHAPTER_PREFIX_RE);
+  if (!match) return normalized;
+  const rest = normalized.slice(match[0].length).trim();
+  return rest || normalized;
+}
+
+export function formatChapterLabel(title: string, order?: number | null): string {
+  const normalized = normalizeChapterTitle(title);
+  if (!normalized) {
+    return typeof order === "number" && order > 0 ? `第 ${order} 章` : "";
+  }
+  if (CHAPTER_PREFIX_RE.test(normalized)) return normalized;
+  if (typeof order === "number" && Number.isFinite(order) && order > 0) {
+    return `第 ${order} 章 · ${normalized}`;
+  }
+  return normalized;
 }
 
 export function formatSeconds(seconds: number): string {

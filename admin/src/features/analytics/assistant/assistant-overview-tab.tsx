@@ -13,6 +13,7 @@ import {
 import { ChartLegend, type ChartConfig } from "@/components/ui/chart";
 import { RankedBars } from "../charts/ranked-bars";
 import { StackedDayBars } from "../charts/stacked-day-bars";
+import { formatChapterLabel } from "../types";
 import type {
   AssistantPageHotspot,
   AssistantQuestionHotspot,
@@ -102,7 +103,7 @@ export function AssistantOverviewTab({
               emptyText="暂无按章节归属的提问记录。"
               items={chapters.map((ch) => ({
                 key: String(ch.chapter_id),
-                label: `第 ${ch.chapter_order} 章 · ${ch.chapter_title}`,
+                label: formatChapterLabel(ch.chapter_title, ch.chapter_order),
                 value: ch.question_count,
                 valueLabel: `${ch.question_count} 条`,
                 meta: `${ch.student_count} 人`,

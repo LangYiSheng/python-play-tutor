@@ -31,6 +31,7 @@ import {
   getDeckVideoStatus,
   type ChapterPrepSummary,
 } from "./chapter-prep-summary";
+import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 import type { ChapterStudioView } from "./chapter-studio-page";
 
 const RELEASE_META = {
@@ -235,7 +236,7 @@ export function ChapterNavRail({
       </div>
 
       {/* Scrollable chapter list */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin]">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-10 [scrollbar-width:thin]">
         {chapters.length === 0 ? (
           <div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
             还没有章节，可点上方「批量导入课件」自动分章，或点「新章」手动创建。
@@ -311,22 +312,24 @@ export function ChapterNavRail({
                         }}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <span
-                          className={cn(
-                            "inline-flex size-4.5 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums",
-                            isSelected
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {chapterNo}
-                        </span>
+                        {!hasChapterPrefix(chapter.title) && (
+                          <span
+                            className={cn(
+                              "inline-flex size-4.5 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums",
+                              isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {chapterNo}
+                          </span>
+                        )}
                         <span
                           className={cn(
                             "min-w-0 flex-1 truncate text-[13px]",
                             isSelected ? "font-semibold" : "font-medium",
                           )}
-                          title={chapter.title}
+                          title={formatChapterLabel(chapter.title, chapterNo)}
                         >
                           {chapter.title}
                         </span>

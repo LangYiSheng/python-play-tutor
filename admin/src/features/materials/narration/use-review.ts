@@ -11,6 +11,7 @@ import {
   type ScriptStyleOptions,
   type ScriptStylePreset,
 } from "@/features/materials/narration/api";
+import { formatVoiceDisplayName } from "./voice-labels";
 import { toast } from "@/components/ui/toast";
 import { errorMessage, token } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
@@ -889,7 +890,7 @@ export function useNarrationReview(
       );
       const hasReady = sound.pages.some((p) => p.ready);
       if (changedStyle && hasReady) setSpeechStyleDirty(true);
-      const label = sound.voice_name || sound.voice;
+      const label = formatVoiceDisplayName(sound.voice_name, sound.voice);
       toast.add({
         title: options?.note ?? `已切换本课件配音音色为「${label}」`,
         description:

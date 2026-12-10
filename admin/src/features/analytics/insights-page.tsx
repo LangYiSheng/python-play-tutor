@@ -5,6 +5,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AnalyticsScope } from "@/lib/analytics-scope";
 import { InsightsAssessmentsCard } from "./insights/insights-assessments-card";
+import {
+  InsightsAttentionCard,
+  type AttentionDrillTarget,
+} from "./insights/insights-attention-card";
 import { InsightsChaptersCard } from "./insights/insights-chapters-card";
 import { InsightsClassroomsCard } from "./insights/insights-classrooms-card";
 import { InsightsHotspotsRow } from "./insights/insights-hotspots-row";
@@ -25,6 +29,7 @@ export function InsightsPage({
   onScopeChange,
   onOpenClassAnalytics,
   onNavigateAnalytics,
+  onOpenAttentionStudents,
   onOpenAssessment,
   onOpenMistakeQuestion,
   embedded = false,
@@ -36,6 +41,7 @@ export function InsightsPage({
   onScopeChange?: (next: AnalyticsScope) => void;
   onOpenClassAnalytics?: (classroomId: number, target: AnalyticsTarget) => void;
   onNavigateAnalytics?: (target: AnalyticsTarget, classroomId?: number | null) => void;
+  onOpenAttentionStudents?: (target: AttentionDrillTarget) => void;
   onOpenAssessment?: (activityId: string, classroomId?: number | null) => void;
   onOpenMistakeQuestion?: (questionId: string) => void;
   embedded?: boolean;
@@ -158,6 +164,23 @@ export function InsightsPage({
             defaultRoomId={defaultRoomId}
             embedded={embedded}
             onGo={go}
+          />
+
+          <InsightsAttentionCard
+            attention={d.attention_students}
+            totalClassrooms={totals.classrooms ?? classrooms.length}
+            totalStudents={totals.students ?? 0}
+            openChapterCount={(d.chapters ?? []).filter((ch) => ch.open_classrooms > 0).length}
+            showClassroomName={!singleLayout}
+            canNavigate={canNavigate}
+            defaultRoomId={defaultRoomId}
+            onOpenMatrix={(target) => {
+              if (onOpenAttentionStudents) {
+                onOpenAttentionStudents(target);
+              } else {
+                go("details", target.classroomId ?? defaultRoomId);
+              }
+            }}
           />
 
           <InsightsAssessmentsCard

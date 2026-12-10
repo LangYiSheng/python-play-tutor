@@ -1,14 +1,23 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ErrorNotice, Loading, Pager } from "@/components/common";
-import { scoped } from "@/lib/api";
-import { useCatalogPage } from "@/lib/use-catalog-page";
+import { ErrorNotice, Loading } from "@/components/common";
+import { api, errorMessage, scoped } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import type { Chapter, Point } from "@/lib/types";
-import { X } from "lucide-react";
-import { useId, useState } from "react";
+import { Search, X } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+
+const PAGE_SIZE = 100;
+const MAX_PAGES = 10;
+
+interface KnowledgePointPageResponse {
+  items: Point[];
+  page: number;
+  total: number;
+}
 
 export function KnowledgePointPicker({
   chapters,
@@ -29,74 +38,235 @@ export function KnowledgePointPicker({
 }) {
   const id = useId();
   const [focused, setFocused] = useState(initialChapterId);
-  const chapterId = chapters.some(c => c.id === focused) ? focused : initialChapterId;
+  const [search, setSearch] = useState("");
+  const chapterId = chapters.some((c) => c.id === focused) ? focused : initialChapterId;
   const remote = courseId !== undefined;
-  const page = useCatalogPage<Point>("/teacher/knowledge-points", courseId ?? 0, "",
-    { chapter_id: String(chapterId) }, remote && !!chapterId);
-  const selectedIds = [...new Set(selected)];
-  const params = new URLSearchParams(selectedIds.map(key => ["ids", String(key)]));
+
+  const [remotePoints, setRemotePoints] = useState<Point[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState("");
+
+  useEffect(() => {
+    if (!remote || !chapterId) {
+      setRemotePoints([]);
+      setRemoteLoading(false);
+      setRemoteError("");
+      return;
+    }
+    const controller = new AbortController();
+    setRemoteLoading(true);
+    setRemoteError("");
+
+    void (async () => {
+      try {
+        const collected: Point[] = [];
+        const seen = new Set<number>();
+        let pageNum = 1;
+        while (pageNum <= MAX_PAGES) {
+          const qs = new URLSearchParams({
+            page: String(pageNum),
+            size: String(PAGE_SIZE),
+            chapter_id: String(chapterId),
+          });
+          const res = await api.get<KnowledgePointPageResponse>(
+            scoped(`/teacher/knowledge-points?${qs.toString()}`, courseId),
+            controller.signal,
+          );
+          if (controller.signal.aborted) return;
+          const pageItems = Array.isArray(res?.items) ? res.items : [];
+          const total = typeof res?.total === "number" ? res.total : pageItems.length;
+          let added = 0;
+          for (const item of pageItems) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              collected.push(item);
+              added += 1;
+            }
+          }
+          if (pageItems.length === 0 || collected.length >= total || added === 0) {
+            break;
+          }
+          pageNum += 1;
+        }
+        if (!controller.signal.aborted) {
+          setRemotePoints(collected);
+          setRemoteLoading(false);
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setRemotePoints([]);
+          setRemoteError(errorMessage(cause));
+          setRemoteLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [remote, courseId, chapterId]);
+
+  const selectedIds = useMemo(() => [...new Set(selected)], [selected]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const params = new URLSearchParams(selectedIds.map((key) => ["ids", String(key)]));
   const labels = useResource<Pick<Point, "id" | "chapter_id" | "title">[]>(
-    remote && selectedIds.length ? scoped("/teacher/knowledge-point-labels?" + params, courseId) : null);
-  const uniquePoints = new Map([...points, ...page.rows, ...(labels.data ?? [])].map(point => [point.id, point]));
-  const groups = [...chapters].sort((a, b) => a.order_index - b.order_index);
-  const visible = remote ? page.rows : [...uniquePoints.values()].filter(point => point.chapter_id === chapterId);
+    remote && selectedIds.length
+      ? scoped("/teacher/knowledge-point-labels?" + params, courseId)
+      : null,
+  );
+  const uniquePoints = useMemo(
+    () => new Map([...points, ...remotePoints, ...(labels.data ?? [])].map((point) => [point.id, point])),
+    [points, remotePoints, labels.data],
+  );
+  const groups = useMemo(
+    () => [...chapters].sort((a, b) => a.order_index - b.order_index),
+    [chapters],
+  );
+  const chapterPoints = useMemo(
+    () =>
+      remote
+        ? remotePoints
+        : [...uniquePoints.values()].filter((point) => point.chapter_id === chapterId),
+    [remote, remotePoints, uniquePoints, chapterId],
+  );
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const matched = term
+      ? chapterPoints.filter((point) => point.title.toLowerCase().includes(term))
+      : chapterPoints;
+    return [...matched].sort(
+      (a, b) => Number(selectedSet.has(b.id)) - Number(selectedSet.has(a.id)),
+    );
+  }, [chapterPoints, search, selectedSet]);
+
   function focusChapter(next: number) {
     setFocused(next);
-    page.firstPage();
+    setSearch("");
   }
 
   return (
     <fieldset className="field">
       <legend>关联知识点</legend>
-      <ErrorNotice message={page.error || labels.error} />
+      <ErrorNotice message={remoteError || labels.error} />
       <div className="editor-columns knowledge-columns">
-        <ScrollArea label="章节"><div className="knowledge-rows">
-          {groups.map(c => <div key={c.id} className="flex items-center gap-2">
-            {chapterSelection && <Checkbox aria-label={`关联${c.title}`} checked={chapterSelection.ids.includes(c.id)}
-              disabled={remote && selectedIds.length > 0 && (!labels.data || labels.loading)}
-              onCheckedChange={checked => {
-                chapterSelection.change(checked ? [...chapterSelection.ids, c.id] : chapterSelection.ids.filter(key => key !== c.id));
-                if (!checked) onChange(selectedIds.filter(key => uniquePoints.get(key)?.chapter_id !== c.id));
-                focusChapter(c.id);
-              }} />}
-            <button type="button" className="editor-list-item" aria-pressed={c.id === chapterId}
-              onClick={() => focusChapter(c.id)}>{c.title}</button>
-          </div>)}
-        </div></ScrollArea>
-        <ScrollArea label="知识点" key={chapterId}>
-      {remote && page.loading ? <Loading /> : visible.length ? (
-        <div className="knowledge-rows" role="group" aria-label="当前章节知识点">
-          {visible.map((point) => (
-            <Label
-              key={point.id}
-              htmlFor={`${id}-point-${point.id}`}
-              className="min-h-10 cursor-pointer rounded-sm px-2 hover:bg-muted"
-            >
-              <Checkbox
-                id={`${id}-point-${point.id}`}
-                checked={selectedIds.includes(point.id)}
-                disabled={
-                  !selectedIds.includes(point.id) && selectedIds.length >= 65
-                }
-                onCheckedChange={(checked) => {
-                  if (checked && chapterSelection && !chapterSelection.ids.includes(point.chapter_id)) chapterSelection.change([...chapterSelection.ids, point.chapter_id]);
-                  onChange(
-                    checked
-                      ? [...new Set([...selectedIds, point.id])]
-                      : selectedIds.filter((key) => key !== point.id),
-                  );
-                }}
-              />
-              {point.title}
-            </Label>
-          ))}
-        </div>
-      ) : (
-        <p className="hint p-3">本章暂无知识点，可选择其他章节。</p>
-      )}
+        <ScrollArea label="章节">
+          <div className="knowledge-rows">
+            {groups.map((c) => (
+              <div key={c.id} className="flex items-center gap-2">
+                {chapterSelection && (
+                  <Checkbox
+                    aria-label={`关联${c.title}`}
+                    checked={chapterSelection.ids.includes(c.id)}
+                    disabled={remote && selectedIds.length > 0 && (!labels.data || labels.loading)}
+                    onCheckedChange={(checked) => {
+                      chapterSelection.change(
+                        checked
+                          ? [...chapterSelection.ids, c.id]
+                          : chapterSelection.ids.filter((key) => key !== c.id),
+                      );
+                      if (!checked) {
+                        onChange(
+                          selectedIds.filter((key) => uniquePoints.get(key)?.chapter_id !== c.id),
+                        );
+                      }
+                      focusChapter(c.id);
+                    }}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="editor-list-item"
+                  aria-pressed={c.id === chapterId}
+                  onClick={() => focusChapter(c.id)}
+                >
+                  {c.title}
+                </button>
+              </div>
+            ))}
+          </div>
         </ScrollArea>
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-background">
+          <div className="flex shrink-0 items-center gap-1.5 border-b bg-muted/20 px-2 py-1">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="搜索知识点"
+              placeholder="搜索本章知识点…"
+              className="h-7 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {search && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="清空知识点搜索"
+                className="size-5 shrink-0"
+                onClick={() => setSearch("")}
+              >
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            )}
+            {!remoteLoading && chapterPoints.length > 0 && (
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {search.trim() ? `${visible.length}/${chapterPoints.length}` : `${chapterPoints.length} 项`}
+              </span>
+            )}
+          </div>
+          <ScrollArea
+            label="知识点"
+            key={chapterId}
+            className="min-h-0 flex-1 rounded-none border-0"
+          >
+            {remote && remoteLoading ? (
+              <div className="p-2">
+                <Loading />
+              </div>
+            ) : visible.length ? (
+              <div className="knowledge-rows" role="group" aria-label="当前章节知识点">
+                {visible.map((point) => {
+                  const checked = selectedSet.has(point.id);
+                  return (
+                    <Label
+                      key={point.id}
+                      htmlFor={`${id}-point-${point.id}`}
+                      className={
+                        checked
+                          ? "min-h-10 cursor-pointer rounded-sm bg-primary/5 px-2 font-medium hover:bg-primary/10"
+                          : "min-h-10 cursor-pointer rounded-sm px-2 hover:bg-muted"
+                      }
+                    >
+                      <Checkbox
+                        id={`${id}-point-${point.id}`}
+                        checked={checked}
+                        disabled={!checked && selectedIds.length >= 65}
+                        onCheckedChange={(nextChecked) => {
+                          if (
+                            nextChecked
+                            && chapterSelection
+                            && !chapterSelection.ids.includes(point.chapter_id)
+                          ) {
+                            chapterSelection.change([...chapterSelection.ids, point.chapter_id]);
+                          }
+                          onChange(
+                            nextChecked
+                              ? [...new Set([...selectedIds, point.id])]
+                              : selectedIds.filter((key) => key !== point.id),
+                          );
+                        }}
+                      />
+                      <span className="min-w-0 break-words">{point.title}</span>
+                    </Label>
+                  );
+                })}
+              </div>
+            ) : chapterPoints.length > 0 ? (
+              <p className="hint p-3">未找到匹配的知识点，可清空搜索词重试。</p>
+            ) : (
+              <p className="hint p-3">本章暂无知识点，可选择其他章节。</p>
+            )}
+          </ScrollArea>
+        </div>
       </div>
-      {remote && page.pager.total > page.pager.size && <Pager {...page.pager} />}
       <div className="space-y-2" role="group" aria-label="已选知识点">
         <p className="text-sm text-muted-foreground">
           已选 {selectedIds.length} / 65
@@ -110,9 +280,9 @@ export function KnowledgePointPicker({
             return (
               <span
                 key={key}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border pl-2 text-sm"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-background pl-2 text-sm"
               >
-                <span>
+                <span className="break-words">
                   {point?.title ?? "知识点已不可用"}
                   {chapter ? (
                     <span className="ml-1 text-xs text-muted-foreground">

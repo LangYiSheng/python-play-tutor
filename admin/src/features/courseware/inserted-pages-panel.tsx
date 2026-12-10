@@ -102,6 +102,7 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
   itemsByAfterPage,
   extraInsertedPages,
   selectedEditingId,
+  currentPageNo,
   isBusy,
   onJumpSlide,
   onStartCreateAt,
@@ -117,6 +118,7 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
   itemsByAfterPage: Map<number, InsertedPageItem[]>;
   extraInsertedPages: InsertedPageItem[];
   selectedEditingId: number | null;
+  currentPageNo?: number | null;
   isBusy: boolean;
   onJumpSlide: (pageNo: number) => void;
   onStartCreateAt: (afterPageNo: number, kp?: KnowledgePointItem | null) => void;
@@ -127,9 +129,14 @@ const InsertedPagesOutline = memo(function InsertedPagesOutline({
     const attached = itemsByAfterPage.get(page.page_no) ?? EMPTY_INSERTED_ITEMS;
     const pageTitle = page.digest?.title || page.title || "";
     const pageIdx = availablePageNos.indexOf(page.page_no);
+    const isCurrentSlide = currentPageNo != null && page.page_no === currentPageNo;
     return (
       <div key={page.page_no} className="space-y-1">
-        <div className="group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/60">
+        <div
+          className={`group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs ${
+            isCurrentSlide ? "bg-primary/10 ring-1 ring-primary/30" : "hover:bg-muted/60"
+          }`}
+        >
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
@@ -287,6 +294,7 @@ export function InsertedPagesPanel({
   slidePages,
   materialPoints,
   items,
+  currentPageNo = null,
   loading,
   error,
   selectedPageId,
@@ -302,6 +310,7 @@ export function InsertedPagesPanel({
   slidePages: NarrationPage[];
   materialPoints: KnowledgePointItem[];
   items: InsertedPageItem[];
+  currentPageNo?: number | null;
   loading: boolean;
   error: string;
   selectedPageId: number | null;
@@ -385,13 +394,17 @@ export function InsertedPagesPanel({
     }
     if (draft?.mode === "create") return;
     if (sortedItems.length > 0 && selectedPageId === null) {
-      onSelectPageId(sortedItems[0].id);
+      const matched =
+        currentPageNo != null
+          ? sortedItems.find((item) => item.after_page_no === currentPageNo)
+          : undefined;
+      onSelectPageId((matched ?? sortedItems[0]).id);
     } else if (sortedItems.length === 0) {
       setDraft(null);
     } else if (selectedPageId !== null) {
       onSelectPageId(sortedItems[0]?.id ?? null);
     }
-  }, [selectedItem, sortedItems, selectedPageId, onSelectPageId, draft?.mode]);
+  }, [selectedItem, sortedItems, selectedPageId, currentPageNo, onSelectPageId, draft?.mode]);
 
   useEffect(() => {
     setAdvancedOpen(false);
@@ -849,6 +862,7 @@ export function InsertedPagesPanel({
           itemsByAfterPage={itemsByAfterPage}
           extraInsertedPages={extraInsertedPages}
           selectedEditingId={selectedEditingId}
+          currentPageNo={currentPageNo}
           isBusy={isBusy}
           onJumpSlide={handleJumpSlide}
           onStartCreateAt={startCreateAt}

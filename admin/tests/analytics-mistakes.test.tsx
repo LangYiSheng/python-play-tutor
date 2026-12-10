@@ -578,4 +578,33 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     expect(within(freshSheet).getByText("3 人")).toBeVisible();
     expect(within(freshSheet).queryByText("10 人")).not.toBeInTheDocument();
   });
+
+  it("replaces pair jargon with 人次 across KPIs, diagnosis panel, and treemap focus options while enlarging KPI numbers", async () => {
+    const p1 = makePoint(101);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeReport([p1], [makeQuestion("q-101-1", 101)]))),
+    );
+    const user = userEvent.setup();
+    render(<MistakesPage courseId={9} scope={{ kind: "active" }} />);
+
+    expect(await screen.findByText("首错 8 人次")).toBeVisible();
+    expect(screen.getByText(/4 人次未订正/)).toBeVisible();
+    expect(screen.getByText(/20 人次作答/)).toBeVisible();
+    expect(document.body.textContent).not.toContain("首错 8 对");
+    expect(document.body.textContent).not.toContain("对未订正");
+    expect(document.body.textContent).not.toContain("可订正首错对数");
+
+    // Single KP auto-selects -> diagnosis panel uses 人次 instead of 对
+    expect(screen.getByText(/5 人次 · 首通 40%/)).toBeVisible();
+
+    // KPI CardTitle uses 24px override inside Card size="sm"
+    const firstPassTitle = screen.getByText("60%").closest('[data-slot="card-title"]');
+    expect(firstPassTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+
+    // Switch focus metric to correction -> description uses 可订正首错人次
+    await user.click(screen.getByRole("combobox", { name: "关注指标" }));
+    await user.click(await screen.findByRole("option", { name: "订正率最低" }));
+    expect(screen.getByText(/区块面积 = 可订正首错人次/)).toBeVisible();
+  });
 });

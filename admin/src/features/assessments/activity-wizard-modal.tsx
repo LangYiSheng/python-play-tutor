@@ -1467,7 +1467,7 @@ function ActivityWizardBody({
       if (bufferShort.length > 0 || (activeGoalsPreview && !activeGoalsPreview.ok)) {
         return {
           status: "degraded",
-          reason: "所有知识点均满足基础题数，部分知识点补充池不足，将按现有可用题降级发布。",
+          reason: "所有知识点均满足基础题数，部分知识点补充池不足，将按现有题池发布。",
         };
       }
 
@@ -1499,7 +1499,7 @@ function ActivityWizardBody({
     if (effectiveFixedTarget > 0 && selectedQuestionIds.length < effectiveFixedTarget) {
       return {
         status: "degraded",
-        reason: `当前已选 ${selectedQuestionIds.length} 题，少于目标配额 ${effectiveFixedTarget} 题，将按现有已选题降级发布。`,
+        reason: `当前已选 ${selectedQuestionIds.length} 题，少于目标配额 ${effectiveFixedTarget} 题，将按现有题单发布。`,
       };
     }
     return {
@@ -1815,7 +1815,7 @@ function ActivityWizardBody({
             ?? (clearExistingRecords && clearPrompt?.classrooms.length
               ? "已清除原有记录并保存活动"
               : targetPublished && publishGate.status === "degraded"
-                ? "活动修改已降级发布"
+                ? "已按现有题池保存并发布"
                 : "活动修改已保存"),
           type: "success",
         });
@@ -1830,7 +1830,7 @@ function ActivityWizardBody({
           title: !targetPublished
             ? "活动草稿已保存"
             : publishGate.status === "degraded"
-              ? "活动已降级发布"
+              ? "活动已按现有题池发布"
               : "活动已创建并发布",
           type: "success",
         });
@@ -2510,7 +2510,7 @@ function ActivityWizardBody({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
                   <span className="text-xs text-muted-foreground">
                     {totalGap > 0
-                      ? "题库不足时可先点上方「AI 批量补题」，或按当前库存降配抽卷。"
+                      ? "题库不足时可先点上方「AI 批量补题」，或先按现有可用题抽卷。"
                       : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2529,7 +2529,7 @@ function ActivityWizardBody({
                       ) : (
                         <Wand2 aria-hidden="true" />
                       )}
-                      {totalGap > 0 ? "按现有库存降配抽卷" : "按配额自动抽卷并预览"}
+                      {totalGap > 0 ? "按现有可用题抽卷" : "按配额自动抽卷并预览"}
                     </Button>
                   </div>
                 </div>
@@ -2979,7 +2979,7 @@ function ActivityWizardBody({
               : publishGate.status === "full"
                 ? "全部要求已满足，保存后即时同步至本章活动列表"
                 : publishGate.status === "degraded"
-                  ? "已满足基础要求，可降级发布或先保存草稿补题"
+                  ? "已满足基础要求，可按现有题池发布或先保存草稿补题"
                   : "暂不满足发布条件，请先保存草稿或补齐题目"}
           </span>
           <div className="flex flex-wrap items-center gap-2">
@@ -3024,8 +3024,8 @@ function ActivityWizardBody({
                   ? "保存草稿"
                   : publishGate.status === "degraded"
                     ? editing
-                      ? "降级保存并发布"
-                      : "降级发布"
+                      ? "按现有题池保存并发布"
+                      : "按现有题池发布"
                     : editing
                       ? "保存并发布"
                       : "创建并发布"}

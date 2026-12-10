@@ -161,9 +161,9 @@ export function ExamsTab({
         </AlertDescription>
       </Alert>
 
-      {!hideInlineCreateButton && (
+      {!hideInlineCreateButton && !loading && exams.length > 0 && (
         <div className="flex justify-end">
-          <Button type="button" size="sm" disabled={loading} onClick={() => setMode("wizard")}>
+          <Button type="button" size="sm" onClick={() => setMode("wizard")}>
             <Plus aria-hidden="true" />
             新建离线试卷
           </Button>
@@ -176,8 +176,13 @@ export function ExamsTab({
         ) : exams.length === 0 ? (
           <Empty
             title="本课程尚未生成试卷"
-            description="点击右上角「新建离线试卷」配置命题蓝图并生成试卷。"
-          />
+            description="配置章节范围与命题蓝图，快速生成单卷或 A/B 平行离线试卷。"
+          >
+            <Button type="button" size="sm" onClick={() => setMode("wizard")}>
+              <Plus aria-hidden="true" />
+              新建离线试卷
+            </Button>
+          </Empty>
         ) : (
           <Table>
             <TableHeader>

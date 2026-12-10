@@ -12,7 +12,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { CurriculumDialog } from "@/features/content-workspace/curriculum-dialog";
 import { useTaskCommands } from "@/features/content-workspace/task-queue";
 import type { TaskSnapshot } from "@/features/content-workspace/task-presentation";
-import { useGraphData } from "@/features/content-workspace/use-graph-data";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
+import {
+  hasActiveCourseGraphTasks,
+  useGraphData,
+} from "@/features/content-workspace/use-graph-data";
 import { MaterialDialog } from "@/features/materials/editor-dialog";
 import { MaterialViewer } from "@/features/materials/material-viewer";
 import { NarrationPlayer } from "@/features/materials/narration/player";
@@ -147,7 +151,12 @@ function CoursewareInner({
   const [taskRev, setTaskRev] = useState(0);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [extractBusy, setExtractBusy] = useState(false);
-  const taskList = useGraphData<TaskSnapshot[]>(scoped("/teacher/course-graph/tasks", courseId), taskRev, 4000);
+  const taskList = useGraphData<TaskSnapshot[]>(
+    scoped("/teacher/course-graph/tasks", courseId),
+    taskRev,
+    4000,
+    { shouldPoll: hasActiveCourseGraphTasks },
+  );
   const refreshTasks = useCallback(() => setTaskRev((n) => n + 1), []);
   const taskCommands = useTaskCommands(courseId, refreshTasks);
   const handleCourseStudioJobDone = useCallback(
@@ -187,7 +196,10 @@ function CoursewareInner({
     editing: null,
   });
   const [previewData, setPreviewData] = useState<MaterialPreview | null>(null);
-  const [listening, setListening] = useState<Material | null>(null);
+  const [listening, setListening] = useState<{
+    material: Material;
+    initialPage?: number | null;
+  } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const previewSeqRef = useRef(0);
@@ -600,7 +612,7 @@ function CoursewareInner({
 
   const chapterMaterials = activeChapter ? materials.filter((m) => m.chapter_ids.includes(activeChapter.id)) : [];
   const dropTargetLabel = activeChapter
-    ? `PPT / PDF 自动按名称新建章节；其他资料归入「第 ${activeChapter.order_index} 章 · ${activeChapter.title}」`
+    ? `PPT / PDF 自动按名称新建章节；其他资料归入「${formatChapterLabel(activeChapter.title, activeChapter.order_index, " · ")}」`
     : "PPT / PDF 自动按名称新建章节；其他资料进入未归类";
 
   function handleChapterTourNavigate(target: CoursewareTourTarget) {
@@ -748,7 +760,7 @@ function CoursewareInner({
               onEditMaterial={editor.edit}
               onDeleteMaterial={askDeleteMaterial}
               onPreviewMaterial={(mat) => void previewMaterial(mat)}
-              onListenMaterial={setListening}
+              onListenMaterial={(mat) => setListening({ material: mat, initialPage: null })}
               onExtractKnowledge={(mat) => void extractMaterialKnowledge(mat)}
               onRetryMaterial={(mat) => void retryMaterial(mat)}
               onCollapse={() => toggleTree(false)}
@@ -772,12 +784,15 @@ function CoursewareInner({
               requestedPage={requestedPage}
               onConsumePageIntent={consumeRequestedPage}
               onToggleTree={() => toggleTree()}
-              onOpenTasks={() => setTasksOpen(true)}
+              onOpenTasks={() => {
+                refreshTasks();
+                setTasksOpen(true);
+              }}
               onExtractKnowledge={() => void extractMaterialKnowledge(activeMaterial)}
               onKnowledgeUpdated={knowledge.reload}
               taskRevision={taskRev}
               onPreview={previewMaterial}
-              onListen={setListening}
+              onListen={(mat, pageNo) => setListening({ material: mat, initialPage: pageNo ?? null })}
               onOpenVideo={onOpenVideo}
               onEdit={editor.edit}
               onDelete={askDeleteMaterial}
@@ -800,7 +815,7 @@ function CoursewareInner({
                   )}
                   <BookOpen size={18} />
                   <h2 className="text-lg font-semibold">
-                    第 {activeChapter.order_index} 章 · {activeChapter.title}
+                    {formatChapterLabel(activeChapter.title, activeChapter.order_index, " · ")}
                   </h2>
                   <Badge variant="secondary">{chapterMaterials.length} 份资料</Badge>
                 </div>
@@ -808,7 +823,10 @@ function CoursewareInner({
                   <Button
                     size="sm"
                     variant={taskJobs.length > 0 ? "secondary" : "outline"}
-                    onClick={() => setTasksOpen(true)}
+                    onClick={() => {
+                      refreshTasks();
+                      setTasksOpen(true);
+                    }}
                   >
                     <ListTodo /> 制作任务{taskJobs.length > 0 ? ` ${taskJobs.length}` : ""}
                   </Button>
@@ -869,7 +887,12 @@ function CoursewareInner({
                           <Eye />
                         </Button>
                         {["pdf", "presentation"].includes(m.kind) && m.status === "ready" && (
-                          <Button size="icon-sm" variant="ghost" aria-label={`试听${m.title}`} onClick={() => setListening(m)}>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`试听${m.title}`}
+                            onClick={() => setListening({ material: m, initialPage: null })}
+                          >
                             <Headphones />
                           </Button>
                         )}
@@ -924,10 +947,11 @@ function CoursewareInner({
       )}
       {listening && (
         <NarrationPlayer
-          key={`${courseId}:${listening.id}`}
+          key={`${courseId}:${listening.material.id}`}
           courseId={courseId}
-          materialId={listening.id}
-          title={listening.title}
+          materialId={listening.material.id}
+          title={listening.material.title}
+          initialPage={listening.initialPage}
           onClose={() => setListening(null)}
         />
       )}

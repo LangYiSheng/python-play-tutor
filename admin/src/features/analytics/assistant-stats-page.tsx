@@ -16,6 +16,7 @@ import { AssistantOverviewTab } from "./assistant/assistant-overview-tab";
 import { AssistantPagesTab } from "./assistant/assistant-pages-tab";
 import { AssistantQuestionsTab } from "./assistant/assistant-questions-tab";
 import { AssistantStudentsTab } from "./assistant/assistant-students-tab";
+import { formatChapterLabel } from "./types";
 import type {
   AssistantPageHotspot,
   AssistantQuestionHotspot,
@@ -357,7 +358,7 @@ export function AssistantStatsPage({
               <option value="all">全部章节</option>
               {view.chapters.map((ch) => (
                 <option key={ch.id} value={String(ch.id)}>
-                  第 {ch.order_index} 章 · {ch.title}
+                  {formatChapterLabel(ch.title, ch.order_index)}
                 </option>
               ))}
             </SelectField>
@@ -522,6 +523,7 @@ export function AssistantStatsPage({
                 <AssistantMessagesTab
                   messagesPage={d.messages}
                   loading={view.loading}
+                  resetKey={`${courseId}::${scopeKey}`}
                   search={urlState.mSearch}
                   page={urlState.mPage}
                   size={pageSize}

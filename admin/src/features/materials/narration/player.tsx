@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Loader2, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cn } from "cn";
 
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
@@ -28,18 +29,49 @@ const SPEEDS = [
 const PREFETCH = 5;
 
 /**
- * 教师试听：像学生一样从第一页连着听。
+ * 选择试听初始定位页：
+ * 1. 若传入了当前浏览页且该页可听，直接从当前页起播；
+ * 2. 若当前浏览页暂无音频但存在其他可听页，定位到距离当前页最近的可听页（等距优先向后）；
+ * 3. 否则回退到首张可听页或第 1 页。
+ */
+export function pickInitialListenPage(
+  allPages: readonly number[],
+  playablePages: readonly number[],
+  initialPage?: number | null,
+): number | null {
+  if (initialPage != null && playablePages.includes(initialPage)) {
+    return initialPage;
+  }
+  if (initialPage != null && playablePages.length > 0) {
+    let best = playablePages[0];
+    let bestDist = Math.abs(best - initialPage);
+    for (const candidate of playablePages) {
+      const dist = Math.abs(candidate - initialPage);
+      if (dist < bestDist || (dist === bestDist && candidate > best)) {
+        best = candidate;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+  return playablePages[0] ?? allPages[0] ?? null;
+}
+
+/**
+ * 教师试听：支持从当前浏览页或任意可听页连播试听。
  * 整页画面 + 整段字幕 + 自动连播；只播放已接受且已合成音频的页。
  */
 export function NarrationPlayer({
   courseId,
   materialId,
   title,
+  initialPage,
   onClose,
 }: {
   courseId: number;
   materialId: number;
   title: string;
+  initialPage?: number | null;
   onClose: () => void;
 }) {
   const [data, setData] = useState<NarrationList | null>(null);
@@ -60,6 +92,8 @@ export function NarrationPlayer({
   );
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoNext = useRef(true);
+  const initialPageRef = useRef(initialPage ?? null);
+  const pagePillRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   const playable = useMemo(() => {
     const ready = new Set(
@@ -89,11 +123,16 @@ export function NarrationPlayer({
         const ready = new Set(
           sound.pages.filter((item) => item.ready).map((item) => item.page_no),
         );
-        const first = list.pages.find(
-          (item) =>
-            item.narration?.status === "accepted" && ready.has(item.page_no),
+        const allPageNos = list.pages.map((item) => item.page_no);
+        const readyPlayable = list.pages
+          .filter(
+            (item) =>
+              item.narration?.status === "accepted" && ready.has(item.page_no),
+          )
+          .map((item) => item.page_no);
+        setPageNo(
+          pickInitialListenPage(allPageNos, readyPlayable, initialPageRef.current),
         );
-        setPageNo(first?.page_no ?? list.pages[0]?.page_no ?? null);
       } catch (e) {
         if (!dropped)
           setError(e instanceof Error ? e.message : "无法加载试听数据");
@@ -248,9 +287,23 @@ export function NarrationPlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [go, toggle]);
 
+  const allPages = useMemo(
+    () => (data?.pages ?? []).map((item) => item.page_no),
+    [data],
+  );
+  const playableSet = useMemo(() => new Set(playable), [playable]);
+  const totalPages = allPages.length;
   const progress = playable.length
     ? Math.max(0, playable.indexOf(pageNo ?? 0) + 1)
     : 0;
+
+  useEffect(() => {
+    if (pageNo === null) return;
+    const pill = pagePillRefs.current.get(pageNo);
+    if (pill && typeof pill.scrollIntoView === "function") {
+      pill.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }
+  }, [pageNo]);
 
   return (
     <Dialog
@@ -267,11 +320,40 @@ export function NarrationPlayer({
           <DialogTitle className="truncate text-sm font-medium">
             {title} · 试听
           </DialogTitle>
-          <span className="text-xs text-muted-foreground">
-            {progress}/{playable.length} 页可听
-            {pageNo ? ` · 第 ${pageNo} 页` : ""}
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {pageNo !== null && totalPages > 0
+              ? `第 ${pageNo} / ${totalPages} 页 · ${playable.length} 页可听`
+              : `${playable.length} 页可听`}
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {playable.length > 1 && pageNo !== null && (
+              <>
+                <Label
+                  htmlFor="listen-page-jump"
+                  className="m-0 text-xs text-muted-foreground"
+                >
+                  跳至
+                </Label>
+                <SelectField
+                  id="listen-page-jump"
+                  aria-label="跳转试听页码"
+                  value={String(pageNo)}
+                  onValueChange={(value) => {
+                    const parsed = Number(value);
+                    if (Number.isFinite(parsed) && playableSet.has(parsed)) {
+                      setPageNo(parsed);
+                    }
+                  }}
+                  className="h-7 w-24 text-xs"
+                >
+                  {playable.map((num) => (
+                    <option key={num} value={num}>
+                      第 {num} 页
+                    </option>
+                  ))}
+                </SelectField>
+              </>
+            )}
             <Label
               htmlFor="speed"
               className="m-0 text-xs text-muted-foreground"
@@ -340,42 +422,82 @@ export function NarrationPlayer({
           <p className="pt-2 text-center text-sm text-destructive">{error}</p>
         )}
 
-        <footer className="mx-auto flex w-full max-w-6xl items-center justify-center gap-3 pt-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={playable.length <= 1 || progress <= 1}
-            onClick={() => go(-1)}
-            aria-label="上一页"
-          >
-            <ChevronLeft /> 上一页
-          </Button>
-          <Button
-            size="sm"
-            disabled={!hasAudio}
-            onClick={() => void toggle()}
-            aria-label={playing ? "暂停" : "播放"}
-          >
-            {playing ? <Pause /> : <Play />} {playing ? "暂停" : "播放"}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={playable.length <= 1 || progress >= playable.length}
-            onClick={() => go(1)}
-            aria-label="下一页"
-          >
-            下一页 <ChevronRight />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="ml-2"
-            onClick={onClose}
-          >
-            关闭试听
-          </Button>
+        <footer className="mx-auto flex w-full max-w-6xl flex-col items-center gap-2.5 pt-2">
+          {allPages.length > 1 && (
+            <nav
+              aria-label="试听页码快选"
+              className="flex w-full items-center gap-1 overflow-x-auto rounded-md border bg-muted/25 px-2 py-1.5 [scrollbar-width:thin]"
+            >
+              {allPages.map((num) => {
+                const isPlayable = playableSet.has(num);
+                const isCurrent = num === pageNo;
+                return (
+                  <button
+                    key={num}
+                    ref={(el) => {
+                      if (el) pagePillRefs.current.set(num, el);
+                      else pagePillRefs.current.delete(num);
+                    }}
+                    type="button"
+                    disabled={!isPlayable}
+                    aria-current={isCurrent ? "page" : undefined}
+                    aria-label={
+                      isPlayable ? `试听第 ${num} 页` : `第 ${num} 页暂无音频`
+                    }
+                    title={isPlayable ? `跳至第 ${num} 页` : `第 ${num} 页暂不可试听`}
+                    onClick={() => isPlayable && setPageNo(num)}
+                    className={cn(
+                      "inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded px-1.5 text-[11px] tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isCurrent
+                        ? "bg-primary font-semibold text-primary-foreground shadow-2xs"
+                        : isPlayable
+                          ? "bg-background text-foreground hover:bg-accent"
+                          : "cursor-not-allowed text-muted-foreground/45",
+                    )}
+                  >
+                    {num}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={playable.length <= 1 || progress <= 1}
+              onClick={() => go(-1)}
+              aria-label="上一页"
+            >
+              <ChevronLeft /> 上一页
+            </Button>
+            <Button
+              size="sm"
+              disabled={!hasAudio}
+              onClick={() => void toggle()}
+              aria-label={playing ? "暂停" : "播放"}
+            >
+              {playing ? <Pause /> : <Play />} {playing ? "暂停" : "播放"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={playable.length <= 1 || progress >= playable.length}
+              onClick={() => go(1)}
+              aria-label="下一页"
+            >
+              下一页 <ChevronRight />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ml-2"
+              onClick={onClose}
+            >
+              关闭试听
+            </Button>
+          </div>
         </footer>
 
         {clip && (images[pageNo ?? 0] || failed.includes(pageNo ?? 0)) && (

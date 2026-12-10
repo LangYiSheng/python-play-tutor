@@ -7,6 +7,7 @@ import { useDraft } from "@/lib/drafts";
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronRight,
   Play,
   Save,
@@ -18,6 +19,7 @@ import {
 import { StatusBadge } from "./status-badge";
 import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
+import { formatVoiceDisplayName } from "./voice-labels";
 
 export function NarrationPageEditor({
   review,
@@ -48,7 +50,6 @@ export function NarrationPageEditor({
     busyNow,
     audioPage,
     setPageNo,
-    next,
   } = review;
   const { clip, audioLoading, loadPageAudio, invalidateAudio } = media;
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -66,14 +67,18 @@ export function NarrationPageEditor({
 
   const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
+  const isPendingStatus = (status?: string) => status === "draft" || status === "stale";
   const nextDraftPage =
     data.pages.find(
-      (item) => item.page_no > page.page_no && item.narration?.status === "draft",
+      (item) => item.page_no > page.page_no && isPendingStatus(item.narration?.status),
     )?.page_no ??
     data.pages.find(
-      (item) => item.page_no !== page.page_no && item.narration?.status === "draft",
+      (item) => item.page_no !== page.page_no && isPendingStatus(item.narration?.status),
     )?.page_no ??
-    next;
+    null;
+  const allPagesAccepted =
+    data.pages.length > 0 &&
+    data.pages.every((item) => item.narration?.status === "accepted");
 
   async function acceptAndNext() {
     if (!page || pageBusy || !draft.trim()) return;
@@ -205,7 +210,7 @@ export function NarrationPageEditor({
         >
           <Check /> 接受
         </Button>
-        {nextDraftPage && (
+        {nextDraftPage ? (
           <Button
             size="sm"
             variant="secondary"
@@ -220,7 +225,17 @@ export function NarrationPageEditor({
             {isAccepted && !dirty ? "下一待审页" : "接受并下一页"}{" "}
             <ChevronRight />
           </Button>
-        )}
+        ) : allPagesAccepted && !dirty ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled
+            className="text-muted-foreground"
+            title="全部页面讲稿均已审校接受"
+          >
+            <CheckCircle2 /> 全部已审
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="outline"
@@ -269,7 +284,7 @@ export function NarrationPageEditor({
             {audioState?.available === false
               ? "未配置语音合成服务"
               : audioState
-                ? `音色 ${audioState.voice_name || audioState.voice} · ${audioState.model}`
+                ? `音色 ${formatVoiceDisplayName(audioState.voice_name, audioState.voice)} · ${audioState.model}`
                 : ""}
           </span>
           {audioPage?.ready ? (

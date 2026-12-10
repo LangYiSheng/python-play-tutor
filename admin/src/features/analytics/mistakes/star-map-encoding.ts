@@ -33,7 +33,7 @@ export const STAR_FOCUS_OPTIONS: readonly StarFocusOption[] = [
   {
     value: "correction",
     label: "订正率最低",
-    sizeLabel: "区块面积 = 可订正首错对数",
+    sizeLabel: "区块面积 = 可订正首错人次",
     colorLabel: "颜色 = 错后订正率",
   },
 ];
@@ -126,7 +126,7 @@ export function encodeStarPoint(
     ringLabel = "首次通过率";
     primaryMetricText = formatRate(correction);
     primaryDetailText = `订正 ${formatRate(correction)}`;
-    secondaryMetaText = joinMeta(`${correctable} 错对`, questionPart);
+    secondaryMetaText = joinMeta(`可订正 ${correctable} 人次`, questionPart);
     severity = [
       correction === null ? 1 : 0,
       lowSample ? 1 : 0,

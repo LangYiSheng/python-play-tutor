@@ -646,7 +646,7 @@ export function GradesPage({
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-lg border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">交卷进度</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  <p className="mt-1 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums">
                     {expectedPairs > 0
                       ? `${pct(submittedPairs, expectedPairs)}%`
                       : "—"}
@@ -657,7 +657,7 @@ export function GradesPage({
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">已判平均分</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  <p className="mt-1 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums">
                     {meanScore !== null ? `${meanScore} 分` : "—"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
@@ -666,7 +666,7 @@ export function GradesPage({
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">中位数 / 极值</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  <p className="mt-1 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums">
                     {medianScore !== null ? `${medianScore} 分` : "—"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
@@ -677,7 +677,7 @@ export function GradesPage({
                 </div>
                 <div className="rounded-lg border bg-muted/20 p-3">
                   <p className="text-xs text-muted-foreground">及格率（≥60）</p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  <p className="mt-1 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums">
                     {passRate !== null ? `${passRate}%` : "—"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">

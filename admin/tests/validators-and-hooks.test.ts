@@ -23,7 +23,12 @@ import {
   buildActivityReportFilename,
   exportActivityReport,
 } from "../src/features/analytics/export-report";
-import { openTownPreview } from "../src/lib/town-preview";
+import {
+  isTownPopupBlockedError,
+  openTownPreview,
+  openTownPreviewInCurrentTab,
+  TownPopupBlockedError,
+} from "../src/lib/town-preview";
 import { toast } from "../src/components/ui/toast";
 
 type MockPythonRunFn = (
@@ -780,9 +785,29 @@ describe("town-preview", () => {
     };
   }
 
-  it("throws when browser blocks the preview popup", async () => {
+  it("throws TownPopupBlockedError when browser blocks the preview popup", async () => {
     vi.spyOn(window, "open").mockReturnValue(null);
-    await expect(openTownPreview(7)).rejects.toThrow("浏览器拦截了小镇标签页");
+    await expect(openTownPreview(7)).rejects.toThrow(TownPopupBlockedError);
+    try {
+      await openTownPreview(7);
+    } catch (err) {
+      expect(isTownPopupBlockedError(err)).toBe(true);
+      expect((err as Error).message).toContain("浏览器拦截了小镇标签页");
+    }
+  });
+
+  it("opens preview in current tab by writing preview token and navigating to /world", async () => {
+    setToken("teacher-jwt");
+    const navigate = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ access_token: "preview-same-tab" }), { status: 200 }),
+      ),
+    );
+    await openTownPreviewInCurrentTab(7, { chapterId: 5, navigate });
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe("preview-same-tab");
+    expect(navigate).toHaveBeenCalledWith(`${window.location.origin}/world`);
   });
 
   it("opens preview tab with student session token and optional chapterId", async () => {

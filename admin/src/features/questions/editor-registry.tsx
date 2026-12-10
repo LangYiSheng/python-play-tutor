@@ -205,11 +205,11 @@ function BooleanFields({ answer, setAnswer, setDirty }: Fields) {
         <Button
           type="button"
           size="sm"
-          variant={val === "false" ? "default" : "outline"}
+          variant="outline"
           aria-pressed={val === "false"}
           className={
             val === "false"
-              ? "flex-1 bg-rose-600 text-white hover:bg-rose-700"
+              ? "flex-1 border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 dark:border-rose-700/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/60"
               : "flex-1"
           }
           onClick={() => {

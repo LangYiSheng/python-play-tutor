@@ -2,7 +2,14 @@ import { createElement } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-canvas";
-import { buildKnowledgeTree } from "@/features/content-workspace/studio-graph-layout";
+import {
+  buildKnowledgeTree,
+  computeGraphLayout,
+} from "@/features/content-workspace/studio-graph-layout";
+import {
+  hasActiveCourseGraphTasks,
+  useGraphData,
+} from "@/features/content-workspace/use-graph-data";
 import type { KnowledgeOverview } from "@/lib/course-studio-api";
 
 afterEach(() => {
@@ -125,5 +132,112 @@ describe("教师课程图谱", () => {
     // Subsequent click after pointercancel is NOT blocked by stale dragRef.moved
     fireEvent.click(pointNode);
     expect(onSelect).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps radial Chinese leaf labels at readable tilt angles and widens center course title pill", () => {
+    const chapters = [1, 2, 3, 4].map((chIdx) => ({
+      id: chIdx,
+      stable_id: `ch-${chIdx}`,
+      order_index: chIdx,
+      title: `第${chIdx}章 核心概念${chIdx}`,
+      materials: [],
+      points: [1, 2, 3, 4].map((ptIdx) => ({
+        id: chIdx * 100 + ptIdx,
+        stable_id: `pt-${chIdx}-${ptIdx}`,
+        chapter_id: chIdx,
+        title: `知识点名称_${chIdx}_${ptIdx}`,
+        section: `${chIdx}.${ptIdx} 小节`,
+        brief: "简介",
+        question_count: 1,
+        sources: [],
+      })),
+    }));
+
+    const root = buildKnowledgeTree({ chapters }, "Python 程序设计与人工智能", "all");
+    expect(root).not.toBeNull();
+    expect(root!.shortLabel).toBe("Python 程序设计与人工智能");
+
+    const radial = computeGraphLayout(root, "radial");
+    const leaves = radial.nodes.filter((n) => n.children.length === 0 && n.depth > 0);
+    expect(leaves.length).toBe(16);
+    for (const leaf of leaves) {
+      expect(Math.abs(leaf.rot)).toBeLessThanOrEqual(22);
+    }
+  });
+
+  it("stops /course-graph/tasks polling when idle and aborts immediately on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      let callCount = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: RequestInit) => {
+          callCount += 1;
+          if (init?.signal) signals.push(init.signal);
+          if (callCount === 1) {
+            return Promise.resolve(
+              Response.json([{ material_id: 1, kind: "pipeline", running: true, queued: false }]),
+            );
+          }
+          if (callCount === 2) {
+            return Promise.resolve(
+              Response.json([{ material_id: 1, kind: "pipeline", running: false, queued: false }]),
+            );
+          }
+          return new Promise<Response>(() => {});
+        }),
+      );
+
+      function TaskProbe({ url }: { url: string | null }) {
+        const res = useGraphData<{ running?: boolean; queued?: boolean }[]>(url, 0, 2000, {
+          shouldPoll: hasActiveCourseGraphTasks,
+        });
+        return createElement("div", null, `count:${res?.data?.length ?? -1}`);
+      }
+
+      const view = render(createElement(TaskProbe, { url: "/teacher/course-graph/tasks?course=1" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(callCount).toBe(1);
+
+      // Active task keeps polling once -> returns idle -> stops polling permanently
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(callCount).toBe(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(callCount).toBe(2);
+
+      // Mount a second probe with a never-resolving request, then unmount -> must abort immediately & never fire again
+      view.unmount();
+      callCount = 0;
+      const pendingSignals: AbortSignal[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init?: RequestInit) => {
+          callCount += 1;
+          if (init?.signal) pendingSignals.push(init.signal);
+          return new Promise<Response>(() => {});
+        }),
+      );
+      const view2 = render(createElement(TaskProbe, { url: "/teacher/course-graph/tasks?course=2" }));
+      expect(callCount).toBe(1);
+      expect(pendingSignals[0]?.aborted).toBe(false);
+
+      view2.unmount();
+      expect(pendingSignals[0]?.aborted).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(callCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

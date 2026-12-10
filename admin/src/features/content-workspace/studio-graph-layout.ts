@@ -239,7 +239,7 @@ export function buildKnowledgeTree(
       id: `c:${ch.id}`,
       kind: "chapter",
       label: chLabel,
-      shortLabel: trimLabel(chLabel, 12),
+      shortLabel: trimLabel(chLabel, 20),
       full: chLabel,
       chapterId: ch.id,
       color: BRANCH_COLORS[0],
@@ -254,7 +254,7 @@ export function buildKnowledgeTree(
       id: `c:${ch.id}`,
       kind: "chapter",
       label,
-      shortLabel: trimLabel(label, 12),
+      shortLabel: trimLabel(label, 20),
       full: chLabel || label,
       chapterId: ch.id,
       color: BRANCH_COLORS[0],
@@ -266,7 +266,7 @@ export function buildKnowledgeTree(
       id: "root",
       kind: "course",
       label: rootName,
-      shortLabel: trimLabel(rootName, 12),
+      shortLabel: trimLabel(rootName, 24),
       full: rootName,
       color: BRANCH_COLORS[0],
     });
@@ -378,6 +378,69 @@ function relaxHorizontalPills(items: GNode[]) {
   }
 }
 
+const MAX_RADIAL_LEAF_ROT_DEG = 22;
+
+function computeRadialLeafAngle(theta: number): { flip: boolean; rot: number } {
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const flip = cos < -1e-6;
+  const rawDeg = flip
+    ? (Math.atan2(-sin, -cos) * 180) / Math.PI
+    : (Math.atan2(sin, cos) * 180) / Math.PI;
+  const rot = Math.round(Math.sin((rawDeg * Math.PI) / 180) * MAX_RADIAL_LEAF_ROT_DEG * 10) / 10;
+  return { flip, rot };
+}
+
+function leafPillBounds(n: GNode): { cx: number; cy: number; hw: number; hh: number } {
+  const rad = (n.rot * Math.PI) / 180;
+  const dir = n.flip ? -1 : 1;
+  const offset = 7 + n.pw / 2;
+  const cx = n.x + dir * offset * Math.cos(rad);
+  const cy = n.y + dir * offset * Math.sin(rad);
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const hw = (n.pw / 2) * cos + (n.ph / 2) * sin;
+  const hh = (n.pw / 2) * sin + (n.ph / 2) * cos;
+  return { cx, cy, hw, hh };
+}
+
+function relaxRadialLeafPills(leaves: GNode[]) {
+  for (let iter = 0; iter < 24; iter++) {
+    let moved = false;
+    for (let i = 0; i < leaves.length; i++) {
+      for (let j = i + 1; j < leaves.length; j++) {
+        const a = leaves[i];
+        const b = leaves[j];
+        const ba = leafPillBounds(a);
+        const bb = leafPillBounds(b);
+        const dx = bb.cx - ba.cx;
+        const dy = bb.cy - ba.cy;
+        const needX = ba.hw + bb.hw + 8;
+        const needY = ba.hh + bb.hh + 5;
+        const ax = Math.abs(dx);
+        const ay = Math.abs(dy);
+        if (ax < needX && ay < needY) {
+          moved = true;
+          const oy = needY - ay;
+          const ox = needX - ax;
+          if (oy <= ox * 1.4) {
+            const sy = dy === 0 ? (a.y + b.y < 0 ? -1 : 1) : dy > 0 ? 1 : -1;
+            const step = oy * 0.54;
+            a.y -= sy * step;
+            b.y += sy * step;
+          } else {
+            const sx = dx === 0 ? (a.flip ? -1 : 1) : dx > 0 ? 1 : -1;
+            const step = ox * 0.45;
+            a.x -= sx * step;
+            b.x += sx * step;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): GraphLayoutMetrics {
   if (!top) return { width: 0, height: 0, minX: 0, minY: 0, ring: 0, orbits: [], nodes: [] };
   const nodes = flattenNodes(top);
@@ -388,7 +451,7 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
   if (mode === "radial") {
     for (const n of nodes) {
       if (n.depth === 0) {
-        n.pw = Math.max(120, measureChars(n.shortLabel, 15.5) + 40);
+        n.pw = Math.max(132, Math.min(440, measureChars(n.shortLabel, 15.5) + 44));
         n.ph = 42;
       } else if (n.kind === "chapter") {
         n.pw = Math.max(88, measureChars(n.shortLabel, 13.5) + 34);
@@ -429,9 +492,9 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
       n.x = r * Math.cos(theta);
       n.y = r * Math.sin(theta);
       if (!n.children.length && n.depth > 0) {
-        const deg = (n.angle * 180) / Math.PI - 90;
-        n.flip = Math.cos(theta) < 0;
-        n.rot = n.flip ? deg + 180 : deg;
+        const oriented = computeRadialLeafAngle(theta);
+        n.flip = oriented.flip;
+        n.rot = oriented.rot;
       } else {
         n.flip = false;
         n.rot = 0;
@@ -442,6 +505,8 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
     if (sections.length > 1) relaxHorizontalPills(sections);
     const chaptersLayer = nodes.filter((n) => n.kind === "chapter" && n.depth > 0);
     if (chaptersLayer.length > 1) relaxHorizontalPills(chaptersLayer);
+    const leafLayer = nodes.filter((n) => !n.children.length && n.depth > 0);
+    if (leafLayer.length > 1) relaxRadialLeafPills(leafLayer);
 
     const ring = radius[maxDepth];
     let minX = -top.pw / 2 - 20;
@@ -457,16 +522,17 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
         maxY = Math.max(maxY, n.y + n.ph / 2 + 8);
         continue;
       }
-      const theta = n.angle - Math.PI / 2;
-      const rNode = Math.hypot(n.x, n.y);
-      const rTip = rNode + 9 + n.pw;
-      const tipX = rTip * Math.cos(theta);
-      const tipY = rTip * Math.sin(theta);
-      const pad = 15;
-      minX = Math.min(minX, n.x - pad, tipX - pad);
-      maxX = Math.max(maxX, n.x + pad, tipX + pad);
-      minY = Math.min(minY, n.y - pad, tipY - pad);
-      maxY = Math.max(maxY, n.y + pad, tipY + pad);
+      const rad = (n.rot * Math.PI) / 180;
+      const dir = n.flip ? -1 : 1;
+      const tipX = n.x + dir * (9 + n.pw) * Math.cos(rad);
+      const tipY = n.y + dir * (9 + n.pw) * Math.sin(rad);
+      const halfH = n.ph / 2 + 4;
+      const padX = Math.abs(halfH * Math.sin(rad)) + 12;
+      const padY = Math.abs(halfH * Math.cos(rad)) + 12;
+      minX = Math.min(minX, n.x - padX, tipX - padX);
+      maxX = Math.max(maxX, n.x + padX, tipX + padX);
+      minY = Math.min(minY, n.y - padY, tipY - padY);
+      maxY = Math.max(maxY, n.y + padY, tipY + padY);
     }
 
     minX -= 48;

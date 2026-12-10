@@ -164,6 +164,17 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     assert payload["difficult_questions"][0]["appended_count"] == 1
     assert payload["assistant_hotspots"][0]["title"] == "变量入门讲义"
     assert payload["assistant_hotspots"][0]["messages"] == 2
+    assert payload["assistant_hotspots"][0]["questions"] == 1
+    assert payload["assistant_questions"] == {"learning": 1, "practice": 0, "total": 1}
+    assert payload["classrooms"][0]["assistant_questions"] == 1
+    assert payload["attention_students"]["total"] == 1
+    assert payload["attention_students"]["below_threshold"] == 1
+    assert payload["attention_students"]["not_started"] == 0
+    assert payload["attention_students"]["items"][0]["user_id"] == uid
+    assert payload["attention_students"]["items"][0]["reason"] == "below_threshold"
+    assert payload["attention_students"]["items"][0]["required_completed"] == 2
+    assert payload["attention_students"]["items"][0]["required_total"] == 3
+    assert payload["attention_students"]["items"][0]["below_threshold_chapters"] == 1
 
     details = client.get(f"/api/teacher/classrooms/{room_id}/activity-report", headers=headers).json()
     assert details["open_chapters"] == 1 and details["total_chapters"] == 1
@@ -186,3 +197,88 @@ def test_course_insights_breakdown_and_student_record_titles(client, db, teacher
     assert chapter_row["threshold_stars"] == 4 and chapter_row["required_max_stars"] == 6
     result = paused["student_chapter_stars"][str(uid)][0]
     assert result["earned_stars"] == 3 and not result["boss_unlocked"]
+
+
+def test_course_insights_attention_students_ranking_and_empty_when_on_track(client, db, teacher):
+    from app.models import Membership, TaskStarBest, User
+
+    headers = teacher["headers"]
+    course = client.post("/api/teacher/courses", headers=headers, json={"name": "督学测试课"}).json()
+    cid = course["id"]
+    room = client.post(f"/api/teacher/courses/{cid}/classrooms", headers=headers, json={"name": "一班"}).json()
+    room_id = room["id"]
+
+    chapter = Chapter(course_instance_id=cid, stable_id="ch-att", title="第一章 入门", order_index=1)
+    db.add(chapter)
+    db.flush()
+    db.add(ChapterRelease(classroom_id=room_id, chapter_id=chapter.id, status="published"))
+
+    mat = Material(
+        course_instance_id=cid,
+        stable_id="mat-att",
+        title="入门讲义",
+        kind="pdf",
+        status="ready",
+        content={"pages": [{"id": "p1", "page_no": 1}]},
+    )
+    db.add(mat)
+    db.flush()
+    db.add(MaterialChapter(material_id=mat.id, chapter_id=chapter.id, task_role="required", rule={"scope": "all"}))
+
+    exam = Activity(
+        id="att-exam-1",
+        course_instance_id=cid,
+        stable_id="att-exam",
+        chapter_id=chapter.id,
+        title="第一章测验",
+        kind="assessment",
+        content={"published": True},
+    )
+    q1 = Question(
+        id="att-q-1",
+        course_instance_id=cid,
+        stable_id="att-q1",
+        title="入门题",
+        kind="single_choice",
+        status="ready",
+        prompt="1+1=?",
+        options=["2", "3"],
+    )
+    db.add_all([exam, q1])
+    db.flush()
+    db.add(ActivityQuestion(activity_id=exam.id, question_id=q1.id, order_index=0))
+
+    s_idle = User(name="未开始生", student_id="2026101", role="student", password_hash="unused")
+    s_below = User(name="未达门槛生", student_id="2026102", role="student", password_hash="unused")
+    s_lag = User(name="缺测验生", student_id="2026103", role="student", password_hash="unused")
+    s_ok = User(name="全通关生", student_id="2026104", role="student", password_hash="unused")
+    db.add_all([s_idle, s_below, s_lag, s_ok])
+    db.flush()
+    for st in (s_idle, s_below, s_lag, s_ok):
+        db.add(Membership(classroom_id=room_id, user_id=st.id))
+
+    # s_below: active via material participation, 1 star (< threshold 2)
+    db.add(MaterialParticipation(user_id=s_below.id, classroom_id=room_id, chapter_id=chapter.id, material_id=mat.id, evidence={"pages": ["p1"], "seconds": 10}))
+    db.add(TaskStarBest(user_id=s_below.id, classroom_id=room_id, chapter_id=chapter.id, task_key=f"reading:{chapter.id}:{mat.id}", task_kind="reading", best_stars=1))
+
+    # s_lag: active, 3 stars (>= threshold 2), but did not take exam
+    db.add(MaterialParticipation(user_id=s_lag.id, classroom_id=room_id, chapter_id=chapter.id, material_id=mat.id, evidence={"pages": ["p1"], "seconds": 30}))
+    db.add(TaskStarBest(user_id=s_lag.id, classroom_id=room_id, chapter_id=chapter.id, task_key=f"reading:{chapter.id}:{mat.id}", task_kind="reading", best_stars=3))
+
+    # s_ok: active, 3 stars + graded exam
+    db.add(MaterialParticipation(user_id=s_ok.id, classroom_id=room_id, chapter_id=chapter.id, material_id=mat.id, evidence={"pages": ["p1"], "seconds": 30}))
+    db.add(TaskStarBest(user_id=s_ok.id, classroom_id=room_id, chapter_id=chapter.id, task_key=f"reading:{chapter.id}:{mat.id}", task_kind="reading", best_stars=3))
+    sub_ok = Submission(id="att-sub-ok", user_id=s_ok.id, classroom_id=room_id, activity_id=exam.id, question_id=q1.id, idempotency_key="att-k-ok", mode="submit", status="accepted", answer="2", feedback={})
+    db.add(sub_ok)
+    db.flush()
+    db.add(AssessmentAttempt(id="att-attempt-ok", user_id=s_ok.id, classroom_id=room_id, activity_id=exam.id, state="submitted", question_ids=[q1.id], answers={q1.id: {"answer": "2"}}, submission_ids={q1.id: sub_ok.id}))
+    db.commit()
+
+    payload = client.get(f"/api/teacher/courses/{cid}/insights", headers=headers).json()
+    att = payload["attention_students"]
+    assert (att["total"], att["not_started"], att["below_threshold"], att["lagging"]) == (3, 1, 1, 1)
+    assert [(it["name"], it["reason"]) for it in att["items"]] == [
+        ("未开始生", "not_started"),
+        ("未达门槛生", "below_threshold"),
+        ("缺测验生", "lagging"),
+    ]

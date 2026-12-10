@@ -66,7 +66,7 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
               content="统计当前班级范围与场景下学生主动向 AI 助教发送的提问总数。"
             />
           </CardAction>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {summary.total_questions} 条
           </CardTitle>
         </CardHeader>
@@ -87,7 +87,7 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
               content="主数值统计当前范围内至少向助教发送过 1 次提问的学生总人数（含已退班历史记录）；覆盖率按当前在籍学生人数计算。"
             />
           </CardAction>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {summary.asking_students} 人
           </CardTitle>
         </CardHeader>
@@ -108,7 +108,7 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
             <MessagesSquare className="size-3.5 text-muted-foreground" aria-hidden="true" />
             有效会话
           </CardDescription>
-          <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+          <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
             {summary.total_sessions} 次
           </CardTitle>
         </CardHeader>
@@ -125,9 +125,19 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
             <Bot className="size-3.5 text-muted-foreground" aria-hidden="true" />
             场景构成
           </CardDescription>
-          <CardTitle className="font-sans text-sm font-semibold tabular-nums">
-            阅读 {pureReading} · 随堂 {summary.inline_exercise_questions} · 练习{" "}
-            {summary.practice_questions}
+          <CardTitle className="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
+            <span className="inline-flex items-baseline gap-1">
+              <span>{pureReading}</span>
+              <span className="text-xs font-normal tracking-normal text-muted-foreground">阅读</span>
+            </span>
+            <span className="inline-flex items-baseline gap-1">
+              <span>{summary.inline_exercise_questions}</span>
+              <span className="text-xs font-normal tracking-normal text-muted-foreground">随堂</span>
+            </span>
+            <span className="inline-flex items-baseline gap-1">
+              <span>{summary.practice_questions}</span>
+              <span className="text-xs font-normal tracking-normal text-muted-foreground">练习</span>
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">

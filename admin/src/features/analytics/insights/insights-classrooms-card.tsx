@@ -130,10 +130,18 @@ export function InsightsClassroomsCard({
                         : "—"}
                     </strong>
                   </span>
-                  <span>
-                    助教消息{" "}
+                  <span
+                    title={
+                      typeof room.assistant_questions === "number"
+                        ? `含助教回复共 ${room.assistant_messages} 条消息`
+                        : undefined
+                    }
+                  >
+                    {typeof room.assistant_questions === "number" ? "学生提问 " : "助教消息 "}
                     <strong className="font-mono font-medium text-foreground">
-                      {room.assistant_messages}
+                      {typeof room.assistant_questions === "number"
+                        ? room.assistant_questions
+                        : room.assistant_messages}
                     </strong>
                   </span>
                 </div>

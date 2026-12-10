@@ -958,7 +958,7 @@ it("shows draft review link and submits AI objective & coding gap-fill jobs on s
   await user.click(screen.getByRole("button", { name: /下一步：检测缺口并预览题单/ }));
 
   expect(await screen.findByText("存在 3 道题缺口")).toBeVisible();
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "保存为草稿" })).toBeEnabled();
 
   await user.click(screen.getByRole("button", { name: /一键 AI 补齐客观题缺口/ }));
@@ -1759,7 +1759,7 @@ it("enforces three-tier publish gate (blocked / degraded / full) in ActivityAsse
   view1.unmount();
   sessionStorage.clear();
 
-  // Tier 2: all KPs satisfy base (>=1), but short of reserve (1+4=5) -> 降级发布 enabled & publishes full KP list
+  // Tier 2: all KPs satisfy base (>=1), but short of reserve (1+4=5) -> 按现有题池发布 enabled & publishes full KP list
   avail81 = 2;
   avail82 = 1;
   const view2 = render(
@@ -1774,7 +1774,7 @@ it("enforces three-tier publish gate (blocked / degraded / full) in ActivityAsse
   );
   await user.click(await screen.findByRole("button", { name: "全选" }));
   await user.click(screen.getByRole("button", { name: /下一步：检测知识点配额/ }));
-  const degradedBtn = await screen.findByRole("button", { name: "降级发布" });
+  const degradedBtn = await screen.findByRole("button", { name: "按现有题池发布" });
   expect(degradedBtn).toBeEnabled();
   expect(screen.getAllByText(/所有知识点均满足基础题数，部分知识点补充池不足/).length).toBeGreaterThanOrEqual(1);
   await user.click(degradedBtn);
@@ -2542,7 +2542,7 @@ it("computes largest-remainder ratios accurately and supports Mode A batch AI fi
 
   await user.click(screen.getByRole("button", { name: "换题" }));
   await user.click(await screen.findByRole("button", { name: "替换" }));
-  await user.click(screen.getByRole("button", { name: "降级发布" }));
+  await user.click(screen.getByRole("button", { name: "按现有题池发布" }));
   await waitFor(() => expect(createdPayloads).toHaveLength(1));
   expect(createdPayloads[0]).toMatchObject({
     chapter_id: 17,
@@ -2785,7 +2785,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   expect(createdPayloads[0]).toMatchObject({ published: false });
   w1.unmount();
 
-  // Case 2: Tier 2 Degraded (all KPs meet base 1, short of 1+4=5) -> 降级发布 enabled in Step 1 & Step 2
+  // Case 2: Tier 2 Degraded (all KPs meet base 1, short of 1+4=5) -> 按现有题池发布 enabled in Step 1 & Step 2
   avail81 = 2;
   avail82 = 1;
   const w2 = render(
@@ -2798,11 +2798,11 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
       onSaved={() => {}}
     />,
   );
-  expect(await screen.findByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "按现有题池发布" })).toBeEnabled();
   expect(screen.getByText(/所有知识点均满足基础题数，部分知识点补充池不足/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: /2\. 抽题核验/ }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "降级发布" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "按现有题池发布" }));
   await waitFor(() => expect(createdPayloads).toHaveLength(2));
   expect(createdPayloads[1]).toMatchObject({
     published: true,
@@ -2816,7 +2816,7 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   });
   w2.unmount();
 
-  // Case 3: Tier 3 Full (all KPs satisfy 1+4=5) -> 创建并发布 enabled; switching to 强化 2+6 (need 8) degrades to 降级发布
+  // Case 3: Tier 3 Full (all KPs satisfy 1+4=5) -> 创建并发布 enabled; switching to 强化 2+6 (need 8) switches to 按现有题池发布
   avail81 = 5;
   avail82 = 6;
   const w3 = render(
@@ -2831,18 +2831,18 @@ it("defaults goals pool to 1+4 and supports 1+4 / 2+6 quick presets and three-ti
   );
   expect(await screen.findByRole("button", { name: "创建并发布" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "强化 2+6" }));
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "推荐 1+4" }));
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeEnabled();
 
-  // Fixed mode 3-tier check: 0 selected -> blocked; 1 selected < quota 10 -> 降级发布; quota lowered to 1 -> 创建并发布
+  // Fixed mode 3-tier check: 0 selected -> blocked; 1 selected < quota 10 -> 按现有题池发布; quota lowered to 1 -> 创建并发布
   await user.click(screen.getByRole("button", { name: /固定题单练习/ }));
   expect(screen.getByRole("button", { name: "创建并发布" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存草稿" })).toBeEnabled();
 
   await user.click(screen.getByRole("button", { name: /手动选题/ }));
   await user.click(await screen.findByRole("button", { name: "加入" }));
-  expect(screen.getByRole("button", { name: "降级发布" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "按现有题池发布" })).toBeEnabled();
 
   // Go back to Step 1 and adjust target quota to 1 single_choice (0 others) -> switches to 创建并发布
   await user.click(screen.getByRole("button", { name: /1\. 规则与配额/ }));
@@ -3014,4 +3014,151 @@ it("filters Questions page by usage_state (unused/used), forwards usage_state in
   expect(await screen.findByText("全部列表默认题")).toBeVisible();
   expect(listQueries.at(-1)?.has("usage_state")).toBe(false);
   updatedIds = new Set();
+});
+
+it("renders stem preview, compact KP pills with +N overflow, dynamic practice pool badge, and single empty-state CTA for offline exams", async () => {
+  const onOpenChapterActivity = vi.fn();
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/questions")) {
+      return json({
+        page: 1,
+        total: 2,
+        items: [
+          {
+            id: "q-dyn-1",
+            title: "变量命名基础",
+            prompt_preview: "下列哪一项是合法的 Python 标识符？",
+            knowledge_point_titles: ["变量命名", "标识符规则", "关键字", "代码规范"],
+            kind: "single_choice",
+            source_type: "ai_generated",
+            status: "ready",
+            chapter_ids: [17],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_dynamic_practice: true,
+            dynamic_practice_count: 1,
+            used_in_inserted_page: false,
+            usages: [
+              {
+                kind: "dynamic_practice",
+                id: "act-dyn-1",
+                title: "第1章客观题练习",
+                chapter_id: 17,
+                material_id: null,
+                after_page_no: null,
+              },
+            ],
+          },
+          {
+            id: "q-idle-1",
+            title: "未关联闲置题",
+            prompt_preview: "请写出 print 的输出",
+            knowledge_point_titles: [],
+            kind: "fill",
+            source_type: "imported",
+            status: "ready",
+            chapter_ids: [17],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_dynamic_practice: false,
+            dynamic_practice_count: 0,
+            used_in_inserted_page: false,
+            usages: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=bank");
+  const user = userEvent.setup();
+  render(<AssessmentsPage courseId={12} onOpenChapterActivity={onOpenChapterActivity} />);
+
+  const dynRow = (await screen.findByText("变量命名基础")).closest("tr")!;
+  expect(within(dynRow).getByText("下列哪一项是合法的 Python 标识符？")).toBeVisible();
+  expect(within(dynRow).getByText("变量命名")).toBeVisible();
+  expect(within(dynRow).getByText("标识符规则")).toBeVisible();
+  expect(within(dynRow).getByText("关键字")).toBeVisible();
+  expect(within(dynRow).queryByText("代码规范")).not.toBeInTheDocument();
+  expect(within(dynRow).getByText("+1")).toHaveAttribute("title", "变量命名、标识符规则、关键字、代码规范");
+
+  const dynBadge = within(dynRow).getByTitle("已纳入动态练习池：第1章客观题练习");
+  expect(dynBadge).toHaveTextContent("动态练习池");
+  expect(within(dynRow).queryByText("未使用")).not.toBeInTheDocument();
+  await user.click(dynBadge);
+  expect(onOpenChapterActivity).toHaveBeenCalledWith(17, "act-dyn-1");
+
+  const idleRow = screen.getByText("未关联闲置题").closest("tr")!;
+  expect(within(idleRow).getByText("未使用")).toBeVisible();
+
+  // Switch to offline exams empty state: exactly ONE 新建离线试卷 button inside the empty card
+  await user.click(screen.getByRole("tab", { name: /离线组卷与导出/ }));
+  expect(await screen.findByText("本课程尚未生成试卷")).toBeVisible();
+  const createButtons = screen.getAllByRole("button", { name: "新建离线试卷" });
+  expect(createButtons).toHaveLength(1);
+  expect(createButtons[0].closest("[data-slot='empty']")).not.toBeNull();
+});
+
+it("uses natural teaching wording 按现有题池保存并发布 when editing an existing activity with reserve shortage", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "基础语法",
+        category: "objective_practice",
+        difficulty: "all",
+        total_ready: 2,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 2 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          { id: 81, title: "表达式", section: "1.1", ready_total: 2, draft_total: 0, ready_by_slot: { single_choice: 2 }, draft_by_slot: {} },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json([]);
+    return json({});
+  });
+
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="objective"
+      editing={{
+        id: "act-edit-1",
+        chapter_id: 17,
+        title: "第1章客观题练习",
+        kind: "practice",
+        npc_key: null,
+        assistant_allowed: true,
+        knowledge_point_ids: [81],
+        question_ids: [],
+        required: true,
+        practice_kind: "objective",
+        practice_rules: { goals: [{ knowledge_point_id: 81, total: 1, by_kind: {} }] },
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  expect(await screen.findByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
+  expect(screen.queryByText(/降级/)).not.toBeInTheDocument();
 });

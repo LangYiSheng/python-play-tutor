@@ -221,8 +221,18 @@ export function InsightsHotspotsRow({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <Badge variant="outline" className="font-mono tabular-nums">
-                        {item.messages} 条消息
+                      <Badge
+                        variant="outline"
+                        className="font-mono tabular-nums"
+                        title={
+                          typeof item.questions === "number"
+                            ? `含助教回复共 ${item.messages} 条消息`
+                            : undefined
+                        }
+                      >
+                        {typeof item.questions === "number"
+                          ? `${item.questions} 条提问`
+                          : `${item.messages} 条消息`}
                       </Badge>
                       {canNavigate && (
                         <ChevronRight

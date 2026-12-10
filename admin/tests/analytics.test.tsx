@@ -1231,14 +1231,15 @@ describe("learning analytics pages", () => {
     // >8 chapters defaults 只看需关注 to on, showing only chapters 1 and 2 + revealing link for 7 cleared chapters
     const toggle = await screen.findByRole("button", { name: "只看需关注（2）" });
     const starCard = screen.getByLabelText("过程星级与门槛督学");
+    expect(starCard.className).toContain("max-w-5xl");
     expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(within(starCard).getByText("第1章 主题1")).toBeVisible();
-    expect(within(starCard).getByText("第2章 主题2")).toBeVisible();
-    expect(within(starCard).queryByText("第8章 主题8")).not.toBeInTheDocument();
+    expect(within(starCard).getByText("主题1")).toBeVisible();
+    expect(within(starCard).getByText("主题2")).toBeVisible();
+    expect(within(starCard).queryByText("主题8")).not.toBeInTheDocument();
 
     await user.click(within(starCard).getByRole("button", { name: "另有 7 章全部达标" }));
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(within(starCard).getByText("第8章 主题8")).toBeVisible();
+    expect(within(starCard).getByText("主题8")).toBeVisible();
     expect(within(starCard).getByText("无门槛")).toBeVisible();
     expect(within(starCard).getByText("无必做")).toBeVisible();
 
@@ -1256,5 +1257,58 @@ describe("learning analytics pages", () => {
     expect(screen.getByText("二章卡住生")).toBeVisible();
     expect(screen.queryByText("限第 2 章")).not.toBeInTheDocument();
     expect(screen.getByLabelText("筛选章节")).toHaveAttribute("title", "全部章节");
+  });
+
+  it("strips duplicate chapter number prefixes in ChapterStarsSupervisionCard and supports initialDrill into matrix", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 1,
+          open_chapters: 1,
+          students: [
+            { id: 1, student_id: "20260001", name: "甲同学", enrolled: true },
+            { id: 2, student_id: "20260002", name: "乙同学", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "req-dup",
+              title: "变量课件",
+              chapter: "第 1 章 第一章：计算工具与计算思维",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "reading",
+              task_role: "required",
+              required: true,
+              chapter_threshold_stars: 2,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              in_progress: 0,
+              results: {
+                1: { completed: true, stars: 3, max_stars: 3 },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const { rerender } = render(<TaskDetailsPage classroomId={21} />);
+    const starCard = await screen.findByLabelText("过程星级与门槛督学");
+    expect(within(starCard).getByText("计算工具与计算思维")).toBeVisible();
+    expect(starCard.textContent).not.toContain("第 1 章 第一章");
+
+    const onConsume = vi.fn();
+    rerender(
+      <TaskDetailsPage
+        classroomId={21}
+        initialDrill={{ view: "matrix", studentScope: "lagging", query: "20260002" }}
+        onConsumeInitialDrill={onConsume}
+      />,
+    );
+    expect(await screen.findByText("乙同学")).toBeVisible();
+    expect(screen.queryByText("甲同学")).not.toBeInTheDocument();
+    expect(onConsume).toHaveBeenCalledTimes(1);
   });
 });

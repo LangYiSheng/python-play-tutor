@@ -24,7 +24,8 @@ it("applies the same inclusive dates to statistics and submissions and allows al
   }));
   const user = userEvent.setup();
   render(<Judge classroomId={1} canManage />);
-  await screen.findByText("没有匹配的提交");
+  await screen.findByText("近 7 天暂无服务器判题提交记录");
+  expect(screen.getByRole("combobox", { name: "统计日期范围" })).toHaveTextContent("统计时段：近 7 天");
   expect(screen.queryByRole("region", {name: "评测日期筛选"})).toBeNull();
   await user.click(screen.getByRole("button", {name: "更多筛选"}));
   expect(screen.getByRole("button", { name: "近七天" })).toHaveAttribute("aria-pressed", "true");
@@ -101,7 +102,7 @@ it("discards pending private detail and cancels its request when switching class
   await act(() => finish(response(detail)));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByText("print(input())")).not.toBeInTheDocument();
-  expect(await screen.findByText("没有匹配的提交")).toBeVisible();
+  expect(await screen.findByText("近 7 天暂无服务器判题提交记录")).toBeVisible();
 });
 
 it("shows request errors and supports a refresh", async () => {
@@ -113,7 +114,7 @@ it("shows request errors and supports a refresh", async () => {
   expect(within(screen.getByRole("region", { name: "评测服务状态" })).queryByRole("status")).not.toBeInTheDocument();
   fail = false;
   await user.click(screen.getByRole("button", { name: "刷新" }));
-  expect(await screen.findByText("没有匹配的提交")).toBeVisible();
+  expect(await screen.findByText("近 7 天暂无服务器判题提交记录")).toBeVisible();
 });
 
 it("loads the next page of submissions after ten results", async () => {
@@ -197,4 +198,28 @@ it("treats legacy queued and running statuses as pending instead of wrong-answer
   const runningDialog = await screen.findByRole("dialog");
   expect(await within(runningDialog).findByText("当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。")).toBeVisible();
   expect(within(runningDialog).getByText("排查提示").closest(".judge-advice")).toHaveAttribute("data-tone", "warn");
+});
+
+it("surfaces active date range in embedded Judge toolbar and offers one-click switch to all history from empty state", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    urls.push(url);
+    return response(url.includes("/service?") ? service : { items: [], total: 0 });
+  }));
+  const user = userEvent.setup();
+  render(<Judge classroomId={1} canManage={false} embedded />);
+
+  expect(await screen.findByText("近 7 天暂无服务器判题提交记录")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "统计日期范围" })).toHaveTextContent("统计时段：近 7 天");
+
+  // Embedded KPI CardTitle uses 24px override
+  const statusTitle = screen.getByText("连接正常").closest('[data-slot="card-title"]');
+  expect(statusTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+
+  // One-click switch to all time clears since/until query params
+  await user.click(screen.getByRole("button", { name: "切换为全部时间" }));
+  await waitFor(() => expect(urls.length).toBe(4));
+  expect(urls.slice(-2).every((url) => !url.includes("since=") && !url.includes("until="))).toBe(true);
+  expect(await screen.findByText("暂无服务器判题提交记录")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "统计日期范围" })).toHaveTextContent("统计时段：全部时间");
 });

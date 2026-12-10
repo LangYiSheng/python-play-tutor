@@ -85,10 +85,12 @@ import { StudentRecordSheet } from "./student-record-sheet";
 import { useCourseInsights } from "./use-course-insights";
 import {
   activityProgressSummary,
+  formatChapterLabel,
   formatSeconds,
   formatStarGlyphs,
   gradeLabel,
   isRequiredActivity,
+  normalizeChapterTitle,
   pct,
   resolveActivityRole,
   taskKindLabels,
@@ -211,12 +213,20 @@ export function matrixCellBadge(activity: ReportActivity, result?: ActivityStude
   );
 }
 
+export interface TaskDetailsInitialDrill {
+  view?: "overview" | "list" | "matrix";
+  studentScope?: "all" | "lagging" | "below_threshold" | "skipped_required";
+  query?: string;
+}
+
 export function TaskDetailsPage({
   courseId,
   classroomId,
   classroomName,
   archived = false,
   embedded = false,
+  initialDrill,
+  onConsumeInitialDrill,
   onExportReady,
 }: {
   courseId?: number;
@@ -224,6 +234,8 @@ export function TaskDetailsPage({
   classroomName?: string;
   archived?: boolean;
   embedded?: boolean;
+  initialDrill?: TaskDetailsInitialDrill | null;
+  onConsumeInitialDrill?: () => void;
   onExportReady?: (canExport: boolean) => void;
 }) {
   const report = useResource<ClassroomActivityReport>(
@@ -276,6 +288,21 @@ export function TaskDetailsPage({
   useEffect(() => {
     onExportReady?.(taskActivities.length > 0);
   }, [onExportReady, taskActivities.length]);
+
+  useEffect(() => {
+    if (!initialDrill) return;
+    setView(initialDrill.view ?? "matrix");
+    setStudentScope(initialDrill.studentScope ?? "all");
+    setQuery(initialDrill.query ?? "");
+    setChapterFilter("all");
+    setKindFilter("all");
+    setReqFilter("all");
+    setOpenFilter("all");
+    setStarChapterKey(null);
+    setListPage(1);
+    setMatrixPage(1);
+    onConsumeInitialDrill?.();
+  }, [initialDrill, onConsumeInitialDrill]);
 
   const chapterStarAnalytics = useMemo(
     () =>
@@ -847,7 +874,7 @@ export function TaskDetailsPage({
               <Card size="sm">
                 <CardHeader>
                   <CardDescription>本班在籍学生</CardDescription>
-                  <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+                  <CardTitle className="font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
                     {totalStudents} 人
                   </CardTitle>
                 </CardHeader>
@@ -859,10 +886,24 @@ export function TaskDetailsPage({
               <Card size="sm">
                 <CardHeader>
                   <CardDescription>章节与任务规模</CardDescription>
-                  <CardTitle className="font-sans text-xl font-semibold tabular-nums">
-                    {d.open_chapters !== undefined && d.total_chapters !== undefined
-                      ? `${d.open_chapters} / ${d.total_chapters} 章已开放`
-                      : `${taskActivities.filter((a) => a.opened).length} 项已开放`}
+                  <CardTitle className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
+                    {d.open_chapters !== undefined && d.total_chapters !== undefined ? (
+                      <>
+                        <span>
+                          {d.open_chapters} / {d.total_chapters}
+                        </span>
+                        <span className="text-xs font-normal tracking-normal text-muted-foreground">
+                          章已开放
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{taskActivities.filter((a) => a.opened).length}</span>
+                        <span className="text-xs font-normal tracking-normal text-muted-foreground">
+                          项已开放
+                        </span>
+                      </>
+                    )}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-xs text-muted-foreground">
@@ -874,9 +915,9 @@ export function TaskDetailsPage({
               <Card size="sm">
                 <CardHeader>
                   <CardDescription>开放必做整体完成率</CardDescription>
-                  <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
+                  <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
                     <span>{openReqExpected > 0 ? `${openReqPct}%` : "—"}</span>
-                    <span className="text-xs font-normal text-muted-foreground">
+                    <span className="text-xs font-normal tracking-normal text-muted-foreground">
                       {openReqExpected > 0
                         ? `${openReqCompleted}/${openReqExpected} 人次`
                         : "暂无已开放必做"}
@@ -891,9 +932,9 @@ export function TaskDetailsPage({
               <Card size="sm">
                 <CardHeader>
                   <CardDescription>学生督学状态</CardDescription>
-                  <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
+                  <CardTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-sans text-2xl leading-tight font-semibold tracking-tight tabular-nums group-data-[size=sm]/card:text-2xl">
                     <span>{allDoneStudents} 人全通</span>
-                    <span className="text-xs font-normal text-muted-foreground">
+                    <span className="text-xs font-normal tracking-normal text-muted-foreground">
                       进行中 {inProgressStudents} · 未开始 {notStartedStudents}
                     </span>
                   </CardTitle>
@@ -1022,7 +1063,7 @@ export function TaskDetailsPage({
                                         (ch) => String(ch.id) === compareChapter,
                                       );
                                       return found
-                                        ? `第 ${found.order} 章 · ${found.title}`
+                                        ? formatChapterLabel(found.title, found.order)
                                         : "对比章节筛选";
                                     })()
                               }
@@ -1033,7 +1074,7 @@ export function TaskDetailsPage({
                               <option value="all">全部已开放章节</option>
                               {compareChapterOptions.map((ch) => (
                                 <option key={ch.id} value={String(ch.id)}>
-                                  第 {ch.order} 章 · {ch.title}
+                                  {formatChapterLabel(ch.title, ch.order)}
                                 </option>
                               ))}
                             </SelectField>
@@ -1088,7 +1129,7 @@ export function TaskDetailsPage({
           <option value="all">全部章节</option>
           {chapterOptions.map((ch) => (
             <option key={ch} value={ch}>
-              {ch}
+              {normalizeChapterTitle(ch)}
             </option>
           ))}
         </SelectField>
@@ -1238,15 +1279,15 @@ export function TaskDetailsPage({
                             render={
                               <span
                                 tabIndex={0}
-                                title={a.chapter}
+                                title={normalizeChapterTitle(a.chapter)}
                                 className="line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               />
                             }
                           >
-                            {a.chapter}
+                            {normalizeChapterTitle(a.chapter)}
                           </TooltipTrigger>
                           <TooltipContent className="max-w-sm">
-                            <p className="leading-snug break-words">{a.chapter}</p>
+                            <p className="leading-snug break-words">{normalizeChapterTitle(a.chapter)}</p>
                           </TooltipContent>
                         </Tooltip>
                       </TableCell>
@@ -1256,7 +1297,7 @@ export function TaskDetailsPage({
                             render={
                               <button
                                 type="button"
-                                title={`${a.chapter} · ${a.title}`}
+                                title={`${normalizeChapterTitle(a.chapter)} · ${a.title}`}
                                 onClick={() => openTaskDrawer(a.id)}
                                 className="inline-flex max-w-full items-start gap-2 text-left font-medium text-foreground underline-offset-4 hover:underline"
                               />
@@ -1269,7 +1310,7 @@ export function TaskDetailsPage({
                           </TooltipTrigger>
                           <TooltipContent className="max-w-sm space-y-1">
                             <p className="font-medium leading-snug break-words">
-                              {a.chapter} · {a.title}
+                              {normalizeChapterTitle(a.chapter)} · {a.title}
                             </p>
                             <p className="text-[11px] text-muted-foreground">
                               {taskKindLabels[a.kind] ?? a.kind} · {roleLabel} ·{" "}
@@ -1503,7 +1544,7 @@ export function TaskDetailsPage({
                     {selectedActivity.opened ? "已开放" : "尚未开放"}
                   </Badge>
                   <span className="text-xs text-muted-foreground">
-                    {selectedActivity.chapter}
+                    {normalizeChapterTitle(selectedActivity.chapter)}
                   </span>
                 </div>
                 <SheetTitle>{selectedActivity.title}</SheetTitle>

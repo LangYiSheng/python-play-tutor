@@ -433,3 +433,81 @@ it('displays amendment_summary toast when editing a question in use by a Boss as
   ).toBeVisible();
   expect(put).toHaveBeenCalledTimes(1);
 });
+
+it('loads all chapter knowledge points without pager, pins selected KPs to top, filters by keyword, and softens boolean false selection', async () => {
+  const allPoints = Array.from({ length: 15 }, (_, idx) => ({
+    id: 100 + idx + 1,
+    chapter_id: 17,
+    title: idx === 12 ? '第13个关键知识点' : `章节知识点 ${idx + 1}`,
+    content: {},
+    owner_id: 1,
+  }));
+  const get = vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+    if (path.includes('/knowledge-points?')) {
+      return { page: 1, total: allPoints.length, items: allPoints };
+    }
+    if (path.includes('/knowledge-point-labels?')) {
+      return [allPoints[12]];
+    }
+    return [];
+  });
+
+  function BoolHost() {
+    const editor = useQuestionEditor(1, () => {});
+    return (
+      <>
+        <button
+          onClick={() =>
+            editor.edit({
+              ...question,
+              kind: 'boolean',
+              options: [],
+              answer: false,
+              chapter_ids: [17],
+              knowledge_point_ids: [113],
+            })
+          }
+        >
+          打开判断题
+        </button>
+        <QuestionDialog
+          editor={editor}
+          courseId={1}
+          course={{ data: { chapters: [{ id: 17, title: '第1章 基础', order_index: 1, owner_id: 1 }] } }}
+          materials={{ data: [] }}
+        />
+      </>
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<BoolHost />);
+  await user.click(screen.getByText('打开判断题'));
+
+  // Softened boolean "错误" selected styling
+  const falseBtn = screen.getByRole('button', { name: '错误' });
+  expect(falseBtn).toHaveAttribute('aria-pressed', 'true');
+  expect(falseBtn.className).toContain('bg-rose-50');
+  expect(falseBtn.className).toContain('text-rose-700');
+  expect(falseBtn.className).toContain('border-rose-300');
+  expect(falseBtn.className).not.toContain('bg-rose-600');
+
+  // Knowledge point picker fetches all KPs with size=100, has no pager, and pins selected #13 to top
+  const pinnedCheckbox = await screen.findByRole('checkbox', { name: '第13个关键知识点' });
+  expect(pinnedCheckbox).toBeChecked();
+  expect(get).toHaveBeenCalledWith(expect.stringContaining('size=100'), expect.any(AbortSignal));
+  expect(screen.queryByLabelText('每页条数')).not.toBeInTheDocument();
+
+  const checkboxes = screen.getAllByRole('checkbox').filter((el) => el.getAttribute('aria-label') !== '关联第1章 基础');
+  expect(checkboxes).toHaveLength(15);
+  expect(checkboxes[0]).toBeChecked();
+  expect(checkboxes[0]).toBe(pinnedCheckbox);
+
+  // Keyword search filters the list and can be cleared
+  const searchInput = screen.getByLabelText('搜索知识点');
+  await user.type(searchInput, '知识点 15');
+  expect(screen.getByRole('checkbox', { name: '章节知识点 15' })).toBeVisible();
+  expect(screen.queryByRole('checkbox', { name: '第13个关键知识点' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '清空知识点搜索' }));
+  expect(screen.getByRole('checkbox', { name: '第13个关键知识点' })).toBeVisible();
+});

@@ -949,31 +949,33 @@ export function MyVoicesDialog({
                     </p>
                     <p className="text-muted-foreground">{capabilities.clone_hint}</p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button
-                      size="xs"
-                      disabled={!capabilities.clone_supported || Boolean(busy)}
-                      title={!capabilities.clone_supported ? capabilities.clone_hint : undefined}
-                      onClick={() => {
-                        setError("");
-                        setEnrollTab(canRecord ? "record" : "upload");
-                        setView("enroll");
-                      }}
-                    >
-                      <Plus /> 复刻新声音
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={Boolean(busy)}
-                      onClick={() => {
-                        setError("");
-                        setView("bind");
-                      }}
-                    >
-                      <Link2 /> 绑定已有音色 ID
-                    </Button>
-                  </div>
+                  {voices.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="xs"
+                        disabled={!capabilities.clone_supported || Boolean(busy)}
+                        title={!capabilities.clone_supported ? capabilities.clone_hint : undefined}
+                        onClick={() => {
+                          setError("");
+                          setEnrollTab(canRecord ? "record" : "upload");
+                          setView("enroll");
+                        }}
+                      >
+                        <Plus /> 复刻新声音
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          setError("");
+                          setView("bind");
+                        }}
+                      >
+                        <Link2 /> 绑定已有音色 ID
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -982,13 +984,14 @@ export function MyVoicesDialog({
                   <p className="text-sm font-medium">还没有你的专属声音</p>
                   <p className="text-xs text-muted-foreground">
                     {capabilities?.clone_supported
-                      ? "点击「复刻新声音」录制或上传 15 秒干声，即可一键生成你的声音用于课程配音。"
+                      ? "点击「开始复刻我的声音」录制或上传 15 秒干声，即可一键生成你的声音用于课程配音。"
                       : "你可以点击「绑定已有音色 ID」把云平台复刻好的音色加入个人音色库。"}
                   </p>
-                  <div className="flex justify-center gap-2">
+                  <div className="flex flex-wrap justify-center gap-2">
                     {capabilities?.clone_supported && (
                       <Button
                         size="sm"
+                        disabled={Boolean(busy)}
                         onClick={() => {
                           setError("");
                           setEnrollTab(canRecord ? "record" : "upload");
@@ -1000,7 +1003,8 @@ export function MyVoicesDialog({
                     )}
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={capabilities?.clone_supported ? "outline" : "default"}
+                      disabled={Boolean(busy)}
                       onClick={() => {
                         setError("");
                         setView("bind");

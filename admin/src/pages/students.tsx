@@ -7,6 +7,7 @@ import {
   Archive,
   Check,
   CheckSquare,
+  Ellipsis,
   FileText,
   KeyRound,
   LoaderCircle,
@@ -40,6 +41,13 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   PageHeader,
   ErrorNotice,
@@ -594,7 +602,7 @@ export function Students({
                 <TableHead>累计过程星数</TableHead>
                 <TableHead>AI 提问数</TableHead>
                 {!archived || embedded ? (
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableHead className="w-[1%] whitespace-nowrap text-right">操作</TableHead>
                 ) : null}
               </TableRow>
             </TableHeader>
@@ -683,56 +691,61 @@ export function Students({
                       )}
                     </TableCell>
                     {!archived || embedded ? (
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap items-center justify-end gap-1">
+                      <TableCell className="w-[1%] whitespace-nowrap text-right">
+                        <div className="flex flex-nowrap items-center justify-end gap-1">
                           <Button
                             type="button"
                             variant="outline"
                             size="xs"
                             onClick={() => setRecordStudentId(s.id)}
                           >
-                            <FileText />
+                            <FileText aria-hidden="true" />
                             学习档案
                           </Button>
                           {!archived ? (
-                            <>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                aria-label={`重置${s.name}（${s.student_id}）的关卡状态`}
-                                onClick={() =>
-                                  openAction("reset-progress", [s.student_id])
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label={`更多操作 · ${s.name}（${s.student_id}）`}
+                                    title="更多操作"
+                                  />
                                 }
                               >
-                                <RotateCcw />
-                                重置进度
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                aria-label={`重置${s.name}（${s.student_id}）的密码`}
-                                onClick={() =>
-                                  openAction("reset-password", [s.student_id])
-                                }
-                              >
-                                <KeyRound />
-                                重置密码
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                size="xs"
-                                aria-label={`将${s.name}（${s.student_id}）移出班级`}
-                                onClick={() =>
-                                  openAction("remove", [s.student_id])
-                                }
-                              >
-                                <UserMinus />
-                                移出
-                              </Button>
-                            </>
+                                <Ellipsis aria-hidden="true" />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    openAction("reset-progress", [s.student_id])
+                                  }
+                                >
+                                  <RotateCcw aria-hidden="true" />
+                                  重置进度
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    openAction("reset-password", [s.student_id])
+                                  }
+                                >
+                                  <KeyRound aria-hidden="true" />
+                                  重置密码
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onClick={() =>
+                                    openAction("remove", [s.student_id])
+                                  }
+                                >
+                                  <UserMinus aria-hidden="true" />
+                                  移出班级
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
                           ) : null}
                         </div>
                       </TableCell>

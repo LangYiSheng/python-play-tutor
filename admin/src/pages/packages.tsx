@@ -1,7 +1,7 @@
 import { PaginatedRows } from "@/components/paginated-rows";
 import { ManagementTable } from "@/components/management-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -139,6 +139,16 @@ function OperationProgress({ operation }: { operation: Operation | null }) {
 }
 
 type PackageItem = AvailablePackages["items"][number];
+interface UnavailablePackageDetail {
+  name?: string;
+  directory?: string;
+  reason?: string;
+  error?: string;
+}
+type PackagesResponse = AvailablePackages & {
+  unavailable_items?: UnavailablePackageDetail[];
+  unavailable_details?: UnavailablePackageDetail[];
+};
 interface CleanupUnavailableResult {
   removed: number;
   directories: string[];
@@ -166,11 +176,16 @@ export function Packages({
   const [courseId, setCourseId] = useState("");
   const [courseName, setCourseName] = useState("");
   const base = `/teacher/courses/${courseId}`;
-  const available = useResource<AvailablePackages>("/teacher/course/packages", revision);
+  const available = useResource<PackagesResponse>("/teacher/course/packages", revision);
   const [deleting, setDeleting] = useState<AvailablePackages["items"][number] | null>(null);
   const [confirmingCleanup, setConfirmingCleanup] = useState(false);
+  const [unavailableOpen, setUnavailableOpen] = useState(false);
   const [packageSearch, setPackageSearch] = useState("");
   const packages = available.data?.items ?? [];
+  const unavailableDetails =
+    available.data?.unavailable_items ??
+    available.data?.unavailable_details ??
+    [];
   useEffect(() => {
     if (available.data) {
       onCountChange?.(available.data.items.length);
@@ -525,24 +540,72 @@ export function Packages({
             </div>
           )}
           {available.data && available.data.unavailable > 0 ? (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm text-muted-foreground">
-              <p className="flex items-center gap-2 tabular-nums">
-                <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                <span>另有 {available.data.unavailable} 个交换区目录未通过格式或清单校验，暂不可用。</span>
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-destructive hover:text-destructive"
-                disabled={busy || Boolean(preview)}
-                onClick={() => {
-                  setError(null);
-                  setConfirmingCleanup(true);
-                }}
-              >
-                <Trash2 aria-hidden="true" />
-                清理无效目录
-              </Button>
+            <div className="mt-4 space-y-2.5 border-t pt-3 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 tabular-nums">
+                  <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>另有 {available.data.unavailable} 个交换区目录未通过格式或清单校验，暂不可用。</span>
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={unavailableOpen}
+                    onClick={() => setUnavailableOpen((open) => !open)}
+                  >
+                    {unavailableOpen ? "收起详情" : "查看原因"}
+                    {unavailableOpen ? (
+                      <ChevronUp className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive hover:text-destructive"
+                    disabled={busy || Boolean(preview)}
+                    onClick={() => {
+                      setError(null);
+                      setConfirmingCleanup(true);
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    清理无效目录
+                  </Button>
+                </div>
+              </div>
+              {unavailableOpen && (
+                <div className="rounded-lg border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5 text-xs text-amber-950/90 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-100/90">
+                  {unavailableDetails.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {unavailableDetails.map((item, idx) => (
+                        <li
+                          key={item.directory || item.name || idx}
+                          className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
+                        >
+                          <span className="font-mono font-medium text-foreground">
+                            {item.name || item.directory || `未命名目录 #${idx + 1}`}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {item.reason || item.error || "未通过格式或清单校验"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="space-y-1">
+                      <p>
+                        检测到 {available.data.unavailable} 个交换区目录未通过课程包格式或清单校验，系统已自动跳过，不影响其他可用课程包。
+                      </p>
+                      <p className="text-muted-foreground">
+                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出过程中断残留临时目录、清单版本不兼容或媒体资源缺失。当前服务端列表仅返回汇总数量，可使用右侧「清理无效目录」移除无效目录，或检查服务器课程交换目录。
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : null}
         </>
@@ -649,7 +712,58 @@ export function Packages({
             />
           )}
           {available.data?.unavailable ? (
-            <p className="hint mt-3">有 {available.data.unavailable} 份课程包暂不可用。</p>
+            <div className="mt-4 rounded-lg border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5 text-sm dark:border-amber-900/60 dark:bg-amber-950/20">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-amber-950 dark:text-amber-100">
+                  <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>有 {available.data.unavailable} 份课程包暂不可用。</span>
+                </p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-expanded={unavailableOpen}
+                  onClick={() => setUnavailableOpen((open) => !open)}
+                >
+                  {unavailableOpen ? "收起详情" : "查看原因"}
+                  {unavailableOpen ? (
+                    <ChevronUp className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="size-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+              </div>
+              {unavailableOpen && (
+                <div className="mt-2.5 space-y-2 border-t border-amber-200/70 pt-2.5 text-xs text-amber-950/90 dark:border-amber-900/50 dark:text-amber-100/90">
+                  {unavailableDetails.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {unavailableDetails.map((item, idx) => (
+                        <li
+                          key={item.directory || item.name || idx}
+                          className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-background/80 px-2.5 py-1.5"
+                        >
+                          <span className="font-mono font-medium text-foreground">
+                            {item.name || item.directory || `未命名课程包 #${idx + 1}`}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {item.reason || item.error || "未通过格式或清单校验"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="space-y-1">
+                      <p>
+                        当前交换目录中有 {available.data.unavailable} 个目录未通过格式或清单校验，系统已自动跳过，不影响其他可用课程包。
+                      </p>
+                      <p className="text-muted-foreground">
+                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出中断残留目录、版本不兼容或媒体文件缺失。当前服务端列表仅返回汇总数量，如需核对或清理请联系管理员在「平台管理台 → 课程与班级 → 课程包管理」中处理。
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ) : null}
         </>
       )}

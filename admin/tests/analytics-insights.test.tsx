@@ -564,4 +564,136 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
       screen.getByText("覆盖 30 名学生 · 门槛 0/6★ · 均星 4★ · 已解锁考核 0/30 人"),
     ).toBeVisible();
   });
+
+  it("unifies assistant question metric with message footnote, renders Top 5 attention students with matrix jump, and enlarges KPI numbers", async () => {
+    const onOpenAttention = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            assistant: { learning: { sessions: 2, messages: 4 }, practice: { sessions: 1, messages: 2 } },
+            assistant_questions: { learning: 2, practice: 1, total: 3 },
+            assistant_hotspots: [
+              {
+                key: "material:1",
+                kind: "material",
+                title: "第一章讲义",
+                chapter_title: "第一章 变量",
+                learners: 2,
+                sessions: 2,
+                messages: 4,
+                questions: 2,
+              },
+            ],
+            attention_students: {
+              total: 6,
+              not_started: 2,
+              below_threshold: 2,
+              lagging: 2,
+              items: [
+                {
+                  user_id: 201,
+                  student_id: "2026011",
+                  name: "赵未开",
+                  classroom_id: 11,
+                  classroom_name: "计科一班",
+                  reason: "not_started",
+                  required_completed: 0,
+                  required_total: 3,
+                  below_threshold_chapters: 1,
+                  open_chapters: 1,
+                },
+                {
+                  user_id: 202,
+                  student_id: "2026012",
+                  name: "钱未达",
+                  classroom_id: 12,
+                  classroom_name: "计科二班",
+                  reason: "below_threshold",
+                  required_completed: 1,
+                  required_total: 3,
+                  below_threshold_chapters: 1,
+                  open_chapters: 1,
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <InsightsPage
+        courseId={9}
+        courseName="Python 程序设计"
+        onNavigateAnalytics={vi.fn()}
+        onOpenAttentionStudents={onOpenAttention}
+      />,
+    );
+
+    // Unified student question count as primary KPI + total messages note
+    expect(await screen.findByText(/条学生提问 · 3 次会话/)).toBeVisible();
+    expect(screen.getByText("含助教回复共 6 条消息")).toBeVisible();
+    expect(screen.getByText("2 条提问")).toBeVisible();
+
+    // KPI CardTitle overrides Card size="sm" text-sm shrink with 24px text-2xl
+    const coverageTitle = screen.getByText("75%").closest('[data-slot="card-title"]');
+    expect(coverageTitle?.className).toContain("group-data-[size=sm]/card:text-2xl");
+    expect(coverageTitle?.className).toContain("tracking-tight");
+
+    // Attention students card renders Top 5 breakdown, overflow note, and drills to student matrix
+    expect(screen.getByText("需关注学生")).toBeVisible();
+    expect(screen.getByText("共 6 人")).toBeVisible();
+    expect(screen.getByText("赵未开")).toBeVisible();
+    expect(screen.getByText("钱未达")).toBeVisible();
+    expect(screen.getByText(/另有 4 名需关注学生/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /前往学生矩阵/ }));
+    expect(onOpenAttention).toHaveBeenCalledWith({
+      classroomId: 11,
+      studentScope: "lagging",
+    });
+
+    await user.click(screen.getByRole("button", { name: /钱未达/ }));
+    expect(onOpenAttention).toHaveBeenCalledWith({
+      classroomId: 12,
+      studentScope: "below_threshold",
+      query: "2026012",
+    });
+  });
+
+  it("renders positive empty state on attention card when all students are on track and empty state when no classrooms", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            attention_students: { total: 0, not_started: 0, below_threshold: 0, lagging: 0, items: [] },
+          }),
+        ),
+      ),
+    );
+    const { unmount } = render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    expect(await screen.findByText("全部跟上")).toBeVisible();
+    expect(screen.getByText(/全部在籍学生均已跟上已开放章节进度/)).toBeVisible();
+    unmount();
+
+    clearCourseInsightsCache();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makeOverview({
+            totals: { classrooms: 0, students: 0, chapters: 1, materials: 1, points: 1, questions: 1 },
+            classrooms: [],
+            attention_students: { total: 0, not_started: 0, below_threshold: 0, lagging: 0, items: [] },
+          }),
+        ),
+      ),
+    );
+    render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    expect(await screen.findByText(/当前范围暂无教学班级/)).toBeVisible();
+  });
 });

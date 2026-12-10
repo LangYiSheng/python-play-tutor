@@ -158,7 +158,7 @@ export function NarrationSourceInspector({
           <Textarea
             id="digest-topic"
             rows={2}
-            className="min-h-0 resize-y bg-background text-xs leading-relaxed"
+            className="min-h-[3.25rem] resize-y bg-background text-xs leading-relaxed"
             value={topic}
             maxLength={200}
             placeholder="一句话概括本页重点"

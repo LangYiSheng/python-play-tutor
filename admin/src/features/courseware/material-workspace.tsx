@@ -99,7 +99,7 @@ export function MaterialWorkspace({
   onOpenChapterKps?: () => void;
   taskRevision?: number;
   onPreview: (m: Material) => void;
-  onListen: (m: Material) => void;
+  onListen: (m: Material, pageNo?: number | null) => void;
   onOpenVideo?: (materialId: number) => void;
   onEdit: (m: Material) => void;
   onDelete: (m: Material) => void;
@@ -113,6 +113,7 @@ export function MaterialWorkspace({
   const [tourOpen, setTourOpen] = useState(false);
 
   const [slidePages, setSlidePages] = useState<NarrationPage[] | null>(null);
+  const [currentPageNo, setCurrentPageNo] = useState<number | null>(null);
   const [insertedPages, setInsertedPages] = useState<InsertedPageItem[]>([]);
   const [insertedTotalPages, setInsertedTotalPages] = useState(0);
   const [insertedLoading, setInsertedLoading] = useState(false);
@@ -267,7 +268,12 @@ export function MaterialWorkspace({
         </Button>
       )}
       {readyNarratable && (
-        <Button size="xs" variant="outline" disabled={busy} onClick={() => onListen(material)}>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onListen(material, currentPageNo)}
+        >
           <Headphones /> 试听配音
         </Button>
       )}
@@ -431,6 +437,7 @@ export function MaterialWorkspace({
             questionCount: insertedQuestionCount,
           }}
           onPagesLoaded={setSlidePages}
+          onPageChange={setCurrentPageNo}
           expandVoiceSettingsToken={expandVoiceToken}
           onOpenKnowledgeTab={onOpenChapterKps}
           onKnowledgeUpdated={onKnowledgeUpdated}
@@ -448,7 +455,7 @@ export function MaterialWorkspace({
             canRetry,
             materialStatus: material.status,
             onPreview: () => onPreview(material),
-            onListen: () => onListen(material),
+            onListen: (pageNo) => onListen(material, pageNo ?? currentPageNo),
             onOpenVideoManager: onOpenVideo ? () => onOpenVideo(material.id) : undefined,
             onExtractKnowledge,
             onEditMaterial: () => onEdit(material),
@@ -564,6 +571,7 @@ export function MaterialWorkspace({
               onOpenInserted={handleOpenInsertedTab}
               onOpenInsertedPage={handleOpenInsertedPage}
               onPagesLoaded={setSlidePages}
+              onPageChange={setCurrentPageNo}
               expandVoiceSettingsToken={expandVoiceToken}
               onOpenKnowledgeTab={() => handleSelectTab("knowledge")}
               onKnowledgeUpdated={onKnowledgeUpdated}
@@ -584,6 +592,7 @@ export function MaterialWorkspace({
               slidePages={slidePages ?? []}
               materialPoints={materialPoints}
               items={insertedPages}
+              currentPageNo={currentPageNo}
               loading={insertedLoading}
               error={insertedError}
               selectedPageId={selectedInsertedId}
