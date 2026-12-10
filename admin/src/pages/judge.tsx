@@ -122,14 +122,14 @@ function Status({ value }: { value: string }) {
   return <span className={`judge-status ${tone}`}>{statuses[value] ?? value}</span>;
 }
 
-type JudgeProps = { classroomId?: number; canManage: boolean };
+type JudgeProps = { classroomId?: number; canManage: boolean; embedded?: boolean };
 
 export function Judge(props: JudgeProps) {
   // A different class unmounts the entire page, including open private evidence.
   return <JudgePage key={props.classroomId ?? "global"} {...props} canManage={props.canManage && props.classroomId === undefined} />;
 }
 
-function JudgePage({ classroomId, canManage }: JudgeProps) {
+function JudgePage({ classroomId, canManage, embedded = false }: JudgeProps) {
   const [moreFilters, setMoreFilters] = useState(false);
   const [draftDates, setDraftDates] = useState<JudgeDates>(() => recentJudgeDates(7));
   const [dateQuery, setDateQuery] = useState(() => judgeDateQuery(recentJudgeDates(7)));
@@ -197,16 +197,32 @@ function JudgePage({ classroomId, canManage }: JudgeProps) {
   const updatedAt = service.updatedAt || submissions.updatedAt;
   const isRefreshing = (service.refreshing || submissions.refreshing) && Boolean(state || submissions.data);
 
-  return <>
-    <PageHeader title="评测管理">
+  const liveToolbar = (
+    <>
       {updatedAt && <span className="judge-live-meta" aria-live="polite">
         <span className="judge-live-dot" aria-hidden="true" />
         上次更新 {updatedAt}
       </span>}
-      <Button variant="outline" onClick={() => { service.reload(); submissions.reload(); }}>
+      <Button
+        variant="outline"
+        size={embedded ? "sm" : "default"}
+        onClick={() => { service.reload(); submissions.reload(); }}
+      >
         <RefreshCw className={isRefreshing ? "animate-spin" : ""} />刷新
       </Button>
-    </PageHeader>
+    </>
+  );
+
+  return <>
+    {!embedded ? (
+      <PageHeader title="评测管理">
+        {liveToolbar}
+      </PageHeader>
+    ) : (
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {liveToolbar}
+      </div>
+    )}
     <ErrorNotice message={sharedLoadError} />
     <ErrorNotice message={control === null ? error : ""} />
     <section className="surface judge-service" aria-label="评测服务状态">

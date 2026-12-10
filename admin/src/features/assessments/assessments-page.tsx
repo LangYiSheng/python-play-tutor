@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Loader2, Sparkles } from "lucide-react";
+import { Database, Download, FileSpreadsheet, Layers, ListTodo, Loader2, Sparkles } from "lucide-react";
 import { Empty, ErrorNotice, PageHeader } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -250,7 +250,11 @@ export function AssessmentsPage({
       >
         {(outstanding.length > 0 || studioJobs.error) && (
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setJobsVisible(true)}>
-            {activeCount > 0 && <Loader2 className="animate-spin" />}
+            {activeCount > 0 ? (
+              <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            ) : (
+              <ListTodo aria-hidden="true" />
+            )}
             AI 出题任务（{activeCount === outstanding.length && activeCount ? `${activeCount} 进行中` : outstanding.length}）
           </Button>
         )}
@@ -258,7 +262,12 @@ export function AssessmentsPage({
 
       <Dialog open={jobsVisible} onOpenChange={setJobsVisible}>
         <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto" aria-describedby={undefined}>
-          <DialogHeader><DialogTitle>AI 创作任务</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ListTodo className="size-4 text-primary" aria-hidden="true" />
+              AI 创作任务
+            </DialogTitle>
+          </DialogHeader>
           <ErrorNotice message={studioJobs.error} />
           {outstanding.length > 0
             ? <StudioJobList jobs={outstanding} courseId={courseId} refresh={studioJobs.refresh} />
@@ -268,9 +277,18 @@ export function AssessmentsPage({
 
       <Tabs value={route.tab} onValueChange={switchTab} className="space-y-4">
         <TabsList variant="line">
-          <TabsTrigger value="bank">智能题库</TabsTrigger>
-          <TabsTrigger value="exams">课程组卷</TabsTrigger>
-          <TabsTrigger value="assembly">活动组卷</TabsTrigger>
+          <TabsTrigger value="bank">
+            <Database aria-hidden="true" />
+            智能题库
+          </TabsTrigger>
+          <TabsTrigger value="exams">
+            <FileSpreadsheet aria-hidden="true" />
+            课程组卷
+          </TabsTrigger>
+          <TabsTrigger value="assembly">
+            <Layers aria-hidden="true" />
+            活动组卷
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="bank">
@@ -290,10 +308,10 @@ export function AssessmentsPage({
             toolbarExtra={
               <>
                 <Button type="button" variant="outline" onClick={() => setAiOpen(true)}>
-                  <Sparkles /> AI 智能出题
+                  <Sparkles aria-hidden="true" /> AI 智能出题
                 </Button>
                 <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
-                  <Download /> 导出试题
+                  <Download aria-hidden="true" /> 导出试题
                 </Button>
               </>
             }
@@ -335,6 +353,19 @@ export function AssessmentsPage({
                 params.delete("question");
               }, "push");
             }}
+            onEditDraftQuestion={(questionId, targetChapterId) => {
+              updateSearch((params) => {
+                params.set("tab", "bank");
+                if (targetChapterId > 0) params.set("chapter", String(targetChapterId));
+                else params.delete("chapter");
+                params.set("question", questionId);
+                params.delete("category");
+                params.delete("point");
+                params.delete("pointName");
+                params.delete("status");
+                params.delete("reviewable");
+              }, "push");
+            }}
           />
         </TabsContent>
       </Tabs>
@@ -342,6 +373,7 @@ export function AssessmentsPage({
       <AiGenerateDialog
         open={aiOpen}
         courseId={courseId}
+        initialChapterId={route.chapter}
         onOpenChange={setAiOpen}
         onSubmitted={() => {
           studioJobs.refresh();

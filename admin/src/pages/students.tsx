@@ -60,9 +60,11 @@ interface ClassroomChapterOption {
 export function Students({
   classroomId,
   archived = false,
+  embedded = false,
 }: {
   classroomId: number;
   archived?: boolean;
+  embedded?: boolean;
 }) {
   const base = `/teacher/classrooms/${classroomId}/students`;
   const list = useResource<Student[]>(base);
@@ -237,20 +239,22 @@ export function Students({
 
   return (
     <>
-      <PageHeader title="学生管理">
-        {!archived ? (
-          <>
-            <Button variant="outline" onClick={() => setImporting(true)}>
-              <Upload />
-              导入学生
-            </Button>
-            <Button onClick={() => setAdding(true)}>
-              <UserPlus />
-              添加学生
-            </Button>
-          </>
-        ) : null}
-      </PageHeader>
+      {!embedded && (
+        <PageHeader title="学生名单">
+          {!archived ? (
+            <>
+              <Button variant="outline" onClick={() => setImporting(true)}>
+                <Upload />
+                导入学生
+              </Button>
+              <Button onClick={() => setAdding(true)}>
+                <UserPlus />
+                添加学生
+              </Button>
+            </>
+          ) : null}
+        </PageHeader>
+      )}
       {archived ? (
         <div
           role="status"
@@ -317,7 +321,21 @@ export function Students({
         >
           <RefreshCw />
         </Button>
-        <span id="students-columns-0" className="ml-auto" />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span id="students-columns-0" />
+          {embedded && !archived ? (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
+                <Upload />
+                导入学生
+              </Button>
+              <Button size="sm" onClick={() => setAdding(true)}>
+                <UserPlus />
+                添加学生
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
       {!archived && selected.length > 0 ? (
         <div className="selection-bar mb-3 rounded-lg border">
@@ -377,7 +395,10 @@ export function Students({
             }}
             action={
               !archived ? (
-                <Button onClick={() => setImporting(true)}>导入学生名册</Button>
+                <Button onClick={() => setImporting(true)}>
+                  <Upload />
+                  导入学生名单
+                </Button>
               ) : undefined
             }
           />

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { cn } from "cn";
 import {
   closestCenter,
   DndContext,
@@ -22,15 +23,28 @@ import { Button } from "@/components/ui/button";
 import { api, errorMessage, scoped } from "@/lib/api";
 import type { Activity } from "@/lib/types";
 
+export function formatActivityConciseMeta(activity: Activity): string {
+  if (activity.kind === "assessment") {
+    return `${activity.question_ids.length} 题`;
+  }
+  const isProgramming = activity.practice_kind === "programming";
+  if (!isProgramming && activity.practice_rules) {
+    return `按知识点 · ${activity.practice_rules.goals.length} 个知识点`;
+  }
+  return `${activity.question_ids.length} 题`;
+}
+
 function ActivityRow({
   item,
   disabled,
   sortable,
+  rowClassName,
   children,
 }: {
   item: Activity;
   disabled: boolean;
   sortable: boolean;
+  rowClassName?: string;
   children: ReactNode;
 }) {
   const drag = useSortable({ id: item.id, disabled: disabled || !sortable });
@@ -39,7 +53,7 @@ function ActivityRow({
       ref={drag.setNodeRef}
       style={{ transform: CSS.Transform.toString(drag.transform), transition: drag.transition }}
       data-dragging={drag.isDragging || undefined}
-      className="task-row"
+      className={cn(rowClassName ?? "task-row")}
     >
       {sortable ? (
         <Button
@@ -49,14 +63,14 @@ function ActivityRow({
           type="button"
           size="icon-sm"
           variant="ghost"
-          className="task-row-grip touch-none cursor-grab text-muted-foreground active:cursor-grabbing"
+          className="task-row-grip shrink-0 touch-none cursor-grab text-muted-foreground active:cursor-grabbing"
           disabled={disabled}
           aria-label={`拖动排序：${item.title}`}
         >
           <GripVertical />
         </Button>
       ) : (
-        <span aria-hidden="true" />
+        <span className="shrink-0" aria-hidden="true" />
       )}
       {children}
     </li>
@@ -70,6 +84,8 @@ export function SortableActivities({
   chapterId,
   reload,
   renderRow,
+  listClassName,
+  rowClassName,
 }: {
   items: Activity[];
   allItems?: Activity[];
@@ -77,6 +93,8 @@ export function SortableActivities({
   chapterId: number;
   reload: () => void;
   renderRow: (item: Activity) => ReactNode;
+  listClassName?: string;
+  rowClassName?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -134,13 +152,14 @@ export function SortableActivities({
           items={visible.map((item) => item.id)}
           strategy={verticalListSortingStrategy}
         >
-          <ul className="task-rows">
+          <ul className={cn(listClassName ?? "task-rows")}>
             {visible.map((item) => (
               <ActivityRow
                 key={item.id}
                 item={item}
                 disabled={busy}
                 sortable={visible.length > 1}
+                rowClassName={rowClassName}
               >
                 {renderRow(item)}
               </ActivityRow>

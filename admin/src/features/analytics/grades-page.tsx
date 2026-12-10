@@ -122,11 +122,13 @@ export function GradesPage({
   classroomName,
   archived = false,
   onOpenJudge,
+  embedded = false,
 }: {
   classroomId: number;
   classroomName?: string;
   archived?: boolean;
   onOpenJudge?: () => void;
+  embedded?: boolean;
 }) {
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=true`,
@@ -438,7 +440,7 @@ export function GradesPage({
     [filteredStudents, safePage, size],
   );
 
-  if (!d) return report.loading ? <DashboardSkeleton /> : <ErrorNotice message={report.error} />;
+  if (!d) return report.loading ? <DashboardSkeleton withHeader={!embedded} /> : <ErrorNotice message={report.error} />;
 
   const {
     activeExam,
@@ -499,71 +501,81 @@ export function GradesPage({
     ? `按「${selectedSortExam.title}」从高到低`
     : (sortLabelMap[sortBy] ?? "成绩排序");
 
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {d.activities.length > 0 && d.students.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            disabled={exporting}
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={exporting}
+                aria-busy={exporting}
+              />
+            }
+          >
+            {exporting ? (
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Download />
+            )}
+            {exporting ? "导出中…" : "导出成绩"}
+            <ChevronDown data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>导出本班全部成绩</DropdownMenuLabel>
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={() => void handleExport("xlsx")}
+              >
+                <FileSpreadsheet />
+                <div className="flex flex-col">
+                  <span>导出 Excel 成绩表 (.xlsx)</span>
+                  <span className="text-xs text-muted-foreground">
+                    含全班成绩单与测验统计汇总
+                  </span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={() => void handleExport("csv")}
+              >
+                <FileText />
+                <span>导出 CSV 成绩单 (.csv)</span>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={report.reload}
+        disabled={report.loading}
+      >
+        <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+        刷新
+      </Button>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="学生成绩"
-        description="汇总本班章节测验交卷情况、待补答/判卷状态、分数段分布与学生个人成绩档案。"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {d.activities.length > 0 && d.students.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                disabled={exporting}
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={exporting}
-                    aria-busy={exporting}
-                  />
-                }
-              >
-                {exporting ? (
-                  <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <Download />
-                )}
-                {exporting ? "导出中…" : "导出成绩"}
-                <ChevronDown data-icon="inline-end" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-56">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>导出本班全部成绩</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    disabled={exporting}
-                    onClick={() => void handleExport("xlsx")}
-                  >
-                    <FileSpreadsheet />
-                    <div className="flex flex-col">
-                      <span>导出 Excel 成绩表 (.xlsx)</span>
-                      <span className="text-xs text-muted-foreground">
-                        含全班成绩单与测验统计汇总
-                      </span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={exporting}
-                    onClick={() => void handleExport("csv")}
-                  >
-                    <FileText />
-                    <span>导出 CSV 成绩单 (.csv)</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={report.reload}
-            disabled={report.loading}
-          >
-            <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-            刷新
-          </Button>
+      {!embedded ? (
+        <PageHeader
+          title="学生成绩"
+          description="汇总本班章节测验交卷情况、待补答/判卷状态、分数段分布与学生个人成绩档案。"
+        >
+          {headerActions}
+        </PageHeader>
+      ) : (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {headerActions}
         </div>
-      </PageHeader>
+      )}
 
       {archived && (
         <div

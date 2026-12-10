@@ -4,18 +4,30 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  CheckSquare,
+  ClipboardCheck,
   ClipboardList,
   Code2,
   ExternalLink,
   FileCheck2,
+  Info,
+  LoaderCircle,
+  Plus,
   RefreshCw,
+  Save,
+  Send,
+  SlidersHorizontal,
   Sparkles,
+  Square,
+  Wand2,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { TableSkeleton } from "@/components/skeletons";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -45,6 +57,7 @@ import {
 } from "./activity-assembly-preview-list";
 import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
+import { AiGenerateDialog } from "./ai-generate-dialog";
 import {
   clearAssemblyDraftStorage,
   flushAssemblyDraft,
@@ -180,13 +193,14 @@ function mapCodingDifficulty(difficulty: ActivityDifficultyFilter): CodingExerci
   return difficulty === "all" ? "balanced" : difficulty;
 }
 
-interface ActivityAssemblyTabProps {
+export interface ActivityAssemblyTabProps {
   courseId: number;
   revision: number;
   initialChapterId?: number;
   initialCategory?: ActivityAssemblyCategory;
   onJobSubmitted: () => void;
   onOpenDraftBank: () => void;
+  onEditDraftQuestion?: (questionId: string, chapterId: number) => void;
 }
 
 export function ActivityAssemblyTab(props: ActivityAssemblyTabProps) {
@@ -200,6 +214,7 @@ function ActivityAssemblyInner({
   initialCategory,
   onJobSubmitted,
   onOpenDraftBank,
+  onEditDraftQuestion,
 }: ActivityAssemblyTabProps) {
   const [initialDraft] = useState(() =>
     loadInitialAssemblyDraft(courseId, initialChapterId, initialCategory),
@@ -258,6 +273,7 @@ function ActivityAssemblyInner({
   const [persistEnabled, setPersistEnabled] = useState(Boolean(initialDraft));
   const [swapTarget, setSwapTarget] = useState<ActivityPreviewQuestion | null>(null);
   const [draftReviewOpen, setDraftReviewOpen] = useState(false);
+  const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "preview" | "fill_objective" | "fill_coding" | "save_draft" | "save_publish">("");
   const [error, setError] = useState("");
   const [createdBanner, setCreatedBanner] = useState<{ title: string; published: boolean } | null>(null);
@@ -1145,14 +1161,21 @@ function ActivityAssemblyInner({
     );
   }
 
+  const activeCategoryTitle =
+    CATEGORY_CARDS.find((c) => c.key === category)?.title ?? "当前活动";
+
   return (
     <div className="space-y-6">
       <section className="space-y-5" aria-label="活动组卷工作台">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <div>
-            <h2 className="text-lg font-semibold">快速组装学习活动</h2>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold">快速组装学习活动</h2>
+              <Badge variant="secondary" className="tabular-nums">
+                步骤 {step} / 2
+              </Badge>
+            </div>
             <p className="text-xs text-muted-foreground">
-              步骤 {step} / 2 ·{" "}
               {step === 1
                 ? "选择章节、活动类型与题量配比"
                 : mode === "fixed"
@@ -1171,7 +1194,8 @@ function ActivityAssemblyInner({
               </span>
             )}
             <ButtonLink variant="outline" size="sm" href={activitiesHref}>
-              前往学习任务 <ExternalLink />
+              <ExternalLink aria-hidden="true" />
+              前往学习任务
             </ButtonLink>
           </div>
         </header>
@@ -1179,554 +1203,643 @@ function ActivityAssemblyInner({
         <ErrorNotice message={error || inventoryError} />
 
         {createdBanner && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 p-3 text-sm">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 size={16} aria-hidden="true" />
-              <span>
+          <Alert variant="success" role="status">
+            <CheckCircle2 aria-hidden="true" />
+            <div className="col-start-2 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm">
                 活动「<strong>{createdBanner.title}</strong>」
                 {createdBanner.published ? "已发布到本章学习任务。" : "已保存为草稿。"}
-              </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ButtonLink size="sm" href={activitiesHref}>
+                  <ExternalLink aria-hidden="true" />
+                  前往学习任务查看
+                </ButtonLink>
+                <Button type="button" size="sm" variant="outline" onClick={resetForNext}>
+                  <Plus aria-hidden="true" />
+                  继续组建下一个活动
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <ButtonLink size="sm" href={activitiesHref}>
-                前往学习任务查看
-              </ButtonLink>
-              <Button type="button" size="sm" variant="outline" onClick={resetForNext}>
-                继续组建下一个活动
-              </Button>
-            </div>
-          </div>
+          </Alert>
         )}
 
         {step === 1 ? (
-          <div className="space-y-5">
-            {/* Row 1: 目标章节、活动名称、发布选项 */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="field">
-                <Label htmlFor="assembly-chapter">目标章节</Label>
-                <SelectField
-                  id="assembly-chapter"
-                  value={String(chapterId)}
-                  onValueChange={(v) => handleChapterChange(Number(v))}
-                >
-                  {chapters.map((ch) => (
-                    <option key={ch.id} value={String(ch.id)}>
-                      第 {ch.order_index} 章 · {ch.title}
-                    </option>
-                  ))}
-                </SelectField>
-              </div>
-              <div className="field">
-                <Label htmlFor="assembly-title">活动名称</Label>
-                <Input
-                  id="assembly-title"
-                  maxLength={200}
-                  value={effectiveTitle}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setTitleEdited(true);
-                    setPersistEnabled(true);
-                  }}
-                />
-              </div>
-              <div className="field">
-                <Label htmlFor="assembly-publish">默认发布状态</Label>
-                <SelectField
-                  id="assembly-publish"
-                  value={publishNow ? "published" : "draft"}
-                  onValueChange={(v) => {
-                    setPublishNow(v === "published");
-                    setPersistEnabled(true);
-                  }}
-                >
-                  <option value="published">立即发布</option>
-                  <option value="draft">保存为草稿</option>
-                </SelectField>
-              </div>
-            </div>
-
-            {category !== "assessment" && (
-              <div className="flex flex-wrap items-center gap-4 text-sm">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <Checkbox
-                    checked={required}
-                    onCheckedChange={(checked: boolean) => {
-                      setRequired(checked);
-                      setPersistEnabled(true);
-                    }}
-                  />
-                  <span>必做练习</span>
-                </label>
-                <span className="text-xs text-muted-foreground">
-                  勾选后计入本章必做任务与星级门槛；取消勾选则作为选做练习（额外 +3★ 可补位）。
-                </span>
-              </div>
-            )}
-
-            {/* Row 2: 活动类型卡片 */}
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold">活动类型</h3>
-              <div className="grid gap-3 sm:grid-cols-3">
-                {CATEGORY_CARDS.map((card) => {
-                  const Icon = card.icon;
-                  const active = category === card.key;
-                  return (
-                    <button
-                      key={card.key}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleCategoryChange(card.key)}
-                      className={`flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors motion-reduce:transition-none ${
-                        active
-                          ? "border-primary bg-accent/60"
-                          : "border-border hover:bg-muted/40"
-                      }`}
+          <div className="space-y-4">
+            <Card size="sm">
+              <CardHeader className="border-b">
+                <CardTitle>基础配置与活动类型</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {/* Row 1: 目标章节、活动名称、发布选项 */}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="field !mb-0">
+                    <Label htmlFor="assembly-chapter">目标章节</Label>
+                    <SelectField
+                      id="assembly-chapter"
+                      value={String(chapterId)}
+                      onValueChange={(v) => handleChapterChange(Number(v))}
                     >
-                      <div className="flex items-center gap-2 font-medium text-sm">
-                        <Icon size={16} aria-hidden="true" />
-                        <span>{card.title}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">
-                        {card.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Row 3: 练习出题方式 */}
-            {category === "objective_practice" && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold">出题方式</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    aria-pressed={mode === "goals"}
-                    onClick={() => handleModeChange("goals")}
-                    className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
-                      mode === "goals"
-                        ? "border-primary bg-accent/60"
-                        : "border-border hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="font-medium">知识点练习</div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      按知识点设定每轮出题数，支持答错同页巩固与薄弱点补星，并检测跨知识点题库充足性。
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === "fixed"}
-                    onClick={() => handleModeChange("fixed")}
-                    className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
-                      mode === "fixed"
-                        ? "border-primary bg-accent/60"
-                        : "border-border hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="font-medium">固定题单</div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      按题型配比从题库均衡抽取固定题目列表，允许学生整轮重刷取最高星，支持逐题预览、换题与调序。
-                    </p>
-                  </button>
+                      {chapters.map((ch) => (
+                        <option key={ch.id} value={String(ch.id)}>
+                          第 {ch.order_index} 章 · {ch.title}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
+                  <div className="field !mb-0">
+                    <Label htmlFor="assembly-title">活动名称</Label>
+                    <Input
+                      id="assembly-title"
+                      maxLength={200}
+                      value={effectiveTitle}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setTitleEdited(true);
+                        setPersistEnabled(true);
+                      }}
+                    />
+                  </div>
+                  <div className="field !mb-0">
+                    <Label htmlFor="assembly-publish">默认发布状态</Label>
+                    <SelectField
+                      id="assembly-publish"
+                      value={publishNow ? "published" : "draft"}
+                      onValueChange={(v) => {
+                        setPublishNow(v === "published");
+                        setPersistEnabled(true);
+                      }}
+                    >
+                      <option value="published">立即发布</option>
+                      <option value="draft">保存为草稿</option>
+                    </SelectField>
+                  </div>
                 </div>
-              </div>
-            )}
-            {category === "programming_practice" && (
-              <p className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                出题方式：固定题单（编程题练习不支持按知识点规则出题，按公开样例通过率计星，不涉及隐藏用例）。
-              </p>
+
+                {category !== "assessment" && (
+                  <div className="flex flex-wrap items-center gap-4 text-sm">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <Checkbox
+                        checked={required}
+                        onCheckedChange={(checked: boolean) => {
+                          setRequired(checked);
+                          setPersistEnabled(true);
+                        }}
+                      />
+                      <span>必做练习</span>
+                    </label>
+                    <span className="text-xs text-muted-foreground">
+                      勾选后计入本章必做任务与星级门槛；取消勾选则作为选做练习（额外 +3★ 可补位）。
+                    </span>
+                  </div>
+                )}
+
+                {/* Row 2: 活动类型卡片 */}
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">活动类型</h3>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {CATEGORY_CARDS.map((card) => {
+                      const Icon = card.icon;
+                      const active = category === card.key;
+                      return (
+                        <button
+                          key={card.key}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleCategoryChange(card.key)}
+                          className={`flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors motion-reduce:transition-none ${
+                            active
+                              ? "border-primary bg-accent/60 shadow-2xs"
+                              : "border-border bg-background hover:bg-muted/40"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 text-sm font-medium">
+                            <Icon size={16} aria-hidden="true" />
+                            <span>{card.title}</span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            {card.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Row 3: 练习出题方式 */}
+                {category === "objective_practice" && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-semibold">出题方式</h3>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        aria-pressed={mode === "goals"}
+                        onClick={() => handleModeChange("goals")}
+                        className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
+                          mode === "goals"
+                            ? "border-primary bg-accent/60 shadow-2xs"
+                            : "border-border bg-background hover:bg-muted/40"
+                        }`}
+                      >
+                        <div className="font-medium">知识点练习</div>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          按知识点设定每轮出题数，支持答错同页巩固与薄弱点补星，并检测跨知识点题库充足性。
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={mode === "fixed"}
+                        onClick={() => handleModeChange("fixed")}
+                        className={`rounded-lg border p-3 text-left text-sm transition-colors motion-reduce:transition-none ${
+                          mode === "fixed"
+                            ? "border-primary bg-accent/60 shadow-2xs"
+                            : "border-border bg-background hover:bg-muted/40"
+                        }`}
+                      >
+                        <div className="font-medium">固定题单</div>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          按题型配比从题库均衡抽取固定题目列表，允许学生整轮重刷取最高星，支持逐题预览、换题与调序。
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {category === "programming_practice" && (
+                  <Alert variant="info" role="note">
+                    <Info aria-hidden="true" />
+                    <AlertDescription>
+                      出题方式：固定题单（编程题练习不支持按知识点规则出题，按公开样例通过率计星，不涉及隐藏用例）。
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </CardContent>
+            </Card>
+
+            {currentInventory && currentInventory.total_ready === 0 && (
+              <Alert variant="warning" role="status">
+                <AlertTriangle aria-hidden="true" />
+                <AlertTitle>本章暂无可用于「{activeCategoryTitle}」的已审题目</AlertTitle>
+                <AlertDescription className="mt-1 space-y-2">
+                  <p>
+                    {currentInventory.total_draft > 0
+                      ? `当前有 ${currentInventory.total_draft} 道待审草稿可审核入池，也可直接使用 AI 生成新题。`
+                      : "可直接打开高级 AI 出题，按题型比例或知识点配额为本章批量出题。"}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setAiGenerateOpen(true)}
+                    >
+                      <Sparkles aria-hidden="true" />
+                      高级 AI 出题（自定义题型与比例）
+                    </Button>
+                    {currentInventory.total_draft > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={onOpenDraftBank}
+                      >
+                        <ClipboardCheck aria-hidden="true" />
+                        去题库审核草稿（{currentInventory.total_draft}）
+                      </Button>
+                    )}
+                  </div>
+                </AlertDescription>
+              </Alert>
             )}
 
             {/* Row 4: 覆盖知识点 */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold">覆盖知识点</h3>
-                  {currentInventory && (
-                    <span className="text-xs text-muted-foreground">
-                      已选 {selectedKpIds.length} / {currentInventory.points.length} 个知识点
-                    </span>
-                  )}
-                </div>
-                {currentInventory && currentInventory.points.length > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={selectedKpIds.length >= Math.min(currentInventory.points.length, MAX_KP_SELECTION)}
-                      onClick={selectAllPoints}
-                    >
-                      全选
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={selectedKpIds.length === 0}
-                      onClick={clearAllPoints}
-                    >
-                      取消全选
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {inventoryLoading && !currentInventory ? (
-                <TableSkeleton framed={false} rows={2} />
-              ) : currentInventory ? (
-                <>
-                  {currentInventory.points.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      本章暂无知识点。
-                      {mode === "goals"
-                        ? "知识点练习需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
-                        : "可勾选下方未关联知识点题目直接抽题。"}
-                    </p>
-                  ) : (
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {currentInventory.points.map((pt) => {
-                        const checked = selectedKpIds.includes(pt.id);
-                        const kpDisabled = !checked && selectedKpIds.length >= MAX_KP_SELECTION;
-                        return (
-                          <label
-                            key={pt.id}
-                            className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm transition-colors motion-reduce:transition-none ${
-                              kpDisabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
-                            } ${
-                              checked ? "border-primary/60 bg-accent/40" : "border-border hover:bg-muted/30"
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <Checkbox
-                                checked={checked}
-                                disabled={kpDisabled}
-                                onCheckedChange={(c: boolean) => togglePoint(pt.id, c)}
-                              />
-                              <span className="truncate">{pt.title}</span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1">
-                              <Badge variant="secondary">可用 {pt.ready_total}</Badge>
-                              {pt.draft_total > 0 && (
-                                <Badge variant="outline">待审 {pt.draft_total}</Badge>
-                              )}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {mode === "fixed"
-                    && (currentInventory.untagged_ready > 0
-                      || currentInventory.untagged_draft > 0
-                      || currentInventory.points.length === 0) && (
-                      <label className="flex items-center gap-2 pt-1 text-sm cursor-pointer">
-                        <Checkbox
-                          checked={includeUntagged}
-                          onCheckedChange={(c: boolean) => {
-                            setIncludeUntagged(c);
-                            setPersistEnabled(true);
-                          }}
-                        />
-                        <span>
-                          包含未关联知识点的本章题目（可用 {currentInventory.untagged_ready} 题
-                          {currentInventory.untagged_draft > 0 ? ` · 待审 ${currentInventory.untagged_draft} 题` : ""}）
-                        </span>
-                      </label>
-                    )}
-                  {(currentInventory.excluded_conflict_count ?? 0) > 0 && (
-                    <p className="text-xs text-muted-foreground">
-                      本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习或随堂练习" : "测验或随堂练习"}，已自动互斥排除。
-                    </p>
-                  )}
-                </>
-              ) : null}
-            </div>
-
-            {/* Row 5: 题量与配比 */}
-            {mode === "fixed" ? (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-semibold">题型配比</h3>
-                  <div className="flex flex-wrap items-center gap-3 text-sm">
-                    <div className="flex items-center gap-2">
-                      <Label htmlFor="assembly-difficulty" className="text-xs text-muted-foreground">
-                        难度筛选
-                      </Label>
-                      <SelectField
-                        id="assembly-difficulty"
-                        value={difficulty}
-                        onValueChange={(v) => {
-                          setDifficulty(v as ActivityDifficultyFilter);
-                          setPersistEnabled(true);
-                        }}
-                      >
-                        {DIFFICULTY_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </SelectField>
-                    </div>
-                    {(category === "assessment" || category === "programming_practice") && (
-                      <label className="flex items-center gap-2 cursor-pointer text-xs">
-                        <Checkbox
-                          checked={splitCoding}
-                          onCheckedChange={(c: boolean) => {
-                            setSplitCoding(c);
-                            setPersistEnabled(true);
-                          }}
-                        />
-                        <span>按编程形式细分</span>
-                      </label>
-                    )}
-                  </div>
-                </div>
-
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>题型</TableHead>
-                      <TableHead>所选范围可用</TableHead>
-                      <TableHead>待审草稿</TableHead>
-                      <TableHead>计划抽取题数</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {activeSlots.map((slot) => {
-                      const readyCount = slotAvailability.ready[slot] ?? 0;
-                      const draftCount = slotAvailability.draft[slot] ?? 0;
-                      const chapterReady = currentInventory?.ready_by_slot[slot] ?? 0;
-                      const planned = quotas[slot] ?? 0;
-                      const nothingSelected = selectedKpIds.length === 0 && !includeUntagged;
-                      const slotCap = category === "assessment" ? 100 : 500;
-                      return (
-                        <TableRow key={slot}>
-                          <TableCell className="font-medium">{SLOT_LABELS[slot] ?? slot}</TableCell>
-                          <TableCell className="tabular-nums">
-                            {nothingSelected ? (
-                              <span className="text-muted-foreground">0（本章共 {chapterReady}）</span>
-                            ) : (
-                              <>
-                                {isMultiKpSubset ? `≤ ${readyCount}` : readyCount}
-                                {readyCount < planned && (
-                                  <span className="ml-1.5 text-xs text-destructive">不足</span>
-                                )}
-                              </>
-                            )}
-                          </TableCell>
-                          <TableCell className="tabular-nums text-muted-foreground">
-                            {draftCount}
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={slotCap}
-                              aria-label={`${SLOT_LABELS[slot] ?? slot}抽取题数`}
-                              className="w-24"
-                              value={planned}
-                              onChange={(e) => {
-                                setPersistEnabled(true);
-                                setQuotas((prev) => ({
-                                  ...prev,
-                                  [slot]: Math.min(slotCap, Math.max(0, Math.floor(Number(e.target.value) || 0))),
-                                }));
-                              }}
-                            />
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    计划共抽取 <strong className="text-foreground">{totalPlannedFixed}</strong> 题
-                    {category === "assessment" && totalPlannedFixed > 100 && (
-                      <span className="ml-2 text-destructive">（章节测验上限为 100 题）</span>
-                    )}
-                  </span>
-                  {isMultiKpSubset && (
-                    <span>多知识点共用题目将在下一步精确去重核算。</span>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
+            <Card size="sm">
+              <CardHeader className="border-b">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">知识点练习目标</h3>
-                  {selectedKpIds.length >= 2 && (
-                    <div className="flex flex-wrap items-center gap-2 text-sm">
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <span>每个已选知识点每轮出题</span>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={500}
-                          aria-label="批量每轮出题数"
-                          className="h-7 w-16 text-xs"
-                          value={batchTotal}
-                          onChange={(e) => setBatchTotal(e.target.value)}
-                        />
-                        <span>道</span>
-                      </label>
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <span>补充配额</span>
-                        <Input
-                          type="number"
-                          min={0}
-                          max={500}
-                          aria-label="批量补充配额"
-                          className="h-7 w-16 text-xs"
-                          value={batchReserve}
-                          onChange={(e) => setBatchReserve(e.target.value)}
-                        />
-                        <span>道</span>
-                      </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle>覆盖知识点</CardTitle>
+                    {currentInventory && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        已选 {selectedKpIds.length} / {currentInventory.points.length} 个知识点
+                      </span>
+                    )}
+                  </div>
+                  {currentInventory && currentInventory.points.length > 0 && (
+                    <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
-                        disabled={
-                          !Number.isInteger(Number(batchTotal))
-                          || Number(batchTotal) < 1
-                          || Number(batchTotal) > 500
-                          || (batchReserve.trim() !== ""
-                            && (!Number.isInteger(Number(batchReserve))
-                              || Number(batchReserve) < 0
-                              || Number(batchReserve) > 500))
-                        }
-                        onClick={applyBatchGoalTotal}
+                        disabled={selectedKpIds.length >= Math.min(currentInventory.points.length, MAX_KP_SELECTION)}
+                        onClick={selectAllPoints}
                       >
-                        应用到已选 {selectedKpIds.length} 个知识点
+                        <CheckSquare aria-hidden="true" />
+                        全选
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={selectedKpIds.length === 0}
+                        onClick={clearAllPoints}
+                      >
+                        <Square aria-hidden="true" />
+                        取消全选
                       </Button>
                     </div>
                   )}
                 </div>
-
-                {selectedKpIds.length === 0 ? (
-                  <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-                    请先在上方勾选要覆盖的知识点，随后在此配置各知识点的每轮出题数与补充配额。
-                  </p>
-                ) : (
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {inventoryLoading && !currentInventory ? (
+                  <TableSkeleton framed={false} rows={2} />
+                ) : currentInventory ? (
                   <>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>知识点</TableHead>
-                          <TableHead>题库可用 / 待审</TableHead>
-                          <TableHead>每轮出题数</TableHead>
-                          <TableHead title="额外预留给随机抽题与答错同页巩固的题池数量">补充配额</TableHead>
-                          <TableHead>题型保底（可选）</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {(currentInventory?.points ?? [])
-                          .filter((pt) => selectedKpIds.includes(pt.id))
-                          .map((pt) => {
-                            const goal = goalsMap[pt.id] ?? {
-                              knowledge_point_id: pt.id,
-                              total: 2,
-                              reserve: 2,
-                              by_kind: {},
-                            };
-                            const byKindSum = Object.values(goal.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
-                            const requiredTarget = Math.max(goal.total, byKindSum);
-                            const reserveVal = goal.reserve ?? 2;
-                            const poolNeed = requiredTarget + reserveVal;
-                            return (
-                              <TableRow key={pt.id}>
-                                <TableCell className="font-medium">{pt.title}</TableCell>
-                                <TableCell className="text-xs tabular-nums">
-                                  <span className="font-medium text-foreground">{pt.ready_total}</span>
-                                  <span className="text-muted-foreground"> / {pt.draft_total}</span>
-                                  {pt.ready_total < poolNeed && (
-                                    <span className="ml-1.5 text-destructive">缺 {poolNeed - pt.ready_total}</span>
-                                  )}
-                                </TableCell>
-                                <TableCell>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    max={500}
-                                    aria-label={`${pt.title}每轮出题数`}
-                                    className="w-20"
-                                    value={goal.total}
-                                    onChange={(e) =>
-                                      updateGoal(pt.id, (prev) => ({
-                                        ...prev,
-                                        total: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
-                                      }))
-                                    }
-                                  />
-                                </TableCell>
-                                <TableCell>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    max={500}
-                                    aria-label={`${pt.title}补充配额`}
-                                    className="w-20"
-                                    value={reserveVal}
-                                    onChange={(e) =>
-                                      updateGoal(pt.id, (prev) => ({
-                                        ...prev,
-                                        reserve: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
-                                      }))
-                                    }
-                                  />
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    {OBJECTIVE_GOAL_KINDS.map((k) => {
-                                      const val = goal.by_kind[k] ?? 0;
-                                      return (
-                                        <label key={k} className="flex items-center gap-1 text-xs">
-                                          <span className="text-muted-foreground">
-                                            {SHORT_KIND_LABELS[k]}
-                                          </span>
-                                          <Input
-                                            type="number"
-                                            min={0}
-                                            max={500}
-                                            aria-label={`${pt.title}${kinds[k]}至少`}
-                                            className="h-7 w-14 text-xs"
-                                            value={val || ""}
-                                            placeholder="0"
-                                            onChange={(e) => {
-                                              const nextVal = Math.min(
-                                                500,
-                                                Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                                              );
-                                              updateGoal(pt.id, (prev) => {
-                                                const by_kind = { ...prev.by_kind };
-                                                if (nextVal > 0) by_kind[k] = nextVal;
-                                                else delete by_kind[k];
-                                                return { ...prev, by_kind };
-                                              });
-                                            }}
-                                          />
-                                        </label>
-                                      );
-                                    })}
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })}
-                      </TableBody>
-                    </Table>
-                    <p className="text-xs text-muted-foreground">
-                      每个知识点的题池需求 = 每轮出题数 + 补充配额；学生答错时将从补充题池抽取同知识点新题进行同页巩固与薄弱点补星。
-                    </p>
+                    {currentInventory.points.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        本章暂无知识点。
+                        {mode === "goals"
+                          ? "知识点练习需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
+                          : "可勾选下方未关联知识点题目直接抽题。"}
+                      </p>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {currentInventory.points.map((pt) => {
+                          const checked = selectedKpIds.includes(pt.id);
+                          const kpDisabled = !checked && selectedKpIds.length >= MAX_KP_SELECTION;
+                          return (
+                            <label
+                              key={pt.id}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors motion-reduce:transition-none ${
+                                kpDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                              } ${
+                                checked ? "border-primary/60 bg-accent/40" : "border-border bg-background hover:bg-muted/30"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <Checkbox
+                                  checked={checked}
+                                  disabled={kpDisabled}
+                                  onCheckedChange={(c: boolean) => togglePoint(pt.id, c)}
+                                />
+                                <span className="truncate">{pt.title}</span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-1">
+                                <Badge variant={pt.ready_total > 0 ? "secondary" : "outline"}>
+                                  可用 {pt.ready_total}
+                                </Badge>
+                                {pt.draft_total > 0 && (
+                                  <Badge variant="warning">待审 {pt.draft_total}</Badge>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {mode === "fixed"
+                      && (currentInventory.untagged_ready > 0
+                        || currentInventory.untagged_draft > 0
+                        || currentInventory.points.length === 0) && (
+                        <label className="flex cursor-pointer items-center gap-2 pt-1 text-sm">
+                          <Checkbox
+                            checked={includeUntagged}
+                            onCheckedChange={(c: boolean) => {
+                              setIncludeUntagged(c);
+                              setPersistEnabled(true);
+                            }}
+                          />
+                          <span>
+                            包含未关联知识点的本章题目（可用 {currentInventory.untagged_ready} 题
+                            {currentInventory.untagged_draft > 0 ? ` · 待审 ${currentInventory.untagged_draft} 题` : ""}）
+                          </span>
+                        </label>
+                      )}
+                    {(currentInventory.excluded_conflict_count ?? 0) > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        本章另有 {currentInventory.excluded_conflict_count} 道就绪题已用于{category === "assessment" ? "练习或随堂练习" : "测验或随堂练习"}，已自动互斥排除。
+                      </p>
+                    )}
                   </>
-                )}
-              </div>
+                ) : null}
+              </CardContent>
+            </Card>
+
+            {/* Row 5: 题量与配比 */}
+            {mode === "fixed" ? (
+              <Card size="sm">
+                <CardHeader className="border-b">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <CardTitle>题型配比</CardTitle>
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor="assembly-difficulty" className="text-xs text-muted-foreground">
+                          难度筛选
+                        </Label>
+                        <SelectField
+                          id="assembly-difficulty"
+                          value={difficulty}
+                          onValueChange={(v) => {
+                            setDifficulty(v as ActivityDifficultyFilter);
+                            setPersistEnabled(true);
+                          }}
+                        >
+                          {DIFFICULTY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
+                      {(category === "assessment" || category === "programming_practice") && (
+                        <label className="flex cursor-pointer items-center gap-2 text-xs">
+                          <Checkbox
+                            checked={splitCoding}
+                            onCheckedChange={(c: boolean) => {
+                              setSplitCoding(c);
+                              setPersistEnabled(true);
+                            }}
+                          />
+                          <span>按编程形式细分</span>
+                        </label>
+                      )}
+                      {(!currentInventory || currentInventory.total_ready > 0) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setAiGenerateOpen(true)}
+                        >
+                          <Sparkles aria-hidden="true" />
+                          高级 AI 出题（自定义题型与比例）
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>题型</TableHead>
+                        <TableHead>所选范围可用</TableHead>
+                        <TableHead>待审草稿</TableHead>
+                        <TableHead>计划抽取题数</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {activeSlots.map((slot) => {
+                        const readyCount = slotAvailability.ready[slot] ?? 0;
+                        const draftCount = slotAvailability.draft[slot] ?? 0;
+                        const chapterReady = currentInventory?.ready_by_slot[slot] ?? 0;
+                        const planned = quotas[slot] ?? 0;
+                        const nothingSelected = selectedKpIds.length === 0 && !includeUntagged;
+                        const slotCap = category === "assessment" ? 100 : 500;
+                        return (
+                          <TableRow key={slot}>
+                            <TableCell className="font-medium">{SLOT_LABELS[slot] ?? slot}</TableCell>
+                            <TableCell className="tabular-nums">
+                              {nothingSelected ? (
+                                <span className="text-muted-foreground">0（本章共 {chapterReady}）</span>
+                              ) : (
+                                <>
+                                  {isMultiKpSubset ? `≤ ${readyCount}` : readyCount}
+                                  {readyCount < planned && (
+                                    <Badge variant="destructive" className="ml-1.5 h-4.5 px-1.5 text-[11px]">
+                                      不足
+                                    </Badge>
+                                  )}
+                                </>
+                              )}
+                            </TableCell>
+                            <TableCell className="tabular-nums text-muted-foreground">
+                              {draftCount}
+                            </TableCell>
+                            <TableCell>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={slotCap}
+                                aria-label={`${SLOT_LABELS[slot] ?? slot}抽取题数`}
+                                className="w-24"
+                                value={planned}
+                                onChange={(e) => {
+                                  setPersistEnabled(true);
+                                  setQuotas((prev) => ({
+                                    ...prev,
+                                    [slot]: Math.min(slotCap, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                  }));
+                                }}
+                              />
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      计划共抽取 <strong className="text-foreground">{totalPlannedFixed}</strong> 题
+                      {category === "assessment" && totalPlannedFixed > 100 && (
+                        <span className="ml-2 text-destructive">（章节测验上限为 100 题）</span>
+                      )}
+                    </span>
+                    {isMultiKpSubset && (
+                      <span>多知识点共用题目将在下一步精确去重核算。</span>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card size="sm">
+                <CardHeader className="border-b">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle>知识点练习目标</CardTitle>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedKpIds.length >= 2 && (
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <span>每个已选知识点每轮出题</span>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={500}
+                              aria-label="批量每轮出题数"
+                              className="h-7 w-16 text-xs"
+                              value={batchTotal}
+                              onChange={(e) => setBatchTotal(e.target.value)}
+                            />
+                            <span>道</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <span>补充配额</span>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={500}
+                              aria-label="批量补充配额"
+                              className="h-7 w-16 text-xs"
+                              value={batchReserve}
+                              onChange={(e) => setBatchReserve(e.target.value)}
+                            />
+                            <span>道</span>
+                          </label>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={
+                              !Number.isInteger(Number(batchTotal))
+                              || Number(batchTotal) < 1
+                              || Number(batchTotal) > 500
+                              || (batchReserve.trim() !== ""
+                                && (!Number.isInteger(Number(batchReserve))
+                                  || Number(batchReserve) < 0
+                                  || Number(batchReserve) > 500))
+                            }
+                            onClick={applyBatchGoalTotal}
+                          >
+                            <SlidersHorizontal aria-hidden="true" />
+                            应用到已选 {selectedKpIds.length} 个知识点
+                          </Button>
+                        </div>
+                      )}
+                      {(!currentInventory || currentInventory.total_ready > 0) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setAiGenerateOpen(true)}
+                        >
+                          <Sparkles aria-hidden="true" />
+                          高级 AI 出题（自定义题型与比例）
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {selectedKpIds.length === 0 ? (
+                    <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                      请先在上方勾选要覆盖的知识点，随后在此配置各知识点的每轮出题数与补充配额。
+                    </p>
+                  ) : (
+                    <>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>知识点</TableHead>
+                            <TableHead>题库可用 / 待审</TableHead>
+                            <TableHead>每轮出题数</TableHead>
+                            <TableHead title="额外预留给随机抽题与答错同页巩固的题池数量">补充配额</TableHead>
+                            <TableHead>题型保底（可选）</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(currentInventory?.points ?? [])
+                            .filter((pt) => selectedKpIds.includes(pt.id))
+                            .map((pt) => {
+                              const goal = goalsMap[pt.id] ?? {
+                                knowledge_point_id: pt.id,
+                                total: 2,
+                                reserve: 2,
+                                by_kind: {},
+                              };
+                              const byKindSum = Object.values(goal.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
+                              const requiredTarget = Math.max(goal.total, byKindSum);
+                              const reserveVal = goal.reserve ?? 2;
+                              const poolNeed = requiredTarget + reserveVal;
+                              return (
+                                <TableRow key={pt.id}>
+                                  <TableCell className="font-medium">{pt.title}</TableCell>
+                                  <TableCell className="text-xs tabular-nums">
+                                    <span className="font-medium text-foreground">{pt.ready_total}</span>
+                                    <span className="text-muted-foreground"> / {pt.draft_total}</span>
+                                    {pt.ready_total < poolNeed && (
+                                      <Badge variant="destructive" className="ml-1.5 h-4.5 px-1.5 text-[11px]">
+                                        缺 {poolNeed - pt.ready_total}
+                                      </Badge>
+                                    )}
+                                  </TableCell>
+                                  <TableCell>
+                                    <Input
+                                      type="number"
+                                      min={0}
+                                      max={500}
+                                      aria-label={`${pt.title}每轮出题数`}
+                                      className="w-20"
+                                      value={goal.total}
+                                      onChange={(e) =>
+                                        updateGoal(pt.id, (prev) => ({
+                                          ...prev,
+                                          total: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                        }))
+                                      }
+                                    />
+                                  </TableCell>
+                                  <TableCell>
+                                    <Input
+                                      type="number"
+                                      min={0}
+                                      max={500}
+                                      aria-label={`${pt.title}补充配额`}
+                                      className="w-20"
+                                      value={reserveVal}
+                                      onChange={(e) =>
+                                        updateGoal(pt.id, (prev) => ({
+                                          ...prev,
+                                          reserve: Math.min(500, Math.max(0, Math.floor(Number(e.target.value) || 0))),
+                                        }))
+                                      }
+                                    />
+                                  </TableCell>
+                                  <TableCell>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {OBJECTIVE_GOAL_KINDS.map((k) => {
+                                        const val = goal.by_kind[k] ?? 0;
+                                        return (
+                                          <label key={k} className="flex items-center gap-1 text-xs">
+                                            <span className="text-muted-foreground">
+                                              {SHORT_KIND_LABELS[k]}
+                                            </span>
+                                            <Input
+                                              type="number"
+                                              min={0}
+                                              max={500}
+                                              aria-label={`${pt.title}${kinds[k]}至少`}
+                                              className="h-7 w-14 text-xs"
+                                              value={val || ""}
+                                              placeholder="0"
+                                              onChange={(e) => {
+                                                const nextVal = Math.min(
+                                                  500,
+                                                  Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                                );
+                                                updateGoal(pt.id, (prev) => {
+                                                  const by_kind = { ...prev.by_kind };
+                                                  if (nextVal > 0) by_kind[k] = nextVal;
+                                                  else delete by_kind[k];
+                                                  return { ...prev, by_kind };
+                                                });
+                                              }}
+                                            />
+                                          </label>
+                                        );
+                                      })}
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                        </TableBody>
+                      </Table>
+                      <p className="text-xs text-muted-foreground">
+                        每个知识点的题池需求 = 每轮出题数 + 补充配额；学生答错时将从补充题池抽取同知识点新题进行同页巩固与薄弱点补星。
+                      </p>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
             )}
 
             <div
@@ -1744,12 +1857,15 @@ function ActivityAssemblyInner({
                 disabled={busy === "preview" || inventoryLoading || !currentInventory}
                 onClick={() => void runPreview({ advance: true })}
               >
+                {busy === "preview" ? (
+                  <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : null}
                 {busy === "preview"
                   ? "检测中…"
                   : mode === "fixed"
                     ? "下一步：检测缺口并预览题单"
-                    : "下一步：检测知识点配额"}{" "}
-                <ArrowRight />
+                    : "下一步：检测知识点配额"}
+                {busy !== "preview" && <ArrowRight aria-hidden="true" />}
               </Button>
             </div>
           </div>
@@ -1758,47 +1874,69 @@ function ActivityAssemblyInner({
             {preview && (
               <>
                 {/* Status Banner */}
-                <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
-                  {preview.ok && !fixedListEmptied ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                  <Badge variant={preview.ok && !fixedListEmptied ? "secondary" : "destructive"}>
-                    {preview.ok && fixedListEmptied
-                      ? "题单已清空，请重新抽题或返回修改"
-                      : preview.ok
-                        ? "题库数量充足，可创建活动"
-                        : preview.total_shortage > 0
-                          ? `存在 ${preview.total_shortage} 道题缺口`
-                          : "题库校验未通过"}
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
-                    {effectiveTitle}
-                  </span>
-                  <div className="ml-auto flex items-center gap-2">
-                    {busy === "preview" && (
-                      <span role="status" className="text-xs text-muted-foreground">
-                        正在刷新检测结果…
-                      </span>
+                <Card
+                  size="sm"
+                  className={
+                    preview.ok && !fixedListEmptied
+                      ? "border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+                      : "border-amber-200/80 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20"
+                  }
+                >
+                  <CardContent className="flex flex-wrap items-center gap-2 text-sm">
+                    {preview.ok && !fixedListEmptied ? (
+                      <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="size-4 text-amber-600" aria-hidden="true" />
                     )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={Boolean(busy)}
-                      onClick={() => void runPreview()}
-                    >
-                      <RefreshCw /> 重新检测
-                    </Button>
-                  </div>
-                </div>
+                    <Badge variant={preview.ok && !fixedListEmptied ? "success" : "destructive"}>
+                      {preview.ok && fixedListEmptied
+                        ? "题单已清空，请重新抽题或返回修改"
+                        : preview.ok
+                          ? "题库数量充足，可创建活动"
+                          : preview.total_shortage > 0
+                            ? `存在 ${preview.total_shortage} 道题缺口`
+                            : "题库校验未通过"}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">
+                      {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
+                      {effectiveTitle}
+                    </span>
+                    <div className="ml-auto flex items-center gap-2">
+                      {busy === "preview" && (
+                        <span role="status" className="text-xs text-muted-foreground">
+                          正在刷新检测结果…
+                        </span>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={Boolean(busy)}
+                        onClick={() => void runPreview()}
+                      >
+                        <RefreshCw
+                          className={busy === "preview" ? "animate-spin motion-reduce:animate-none" : undefined}
+                          aria-hidden="true"
+                        />
+                        重新检测
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
 
                 {preview.global_error && <ErrorNotice message={preview.global_error} />}
 
-                <ActivityAssemblyGapTable preview={preview} />
+                <Card size="sm" className="py-0">
+                  <ActivityAssemblyGapTable preview={preview} />
+                </Card>
 
                 {/* Actionable Shortage Panel */}
                 {!preview.ok && (
-                  <div className="space-y-3 rounded-md border bg-muted/20 p-3.5 text-sm">
-                    {(preview.total_draft_available > 0 || hasObjectiveAiGap || hasCodingAiGap) && (
+                  <Card
+                    size="sm"
+                    className="border-amber-200/80 bg-amber-50/35 dark:border-amber-900/50 dark:bg-amber-950/20"
+                  >
+                    <CardContent className="space-y-3 text-sm">
                       <div className="flex flex-wrap items-center gap-2">
                         {preview.total_draft_available > 0 && (
                           <>
@@ -1811,6 +1949,7 @@ function ActivityAssemblyInner({
                               size="sm"
                               onClick={() => setDraftReviewOpen(true)}
                             >
+                              <ClipboardCheck aria-hidden="true" />
                               审核本范围待审草稿（{preview.total_draft_available}）
                             </Button>
                             <Button
@@ -1820,6 +1959,7 @@ function ActivityAssemblyInner({
                               className="text-muted-foreground"
                               onClick={onOpenDraftBank}
                             >
+                              <ExternalLink aria-hidden="true" />
                               前往智能题库
                             </Button>
                           </>
@@ -1832,7 +1972,11 @@ function ActivityAssemblyInner({
                             disabled={Boolean(busy)}
                             onClick={() => void fillObjectiveGaps()}
                           >
-                            <Sparkles />{" "}
+                            {busy === "fill_objective" ? (
+                              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                            ) : (
+                              <Wand2 aria-hidden="true" />
+                            )}
                             {busy === "fill_objective" ? "提交中…" : "一键 AI 补齐客观题缺口"}
                           </Button>
                         )}
@@ -1844,48 +1988,62 @@ function ActivityAssemblyInner({
                             disabled={Boolean(busy)}
                             onClick={() => void fillCodingGaps()}
                           >
-                            <Sparkles />{" "}
+                            {busy === "fill_coding" ? (
+                              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                            ) : (
+                              <Wand2 aria-hidden="true" />
+                            )}
                             {busy === "fill_coding" ? "提交中…" : "一键 AI 补齐编程题缺口"}
                           </Button>
                         )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={Boolean(busy)}
+                          onClick={() => setAiGenerateOpen(true)}
+                        >
+                          <Sparkles aria-hidden="true" />
+                          高级 AI 出题（自定义题型与比例）
+                        </Button>
                       </div>
-                    )}
-                    {unsupportedShortageLabels.length > 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        「{unsupportedShortageLabels.join("、")}」不支持 AI 自动补题，请前往「智能题库」手动新增或完善分类。
-                      </p>
-                    )}
-                    {(hasObjectiveAiGap || hasCodingAiGap) && (
-                      <p className="text-xs text-muted-foreground">
-                        AI 生成的题目将作为待审草稿进入题库，审核设为可用后将自动刷新检测结果。
-                      </p>
-                    )}
-                    {canPublish && (
-                      <p className="text-xs text-foreground/85">
-                        {mode === "fixed" ? (
-                          <>
-                            若无需补题，也可直接点击下方「按现有 {draftQuestions.length} 题发布」，按当前已抽题单降配创建并发布。
-                          </>
-                        ) : !goalsReduced ? (
-                          <>
-                            当前题库已满足全部每轮出题目标（仅补充题池少于预期），若无需补题可直接「按现有题池发布」。
-                          </>
-                        ) : (
-                          <>
-                            若无需补题，也可直接「降配并发布活动」：按当前可用题数保留{" "}
-                            <strong>
-                              {effectivePublishGoals.length} / {runtimeGoals.length}
-                            </strong>{" "}
-                            个知识点、合计每轮出题 <strong>{feasibleGoalTotal}</strong> 题
-                            {effectivePublishGoals.length < runtimeGoals.length
-                              ? `（自动跳过 ${runtimeGoals.length - effectivePublishGoals.length} 个暂无可用题的知识点）`
-                              : "（已按题库上限下调目标）"}
-                            。
-                          </>
-                        )}
-                      </p>
-                    )}
-                  </div>
+                      {unsupportedShortageLabels.length > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          「{unsupportedShortageLabels.join("、")}」不支持 AI 自动补题，请前往「智能题库」手动新增或完善分类。
+                        </p>
+                      )}
+                      {(hasObjectiveAiGap || hasCodingAiGap) && (
+                        <p className="text-xs text-muted-foreground">
+                          AI 生成的题目将作为待审草稿进入题库，审核设为可用后将自动刷新检测结果。
+                        </p>
+                      )}
+                      {canPublish && (
+                        <p className="text-xs text-foreground/85">
+                          {mode === "fixed" ? (
+                            <>
+                              若无需补题，也可直接点击下方「按现有 {draftQuestions.length} 题发布」，按当前已抽题单降配创建并发布。
+                            </>
+                          ) : !goalsReduced ? (
+                            <>
+                              当前题库已满足全部每轮出题目标（仅补充题池少于预期），若无需补题可直接「按现有题池发布」。
+                            </>
+                          ) : (
+                            <>
+                              若无需补题，也可直接「降配并发布活动」：按当前可用题数保留{" "}
+                              <strong>
+                                {effectivePublishGoals.length} / {runtimeGoals.length}
+                              </strong>{" "}
+                              个知识点、合计每轮出题 <strong>{feasibleGoalTotal}</strong> 题
+                              {effectivePublishGoals.length < runtimeGoals.length
+                                ? `（自动跳过 ${runtimeGoals.length - effectivePublishGoals.length} 个暂无可用题的知识点）`
+                                : "（已按题库上限下调目标）"}
+                              。
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
                 )}
 
                 {preview.mode === "fixed" ? (
@@ -1903,9 +2061,12 @@ function ActivityAssemblyInner({
                   />
                 ) : (
                   preview.ok && (
-                    <p className="text-xs text-muted-foreground">
-                      学生作答时系统将按上述知识点目标从题库动态抽题，并在答错时从补充题池自动补题；已核验跨知识点题库不重复分配可行。
-                    </p>
+                    <Alert variant="info" role="note">
+                      <Info aria-hidden="true" />
+                      <AlertDescription>
+                        学生作答时系统将按上述知识点目标从题库动态抽题，并在答错时从补充题池自动补题；已核验跨知识点题库不重复分配可行。
+                      </AlertDescription>
+                    </Alert>
                   )
                 )}
               </>
@@ -1923,7 +2084,8 @@ function ActivityAssemblyInner({
                 disabled={Boolean(busy)}
                 onClick={() => setStep(1)}
               >
-                <ArrowLeft /> 上一步修改配置
+                <ArrowLeft aria-hidden="true" />
+                上一步修改配置
               </Button>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -1932,6 +2094,11 @@ function ActivityAssemblyInner({
                   disabled={Boolean(busy) || !canSaveDraft}
                   onClick={() => void saveActivity(false)}
                 >
+                  {busy === "save_draft" ? (
+                    <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <Save aria-hidden="true" />
+                  )}
                   {busy === "save_draft" ? "保存中…" : "保存为草稿"}
                 </Button>
                 <Button
@@ -1940,6 +2107,11 @@ function ActivityAssemblyInner({
                   disabled={Boolean(busy) || !canPublish}
                   onClick={() => void saveActivity(true)}
                 >
+                  {busy === "save_publish" ? (
+                    <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <Send aria-hidden="true" />
+                  )}
                   {publishButtonLabel}
                 </Button>
               </div>
@@ -1979,7 +2151,20 @@ function ActivityAssemblyInner({
             });
           }
         }}
+        onEditQuestion={
+          onEditDraftQuestion
+            ? (questionId) => onEditDraftQuestion(questionId, chapterId)
+            : undefined
+        }
         onOpenChange={setDraftReviewOpen}
+      />
+
+      <AiGenerateDialog
+        open={aiGenerateOpen}
+        courseId={courseId}
+        initialChapterId={chapterId || undefined}
+        onOpenChange={setAiGenerateOpen}
+        onSubmitted={onJobSubmitted}
       />
     </div>
   );

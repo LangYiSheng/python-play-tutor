@@ -25,6 +25,7 @@ export function InsightsPage({
   onScopeChange,
   onOpenClassAnalytics,
   onNavigateAnalytics,
+  embedded = false,
 }: {
   courseId: number;
   courseName?: string;
@@ -33,6 +34,7 @@ export function InsightsPage({
   onScopeChange?: (next: AnalyticsScope) => void;
   onOpenClassAnalytics?: (classroomId: number, target: AnalyticsTarget) => void;
   onNavigateAnalytics?: (target: AnalyticsTarget, classroomId?: number | null) => void;
+  embedded?: boolean;
 }) {
   const report = useCourseInsights(courseId, scope);
   const d = report.data;
@@ -85,32 +87,52 @@ export function InsightsPage({
     : "总览课程班级进度、测验表现与 AI 助教活跃度。";
 
   if (!d && !courseName && report.loading) {
-    return <DashboardSkeleton />;
+    return <DashboardSkeleton withHeader={!embedded} />;
   }
+
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={report.reload}
+      disabled={report.loading}
+    >
+      <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      刷新
+    </Button>
+  );
 
   return (
     <div className="space-y-5">
-      <PageHeader title={title} description={description}>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {scaleItems.map((item) => (
-            <Badge key={item.label} variant="secondary" className="gap-1 px-2.5 py-1 font-normal">
-              <span className="text-muted-foreground">{item.label}</span>
-              <span className="font-mono font-semibold tabular-nums text-foreground">
-                {item.value}
-              </span>
-            </Badge>
-          ))}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={report.reload}
-            disabled={report.loading}
-          >
-            <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-            刷新
-          </Button>
+      {!embedded ? (
+        <PageHeader title={title} description={description}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {scaleItems.map((item) => (
+              <Badge key={item.label} variant="secondary" className="gap-1 px-2.5 py-1 font-normal">
+                <span className="text-muted-foreground">{item.label}</span>
+                <span className="font-mono font-semibold tabular-nums text-foreground">
+                  {item.value}
+                </span>
+              </Badge>
+            ))}
+            {refreshButton}
+          </div>
+        </PageHeader>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {scaleItems.map((item) => (
+              <Badge key={item.label} variant="secondary" className="gap-1 px-2.5 py-1 font-normal">
+                <span className="text-muted-foreground">{item.label}</span>
+                <span className="font-mono font-semibold tabular-nums text-foreground">
+                  {item.value}
+                </span>
+              </Badge>
+            ))}
+          </div>
+          {refreshButton}
         </div>
-      </PageHeader>
+      )}
 
       {scopeNotice && (
         <div

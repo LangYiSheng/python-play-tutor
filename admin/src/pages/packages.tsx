@@ -1,7 +1,7 @@
 import { PaginatedRows } from "@/components/paginated-rows";
 import { ManagementTable } from "@/components/management-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { MoreHorizontal, Plus, RefreshCw, Search, LoaderCircle, Trash2, Upload } from "lucide-react";
+import { Check, Eye, MoreHorizontal, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -306,7 +306,7 @@ export function Packages({
         <>
           <PageHeader
             title="课程包管理"
-            description="管理交换目录中的全部导出包、历史共享包与受保护预置包。"
+            description="管理交换目录中的全部导出包、历史共享包与预置包。"
           >
             <Button
               variant="outline"
@@ -357,11 +357,6 @@ export function Packages({
                       <TableCell className="max-w-md py-2 whitespace-normal">
                         <div className="flex flex-wrap items-baseline gap-1.5">
                           <span className="font-medium">{item.name}</span>
-                          {item.package_version && (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              v{item.package_version}
-                            </span>
-                          )}
                         </div>
                         <p className="font-mono text-xs break-all text-muted-foreground">
                           {item.directory}
@@ -374,7 +369,7 @@ export function Packages({
                             : item.exporter_name
                               ? `${item.exporter_name} 导出`
                               : item.protected
-                                ? "预置受保护"
+                                ? "预置"
                                 : "共享课程包"}
                         </Badge>
                       </TableCell>
@@ -482,7 +477,11 @@ export function Packages({
             {visiblePackages.map((item) => (
               <article className="surface hub-card" key={item.key}>
                 <div className="hub-card-head">
-                  <h2>{item.name}</h2>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Package className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <h2 className="truncate">{item.name}</h2>
+                    {item.protected && <Badge variant="secondary">预置</Badge>}
+                  </div>
                   {(courses.length > 0 || item.can_delete) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger
@@ -525,7 +524,8 @@ export function Packages({
                 </p>
                 <p className="hint break-all">{item.directory}</p>
                 <div className="hub-card-footer">
-                  <Button disabled={busy || Boolean(preview)} onClick={() => choose(item, "create")}>
+                  <Button size="sm" disabled={busy || Boolean(preview)} onClick={() => choose(item, "create")}>
+                    <Plus aria-hidden />
                     以此创建课程
                   </Button>
                 </div>
@@ -556,8 +556,8 @@ export function Packages({
                 <option value="">选择课程</option>{courses.map(c => <option key={c.id} value={c.id}>{c.teacher_name && adminMode ? `${c.name}（${c.teacher_name}）` : c.name}</option>)}</SelectField></>}
             <ErrorNotice message={error?.phase === "creating" || error?.phase === "validating" ? error.message : ""}/>
             <OperationProgress operation={operation}/>
-            <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setAction(null)} type="button">取消</Button>
-              <Button type="submit" disabled={busy || (action === "create" ? !courseName.trim() : !courseId)}>{action === "create" ? "创建课程" : "预览差异"}</Button></DialogFooter>
+            <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setAction(null)} type="button"><X aria-hidden />取消</Button>
+              <Button type="submit" disabled={busy || (action === "create" ? !courseName.trim() : !courseId)}>{action === "create" ? <><Plus aria-hidden />创建课程</> : <><Eye aria-hidden />预览差异</>}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
@@ -654,10 +654,11 @@ export function Packages({
                 我已核对差异，确认更新本课程及所有教学班的共享内容
               </Label>
             </div>
-            <div className="flex justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setPreview(null)}>取消导入</Button><Button
+            <div className="flex justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setPreview(null)}><X aria-hidden />取消导入</Button><Button
               onClick={() => void apply()}
               disabled={!confirmed || busy || !preview.can_apply}
             >
+              <Check aria-hidden />
               确认导入
             </Button></div>
             <OperationProgress operation={operation?.phase === "applying" ? operation : null} />

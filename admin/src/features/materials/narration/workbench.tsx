@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, Download, Mic, SlidersHorizontal, Sparkles, Timer, Volume2 } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  Mic,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+  Wand2,
+} from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { WorkspaceSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -63,6 +74,9 @@ export function NarrationWorkbench({
   mode = "full",
   materialPoints = [],
   insertedPages = [],
+  insertedSummary,
+  onOpenInserted,
+  onOpenRecommendInserted,
   onOpenInsertedPage,
   onPagesLoaded,
   expandVoiceSettingsToken = 0,
@@ -78,6 +92,9 @@ export function NarrationWorkbench({
   mode?: WorkbenchMode;
   materialPoints?: KnowledgePointItem[];
   insertedPages?: InsertedPageItem[];
+  insertedSummary?: { count: number; questionCount?: number };
+  onOpenInserted?: () => void;
+  onOpenRecommendInserted?: () => void;
   onOpenInsertedPage?: (insertedPageId: number) => void;
   onPagesLoaded?: (pages: NarrationPage[]) => void;
   expandVoiceSettingsToken?: number;
@@ -245,11 +262,25 @@ export function NarrationWorkbench({
   }
 
   function handleSynthesizeAllClick() {
-    if (mismatchedCount > 0 || (speechStyleDirty && readyAudioCount > 0)) {
+    const pagesTotal = data?.coverage.pages ?? 0;
+    const isAudioCompleted =
+      readyAudioCount === pagesTotal &&
+      pagesTotal > 0 &&
+      mismatchedCount === 0 &&
+      !speechStyleDirty;
+    if (isAudioCompleted) {
+      void synthesizeAllAudio({ regenerateMismatch: true, force: true });
+      return;
+    }
+    if (
+      mismatchedCount > 0 ||
+      (speechStyleDirty && readyAudioCount > 0) ||
+      (readyAudioCount > 0 && readyAudioCount < pagesTotal)
+    ) {
       setMismatchConfirmOpen(true);
       return;
     }
-    void synthesizeAllAudio();
+    void synthesizeAllAudio({ regenerateMismatch: false, force: false });
   }
 
   const calibrationCount = (report?.fixes?.length ?? 0) + (report?.issues?.length ?? 0);
@@ -345,7 +376,32 @@ export function NarrationWorkbench({
 
   const showSourceExport = mode === "source" || mode === "full";
   const showScriptExport = mode === "script" || mode === "full";
+  const totalPages = data.coverage.pages;
+  const acceptedCount = data.coverage.accepted;
+  const pendingCount = data.coverage.draft;
   const digestedCount = data.pages.filter((p) => Boolean(p.digest?.text?.trim())).length;
+
+  const pipelineCompleted =
+    acceptedCount === totalPages && totalPages > 0 && pendingCount === 0;
+  const pipelineUntouched = acceptedCount === 0 && pendingCount === 0;
+
+  const audioCompleted =
+    readyAudioCount === totalPages &&
+    totalPages > 0 &&
+    mismatchedCount === 0 &&
+    !speechStyleDirty;
+  const audioUntouched = readyAudioCount === 0;
+
+  const insertedCount = insertedSummary?.count ?? insertedPages.length;
+  const insertedQuestionCount =
+    insertedSummary?.questionCount ??
+    insertedPages.reduce(
+      (sum, item) => sum + (item.questions?.length ?? item.config?.question_ids?.length ?? 0),
+      0,
+    );
+  const insertedConfigured = insertedCount > 0;
+  const canOpenInserted = Boolean(onOpenRecommendInserted || onOpenInserted);
+
   const activeVoiceLabel =
     audioState?.voice_name ||
     (currentVoiceMode === "auto" && defaultPersonalVoice ? defaultPersonalVoice.name : "") ||
@@ -389,48 +445,181 @@ export function NarrationWorkbench({
         </div>
       )}
 
+      {/* 3 Core Deck Operations Stateful Bar */}
+      <div
+        role="region"
+        aria-label="课件核心操作"
+        className="grid shrink-0 gap-2 md:grid-cols-3"
+      >
+        {/* 1. 一键梳理 */}
+        <div className="flex flex-col justify-between gap-1.5 rounded-lg border bg-card px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-xs font-semibold text-foreground">一键梳理</span>
+              <Badge variant={pipelineCompleted ? "success" : "warning"} className="h-4.5 px-1.5 text-[11px]">
+                {pipelineCompleted ? "已完成" : "未完成"}
+              </Badge>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {pendingCount > 0 && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  disabled={busyNow}
+                  title="一键接受全部待审讲稿，无需逐页点击确认"
+                  onClick={() => void acceptAllDrafts()}
+                >
+                  <CheckCircle2 />
+                  <span>{busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                variant={pipelineUntouched ? "default" : "outline"}
+                aria-label="一键梳理文本"
+                disabled={!quota?.available || busyNow}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
+                    )
+                  )
+                    return;
+                  void runPipeline();
+                }}
+              >
+                {busy === "pipeline" ? (
+                  <>
+                    <RefreshCw className="animate-spin" />
+                    <span>正在梳理…</span>
+                  </>
+                ) : pipelineCompleted ? (
+                  <>
+                    <RefreshCw />
+                    <span>重新生成</span>
+                  </>
+                ) : pipelineUntouched ? (
+                  <>
+                    <Sparkles />
+                    <span>去完成</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles />
+                    <span>补充完成</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+          <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+            {pipelineCompleted
+              ? `全部 ${totalPages} 页讲稿已接受`
+              : pipelineUntouched
+                ? "整理原文、校准讲稿并抽取知识点"
+                : `已接受 ${acceptedCount}/${totalPages} 页${pendingCount > 0 ? ` · 待审 ${pendingCount} 页` : ""}`}
+          </p>
+        </div>
+
+        {/* 2. 生成配音 */}
+        <div className="flex flex-col justify-between gap-1.5 rounded-lg border bg-card px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-xs font-semibold text-foreground">生成配音</span>
+              <Badge variant={audioCompleted ? "success" : "warning"} className="h-4.5 px-1.5 text-[11px]">
+                {audioCompleted ? "已完成" : "未完成"}
+              </Badge>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant={audioUntouched && acceptedCount > 0 ? "default" : "outline"}
+              aria-label={
+                mismatchedCount > 0
+                  ? `生成全文配音（${mismatchedCount} 页旧音色）`
+                  : "生成全文配音"
+              }
+              disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+              onClick={handleSynthesizeAllClick}
+            >
+              {busy === "audio-all" ? (
+                <>
+                  <RefreshCw className="animate-spin" />
+                  <span>生成中…</span>
+                </>
+              ) : audioCompleted ? (
+                <>
+                  <RefreshCw />
+                  <span>重新生成</span>
+                </>
+              ) : audioUntouched ? (
+                <>
+                  <Mic />
+                  <span>去完成</span>
+                </>
+              ) : (
+                <>
+                  <Mic />
+                  <span>补充完成</span>
+                </>
+              )}
+            </Button>
+          </div>
+          <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+            {audioCompleted
+              ? `已配音 ${readyAudioCount}/${totalPages} 页 · ${activeVoiceLabel}`
+              : audioUntouched
+                ? acceptedCount === 0
+                  ? "请先接受讲稿后再生成配音"
+                  : `已接受 ${acceptedCount} 页讲稿，可生成配音`
+                : `已配音 ${readyAudioCount}/${totalPages} 页${
+                    mismatchedCount > 0
+                      ? ` · ${mismatchedCount} 页旧音色`
+                      : speechStyleDirty
+                        ? " · 朗读风格已调"
+                        : ""
+                  }`}
+          </p>
+        </div>
+
+        {/* 3. 随堂测试 */}
+        <div className="flex flex-col justify-between gap-1.5 rounded-lg border bg-card px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-xs font-semibold text-foreground">随堂测试</span>
+              <Badge
+                variant={insertedConfigured ? "success" : "outline"}
+                className="h-4.5 px-1.5 text-[11px] tabular-nums"
+              >
+                {insertedConfigured ? `已配置 · ${insertedCount} 处` : "未配置"}
+              </Badge>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant={insertedConfigured ? "outline" : "secondary"}
+              disabled={busyNow || !canOpenInserted}
+              title={!canOpenInserted ? "请在课件工作区的随堂练习页签中配置" : undefined}
+              onClick={() => {
+                if (onOpenRecommendInserted) onOpenRecommendInserted();
+                else onOpenInserted?.();
+              }}
+            >
+              <Wand2 />
+              <span>{insertedConfigured ? "管理 / 推荐" : "去配置"}</span>
+            </Button>
+          </div>
+          <p className="truncate text-[11px] text-muted-foreground tabular-nums">
+            {insertedConfigured
+              ? `已插入 ${insertedCount} 处随堂练习${insertedQuestionCount > 0 ? ` · 共 ${insertedQuestionCount} 题` : ""}`
+              : "在知识点结尾插入客观题检验"}
+          </p>
+        </div>
+      </div>
+
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b pb-2">
-        <Button
-          size="xs"
-          disabled={!quota?.available || busyNow}
-          onClick={() => {
-            if (
-              !window.confirm(
-                `将依次整理原文、校准、生成全部 ${data.coverage.pages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
-              )
-            )
-              return;
-            void runPipeline();
-          }}
-        >
-          <Sparkles /> {busy === "pipeline" ? "正在梳理…" : "一键梳理文本"}
-        </Button>
-        {mode !== "source" && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busyNow || audioState?.available === false || data.coverage.accepted === 0}
-            onClick={handleSynthesizeAllClick}
-          >
-            <Volume2 />{" "}
-            {busy === "audio-all"
-              ? "生成中…"
-              : mismatchedCount > 0
-                ? `生成全文配音（${mismatchedCount} 页旧音色）`
-                : "生成全文配音"}
-          </Button>
-        )}
-        {(mode !== "source" || data.coverage.draft > 0) && (
-          <Button
-            size="xs"
-            variant={data.coverage.draft > 0 ? "secondary" : "outline"}
-            disabled={busyNow || data.coverage.draft === 0}
-            title="一键接受全部待审讲稿，无需逐页点击确认"
-            onClick={() => void acceptAllDrafts()}
-          >
-            <Check /> {busy === "accept-all" ? "接受中…" : `一键接受全部草稿（${data.coverage.draft}）`}
-          </Button>
-        )}
         {showSourceExport && (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="xs" variant="outline" disabled={exporting} />}>
@@ -458,7 +647,7 @@ export function NarrationWorkbench({
           aria-label="课件进度摘要"
           className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-muted/45 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums"
         >
-          <span className="font-medium text-foreground/85">共 {data.coverage.pages} 页</span>
+          <span className="font-medium text-foreground/85">共 {totalPages} 页</span>
           {mode === "source" && (
             <>
               <span aria-hidden="true" className="text-border">·</span>
@@ -472,12 +661,12 @@ export function NarrationWorkbench({
             </>
           )}
           <span aria-hidden="true" className="text-border">·</span>
-          <span className={data.coverage.draft > 0 ? "font-medium text-amber-700" : undefined}>
-            待审 {data.coverage.draft}
+          <span className={pendingCount > 0 ? "font-medium text-amber-700" : undefined}>
+            待审 {pendingCount}
           </span>
           <span aria-hidden="true" className="text-border">·</span>
-          <span className={data.coverage.accepted > 0 ? "font-medium text-emerald-700" : undefined}>
-            已接受 {data.coverage.accepted}
+          <span className={acceptedCount > 0 ? "font-medium text-emerald-700" : undefined}>
+            已接受 {acceptedCount}
           </span>
           {data.coverage.stale > 0 && (
             <>
@@ -496,7 +685,7 @@ export function NarrationWorkbench({
           )}
           <TabsList variant="default" className="h-7">
             <TabsTrigger value="review" className="px-2 text-xs">
-              {mode === "source" ? `整理对照（${data.coverage.pages}）` : `审校（${data.coverage.covered}/${data.coverage.pages}）`}
+              {mode === "source" ? `整理对照（${totalPages}）` : `审校（${data.coverage.covered}/${totalPages}）`}
             </TabsTrigger>
             <TabsTrigger value="calibration" className="px-2 text-xs">
               校准{calibrationCount ? ` · ${calibrationCount}` : ""}
@@ -808,7 +997,11 @@ export function NarrationWorkbench({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {mismatchedCount > 0 ? `检测到 ${mismatchedCount} 页旧音色音频` : "已调整朗读语气或语速"}
+              {mismatchedCount > 0
+                ? `检测到 ${mismatchedCount} 页旧音色音频`
+                : speechStyleDirty
+                  ? "已调整朗读语气或语速"
+                  : `已配音 ${readyAudioCount} / ${totalPages} 页`}
             </DialogTitle>
             <DialogDescription>
               当前课件音色为「{audioState?.voice_name || audioState?.voice}」。你可以只补齐未生成的页面，或用当前音色与朗读风格重新合成全部已接受页面。
@@ -826,7 +1019,7 @@ export function NarrationWorkbench({
                 void synthesizeAllAudio({ regenerateMismatch: false, force: false, skipConfirm: true });
               }}
             >
-              仅补齐未生成页
+              <Mic /> 仅补齐未生成页
             </Button>
             <Button
               type="button"
@@ -834,12 +1027,12 @@ export function NarrationWorkbench({
                 setMismatchConfirmOpen(false);
                 void synthesizeAllAudio({
                   regenerateMismatch: true,
-                  force: speechStyleDirty,
+                  force: speechStyleDirty || mismatchedCount === 0,
                   skipConfirm: true,
                 });
               }}
             >
-              用当前音色重合成全部页
+              <RefreshCw /> 用当前音色重合成全部页
             </Button>
           </DialogFooter>
         </DialogContent>

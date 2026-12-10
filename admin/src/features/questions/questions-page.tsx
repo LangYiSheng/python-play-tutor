@@ -12,8 +12,10 @@ import {
   SelectTableRow,
   useTableDelete,
 } from "@/components/table-delete";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -37,16 +39,20 @@ import type { Course, Material, Point, Question } from "@/lib/types";
 import { useCatalogPage } from "@/lib/use-catalog-page";
 import { useResource } from "@/lib/use-resource";
 import {
+  AlertTriangle,
   Check,
   CheckCheck,
   CheckCircle2,
+  Filter,
   LoaderCircle,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   useCallback,
@@ -129,17 +135,19 @@ function formatCreatedAtLabel(value?: string | null): string {
   return `${month}-${day} ${hh}:${mm}`;
 }
 
-function statusBadgeClass(status: Question["status"]) {
-  if (status === "ready") return "border-emerald-300 bg-emerald-50 text-emerald-800";
-  if (status === "draft") return "border-amber-300 bg-amber-50 text-amber-800";
-  return "border-border bg-muted text-muted-foreground";
+function statusBadgeVariant(status: Question["status"]): "success" | "warning" | "secondary" {
+  if (status === "ready") return "success";
+  if (status === "draft") return "warning";
+  return "secondary";
 }
 
-function difficultyBadgeClass(difficulty: string) {
-  if (difficulty === "易") return "border-sky-300 bg-sky-50 text-sky-800";
-  if (difficulty === "中") return "border-amber-300 bg-amber-50 text-amber-800";
-  if (difficulty === "难") return "border-rose-300 bg-rose-50 text-rose-800";
-  return "border-border bg-muted text-muted-foreground";
+function difficultyBadgeVariant(
+  difficulty: string,
+): "info" | "warning" | "destructive" | "secondary" {
+  if (difficulty === "易") return "info";
+  if (difficulty === "中") return "warning";
+  if (difficulty === "难") return "destructive";
+  return "secondary";
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -674,27 +682,27 @@ export function Questions({
         }
       />
       {!open && editor.savedWarning && (
-        <p
-          role="status"
-          className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
-        >
-          {editor.savedWarning}
-        </p>
+        <Alert variant="warning" role="status" className="mb-3">
+          <AlertTriangle aria-hidden="true" />
+          <AlertDescription>{editor.savedWarning}</AlertDescription>
+        </Alert>
       )}
-      <div>
+      <Card className="gap-0 overflow-hidden py-0">
         {pointId && (
-          <div className="flex items-center gap-3 border-b px-4 py-2 text-sm">
+          <div className="flex items-center gap-2.5 border-b bg-muted/20 px-5 py-2 text-sm">
+            <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
             <span>
               知识点 · {point.data?.[0]?.title ?? (point.loading ? "加载中…" : "当前知识点")}
             </span>
-            <Button size="sm" variant="ghost" onClick={clearPoint}>
+            <Button type="button" size="xs" variant="ghost" onClick={clearPoint}>
+              <X aria-hidden="true" />
               清除筛选
             </Button>
           </div>
         )}
         <div className="toolbar">
           <div className="search">
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             <Input
               aria-label="搜索题目"
               placeholder="搜索题目或题干"
@@ -715,7 +723,7 @@ export function Questions({
                   title="按 R 打开首道待审题，支持快捷键连续审核"
                   onClick={startFastReview}
                 >
-                  <CheckCheck /> 快速审题（{draftRows.length}）
+                  <CheckCheck aria-hidden="true" /> 快速审题（{draftRows.length}）
                 </Button>
                 <Button
                   type="button"
@@ -723,16 +731,16 @@ export function Questions({
                   disabled={batchApproving}
                   onClick={() => void openApproveAllDialog()}
                 >
-                  <CheckCircle2 /> 一键通过全部待审
+                  <CheckCircle2 aria-hidden="true" /> 一键通过全部待审
                 </Button>
               </>
             )}
             {toolbarExtra}
             <Button type="button" variant="outline" onClick={() => setImportCodingOpen(true)}>
-              <Upload /> 导入编程题
+              <Upload aria-hidden="true" /> 导入编程题
             </Button>
-            <Button onClick={() => void edit(null)}>
-              <Plus /> 新增题目
+            <Button type="button" onClick={() => void edit(null)}>
+              <Plus aria-hidden="true" /> 新增题目
             </Button>
           </div>
         </div>
@@ -858,12 +866,14 @@ export function Questions({
               className="text-muted-foreground"
               onClick={resetFilters}
             >
+              <RotateCcw aria-hidden="true" />
               重置筛选
             </Button>
           )}
         </div>
         {draftRows.length > 0 && deletion.selected.length === 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-amber-50/50 px-5 py-2 text-xs text-amber-900">
+          <div className="flex flex-wrap items-center gap-2 border-b bg-amber-50/60 px-5 py-2 text-xs text-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
+            <Sparkles className="size-3.5 shrink-0 text-amber-600" aria-hidden="true" />
             <span>
               本页有 <strong>{draftRows.length}</strong> 道待审核题目：可直接点行尾「通过」、勾选后批量通过，或按{" "}
               <kbd className="rounded border bg-background px-1 py-0.5 font-mono text-[11px]">R</kbd>{" "}
@@ -885,7 +895,11 @@ export function Questions({
                 className="bg-emerald-600 text-white hover:bg-emerald-700"
                 onClick={() => void batchApprove(selectedApprovable)}
               >
-                <CheckCheck />
+                {batchApproving ? (
+                  <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <CheckCheck aria-hidden="true" />
+                )}
                 {batchApproving
                   ? "正在通过…"
                   : `批量通过审核（${selectedApprovable.length}）`}
@@ -944,7 +958,7 @@ export function Questions({
                       <SelectTableRow actions={deletion} row={q} />
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline" className={statusBadgeClass(q.status)}>
+                      <Badge variant={statusBadgeVariant(q.status)}>
                         {statuses[q.status]}
                       </Badge>
                     </TableCell>
@@ -989,81 +1003,84 @@ export function Questions({
                     <TableCell>
                       <QuestionUsageBadges source={q} showEmpty />
                     </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span>{kinds[q.kind]}</span>
-                      {q.kind === "python" && q.coding_type && q.coding_type in codingTypeLabels && (
-                        <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
-                          {codingTypeLabels[q.coding_type as CodingType]}
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span>{kinds[q.kind]}</span>
+                        {q.kind === "python" && q.coding_type && q.coding_type in codingTypeLabels && (
+                          <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                            {codingTypeLabels[q.coding_type as CodingType]}
+                          </Badge>
+                        )}
+                        {q.usage === "assessment" && (
+                          <Badge
+                            variant="outline"
+                            className="h-5 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
+                          >
+                            测验专用
+                          </Badge>
+                        )}
+                        {q.usage === "practice" && (
+                          <Badge variant="info" className="h-5 px-1.5 text-[11px]">
+                            练习专用
+                          </Badge>
+                        )}
+                        {q.usage === "inserted_page" && (
+                          <Badge variant="warning" className="h-5 px-1.5 text-[11px]">
+                            随堂专用
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {q.difficulty ? (
+                        <Badge variant={difficultyBadgeVariant(q.difficulty)}>
+                          {q.difficulty}
                         </Badge>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
                       )}
-                      {q.usage === "assessment" && (
-                        <Badge variant="outline" className="h-5 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-800">
-                          测验专用
-                        </Badge>
-                      )}
-                      {q.usage === "practice" && (
-                        <Badge variant="outline" className="h-5 border-sky-300 bg-sky-50 px-1.5 text-[11px] text-sky-800">
-                          练习专用
-                        </Badge>
-                      )}
-                      {q.usage === "inserted_page" && (
-                        <Badge variant="outline" className="h-5 border-amber-300 bg-amber-50 px-1.5 text-[11px] text-amber-800">
-                          随堂专用
-                        </Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    {q.difficulty ? (
-                      <Badge variant="outline" className={difficultyBadgeClass(q.difficulty)}>
-                        {q.difficulty}
-                      </Badge>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {q.source_type === "ai_generated" ? "AI 生成" : "导入"}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      {q.status !== "ready" && (
+                    </TableCell>
+                    <TableCell>
+                      {q.source_type === "ai_generated" ? "AI 生成" : "导入"}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-1">
+                        {q.status !== "ready" && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            title="通过审核"
+                            disabled={approvingId === q.id || batchApproving}
+                            aria-label={`通过${q.title}`}
+                            className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
+                            onClick={() => void quickApprove(q)}
+                          >
+                            {approvingId === q.id ? (
+                              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                            ) : (
+                              <Check />
+                            )}
+                          </Button>
+                        )}
                         <Button
-                          type="button"
                           variant="ghost"
                           size="icon"
-                          title="通过审核"
-                          disabled={approvingId === q.id || batchApproving}
-                          aria-label={`通过${q.title}`}
-                          className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
-                          onClick={() => void quickApprove(q)}
+                          aria-label={`编辑${q.title}`}
+                          onClick={() => void edit(q)}
                         >
-                          {approvingId === q.id ? (
-                            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <Check />
-                          )}
+                          <Pencil />
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`编辑${q.title}`}
-                        onClick={() => void edit(q)}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`删除${q.title}`}
-                        onClick={() => deletion.ask([q])}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  </TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`删除${q.title}`}
+                          onClick={() => deletion.ask([q])}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}
@@ -1071,7 +1088,7 @@ export function Questions({
           </Table>
         )}
         <Pager {...list.pager} />
-      </div>
+      </Card>
       <QuestionDialog
         editor={editor}
         courseId={courseId}
@@ -1181,6 +1198,7 @@ export function Questions({
               disabled={approveAllSubmitting}
               onClick={() => handleApproveAllOpenChange(false)}
             >
+              <X aria-hidden="true" />
               {approveAllResultError ? "关闭" : "取消"}
             </Button>
             <Button
@@ -1194,7 +1212,13 @@ export function Questions({
               }
               onClick={() => void confirmApproveAll()}
             >
-              <CheckCircle2 aria-hidden="true" />
+              {approveAllSubmitting ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : approveAllResultError ? (
+                <RotateCcw aria-hidden="true" />
+              ) : (
+                <CheckCircle2 aria-hidden="true" />
+              )}
               {approveAllSubmitting
                 ? "正在通过…"
                 : approveAllResultError

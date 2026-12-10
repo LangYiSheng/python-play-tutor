@@ -35,6 +35,7 @@ export function AssistantStatsPage({
   onScopeChange,
   onOpenCoursewarePage,
   onOpenMistakeQuestion,
+  embedded = false,
 }: {
   courseId: number;
   scope?: AnalyticsScope;
@@ -42,6 +43,7 @@ export function AssistantStatsPage({
   onScopeChange?: (next: AnalyticsScope) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenMistakeQuestion?: (questionId: string) => void;
+  embedded?: boolean;
 }) {
   const scopeKey = analyticsScopeKey(scope);
   const [urlState, updateUrl] = useAssistantUrlState(`${courseId}::${scopeKey}`);
@@ -228,25 +230,33 @@ export function AssistantStatsPage({
       : null;
 
   if (!d && view.loading && !view.hasLoadedMeta) {
-    return <DashboardSkeleton />;
+    return <DashboardSkeleton withHeader={!embedded} />;
   }
+
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={view.reload}
+      disabled={view.loading}
+    >
+      <RefreshCw className={view.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      刷新
+    </Button>
+  );
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="AI 助教统计"
-        description="按概览、课件页码、练习题目、学生与提问原文多维度追踪助教使用热点。"
-      >
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={view.reload}
-          disabled={view.loading}
+      {!embedded ? (
+        <PageHeader
+          title="AI 助教统计"
+          description="按概览、课件页码、练习题目、学生与提问原文多维度追踪助教使用热点。"
         >
-          <RefreshCw className={view.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-          刷新
-        </Button>
-      </PageHeader>
+          {refreshButton}
+        </PageHeader>
+      ) : !d || !summary ? (
+        <div className="flex justify-end">{refreshButton}</div>
+      ) : null}
 
       {scopeNotice && (
         <div
@@ -321,6 +331,7 @@ export function AssistantStatsPage({
                 </option>
               ))}
             </SelectField>
+            {embedded && <div className="ml-auto">{refreshButton}</div>}
           </div>
 
           <Tabs

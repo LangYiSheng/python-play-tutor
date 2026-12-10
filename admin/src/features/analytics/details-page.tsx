@@ -216,11 +216,13 @@ export function TaskDetailsPage({
   classroomId,
   classroomName,
   archived = false,
+  embedded = false,
 }: {
   courseId?: number;
   classroomId: number;
   classroomName?: string;
   archived?: boolean;
+  embedded?: boolean;
 }) {
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
@@ -610,23 +612,37 @@ export function TaskDetailsPage({
   }
 
   if (!d) {
-    if (report.loading) return <DashboardSkeleton />;
+    if (report.loading) return <DashboardSkeleton withHeader={!embedded} />;
     return (
       <div className="space-y-4">
-        <PageHeader
-          title="任务点明细"
-          description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={reloadAll}
-            disabled={refreshing}
+        {!embedded ? (
+          <PageHeader
+            title="任务点明细"
+            description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
           >
-            <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
-            刷新
-          </Button>
-        </PageHeader>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={reloadAll}
+              disabled={refreshing}
+            >
+              <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+              刷新
+            </Button>
+          </PageHeader>
+        ) : (
+          <div className="flex justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={reloadAll}
+              disabled={refreshing}
+            >
+              <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+              刷新
+            </Button>
+          </div>
+        )}
         <ErrorNotice message={report.error || "加载任务点明细失败，请稍后重试。"} />
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" onClick={reloadAll}>
@@ -704,100 +720,117 @@ export function TaskDetailsPage({
     }
   }
 
+  const viewTabs = (
+    <Tabs
+      value={view}
+      onValueChange={(v) => {
+        resetFilters();
+        setView(v === "matrix" ? "matrix" : v === "list" ? "list" : "overview");
+      }}
+    >
+      <TabsList aria-label="明细视图切换">
+        <TabsTrigger value="overview">
+          <BarChart3 className="size-3.5" aria-hidden="true" />
+          概览
+        </TabsTrigger>
+        <TabsTrigger value="list">
+          <List className="size-3.5" aria-hidden="true" />
+          任务列表
+        </TabsTrigger>
+        <TabsTrigger value="matrix">
+          <LayoutGrid className="size-3.5" aria-hidden="true" />
+          学生矩阵
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+
+  const exportAndRefresh = (
+    <>
+      {taskActivities.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            disabled={exporting}
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={exporting}
+                aria-busy={exporting}
+              />
+            }
+          >
+            {exporting ? (
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Download />
+            )}
+            {exporting ? "导出中…" : "导出明细"}
+            <ChevronDown data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>导出本班全部任务明细</DropdownMenuLabel>
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={() => void handleExport("xlsx")}
+              >
+                <FileSpreadsheet />
+                <div className="flex flex-col">
+                  <span>导出 Excel 明细表 (.xlsx)</span>
+                  <span className="text-xs text-muted-foreground">
+                    含全班学生矩阵与任务汇总
+                  </span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={() => void handleExport("csv", "matrix")}
+              >
+                <FileText />
+                <span>导出学生矩阵 (.csv)</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={exporting}
+                onClick={() => void handleExport("csv", "summary")}
+              >
+                <FileText />
+                <span>导出任务汇总 (.csv)</span>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={reloadAll}
+        disabled={refreshing}
+      >
+        <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
+        刷新
+      </Button>
+    </>
+  );
+
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="任务点明细"
-        description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Tabs
-            value={view}
-            onValueChange={(v) => {
-              resetFilters();
-              setView(v === "matrix" ? "matrix" : v === "list" ? "list" : "overview");
-            }}
-          >
-            <TabsList aria-label="明细视图切换">
-              <TabsTrigger value="overview">
-                <BarChart3 className="size-3.5" aria-hidden="true" />
-                概览
-              </TabsTrigger>
-              <TabsTrigger value="list">
-                <List className="size-3.5" aria-hidden="true" />
-                任务列表
-              </TabsTrigger>
-              <TabsTrigger value="matrix">
-                <LayoutGrid className="size-3.5" aria-hidden="true" />
-                学生矩阵
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-          {taskActivities.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                disabled={exporting}
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={exporting}
-                    aria-busy={exporting}
-                  />
-                }
-              >
-                {exporting ? (
-                  <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <Download />
-                )}
-                {exporting ? "导出中…" : "导出明细"}
-                <ChevronDown data-icon="inline-end" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-56">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>导出本班全部任务明细</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    disabled={exporting}
-                    onClick={() => void handleExport("xlsx")}
-                  >
-                    <FileSpreadsheet />
-                    <div className="flex flex-col">
-                      <span>导出 Excel 明细表 (.xlsx)</span>
-                      <span className="text-xs text-muted-foreground">
-                        含全班学生矩阵与任务汇总
-                      </span>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={exporting}
-                    onClick={() => void handleExport("csv", "matrix")}
-                  >
-                    <FileText />
-                    <span>导出学生矩阵 (.csv)</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={exporting}
-                    onClick={() => void handleExport("csv", "summary")}
-                  >
-                    <FileText />
-                    <span>导出任务汇总 (.csv)</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={reloadAll}
-            disabled={refreshing}
-          >
-            <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
-            刷新
-          </Button>
+      {!embedded ? (
+        <PageHeader
+          title="任务点明细"
+          description="按章节跟踪当前班级必读资料、客观/编程练习与单元测验的实时推进情况。"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {viewTabs}
+            {exportAndRefresh}
+          </div>
+        </PageHeader>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {viewTabs}
+          <div className="flex flex-wrap items-center gap-2">{exportAndRefresh}</div>
         </div>
-      </PageHeader>
+      )}
 
       <ErrorNotice message={report.error} />
 

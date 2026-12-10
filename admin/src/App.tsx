@@ -1,42 +1,40 @@
 import { TablePreferences } from "@/components/management-table";
-import { ClassPicker } from "@/components/class-picker";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
-import { useState, useEffect, useCallback, useMemo, Suspense, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
 import {
-  AlertTriangle,
-  Bot,
-  Compass,
-  School,
-  ChartNoAxesCombined,
-  Presentation,
-  Users,
-  IdCard,
-  LayoutDashboard,
-  CalendarDays,
-  ClipboardList,
-  Network,
   BookOpen,
-  FileQuestionMark,
-  Film,
-  List,
+  ChartNoAxesCombined,
   ChevronDown,
   ChevronLeft,
-  LogOut,
+  Compass,
+  ExternalLink,
+  FileQuestionMark,
+  Inbox,
   KeyRound,
+  LayoutDashboard,
+  ListTodo,
+  LoaderCircle,
+  LogOut,
   Mic,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Package,
+  Plus,
+  Presentation,
+  School,
   Settings,
-  ExternalLink,
-  LoaderCircle,
   ShieldCheck,
-  ListTodo,
+  Users,
+  X,
 } from "lucide-react";
-import { Button, ButtonLink } from "@/components/ui/button";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SelectField } from "@/components/select-field";
+import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
   DialogContent,
@@ -46,15 +44,11 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { ErrorNotice, Empty } from "@/components/common";
 import {
@@ -85,60 +79,53 @@ import {
 } from "@/lib/analytics-scope";
 import { clearAssemblyDraftStorage } from "@/features/assessments/assembly-draft-storage";
 import { clearCourseInsightsCache } from "@/features/analytics/use-course-insights";
+import {
+  GlobalInboxSheet,
+  useCourseInboxBadge,
+  type InboxTab,
+} from "@/features/inbox/global-inbox-sheet";
+import type { ChapterStudioView } from "@/features/chapter-studio/chapter-studio-page";
+import type { AnalyticsHubTab } from "@/features/analytics/analytics-hub-page";
+import type { ClassesHubTab } from "@/features/management/classes-hub-page";
 import { DraftProvider, useCanLeave } from "@/lib/drafts";
 import { openTownPreview } from "@/lib/town-preview";
 import type { User, Classroom, CourseInstance } from "@/lib/types";
 import { CoursePicker } from "@/pages/course-workspace";
 import type { GuideTarget } from "@/pages/course-guide";
-import type { AnalyticsTarget } from "@/features/analytics/insights-page";
 import { useResource } from "@/lib/use-resource";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Login } from "@/pages/login";
 
 const MyVoicesDialog = lazyRoute(() =>
-  import("@/features/voices/my-voices-dialog").then((m) => ({ default: m.MyVoicesDialog })),
+  import("@/features/voices/my-voices-dialog").then((m) => ({
+    default: m.MyVoicesDialog,
+  })),
 );
-const CourseGuide = lazyRoute(() =>
-  import("@/pages/course-guide").then((m) => ({ default: m.CourseGuide })),
+const CourseOverview = lazyRoute(() =>
+  import("@/pages/course-overview").then((m) => ({ default: m.CourseOverview })),
 );
-const InsightsPage = lazyRoute(() =>
-  import("@/features/analytics/insights-page").then((m) => ({ default: m.InsightsPage })),
+const ChapterStudioPage = lazyRoute(() =>
+  import("@/features/chapter-studio/chapter-studio-page").then((m) => ({
+    default: m.ChapterStudioPage,
+  })),
 );
-const TaskDetailsPage = lazyRoute(() =>
-  import("@/features/analytics/details-page").then((m) => ({ default: m.TaskDetailsPage })),
+const ClassesHubPage = lazyRoute(() =>
+  import("@/features/management/classes-hub-page").then((m) => ({
+    default: m.ClassesHubPage,
+  })),
 );
-const GradesPage = lazyRoute(() =>
-  import("@/features/analytics/grades-page").then((m) => ({ default: m.GradesPage })),
-);
-const MistakesPage = lazyRoute(() =>
-  import("@/features/analytics/mistakes-page").then((m) => ({ default: m.MistakesPage })),
-);
-const AssistantStatsPage = lazyRoute(() =>
-  import("@/features/analytics/assistant-stats-page").then((m) => ({ default: m.AssistantStatsPage })),
-);
-const LearningTasks = lazyRoute(() =>
-  import("@/features/activities/activities-page").then((m) => ({ default: m.LearningTasks })),
-);
-const Students = lazyRoute(() =>
-  import("@/pages/students").then((m) => ({ default: m.Students })),
-);
-const KnowledgeGraph = lazyRoute(() =>
-  import("@/features/content-workspace/knowledge-graph").then((m) => ({ default: m.KnowledgeGraph })),
-);
-const Courseware = lazyRoute(() =>
-  import("@/features/courseware/courseware-page").then((m) => ({ default: m.CoursewarePage })),
-);
-const VideosPage = lazyRoute(() =>
-  import("@/features/videos/videos-page").then((m) => ({ default: m.VideosPage })),
+const AnalyticsHubPage = lazyRoute(() =>
+  import("@/features/analytics/analytics-hub-page").then((m) => ({
+    default: m.AnalyticsHubPage,
+  })),
 );
 const Assessments = lazyRoute(() =>
-  import("@/features/assessments/assessments-page").then((m) => ({ default: m.AssessmentsPage })),
+  import("@/features/assessments/assessments-page").then((m) => ({
+    default: m.AssessmentsPage,
+  })),
 );
 const Packages = lazyRoute(() =>
   import("@/pages/packages").then((m) => ({ default: m.Packages })),
-);
-const Teaching = lazyRoute(() =>
-  import("@/pages/teaching").then((m) => ({ default: m.Teaching })),
 );
 const Synthesis = lazyRoute(() =>
   import("@/pages/synthesis").then((m) => ({ default: m.Synthesis })),
@@ -147,81 +134,125 @@ const Judge = lazyRoute(() =>
   import("@/pages/judge").then((m) => ({ default: m.Judge })),
 );
 const ClassroomManagement = lazyRoute(() =>
-  import("@/features/management/classrooms").then((m) => ({ default: m.ClassroomManagement })),
+  import("@/features/management/classrooms").then((m) => ({
+    default: m.ClassroomManagement,
+  })),
 );
 const Accounts = lazyRoute(() =>
-  import("@/features/management/accounts").then((m) => ({ default: m.Accounts })),
+  import("@/features/management/accounts").then((m) => ({
+    default: m.Accounts,
+  })),
 );
 const GlobalCourses = lazyRoute(() =>
-  import("@/features/management/global-courses").then((m) => ({ default: m.GlobalCourses })),
+  import("@/features/management/global-courses").then((m) => ({
+    default: m.GlobalCourses,
+  })),
 );
 const GlobalOverview = lazyRoute(() =>
-  import("@/features/management/overview").then((m) => ({ default: m.GlobalOverview })),
+  import("@/features/management/overview").then((m) => ({
+    default: m.GlobalOverview,
+  })),
 );
 const GlobalSettings = lazyRoute(() =>
-  import("@/features/management/settings").then((m) => ({ default: m.GlobalSettings })),
+  import("@/features/management/settings").then((m) => ({
+    default: m.GlobalSettings,
+  })),
 );
 
 const globalNav = [
-  { key: "overview", title: "全局概览", icon: ChartNoAxesCombined },
-  { key: "global-courses", title: "课程管理", icon: BookOpen },
-  { key: "global-classes", title: "班级管理", icon: School },
-  { key: "global-packages", title: "课程包管理", icon: Package },
-  { key: "teachers", title: "教师管理", icon: Presentation },
-  { key: "accounts", title: "学生管理", icon: Users },
-  { key: "global-synthesis", title: "任务管理", icon: ListTodo },
-  { key: "global-judge", title: "评测管理", icon: ShieldCheck },
-  { key: "system", title: "全站设置", icon: Settings },
+  { key: "overview", title: "全局概览", icon: ChartNoAxesCombined, group: "概览" },
+  { key: "global-courses", title: "课程管理", icon: BookOpen, group: "课程与资源" },
+  { key: "global-classes", title: "班级管理", icon: School, group: "课程与资源" },
+  { key: "global-packages", title: "课程包管理", icon: Package, group: "课程与资源" },
+  { key: "teachers", title: "教师管理", icon: Presentation, group: "账号管理" },
+  { key: "accounts", title: "学生管理", icon: Users, group: "账号管理" },
+  { key: "global-synthesis", title: "任务管理", icon: ListTodo, group: "运维与设置" },
+  { key: "global-judge", title: "评测管理", icon: ShieldCheck, group: "运维与设置" },
+  { key: "system", title: "全站设置", icon: Settings, group: "运维与设置" },
 ] as const;
-const guideNav = { key: "guide", title: "开课引导", icon: Compass } as const;
-const statisticsRoot = { key: "insights", title: "学情统计", icon: ChartNoAxesCombined } as const;
-const statisticsChildren = [
-  { key: "details", title: "任务点明细", icon: List },
-  { key: "grades", title: "学生成绩", icon: IdCard },
-  { key: "mistakes", title: "错题与薄弱点", icon: AlertTriangle },
-  { key: "assistant-stats", title: "AI 助教统计", icon: Bot },
-] as const;
-const statisticsNav = [statisticsRoot, ...statisticsChildren] as const;
-const classNav = [
-  { key: "classes", title: "班级管理", icon: School },
-  { key: "teaching", title: "定时开放", icon: CalendarDays },
-] as const;
-const contentNav = [
-  { key: "content-graph", title: "知识图谱", icon: Network },
-  { key: "courseware", title: "章节与课件", icon: BookOpen },
-  { key: "videos", title: "课程视频", icon: Film },
-  { key: "assessments", title: "题库与组卷", icon: FileQuestionMark },
-  { key: "activities", title: "学习任务", icon: ClipboardList },
-] as const;
-const settingsNav = [
-  { key: "synthesis", title: "任务管理", icon: ListTodo },
-  { key: "judge", title: "评测管理", icon: ShieldCheck },
-] as const;
-const courseNav = [guideNav, ...statisticsNav, ...classNav, ...contentNav, ...settingsNav,
-  { key: "students", title: "学生管理", icon: Users }] as const;
 
-const defaultClassNames = ["一班", "二班", "三班", "四班", "五班", "六班", "七班", "八班", "九班", "十班"];
+const coursePrimaryNav = [
+  { key: "guide", title: "课程概览", icon: Compass, group: "备课" },
+  { key: "courseware", title: "备课与章节", icon: BookOpen, group: "备课" },
+  { key: "assessments", title: "题库与组卷", icon: FileQuestionMark, group: "备课" },
+  { key: "classes", title: "班级与学生", icon: School, group: "教学" },
+  { key: "insights", title: "学期统计", icon: ChartNoAxesCombined, group: "教学" },
+] as const;
+
+const courseSubRoutes = [
+  { key: "content-graph", title: "知识图谱" },
+  { key: "videos", title: "课程视频" },
+  { key: "activities", title: "备课与章节" },
+  { key: "students", title: "学生名单" },
+  { key: "teaching", title: "章节安排" },
+  { key: "details", title: "任务点明细" },
+  { key: "grades", title: "学生成绩" },
+  { key: "mistakes", title: "错题与薄弱点" },
+  { key: "assistant-stats", title: "AI 助教统计" },
+  { key: "judge", title: "判题监控" },
+  { key: "synthesis", title: "任务管理" },
+] as const;
+
+const courseAllKeys = new Set<string>([
+  ...coursePrimaryNav.map((n) => n.key),
+  ...courseSubRoutes.map((n) => n.key),
+]);
+
+const defaultClassNames = [
+  "一班",
+  "二班",
+  "三班",
+  "四班",
+  "五班",
+  "六班",
+  "七班",
+  "八班",
+  "九班",
+  "十班",
+];
 function nextClassName(existingNames: string[]) {
   const taken = new Set(existingNames.map((name) => name.trim()));
-  return defaultClassNames.find((candidate) => !taken.has(candidate)) ?? `${existingNames.length + 1}班`;
+  return (
+    defaultClassNames.find((candidate) => !taken.has(candidate)) ??
+    `${existingNames.length + 1}班`
+  );
 }
-const hubNav = [{ key: "courses", title: "课程选择", icon: School }, { key: "packages", title: "课程包管理", icon: Package }] as const;
-const pages = [...hubNav, ...globalNav, ...courseNav] as const;
-type Page = (typeof pages)[number]["key"];
-const courseScreens = {
-  synthesis: Synthesis,
-  assessments: Assessments,
-};
+
+const hubNav = [
+  { key: "courses", title: "我的课程", icon: School },
+  { key: "packages", title: "课程包管理", icon: Package },
+] as const;
+
+const allRouteKeys = [
+  ...hubNav.map((n) => n.key),
+  ...globalNav.map((n) => n.key),
+  ...coursePrimaryNav.map((n) => n.key),
+  ...courseSubRoutes.map((n) => n.key),
+] as const;
+type Page = (typeof allRouteKeys)[number];
+
 const legacyCoursewareRoutes = ["curriculum", "materials", "content-list"];
+
 function currentPage(): Page {
   const part = location.pathname.split("/")[2];
-  if (part === "packages" && location.search) history.replaceState({}, "", "/teacher/packages");
+  if (part === "packages" && location.search) {
+    history.replaceState({}, "", "/teacher/packages");
+  }
   if (part === "content-review") {
     const params = new URLSearchParams(location.search);
     const rawMaterial = params.get("material_id") ?? "";
     const id = Number(rawMaterial);
-    const initialReview = { materialId: /^\d+$/.test(rawMaterial) && Number.isSafeInteger(id) && id > 0 ? id : undefined };
-    history.replaceState({ ...history.state, initialReview }, "", "/teacher/content-graph?" + params);
+    const initialReview = {
+      materialId:
+        /^\d+$/.test(rawMaterial) && Number.isSafeInteger(id) && id > 0
+          ? id
+          : undefined,
+    };
+    history.replaceState(
+      { ...history.state, initialReview },
+      "",
+      "/teacher/content-graph?" + params,
+    );
     return "content-graph";
   }
   if (part === "classroom") {
@@ -232,30 +263,41 @@ function currentPage(): Page {
   }
   if (part === "questions" || legacyCoursewareRoutes.includes(part)) {
     const url = new URL(location.href);
-    const next = part === "questions" || url.searchParams.get("tab") === "questions" ? "assessments" : "courseware";
+    const next =
+      part === "questions" || url.searchParams.get("tab") === "questions"
+        ? "assessments"
+        : "courseware";
     url.pathname = `/teacher/${next}`;
     if (next === "assessments") url.searchParams.set("tab", "bank");
     else url.searchParams.delete("tab");
     history.replaceState(history.state, "", url);
     return next;
   }
-  return pages.some((n) => n.key === part) ? (part as Page) : "courses";
+  return allRouteKeys.includes(part as Page) ? (part as Page) : "courses";
 }
+
 function clearClassroomStorage(userId?: number) {
   const prefix = userId !== undefined ? `classroom:${userId}` : "classroom:";
   const keys: string[] = [];
   for (let i = 0; i < sessionStorage.length; i += 1) {
     const key = sessionStorage.key(i);
-    if (key && (key === prefix || key.startsWith(`${prefix}:`) || (userId === undefined && key.startsWith(prefix)))) {
+    if (
+      key &&
+      (key === prefix ||
+        key.startsWith(`${prefix}:`) ||
+        (userId === undefined && key.startsWith(prefix)))
+    ) {
       keys.push(key);
     }
   }
   for (const key of keys) sessionStorage.removeItem(key);
 }
+
 function returnToCourses() {
   history.replaceState({}, "", "/teacher/courses");
   return "courses" as const;
 }
+
 export default function App() {
   return (
     <DraftProvider>
@@ -263,9 +305,16 @@ export default function App() {
     </DraftProvider>
   );
 }
+
 function pageFallback(target: Page) {
   if (target === "content-graph") return <GraphSkeleton />;
-  if (target === "courseware" || target === "videos" || target === "activities") return <WorkspaceSkeleton />;
+  if (
+    target === "courseware" ||
+    target === "videos" ||
+    target === "activities"
+  ) {
+    return <WorkspaceSkeleton />;
+  }
   if (
     target === "insights" ||
     target === "details" ||
@@ -279,6 +328,7 @@ function pageFallback(target: Page) {
   if (target === "guide") return <GuideSkeleton />;
   return <TableSkeleton />;
 }
+
 const ANALYTICS_DRILLDOWN_PARAMS = [
   "kp",
   "question",
@@ -296,124 +346,88 @@ const ANALYTICS_DRILLDOWN_PARAMS = [
   "m_page",
   "from",
 ] as const;
-function SidebarGroup({
-  id,
-  label,
-  icon: Icon,
-  href,
-  exactActive = false,
-  active,
-  sidebar,
-  expandSidebar,
-  onNavigate,
-  children,
-}: {
-  id: string;
-  label: string;
-  icon: typeof Settings;
-  href?: string;
-  exactActive?: boolean;
-  active: boolean;
-  sidebar: boolean;
-  expandSidebar: () => void;
-  onNavigate?: () => void;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(active);
-  useEffect(() => {
-    if (active) setOpen(true);
-  }, [active]);
-  const expanded = sidebar && open;
+
+function isStudioRoute(page: Page): boolean {
   return (
-    <Collapsible
-      className="nav-group"
-      open={expanded}
-      onOpenChange={(next) => {
-        if (!sidebar) expandSidebar();
-        setOpen(next);
-      }}
-    >
-      {href && onNavigate ? (
-        <div
-          className="nav-group-row"
-          data-current={active || undefined}
-          data-exact={exactActive || undefined}
-          data-collapsed={!expanded || undefined}
-        >
-          <a
-            href={href}
-            className="nav-group-link"
-            aria-label={label}
-            title={sidebar ? undefined : label}
-            aria-current={exactActive ? "page" : active ? "location" : undefined}
-            onClick={(event) => {
-              event.preventDefault();
-              if (!sidebar) expandSidebar();
-              setOpen(true);
-              onNavigate();
-            }}
-          >
-            <Icon size={18} aria-hidden />
-            <span className="nav-text">{label}</span>
-          </a>
-          <CollapsibleTrigger
-            type="button"
-            className="nav-group-toggle"
-            aria-label={expanded ? `收起${label}子菜单` : `展开${label}子菜单`}
-            title={sidebar ? (expanded ? `收起${label}子菜单` : `展开${label}子菜单`) : undefined}
-            aria-expanded={expanded}
-            aria-controls={id}
-            tabIndex={sidebar ? undefined : -1}
-            aria-hidden={sidebar ? undefined : true}
-          >
-            <ChevronDown size={15} aria-hidden className="group-chevron" />
-          </CollapsibleTrigger>
-        </div>
-      ) : (
-        <CollapsibleTrigger
-          type="button"
-          className="nav-group-trigger"
-          aria-label={label}
-          title={sidebar ? undefined : label}
-          data-current={active || undefined}
-        >
-          <Icon size={18} aria-hidden />
-          <span className="nav-text">{label}</span>
-          <ChevronDown size={15} aria-hidden className="group-chevron" />
-        </CollapsibleTrigger>
-      )}
-      <CollapsibleContent id={id}>
-        <div className="nav-children">{children}</div>
-      </CollapsibleContent>
-    </Collapsible>
+    page === "courseware" ||
+    page === "activities" ||
+    page === "content-graph" ||
+    page === "videos"
   );
 }
+
+function isClassesRoute(page: Page): boolean {
+  return page === "classes" || page === "students" || page === "teaching";
+}
+
+function isAnalyticsHubRoute(page: Page): page is AnalyticsHubTab {
+  return (
+    page === "insights" ||
+    page === "details" ||
+    page === "grades" ||
+    page === "mistakes" ||
+    page === "assistant-stats" ||
+    page === "judge"
+  );
+}
+
+function studioInitialView(page: Page): ChapterStudioView {
+  if (page === "content-graph") return "graph";
+  if (page === "videos") return "videos";
+  return "chapter";
+}
+
+function pageTitle(page: Page): string {
+  const g = globalNav.find((n) => n.key === page);
+  if (g) return g.title;
+  const p = coursePrimaryNav.find((n) => n.key === page);
+  if (p) return p.title;
+  const s = courseSubRoutes.find((n) => n.key === page);
+  if (s) return s.title;
+  const h = hubNav.find((n) => n.key === page);
+  return h?.title ?? "";
+}
+
 function Workbench() {
   const [user, setUser] = useState<User | null>(null),
     [classes, setClasses] = useState<Classroom[] | null>(null),
-    [requestedClass, setRequestedClass] = useState(Number(new URLSearchParams(location.search).get("class")) || null),
+    [requestedClass, setRequestedClass] = useState(
+      Number(new URLSearchParams(location.search).get("class")) || null,
+    ),
     [loading, setLoading] = useState(Boolean(token())),
     [error, setError] = useState(""),
     [page, setPage] = useState<Page>(currentPage),
     [passwordOpen, setPasswordOpen] = useState(false),
     [voicesOpen, setVoicesOpen] = useState(false),
     [voicesMounted, setVoicesMounted] = useState(false),
+    [inboxOpen, setInboxOpen] = useState(false),
+    [inboxTab, setInboxTab] = useState<InboxTab>("review"),
+    [inboxRevision, setInboxRevision] = useState(0),
     [newClass, setNewClass] = useState(false),
     [className, setClassName] = useState(""),
-    [courseId, setCourseId] = useState(Number(new URLSearchParams(location.search).get("course"))),
+    [courseId, setCourseId] = useState(
+      Number(new URLSearchParams(location.search).get("course")),
+    ),
     [busy, setBusy] = useState(false),
     [openingTown, setOpeningTown] = useState(false),
-    [sidebar, setSidebar] = useState(() => !window.matchMedia?.("(max-width: 700px)").matches);
+    [sidebar, setSidebar] = useState(
+      () => !window.matchMedia?.("(max-width: 700px)").matches,
+    );
   const [classError, setClassError] = useState("");
   const [classListRevision, setClassListRevision] = useState(0);
   const [packageRevision, setPackageRevision] = useState(0);
-  const [recentCourse, setRecentCourse] = useState<Pick<CourseInstance, "id" | "name"> | null>(null);
+  const [recentCourse, setRecentCourse] = useState<Pick<
+    CourseInstance,
+    "id" | "name"
+  > | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);
   const [routeSearch, setRouteSearch] = useState(() => location.search);
-  const [routeHistoryScope, setRouteHistoryScope] = useState<AnalyticsScope | null>(() =>
-    readHistoryAnalyticsScope(history.state),
-  );
+  const [routeHistoryScope, setRouteHistoryScope] =
+    useState<AnalyticsScope | null>(() =>
+      readHistoryAnalyticsScope(history.state),
+    );
   const [analyticsScopeNotice, setAnalyticsScopeNotice] = useState("");
+
   async function exportCourse(course: CourseInstance) {
     if (exporting !== null) return;
     const session = token();
@@ -433,9 +447,11 @@ function Workbench() {
       });
     }, 1000);
     try {
-      const result = await api.get<{ directory?: string; path?: string }>(`/teacher/courses/${course.id}/export`);
+      const result = await api.get<{ directory?: string; path?: string }>(
+        `/teacher/courses/${course.id}/export`,
+      );
       if (session === token()) {
-        setPackageRevision(value => value + 1);
+        setPackageRevision((value) => value + 1);
         toast.update(toastId, {
           type: "success",
           timeout: 6000,
@@ -461,36 +477,70 @@ function Workbench() {
       setExporting(null);
     }
   }
+
   const canLeave = useCanLeave();
-  const courses = useResource<CourseInstance[]>(user && !user.must_change_password ? "/teacher/courses" : null);
-  const course = courses.data?.find(row => row.id === courseId) ?? (recentCourse?.id === courseId ? recentCourse : undefined);
-  const { activeClasses, inCourseActive, inCourseArchived, inCourseAll } = useMemo(() => {
-    const list = classes ?? [];
-    const active = list.filter((row) => row.status !== "archived" && row.status !== "deleted");
-    const courseActive = active
-      .filter((row) => row.course_id === courseId)
-      .sort((a, b) => a.id - b.id);
-    const courseArchived = list
-      .filter((row) => row.course_id === courseId && row.status === "archived")
-      .sort((a, b) => a.id - b.id);
-    return {
-      activeClasses: active,
-      inCourseActive: courseActive,
-      inCourseArchived: courseArchived,
-      inCourseAll: [...courseActive, ...courseArchived],
-    };
-  }, [classes, courseId]);
-  const storageKey = user && courseId ? `classroom:${user.id}:${courseId}` : null;
-  const remembered = storageKey ? Number(sessionStorage.getItem(storageKey)) : null;
-  const classroom = inCourseAll.find(row => row.id === requestedClass) ?? inCourseAll.find(row => row.id === remembered) ?? inCourseActive[0] ?? inCourseArchived[0];
+  const courses = useResource<CourseInstance[]>(
+    user && !user.must_change_password ? "/teacher/courses" : null,
+  );
+  const course =
+    courses.data?.find((row) => row.id === courseId) ??
+    (recentCourse?.id === courseId ? recentCourse : undefined);
+
+  const hub = page === "courses" || page === "packages";
+  const globalPage = globalNav.find((item) => item.key === page);
+  const activeCourseIdForBadge =
+    user && !user.must_change_password && !hub && !globalPage && course
+      ? course.id
+      : null;
+  const inboxBadge = useCourseInboxBadge(activeCourseIdForBadge, inboxRevision);
+
+  const { activeClasses, inCourseActive, inCourseArchived, inCourseAll } =
+    useMemo(() => {
+      const list = classes ?? [];
+      const active = list.filter(
+        (row) => row.status !== "archived" && row.status !== "deleted",
+      );
+      const courseActive = active
+        .filter((row) => row.course_id === courseId)
+        .sort((a, b) => a.id - b.id);
+      const courseArchived = list
+        .filter(
+          (row) => row.course_id === courseId && row.status === "archived",
+        )
+        .sort((a, b) => a.id - b.id);
+      return {
+        activeClasses: active,
+        inCourseActive: courseActive,
+        inCourseArchived: courseArchived,
+        inCourseAll: [...courseActive, ...courseArchived],
+      };
+    }, [classes, courseId]);
+
+  const storageKey =
+    user && courseId ? `classroom:${user.id}:${courseId}` : null;
+  const remembered = storageKey
+    ? Number(sessionStorage.getItem(storageKey))
+    : null;
+  const classroom =
+    inCourseAll.find((row) => row.id === requestedClass) ??
+    inCourseAll.find((row) => row.id === remembered) ??
+    inCourseActive[0] ??
+    inCourseArchived[0];
   const classroomId = classroom?.id ?? null;
   const isArchivedClassroom = classroom?.status === "archived";
-  const guideClassroomId = isArchivedClassroom ? (inCourseActive[0]?.id ?? null) : classroomId;
-  const classPage = ["students", "teaching", "judge", "details", "grades"].includes(page);
-  const usesClassPicker = classPage || page === "activities";
+  const guideClassroomId = isArchivedClassroom
+    ? (inCourseActive[0]?.id ?? null)
+    : classroomId;
+  const classPage = ["students", "teaching", "judge", "details", "grades"].includes(
+    page,
+  );
+  const usesClassPicker = classPage || page === "activities" || page === "classes";
   const analyticsAllClassPage = isAnalyticsPage(page);
   const hasOnlyArchivedClasses =
-    classes !== null && inCourseActive.length === 0 && inCourseArchived.length > 0;
+    classes !== null &&
+    inCourseActive.length === 0 &&
+    inCourseArchived.length > 0;
+
   const analyticsScope = useMemo<AnalyticsScope>(() => {
     const defaultScope: AnalyticsScope = hasOnlyArchivedClasses
       ? { kind: "all" }
@@ -522,15 +572,20 @@ function Workbench() {
     routeSearch,
     user?.id,
   ]);
+
   useEffect(() => {
     if (!classroomId || !storageKey || !usesClassPicker) return;
     sessionStorage.setItem(storageKey, String(classroomId));
     const url = new URL(location.href);
-    if (url.searchParams.get("class") !== String(classroomId)) {
+    if (
+      classPage &&
+      url.searchParams.get("class") !== String(classroomId)
+    ) {
       url.searchParams.set("class", String(classroomId));
       history.replaceState(history.state, "", url);
     }
-  }, [classroomId, usesClassPicker, storageKey, requestedClass, page]);
+  }, [classroomId, usesClassPicker, classPage, storageKey, requestedClass, page]);
+
   const pageUrl = useCallback(
     (
       next: Page,
@@ -539,13 +594,22 @@ function Workbench() {
       extra?: Record<string, string>,
       scopeOverride?: AnalyticsScope,
     ) => {
-      if (!courseNav.some(item => item.key === next)) return `/teacher/${next}`;
+      if (!courseAllKeys.has(next)) return `/teacher/${next}`;
       const params = new URLSearchParams();
       params.set("course", String(cid));
-      const roomScoped = ["students", "teaching", "judge", "details", "grades", "activities"].includes(next);
+      const roomScoped = [
+        "students",
+        "teaching",
+        "judge",
+        "details",
+        "grades",
+        "activities",
+      ].includes(next);
       if (room && roomScoped) params.set("class", String(room));
       if (isAnalyticsPage(next)) {
-        const targetScope = scopeOverride ?? (cid === courseId ? analyticsScope : { kind: "active" });
+        const targetScope =
+          scopeOverride ??
+          (cid === courseId ? analyticsScope : { kind: "active" });
         writeAnalyticsScope(params, targetScope);
       }
       if (extra) {
@@ -555,33 +619,54 @@ function Workbench() {
     },
     [courseId, classroomId, analyticsScope],
   );
+
   function pushUrl(url: string, state: unknown = {}) {
     const nextState = state && typeof state === "object" ? state : {};
     history.pushState(nextState, "", url);
     setRouteSearch(new URL(url, location.origin).search);
     setRouteHistoryScope(readHistoryAnalyticsScope(nextState));
   }
+
   function openNewClassDialog() {
     setError("");
-    setClassName(nextClassName(inCourseAll.map(c => c.name)));
+    setClassName(nextClassName(inCourseAll.map((c) => c.name)));
     setNewClass(true);
   }
+
   function selectCourse(id: number) {
     if (!canLeave()) return;
-    const hasActiveClass = activeClasses.some(row => row.course_id === id);
-    const target: Page = hasActiveClass ? "classes" : "guide";
-    setCourseId(id); setRequestedClass(null);
-    history.pushState({}, "", pageUrl(target, id, null)); setPage(target);
+    const target: Page = "guide";
+    setCourseId(id);
+    setRequestedClass(null);
+    pushUrl(pageUrl(target, id, null));
+    setPage(target);
   }
+
+  function switchCourseInWorkbench(nextId: number) {
+    if (!nextId || nextId === courseId || !canLeave()) return;
+    setCourseId(nextId);
+    setRequestedClass(null);
+    const target: Page = globalPage || hub ? "guide" : page;
+    const safeTarget: Page =
+      target === "students" || target === "teaching"
+        ? "classes"
+        : target === "details" || target === "grades" || target === "judge"
+          ? "insights"
+          : target;
+    pushUrl(pageUrl(safeTarget, nextId, null));
+    setPage(safeTarget);
+  }
+
   function openCreatedCourse(created?: { id: number; name: string }) {
     courses.reload();
     if (!created || !canLeave()) return;
     setRecentCourse(created);
     setCourseId(created.id);
     setRequestedClass(null);
-    history.pushState({}, "", pageUrl("guide", created.id, null));
+    pushUrl(pageUrl("guide", created.id, null));
     setPage("guide");
   }
+
   useEffect(() => {
     let active = true;
     const captured = token();
@@ -594,8 +679,14 @@ function Workbench() {
               setToken(null);
               setError("请使用教师账号登录");
             } else {
-              if (u.role !== "admin" && globalNav.some(item => item.key === location.pathname.split("/")[2]))
+              if (
+                u.role !== "admin" &&
+                globalNav.some(
+                  (item) => item.key === location.pathname.split("/")[2],
+                )
+              ) {
                 setPage(returnToCourses());
+              }
               setUser(u);
             }
           }
@@ -610,6 +701,7 @@ function Workbench() {
       active = false;
     };
   }, []);
+
   useEffect(() => {
     const expire = () => {
       toast.close();
@@ -624,6 +716,7 @@ function Workbench() {
       setPasswordOpen(false);
       setVoicesOpen(false);
       setVoicesMounted(false);
+      setInboxOpen(false);
       setNewClass(false);
       setClassName("");
       setRouteSearch("");
@@ -634,8 +727,10 @@ function Workbench() {
     window.addEventListener("session-expired", expire);
     return () => window.removeEventListener("session-expired", expire);
   }, []);
+
   const userId = user?.id;
   const mustChangePassword = user?.must_change_password;
+
   useEffect(() => {
     if (!userId || mustChangePassword) return;
     setClassError("");
@@ -652,41 +747,56 @@ function Workbench() {
       });
     return () => controller.abort();
   }, [userId, mustChangePassword, classListRevision]);
+
   useEffect(() => {
     const pop = () => {
       if (canLeave()) {
         const next = currentPage();
         setCourseId(Number(new URLSearchParams(location.search).get("course")));
-        setRequestedClass(Number(new URLSearchParams(location.search).get("class")) || null);
+        setRequestedClass(
+          Number(new URLSearchParams(location.search).get("class")) || null,
+        );
         setRouteSearch(location.search);
         setRouteHistoryScope(readHistoryAnalyticsScope(history.state));
-        setPage(user?.role !== "admin" && globalNav.some(item => item.key === next) ? returnToCourses() : next);
+        setPage(
+          user?.role !== "admin" && globalNav.some((item) => item.key === next)
+            ? returnToCourses()
+            : next,
+        );
+      } else {
+        history.pushState({}, "", pageUrl(page));
       }
-      else history.pushState({}, "", pageUrl(page));
     };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, [canLeave, page, pageUrl, user?.role]);
+
   function navigate(next: Page) {
     if (next !== page && !canLeave()) return;
     if (window.matchMedia?.("(max-width: 700px)").matches) setSidebar(false);
     if (next === page) return;
     pushUrl(
       pageUrl(next),
-      isAnalyticsPage(next) ? { analyticsScope: analyticsScopeKey(analyticsScope) } : {},
+      isAnalyticsPage(next)
+        ? { analyticsScope: analyticsScopeKey(analyticsScope) }
+        : {},
     );
     setPage(next);
     if (next === "courses") courses.reload();
   }
+
   function changeClass(id: number) {
     if (id === classroomId || !canLeave()) return;
     setRequestedClass(id);
     const url = new URL(pageUrl(page, courseId, id), location.origin);
-    const chapter = page === "activities" && new URLSearchParams(location.search).get("chapter");
+    const chapter =
+      (page === "activities" || page === "teaching") &&
+      new URLSearchParams(location.search).get("chapter");
     if (chapter) url.searchParams.set("chapter", chapter);
-    history.pushState({}, "", url);
+    pushUrl(`${url.pathname}${url.search}`);
     setError("");
   }
+
   function changeAnalyticsScope(next: AnalyticsScope) {
     if (analyticsScopesEqual(next, analyticsScope) || !canLeave()) return;
     const prevState =
@@ -712,6 +822,7 @@ function Workbench() {
     });
     setError("");
   }
+
   useEffect(() => {
     if (!analyticsAllClassPage) {
       if (analyticsScopeNotice) setAnalyticsScopeNotice("");
@@ -765,38 +876,57 @@ function Workbench() {
         ? (history.state as Record<string, unknown>)
         : {};
     const stampedKey =
-      typeof prevState.analyticsScope === "string" ? prevState.analyticsScope : null;
+      typeof prevState.analyticsScope === "string"
+        ? prevState.analyticsScope
+        : null;
     const shouldStamp = classes !== null && stampedKey !== expectedScopeKey;
 
     if (changed || shouldStamp) {
       const nextUrl = `${url.pathname}${params.toString() ? `?${params}` : ""}`;
-      const nextState = classes !== null ? { ...prevState, analyticsScope: expectedScopeKey } : prevState;
+      const nextState =
+        classes !== null
+          ? { ...prevState, analyticsScope: expectedScopeKey }
+          : prevState;
       history.replaceState(nextState, "", nextUrl);
       if (changed) setRouteSearch(url.search);
       if (shouldStamp) setRouteHistoryScope(finalScope);
     }
-  }, [analyticsAllClassPage, routeSearch, classes, classError, inCourseAll, hasOnlyArchivedClasses, analyticsScope, analyticsScopeNotice]);
+  }, [
+    analyticsAllClassPage,
+    routeSearch,
+    classes,
+    classError,
+    inCourseAll,
+    hasOnlyArchivedClasses,
+    analyticsScope,
+    analyticsScopeNotice,
+  ]);
+
   useEffect(() => {
     if (!analyticsAllClassPage || !user?.id || !courseId) return;
     writeStoredAnalyticsScope(user.id, courseId, analyticsScope);
   }, [analyticsAllClassPage, user?.id, courseId, analyticsScope]);
+
   async function createClass() {
     if (!canLeave()) return;
     const capturedToken = token();
     setBusy(true);
     setError("");
     try {
-      const row = await api.post<Classroom>(`/teacher/courses/${courseId}/classrooms`, { name: className });
+      const row = await api.post<Classroom>(
+        `/teacher/courses/${courseId}/classrooms`,
+        { name: className },
+      );
       if (capturedToken !== token()) return;
       setClasses((v) => [...(v ?? []), row]);
       setClassName("");
       setNewClass(false);
       setRequestedClass(row.id);
+      setClassListRevision((v) => v + 1);
       if (page === "guide") {
-        setClassListRevision((v) => v + 1);
         toast.add({ title: `已创建班级「${row.name}」`, type: "success" });
       } else {
-        history.pushState({}, "", pageUrl("students", courseId, row.id));
+        pushUrl(pageUrl("students", courseId, row.id));
         setPage("students");
       }
     } catch (e) {
@@ -805,6 +935,7 @@ function Workbench() {
       setBusy(false);
     }
   }
+
   async function logout() {
     if (busy || !canLeave()) return;
     setBusy(true);
@@ -823,6 +954,7 @@ function Workbench() {
       setPasswordOpen(false);
       setVoicesOpen(false);
       setVoicesMounted(false);
+      setInboxOpen(false);
       setNewClass(false);
       setClassName("");
       setError("");
@@ -835,6 +967,7 @@ function Workbench() {
       setBusy(false);
     }
   }
+
   async function enterTown(id: number) {
     const capturedToken = token();
     setOpeningTown(true);
@@ -848,6 +981,7 @@ function Workbench() {
       setOpeningTown(false);
     }
   }
+
   if (loading) return <AppShellSkeleton />;
   if (!user)
     return (
@@ -863,46 +997,69 @@ function Workbench() {
       </>
     );
   if (user.must_change_password) {
-    return <PasswordDialog open required onClose={() => {}} onUser={setUser} user={user} onLogout={logout} />;
+    return (
+      <PasswordDialog
+        open
+        required
+        onClose={() => {}}
+        onUser={setUser}
+        user={user}
+        onLogout={logout}
+      />
+    );
   }
-  const isAdmin = user.role === "admin";
-  const globalPage = globalNav.find(item => item.key === page);
 
+  const isAdmin = user.role === "admin";
   const allowed = !globalPage || isAdmin;
-  async function openClass(id: number, target: "students" | "grades" = "students") {
+
+  async function openClass(
+    id: number,
+    target: "students" | "teaching" | "grades" | "insights" = "students",
+  ) {
     if (!user || !canLeave()) return;
     const session = token();
-    let room = classes?.find(row => row.id === id);
+    let room = classes?.find((row) => row.id === id);
     if (!room) {
       try {
-        const rows = await api.get<Classroom[]>("/classrooms?include_archived=true");
+        const rows = await api.get<Classroom[]>(
+          "/classrooms?include_archived=true",
+        );
         if (session !== token()) return;
         setClasses(rows);
-        room = rows.find(row => row.id === id);
+        room = rows.find((row) => row.id === id);
       } catch (e) {
         if (session === token()) setError(errorMessage(e));
         return;
       }
     }
-    if (!room) { setError("此班级已无法访问，请刷新列表。"); return; }
+    if (!room) {
+      setError("此班级已无法访问，请刷新列表。");
+      return;
+    }
     setRequestedClass(id);
     setCourseId(room.course_id);
-    history.pushState({}, "", pageUrl(target, room.course_id, id));
+    if (target === "insights") {
+      const nextScope: AnalyticsScope = { kind: "room", id };
+      writeStoredAnalyticsScope(user.id, room.course_id, nextScope);
+      pushUrl(pageUrl("insights", room.course_id, null, undefined, nextScope), {
+        analyticsScope: analyticsScopeKey(nextScope),
+      });
+      setPage("insights");
+      return;
+    }
+    pushUrl(pageUrl(target, room.course_id, id));
     setPage(target);
   }
-  type NavItem = (typeof globalNav | typeof courseNav)[number];
-  function navLink({ key, title, icon: Icon }: NavItem, active: boolean) {
-    return <a key={key} href={pageUrl(key)} aria-label={title} title={sidebar ? undefined : title} aria-current={active ? (key === page ? "page" : "location") : undefined}
-      onClick={event => { event.preventDefault(); navigate(key); }}><Icon size={18} aria-hidden /><span className="nav-text">{title}</span></a>;
-  }
-  function link(item: NavItem) { return navLink(item, item.key === page); }
-  function openAnalyticsTarget(target: AnalyticsTarget, roomId?: number | null) {
+
+  function openAnalyticsTab(target: AnalyticsHubTab, roomId?: number | null) {
     if (!course || !canLeave()) return;
-    if (target === "details" || target === "grades") {
+    if (target === "details" || target === "grades" || target === "judge") {
       const fallbackRoom =
         analyticsScope.kind === "room" ? analyticsScope.id : classroomId;
       const targetRoom = roomId ?? fallbackRoom;
-      if (targetRoom !== undefined && targetRoom !== null) setRequestedClass(targetRoom);
+      if (targetRoom !== undefined && targetRoom !== null) {
+        setRequestedClass(targetRoom);
+      }
       pushUrl(pageUrl(target, course.id, targetRoom));
       setPage(target);
       return;
@@ -927,6 +1084,7 @@ function Workbench() {
     });
     setPage(target);
   }
+
   function openMistakeQuestion(questionId: string) {
     if (!course || !canLeave()) return;
     pushUrl(
@@ -941,6 +1099,7 @@ function Workbench() {
     );
     setPage("mistakes");
   }
+
   function openCoursewarePage(materialId: number, pageNo?: number | null) {
     if (!course || !canLeave()) return;
     const extra: Record<string, string> = { material: String(materialId) };
@@ -948,364 +1107,701 @@ function Workbench() {
     pushUrl(pageUrl("courseware", course.id, null, extra));
     setPage("courseware");
   }
-  function openVideoPage(materialId?: number | null) {
-    if (!course || !canLeave()) return;
-    const extra = materialId && materialId > 0 ? { material: String(materialId) } : undefined;
-    pushUrl(pageUrl("videos", course.id, null, extra));
-    setPage("videos");
-  }
+
   function openQuestionBank(opts?: {
     questionId?: string | null;
     chapterId?: number | null;
     pointId?: number | null;
+    status?: string | null;
   }) {
     if (!course || !canLeave()) return;
     const extra: Record<string, string> = { tab: "bank" };
     if (opts?.questionId) extra.question = opts.questionId;
     if (opts?.pointId) extra.point = String(opts.pointId);
     if (opts?.chapterId) extra.chapter = String(opts.chapterId);
+    if (opts?.status === "reviewable") {
+      extra.status = "draft";
+      extra.reviewable = "true";
+    } else if (opts?.status) {
+      extra.status = opts.status;
+    }
     pushUrl(pageUrl("assessments", course.id, null, extra));
     setPage("assessments");
   }
+
+  function openInbox(tab: InboxTab = "review") {
+    setInboxTab(tab);
+    setInboxOpen(true);
+  }
+
+  function handleStudioViewChange(
+    view: ChapterStudioView,
+    extra?: Record<string, string>,
+  ) {
+    if (!course) return;
+    const nextPage: Page =
+      view === "graph"
+        ? "content-graph"
+        : view === "videos"
+          ? "videos"
+          : "courseware";
+    pushUrl(pageUrl(nextPage, course.id, null, extra));
+    setPage(nextPage);
+  }
+
+  function handleClassesTabChange(tab: ClassesHubTab) {
+    if (!course || !canLeave()) return;
+    const nextPage: Page = tab === "schedule" ? "teaching" : "students";
+    pushUrl(pageUrl(nextPage, course.id, classroomId));
+    setPage(nextPage);
+  }
+
   function renderPage() {
     if (!allowed) return <ErrorNotice message="此页面仅管理员可访问。" />;
     switch (page) {
-      case "classes":
-        if (!course) break;
-        return <ClassroomManagement courseId={course.id} isAdmin={isAdmin} onOpen={openClass}
-          onOpenAnalytics={id => void openClass(id, "grades")}
-          onCreate={openNewClassDialog} onChanged={() => setClassListRevision(value => value + 1)} />;
       case "teachers":
       case "accounts":
-        return <Accounts role={page === "teachers" ? "teacher" : "student"} onChanged={() => setClassListRevision(value => value + 1)} />;
+        return (
+          <Accounts
+            role={page === "teachers" ? "teacher" : "student"}
+            onChanged={() => setClassListRevision((value) => value + 1)}
+          />
+        );
       case "overview":
-        return <GlobalOverview onOpen={openClass} />;
+        return <GlobalOverview onOpen={(id) => void openClass(id)} />;
       case "global-courses":
-        return <GlobalCourses courses={courses} classes={activeClasses} exporting={exporting}
-          exportCourse={exportCourse} onOpen={selectCourse} />;
+        return (
+          <GlobalCourses
+            courses={courses}
+            classes={activeClasses}
+            exporting={exporting}
+            exportCourse={exportCourse}
+            onOpen={selectCourse}
+          />
+        );
       case "global-classes":
-        return <ClassroomManagement isAdmin={isAdmin} onOpen={openClass}
-          onOpenAnalytics={id => void openClass(id, "grades")} onOpenCourse={selectCourse}
-          onChanged={() => setClassListRevision(value => value + 1)} />;
+        return (
+          <ClassroomManagement
+            isAdmin={isAdmin}
+            onOpen={(id) => void openClass(id)}
+            onOpenAnalytics={(id) => void openClass(id, "grades")}
+            onOpenCourse={selectCourse}
+            onChanged={() => setClassListRevision((value) => value + 1)}
+          />
+        );
       case "global-packages":
-        return <Packages adminMode revision={packageRevision} courses={courses.data ?? []} onCreated={courses.reload} />;
+        return (
+          <Packages
+            adminMode
+            revision={packageRevision}
+            courses={courses.data ?? []}
+            onCreated={courses.reload}
+          />
+        );
       case "global-synthesis":
-        return <Synthesis
-          onOpenCourse={id => {
-            if (!canLeave()) return;
-            setCourseId(id); setRequestedClass(null);
-            history.pushState({}, "", pageUrl("synthesis", id, null));
-            setPage("synthesis");
-          }}
-          onOpenSettings={() => navigate("system")}
-        />;
+        return (
+          <Synthesis
+            onOpenCourse={(id) => {
+              if (!canLeave()) return;
+              setCourseId(id);
+              setRequestedClass(null);
+              pushUrl(pageUrl("synthesis", id, null));
+              setPage("synthesis");
+            }}
+            onOpenSettings={() => navigate("system")}
+          />
+        );
       case "global-judge":
         return <Judge canManage />;
       case "system":
         return <GlobalSettings />;
     }
-    if (!course) return courses.loading ? pageFallback(page) : <Empty title="课程不存在或无法访问" />;
-    if (page === "guide") return <CourseGuide
-      courseId={course.id}
-      classroomId={guideClassroomId}
-      revision={classListRevision + inCourseActive.length}
-      openingTown={openingTown}
-      onEnterTown={id => void enterTown(id)}
-      onCreateClass={openNewClassDialog}
-      onOpenStudents={id => void openClass(id)}
-      onOpenReview={() => {
-        if (!canLeave()) return;
-        const url = pageUrl("content-graph", course.id, guideClassroomId);
-        history.pushState({ initialReview: {} }, "", url);
-        setPage("content-graph");
-      }}
-      pageHref={(target: GuideTarget, extra) => pageUrl(target, course.id, guideClassroomId, extra)}
-      onNavigate={(target: GuideTarget, extra) => {
-        if (!canLeave()) return;
-        if (guideClassroomId !== null) setRequestedClass(guideClassroomId);
-        pushUrl(pageUrl(target, course.id, guideClassroomId, extra));
-        setPage(target);
-      }}
-    />;
-    if (analyticsAllClassPage && classes === null && !classError) return pageFallback(page);
-    if (page === "insights") {
+
+    if (!course) {
+      return courses.loading ? (
+        pageFallback(page)
+      ) : (
+        <Empty title="课程不存在或无法访问" />
+      );
+    }
+
+    if (page === "guide") {
       return (
-        <InsightsPage
+        <CourseOverview
           courseId={course.id}
           courseName={course.name}
-          scope={analyticsScope}
-          scopeNotice={analyticsScopeNotice}
-          onScopeChange={changeAnalyticsScope}
-          onOpenClassAnalytics={(roomId, target) => openAnalyticsTarget(target, roomId)}
-          onNavigateAnalytics={(target, roomId) => openAnalyticsTarget(target, roomId)}
+          classroomId={guideClassroomId}
+          revision={classListRevision + inCourseActive.length + inboxRevision}
+          openingTown={openingTown}
+          onEnterTown={(id) => void enterTown(id)}
+          onCreateClass={openNewClassDialog}
+          onOpenStudents={(id) => void openClass(id, "students")}
+          onOpenSchedule={(id) => void openClass(id, "teaching")}
+          onOpenAnalytics={(id) => void openClass(id, "insights")}
+          onOpenReview={() => openInbox("review")}
+          onOpenChapter={(chapterId) => {
+            if (!canLeave()) return;
+            pushUrl(
+              pageUrl("courseware", course.id, null, {
+                chapter: String(chapterId),
+              }),
+            );
+            setPage("courseware");
+          }}
+          pageHref={(target: GuideTarget, extra) =>
+            pageUrl(target, course.id, guideClassroomId, extra)
+          }
+          onNavigate={(target: GuideTarget, extra) => {
+            if (!canLeave()) return;
+            if (guideClassroomId !== null) setRequestedClass(guideClassroomId);
+            pushUrl(pageUrl(target, course.id, guideClassroomId, extra));
+            setPage(target);
+          }}
         />
       );
     }
-    if (page === "mistakes") {
-      return (
-        <MistakesPage
-          key={course.id}
-          courseId={course.id}
-          scope={analyticsScope}
-          scopeNotice={analyticsScopeNotice}
-          onScopeChange={changeAnalyticsScope}
-          onOpenCoursewarePage={openCoursewarePage}
-          onOpenQuestionBank={openQuestionBank}
-        />
-      );
-    }
-    if (page === "assistant-stats") {
-      return (
-        <AssistantStatsPage
-          key={course.id}
-          courseId={course.id}
-          scope={analyticsScope}
-          scopeNotice={analyticsScopeNotice}
-          onScopeChange={changeAnalyticsScope}
-          onOpenCoursewarePage={openCoursewarePage}
-          onOpenMistakeQuestion={openMistakeQuestion}
-        />
-      );
-    }
-    if (page === "activities") return <LearningTasks
-      courseId={course.id}
-      classroomId={classroomId}
-      classrooms={inCourseActive}
-      onOpenRelease={(chapterId) => {
-        if (!canLeave()) return;
-        pushUrl(pageUrl("teaching", course.id, classroomId, { chapter: String(chapterId) }));
-        setPage("teaching");
-      }}
-    />;
-    if (classPage && classError) return <><ErrorNotice message={classError}/><Button variant="outline" onClick={() => setClassListRevision(v => v + 1)}>重新加载班级</Button></>;
-    if (classPage && classes === null) return pageFallback(page);
-    if (classPage && !classroom) return <div className="surface">
-      <Empty title="本课程尚未创建班级" />
-      <div className="flex justify-center pb-8"><Button onClick={openNewClassDialog}>创建班级</Button></div>
-    </div>;
-    if (page === "students") return <><ButtonLink href={pageUrl("classes")} variant="ghost" className="mb-3" onClick={e => { e.preventDefault(); navigate("classes"); }}><ChevronLeft/>返回班级列表</ButtonLink><Suspense fallback={<TableSkeleton />}><Students classroomId={classroom!.id} archived={isArchivedClassroom}/></Suspense></>;
-    if (page === "details") return <TaskDetailsPage courseId={course.id} classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} />;
-    if (page === "grades") return <GradesPage classroomId={classroom!.id} classroomName={classroom!.name} archived={isArchivedClassroom} onOpenJudge={() => navigate("judge")} />;
-    if (page === "teaching") return <Teaching classroomId={classroom!.id} courseId={course.id} archived={isArchivedClassroom}/>;
-    if (page === "judge") return <Judge classroomId={classroom!.id} canManage={false} />;
-    if (page === "content-graph") {
+
+    if (isStudioRoute(page)) {
       const entry = history.state;
-      const initialReview = entry?.initialReview && entry.courseGraph && entry.courseGraph.courseId !== course.id
-        ? {} : entry?.initialReview;
-      return <KnowledgeGraph courseId={course.id} initialReview={initialReview} />;
-    }
-    if (page === "courseware") {
+      const initialReview =
+        page === "content-graph"
+          ? entry?.initialReview &&
+            entry.courseGraph &&
+            entry.courseGraph.courseId !== course.id
+            ? {}
+            : entry?.initialReview
+          : undefined;
       return (
-        <Courseware
+        <ChapterStudioPage
+          key={course.id}
           courseId={course.id}
           routeSearch={routeSearch}
           classrooms={inCourseActive}
           defaultClassroomId={guideClassroomId}
-          onOpenVideo={openVideoPage}
-        />
-      );
-    }
-    if (page === "videos") {
-      return (
-        <VideosPage
-          courseId={course.id}
-          routeSearch={routeSearch}
-          onOpenCourseware={(materialId) => openCoursewarePage(materialId)}
-        />
-      );
-    }
-    if (page === "assessments") {
-      return (
-        <Assessments
-          courseId={course.id}
-          routeSearch={routeSearch}
-        />
-      );
-    }
-    if (!(page in courseScreens)) return null;
-    const Screen = courseScreens[page as keyof typeof courseScreens];
-    return <Screen courseId={course.id} />;
-  }
-  function statisticsGroup() {
-    const active = statisticsNav.some(item => item.key === page);
-    return (
-      <SidebarGroup
-        key={`${courseId}:statistics-nav`}
-        id="statistics-nav"
-        label={statisticsRoot.title}
-        icon={statisticsRoot.icon}
-        href={pageUrl(statisticsRoot.key, courseId, null)}
-        exactActive={page === statisticsRoot.key}
-        active={active}
-        sidebar={sidebar}
-        expandSidebar={() => setSidebar(true)}
-        onNavigate={() => navigate(statisticsRoot.key)}
-      >
-        {statisticsChildren.map(link)}
-      </SidebarGroup>
-    );
-  }
-  const hub = page === "courses" || page === "packages";
-  const brand = (<a
-          href="/teacher/"
-          className="brand"
-          aria-label="游戏化Python教学智能体 教学工作台" title={!sidebar && !hub ? "游戏化Python教学智能体 · 教学工作台" : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("courses");
+          initialView={studioInitialView(page)}
+          initialReview={initialReview}
+          onViewChange={handleStudioViewChange}
+          onOpenRelease={(chapterId) => {
+            if (!canLeave()) return;
+            pushUrl(
+              pageUrl("teaching", course.id, classroomId, {
+                chapter: String(chapterId),
+              }),
+            );
+            setPage("teaching");
           }}
-        >
-          <span className="brand-mark">
-            <img src={brandIconUrl} alt="" width={38} height={38} aria-hidden="true" />
-          </span>
-          <span>
-            游戏化Python教学智能体<small>教学工作台</small>
-          </span>
-        </a>);
-  const accountMenu = (<DropdownMenu>
-            <DropdownMenuTrigger render={<button className="account" aria-label={!hub && !sidebar ? `${user.name}，账号菜单` : undefined} title={!hub && !sidebar ? `${user.name}，账号菜单` : undefined} />}>
-              {!hub && <span className="avatar" aria-hidden>{user.name.slice(0, 1)}</span>}
-              <span>
-                {hub ? `欢迎，${user.name}！` : user.name}
-                {!hub && <small>{user.role === "admin" ? "管理员" : "教师"}</small>}
-              </span>
-              <ChevronDown size={15} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align={hub ? "end" : "start"}>
-              <DropdownMenuItem onClick={() => { setVoicesMounted(true); setVoicesOpen(true); }}>
-                <Mic />
-                我的声音
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setPasswordOpen(true)}>
-                <KeyRound />
-                修改密码
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={busy} onClick={() => void logout()}>
-                <LogOut />
-                退出账号
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>);
-  const myCourses = courses.data?.filter(row => row.teacher_id === user.id) ?? [];
-  const routeBoundaryKey = `${user.id}:${courseId ?? "global"}:${usesClassPicker ? (classroomId ?? "none") : analyticsAllClassPage ? analyticsScopeKey(analyticsScope) : "course"}:${page}`;
-  return (
-    <>
-    {hub ? <main className="course-hub hub-enter">
-      <header className="hub-header">{brand}<div className="hub-actions">
-        {accountMenu}
-        {isAdmin && <ButtonLink href="/teacher/overview" variant="outline" onClick={e => { e.preventDefault(); navigate("overview"); }}><LayoutDashboard/>进入后台</ButtonLink>}
+          onOpenAssessments={(extra) => {
+            if (!canLeave()) return;
+            pushUrl(pageUrl("assessments", course.id, null, extra));
+            setPage("assessments");
+          }}
+          onOpenInbox={openInbox}
+        />
+      );
+    }
 
-      </div></header>
-      <ErrorNotice message={error}/>
-      <Tabs value={page} onValueChange={value => navigate(value === "packages" ? "packages" : "courses")}>
-        <TabsList aria-label="教学工作台">{hubNav.map(item => <TabsTrigger key={item.key} value={item.key}>{item.title}</TabsTrigger>)}</TabsList>
-        <RouteErrorBoundary
-          resetKey={`${user.id}:hub:${page}`}
-          onBackToCourses={page === "packages" ? () => navigate("courses") : undefined}
-        >
-          <TabsContent value="courses"><CoursePicker classes={activeClasses} exportCourse={exportCourse} exporting={exporting} courses={courses} items={myCourses} onOpen={selectCourse} onCreated={openCreatedCourse} teacherName={user.name} admin={isAdmin}/></TabsContent>
-          <TabsContent value="packages">
-            <Suspense fallback={pageFallback("packages")}>
-              <Packages revision={packageRevision} courses={myCourses} onCreated={openCreatedCourse}/>
-            </Suspense>
-          </TabsContent>
-        </RouteErrorBoundary>
-      </Tabs>
-    </main> : <div className={`workbench ${sidebar ? "" : "sidebar-collapsed"}`}>
-      {sidebar && <button className="sidebar-backdrop" aria-label="关闭导航菜单" onClick={() => setSidebar(false)} />}
-      <aside id="workbench-sidebar" className="sidebar">
-        {brand}
-        <div className="sidebar-scroll">
-          <div className="sidebar-return"><a href="/teacher/courses" aria-label="返回课程选择" title={sidebar ? undefined : "返回课程选择"} onClick={e => { e.preventDefault(); navigate("courses"); }}><ChevronLeft size={18} aria-hidden/><span className="nav-text">返回课程选择</span></a></div>
-          {globalPage && isAdmin && <nav aria-label="工作台导航">{globalNav.map(link)}</nav>}
-          {course && !globalPage && <nav aria-label="课程导航">
-            {link(guideNav)}
-            {navLink(classNav[0], page === "classes" || page === "students")}
-            {statisticsGroup()}
-            {link(classNav[1])}
-            <p className="nav-label">课程内容</p>{contentNav.map(link)}
-            <div className="course-settings-nav">{settingsNav.map(link)}</div>
-          </nav>}
-        </div>
-        <div className="sidebar-bottom">
-          {accountMenu}
-        </div>
-      </aside>
-      <div className="workspace">
-        <header className="topbar">
+    if (isClassesRoute(page)) {
+      return (
+        <ClassesHubPage
+          courseId={course.id}
+          isAdmin={isAdmin}
+          selectedClassroomId={classroomId}
+          activeTab={page === "teaching" ? "schedule" : "roster"}
+          revision={classListRevision}
+          onSelectClassroom={changeClass}
+          onTabChange={handleClassesTabChange}
+          onCreateClass={openNewClassDialog}
+          onOpenAnalytics={(id) => void openClass(id, "insights")}
+          onChanged={() => setClassListRevision((v) => v + 1)}
+        />
+      );
+    }
+
+    if (isAnalyticsHubRoute(page)) {
+      return (
+        <AnalyticsHubPage
+          courseId={course.id}
+          courseName={course.name}
+          activeTab={page}
+          scope={analyticsScope}
+          scopeNotice={analyticsScopeNotice}
+          classroomsLoading={classes === null && !classError}
+          classError={classError}
+          activeClasses={inCourseActive}
+          archivedClasses={inCourseArchived}
+          selectedClassroomId={classroomId}
+          onTabChange={(nextTab) => openAnalyticsTab(nextTab)}
+          onScopeChange={changeAnalyticsScope}
+          onSelectClassroom={changeClass}
+          onReloadClasses={() => setClassListRevision((v) => v + 1)}
+          onCreateClass={openNewClassDialog}
+          onOpenCoursewarePage={openCoursewarePage}
+          onOpenQuestionBank={openQuestionBank}
+          onOpenMistakeQuestion={openMistakeQuestion}
+        />
+      );
+    }
+
+    if (page === "assessments") {
+      return <Assessments courseId={course.id} routeSearch={routeSearch} />;
+    }
+
+    if (page === "synthesis") {
+      return <Synthesis courseId={course.id} />;
+    }
+
+    return null;
+  }
+
+  const myCourses =
+    courses.data?.filter((row) => row.teacher_id === user.id) ?? [];
+  const switcherCourses = (() => {
+    const base = myCourses.length > 0 ? myCourses : (courses.data ?? []);
+    if (course && !base.some((c) => c.id === course.id)) {
+      return [{ id: course.id, name: course.name }, ...base];
+    }
+    return base;
+  })();
+
+  const townTargetRoom =
+    !isArchivedClassroom && classroom
+      ? classroom
+      : (inCourseActive[0] ?? null);
+
+  const brand = (
+    <a
+      href="/teacher/courses"
+      className="brand"
+      aria-label="Python游戏化教学智能体 教学工作台"
+      title={!sidebar && !hub ? "Python游戏化教学智能体 · 教学工作台" : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate("courses");
+      }}
+    >
+      <span className="brand-mark">
+        <img src={brandIconUrl} alt="" width={36} height={36} aria-hidden="true" />
+      </span>
+      <span>
+        Python游戏化教学智能体
+        <small>教学工作台</small>
+      </span>
+    </a>
+  );
+
+  const accountMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
           <Button
             variant="ghost"
-            size="icon"
-            aria-label={sidebar ? "收起导航" : "展开导航"}
-            aria-expanded={sidebar}
-            aria-controls="workbench-sidebar"
-            onClick={() => setSidebar((v) => !v)}
-          >
-            {sidebar ? <PanelLeftClose /> : <PanelLeftOpen />}
-          </Button>
-          <span className="text-muted-foreground">教学工作台</span>
-          <span className="text-border">/</span>
-          {course && !globalPage && <span>{course.name} / </span>}
-          <span>{pages.find((n) => n.key === page)?.title}</span>
-          {usesClassPicker && classroom && <div className="class-picker">
-            <span className="class-picker-label">当前班级</span>
-            {inCourseActive.length === 1 && inCourseArchived.length === 0 ? <span aria-label="当前班级">{classroom.name}</span> : <ClassPicker
-              activeClasses={inCourseActive}
-              archivedClasses={inCourseArchived}
-              value={classroom.id}
-              disabled={busy || inCourseAll.length === 0}
-              onChange={changeClass}
-            />}
-          </div>}
-          {analyticsAllClassPage && course && classError && <div className="class-picker">
-            <span className="class-picker-label">统计班级</span>
-            <Button variant="outline" size="sm" onClick={() => setClassListRevision(v => v + 1)}>重新加载班级</Button>
-          </div>}
-          {analyticsAllClassPage && course && !classError && inCourseAll.length > 0 && <div className="class-picker">
-            <span className="class-picker-label">统计班级</span>
-            {inCourseActive.length === 1 && inCourseArchived.length === 0 ? (
-              <span aria-label="统计班级">{inCourseActive[0].name}</span>
-            ) : (
-              <ClassPicker
-                allowAll
-                ariaLabel="统计班级"
-                activeClasses={inCourseActive}
-                archivedClasses={inCourseArchived}
-                value={analyticsScope}
-                disabled={busy}
-                onChange={changeAnalyticsScope}
-              />
-            )}
-          </div>}
-          {classPage && classroom && !isArchivedClassroom && <Button
-            className="shrink-0"
-            variant="outline"
             size="sm"
-            disabled={!classroom || openingTown || user.must_change_password}
-            aria-busy={openingTown}
-            onClick={() => classroom && void enterTown(classroom.id)}
-          >
-            {openingTown ? "正在进入小镇…" : "进入小镇"}
-            {openingTown ? <LoaderCircle data-icon="inline-end" className="animate-spin motion-reduce:animate-none" /> : <ExternalLink data-icon="inline-end" />}
-          </Button>}
-        </header>
-        <main className={course && page === "content-graph" ? "main-content graph-main"
-          : course && (page === "courseware" || page === "videos") ? "main-content courseware-main" : "main-content"}>
+            className="h-9 gap-2 px-2"
+            aria-label={
+              hub ? `欢迎，${user.name} 老师` : `${user.name}，账号菜单`
+            }
+          />
+        }
+      >
+        <Avatar size="sm">
+          <AvatarFallback>{user.name.slice(0, 1)}</AvatarFallback>
+        </Avatar>
+        <span className="max-w-[140px] truncate text-sm font-medium">
+          {hub ? `欢迎，${user.name} 老师` : user.name}
+        </span>
+        <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem
+          onClick={() => {
+            setVoicesMounted(true);
+            setVoicesOpen(true);
+          }}
+        >
+          <Mic />
+          我的声音
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setPasswordOpen(true)}>
+          <KeyRound />
+          修改密码
+        </DropdownMenuItem>
+        {isAdmin && (
+          <>
+            <DropdownMenuSeparator />
+            {globalPage ? (
+              <DropdownMenuItem onClick={() => navigate("courses")}>
+                <School />
+                返回教学工作台
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onClick={() => navigate("overview")}>
+                <LayoutDashboard />
+                进入后台（平台管理）
+              </DropdownMenuItem>
+            )}
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={busy} onClick={() => void logout()}>
+          <LogOut />
+          退出账号
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  function isPrimaryActive(key: (typeof coursePrimaryNav)[number]["key"]) {
+    if (key === "guide") return page === "guide";
+    if (key === "courseware") return isStudioRoute(page);
+    if (key === "assessments") return page === "assessments";
+    if (key === "classes") return isClassesRoute(page);
+    if (key === "insights") return isAnalyticsHubRoute(page);
+    return false;
+  }
+
+  const routeBoundaryKey = `${user.id}:${courseId ?? "global"}:${usesClassPicker ? (classroomId ?? "none") : analyticsAllClassPage ? analyticsScopeKey(analyticsScope) : "course"}:${page}`;
+
+  const globalGroups = ["概览", "课程与资源", "账号管理", "运维与设置"] as const;
+  const courseGroups = ["备课", "教学"] as const;
+
+  return (
+    <>
+      {hub ? (
+        <main className="course-hub hub-enter">
+          <header className="hub-header">
+            {brand}
+            <div className="flex items-center gap-2">
+              {accountMenu}
+            </div>
+          </header>
+          <div className="mb-6">
+            <h1 className="font-heading text-2xl font-bold tracking-tight">
+              欢迎，{user.name} 老师
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              管理您负责的课程、导入或导出完整课程包
+            </p>
+          </div>
           <ErrorNotice message={error} />
-          <RouteErrorBoundary resetKey={routeBoundaryKey} onBackToCourses={() => navigate("courses")}>
-            <Suspense key={`${user.id}:${classPage ? classroomId : courseId}:${page}`} fallback={pageFallback(page)}>
-              <TablePreferences><div className="page-stage">{renderPage()}</div></TablePreferences>
-            </Suspense>
-          </RouteErrorBoundary>
+          <Tabs
+            value={page}
+            onValueChange={(value) =>
+              navigate(value === "packages" ? "packages" : "courses")
+            }
+          >
+            <TabsList aria-label="教学工作台">
+              {hubNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <TabsTrigger key={item.key} value={item.key}>
+                    <Icon className="size-4" aria-hidden />
+                    {item.title}
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+            <RouteErrorBoundary
+              resetKey={`${user.id}:hub:${page}`}
+              onBackToCourses={
+                page === "packages" ? () => navigate("courses") : undefined
+              }
+            >
+              <TabsContent value="courses" className="pt-2">
+                <CoursePicker
+                  classes={activeClasses}
+                  exportCourse={exportCourse}
+                  exporting={exporting}
+                  courses={courses}
+                  items={myCourses}
+                  onOpen={selectCourse}
+                  onCreated={openCreatedCourse}
+                  teacherName={user.name}
+                  admin={isAdmin}
+                />
+              </TabsContent>
+              <TabsContent value="packages" className="pt-2">
+                <Suspense fallback={pageFallback("packages")}>
+                  <Packages
+                    revision={packageRevision}
+                    courses={myCourses}
+                    onCreated={openCreatedCourse}
+                  />
+                </Suspense>
+              </TabsContent>
+            </RouteErrorBoundary>
+          </Tabs>
         </main>
-      </div>
-    </div>}
+      ) : (
+        <div className={`workbench ${sidebar ? "" : "sidebar-collapsed"}`}>
+          {sidebar && (
+            <button
+              className="sidebar-backdrop"
+              aria-label="关闭导航菜单"
+              onClick={() => setSidebar(false)}
+            />
+          )}
+          <aside id="workbench-sidebar" className="sidebar">
+            {brand}
+            <div className="sidebar-scroll">
+              <div className="sidebar-return">
+                <a
+                  href="/teacher/courses"
+                  aria-label="返回课程选择"
+                  title={sidebar ? undefined : "返回课程选择"}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("courses");
+                  }}
+                >
+                  <ChevronLeft size={18} aria-hidden />
+                  <span className="nav-text">返回课程选择</span>
+                </a>
+              </div>
+
+              {globalPage && isAdmin && (
+                <nav aria-label="工作台导航">
+                  {globalGroups.map((group) => (
+                    <div key={group}>
+                      <p className="nav-label">{group}</p>
+                      {globalNav
+                        .filter((item) => item.group === group)
+                        .map((item) => {
+                          const Icon = item.icon;
+                          const active = item.key === page;
+                          return (
+                            <a
+                              key={item.key}
+                              href={pageUrl(item.key)}
+                              aria-label={item.title}
+                              title={sidebar ? undefined : item.title}
+                              aria-current={active ? "page" : undefined}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                navigate(item.key);
+                              }}
+                            >
+                              <Icon size={18} aria-hidden />
+                              <span className="nav-text">{item.title}</span>
+                            </a>
+                          );
+                        })}
+                    </div>
+                  ))}
+                </nav>
+              )}
+
+              {course && !globalPage && (
+                <nav aria-label="课程导航">
+                  {courseGroups.map((group) => (
+                    <div key={group}>
+                      <p className="nav-label">{group}</p>
+                      {coursePrimaryNav
+                        .filter((item) => item.group === group)
+                        .map((item) => {
+                          const Icon = item.icon;
+                          const active = isPrimaryActive(item.key);
+                          const badgeCount =
+                            item.key === "assessments"
+                              ? inboxBadge.questionCount
+                              : item.key === "courseware"
+                                ? inboxBadge.materialCount
+                                : 0;
+                          return (
+                            <a
+                              key={item.key}
+                              href={pageUrl(item.key)}
+                              aria-label={item.title}
+                              title={sidebar ? undefined : item.title}
+                              aria-current={
+                                active
+                                  ? item.key === page
+                                    ? "page"
+                                    : "location"
+                                  : undefined
+                              }
+                              onClick={(e) => {
+                                e.preventDefault();
+                                navigate(item.key);
+                              }}
+                            >
+                              <Icon size={18} aria-hidden />
+                              <span className="nav-text flex-1 truncate">
+                                {item.title}
+                              </span>
+                              {sidebar && badgeCount > 0 && (
+                                <Badge
+                                  variant="warning"
+                                  className="ml-auto h-4 px-1.5 text-[11px] tabular-nums"
+                                >
+                                  {badgeCount}
+                                </Badge>
+                              )}
+                            </a>
+                          );
+                        })}
+                    </div>
+                  ))}
+                </nav>
+              )}
+            </div>
+          </aside>
+
+          <div className="workspace">
+            <header className="topbar">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={sidebar ? "收起导航" : "展开导航"}
+                aria-expanded={sidebar}
+                aria-controls="workbench-sidebar"
+                onClick={() => setSidebar((v) => !v)}
+              >
+                {sidebar ? <PanelLeftClose /> : <PanelLeftOpen />}
+              </Button>
+
+              {course && !globalPage ? (
+                <div className="flex min-w-0 items-center gap-2">
+                  {switcherCourses.length > 1 ? (
+                    <SelectField
+                      aria-label="切换课程"
+                      className="h-8 max-w-[260px] font-medium"
+                      value={String(course.id)}
+                      onValueChange={(v) => switchCourseInWorkbench(Number(v))}
+                    >
+                      {switcherCourses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  ) : (
+                    <span className="truncate text-sm font-semibold">
+                      {course.name}
+                    </span>
+                  )}
+                  <Separator orientation="vertical" className="hidden h-4 sm:block" />
+                  <span className="hidden truncate text-sm text-muted-foreground sm:inline">
+                    {pageTitle(page)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">平台管理后台</span>
+                  <Separator orientation="vertical" className="h-4" />
+                  <span className="font-medium">{pageTitle(page)}</span>
+                </div>
+              )}
+
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                {course && !globalPage && (
+                  <>
+                    {!isArchivedClassroom && !hasOnlyArchivedClasses && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={openingTown || user.must_change_password}
+                        aria-busy={openingTown}
+                        onClick={() => {
+                          if (townTargetRoom) {
+                            void enterTown(townTargetRoom.id);
+                          } else {
+                            openNewClassDialog();
+                          }
+                        }}
+                      >
+                        {openingTown ? (
+                          <LoaderCircle
+                            className="animate-spin motion-reduce:animate-none"
+                            aria-hidden
+                          />
+                        ) : (
+                          <ExternalLink aria-hidden />
+                        )}
+                        {openingTown ? "正在进入…" : "体验小镇"}
+                      </Button>
+                    )}
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openInbox("review")}
+                      aria-label="待处理"
+                    >
+                      <Inbox aria-hidden />
+                      待处理
+                      {inboxBadge.totalBadge > 0 && (
+                        <Badge
+                          variant={
+                            inboxBadge.failedJobsCount > 0
+                              ? "destructive"
+                              : "warning"
+                          }
+                          className="h-4 px-1.5 text-[11px] tabular-nums"
+                        >
+                          {inboxBadge.totalBadge}
+                        </Badge>
+                      )}
+                    </Button>
+                  </>
+                )}
+
+                {accountMenu}
+              </div>
+            </header>
+
+            <main
+              className={
+                course && isStudioRoute(page)
+                  ? "main-content studio-main"
+                  : "main-content"
+              }
+            >
+              <ErrorNotice message={error} />
+              <RouteErrorBoundary
+                resetKey={routeBoundaryKey}
+                onBackToCourses={() => navigate("courses")}
+              >
+                <Suspense
+                  key={`${user.id}:${classPage ? classroomId : courseId}:${page}`}
+                  fallback={pageFallback(page)}
+                >
+                  <TablePreferences>
+                    <div className="page-stage">{renderPage()}</div>
+                  </TablePreferences>
+                </Suspense>
+              </RouteErrorBoundary>
+            </main>
+          </div>
+        </div>
+      )}
+
+      <GlobalInboxSheet
+        open={inboxOpen}
+        onOpenChange={setInboxOpen}
+        courseId={activeCourseIdForBadge}
+        initialTab={inboxTab}
+        onOpenMaterial={(materialId, pageNo) =>
+          openCoursewarePage(materialId, pageNo)
+        }
+        onOpenQuestionBank={(opts) => openQuestionBank(opts)}
+        onOpenSynthesisPage={() => {
+          if (!course) return;
+          pushUrl(pageUrl("synthesis", course.id, null));
+          setPage("synthesis");
+        }}
+        onUpdated={() => {
+          setInboxRevision((n) => n + 1);
+          inboxBadge.refresh();
+        }}
+      />
+
       <PasswordDialog
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}
         onUser={setUser}
         user={user}
       />
+
       {(voicesMounted || voicesOpen) && (
         <RouteErrorBoundary
           resetKey={`${user.id}:voices`}
@@ -1321,6 +1817,7 @@ function Workbench() {
           </Suspense>
         </RouteErrorBoundary>
       )}
+
       <Dialog
         open={newClass}
         onOpenChange={(v) => {
@@ -1359,9 +1856,11 @@ function Workbench() {
                 variant="outline"
                 onClick={() => setNewClass(false)}
               >
+                <X aria-hidden />
                 取消
               </Button>
               <Button type="submit" disabled={busy}>
+                <Plus aria-hidden />
                 创建班级
               </Button>
             </DialogFooter>

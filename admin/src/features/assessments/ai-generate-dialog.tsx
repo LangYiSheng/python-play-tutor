@@ -93,6 +93,7 @@ const CODING_TYPE_FIELDS: { key: keyof CodingCounts; label: string; hint: string
 
 function DialogBody({
   courseId,
+  initialChapterId,
   category,
   onCategoryChange,
   mode,
@@ -101,6 +102,7 @@ function DialogBody({
   onSubmitted,
 }: {
   courseId: number;
+  initialChapterId?: number;
   category: GenerateCategory;
   onCategoryChange: (next: GenerateCategory) => void;
   mode: "chapter" | "points";
@@ -142,7 +144,10 @@ function DialogBody({
       .then((res) => {
         if (controller.signal.aborted) return;
         setChapters(res.chapters);
-        const preferred = res.chapters.find((ch) => ch.materials.some((m) => m.pages > 0)) ?? res.chapters[0];
+        const preferred =
+          (initialChapterId ? res.chapters.find((ch) => ch.id === initialChapterId) : undefined)
+          ?? res.chapters.find((ch) => ch.materials.some((m) => m.pages > 0))
+          ?? res.chapters[0];
         if (preferred) setChapterId(String(preferred.id));
         setLoading(false);
       })
@@ -153,7 +158,7 @@ function DialogBody({
         }
       });
     return () => controller.abort();
-  }, [courseId]);
+  }, [courseId, initialChapterId]);
 
   const currentChapter = chapters.find((ch) => String(ch.id) === chapterId) ?? null;
   const usableMaterials = (currentChapter?.materials ?? []).filter((m) => m.pages > 0);
@@ -999,11 +1004,13 @@ function DialogBody({
 export function AiGenerateDialog({
   open,
   courseId,
+  initialChapterId,
   onOpenChange,
   onSubmitted,
 }: {
   open: boolean;
   courseId: number;
+  initialChapterId?: number;
   onOpenChange: (open: boolean) => void;
   onSubmitted: () => void;
 }) {
@@ -1036,6 +1043,7 @@ export function AiGenerateDialog({
         {open && (
           <DialogBody
             courseId={courseId}
+            initialChapterId={initialChapterId}
             category={category}
             onCategoryChange={setCategory}
             mode={mode}

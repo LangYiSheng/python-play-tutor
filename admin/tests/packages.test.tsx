@@ -119,5 +119,5 @@ it("lists all packages including other teachers' exports in adminMode", async ()
   expect(await screen.findByText("李老师的导出课")).toBeVisible();
   expect(screen.getByText("李老师 导出")).toBeVisible();
   expect(screen.getByText("系统预置课")).toBeVisible();
-  expect(screen.getByText("预置受保护")).toBeVisible();
+  expect(screen.getByText("预置")).toBeVisible();
 });

@@ -39,6 +39,7 @@ export function MistakesPage({
   onScopeChange,
   onOpenCoursewarePage,
   onOpenQuestionBank,
+  embedded = false,
 }: {
   courseId: number;
   scope?: AnalyticsScope;
@@ -50,6 +51,7 @@ export function MistakesPage({
     chapterId?: number | null;
     pointId?: number | null;
   }) => void;
+  embedded?: boolean;
 }) {
   const scopeKey = analyticsScopeKey(scope);
   const [urlState, updateUrl] = useMistakesUrlState(`${courseId}::${scopeKey}`);
@@ -281,25 +283,33 @@ export function MistakesPage({
   }
 
   if (!d && report.loading && !report.hasLoadedMeta) {
-    return <DashboardSkeleton />;
+    return <DashboardSkeleton withHeader={!embedded} />;
   }
+
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={report.reload}
+      disabled={report.loading}
+    >
+      <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      刷新
+    </Button>
+  );
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="错题与薄弱点"
-        description="按学生×题去重汇总随堂、练习与测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
-      >
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={report.reload}
-          disabled={report.loading}
+      {!embedded ? (
+        <PageHeader
+          title="错题与薄弱点"
+          description="按学生×题去重汇总随堂、练习与测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
         >
-          <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-          刷新
-        </Button>
-      </PageHeader>
+          {refreshButton}
+        </PageHeader>
+      ) : !report.hasLoadedMeta ? (
+        <div className="flex justify-end">{refreshButton}</div>
+      ) : null}
 
       {scopeNotice && (
         <div
@@ -369,6 +379,7 @@ export function MistakesPage({
               重置筛选
             </Button>
           )}
+          {embedded && <div className="ml-auto">{refreshButton}</div>}
         </div>
       )}
 

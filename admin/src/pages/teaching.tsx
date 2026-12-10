@@ -54,10 +54,12 @@ export function Teaching({
   classroomId,
   courseId,
   archived = false,
+  embedded = false,
 }: {
   classroomId: number;
   courseId: number;
   archived?: boolean;
+  embedded?: boolean;
 }) {
   const course = useResource<Course>(scoped("/teacher/catalog", courseId)),
     releases = useResource<ChapterRelease[]>(
@@ -164,9 +166,11 @@ export function Teaching({
   }, [course.loading, releases.loading, hasFocusedRow, focusedChapterId]);
   return (
     <>
-      <PageHeader
-        title="章节安排"
-      />
+      {!embedded && (
+        <PageHeader
+          title="章节安排"
+        />
+      )}
       {archived && (
         <div
           role="status"
