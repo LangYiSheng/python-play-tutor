@@ -227,7 +227,9 @@ def _title_similarity(a: str, b: str) -> float:
     return len(ga & gb) / union if union else 0.0
 
 
-def _kp_pages_for_material(kp: KnowledgePoint, mat_stable_id: str) -> set[int]:
+def _kp_pages_for_material(kp: KnowledgePoint, mat_stable_id: str | None) -> set[int]:
+    if not mat_stable_id:
+        return set()
     studio_meta = (kp.content or {}).get("course_studio")
     if not isinstance(studio_meta, dict):
         return set()
@@ -241,7 +243,7 @@ def _kp_pages_for_material(kp: KnowledgePoint, mat_stable_id: str) -> set[int]:
 def _find_matching_point(
     title: str,
     pages: Sequence[int],
-    mat_stable_id: str,
+    mat_stable_id: str | None,
     by_key: dict[str, KnowledgePoint],
 ) -> KnowledgePoint | None:
     key = squeeze_text(title)
@@ -273,7 +275,7 @@ def _merge_studio_meta(
     existing_meta: Any,
     section: str,
     brief: str,
-    stable_id: str,
+    stable_id: str | None,
     pages: Sequence[int],
     *,
     replace_material: bool = False,
@@ -283,7 +285,7 @@ def _merge_studio_meta(
     cur_section = str(meta.get("section") or "").strip()
     cur_brief = str(meta.get("brief") or "").strip()
     # Keep only safe keys inside content['course_studio']; never use remap_references reserved keys.
-    sources_map: dict[str, set[int]] = defaultdict(set)
+    sources_map: dict[str | None, set[int]] = defaultdict(set)
     raw_meta_sources = meta.get("sources")
     for src in raw_meta_sources if isinstance(raw_meta_sources, list) else []:
         if isinstance(src, dict) and isinstance(src.get("material_stable_id"), str) and src["material_stable_id"]:
@@ -303,7 +305,7 @@ def _merge_studio_meta(
         "brief": (brief or cur_brief)[:120],
         "sources": [
             {"material_stable_id": mid, "pages": sorted(pgs)}
-            for mid, pgs in sorted(sources_map.items())
+            for mid, pgs in sorted(sources_map.items(), key=lambda item: (item[0] is None, item[0] or ""))
         ],
     }
     if len(json.dumps(merged, ensure_ascii=False)) > MAX_STUDIO_META_BYTES:
@@ -465,7 +467,7 @@ def _persist_extracted_points(
     *,
     course_instance_id: int,
     chapter_id: int,
-    extracted: list[tuple[str, dict[str, Any], str]],
+    extracted: list[tuple[str, dict[str, Any], str | None]],
     succeeded_stables: set[str],
     notes: list[str],
     errors: list[str],
@@ -517,7 +519,7 @@ def _persist_extracted_points(
             )
         )
     by_key = {squeeze_text(pt.title): pt for pt in existing}
-    touched_mat_pairs: set[tuple[int, str]] = set()
+    touched_mat_pairs: set[tuple[int, str | None]] = set()
     touched_kp_ids: set[int] = set()
     created_kps: list[KnowledgePoint] = []
     created = 0
@@ -668,15 +670,14 @@ def extract_material_knowledge(
     if not pages:
         return {"skipped": True, "reason": "资料没有可抽取知识点的页面", "created": 0, "updated": 0, "retired": 0, "total_extracted": 0}
 
-    if not material.stable_id:
-        return {"skipped": True, "reason": "资料缺少稳定标识，已跳过知识点抽取", "created": 0, "updated": 0, "retired": 0, "total_extracted": 0}
     mat_stable_id = material.stable_id
-    existing_titles = _stable_existing_titles(db, instance_id, chapter.id, {mat_stable_id})
+    reextract_stables = {mat_stable_id} if mat_stable_id else set()
+    existing_titles = _stable_existing_titles(db, instance_id, chapter.id, reextract_stables)
     llm_client = llm if llm is not None else adapter.build_llm_client(db, check_cancel=check_cancel)
     if check_cancel is not None:
         check_cancel()
     res = knowledge_engine.extract_knowledge_points(pages, llm_client, existing_titles=existing_titles)
-    extracted: list[tuple[str, dict[str, Any], str]] = []
+    extracted: list[tuple[str, dict[str, Any], str | None]] = []
     for sec in res.get("sections") or []:
         sec_title = " ".join(x for x in (sec.get("number"), sec.get("title")) if x).strip() or knowledge_engine.WHOLE_CHAPTER
         for pt in sec.get("points") or []:
@@ -691,7 +692,7 @@ def extract_material_knowledge(
         course_instance_id=instance_id,
         chapter_id=chapter.id,
         extracted=extracted,
-        succeeded_stables={mat_stable_id},
+        succeeded_stables=reextract_stables,
         notes=[str(n) for n in (res.get("notes") or [])],
         errors=[],
     )
@@ -708,7 +709,7 @@ def _run_knowledge_extract(db: Session, job: CourseStudioJob) -> dict[str, Any]:
     if chapter is None:
         raise ValueError("章节不存在或已删除")
 
-    snapshots: list[tuple[str, str, list[dict[str, Any]]]] = []
+    snapshots: list[tuple[str | None, str, list[dict[str, Any]]]] = []
     for mid in material_ids:
         mat = db.scalar(
             select(Material).join(MaterialChapter, MaterialChapter.material_id == Material.id).where(
@@ -718,7 +719,7 @@ def _run_knowledge_extract(db: Session, job: CourseStudioJob) -> dict[str, Any]:
         if mat is None:
             continue
         pages = adapter.material_pages(db, mat)
-        if pages and mat.stable_id:
+        if pages:
             snapshots.append((mat.stable_id, mat.title, pages))
     if not snapshots:
         raise ValueError("章节下没有可用的资料页面")
@@ -727,11 +728,11 @@ def _run_knowledge_extract(db: Session, job: CourseStudioJob) -> dict[str, Any]:
         db,
         job.course_instance_id,
         chapter_id,
-        {stable_id for stable_id, _, _ in snapshots},
+        {stable_id for stable_id, _, _ in snapshots if stable_id},
     )
 
     llm = adapter.build_llm_client(db, check_cancel=lambda: jobs.check_cancel(db, job.id))
-    extracted: list[tuple[str, dict[str, Any], str]] = []
+    extracted: list[tuple[str, dict[str, Any], str | None]] = []
     succeeded_stables: set[str] = set()
     notes: list[str] = []
     errors: list[str] = []
@@ -751,7 +752,7 @@ def _run_knowledge_extract(db: Session, job: CourseStudioJob) -> dict[str, Any]:
                         mat_count += 1
                         if pt["title"] not in existing_titles:
                             existing_titles.append(str(pt["title"]).strip())
-            if mat_count > 0:
+            if mat_count > 0 and mat_stable_id:
                 succeeded_stables.add(mat_stable_id)
         except Exception as exc:
             log.warning("knowledge extract failed on material %s: %s", mat_stable_id, exc)
