@@ -884,7 +884,7 @@ it("navigates across mistakes, assistant stats, and deep-links directly to cours
   expect(location.pathname).toBe("/teacher/assistant-stats");
 
   await user.click(await screen.findByRole("tab", { name: /课件页码/ }));
-  await user.click(await screen.findByRole("button", { name: /打开 PPT 页/ }));
+  await user.click(await screen.findByRole("button", { name: /打开课件页/ }));
   expect(location.pathname + location.search).toBe("/teacher/courseware?course=80&material=5&page=2");
 });
 
@@ -1443,4 +1443,139 @@ it("sends zero extra /teacher/judge/service requests when switching across all 5
   await user.click(screen.getByRole("tab", { name: /任务点明细/ }));
   await waitFor(() => expect(location.pathname).toBe("/teacher/details"));
   expect(judgeProbeUrls).toHaveLength(countAfterJudgeTab);
+});
+
+it("updates document.title dynamically across login, hub, course, and admin routes, aligns topbar 体验小镇 height to h-8, and deduplicates content-review/summary on /teacher/guide", async () => {
+  // 1) Unauthenticated login view sets 登录 · 教学工作台
+  const loginView = render(<App />);
+  await waitFor(() => expect(document.title).toBe("登录 · 教学工作台"));
+  loginView.unmount();
+
+  // 2) Authenticated admin navigates Hub -> Course Overview -> Courseware -> Admin Global Classes
+  setToken("admin-session");
+  history.replaceState({}, "", "/teacher/courses");
+  const requestedUrls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      requestedUrls.push(url);
+      if (url.endsWith("/auth/me")) return json({ id: 1, name: "王老师", role: "admin" });
+      if (url.endsWith("/teacher/courses")) {
+        return json([{ id: 9, name: "Python程序设计", teacher_id: 1, teacher_name: "王老师" }]);
+      }
+      if (isClassroomsUrl(url)) {
+        return json([{ id: 14, name: "计科一班", course_id: 9, status: "active", student_count: 30 }]);
+      }
+      if (url.endsWith("/onboarding")) {
+        return json({
+          classrooms: [{ id: 14, name: "计科一班", join_code: "PY1001", student_count: 30 }],
+          student_count: 30,
+          chapter_count: 1,
+          material_count: 1,
+          ready_material_count: 1,
+          narratable_material_count: 0,
+          narration_accepted_pages: 0,
+          narration_draft_pages: 0,
+          audio_ready_pages: 0,
+          knowledge_point_count: 2,
+          ready_question_count: 3,
+          draft_question_count: 0,
+          published_practice_count: 1,
+          published_assessment_count: 1,
+          required_reading_count: 1,
+          open_chapter_count: 1,
+          scheduled_chapter_count: 0,
+        });
+      }
+      if (url.includes("/catalog")) {
+        return json({
+          chapters: [{ id: 1, title: "第一章", order_index: 1 }],
+          knowledge_points: [],
+          activities: [],
+          npcs: [],
+        });
+      }
+      if (url.includes("/content-review/summary")) {
+        return json({ total: 0, material_count: 0, question_count: 0, narration_count: 0 });
+      }
+      if (url.includes("/admin/overview")) return json({ items: [] });
+      if (url.includes("/classrooms/management")) return json([]);
+      return json({ items: [], jobs: [], chapters: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("heading", { name: "欢迎，王老师 老师" });
+  await waitFor(() => expect(document.title).toBe("我的课程 · 教学工作台"));
+
+  // Enter course overview (/teacher/guide?course=9)
+  await user.click(await screen.findByRole("button", { name: "进入课程" }));
+  await screen.findByRole("heading", { name: "Python程序设计" });
+  await waitFor(() => expect(document.title).toBe("课程概览 · Python程序设计"));
+
+  // Topbar 体验小镇 button has h-8 matching 相邻 待处理 & account menu
+  const townBtn = screen.getByRole("button", { name: /体验小镇/ });
+  expect(townBtn.className).toContain("h-8");
+
+  // GET /api/teacher/courses/9/content-review/summary must be fetched strictly ONCE
+  await waitFor(() =>
+    expect(
+      requestedUrls.filter((u) => u === "/api/teacher/courses/9/content-review/summary"),
+    ).toHaveLength(1),
+  );
+
+  // Switch to 备课与章节
+  await user.click(screen.getByRole("link", { name: /备课与章节/ }));
+  await waitFor(() => expect(document.title).toBe("备课与章节 · Python程序设计"));
+
+  // Switch to Admin -> 课程与班级 -> 教学班级
+  await user.click(screen.getByRole("button", { name: /王老师/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /进入平台管理台/ }));
+  await waitFor(() => expect(document.title).toBe("平台管理台 · 全站运行概览"));
+  await user.click(screen.getByRole("link", { name: "课程与班级" }));
+  await user.click(await screen.findByRole("tab", { name: "教学班级" }));
+  await waitFor(() => expect(document.title).toBe("平台管理台 · 教学班级"));
+});
+
+it("guides empty package import in CreateCourseDialog, clears prefilled name until package selected, removes cancel X icon, and navigates to 课程包中心", async () => {
+  setToken("teacher-session");
+  history.replaceState({}, "", "/teacher/courses");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/auth/me")) return json({ id: 7, name: "林老师", role: "teacher" });
+      if (url.endsWith("/teacher/courses")) return json([]);
+      if (isClassroomsUrl(url)) return json([]);
+      if (url.endsWith("/teacher/course/packages")) return json({ items: [], unavailable: 0 });
+      return json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(<App />);
+  const [createBtn] = await screen.findAllByRole("button", { name: /创建新课程/ });
+  await user.click(createBtn);
+
+  const dialog = await screen.findByRole("dialog", { name: "创建新课程" });
+  const nameInput = within(dialog).getByLabelText("课程名称");
+  expect(nameInput).toHaveValue("林老师的课程");
+
+  // Cancel button has no redundant X svg icon
+  const cancelBtn = within(dialog).getByRole("button", { name: "取消" });
+  expect(cancelBtn.querySelector("svg")).toBeNull();
+
+  // Switch to 导入课程包 when 0 packages available -> clears misleading prefill, disables submit, shows shortcut to 课程包中心
+  await user.click(within(dialog).getByRole("radio", { name: /导入课程包/ }));
+  expect(nameInput).toHaveValue("");
+  expect(nameInput).toHaveAttribute("placeholder", expect.stringContaining("课程包"));
+  expect(within(dialog).getByRole("button", { name: "导入并进入课程" })).toBeDisabled();
+
+  const goPackagesBtn = await within(dialog).findByRole("button", { name: /前往课程包中心/ });
+  await user.click(goPackagesBtn);
+
+  // Dialog closes and navigates to /teacher/packages with updated title
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "创建新课程" })).not.toBeInTheDocument());
+  expect(location.pathname).toBe("/teacher/packages");
+  await waitFor(() => expect(document.title).toBe("课程包中心 · 教学工作台"));
 });

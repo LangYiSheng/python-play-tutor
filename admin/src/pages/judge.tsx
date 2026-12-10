@@ -441,7 +441,7 @@ function JudgePage({
           ) : preset !== "all" ? (
             <Empty
               title={`${activeDateLabel}暂无服务器判题提交记录`}
-              description={`${activeDateLabel}暂无服务器判题提交记录，可切换为“全部时间”查看历史记录（仅统计服务器评测提交，不含浏览器公开样例试运行）。`}
+              description={`${activeDateLabel}暂无服务器判题提交记录，可切换为「全部时间」查看历史记录（仅统计服务器评测提交，不含浏览器公开样例试运行）。`}
             >
               <Button
                 type="button"
@@ -472,7 +472,7 @@ function JudgePage({
     const hasGlobalQueueBanner = Boolean(canManage && state?.global_counts && globalAlert);
     const filterCardClass = (active: boolean) =>
       cn(
-        "group/filter cursor-pointer transition-all duration-150 motion-reduce:transition-none hover:bg-muted/30 hover:ring-foreground/25 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group/filter cursor-pointer select-none transition-all duration-150 motion-reduce:transition-none hover:bg-muted/30 hover:ring-foreground/25 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         active &&
           "bg-primary/[0.04] ring-2 ring-primary shadow-sm hover:bg-primary/[0.06] hover:ring-primary",
       );
@@ -608,7 +608,7 @@ function JudgePage({
           </Alert>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="group" aria-label="状态筛选统计">
           <Card size="sm" className="bg-muted/20">
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5">
@@ -751,7 +751,7 @@ function JudgePage({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="default"
             aria-expanded={moreFilters}
             aria-controls={moreFilters ? "judge-date-filters" : undefined}
             onClick={() => setMoreFilters((open) => !open)}

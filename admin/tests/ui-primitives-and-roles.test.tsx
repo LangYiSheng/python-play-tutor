@@ -136,12 +136,21 @@ describe("PlatformRoles visual sprite grid picker & balanced preview stages", ()
       expect(stage.className).toContain("justify-center");
     }
 
+    // Only one unified upload entry ("上传自定义 PNG") exists both before and after expanding picker
+    expect(within(dialog).getAllByRole("button", { name: /上传/ })).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: "上传自定义 PNG" })).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "上传" })).not.toBeInTheDocument();
+
     // Open visual pixel thumbnail grid instead of a blind dropdown
     const pickerTrigger = within(dialog).getByRole("button", { name: "选择像素角色" });
     expect(pickerTrigger).toHaveTextContent("像素角色 3");
     await user.click(pickerTrigger);
 
+    // Still only one upload entry after expansion, and grid expands naturally without inner scrollbar
+    expect(within(dialog).getAllByRole("button", { name: /上传/ })).toHaveLength(1);
     const radioGroup = within(dialog).getByRole("radiogroup", { name: "像素角色列表" });
+    expect(radioGroup.className).not.toContain("overflow-y-auto");
+    expect(radioGroup.className).not.toContain("max-h-56");
     const options = within(radioGroup).getAllByRole("radio");
     expect(options).toHaveLength(32);
     expect(within(radioGroup).getByRole("radio", { name: "像素角色 3" })).toHaveAttribute("aria-checked", "true");
@@ -184,7 +193,7 @@ describe("PlatformRoles visual sprite grid picker & balanced preview stages", ()
     expect(pickerTrigger).toHaveFocus();
   });
 
-  it("smoothly scrolls the sprite picker panel and off-screen selected sprite into view above the fixed footer on 1280x800", async () => {
+  it("smoothly scrolls the single dialog container to reveal expanded natural-height sprite grid and off-screen selected sprite without nested grid scroll", async () => {
     const sprites = Array.from({ length: 32 }, (_, idx) => ({
       id: `sprite-${idx}`,
       kind: "sprite" as const,
@@ -223,10 +232,10 @@ describe("PlatformRoles visual sprite grid picker & balanced preview stages", ()
         return { top: 140, bottom: 660, left: 280, right: 1000, width: 720, height: 520, x: 280, y: 140, toJSON: () => ({}) } as DOMRect;
       }
       if (this.id === "sprite-picker-panel") {
-        return { top: 610, bottom: 890, left: 296, right: 984, width: 688, height: 280, x: 296, y: 610, toJSON: () => ({}) } as DOMRect;
+        return { top: 610, bottom: 1140, left: 296, right: 984, width: 688, height: 530, x: 296, y: 610, toJSON: () => ({}) } as DOMRect;
       }
       if (this.getAttribute("role") === "radiogroup") {
-        return { top: 646, bottom: 870, left: 308, right: 972, width: 664, height: 224, x: 308, y: 646, toJSON: () => ({}) } as DOMRect;
+        return { top: 646, bottom: 1126, left: 308, right: 972, width: 664, height: 480, x: 308, y: 646, toJSON: () => ({}) } as DOMRect;
       }
       if (this.getAttribute("role") === "radio" && this.getAttribute("aria-label") === "像素角色 25") {
         return { top: 960, bottom: 1036, left: 420, right: 520, width: 100, height: 76, x: 420, y: 960, toJSON: () => ({}) } as DOMRect;
@@ -255,19 +264,25 @@ describe("PlatformRoles visual sprite grid picker & balanced preview stages", ()
       await user.click(pickerTrigger);
 
       const radioGroup = within(dialog).getByRole("radiogroup", { name: "像素角色列表" });
+      expect(radioGroup.className).not.toContain("overflow-y-auto");
+      expect(radioGroup.className).not.toContain("max-h-56");
       const selectedOption = within(radioGroup).getByRole("radio", { name: "像素角色 25" });
       expect(selectedOption).toHaveFocus();
 
-      // Dialog scroll container scrolls past panelRect.bottom (890) + safeBottomMargin (20) - scrollerRect.bottom (660) = 250
-      expect(scrollerScrollTo).toHaveBeenCalledWith({ top: 250, behavior: "smooth" });
-      // Inner grid scrolls off-screen sprite #25 into view
-      expect(gridScrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
-      expect((gridScrollTo.mock.calls[0][0] as ScrollToOptions).top).toBeGreaterThan(0);
+      // Only the single outer dialog-scroll container scrolls; inner grid never scrolls independently
+      expect(scrollerScrollTo).toHaveBeenCalledWith({ top: 458, behavior: "smooth" });
+      expect(gridScrollTo).not.toHaveBeenCalled();
 
       // Clicking 收起 closes grid and returns focus to trigger
       await user.click(within(dialog).getByRole("button", { name: "收起" }));
       expect(within(dialog).queryByRole("radiogroup", { name: "像素角色列表" })).not.toBeInTheDocument();
       expect(pickerTrigger).toHaveFocus();
+
+      // Single upload button switches cleanly into custom PNG upload and back
+      await user.click(within(dialog).getByRole("button", { name: "上传自定义 PNG" }));
+      expect(within(dialog).getByLabelText("上传像素角色")).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "选内置" }));
+      expect(within(dialog).getByRole("radiogroup", { name: "像素角色列表" })).toBeVisible();
     } finally {
       HTMLElement.prototype.scrollTo = originalScrollTo;
     }

@@ -41,7 +41,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { GroupedBarChart, type ChartConfig, type GroupedBarRow } from "@/components/ui/chart";
+import { GroupedBarChart, type GroupedBarRow } from "@/components/ui/chart";
 import {
   Collapsible,
   CollapsibleContent,
@@ -80,9 +80,10 @@ import {
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
 import { ChapterStarsSupervisionCard, deriveChapterStarAnalytics } from "./chapter-stars-panel";
-import { CompactTableHead } from "./compact-table-head";
+import { CompactTableHead, shortChapterLabel } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { resolveSheetTopFocus } from "./shared/sheet-focus";
+import { CHAPTER_STAGE_CHART_CONFIG } from "./shared/stage-palette";
 import { StudentRecordSheet } from "./student-record-sheet";
 import { useCourseInsights } from "./use-course-insights";
 import {
@@ -97,6 +98,7 @@ import {
   pct,
   resolveActivityAvailability,
   resolveActivityRole,
+  stripLeadingChapterPrefix,
   taskKindLabels,
   type ActivityStudentResult,
   type ChapterStageCount,
@@ -107,12 +109,39 @@ import {
 
 const STAGE_KEYS = ["reading", "objective", "programming", "assessment"] as const;
 
-const chapterStageChartConfig: ChartConfig = {
-  reading: { label: "必读资料", color: "var(--chart-1)" },
-  objective: { label: "客观练习", color: "var(--chart-2)" },
-  programming: { label: "编程练习", color: "var(--chart-3)" },
-  assessment: { label: "单元测验", color: "var(--chart-4)" },
-};
+const PURE_CHAPTER_NUM_RE =
+  /^(?:第\s*[0-9一二三四五六七八九十百千两〇零]+\s*(?:章|单元|讲|课)|Chapter\s+\d+)$/i;
+
+function splitChapterBadgeAndTopic(
+  chapter: string,
+  chapterOrder?: number,
+): { badge: string | null; topic: string | null; fullTitle: string } {
+  const normalized = normalizeChapterTitle(chapter);
+  const fullTitle = formatChapterLabel(chapter, chapterOrder) || normalized;
+  const short = shortChapterLabel(normalized, chapterOrder);
+  const stripped = stripLeadingChapterPrefix(normalized);
+  const isPureNumber =
+    stripped === normalized && PURE_CHAPTER_NUM_RE.test(normalized);
+  const hasExplicitBadge =
+    (typeof chapterOrder === "number" &&
+      Number.isFinite(chapterOrder) &&
+      chapterOrder > 0) ||
+    short !== normalized ||
+    isPureNumber;
+
+  if (hasExplicitBadge) {
+    return {
+      badge: short,
+      topic: isPureNumber ? null : stripped,
+      fullTitle,
+    };
+  }
+  return {
+    badge: null,
+    topic: normalized || null,
+    fullTitle,
+  };
+}
 
 function buildStageCells(
   stages: Record<(typeof STAGE_KEYS)[number], ChapterStageCount>,
@@ -1197,7 +1226,7 @@ export function TaskDetailsPage({
                             暂无可对比的在教班级章节推进数据。
                           </p>
                         ) : (
-                          <GroupedBarChart config={chapterStageChartConfig} rows={compareChartRows} />
+                          <GroupedBarChart config={CHAPTER_STAGE_CHART_CONFIG} rows={compareChartRows} />
                         )}
                       </>
                     ) : classChapterChartRows.length === 0 ? (
@@ -1205,7 +1234,7 @@ export function TaskDetailsPage({
                         当前班级尚未开放包含必做任务点的章节，开放章节后将自动呈现四阶段推进图。
                       </p>
                     ) : (
-                      <GroupedBarChart config={chapterStageChartConfig} rows={classChapterChartRows} />
+                      <GroupedBarChart config={CHAPTER_STAGE_CHART_CONFIG} rows={classChapterChartRows} />
                     )}
                   </CardContent>
                 </CollapsibleContent>
@@ -1342,8 +1371,9 @@ export function TaskDetailsPage({
             <ListEmpty title="未找到匹配的任务点" filtered={isFiltered} reset={resetFilters} />
           </div>
         ) : (
-          <div className="page-enter surface overflow-hidden">
+          <div key="activity-list" className="page-enter surface overflow-hidden">
             <ManagementTable
+              key="activity-list"
               columnTools={false}
               externalPagination={{
                 page: safeListPage,
@@ -1358,7 +1388,7 @@ export function TaskDetailsPage({
             >
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-44 max-w-48">章节</TableHead>
+                  <TableHead className="w-48 min-w-[140px] max-w-56">章节</TableHead>
                   <TableHead className="min-w-52 max-w-72">任务点</TableHead>
                   <TableHead>类型 / 要求</TableHead>
                   <TableHead>教学状态</TableHead>
@@ -1368,6 +1398,7 @@ export function TaskDetailsPage({
               </TableHeader>
               <TableBody>
                 {visibleActivities.map((a) => {
+                  const chapterDisplay = splitChapterBadgeAndTopic(a.chapter, a.chapter_order);
                   const role = resolveActivityRole(a);
                   const roleLabel =
                     role === "boss"
@@ -1388,21 +1419,33 @@ export function TaskDetailsPage({
 
                   return (
                     <TableRow key={a.id}>
-                      <TableCell className="w-44 max-w-48 whitespace-normal text-muted-foreground">
+                      <TableCell className="w-48 min-w-[140px] max-w-56 whitespace-normal text-muted-foreground">
                         <Tooltip>
                           <TooltipTrigger
                             render={
-                              <span
+                              <div
                                 tabIndex={0}
-                                title={normalizeChapterTitle(a.chapter)}
-                                className="block text-left line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                title={chapterDisplay.fullTitle}
+                                className="flex min-w-0 flex-col items-start gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               />
                             }
                           >
-                            {normalizeChapterTitle(a.chapter)}
+                            {chapterDisplay.badge && (
+                              <Badge
+                                variant="secondary"
+                                className="h-5 shrink-0 px-1.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums"
+                              >
+                                {chapterDisplay.badge}
+                              </Badge>
+                            )}
+                            {chapterDisplay.topic && (
+                              <span className="block w-full text-xs leading-snug text-foreground/85 line-clamp-2 break-words">
+                                {chapterDisplay.topic}
+                              </span>
+                            )}
                           </TooltipTrigger>
                           <TooltipContent className="max-w-sm">
-                            <p className="leading-snug break-words">{normalizeChapterTitle(a.chapter)}</p>
+                            <p className="leading-snug break-words">{chapterDisplay.fullTitle}</p>
                           </TooltipContent>
                         </Tooltip>
                       </TableCell>
@@ -1506,8 +1549,9 @@ export function TaskDetailsPage({
           reset={resetFilters}
         />
       ) : (
-        <div className="page-enter surface overflow-x-auto">
+        <div key="student-matrix" className="page-enter surface overflow-x-auto">
           <ManagementTable
+            key="student-matrix"
             columnTools={false}
             externalPagination={{
               page: safeMatrixPage,

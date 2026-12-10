@@ -31,7 +31,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { DistributionBarChart, type DistributionBin } from "@/components/ui/chart";
+import type { DistributionBin } from "@/components/ui/chart";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/tooltip";
 import { DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { useResource } from "@/lib/use-resource";
+import { ScoreDistributionChart } from "./charts/score-distribution-chart";
 import { CompactTableHead } from "./compact-table-head";
 import { exportActivityReport } from "./export-report";
 import { StudentRecordSheet } from "./student-record-sheet";
@@ -794,10 +795,11 @@ export function GradesPage({
                 直观查看未交人数与各分数段人数聚集情况（悬浮柱体查看比例）。
               </CardDescription>
             </CardHeader>
-            <CardContent className="pt-1">
-              <DistributionBarChart
+            <CardContent className="pt-2">
+              <ScoreDistributionChart
                 bins={bins}
                 total={analysisTotal}
+                dividerAfterKey="missing"
               />
             </CardContent>
           </Card>

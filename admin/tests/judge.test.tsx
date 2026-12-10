@@ -495,3 +495,44 @@ it("uses composite filters on alert quick-jump buttons across global embedded, c
   expect(screen.getByRole("combobox", { name: "评测状态" })).toHaveTextContent("排队 / 评测中（全部）");
   expect(standaloneUrls.some((url) => url.includes("status=in_progress") && !url.includes("since="))).toBe(true);
 });
+
+it("aligns embedded Judge filter cards keyboard/aria-pressed state, 32px 更多筛选 button height, and corner quotes in empty copy", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      response(url.includes("/service?") ? service : { items: [], total: 0 }),
+    ),
+  );
+  const user = userEvent.setup();
+  render(<Judge classroomId={1} canManage={false} embedded />);
+
+  expect(await screen.findByText("近 7 天暂无服务器判题提交记录")).toBeVisible();
+
+  // Corner quotes 「全部时间」 instead of curly quotes “全部时间”
+  expect(screen.getByText(/可切换为「全部时间」查看历史记录/)).toBeVisible();
+  expect(document.body.textContent).not.toContain("“全部时间”");
+
+  // 更多筛选 button uses h-8 (32px) matching adjacent search input and select triggers
+  const moreFiltersBtn = screen.getByRole("button", { name: "更多筛选" });
+  expect(moreFiltersBtn.className).toContain("h-8");
+  expect(moreFiltersBtn.className).not.toContain("h-7");
+
+  // All 3 clickable filter KPI cards expose aria-pressed, distinct focus-visible outline, and keyboard toggle
+  const filterCards = [
+    screen.getByRole("button", { name: /待核查 \/ 异常数/ }),
+    screen.getByRole("button", { name: /排队 \/ 评测中/ }),
+    screen.getByRole("button", { name: /通过率/ }),
+  ];
+  for (const card of filterCards) {
+    expect(card).toHaveAttribute("aria-pressed", "false");
+    expect(card).toHaveAttribute("tabindex", "0");
+    expect(card.className).toContain("focus-visible:outline-2");
+  }
+
+  // Keyboard Enter and Space toggle aria-pressed accurately
+  filterCards[2]!.focus();
+  await user.keyboard("{Enter}");
+  expect(filterCards[2]).toHaveAttribute("aria-pressed", "true");
+  await user.keyboard(" ");
+  expect(filterCards[2]).toHaveAttribute("aria-pressed", "false");
+});

@@ -531,7 +531,7 @@ export function ClassesHubPage({
                         ) : (
                           <ExternalLink />
                         )}
-                        {openingTownId === selected.id ? "正在进入…" : "体验小镇"}
+                        {openingTownId === selected.id ? "正在进入…" : "体验本班小镇"}
                       </Button>
                     )}
                     <Button

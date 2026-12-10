@@ -299,15 +299,15 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
   });
 
   it("formats explicit category/todo units and groups multi-deck todos by courseware name", () => {
-    const deckA: Material = { ...READY_DECK, id: 601, title: "2-1列表.pptx" };
-    const deckB: Material = { ...READY_DECK, id: 602, title: "2-2字典.pptx" };
+    const deckA: Material = { ...READY_DECK, id: 601, title: "2-1列表.pptx", kind: "presentation" };
+    const deckB: Material = { ...READY_DECK, id: 602, title: "2-2字典讲义.pdf", kind: "pdf" };
     const res = computeChapterPrepSummary({
       chapter: BASE_CHAPTER,
       chapterMaterials: [deckA, deckB],
       activities: [PUBLISHED_PRACTICE, PUBLISHED_ASSESSMENT],
       videosByMaterialId: new Map([
         [601, makeVideo({ material_id: 601, title: deckA.title, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0 })],
-        [602, makeVideo({ material_id: 602, title: deckB.title, accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0 })],
+        [602, makeVideo({ material_id: 602, title: deckB.title, kind: "pdf", accepted_pages: 4, playable_pages: 0, inserted_exercise_count: 0 })],
       ]),
       activeClassrooms: [BASE_CLASSROOM],
       refClassroom: BASE_CLASSROOM,
@@ -328,6 +328,7 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
       kind: "deck_group",
       materialId: 601,
       materialTitle: "2-1列表.pptx",
+      materialKind: "presentation",
     });
     if (grouped[0].kind === "deck_group") {
       expect(grouped[0].items.map((t) => t.shortText)).toEqual(["尚未一键梳理", "尚未生成配音"]);
@@ -335,7 +336,8 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     expect(grouped[1]).toMatchObject({
       kind: "deck_group",
       materialId: 602,
-      materialTitle: "2-2字典.pptx",
+      materialTitle: "2-2字典讲义.pdf",
+      materialKind: "pdf",
     });
     if (grouped[1].kind === "deck_group") {
       expect(grouped[1].items.map((t) => t.shortText)).toEqual(["有 6 页讲稿待审校", "尚未生成配音"]);

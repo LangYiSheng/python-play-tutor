@@ -418,7 +418,7 @@ export const SlidePageRail = memo(function SlidePageRail({
       aria-label="幻灯片页码概览"
     >
       {hasKnowledgeGroups && (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5 pr-1.5">
           <Tabs
             value={railMode}
             onValueChange={(value) => {
@@ -458,7 +458,7 @@ export const SlidePageRail = memo(function SlidePageRail({
               size="icon-xs"
               aria-label={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
               title={othersCollapsed ? "展开全部分组" : "折叠其他分组"}
-              className="shrink-0 text-muted-foreground hover:text-foreground"
+              className="mr-0.5 shrink-0 text-muted-foreground hover:text-foreground"
               onClick={toggleAllGroups}
             >
               {othersCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}

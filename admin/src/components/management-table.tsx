@@ -10,6 +10,20 @@ import { SelectField } from "./select-field";
 import "./management-table.css";
 
 type ColumnPreferences = { hidden: string[]; left: number; right: number };
+function resolvePreferences(
+  saved: ColumnPreferences | undefined,
+  defaultLeft: number,
+  defaultRight: number,
+): ColumnPreferences {
+  if (saved) {
+    return {
+      hidden: [...saved.hidden],
+      left: saved.left,
+      right: saved.right,
+    };
+  }
+  return { hidden: [], left: defaultLeft, right: defaultRight };
+}
 const Preferences = createContext<Map<string, ColumnPreferences> | null>(null);
 export function TablePreferences({ children }: { children: ReactNode }) {
   const [settings] = useState(() => new Map<string, ColumnPreferences>());
@@ -88,12 +102,35 @@ export function ManagementTable({
   });
   const firstData = columns[0]?.label === "选择" ? 1 : 0;
   const action = columns.at(-1)?.label === "操作";
+  const defaultLeft = firstData + 1;
+  const defaultRight = action ? 1 : 0;
   const settings = useContext(Preferences);
   const view = (toolsId ?? "") + ":" + columns.map(col => col.label).join("|");
-  const saved = settings?.get(view);
-  const [hidden, setHidden] = useState<string[]>(saved?.hidden ?? []);
-  const [left, setLeft] = useState(saved?.left ?? (firstData + 1)), [right, setRight] = useState(saved?.right ?? (action ? 1 : 0));
-  useEffect(() => { settings?.set(view, { hidden,left,right }); }, [settings,view,hidden,left,right]);
+  const prefKey = `${view}:${defaultLeft}:${defaultRight}`;
+  const [prefState, setPrefState] = useState<{ key: string; prefs: ColumnPreferences }>(() => ({
+    key: prefKey,
+    prefs: resolvePreferences(settings?.get(view), defaultLeft, defaultRight),
+  }));
+  const activePrefs =
+    prefState.key === prefKey
+      ? prefState.prefs
+      : resolvePreferences(settings?.get(view), defaultLeft, defaultRight);
+  const { hidden, left, right } = activePrefs;
+  useEffect(() => {
+    if (prefState.key === prefKey) return;
+    setPrefState({
+      key: prefKey,
+      prefs: resolvePreferences(settings?.get(view), defaultLeft, defaultRight),
+    });
+  }, [prefState.key, prefKey, settings, view, defaultLeft, defaultRight]);
+  function updatePrefs(updater: (prev: ColumnPreferences) => ColumnPreferences) {
+    const next = updater(activePrefs);
+    settings?.set(view, next);
+    setPrefState({ key: prefKey, prefs: next });
+  }
+  const setHidden = (nextHidden: string[]) => updatePrefs(prev => ({ ...prev, hidden: nextHidden }));
+  const setLeft = (nextLeft: number) => updatePrefs(prev => ({ ...prev, left: nextLeft }));
+  const setRight = (nextRight: number) => updatePrefs(prev => ({ ...prev, right: nextRight }));
   const [page, setPage] = useState(1), [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const visible = columns.map((_, i) => i).filter(i => !hidden.includes(columns[i].id));
@@ -103,7 +140,9 @@ export function ManagementTable({
   useLayoutEffect(() => {
     const el = table.current, viewport = el?.parentElement;
     if (!el || !viewport || !el.tHead || typeof ResizeObserver === "undefined") return;
-    const cells = Array.from(el.tHead.rows[0].cells);
+    const headerRow = el.tHead.rows[0];
+    if (!headerRow) return;
+    const cells = Array.from(headerRow.cells);
     const observer = new ResizeObserver(() => {
       const next = { width: viewport.clientWidth, widths: cells.map(cell => cell.getBoundingClientRect().width) };
       setLayout(old => old.width === next.width && old.widths.join() === next.widths.join() ? old : next);
@@ -140,7 +179,9 @@ export function ManagementTable({
       return cloneElement(cell as ReactElement<React.HTMLAttributes<HTMLElement>>, {
         key: columns[i].id, style: style as React.CSSProperties,
         className: [cell.props.className, style.position && "fixed-cell", i === firstData && "identity-cell",
-          pos === leftCount - 1 && "left-edge", pos === visible.length-rightCount && "right-edge", action && i === columns.length-1 && "action-cell"].filter(Boolean).join(" "),
+          overflow && leftCount > 0 && pos === leftCount - 1 && "left-edge",
+          overflow && rightCount > 0 && pos === visible.length - rightCount && "right-edge",
+          action && i === columns.length-1 && "action-cell"].filter(Boolean).join(" "),
       });
     }));
   }
@@ -179,7 +220,7 @@ export function ManagementTable({
       : rows;
   return <div className="management-list">
     {columnTools && (host ? createPortal(menu,host) : <div className="management-tools">{menu}</div>)}
-    <div className="management-frame"><Table {...props} ref={table}><TableHeader>{head && elements(head.props.children).map(renderRow)}</TableHeader>
+    <div className="management-frame" data-overflow={overflow ? "true" : undefined}><Table {...props} ref={table}><TableHeader>{head && elements(head.props.children).map(renderRow)}</TableHeader>
       <TableBody>{displayedRows.map(renderRow)}</TableBody></Table>
       {overflow && <div ref={rail} className="management-rail" role="region" aria-label="横向滚动未冻结列" tabIndex={0} style={{marginLeft:leading,marginRight:trailing}}>
         <div style={{width:total-leading-trailing,height:1}}/></div>}

@@ -234,6 +234,12 @@ it.each([
   expect(dialog.getByText(job.result.failures[0])).toBeVisible();
   expect(api.post).not.toHaveBeenCalled();
   if (courseId === undefined) {
+    const footer = dialog.getByRole('button', { name: '关闭详情' }).closest('[data-slot="dialog-footer"]') as HTMLElement;
+    expect(within(footer).getByRole('button', { name: '进入课程处理' })).toBeVisible();
+    const progressBar = dialog.getByRole('progressbar', { name: '任务进度' });
+    expect(progressBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain('bg-emerald-600');
+    expect(dialog.getByText('执行耗时').nextElementSibling).toHaveTextContent('1 分 50 秒');
+    expect(dialog.getByText('执行耗时').nextElementSibling).not.toHaveTextContent('耗时');
     fireEvent.click(dialog.getByRole('button', { name: '关闭详情' }));
     fireEvent.click(within(resultRow).getByRole('button', { name: '进入课程' }));
     expect(openCourse).toHaveBeenCalledWith(7);
@@ -337,4 +343,100 @@ it('stops 5s background polling on static history tab when running count is 0 wh
     await Promise.resolve();
   });
   expect(api.get).toHaveBeenCalledTimes(3);
+});
+
+it('shows 5 / 5 steps, deduplicated elapsed duration, green progress bar, and footer course action in platform run detail', async () => {
+  const openCourse = vi.fn();
+  const completedPipeline = {
+    ...task,
+    id: 42,
+    course_id: 19,
+    course_name: 'Python 程序设计',
+    kind: 'pipeline',
+    status: 'done',
+    stage: 'done',
+    stage_index: null,
+    stage_total: 5,
+    stages: ['digest', 'calibrate', 'apply', 'script', 'knowledge'],
+    done: 1,
+    total: 1,
+    percent: 100,
+    progress_unit: 'steps',
+    started_at: '2026-11-15T00:00:00Z',
+    finished_at: '2026-11-15T00:00:56Z',
+    failed: [],
+    retryable: false,
+    message: '课程生成流程已完成',
+  };
+  const runningPipeline = {
+    ...completedPipeline,
+    id: 43,
+    title: '函数讲义',
+    status: 'running',
+    stage: 'apply',
+    stage_index: 3,
+    done: 0,
+    total: 1,
+    percent: 60,
+    finished_at: null,
+    message: '正在应用校准修正',
+  };
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    if (url.endsWith('/runs/42')) return completedPipeline;
+    if (url.endsWith('/runs/43')) return runningPipeline;
+    return {
+      items: [completedPipeline, runningPipeline],
+      total: 2,
+      counts: { running: 1, failed: 0, interrupted: 0, done: 1 },
+    };
+  });
+
+  render(<Synthesis onOpenCourse={openCourse} />);
+  const doneRow = (await screen.findByText('变量讲义')).closest('tr')!;
+  expect(within(doneRow).getByText(/已执行 5 \/ 5 步/)).toBeVisible();
+  expect(within(doneRow).queryByText(/1 \/ 1 步/)).not.toBeInTheDocument();
+
+  fireEvent.click(within(doneRow).getByRole('button', { name: '任务详情' }));
+  const popup = await screen.findByRole('dialog', { name: /任务详情 · 课程生成/ });
+
+  // Top progress reflects all 5 substeps instead of contradictory 1 / 1 步
+  expect(within(popup).getByText('阶段 5/5 · 执行结束')).toBeVisible();
+  expect(within(popup).getByText('已执行 5 / 5 步')).toBeVisible();
+  expect(within(popup).queryByText(/1 \/ 1 步/)).not.toBeInTheDocument();
+  const stages = within(popup).getByRole('list', { name: '本次任务阶段' });
+  expect(within(stages).getAllByRole('listitem')).toHaveLength(5);
+  expect(within(stages).getByText('1. 梳理原文').closest('li')).toHaveTextContent('已完成');
+  expect(within(stages).getByText('5. 抽取知识点').closest('li')).toHaveTextContent('已完成');
+
+  // Deduplicated duration label: 执行耗时 -> 56 秒 (not 耗时 56 秒)
+  const durationDd = within(popup).getByText('执行耗时').nextElementSibling;
+  expect(durationDd).toHaveTextContent('56 秒');
+  expect(durationDd).not.toHaveTextContent('耗时');
+
+  // Completed progress bar uses semantic emerald green
+  const doneBar = within(popup).getByRole('progressbar', { name: '任务进度' });
+  expect(doneBar).toHaveAttribute('data-status', 'done');
+  expect(doneBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain('bg-emerald-600');
+
+  // 进入课程处理 lives in DialogFooter alongside 关闭详情, not floating in detail body
+  const body = popup.querySelector('.synthesis-detail-body') as HTMLElement;
+  expect(within(body).queryByRole('button', { name: '进入课程处理' })).not.toBeInTheDocument();
+  const footer = popup.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
+  expect(within(footer).getByRole('button', { name: '关闭详情' })).toBeVisible();
+  const enterCourseBtn = within(footer).getByRole('button', { name: '进入课程处理' });
+  expect(enterCourseBtn).toBeVisible();
+
+  fireEvent.click(enterCourseBtn);
+  expect(openCourse).toHaveBeenCalledWith(19);
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+  // Running task uses non-green active progress bar and accurate 2 / 5 steps
+  const runRow = screen.getByText('函数讲义').closest('tr')!;
+  fireEvent.click(within(runRow).getByRole('button', { name: '任务详情' }));
+  const runPopup = await screen.findByRole('dialog', { name: /任务详情 · 课程生成/ });
+  expect(within(runPopup).getByText('已执行 2 / 5 步')).toBeVisible();
+  const runBar = within(runPopup).getByRole('progressbar', { name: '任务进度' });
+  expect(runBar).toHaveAttribute('data-status', 'running');
+  expect(runBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain('bg-primary');
+  expect(runBar.querySelector('[data-slot="progress-indicator"]')?.className).not.toContain('bg-emerald-600');
 });

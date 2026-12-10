@@ -143,19 +143,25 @@ function AccountPage({
         <TableCell className="h-12 min-h-[48px] py-2">{row.disabled ? <Badge variant="secondary">已停用</Badge> : row.must_change_password ? <span className="text-muted-foreground">待修改密码</span> : "正常"}</TableCell>
         <TableCell className="h-12 min-h-[48px] py-2 text-right whitespace-nowrap">
           <div className="flex min-h-[32px] flex-nowrap items-center justify-end gap-1.5">
-            {row.role !== "admin" && <>
-              <Button variant="outline" size="sm" onClick={() => setEditing({ account: row, action: "rename" })}><Pencil />修改姓名</Button>
-              <Button variant="outline" size="sm" disabled={!row.student_id} onClick={() => setEditing({ account: row, action: "reset" })}><KeyRound />重置密码</Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} title="更多操作" />}><Ellipsis /></DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => setEditing({ account: row, action: row.disabled ? "enable" : "disable" })}>
-                    {row.disabled ? <CircleCheck /> : <Ban />}{row.disabled ? "启用账号" : "停用账号"}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onClick={() => setEditing({ account: row, action: "delete" })}><Trash2 />删除账号</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>}
+            {row.role === "admin" ? (
+              <Badge variant="outline" className="font-normal text-muted-foreground">
+                当前账号
+              </Badge>
+            ) : (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setEditing({ account: row, action: "rename" })}><Pencil />修改姓名</Button>
+                <Button variant="outline" size="sm" disabled={!row.student_id} onClick={() => setEditing({ account: row, action: "reset" })}><KeyRound />重置密码</Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`管理 ${row.name}`} title="更多操作" />}><Ellipsis /></DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => setEditing({ account: row, action: row.disabled ? "enable" : "disable" })}>
+                      {row.disabled ? <CircleCheck /> : <Ban />}{row.disabled ? "启用账号" : "停用账号"}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem variant="destructive" onClick={() => setEditing({ account: row, action: "delete" })}><Trash2 />删除账号</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
           </div>
         </TableCell>
       </TableRow>;})}</TableBody></ManagementTable>

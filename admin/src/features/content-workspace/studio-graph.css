@@ -380,11 +380,16 @@
   stroke-width: 2.2;
 }
 
+.view-tree .lg-tree-label-bg {
+  fill: color-mix(in oklch, var(--background) 88%, transparent);
+  pointer-events: none;
+}
+
 .view-tree .lg-node text {
   fill: var(--foreground);
   font-size: 13.5px;
   paint-order: stroke;
-  stroke: color-mix(in oklch, var(--muted) 32%, var(--background));
+  stroke: var(--background);
   stroke-width: 4px;
   stroke-linejoin: round;
   stroke-linecap: round;

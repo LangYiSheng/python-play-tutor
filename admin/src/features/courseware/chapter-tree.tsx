@@ -214,13 +214,14 @@ export function ChapterTree({
       className="flex min-h-0 max-h-[60vh] w-full flex-1 flex-col gap-2 border-b border-border/60 p-2.5 lg:h-full lg:max-h-none lg:w-60 lg:border-r lg:border-b-0"
       aria-label="章节与资料目录"
     >
-      <div className="flex shrink-0 items-center justify-between gap-1">
+      <div className="flex shrink-0 items-center justify-between gap-1 pr-1">
         <span className="px-0.5 text-xs font-medium text-muted-foreground">章节目录</span>
         {onCollapse && (
           <Button
             type="button"
             size="xs"
             variant="ghost"
+            className="mr-0.5"
             aria-label="收起左侧目录"
             title="收起左侧目录（快捷键 [）"
             onClick={onCollapse}

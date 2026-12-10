@@ -53,7 +53,7 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
   const coverage = enrolledAsking !== null ? pct(enrolledAsking, roster) : null;
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div data-slot="assistant-kpis" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <Card size="sm">
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
@@ -165,10 +165,22 @@ export function AssistantKpis({ summary }: { summary: AssistantStatsSummary }) {
               },
             ]}
           />
-          <div className="flex flex-wrap justify-between gap-x-2 text-[11px] text-muted-foreground tabular-nums">
-            <span>课件阅读 {pureReading}</span>
-            <span>随堂练习 {summary.inline_exercise_questions}</span>
-            <span>练习辅导 {summary.practice_questions}</span>
+          <div
+            data-slot="scene-breakdown-legend"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+          >
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 shrink-0 rounded-full bg-(--chart-1)" aria-hidden="true" />
+              <span>课件阅读</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 shrink-0 rounded-full bg-(--chart-2)" aria-hidden="true" />
+              <span>随堂练习</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2 shrink-0 rounded-full bg-(--chart-3)" aria-hidden="true" />
+              <span>练习辅导</span>
+            </span>
           </div>
         </CardContent>
       </Card>

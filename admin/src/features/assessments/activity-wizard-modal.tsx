@@ -1953,9 +1953,24 @@ function ActivityWizardBody({
     />
   ) : null;
 
+  const gateBlocked = published && publishGate.status === "blocked";
+  const gateDegraded = published && publishGate.status === "degraded";
+  const includeGateInInventory = !isExistingFixedPaper && (gateBlocked || gateDegraded);
+  const hasInlineGateBanner =
+    (subView === "config" && !isExistingFixedPaper)
+    || (subView === "paper" && mode === "goals");
+
   const inventoryGapBannerNode = (
-    <Alert variant={totalGap > 0 || eligibleAll.length === 0 ? "warning" : "info"}>
-      {totalGap > 0 || eligibleAll.length === 0 ? (
+    <Alert
+      variant={
+        includeGateInInventory && gateBlocked
+          ? "destructive"
+          : (includeGateInInventory && gateDegraded) || totalGap > 0 || eligibleAll.length === 0
+            ? "warning"
+            : "info"
+      }
+    >
+      {(includeGateInInventory && (gateBlocked || gateDegraded)) || totalGap > 0 || eligibleAll.length === 0 ? (
         <AlertTriangle aria-hidden="true" />
       ) : (
         <Info aria-hidden="true" />
@@ -1978,11 +1993,15 @@ function ActivityWizardBody({
               </>
             ) : null}
           </div>
-          {eligibleAll.length === 0 && (
+          {includeGateInInventory ? (
+            <div className={gateBlocked ? "text-destructive" : "text-muted-foreground"}>
+              {publishGate.reason}
+            </div>
+          ) : eligibleAll.length === 0 ? (
             <div className="text-muted-foreground">
               当前章节还没有可用题，可直接点右侧「AI 批量补题」成批生成并在此审校。
             </div>
-          )}
+          ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {draftCount > 0 && (
@@ -1994,7 +2013,8 @@ function ActivityWizardBody({
           <Button
             type="button"
             size="xs"
-            variant={totalGap > 0 || eligibleAll.length === 0 ? "default" : "outline"}
+            variant="outline"
+            className="bg-background"
             onClick={() => setFillOpen((v) => !v)}
           >
             <Sparkles aria-hidden="true" />
@@ -2207,7 +2227,9 @@ function ActivityWizardBody({
         <DialogDescription>
           {isExistingFixedPaper
             ? "可直接修改名称、发布状态或微调当前题单；如需按新题量重抽整卷，可展开「重新按配额组卷」。"
-            : "按规则配额、题单预览换题与本章草稿审校三步完成活动配置；审校通过的题目立即进入本章可用题池。"}
+            : mode === "goals"
+              ? "按「1. 规则与配额」「2. 抽题核验」「3. 审校本章草稿」三步完成活动配置；审校通过的题目立即进入本章可用题池。"
+              : "按「1. 规则与配额」「2. 题单预览与换题」「3. 审校本章草稿」三步完成活动配置；审校通过的题目立即进入本章可用题池。"}
         </DialogDescription>
       </DialogHeader>
 
@@ -2264,7 +2286,7 @@ function ActivityWizardBody({
             onClick={() => setSubView("review")}
           >
             <ClipboardCheck aria-hidden="true" />
-            审校本章草稿
+            3. 审校本章草稿
             <Badge
               variant={draftCount > 0 ? "warning" : "secondary"}
               className="h-4.5 px-1.5 text-[10px] tabular-nums"
@@ -3156,7 +3178,7 @@ function ActivityWizardBody({
       </div>
 
       <DialogFooter className="shrink-0 flex-col items-stretch gap-2.5 sm:flex-col sm:justify-normal">
-        {published && publishGate.status === "blocked" && (
+        {!hasInlineGateBanner && published && publishGate.status === "blocked" && (
           <Alert variant="destructive" className="py-2 text-xs">
             <AlertTriangle aria-hidden="true" />
             <AlertDescription className="text-xs text-destructive">
@@ -3164,7 +3186,7 @@ function ActivityWizardBody({
             </AlertDescription>
           </Alert>
         )}
-        {published && publishGate.status === "degraded" && (
+        {!hasInlineGateBanner && published && publishGate.status === "degraded" && (
           <Alert variant="warning" className="py-2 text-xs">
             <AlertTriangle aria-hidden="true" />
             <AlertDescription className="text-xs text-amber-900 dark:text-amber-200">
@@ -3181,12 +3203,11 @@ function ActivityWizardBody({
                   ? `当前 ${selectedQuestionIds.length} 题可直接原样保存，或前往「题单预览与换题」调题、调序`
                   : "全部要求已满足，保存后即时同步至本章活动列表"
                 : publishGate.status === "degraded"
-                  ? "已满足基础要求，可按现有题池发布或先保存草稿补题"
+                  ? "可按现有题池发布，或保存草稿后续补题"
                   : "暂不满足发布条件，请先保存草稿或补齐题目"}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-              <X aria-hidden="true" />
               取消
             </Button>
             {published && (
@@ -3203,11 +3224,6 @@ function ActivityWizardBody({
             <Button
               ref={saveBtnRef}
               type="button"
-              className={cn(
-                published && publishGate.status === "degraded"
-                  ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-600 dark:hover:bg-amber-500"
-                  : undefined,
-              )}
               disabled={saving || (published && publishGate.status === "blocked")}
               onClick={() => void handleSave(published)}
             >
@@ -3215,8 +3231,6 @@ function ActivityWizardBody({
                 <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
               ) : !published ? (
                 <Save aria-hidden="true" />
-              ) : publishGate.status === "degraded" ? (
-                <AlertTriangle aria-hidden="true" />
               ) : (
                 <Check aria-hidden="true" />
               )}
@@ -3301,7 +3315,6 @@ function ActivityWizardBody({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={() => setClearPrompt(null)}>
-              <X aria-hidden="true" />
               取消
             </Button>
             <Button

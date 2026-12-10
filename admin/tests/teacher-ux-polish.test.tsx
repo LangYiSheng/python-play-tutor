@@ -898,3 +898,216 @@ describe("Teacher UX polish Round 3 — uncurated deck, upload validation, video
     );
   });
 });
+
+describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & focus workbench polish", () => {
+  it("puts lock icon inside release pill, distinguishes PDF vs PPTX todo group icons, adds whitespace-nowrap to 测验 N 场, and drops X from threshold cancel", async () => {
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第一章：Python 简介", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [
+            {
+              id: "act-boss-1",
+              chapter_id: 10,
+              title: "第一章测验",
+              kind: "assessment",
+              npc_key: null,
+              assistant_allowed: false,
+              knowledge_point_ids: [],
+              question_ids: ["q1"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+          ],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) {
+        return json([
+          { id: 50, title: "01-导论.pptx", kind: "presentation", status: "ready", owner_id: 1, chapter_ids: [10] },
+          { id: 51, title: "01-补充讲义.pdf", kind: "pdf", status: "ready", owner_id: 1, chapter_ids: [10] },
+        ]);
+      }
+      if (url.pathname.endsWith("/material-tasks")) {
+        return json({
+          items: [
+            { material_id: 50, title: "01-导论.pptx", kind: "presentation", task_role: "required", rule: { scope: "all" } },
+            { material_id: 51, title: "01-补充讲义.pdf", kind: "pdf", task_role: "optional", rule: { scope: "all" } },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        return json({
+          ffmpeg_available: true,
+          chapters: [],
+          items: [
+            {
+              material_id: 50, title: "01-导论.pptx", kind: "presentation", source_type: "narrated_deck", status: "ready",
+              chapter_ids: [10], total_pages: 10, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0,
+              estimated_seconds: 100, size_bytes: 0, export: null, active_job: null, media_url: null,
+            },
+            {
+              material_id: 51, title: "01-补充讲义.pdf", kind: "pdf", source_type: "narrated_deck", status: "ready",
+              chapter_ids: [10], total_pages: 6, accepted_pages: 0, playable_pages: 0, inserted_exercise_count: 0,
+              estimated_seconds: 60, size_bytes: 0, export: null, active_job: null, media_url: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/releases")) {
+        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={[
+          { id: 100, course_id: 1, name: "计科 1 班", teacher_id: 1, join_code: "JOIN01", status: "active" },
+        ]}
+        defaultClassroomId={100}
+      />,
+    );
+
+    // 1. Release status icon sits INSIDE the status Badge capsule (zero stray icon outside)
+    const releaseBtn = await screen.findByRole("button", { name: /计科 1 班 · 已开放/ });
+    const badge = releaseBtn.querySelector('[data-slot="badge"]')!;
+    expect(badge).not.toBeNull();
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(releaseBtn.querySelectorAll(":scope > svg")).toHaveLength(0);
+
+    // 2. Multi-deck prep todo groups use Presentation for PPTX and FileText for PDF
+    const groups = await screen.findAllByRole("listitem");
+    const deckGroups = groups.filter((li) => li.getAttribute("data-prep-group") === "deck");
+    expect(deckGroups).toHaveLength(2);
+    const pptGroup = deckGroups.find((li) => li.textContent?.includes("01-导论.pptx"))!;
+    const pdfGroup = deckGroups.find((li) => li.textContent?.includes("01-补充讲义.pdf"))!;
+    expect(pptGroup.querySelector('[data-deck-icon="presentation"]')).not.toBeNull();
+    expect(pdfGroup.querySelector('[data-deck-icon="pdf"]')).not.toBeNull();
+
+    // 3. 星级门槛 card keeps 测验 N 场 with whitespace-nowrap & threshold dialog Cancel has no X icon
+    const examCountSpan = screen.getByText("测验 1 场");
+    expect(examCountSpan.className).toContain("whitespace-nowrap");
+
+    await user.click(screen.getByRole("button", { name: /调整门槛/ }));
+    const thresholdDialog = await screen.findByRole("dialog");
+    const cancelBtn = within(thresholdDialog).getByRole("button", { name: "取消" });
+    expect(cancelBtn.querySelector("svg")).toBeNull();
+  });
+
+  it("keeps strictly one solid primary CTA in focus core ops (no competing 补充完成 + 去配置), uses Chinese 秒 for audio ready status, and pads left rail collapse button", async () => {
+    const pages: NarrationPage[] = [1, 2].map((n) => ({
+      page_no: n,
+      title: `内容页 ${n}`,
+      has_text: true,
+      source_chars: 20,
+      source_text: `原文 ${n}`,
+      raw_text: `原文 ${n}`,
+      digest: null,
+      narration: {
+        text: `第 ${n} 页已接受讲稿内容。`,
+        target_seconds: 10,
+        status: "accepted",
+        source: "ai_generated",
+        model: "m",
+        image_used: true,
+        anchors: [],
+        edited_by_teacher: false,
+        reviewed_at: "2026-12-01T00:00:00Z",
+        stale_reason: null,
+      },
+    }));
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/narrations")) {
+        return json({
+          material_id: 9,
+          title: "精编课件测试",
+          pages,
+          coverage: { pages: 2, covered: 2, missing: 0, draft: 0, accepted: 2, rejected: 0, unavailable: 0, stale: 0 },
+        });
+      }
+      if (url.pathname.endsWith("/narrations/quota")) {
+        return json({ used_today: 0, daily_limit: 100, available: true });
+      }
+      if (url.pathname.endsWith("/narrations/audio")) {
+        return json({
+          available: true,
+          voice: "longanhuan_v3.1",
+          voice_name: "longanhuan_v3.1",
+          system_voice: "longanhuan_v3.1",
+          model: "cosyvoice-v3",
+          mismatched_count: 0,
+          pages: [
+            { page_no: 1, status: "accepted", ready: true, seconds: 5 },
+            { page_no: 2, status: "accepted", ready: false, seconds: null },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/narrations/job")) {
+        return json({ running: false, queued: false, status: "idle", done: 0, total: 0, message: "", failed: [] });
+      }
+      if (url.pathname.includes("/calibrate")) return json({ report: null });
+      if (url.pathname.endsWith("/voices")) return json({ items: [] });
+      if (url.pathname.endsWith("/course-studio/videos")) return json({ ffmpeg_available: true, chapters: [], items: [] });
+      if (url.pathname.includes("/page-image")) return new Response(new Blob(["img"], { type: "image/png" }));
+      return json({});
+    });
+
+    render(
+      <NarrationWorkbench
+        courseId={1}
+        materialId={9}
+        title="精编课件测试"
+        mode="focus"
+        materialPoints={[
+          { id: 1, stable_id: "kp-1", chapter_id: 1, title: "知识点一", section: "1.1", brief: "", question_count: 1, sources: [{ material_id: 9, material_title: "精编课件测试", pages: [1] }] },
+          { id: 2, stable_id: "kp-2", chapter_id: 1, title: "知识点二", section: "1.2", brief: "", question_count: 1, sources: [{ material_id: 9, material_title: "精编课件测试", pages: [2] }] },
+        ]}
+        insertedPages={[]}
+        focusContext={{
+          activePanel: "script",
+          onPanelChange: () => undefined,
+          hasChapters: true,
+          selectedInsertedId: null,
+          onSelectInsertedId: () => undefined,
+          onInsertedItemsChanged: () => undefined,
+          onReloadInserted: async () => undefined,
+        }}
+      />,
+    );
+
+    const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
+    const primaryBtns = within(coreOps)
+      .getAllByRole("button")
+      .filter((btn) => btn.className.includes("bg-primary "));
+    expect(primaryBtns).toHaveLength(1);
+    expect(primaryBtns[0]).toHaveTextContent("补充完成");
+
+    const configureBtn = within(coreOps).getByRole("button", { name: /去配置/ });
+    expect(configureBtn.className).not.toContain("bg-primary ");
+
+    // Per-page audio status displays Chinese 秒 instead of s
+    expect(screen.getByText("已就绪 5 秒")).toBeVisible();
+    expect(screen.queryByText(/已就绪 5s/)).not.toBeInTheDocument();
+
+    // Left rail collapse-groups button sits inside a right-padded control row
+    const collapseGroupsBtn = screen.getByRole("button", { name: "折叠其他分组" });
+    expect(collapseGroupsBtn.parentElement?.className).toContain("pr-1.5");
+    expect(collapseGroupsBtn.className).toContain("mr-0.5");
+  });
+});

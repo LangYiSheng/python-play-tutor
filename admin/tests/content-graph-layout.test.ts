@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -396,5 +398,59 @@ describe("教师课程图谱", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("adds background halo backing rects, CSS stroke cushion, and increased chapter vertical spacing in tree mode", () => {
+    const chapters = [1, 2, 3, 4].map((chIdx) => ({
+      id: chIdx,
+      stable_id: `ch-${chIdx}`,
+      order_index: chIdx,
+      title: `第${chIdx}章 核心概念${chIdx}`,
+      materials: [],
+      points: [1, 2].map((ptIdx) => ({
+        id: chIdx * 100 + ptIdx,
+        stable_id: `pt-${chIdx}-${ptIdx}`,
+        chapter_id: chIdx,
+        title: `知识点_${chIdx}_${ptIdx}`,
+        section: `${chIdx}.1 小节`,
+        brief: "",
+        question_count: 1,
+        sources: [],
+      })),
+    }));
+
+    const root = buildKnowledgeTree({ chapters }, "Python 程序设计", "all");
+    const tree = computeGraphLayout(root, "tree");
+    const ch2 = tree.nodes.find((n) => n.id === "c:2")!;
+    const ch3 = tree.nodes.find((n) => n.id === "c:3")!;
+    const ch4 = tree.nodes.find((n) => n.id === "c:4")!;
+    expect(ch3.y - ch2.y).toBeGreaterThanOrEqual(120);
+    expect(ch4.y - ch3.y).toBeGreaterThanOrEqual(120);
+
+    const { container } = render(
+      createElement(StudioGraphCanvas, {
+        root,
+        mode: "tree",
+        selectedId: "",
+        onSelect: vi.fn(),
+      }),
+    );
+
+    const ch3Group = container.querySelector('g.lg-node[data-node-id="c:3"]')!;
+    expect(ch3Group).not.toBeNull();
+    const bgRect = ch3Group.querySelector("rect.lg-tree-label-bg");
+    const textEl = ch3Group.querySelector("text.lg-tree-label");
+    expect(bgRect).not.toBeNull();
+    expect(textEl).not.toBeNull();
+    expect(bgRect!.compareDocumentPosition(textEl!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const css = readFileSync(
+      resolve(__dirname, "../src/features/content-workspace/studio-graph.css"),
+      "utf8",
+    );
+    expect(css).toContain("paint-order: stroke;");
+    expect(css).toContain("stroke: var(--background);");
+    expect(css).toContain("stroke-width: 4px;");
+    expect(css).toContain("stroke-linejoin: round;");
   });
 });

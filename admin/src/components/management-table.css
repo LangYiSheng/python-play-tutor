@@ -18,8 +18,8 @@
 .range-calendar { width:max-content; max-width:calc(100vw - 16px); max-height:var(--available-height); overflow:auto; }
 
 .management-frame { container-type:inline-size; }
-.management-frame .left-edge { box-shadow:inset -1px 0 var(--border); }
-.management-frame .right-edge { box-shadow:inset 1px 0 var(--border); }
+.management-frame[data-overflow="true"] .left-edge { box-shadow:inset -1px 0 var(--border); }
+.management-frame[data-overflow="true"] .right-edge { box-shadow:inset 1px 0 var(--border); }
 @container (max-width:540px) {
   .management-frame .identity-cell { max-width:125px; white-space:normal; overflow-wrap:anywhere; padding-inline:10px; }
   .management-frame .action-cell { max-width:135px; padding-inline:6px; }

@@ -67,29 +67,42 @@ function getPreferredScrollBehavior(): ScrollBehavior {
   return "smooth";
 }
 
-function scrollOptionIntoGrid(
-  grid: HTMLElement | null,
+function scrollContainerTo(scroller: HTMLElement, top: number, behavior: ScrollBehavior) {
+  const clamped = Math.max(0, top);
+  if (typeof scroller.scrollTo === "function") {
+    scroller.scrollTo({ top: clamped, behavior });
+  } else {
+    scroller.scrollTop = clamped;
+  }
+}
+
+function scrollOptionIntoScroller(
+  scroller: HTMLElement | null,
   option: HTMLElement | null,
   behavior: ScrollBehavior,
 ) {
-  if (!grid || !option) return;
-  const gridRect = grid.getBoundingClientRect();
-  const optionRect = option.getBoundingClientRect();
-  if (gridRect.height > 0 && optionRect.height > 0) {
-    if (optionRect.top < gridRect.top || optionRect.bottom > gridRect.bottom) {
-      const targetTop = Math.max(
-        0,
-        grid.scrollTop +
-          (optionRect.top - gridRect.top) -
-          Math.max(0, (grid.clientHeight - optionRect.height) / 2),
-      );
-      if (typeof grid.scrollTo === "function") {
-        grid.scrollTo({ top: targetTop, behavior });
-      } else {
-        grid.scrollTop = targetTop;
+  if (!option) return;
+  if (scroller) {
+    const scrollerRect = scroller.getBoundingClientRect();
+    const optionRect = option.getBoundingClientRect();
+    const safeTopMargin = 12;
+    const safeBottomMargin = 20;
+    if (scrollerRect.height > 0 && optionRect.height > 0) {
+      if (optionRect.bottom + safeBottomMargin > scrollerRect.bottom) {
+        scrollContainerTo(
+          scroller,
+          scroller.scrollTop + (optionRect.bottom + safeBottomMargin - scrollerRect.bottom),
+          behavior,
+        );
+      } else if (optionRect.top - safeTopMargin < scrollerRect.top) {
+        scrollContainerTo(
+          scroller,
+          scroller.scrollTop - (scrollerRect.top - (optionRect.top - safeTopMargin)),
+          behavior,
+        );
       }
+      return;
     }
-    return;
   }
   option.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
 }
@@ -97,44 +110,73 @@ function scrollOptionIntoGrid(
 function scrollSpritePickerIntoView(
   scroller: HTMLElement | null,
   panel: HTMLElement | null,
-  grid: HTMLElement | null,
   option: HTMLElement | null,
 ) {
   const behavior = getPreferredScrollBehavior();
-  scrollOptionIntoGrid(grid, option, behavior);
-
   if (scroller && panel) {
     const scrollerRect = scroller.getBoundingClientRect();
     const panelRect = panel.getBoundingClientRect();
+    const optionRect = option?.getBoundingClientRect();
+    const safeTopMargin = 12;
     const safeBottomMargin = 20;
     if (scrollerRect.height > 0 && panelRect.height > 0) {
-      const overflowBottom = panelRect.bottom + safeBottomMargin - scrollerRect.bottom;
-      if (overflowBottom > 0) {
-        const targetTop = scroller.scrollTop + overflowBottom;
-        if (typeof scroller.scrollTo === "function") {
-          scroller.scrollTo({ top: targetTop, behavior });
-        } else {
-          scroller.scrollTop = targetTop;
+      if (panelRect.height + safeBottomMargin <= scrollerRect.height) {
+        const overflowBottom = panelRect.bottom + safeBottomMargin - scrollerRect.bottom;
+        if (overflowBottom > 0) {
+          scrollContainerTo(scroller, scroller.scrollTop + overflowBottom, behavior);
+          return;
+        }
+        if (panelRect.top - safeTopMargin < scrollerRect.top) {
+          scrollContainerTo(
+            scroller,
+            scroller.scrollTop - (scrollerRect.top - (panelRect.top - safeTopMargin)),
+            behavior,
+          );
+          return;
         }
         return;
       }
-      if (panelRect.top < scrollerRect.top) {
-        const targetTop = Math.max(
-          0,
-          scroller.scrollTop - (scrollerRect.top - panelRect.top) - safeBottomMargin,
-        );
-        if (typeof scroller.scrollTo === "function") {
-          scroller.scrollTo({ top: targetTop, behavior });
-        } else {
-          scroller.scrollTop = targetTop;
+
+      const alignPanelTopDelta = panelRect.top - (scrollerRect.top + safeTopMargin);
+      if (optionRect && optionRect.height > 0) {
+        const projectedTop = optionRect.top - alignPanelTopDelta;
+        const projectedBottom = optionRect.bottom - alignPanelTopDelta;
+        if (
+          projectedTop >= scrollerRect.top &&
+          projectedBottom + safeBottomMargin <= scrollerRect.bottom
+        ) {
+          if (alignPanelTopDelta !== 0) {
+            scrollContainerTo(scroller, scroller.scrollTop + alignPanelTopDelta, behavior);
+          }
+          return;
+        }
+        if (optionRect.bottom + safeBottomMargin > scrollerRect.bottom) {
+          scrollContainerTo(
+            scroller,
+            scroller.scrollTop + (optionRect.bottom + safeBottomMargin - scrollerRect.bottom),
+            behavior,
+          );
+          return;
+        }
+        if (optionRect.top - safeTopMargin < scrollerRect.top) {
+          scrollContainerTo(
+            scroller,
+            scroller.scrollTop - (scrollerRect.top - (optionRect.top - safeTopMargin)),
+            behavior,
+          );
+          return;
         }
         return;
+      }
+
+      if (alignPanelTopDelta !== 0) {
+        scrollContainerTo(scroller, scroller.scrollTop + alignPanelTopDelta, behavior);
       }
       return;
     }
   }
 
-  panel?.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
+  (option ?? panel)?.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
 }
 
 function EditRole({
@@ -190,7 +232,6 @@ function EditRole({
     scrollSpritePickerIntoView(
       dialogScrollRef.current,
       spritePanelRef.current,
-      spriteGridRef.current,
       targetOption,
     );
   }, [spritePickerOpen, availableSprites, refs.sprite]);
@@ -271,7 +312,7 @@ function EditRole({
         selectSprite(targetAsset.id);
         const nextOption = spriteOptionRefs.current[nextIndex] ?? null;
         nextOption?.focus({ preventScroll: true });
-        scrollOptionIntoGrid(spriteGridRef.current, nextOption, "auto");
+        scrollOptionIntoScroller(dialogScrollRef.current, nextOption, "auto");
       }
     }
   }
@@ -385,7 +426,7 @@ function EditRole({
                         )}
                         <span className="truncate">
                           {refs.sprite === "upload"
-                            ? "上传新图片"
+                            ? "自定义 PNG"
                             : (selectedSprite?.name ?? "选择像素角色")}
                         </span>
                       </span>
@@ -411,8 +452,12 @@ function EditRole({
                         }
                       }}
                     >
-                      <Upload className="size-3.5" aria-hidden="true" />
-                      {refs.sprite === "upload" ? "选内置" : "上传"}
+                      {refs.sprite === "upload" ? (
+                        <Grid2x2 className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Upload className="size-3.5" aria-hidden="true" />
+                      )}
+                      {refs.sprite === "upload" ? "选内置" : "上传自定义 PNG"}
                     </Button>
                   </div>
                 </div>
@@ -486,34 +531,20 @@ function EditRole({
                     <span className="text-xs font-medium text-foreground">
                       可视化选择像素角色（共 {availableSprites.length} 个，支持方向键切换）
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => {
-                          selectSprite("upload");
-                          closeSpritePicker(true);
-                        }}
-                      >
-                        <Upload className="size-3" aria-hidden="true" />
-                        上传自定义 PNG
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => closeSpritePicker(true)}
-                      >
-                        收起
-                      </Button>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => closeSpritePicker(true)}
+                    >
+                      收起
+                    </Button>
                   </div>
                   <div
                     ref={spriteGridRef}
                     role="radiogroup"
                     aria-label="像素角色列表"
-                    className="grid max-h-56 grid-cols-4 gap-2 overflow-y-auto p-1 sm:grid-cols-6"
+                    className="grid grid-cols-4 gap-2 p-1 sm:grid-cols-6"
                   >
                     {availableSprites.map((sprite, index) => {
                       const isSelected = refs.sprite === sprite.id;

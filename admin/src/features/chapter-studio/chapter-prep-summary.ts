@@ -70,6 +70,7 @@ export interface ChapterPrepTodoItem {
   actionLabel?: string;
   materialId?: number;
   materialTitle?: string;
+  materialKind?: Material["kind"];
   activityId?: string;
   requiresDeck?: boolean;
 }
@@ -80,6 +81,7 @@ export type ChapterPrepTodoDisplayEntry =
       key: string;
       materialId: number;
       materialTitle: string;
+      materialKind?: Material["kind"];
       stage: 1;
       level: PrepTodoLevel;
       items: ChapterPrepTodoItem[];
@@ -177,6 +179,7 @@ export function groupChapterPrepTodos(
           key: `deck-group-${todo.materialId}`,
           materialId: todo.materialId,
           materialTitle: todo.materialTitle,
+          materialKind: items.find((item) => item.materialKind)?.materialKind,
           stage: 1,
           level: highestLevel,
           items,
@@ -318,6 +321,7 @@ export function computeChapterPrepSummary({
         actionLabel: "查看并重试",
         materialId: job.material_id,
         materialTitle: mat?.title ?? `课件 #${job.material_id}`,
+        materialKind: mat?.kind,
       });
     }
   }
@@ -393,6 +397,7 @@ export function computeChapterPrepSummary({
             actionLabel: "去一键梳理",
             materialId: deck.id,
             materialTitle: deck.title,
+            materialKind: deck.kind,
           });
         } else {
           todos.push({
@@ -406,6 +411,7 @@ export function computeChapterPrepSummary({
             actionLabel: "去审校讲稿",
             materialId: deck.id,
             materialTitle: deck.title,
+            materialKind: deck.kind,
           });
         }
       }
@@ -432,6 +438,7 @@ export function computeChapterPrepSummary({
           actionLabel: "去生成配音",
           materialId: deck.id,
           materialTitle: deck.title,
+          materialKind: deck.kind,
         });
       }
     }

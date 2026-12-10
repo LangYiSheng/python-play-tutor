@@ -1745,4 +1745,130 @@ describe("learning analytics pages", () => {
     expect(await screen.findByText("0 人全通")).toBeVisible();
     expect(screen.getByText("进行中 0 · 未开始 0")).toBeVisible();
   });
+
+  it("remounts ManagementTable when switching from task list to student matrix (no sticky right last column) and keeps compact min-w-[140px] chapter cells", async () => {
+    const activities = Array.from({ length: 5 }, (_, idx) => ({
+      id: `act-${idx + 1}`,
+      title: `任务点 ${idx + 1}`,
+      chapter:
+        idx === 0
+          ? "第一章 计算工具与计算思维基础概论"
+          : `第 ${idx + 1} 章 主题 ${idx + 1}`,
+      chapter_id: idx + 1,
+      chapter_order: idx + 1,
+      kind: idx % 2 === 0 ? "reading" : "objective",
+      task_role: "required" as const,
+      required: true,
+      chapter_threshold_stars: 2,
+      material_titles: {},
+      published: true,
+      opened: true,
+      completed: 1,
+      in_progress: 0,
+      results: {
+        1: { completed: true, stars: 3, max_stars: 3 },
+      },
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 5,
+          open_chapters: 5,
+          students: [{ id: 1, student_id: "20260001", name: "张同学", enrolled: true }],
+          activities,
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    const { container } = render(<TaskDetailsPage classroomId={9} />);
+
+    // 1. Open 任务列表: verify min-w-[140px] chapter column, compact badge, line-clamp-2 topic & full title
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
+    const listTable = await screen.findByRole("table");
+    const chapterHeader = within(listTable).getByRole("columnheader", { name: "章节" });
+    expect(chapterHeader.className).toContain("min-w-[140px]");
+
+    const listRows = within(listTable).getAllByRole("row");
+    const firstChapterCell = listRows[1]!.querySelector("td") as HTMLElement;
+    expect(firstChapterCell.className).toContain("min-w-[140px]");
+    expect(within(firstChapterCell).getByText("第 1 章")).toBeVisible();
+    const clampedTopic = within(firstChapterCell).getByText("计算工具与计算思维基础概论");
+    expect(clampedTopic.className).toContain("line-clamp-2");
+    expect(clampedTopic.closest("[title]")).toHaveAttribute(
+      "title",
+      "第一章 计算工具与计算思维基础概论",
+    );
+
+    // Last column in 任务列表 is sticky right ("操作")
+    const listLastHead = listTable.querySelector("thead th:last-child") as HTMLElement;
+    expect(listLastHead.style.position).toBe("sticky");
+    expect(listLastHead.style.right).toBe("0px");
+    expect(listLastHead.className).toContain("fixed-cell");
+    expect(listLastHead.className).toContain("action-cell");
+
+    // 2. Switch directly to 学生矩阵: ManagementTable must remount with right=0 so last column is NOT sticky right
+    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
+    const matrixTable = await screen.findByRole("table");
+    const matrixLastHead = matrixTable.querySelector("thead th:last-child") as HTMLElement;
+    const matrixLastBodyCell = matrixTable.querySelector("tbody tr td:last-child") as HTMLElement;
+    expect(matrixLastHead.style.position).not.toBe("sticky");
+    expect(matrixLastHead.style.right).toBe("");
+    expect(matrixLastHead.className).not.toContain("fixed-cell");
+    expect(matrixLastHead.className).not.toContain("action-cell");
+    expect(matrixLastBodyCell.style.position).not.toBe("sticky");
+    expect(matrixLastBodyCell.style.right).toBe("");
+    expect(matrixLastBodyCell.className).not.toContain("fixed-cell");
+    expect(container.querySelectorAll("td.right-edge, th.right-edge")).toHaveLength(0);
+  });
+
+  it("renders a dashed structural divider separating 未交 from <60 in GradesPage score distribution", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          students: [
+            { id: 1, student_id: "20260001", name: "甲同学", enrolled: true },
+            { id: 2, student_id: "20260002", name: "乙同学", enrolled: true },
+            { id: 3, student_id: "20260003", name: "丙同学", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "exam-1",
+              title: "第一单元测验",
+              chapter: "第一章",
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 2,
+              results: {
+                1: { completed: true, score: 52, assessment_status: "graded" },
+                2: { completed: true, score: 91, assessment_status: "graded" },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+
+    render(<GradesPage classroomId={9} classroomName="计科一班" />);
+    const distList = await screen.findByRole("list", { name: "成绩分数段分布" });
+    const divider = distList.querySelector('[data-slot="distribution-divider"]') as HTMLElement;
+    expect(divider).not.toBeNull();
+    expect(divider.className).toContain("border-dashed");
+
+    const missingBin = within(distList).getByRole("listitem", { name: "未交：1 人" });
+    const failBin = within(distList).getByRole("listitem", { name: "<60：1 人" });
+    expect(
+      missingBin.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      divider.compareDocumentPosition(failBin) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("未参与")).toBeInTheDocument();
+    expect(screen.getByText("已判分数段")).toBeInTheDocument();
+  });
 });

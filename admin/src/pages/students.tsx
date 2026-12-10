@@ -283,6 +283,11 @@ export function Students({
       );
   }, [list.data, query, status, sort]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const selectedFilteredCount = useMemo(
+    () => rows.reduce((count, s) => count + (selectedSet.has(s.student_id) ? 1 : 0), 0),
+    [rows, selectedSet],
+  );
+  const allFilteredSelected = rows.length > 0 && selectedFilteredCount >= rows.length;
   const safePage = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
   const visible = useMemo(
     () => rows.slice((safePage - 1) * size, safePage * size),
@@ -489,8 +494,8 @@ export function Students({
       </div>
       {!archived && selected.length > 0 ? (
         <div className="selection-bar mb-3 rounded-lg border">
-          <span>已选择 {selected.length} 名学生</span>
-          {rows.length <= 500 ? (
+          <span className="whitespace-nowrap">已选择 {selected.length} 名学生</span>
+          {rows.length <= 500 && !allFilteredSelected ? (
             <Button
               variant="ghost"
               size="sm"
@@ -501,10 +506,9 @@ export function Students({
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
-            <X />
             取消选择
           </Button>
-          <div className="ml-auto flex flex-wrap gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"

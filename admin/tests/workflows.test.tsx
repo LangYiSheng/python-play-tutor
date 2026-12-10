@@ -46,10 +46,17 @@ it("previews drag-and-drop roster without creating accounts, shows detected head
   const user = userEvent.setup();
   render(<Students classroomId={31} />);
   await user.click(screen.getByRole("button", { name: "导入学生" }));
-  expect(screen.getByRole("button", { name: "下载 Excel 模板" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "下载 CSV 模板" })).toBeVisible();
+  const excelTemplateBtn = screen.getByRole("button", { name: "下载 Excel 模板" });
+  const csvTemplateBtn = screen.getByRole("button", { name: "下载 CSV 模板" });
+  expect(excelTemplateBtn).toBeVisible();
+  expect(csvTemplateBtn).toBeVisible();
+  expect(csvTemplateBtn.className).toEqual(excelTemplateBtn.className);
+  expect(excelTemplateBtn.querySelector("svg")).not.toBeNull();
+  expect(csvTemplateBtn.querySelector("svg")).not.toBeNull();
 
   const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("最多 500 人")).toHaveClass("whitespace-nowrap");
+  expect(dialog.getByText("2 MB")).toHaveClass("whitespace-nowrap");
   const dropzone = dialog.getByTestId("roster-dropzone");
   const xlsxFile = new File(["mock-xlsx"], "2025级名册.xlsx", {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

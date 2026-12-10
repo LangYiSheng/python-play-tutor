@@ -79,8 +79,11 @@ export function AssistantOverviewTab({
             </SelectField>
           </CardAction>
         </CardHeader>
-        <CardContent className="space-y-2 pt-3">
-          <ChartLegend config={trendLegendConfig} />
+        <CardContent className="space-y-2.5 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ChartLegend config={trendLegendConfig} />
+            <span className="text-[11px] text-muted-foreground">单位：条提问</span>
+          </div>
           <StackedDayBars
             items={trend?.items ?? []}
             granularity={trend?.granularity ?? "day"}

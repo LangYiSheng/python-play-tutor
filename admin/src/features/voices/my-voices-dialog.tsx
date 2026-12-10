@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import {
+  ArrowLeft,
   Check,
   Link2,
   LoaderCircle,
@@ -924,6 +925,12 @@ export function MyVoicesDialog({
     }
   }, [loading, voices.length, onCountChange]);
 
+  function handleBackToList() {
+    if (view === "enroll") cancelRecordingFlow();
+    setError("");
+    setView("list");
+  }
+
   const titleText =
     view === "list" ? "我的音色" : view === "enroll" ? "复刻我的声音" : "绑定已有音色 ID";
   const descText =
@@ -1217,10 +1224,12 @@ export function MyVoicesDialog({
               )}
             </>
           ) : view === "enroll" ? (
-            <form id="enroll-voice-form" className="space-y-4" onSubmit={(e) => void submitEnroll(e)}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="field">
-                  <Label htmlFor="enroll-voice-name">1. 声音名称</Label>
+            <form id="enroll-voice-form" className="max-w-3xl space-y-4" onSubmit={(e) => void submitEnroll(e)}>
+              <div className="grid items-start gap-4 sm:grid-cols-2">
+                <div className="grid content-start gap-1.5">
+                  <Label htmlFor="enroll-voice-name" className="min-h-5 leading-5">
+                    1. 声音名称
+                  </Label>
                   <Input
                     id="enroll-voice-name"
                     value={enrollName}
@@ -1230,8 +1239,10 @@ export function MyVoicesDialog({
                     onChange={(e) => setEnrollName(e.target.value)}
                   />
                 </div>
-                <div className="field">
-                  <Label htmlFor="enroll-voice-model">绑定模型</Label>
+                <div className="grid content-start gap-1.5">
+                  <Label htmlFor="enroll-voice-model" className="min-h-5 leading-5">
+                    绑定模型
+                  </Label>
                   <Input
                     id="enroll-voice-model"
                     value={enrollModel}
@@ -1421,9 +1432,11 @@ export function MyVoicesDialog({
               </div>
             </form>
           ) : (
-            <form id="bind-voice-form" className="space-y-3" onSubmit={(e) => void submitBind(e)}>
-              <div className="field">
-                <Label htmlFor="bind-voice-name">声音名称</Label>
+            <form id="bind-voice-form" className="max-w-3xl space-y-4" onSubmit={(e) => void submitBind(e)}>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-name" className="min-h-5 leading-5">
+                  声音名称
+                </Label>
                 <Input
                   id="bind-voice-name"
                   required
@@ -1433,8 +1446,10 @@ export function MyVoicesDialog({
                   onChange={(e) => setBindName(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <Label htmlFor="bind-voice-id">平台音色 ID</Label>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-id" className="min-h-5 leading-5">
+                  平台音色 ID
+                </Label>
                 <Input
                   id="bind-voice-id"
                   required
@@ -1444,8 +1459,10 @@ export function MyVoicesDialog({
                   onChange={(e) => setBindVoiceId(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <Label htmlFor="bind-voice-model">绑定模型（可选）</Label>
+              <div className="grid content-start gap-1.5">
+                <Label htmlFor="bind-voice-model" className="min-h-5 leading-5">
+                  绑定模型（可选）
+                </Label>
                 <Input
                   id="bind-voice-model"
                   maxLength={120}
@@ -1530,14 +1547,27 @@ export function MyVoicesDialog({
 
   if (inline) {
     return (
-      <div className="space-y-4">
+      <div className={view !== "list" ? "max-w-3xl space-y-4" : "space-y-4"}>
         {view !== "list" && (
-          <div className="border-b pb-3">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <Mic className="size-4 text-primary" aria-hidden />
-              {titleText}
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+          <div className="space-y-2 border-b pb-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-ml-2 text-muted-foreground hover:text-foreground"
+              disabled={busy === "enroll" || busy === "bind"}
+              onClick={handleBackToList}
+            >
+              <ArrowLeft aria-hidden />
+              返回音色列表
+            </Button>
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <Mic className="size-4 text-primary" aria-hidden />
+                {titleText}
+              </h2>
+              <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+            </div>
           </div>
         )}
         {bodyContent}
@@ -1554,6 +1584,21 @@ export function MyVoicesDialog({
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[88vh] flex flex-col">
         <DialogHeader>
+          {view !== "list" && (
+            <div className="mb-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="-ml-2 text-muted-foreground hover:text-foreground"
+                disabled={busy === "enroll" || busy === "bind"}
+                onClick={handleBackToList}
+              >
+                <ArrowLeft aria-hidden />
+                返回音色列表
+              </Button>
+            </div>
+          )}
           <DialogTitle className="flex items-center gap-2">
             <Mic size={18} />
             {view === "list" ? "我的声音" : titleText}

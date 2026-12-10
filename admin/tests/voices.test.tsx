@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MyVoicesDialog } from "../src/features/voices/my-voices-dialog";
+import { MyVoicesDialog, MyVoicesPanel } from "../src/features/voices/my-voices-dialog";
 import { NarrationReview } from "../src/features/materials/narration/review";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -657,4 +657,50 @@ it("resets busy preview/apply state across close-reopen epochs and ignores stale
     await Promise.resolve();
   });
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
+});
+
+it("aligns enroll form top row with items-start, caps enroll/bind subview width to max-w-3xl, and offers a top 返回音色列表 button", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/teacher/voices")) {
+        return json({ capabilities: sampleCapabilities, voices: [sampleVoice] });
+      }
+      return json({});
+    }),
+  );
+
+  const user = userEvent.setup();
+  const view = render(<MyVoicesPanel />);
+
+  await screen.findByText("张老师-课堂原声");
+
+  // Enter 「复刻我的声音」
+  await user.click(screen.getByRole("button", { name: /复刻新声音/ }));
+  const enrollForm = document.getElementById("enroll-voice-form")!;
+  expect(enrollForm).not.toBeNull();
+  expect(enrollForm.className).toContain("max-w-3xl");
+  expect(view.container.firstElementChild?.className).toContain("max-w-3xl");
+
+  // First row uses items-start with uniform label min-h-5 leading-5 (no .field vertical stretch mismatch)
+  const nameInput = screen.getByLabelText("1. 声音名称");
+  const modelInput = screen.getByLabelText("绑定模型");
+  const topRow = nameInput.parentElement!.parentElement!;
+  expect(topRow.className).toContain("items-start");
+  expect(nameInput.parentElement!.className).not.toContain("field");
+  expect(modelInput.parentElement!.className).not.toContain("field");
+  expect(screen.getByText("1. 声音名称").className).toContain("leading-5");
+  expect(screen.getByText("绑定模型").className).toContain("leading-5");
+
+  // Lightweight top back button returns to list view
+  await user.click(screen.getByRole("button", { name: "返回音色列表" }));
+  expect(await screen.findByText("张老师-课堂原声")).toBeVisible();
+
+  // Enter 「绑定已有音色 ID」 -> also capped at max-w-3xl with top back button
+  await user.click(screen.getByRole("button", { name: /绑定已有音色 ID/ }));
+  const bindForm = document.getElementById("bind-voice-form")!;
+  expect(bindForm.className).toContain("max-w-3xl");
+  expect(view.container.firstElementChild?.className).toContain("max-w-3xl");
+  await user.click(screen.getByRole("button", { name: "返回音色列表" }));
+  expect(await screen.findByText("张老师-课堂原声")).toBeVisible();
 });

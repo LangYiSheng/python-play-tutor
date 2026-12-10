@@ -690,4 +690,37 @@ describe("MistakesPage star map & details (F-S01..F-S07, F-Q01..F-Q03)", () => {
     expect(within(answerBox).getByText("错误")).toBeVisible();
     expect(boolSheet.textContent).not.toContain("**错误**");
   });
+
+  it("orders treemap color-ramp legend cleanly (< 40% ■ ■ ■ ■ ■ ≥ 90%), spells out 未掌握 in chapter headers, and removes unexplained red tab dot", async () => {
+    const p1 = makePoint(101, {
+      chapter_id: 1,
+      chapter_title: "第一章 变量",
+      chapter_order: 1,
+      unresolved_learners: 1,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeReport([p1], [makeQuestion("q-101-1", 101)]))),
+    );
+
+    const { container } = render(<MistakesPage courseId={9} scope={{ kind: "active" }} />);
+    await screen.findByRole("group", { name: /薄弱知识点矩形树图/ });
+
+    // Legend order: < 40% comes BEFORE the 5 swatches, ≥ 90% comes AFTER the 5 swatches
+    const legend = container.querySelector('[data-slot="treemap-rate-legend"]') as HTMLElement;
+    expect(legend).not.toBeNull();
+    const children = Array.from(legend.children);
+    expect(children).toHaveLength(3);
+    expect(children[0]?.textContent).toBe("< 40%");
+    expect(children[1]?.querySelectorAll("[data-rate-swatch]")).toHaveLength(5);
+    expect(children[2]?.textContent).toBe("≥ 90%");
+
+    // Chapter header uses complete 未掌握 instead of truncated 未掌
+    expect(screen.getByText("未掌握 1 人次")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("未掌 1 人次");
+
+    // Tab trigger has no unexplained red dot next to 薄弱知识点分布
+    const mapTab = screen.getByRole("tab", { name: /薄弱知识点分布/ });
+    expect(mapTab.querySelector(".bg-destructive")).toBeNull();
+  });
 });

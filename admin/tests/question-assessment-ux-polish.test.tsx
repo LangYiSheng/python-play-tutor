@@ -8,7 +8,7 @@ import { XuexitongDialog } from "../src/features/assessments/xuexitong-dialog";
 import { KnowledgePointPicker } from "../src/features/curriculum/knowledge-point-picker";
 import { QuestionDialog } from "../src/features/questions/editor-dialog";
 import { stripInlineMarkdown, toPlainPromptText } from "../src/features/questions/question-markdown";
-import { Questions } from "../src/features/questions/questions-page";
+import { formatCreatedAtTitle, Questions } from "../src/features/questions/questions-page";
 import { useQuestionEditor } from "../src/features/questions/use-editor";
 import * as interactiveValidation from "../src/features/questions/validate-interactive";
 import { api } from "../src/lib/api";
@@ -659,5 +659,311 @@ describe("Round 3 UX polish — ActivityWizardModal, AiGenerateDialog, Xuexitong
       "学习通批量导入 (.xlsx)",
     ]);
     expect(footerButtons[3]!.className).toContain("bg-primary");
+  });
+});
+
+describe("Round 5 UX polish — Question bank 1280px widths/tooltip/time, New Question defaults, ActivityWizardModal", () => {
+  it("tightens 1280px right columns, left-aligns prompt tooltip (align=start), and formats created_at title as YYYY-MM-DD HH:mm:ss", async () => {
+    expect(formatCreatedAtTitle("2026-12-08T02:50:26Z", "Asia/Shanghai")).toBe("2026-12-08 10:50:26");
+    expect(formatCreatedAtTitle("2026-12-08T16:00:00Z", "Asia/Shanghai")).toBe("2026-12-09 00:00:00");
+    expect(formatCreatedAtTitle(null)).toBeUndefined();
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({ chapters: [{ id: 1, title: "第一章", order_index: 1, owner_id: 1 }] });
+      }
+      if (url.pathname.endsWith("/questions")) {
+        return json({
+          page: 1,
+          total: 1,
+          items: [
+            {
+              id: "q-r5-1",
+              title: "变量命名规则",
+              prompt_preview: "下列哪个变量名符合 Python 命名规范？",
+              prompt_plain: "下列哪个变量名符合 Python 命名规范？\n请选出唯一正确的选项。",
+              kind: "single_choice",
+              status: "ready",
+              source_type: "ai_generated",
+              created_at: "2026-12-08T02:50:26Z",
+              chapter_ids: [1],
+              knowledge_point_titles: ["变量命名"],
+            },
+          ],
+        });
+      }
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(<Questions courseId={9} status="all" onStatusChange={() => {}} clearPoint={() => {}} />);
+
+    const table = await screen.findByRole("table");
+    const headers = within(table).getAllByRole("columnheader");
+    const usageHeader = headers.find((th) => th.textContent?.includes("用途与占用"))!;
+    const actionHeader = headers.find((th) => th.textContent?.includes("操作"))!;
+    expect(usageHeader.className).toContain("w-[136px]");
+    expect(usageHeader.className).toContain("2xl:w-[176px]");
+    expect(actionHeader.className).toContain("w-[132px]");
+    expect(actionHeader.className).toContain("2xl:w-[168px]");
+
+    // Timestamp hover title uses YYYY-MM-DD HH:mm:ss without AM/PM
+    const createdMeta = within(table).getByText(/第一章 · 生成于/);
+    const titleAttr = createdMeta.getAttribute("title") ?? "";
+    expect(titleAttr).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(titleAttr).not.toMatch(/AM|PM|\//i);
+
+    // Stem preview TooltipContent aligns to start so it never overflows left sidebar
+    const preview = table.querySelector<HTMLElement>('[data-slot="question-prompt-preview"]')!;
+    await user.hover(preview);
+    const tooltip = await screen.findByText(/请选出唯一正确的选项/, {
+      selector: '[data-slot="tooltip-content"]',
+    });
+    expect(tooltip).toBeVisible();
+    expect(tooltip).toHaveAttribute("data-align", "start");
+  });
+
+  it("opens 新建题目 with default ready status, 4 A-D options, concise 通用编程题 label, while preserving AI draft editing", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ page: 1, total: 0, items: [] });
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+
+    function CreateHost() {
+      const editor = useQuestionEditor(1, () => {});
+      return (
+        <>
+          <button type="button" onClick={() => editor.edit(null)}>
+            新建题目入口
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              editor.edit({
+                ...baseQuestion,
+                id: "q-ai-draft",
+                source_type: "ai_generated",
+                status: "draft",
+              })
+            }
+          >
+            编辑AI草稿
+          </button>
+          <QuestionDialog
+            editor={editor}
+            courseId={1}
+            course={{ data: { chapters: [{ id: 1, title: "第一章", order_index: 1, owner_id: 1 }] } }}
+            materials={{ data: [] }}
+          />
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<CreateHost />);
+
+    // Open New Question dialog
+    await user.click(screen.getByRole("button", { name: "新建题目入口" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "新建题目" })).toBeVisible();
+    expect(within(dialog).queryByText("新增题目")).not.toBeInTheDocument();
+
+    // Default status is ready (可用)
+    expect(within(dialog).getByLabelText("状态")).toHaveTextContent("可用");
+
+    // Default single_choice initializes 4 options A/B/C/D
+    for (const idx of [1, 2, 3, 4]) {
+      expect(within(dialog).getByLabelText(`选项${idx}`)).toBeVisible();
+    }
+    expect(within(dialog).getByText("A")).toBeVisible();
+    expect(within(dialog).getByText("B")).toBeVisible();
+    expect(within(dialog).getByText("C")).toBeVisible();
+    expect(within(dialog).getByText("D")).toBeVisible();
+
+    // Fill minimal single_choice and submit -> sends status: "ready"
+    await user.type(within(dialog).getByLabelText("题干"), "Python 列表用什么括号表示？");
+    await user.type(within(dialog).getByLabelText("选项1"), "方括号");
+    await user.type(within(dialog).getByLabelText("选项2"), "花括号");
+    await user.type(within(dialog).getByLabelText("选项3"), "圆括号");
+    await user.type(within(dialog).getByLabelText("选项4"), "尖括号");
+    await user.click(within(dialog).getByLabelText("选项1为正确答案"));
+    await user.click(within(dialog).getByRole("button", { name: "保存题目" }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining("/teacher/courses/1/questions"),
+      expect.objectContaining({
+        status: "ready",
+        source_type: "imported",
+        kind: "single_choice",
+        options: ["方括号", "花括号", "圆括号", "尖括号"],
+        answer: "方括号",
+      }),
+    );
+
+    // Re-open New Question and switch to Python coding -> concise 通用编程题 option
+    await user.click(screen.getByRole("button", { name: "新建题目入口" }));
+    const dialog2 = screen.getByRole("dialog");
+    await user.click(within(dialog2).getByLabelText("题型"));
+    await user.click(await screen.findByRole("option", { name: "编程题" }));
+    const codingTypeCombo = within(dialog2).getByLabelText("编程形式");
+    expect(codingTypeCombo).toHaveTextContent("通用编程题");
+    expect(codingTypeCombo.textContent).not.toContain("未细分（通用编程题）");
+    await user.click(within(dialog2).getByRole("button", { name: "取消" }));
+
+    // Editing an existing AI draft preserves draft status
+    await user.click(screen.getByRole("button", { name: "编辑AI草稿" }));
+    const draftDialog = screen.getByRole("dialog");
+    expect(within(draftDialog).getByLabelText("状态")).toHaveTextContent("待审核");
+  });
+
+  it("merges duplicate amber alerts into one calm card, numbers step 3, aligns step 2 wording, and drops X from cancel in ActivityWizardModal", async () => {
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/activity-assembly/inventory")) {
+        return json({
+          chapter_id: 1,
+          chapter_title: "第一章",
+          category: "objective_practice",
+          difficulty: "all",
+          total_ready: 3,
+          total_draft: 2,
+          untagged_ready: 0,
+          untagged_draft: 0,
+          ready_by_slot: { single_choice: 3 },
+          draft_by_slot: { single_choice: 2 },
+          untagged_ready_by_slot: {},
+          untagged_draft_by_slot: {},
+          points: [
+            {
+              id: 11,
+              title: "变量定义",
+              section: "1.1",
+              ready_total: 2,
+              draft_total: 1,
+              ready_by_slot: { single_choice: 2 },
+              draft_by_slot: { single_choice: 1 },
+            },
+            {
+              id: 12,
+              title: "数据类型",
+              section: "1.2",
+              ready_total: 1,
+              draft_total: 1,
+              ready_by_slot: { single_choice: 1 },
+              draft_by_slot: { single_choice: 1 },
+            },
+          ],
+          existing_activities: [],
+        });
+      }
+      if (url.pathname.endsWith("/question-candidates")) {
+        return json([
+          {
+            id: "q1",
+            title: "题一",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [11],
+            has_samples: false,
+            prompt_preview: "题干 1",
+            difficulty: "易",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q2",
+            title: "题二",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [11],
+            has_samples: false,
+            prompt_preview: "题干 2",
+            difficulty: "易",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+          {
+            id: "q3",
+            title: "题三",
+            kind: "single_choice",
+            status: "ready",
+            owner_id: 1,
+            knowledge_point_ids: [12],
+            has_samples: false,
+            prompt_preview: "题干 3",
+            difficulty: "易",
+            usage: "both",
+            usages: [],
+            used_in_assessment: false,
+            used_in_practice: false,
+            used_in_inserted_page: false,
+          },
+        ]);
+      }
+      if (url.pathname.endsWith("/activity-assembly/preview")) {
+        return json({
+          ok: false,
+          total_shortage: 7,
+          questions: [],
+          goal_rows: [
+            { knowledge_point_id: 11, available_ready: 2, required_total: 1, reserve: 4, shortage: 3, by_kind_shortages: {} },
+            { knowledge_point_id: 12, available_ready: 1, required_total: 1, reserve: 4, shortage: 4, by_kind_shortages: {} },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ActivityWizardModal
+        open
+        courseId={9}
+        chapterId={1}
+        initialKind="objective"
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    await screen.findByRole("button", { name: "按现有题池发布" });
+
+    // Strictly ONE alert card in Step 1 (no stacked duplicate footer alert) & calm submit button (no bg-amber-600)
+    const step1Alerts = within(dialog).getAllByRole("alert");
+    expect(step1Alerts).toHaveLength(1);
+    expect(step1Alerts[0]).toHaveTextContent(/按当前配额还缺 7 道题/);
+    expect(step1Alerts[0]).toHaveTextContent(/所有知识点均满足基础题数，部分知识点补充池不足/);
+    const publishBtn = within(dialog).getByRole("button", { name: "按现有题池发布" });
+    expect(publishBtn.className).not.toContain("bg-amber-600");
+
+    // Step 3 carries number "3. 审校本章草稿" and Step 2 matches DialogDescription in both goals & fixed modes
+    expect(within(dialog).getByRole("button", { name: /3\. 审校本章草稿/ })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: /2\. 抽题核验/ })).toBeVisible();
+    expect(within(dialog).getByText(/按「1\. 规则与配额」「2\. 抽题核验」「3\. 审校本章草稿」/)).toBeVisible();
+
+    // Cancel button has no redundant X icon inside
+    const cancelBtn = within(dialog).getByRole("button", { name: "取消" });
+    expect(cancelBtn.querySelector("svg")).toBeNull();
+
+    // Step 2 also shows strictly ONE alert card (no duplicate footer alert)
+    await user.click(within(dialog).getByRole("button", { name: /2\. 抽题核验/ }));
+    await waitFor(() => expect(within(dialog).getByText(/动态抽题核验：/)).toBeVisible());
+    expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+
+    // Switching to fixed mode updates DialogDescription to match "2. 题单预览与换题"
+    await user.click(within(dialog).getByRole("button", { name: /1\. 规则与配额/ }));
+    await user.click(within(dialog).getByRole("button", { name: /固定题单练习/ }));
+    expect(within(dialog).getByRole("button", { name: /2\. 题单预览与换题/ })).toBeVisible();
+    expect(within(dialog).getByText(/按「1\. 规则与配额」「2\. 题单预览与换题」「3\. 审校本章草稿」/)).toBeVisible();
   });
 });

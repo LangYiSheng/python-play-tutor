@@ -237,7 +237,6 @@ export function MistakesPage({
     Boolean(committedSearch.trim());
 
   const pointCount = summary?.point_count ?? knowledgePoints.length;
-  const unresolvedKpCount = summary?.unresolved_kp_count ?? 0;
   const questionsCount = questionsPage?.total ?? summary?.wrong_question_count ?? 0;
 
   function resetAllFilters() {
@@ -415,12 +414,6 @@ export function MistakesPage({
                 <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[11px] tabular-nums">
                   {pointCount}
                 </Badge>
-                {unresolvedKpCount > 0 && (
-                  <span
-                    className="size-1.5 rounded-full bg-destructive"
-                    aria-label={`${unresolvedKpCount} 个知识点仍有未掌握学生`}
-                  />
-                )}
               </TabsTrigger>
               <TabsTrigger value="questions" className="gap-1.5">
                 <span>错题明细</span>

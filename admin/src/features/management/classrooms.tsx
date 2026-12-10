@@ -185,10 +185,10 @@ export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpe
             ) : (
               <ExternalLink />
             )}
-            {openingTownId === row.id ? "正在进入…" : "进入小镇"}
+            {openingTownId === row.id ? "正在进入…" : "体验小镇"}
           </Button>
         )}
-        {row.status === "active" && <Button size="sm" variant="outline" onClick={() => onOpen(row.id)}><Users />学生管理</Button>}
+        {row.status === "active" && <Button size="sm" variant="outline" onClick={() => onOpen(row.id)}><Users />学生名单</Button>}
         {row.status === "archived" && onOpenAnalytics && (
           <Button size="sm" variant="outline" onClick={() => onOpenAnalytics(row.id)}>
             <IdCard />

@@ -3,6 +3,7 @@ import {
   resolveTimeZone,
   localDateTimeToIso,
   formatTimestamp,
+  formatTimestampWithSeconds,
   isoToLocalDateTime,
 } from "../src/lib/time";
 describe("configurable teacher time zone", () => {
@@ -49,10 +50,20 @@ describe("configurable teacher time zone", () => {
     expect(() => localDateTimeToIso("2026-11-03T24:00", "UTC")).toThrow(
       "有效范围",
     );
-    expect(formatTimestamp("2026-11-03T00:30:00Z", "Asia/Shanghai")).toContain(
-      "08:30",
+    expect(formatTimestamp("2026-11-03T00:30:00Z", "Asia/Shanghai")).toBe(
+      "2026-11-03 08:30",
     );
-    expect(formatTimestamp("2026-11-03T00:30:00Z", "UTC")).toContain("00:30");
+    expect(formatTimestamp("2026-11-03T00:30:45Z", "UTC")).toBe(
+      "2026-11-03 00:30",
+    );
+    expect(
+      formatTimestamp("2026-04-08T01:05:09Z", "Asia/Shanghai", {
+        seconds: true,
+      }),
+    ).toBe("2026-04-08 09:05:09");
+    expect(
+      formatTimestampWithSeconds("2026-04-08T01:05:09Z", "UTC"),
+    ).toBe("2026-04-08 01:05:09");
     expect(() => formatTimestamp("2026-11-03T00:30:00", "UTC")).toThrow(
       "包含时区",
     );

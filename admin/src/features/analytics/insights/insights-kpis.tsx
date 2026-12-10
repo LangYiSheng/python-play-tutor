@@ -152,7 +152,11 @@ export function InsightsKpis({
           </CardTitle>
         </CardHeader>
         <CardContent className="flex-1 space-y-2.5">
-          <Progress value={coveragePct} aria-label="活跃学生覆盖率" />
+          <Progress
+            value={coveragePct}
+            indicatorClassName="bg-slate-500/85 dark:bg-slate-400/85"
+            aria-label="活跃学生覆盖率"
+          />
           <div className="grid grid-cols-3 gap-2 pt-0.5 text-xs">
             <div className="rounded-md bg-muted/50 px-2 py-1">
               <span className="text-muted-foreground">学习 </span>
@@ -202,7 +206,7 @@ export function InsightsKpis({
         <CardContent className="flex-1 space-y-2.5">
           <Progress
             value={reqPct}
-            indicatorClassName="bg-(--chart-4)"
+            indicatorClassName="bg-teal-600/80 dark:bg-teal-400/80"
             aria-label="开放必做完成率"
           />
           <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -274,7 +278,7 @@ export function InsightsKpis({
         <CardContent className="flex-1 space-y-2">
           <Progress
             value={examSubmitPct}
-            indicatorClassName="bg-(--chart-1)"
+            indicatorClassName="bg-amber-500/80 dark:bg-amber-400/80"
             aria-label="测验交卷率"
           />
           <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -329,22 +333,34 @@ export function InsightsKpis({
                 key: "learning",
                 label: "学习答疑",
                 value: learningQuestions,
-                colorClassName: "bg-(--chart-1)",
+                colorClassName: "bg-indigo-500/80 dark:bg-indigo-400/80",
               },
               {
                 key: "practice",
                 label: "练习辅导",
                 value: practiceQuestions,
-                colorClassName: "bg-(--chart-3)",
+                colorClassName: "bg-teal-600/80 dark:bg-teal-400/80",
               },
             ]}
           />
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span>
-              学习答疑 <strong className="font-mono font-medium text-foreground">{learningQuestions}</strong>（{learningSessions} 会话）
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2 shrink-0 rounded-full bg-indigo-500/80 dark:bg-indigo-400/80"
+                aria-hidden="true"
+              />
+              <span>
+                学习答疑 <strong className="font-mono font-medium text-foreground">{learningQuestions}</strong>（{learningSessions} 会话）
+              </span>
             </span>
-            <span>
-              练习辅导 <strong className="font-mono font-medium text-foreground">{practiceQuestions}</strong>（{practiceSessions} 会话）
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2 shrink-0 rounded-full bg-teal-600/80 dark:bg-teal-400/80"
+                aria-hidden="true"
+              />
+              <span>
+                练习辅导 <strong className="font-mono font-medium text-foreground">{practiceQuestions}</strong>（{practiceSessions} 会话）
+              </span>
             </span>
           </div>
           {hasQuestionCounts && (

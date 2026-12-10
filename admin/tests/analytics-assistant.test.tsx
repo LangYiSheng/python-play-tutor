@@ -807,6 +807,113 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     expect(mdRoot.textContent).not.toContain("**切片**");
     expect(mdRoot.textContent).not.toContain("```python");
   });
+
+  it("places global filters above KPI cards, deduplicates scene breakdown numbers with color dots, aligns trend & sparse page strip with Y-axis/labels/legend, and uses 打开课件页", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "pages") {
+          const mid = p.get("material_id") ? Number(p.get("material_id")) : null;
+          base.materials = [
+            {
+              material_id: 5,
+              material_title: "精简四页讲义.pdf",
+              chapter_id: 1,
+              chapter_title: "第一章 变量",
+              question_count: 5,
+              student_count: 3,
+              page_count: 2,
+              total_pages: 4,
+            },
+          ];
+          base.page_histogram = mid
+            ? [
+                { page_no: 2, question_count: 4, student_count: 2 },
+                { page_no: 4, question_count: 1, student_count: 1 },
+              ]
+            : null;
+          base.page_items = {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                material_id: 5,
+                material_title: "精简四页讲义.pdf",
+                page_no: 2,
+                chapter_id: 1,
+                chapter_title: "第一章 变量",
+                question_count: 4,
+                student_count: 2,
+                session_count: 2,
+                last_asked_at: "2026-12-03T02:00:00Z",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const onOpenCoursewarePage = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <AssistantStatsPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={onOpenCoursewarePage}
+      />,
+    );
+
+    // 1. Global filters sit ABOVE KPI cards (consistent with MistakesPage)
+    expect(await screen.findByText("累计提问")).toBeVisible();
+    const filters = container.querySelector('[data-slot="assistant-global-filters"]') as HTMLElement;
+    const kpis = container.querySelector('[data-slot="assistant-kpis"]') as HTMLElement;
+    expect(filters).not.toBeNull();
+    expect(kpis).not.toBeNull();
+    expect(filters.compareDocumentPosition(kpis) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 2. Scene breakdown KPI card replaces repeated bottom numbers with compact color-dot legend
+    const sceneLegend = container.querySelector('[data-slot="scene-breakdown-legend"]') as HTMLElement;
+    expect(sceneLegend).not.toBeNull();
+    expect(sceneLegend.textContent).toContain("课件阅读");
+    expect(sceneLegend.textContent).toContain("随堂练习");
+    expect(sceneLegend.textContent).toContain("练习辅导");
+    expect(sceneLegend.textContent).not.toMatch(/\d/);
+    expect(sceneLegend.querySelectorAll(".rounded-full")).toHaveLength(3);
+
+    // 3. Trend chart aligns left (never centered into middle of wide card) with capped bar width
+    const trendSvg = screen.getByRole("group", { name: /提问趋势柱状图/ });
+    expect(trendSvg).toHaveAttribute("preserveAspectRatio", "xMinYMid meet");
+    const trendBars = Array.from(trendSvg.querySelectorAll('rect[fill^="var(--chart-"]'));
+    expect(trendBars.length).toBeGreaterThan(0);
+    for (const bar of trendBars) {
+      expect(Number(bar.getAttribute("width"))).toBeLessThanOrEqual(32);
+    }
+
+    // 4. Switch to Pages tab -> select sparse 4-page deck -> verify Y-axis, value labels, hotspot legend & 打开课件页
+    await user.click(screen.getByRole("tab", { name: /课件页码/ }));
+    await user.click(await screen.findByRole("button", { name: /精简四页讲义\.pdf/ }));
+
+    const stripSvg = await screen.findByRole("group", { name: "课件页码提问热度条带，共 4 页" });
+    expect(stripSvg).toHaveAttribute("preserveAspectRatio", "xMinYMid meet");
+    expect(stripSvg.querySelectorAll("[data-y-tick]").length).toBeGreaterThanOrEqual(2);
+    expect(stripSvg.querySelector('[data-page-value="2"]')?.textContent).toBe("4");
+    expect(stripSvg.querySelector('[data-page-value="4"]')?.textContent).toBe("1");
+    expect(stripSvg.querySelector('[data-hotspot-dot="2"]')).not.toBeNull();
+
+    const stripLegend = container.querySelector('[data-slot="page-strip-legend"]') as HTMLElement;
+    expect(stripLegend).not.toBeNull();
+    expect(stripLegend).toHaveTextContent("单页提问次数");
+    expect(stripLegend).toHaveTextContent("高关注 / 热点提问页");
+
+    // Button copy updated from 打开 PPT 页 -> 打开课件页
+    expect(screen.queryByRole("button", { name: /打开 PPT 页/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /打开课件页/ }));
+    expect(onOpenCoursewarePage).toHaveBeenCalledWith(5, 2);
+  });
 });
 
 describe("ReplyMarkdown safe rendering", () => {

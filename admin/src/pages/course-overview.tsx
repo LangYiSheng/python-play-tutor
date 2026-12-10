@@ -84,6 +84,7 @@ export interface CourseOverviewProps {
   activeClasses?: Classroom[];
   archivedClasses?: Classroom[];
   revision?: number;
+  reviewSummary?: ReviewSummary | null;
   openingTown: boolean;
   forceGuideOpen?: boolean;
   onEnterTown: (classroomId: number) => void;
@@ -205,6 +206,7 @@ export function CourseOverview({
   activeClasses,
   archivedClasses,
   revision = 0,
+  reviewSummary: externalReviewSummary,
   forceGuideOpen = false,
   onCreateClass,
   onCourseRenamed,
@@ -217,6 +219,7 @@ export function CourseOverview({
   onOpenChapter,
   onNavigate,
 }: CourseOverviewProps) {
+  const hasExternalReviewSummary = externalReviewSummary !== undefined;
   // Core course resources (only these errors show the page ErrorNotice)
   const summary = useResource<OnboardingSummary>(
     `/teacher/courses/${courseId}/onboarding`,
@@ -249,10 +252,12 @@ export function CourseOverview({
       courseStudioApi.listVideos(courseId, controller.signal),
       courseStudioApi.listKnowledge(courseId, controller.signal),
       courseStudioApi.listJobs(courseId, 20, controller.signal),
-      api.get<ReviewSummary>(
-        `/teacher/courses/${courseId}/content-review/summary`,
-        controller.signal,
-      ),
+      hasExternalReviewSummary
+        ? Promise.resolve<ReviewSummary | null>(null)
+        : api.get<ReviewSummary>(
+            `/teacher/courses/${courseId}/content-review/summary`,
+            controller.signal,
+          ),
     ]).then(([matRes, videosRes, knowledgeRes, jobsRes, reviewRes]) => {
       if (controller.signal.aborted) return;
       setExtrasState({
@@ -284,7 +289,7 @@ export function CourseOverview({
       });
     });
     return () => controller.abort();
-  }, [courseId, revision]);
+  }, [courseId, revision, hasExternalReviewSummary]);
 
   const currentExtras = extrasState.courseId === courseId ? extrasState : null;
   const materials = currentExtras?.materials ?? EMPTY_MATERIALS;
@@ -297,7 +302,9 @@ export function CourseOverview({
   }, [currentExtras?.videos]);
   const knowledge = currentExtras?.knowledge ?? null;
   const studioJobs = currentExtras?.jobs ?? EMPTY_JOBS;
-  const reviewSummary = currentExtras?.reviewSummary ?? null;
+  const reviewSummary = hasExternalReviewSummary
+    ? externalReviewSummary
+    : (currentExtras?.reviewSummary ?? null);
 
   // Per-classroom releases (fault-tolerant via Promise.allSettled)
   const activeRoomIdsKey = useMemo(() => {
@@ -486,6 +493,29 @@ export function CourseOverview({
     }
   }
 
+  // Learning activities count shared between Step 6 and KPI Card 1 (published vs draft)
+  const activityStats = useMemo(() => {
+    if (!d) return { published: 0, draft: 0 };
+    const catalogActivities = (catalog.data?.activities ?? []).filter(
+      (activity) =>
+        activity.kind === "practice" || activity.kind === "assessment",
+    );
+    const onboardingPublished =
+      d.published_practice_count + d.published_assessment_count;
+    if (catalog.data) {
+      const published = Math.max(
+        catalogActivities.filter((activity) => activity.published !== false)
+          .length,
+        onboardingPublished,
+      );
+      const draft = catalogActivities.filter(
+        (activity) => activity.published === false,
+      ).length;
+      return { published, draft };
+    }
+    return { published: onboardingPublished, draft: 0 };
+  }, [d, catalog.data]);
+
   // Collapsible 7-step onboarding state persisted per courseId (C1)
   const [collapsedPrefState, setCollapsedPrefState] = useState<{
     courseId: number;
@@ -494,16 +524,19 @@ export function CourseOverview({
     courseId,
     value: readCollapsedPreference(courseId),
   }));
+  const [completeExpandedState, setCompleteExpandedState] = useState<{
+    courseId: number;
+    expanded: boolean;
+  }>(() => ({ courseId, expanded: false }));
 
   const savedCollapsedPref =
     collapsedPrefState.courseId === courseId
       ? collapsedPrefState.value
       : readCollapsedPreference(courseId);
-
-  function setOnboardingCollapsed(next: boolean) {
-    writeCollapsedPreference(courseId, next);
-    setCollapsedPrefState({ courseId, value: next });
-  }
+  const completeExpanded =
+    completeExpandedState.courseId === courseId
+      ? completeExpandedState.expanded
+      : false;
 
   const onboardingSteps = useMemo<OnboardingStepItem[]>(() => {
     if (!d) return [];
@@ -581,7 +614,10 @@ export function CourseOverview({
         title: "配置练习与测验",
         done:
           d.published_practice_count > 0 && d.published_assessment_count > 0,
-        summary: `练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}`,
+        summary:
+          activityStats.draft > 0
+            ? `已发布 练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}（${activityStats.draft} 草稿）`
+            : `已发布 练习 ${d.published_practice_count} · 测验 ${d.published_assessment_count}`,
         onClick: () => onNavigate("courseware"),
       },
       {
@@ -605,6 +641,7 @@ export function CourseOverview({
     ];
   }, [
     d,
+    activityStats.draft,
     classroomId,
     activeClasses,
     onCreateClass,
@@ -623,12 +660,22 @@ export function CourseOverview({
   );
   const onboardingComplete = Boolean(d && doneCount >= 7);
   const onboardingProgressPct = Math.round((doneCount / 7) * 100);
-  const isOnboardingCollapsed =
-    savedCollapsedPref !== null
+  const isOnboardingCollapsed = onboardingComplete
+    ? forceGuideOpen
+      ? false
+      : !completeExpanded
+    : savedCollapsedPref !== null
       ? savedCollapsedPref
-      : forceGuideOpen
-        ? false
-        : onboardingComplete;
+      : false;
+
+  function setOnboardingCollapsed(next: boolean) {
+    if (onboardingComplete) {
+      setCompleteExpandedState({ courseId, expanded: !next });
+      return;
+    }
+    writeCollapsedPreference(courseId, next);
+    setCollapsedPrefState({ courseId, value: next });
+  }
 
   // Derived chapters & per-chapter prep summaries (C3)
   const chapters = useMemo(
@@ -746,18 +793,6 @@ export function CourseOverview({
       : d.draft_question_count
     : 0;
   const pendingReviewTotal = pendingNarrationPages + pendingDraftQuestions;
-
-  // Learning activities count for KPI Card 1
-  const learningActivityCount = useMemo(() => {
-    if (!d) return 0;
-    const fromCatalog = (catalog.data?.activities ?? []).filter(
-      (activity) =>
-        activity.kind === "practice" || activity.kind === "assessment",
-    ).length;
-    const fromOnboarding =
-      d.published_practice_count + d.published_assessment_count;
-    return Math.max(fromCatalog, fromOnboarding);
-  }, [d, catalog.data?.activities]);
 
   // New-class launch reminders (C4)
   const roomHints = useMemo(() => {
@@ -892,11 +927,20 @@ export function CourseOverview({
         <>
           {/* C1: Collapsible 7-Step Horizontal Onboarding Strip */}
           {isOnboardingCollapsed ? (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-2xs">
+            <div
+              data-slot="onboarding-summary-bar"
+              data-complete={onboardingComplete ? "true" : undefined}
+              className={cn(
+                "flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5 text-sm shadow-2xs",
+                onboardingComplete
+                  ? "border-emerald-200/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100"
+                  : "bg-card",
+              )}
+            >
               <div className="flex items-center gap-2">
                 {onboardingComplete ? (
                   <CheckCircle2
-                    className="size-4 shrink-0 text-emerald-600"
+                    className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                     aria-hidden
                   />
                 ) : (
@@ -906,27 +950,30 @@ export function CourseOverview({
                   />
                 )}
                 <span className="font-semibold tabular-nums">
-                  开课准备 {doneCount}/7
+                  {onboardingComplete
+                    ? `开课准备已全部完成（${doneCount}/7）`
+                    : `开课准备 ${doneCount}/7`}
                 </span>
               </div>
-              <Progress
-                value={onboardingProgressPct}
-                className="w-32 shrink-0"
-                indicatorClassName="bg-emerald-600"
-                aria-label="开课准备进度"
-              />
-              <span
-                className={cn(
-                  "text-xs",
-                  firstPendingStep
-                    ? "text-muted-foreground"
-                    : "font-medium text-emerald-700 dark:text-emerald-400",
-                )}
-              >
-                {firstPendingStep
-                  ? `下一步：${firstPendingStep.title}`
-                  : "开课准备已全部完成"}
-              </span>
+              {onboardingComplete ? (
+                <span className="text-xs text-emerald-800/85 dark:text-emerald-300/85">
+                  班级、课件、讲稿、题库与章节开放均已就位
+                </span>
+              ) : (
+                <>
+                  <Progress
+                    value={onboardingProgressPct}
+                    className="w-32 shrink-0"
+                    indicatorClassName="bg-emerald-600"
+                    aria-label="开课准备进度"
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {firstPendingStep
+                      ? `下一步：${firstPendingStep.title}`
+                      : "开课准备已全部完成"}
+                  </span>
+                </>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 {firstPendingStep && (
                   <Button size="xs" onClick={firstPendingStep.onClick}>
@@ -937,10 +984,14 @@ export function CourseOverview({
                 <Button
                   size="xs"
                   variant="ghost"
+                  className={cn(
+                    onboardingComplete &&
+                      "text-emerald-800 hover:bg-emerald-100/80 hover:text-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900/50",
+                  )}
                   onClick={() => setOnboardingCollapsed(false)}
                 >
                   <ChevronDown aria-hidden />
-                  展开
+                  {onboardingComplete ? "展开查看" : "展开"}
                 </Button>
               </div>
             </div>
@@ -1044,7 +1095,10 @@ export function CourseOverview({
                         <div className="text-xs leading-snug font-semibold text-foreground">
                           {step.title}
                         </div>
-                        <div className="line-clamp-1 text-[11px] leading-tight text-muted-foreground">
+                        <div
+                          className="line-clamp-1 text-[11px] leading-tight text-muted-foreground"
+                          title={step.summary}
+                        >
                           {step.summary}
                         </div>
                       </button>
@@ -1133,8 +1187,9 @@ export function CourseOverview({
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-xs text-muted-foreground">
-                  {d.knowledge_point_count} 知识点 · {learningActivityCount}{" "}
-                  练习与测验
+                  {d.knowledge_point_count} 知识点 · 练习测验 {activityStats.published}{" "}
+                  已发布
+                  {activityStats.draft > 0 ? ` · ${activityStats.draft} 草稿` : ""}
                 </CardContent>
               </Card>
             </button>

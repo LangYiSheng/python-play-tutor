@@ -292,7 +292,8 @@ export function ChapterThresholdBar({
           )}
         </span>
         <span className="text-xs text-muted-foreground tabular-nums">
-          必做 {stats.K} · 选做 {stats.optionalCount} · 测验 {stats.assessmentCount}
+          必做 {stats.K} · 选做 {stats.optionalCount} ·{" "}
+          <span className="whitespace-nowrap">测验 {stats.assessmentCount}</span>
         </span>
         {stats.assessmentCount === 0 && (
           <span className="text-xs text-muted-foreground">

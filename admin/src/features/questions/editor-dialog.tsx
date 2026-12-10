@@ -316,7 +316,7 @@ export function QuestionDialog({
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
             <div className="flex flex-wrap items-center gap-2">
-              <DialogTitle>{editing ? "审校与编辑题目" : "新增题目"}</DialogTitle>
+              <DialogTitle>{editing ? "审校与编辑题目" : "新建题目"}</DialogTitle>
               <Badge variant="outline" className={statusPillClass(status)}>
                 {statuses[status]}
               </Badge>
@@ -430,19 +430,26 @@ export function QuestionDialog({
                   <p className="hint">用于列表简短展示，留空时自动取题干首行。</p>
                 </div>
                 {kind !== "interactive" && (
-                  <div className={kind === "python" ? "grid gap-3 sm:grid-cols-2" : undefined}>
+                  <div
+                    className={
+                      kind === "python"
+                        ? "grid gap-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
+                        : undefined
+                    }
+                  >
                     {kind === "python" && (
-                      <div className="field !mb-0">
+                      <div className="field !mb-0 min-w-0">
                         <Label htmlFor="q-coding-type">编程形式</Label>
                         <SelectField
                           id="q-coding-type"
+                          className="w-full"
                           value={codingType || "__none__"}
                           onValueChange={(value) => {
                             setCodingType(value === "__none__" ? "" : (value as CodingType));
                             setDirty(true);
                           }}
                         >
-                          <option value="__none__">未细分（通用编程题）</option>
+                          <option value="__none__">通用编程题</option>
                           {Object.entries(codingTypeLabels).map(([k, v]) => (
                             <option key={k} value={k}>
                               {v}
@@ -451,10 +458,11 @@ export function QuestionDialog({
                         </SelectField>
                       </div>
                     )}
-                    <div className="field !mb-0">
+                    <div className="field !mb-0 min-w-0">
                       <Label htmlFor="q-coding-usage">教学用途</Label>
                       <SelectField
                         id="q-coding-usage"
+                        className="w-full"
                         value={usage}
                         onValueChange={(value) => {
                           setUsage(value as QuestionUsage);

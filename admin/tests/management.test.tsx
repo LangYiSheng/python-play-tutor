@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { render } from "./render-with-toasts";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ClassroomManagement } from "@/features/management/classrooms";
@@ -150,7 +150,7 @@ it("includes completed wrong answers, timeouts, unified heading, and course name
   expect(screen.getByRole("button", { name: "进入班级" }).className).toContain("border-slate-300");
 });
 
-it("keeps admin teacher rows at least 48px tall to avoid vertical collapse in Accounts", async () => {
+it("keeps admin teacher rows at least 48px tall and shows a subtle 当前账号 badge in the action column", async () => {
   const adminAccount = { id: 1, name: "超级管理员", student_id: "0001", role: "admin", classrooms: [], must_change_password: false, disabled: false };
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [adminAccount], total: 1 })));
   render(<Accounts role="teacher" />);
@@ -158,6 +158,11 @@ it("keeps admin teacher rows at least 48px tall to avoid vertical collapse in Ac
   expect(adminCell.className).toContain("min-h-[48px]");
   const rowEl = adminCell.closest("tr")!;
   expect(rowEl.className).toContain("min-h-[48px]");
+  const currentBadge = within(rowEl).getByText("当前账号");
+  expect(currentBadge).toBeVisible();
+  expect(currentBadge.className).toContain("text-muted-foreground");
+  expect(within(rowEl).queryByRole("button", { name: "修改姓名" })).toBeNull();
+  expect(within(rowEl).queryByRole("button", { name: "重置密码" })).toBeNull();
 });
 
 it("copies the class join code and opens its student roster", async () => {
@@ -166,8 +171,9 @@ it("copies the class join code and opens its student roster", async () => {
   render(<ClassroomManagement {...props} isAdmin={false} />);
   await user.click(await screen.findByRole("button", { name: "复制一班的加入码" }));
   expect(await navigator.clipboard.readText()).toBe("test-code");
-  expect(screen.getByRole("button", { name: "进入小镇" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "学生管理" }));
+  expect(screen.getByRole("button", { name: "体验小镇" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "进入小镇" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "学生名单" }));
   expect(props.onOpen).toHaveBeenCalledWith(row.id);
   expect(screen.queryByRole("columnheader", { name: "任课教师" })).toBeNull();
   expect(screen.queryByRole("button", { name: "学习记录" })).toBeNull();
@@ -272,6 +278,40 @@ it("preserves numeric Chinese sorting, cross-page selection, and 500-student cap
   expect(screen.getByText("已选择 10 名学生")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "选择00000011" }));
   expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+});
+
+it("hides redundant select-all-filtered button at 100% selection and omits redundant X icon on 取消选择 in Students", async () => {
+  const roster = Array.from({ length: 12 }, (_, idx) => ({
+    id: idx + 1,
+    student_id: `202500${String(idx + 1).padStart(2, "0")}`,
+    name: `同学${idx + 1}`,
+    must_change_password: false,
+    disabled: false,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(roster)));
+  const user = userEvent.setup();
+  render(<Students classroomId={7} />);
+
+  await screen.findByText("20250001");
+  // Select page 1 (10 of 12): select-all-filtered button should be visible
+  await user.click(screen.getByRole("checkbox", { name: "选择本页学生" }));
+  expect(screen.getByText("已选择 10 名学生")).toBeVisible();
+  const selectAllFiltered = screen.getByRole("button", { name: "选择全部筛选结果（12）" });
+  expect(selectAllFiltered).toBeVisible();
+
+  // 取消选择 button is concise with no redundant X svg icon
+  const cancelBtn = screen.getByRole("button", { name: "取消选择" });
+  expect(cancelBtn.querySelector("svg")).toBeNull();
+
+  // Click 选择全部筛选结果（12） -> 100% selected, redundant button hides to keep single-row bar
+  await user.click(selectAllFiltered);
+  expect(screen.getByText("已选择 12 名学生")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /选择全部筛选结果/ })).toBeNull();
+
+  // Uncheck one student -> drops below 100%, button reappears
+  await user.click(screen.getByRole("checkbox", { name: "选择20250001" }));
+  expect(screen.getByText("已选择 11 名学生")).toBeVisible();
+  expect(screen.getByRole("button", { name: "选择全部筛选结果（12）" })).toBeVisible();
 });
 
 it("indexes classrooms by courseId and slices rows before rendering in GlobalCourses, and supports AbortSignal in fileBlob", async () => {
@@ -405,7 +445,7 @@ it("tucks rename, archive, and delete classroom actions into the overflow menu i
     />,
   );
 
-  expect(await screen.findByRole("button", { name: "体验小镇" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "体验本班小镇" })).toBeVisible();
   expect(screen.getByRole("button", { name: "学期统计" })).toBeVisible();
   // Destructive & secondary management buttons are tucked away in the ··· menu
   expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
@@ -476,7 +516,7 @@ it("clears right-hand classroom details and all write actions when switching to 
   expect(screen.queryByRole("heading", { level: 2, name: "计科一班" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "批量导入" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "体验小镇" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验本班小镇" })).not.toBeInTheDocument();
 
   // Quick button restores previously selected active classroom (计科二班, not 计科一班)
   await user.click(screen.getByRole("button", { name: "切回「教学中」" }));
@@ -549,7 +589,7 @@ it("selects first archived class in read-only mode on 已归档 tab and restores
   expect(screen.getByText("已归档 · 只读查阅")).toBeVisible();
   expect(screen.getByRole("button", { name: "恢复教学" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "添加学生" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "体验小镇" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "体验本班小镇" })).not.toBeInTheDocument();
 
   // Browse second archived class (202), then switch back to 教学中 -> restores previously selected active class (102)
   await user.click(screen.getByRole("button", { name: /2025秋历史二班/ }));
@@ -728,4 +768,341 @@ it("uses natural completed-job wording in GlobalInboxSheet when all drafts are r
   await user.click(viewResultButtons[0]);
   expect(onOpenChange).toHaveBeenCalledWith(false);
   expect(onOpenQuestionBank).toHaveBeenCalledOnce();
+});
+
+it("uses scoped /teacher/courses/:id/catalog instead of 404 /teacher/catalog, stops polling when 0 tasks run, and renders static idle icon in GlobalInboxSheet", async () => {
+  vi.useFakeTimers();
+  try {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requestedUrls.push(url);
+        if (url === "/api/teacher/courses/9/catalog") {
+          return Response.json({
+            knowledge_points: [{ id: 101, title: "列表推导式" }],
+          });
+        }
+        if (url.includes("/content-review/materials")) {
+          return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
+        }
+        if (url.includes("/questions?")) {
+          return Response.json({
+            items: [
+              {
+                id: "q-draft-1",
+                title: "列表推导式辨析",
+                kind: "single_choice",
+                status: "draft",
+                source_type: "ai_generated",
+                prompt_preview: "以下写法正确的是？",
+              },
+            ],
+            total: 1,
+            page: 1,
+            size: 10,
+          });
+        }
+        if (url.endsWith("/questions/q-draft-1")) {
+          return Response.json({
+            id: "q-draft-1",
+            title: "列表推导式辨析",
+            kind: "single_choice",
+            status: "draft",
+            prompt: "以下写法正确的是？",
+            options: ["[x for x in range(3)]", "range(3)"],
+            answer: "A",
+            knowledge_point_ids: [101],
+          });
+        }
+        if (url.includes("/synthesis?view=running")) {
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        if (url.includes("/synthesis?view=history")) {
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        return Response.json({});
+      }),
+    );
+
+    render(
+      <GlobalInboxSheet
+        open
+        onOpenChange={vi.fn()}
+        courseId={9}
+        initialTab="jobs"
+        onOpenMaterial={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Must never call deprecated /api/teacher/catalog?course_id=...
+    expect(requestedUrls.some((u) => u.includes("/api/teacher/catalog"))).toBe(false);
+    expect(requestedUrls).toContain("/api/teacher/courses/9/catalog");
+
+    // 0 running tasks -> static idle icon instead of spinning LoaderCircle
+    const runningHeading = screen.getByRole("heading", { name: /进行中任务/ });
+    expect(runningHeading.querySelector('[data-icon="idle-tasks"]')).not.toBeNull();
+    expect(runningHeading.querySelector('[data-icon="running-tasks"]')).toBeNull();
+    expect(runningHeading.querySelector(".animate-spin")).toBeNull();
+
+    // Advance 16 seconds: 0 running tasks must NOT keep polling synthesis?view=running/history
+    const initialRunningCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=running")).length;
+    const initialHistoryCalls = requestedUrls.filter((u) => u.includes("/synthesis?view=history")).length;
+    expect(initialRunningCalls).toBe(1);
+    expect(initialHistoryCalls).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=running"))).toHaveLength(1);
+    expect(requestedUrls.filter((u) => u.includes("/synthesis?view=history"))).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps polling GlobalInboxSheet while a task is running and stops once running drops to 0", async () => {
+  vi.useFakeTimers();
+  try {
+    let runningPollCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/synthesis?view=running")) {
+          runningPollCount += 1;
+          if (runningPollCount === 1) {
+            return Response.json({
+              items: [
+                {
+                  source: "studio",
+                  job: {
+                    id: "job-run-1",
+                    course_instance_id: 9,
+                    kind: "exercises_generate",
+                    status: "running",
+                    progress: { done: 1, total: 3, message: "正在生成题目" },
+                    result: null,
+                    error: "",
+                    cancel_requested: false,
+                    created_at: "2026-12-10T01:00:00Z",
+                    started_at: "2026-12-10T01:00:01Z",
+                    finished_at: null,
+                    updated_at: "2026-12-10T01:00:05Z",
+                  },
+                },
+              ],
+              total: 1,
+              counts: {},
+            });
+          }
+          return Response.json({ items: [], total: 0, counts: {} });
+        }
+        return Response.json({ items: [], total: 0, counts: {}, knowledge_points: [] });
+      }),
+    );
+
+    render(
+      <GlobalInboxSheet
+        open
+        onOpenChange={vi.fn()}
+        courseId={9}
+        initialTab="jobs"
+        onOpenMaterial={vi.fn()}
+        onOpenQuestionBank={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(runningPollCount).toBe(1);
+    const heading = screen.getByRole("heading", { name: /进行中任务/ });
+    expect(heading.querySelector('[data-icon="running-tasks"]')).not.toBeNull();
+
+    // Advances 4s -> polls again, sees 0 running -> switches to idle icon and stops polling
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(runningPollCount).toBe(2);
+    expect(heading.querySelector('[data-icon="idle-tasks"]')).not.toBeNull();
+
+    // Advances another 16s -> stays stopped at 2 polls
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(runningPollCount).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("resolves kpNames from /teacher/courses/:id/catalog in expanded review cards", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/teacher/courses/9/catalog") {
+        return Response.json({
+          knowledge_points: [{ id: 101, title: "列表推导式" }],
+        });
+      }
+      if (url.includes("/content-review/materials")) {
+        return Response.json({ items: [], total: 0, page: 1, question_count: 1 });
+      }
+      if (url.includes("/questions?")) {
+        return Response.json({
+          items: [
+            {
+              id: "q-draft-1",
+              title: "列表推导式辨析",
+              kind: "single_choice",
+              status: "draft",
+              source_type: "ai_generated",
+              prompt_preview: "以下写法正确的是？",
+            },
+          ],
+          total: 1,
+          page: 1,
+          size: 10,
+        });
+      }
+      if (url.endsWith("/questions/q-draft-1")) {
+        return Response.json({
+          id: "q-draft-1",
+          title: "列表推导式辨析",
+          kind: "single_choice",
+          status: "draft",
+          prompt: "以下写法正确的是？",
+          options: ["[x for x in range(3)]", "range(3)"],
+          answer: "A",
+          knowledge_point_ids: [101],
+        });
+      }
+      return Response.json({ items: [], total: 0, counts: {} });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <GlobalInboxSheet
+      open
+      onOpenChange={vi.fn()}
+      courseId={9}
+      initialTab="review"
+      onOpenMaterial={vi.fn()}
+      onOpenQuestionBank={vi.fn()}
+    />,
+  );
+
+  const expandBtn = await screen.findByRole("button", { name: "展开题目详情" });
+  await user.click(expandBtn);
+  expect(await screen.findByText("列表推导式")).toBeVisible();
+  expect(screen.queryByText("知识点 #101")).not.toBeInTheDocument();
+});
+
+it("collapses 7/7 completed onboarding into a light-green summary bar by default, reconciles published vs draft activity counts, and skips duplicate content-review/summary fetch when provided", async () => {
+  localStorage.setItem("pythontopia_onboard_collapsed_9", "0");
+  const requestedUrls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      requestedUrls.push(url);
+      if (url.endsWith("/onboarding")) {
+        return Response.json({
+          classrooms: [{ id: 7, name: "计科一班", join_code: "PY1001", student_count: 35 }],
+          student_count: 35,
+          chapter_count: 6,
+          material_count: 6,
+          ready_material_count: 6,
+          narratable_material_count: 6,
+          narration_accepted_pages: 40,
+          narration_draft_pages: 0,
+          audio_ready_pages: 40,
+          knowledge_point_count: 24,
+          ready_question_count: 60,
+          draft_question_count: 0,
+          published_practice_count: 6,
+          published_assessment_count: 6,
+          required_reading_count: 6,
+          open_chapter_count: 6,
+          scheduled_chapter_count: 0,
+        });
+      }
+      if (url.includes("/catalog")) {
+        const publishedPractices = Array.from({ length: 6 }, (_, i) => ({
+          id: `p-${i}`,
+          chapter_id: 1,
+          title: `练习 ${i}`,
+          kind: "practice",
+          published: true,
+        }));
+        const publishedAssessments = Array.from({ length: 6 }, (_, i) => ({
+          id: `a-${i}`,
+          chapter_id: 1,
+          title: `测验 ${i}`,
+          kind: "assessment",
+          published: true,
+        }));
+        return Response.json({
+          chapters: [{ id: 1, order_index: 1, title: "第一章：Python 入门", owner_id: 1 }],
+          knowledge_points: [],
+          activities: [
+            ...publishedPractices,
+            ...publishedAssessments,
+            { id: "draft-1", chapter_id: 1, title: "草稿测验", kind: "assessment", published: false },
+          ],
+          npcs: [],
+        });
+      }
+      return Response.json({ items: [], jobs: [], chapters: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <CourseOverview
+      courseId={9}
+      courseName="Python 程序设计"
+      classroomId={7}
+      reviewSummary={{ material_count: 0, question_count: 0, narration_count: 0 }}
+      openingTown={false}
+      onEnterTown={vi.fn()}
+      onCreateClass={vi.fn()}
+      onOpenStudents={vi.fn()}
+      onOpenSchedule={vi.fn()}
+      onOpenAnalytics={vi.fn()}
+      onOpenReview={vi.fn()}
+      onOpenChapter={vi.fn()}
+      pageHref={() => "/teacher/guide"}
+      onNavigate={vi.fn()}
+    />,
+  );
+
+  // 7/7 completed defaults to collapsed light-green bar with 展开查看 toggle
+  const summaryText = await screen.findByText("开课准备已全部完成（7/7）");
+  const bar = summaryText.closest('[data-slot="onboarding-summary-bar"]')!;
+  expect(bar).toHaveAttribute("data-complete", "true");
+  expect(bar.className).toContain("bg-emerald-50");
+  expect(screen.queryByText("配置练习与测验")).not.toBeInTheDocument();
+
+  // KPI Card 1 reconciles 12 published + 1 draft unambiguously
+  expect(screen.getByText(/24 知识点 · 练习测验 12 已发布 · 1 草稿/)).toBeVisible();
+
+  // Expand to inspect Step 6 -> also shows matching published + draft breakdown
+  await user.click(screen.getByRole("button", { name: "展开查看" }));
+  expect(await screen.findByText("配置练习与测验")).toBeVisible();
+  expect(screen.getByText("已发布 练习 6 · 测验 6（1 草稿）")).toBeVisible();
+
+  // Collapse again
+  await user.click(screen.getByRole("button", { name: "收起" }));
+  expect(screen.getByText("开课准备已全部完成（7/7）")).toBeVisible();
+
+  // Because external reviewSummary was passed, CourseOverview did NOT make a duplicate summary request
+  expect(requestedUrls.some((u) => u.includes("/content-review/summary"))).toBe(false);
 });

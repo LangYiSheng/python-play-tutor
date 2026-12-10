@@ -131,25 +131,43 @@ export function localDateTimeToIso(
     );
   return new Date(candidates[0]!).toISOString();
 }
-export function formatTimestamp(value: string, timeZone = TIME_ZONE): string {
-  if (!/T.+(?:Z|[+-]\d{2}:\d{2})$/i.test(value))
-    throw new Error("服务端时间戳必须包含时区。");
-  const instant = new Date(value);
-  if (Number.isNaN(instant.getTime())) throw new Error("无效时间戳。");
-  return new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "short",
-    timeStyle: "short",
-    timeZone: resolveTimeZone(timeZone),
-  }).format(instant);
-}
-
-/** Keep the release editor in the same configured zone as its displayed timestamp. */
-export function isoToLocalDateTime(value: string, timeZone = TIME_ZONE): string {
+function parseServerInstant(value: string): number {
   if (!/T.+(?:Z|[+-]\d{2}:\d{2})$/i.test(value))
     throw new Error("服务端时间戳必须包含时区。");
   const instant = new Date(value).getTime();
   if (Number.isNaN(instant)) throw new Error("无效时间戳。");
+  return instant;
+}
+
+function padPart(number: number, size = 2): string {
+  return String(number).padStart(size, "0");
+}
+
+function formatWallClock(wall: WallClock, includeSeconds = false): string {
+  const base = `${padPart(wall.year, 4)}-${padPart(wall.month)}-${padPart(wall.day)} ${padPart(wall.hour)}:${padPart(wall.minute)}`;
+  return includeSeconds ? `${base}:${padPart(wall.second)}` : base;
+}
+
+export function formatTimestamp(
+  value: string,
+  timeZone = TIME_ZONE,
+  options?: { seconds?: boolean },
+): string {
+  const instant = parseServerInstant(value);
   const wall = wallAt(instant, formatter(resolveTimeZone(timeZone)));
-  const part = (number: number, size = 2) => String(number).padStart(size, "0");
-  return `${part(wall.year, 4)}-${part(wall.month)}-${part(wall.day)}T${part(wall.hour)}:${part(wall.minute)}`;
+  return formatWallClock(wall, Boolean(options?.seconds));
+}
+
+export function formatTimestampWithSeconds(
+  value: string,
+  timeZone = TIME_ZONE,
+): string {
+  return formatTimestamp(value, timeZone, { seconds: true });
+}
+
+/** Keep the release editor in the same configured zone as its displayed timestamp. */
+export function isoToLocalDateTime(value: string, timeZone = TIME_ZONE): string {
+  const instant = parseServerInstant(value);
+  const wall = wallAt(instant, formatter(resolveTimeZone(timeZone)));
+  return `${padPart(wall.year, 4)}-${padPart(wall.month)}-${padPart(wall.day)}T${padPart(wall.hour)}:${padPart(wall.minute)}`;
 }

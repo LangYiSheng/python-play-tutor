@@ -783,7 +783,7 @@ function ChapterThresholdDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              <X /> 取消
+              取消
             </Button>
             <Button
               type="submit"
@@ -3909,13 +3909,18 @@ function ChapterStudioInner({
                             type="button"
                             size="xs"
                             variant="ghost"
-                            className="h-6 gap-1 px-1.5"
+                            className="h-auto rounded-full p-0 hover:bg-transparent"
                             title="前往章节安排调整"
                             onClick={() => openReleaseForChapter(activeChapter.id)}
                           >
-                            <ActiveRefReleaseIcon className="size-3.5" />
-                            <Badge variant={activeChapterRefMeta.variant} className="h-5 text-[11px]">
-                              {refClassroom.name} · {activeChapterRefMeta.label}
+                            <Badge
+                              variant={activeChapterRefMeta.variant}
+                              className="h-5.5 gap-1 px-2 text-[11px] transition-opacity hover:opacity-85"
+                            >
+                              <ActiveRefReleaseIcon className="size-3 shrink-0" aria-hidden="true" />
+                              <span>
+                                {refClassroom.name} · {activeChapterRefMeta.label}
+                              </span>
                             </Badge>
                           </Button>
                         )}
@@ -4106,6 +4111,16 @@ function ChapterStudioInner({
                           <ul className="divide-y divide-border/70 border-t border-border/70">
                             {visiblePrepEntries.map((entry) => {
                               if (entry.kind === "deck_group") {
+                                const deckKind = (
+                                  entry.materialKind ??
+                                  materialsById.get(entry.materialId)?.kind ??
+                                  ""
+                                )
+                                  .trim()
+                                  .toLowerCase();
+                                const isPptDeck =
+                                  deckKind === "presentation" ||
+                                  (!deckKind && /\.pptx?$/i.test(entry.materialTitle));
                                 return (
                                   <li
                                     key={entry.key}
@@ -4125,10 +4140,19 @@ function ChapterStudioInner({
                                           )}
                                           aria-hidden="true"
                                         />
-                                        <Presentation
-                                          className="size-3.5 shrink-0 text-muted-foreground"
-                                          aria-hidden="true"
-                                        />
+                                        {isPptDeck ? (
+                                          <Presentation
+                                            data-deck-icon="presentation"
+                                            className="size-3.5 shrink-0 text-muted-foreground"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <FileText
+                                            data-deck-icon="pdf"
+                                            className="size-3.5 shrink-0 text-muted-foreground"
+                                            aria-hidden="true"
+                                          />
+                                        )}
                                         <span
                                           className="truncate font-semibold text-foreground"
                                           title={entry.materialTitle}
@@ -4679,7 +4703,10 @@ function ChapterStudioInner({
                             <p className="text-xs leading-relaxed text-muted-foreground tabular-nums">
                               必做 {prepSummary?.requiredCount ?? 0} 项（满星{" "}
                               {prepSummary?.maxStars ?? 0}★）· 选做 {prepSummary?.optionalCount ?? 0}{" "}
-                              项可补星 · 测验 {chapterAssessments.length} 场
+                              项可补星 ·{" "}
+                              <span className="whitespace-nowrap">
+                                测验 {chapterAssessments.length} 场
+                              </span>
                             </p>
                             {prepSummary?.thresholdOutOfRange && (
                               <p className="text-xs font-medium text-destructive">

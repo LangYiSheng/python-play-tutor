@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { FilterX, RefreshCw } from "lucide-react";
 import { ErrorNotice, PageHeader } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { DashboardSkeleton } from "@/components/skeletons";
@@ -304,6 +304,78 @@ export function AssistantStatsPage({
 
       {d && <ErrorNotice message={view.error} />}
 
+      {view.hasLoadedMeta && (
+        <div
+          data-slot="assistant-global-filters"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <SelectField
+            aria-label="提问场景筛选"
+            value={urlState.scene}
+            onValueChange={(v) =>
+              updateUrl({
+                scene: v as AssistantSceneFilter,
+                pPage: 1,
+                qPage: 1,
+                sPage: 1,
+                mPage: 1,
+              })
+            }
+          >
+            <option value="all">全部场景</option>
+            <option value="learning">课件阅读答疑（含随堂练习）</option>
+            <option value="practice">练习辅导</option>
+          </SelectField>
+
+          <SelectField
+            aria-label="筛选章节"
+            className="max-w-60 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
+            value={urlState.chapterId !== null ? String(urlState.chapterId) : "all"}
+            onValueChange={(v) =>
+              updateUrl({
+                chapterId: v === "all" ? null : Number(v),
+                pMaterial: null,
+                pPageNo: null,
+                pPage: 1,
+                qPage: 1,
+                sPage: 1,
+                mPage: 1,
+              })
+            }
+          >
+            <option value="all">全部章节</option>
+            {view.chapters.map((ch) => (
+              <option key={ch.id} value={String(ch.id)}>
+                {formatChapterLabel(ch.title, ch.order_index)}
+              </option>
+            ))}
+          </SelectField>
+
+          {(urlState.scene !== "all" || urlState.chapterId !== null) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                updateUrl({
+                  scene: "all",
+                  chapterId: null,
+                  pMaterial: null,
+                  pPageNo: null,
+                  pPage: 1,
+                  qPage: 1,
+                  sPage: 1,
+                  mPage: 1,
+                })
+              }
+            >
+              <FilterX />
+              重置筛选
+            </Button>
+          )}
+        </div>
+      )}
+
       {!d || !summary ? (
         view.loading ? (
           <DashboardSkeleton withHeader={false} />
@@ -319,50 +391,6 @@ export function AssistantStatsPage({
       ) : (
         <>
           <AssistantKpis summary={summary} />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectField
-              aria-label="提问场景筛选"
-              value={urlState.scene}
-              onValueChange={(v) =>
-                updateUrl({
-                  scene: v as AssistantSceneFilter,
-                  pPage: 1,
-                  qPage: 1,
-                  sPage: 1,
-                  mPage: 1,
-                })
-              }
-            >
-              <option value="all">全部场景</option>
-              <option value="learning">课件阅读答疑（含随堂练习）</option>
-              <option value="practice">练习辅导</option>
-            </SelectField>
-
-            <SelectField
-              aria-label="筛选章节"
-              className="max-w-60 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
-              value={urlState.chapterId !== null ? String(urlState.chapterId) : "all"}
-              onValueChange={(v) =>
-                updateUrl({
-                  chapterId: v === "all" ? null : Number(v),
-                  pMaterial: null,
-                  pPageNo: null,
-                  pPage: 1,
-                  qPage: 1,
-                  sPage: 1,
-                  mPage: 1,
-                })
-              }
-            >
-              <option value="all">全部章节</option>
-              {view.chapters.map((ch) => (
-                <option key={ch.id} value={String(ch.id)}>
-                  {formatChapterLabel(ch.title, ch.order_index)}
-                </option>
-              ))}
-            </SelectField>
-          </div>
 
           <Tabs
             value={urlState.tab}

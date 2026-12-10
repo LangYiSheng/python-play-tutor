@@ -112,6 +112,7 @@ function ChoiceFields(props: Fields & { multiple?: boolean }) {
               </span>
               <Input
                 aria-label={`选项${i + 1}`}
+                placeholder={`输入选项 ${letter} 内容`}
                 value={option}
                 required
                 className="h-8 bg-background"

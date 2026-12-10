@@ -483,6 +483,7 @@ export function MaterialWorkspace({
                 type="button"
                 size="xs"
                 variant={treeOpen ? "outline" : "secondary"}
+                className="mr-1 shrink-0"
                 aria-label={treeOpen ? "收起章节目录" : "展开章节目录"}
                 title={treeOpen ? "收起左侧章节目录（快捷键 [）" : "展开左侧章节目录（快捷键 [）"}
                 onClick={onToggleTree}

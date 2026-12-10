@@ -318,7 +318,7 @@ export function AssistantPagesTab({
                                   }
                                 >
                                   <BookOpen data-icon="inline-start" />
-                                  打开 PPT 页
+                                  打开课件页
                                 </Button>
                               )}
                             </div>

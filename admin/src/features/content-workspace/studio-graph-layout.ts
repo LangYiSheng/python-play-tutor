@@ -405,16 +405,18 @@ function flattenNodes(top: GNode): GNode[] {
   return out;
 }
 
-function leafSlots(top: GNode): Map<GNode, number> {
+function leafSlots(top: GNode, mode: GraphVisualMode = "radial"): Map<GNode, number> {
   const slots = new Map<GNode, number>();
   let cursor = 0;
   let last: GNode | null = null;
+  const chapterStep = mode === "tree" ? 2.8 : 2;
+  const parentStep = mode === "tree" ? 1.6 : 1.5;
   const walk = (n: GNode) => {
     if (!n.children.length) {
       if (last) {
         const chapterChanged = last.chapterId !== n.chapterId;
         const parentChanged = last.parent !== n.parent;
-        cursor += chapterChanged ? 2 : parentChanged ? 1.5 : 1;
+        cursor += chapterChanged ? chapterStep : parentChanged ? parentStep : 1;
       }
       slots.set(n, cursor);
       last = n;
@@ -533,7 +535,7 @@ function relaxRadialLeafPills(leaves: GNode[]) {
 export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): GraphLayoutMetrics {
   if (!top) return { width: 0, height: 0, minX: 0, minY: 0, ring: 0, orbits: [], nodes: [] };
   const nodes = flattenNodes(top);
-  const slots = leafSlots(top);
+  const slots = leafSlots(top, mode);
   const span = Math.max(1, ...slots.values()) + 1;
   const maxDepth = Math.max(1, ...nodes.map((n) => n.depth));
 
@@ -639,18 +641,22 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
     240,
     ...nodes.filter((n) => n.children.length === 0).map((n) => labelWidth(n) + 40),
   );
-  const col = Math.min(320, Math.max(220, maxInternalLabel));
-  const row = 30;
+  const col = Math.min(340, Math.max(236, maxInternalLabel));
+  const row = 34;
   for (const [leaf, slot] of slots) leaf.y = slot * row;
   settleParents(top, "y");
-  for (const n of nodes) n.x = n.depth * col;
+  for (const n of nodes) {
+    n.x = n.depth * col;
+    n.pw = Math.ceil(labelWidth(n)) + 10;
+    n.ph = Math.ceil(FONT_SIZE[n.kind]) + 6;
+  }
   const height = span * row;
   const left = labelWidth(top) + NODE_RADIUS[top.kind] + 32;
   return {
     width: maxDepth * col + maxLeafLabel + left,
-    height: height + 112,
+    height: height + 120,
     minX: -left,
-    minY: -56,
+    minY: -60,
     ring: 0,
     orbits: [],
     nodes,
@@ -679,6 +685,9 @@ export function edgePath(n: GNode, mode: GraphVisualMode): string {
 export function treeLabelAttrs(n: GNode) {
   const r = NODE_RADIUS[n.kind] + 6;
   if (n.depth === 0) return { x: n.x - r, y: n.y + 5, anchor: "end" as const };
-  if (n.children.length) return { x: n.x - r, y: n.y - r - 2, anchor: "end" as const };
+  if (n.children.length) {
+    const lift = n.kind === "chapter" ? 4 : 2;
+    return { x: n.x - r, y: n.y - r - lift, anchor: "end" as const };
+  }
   return { x: n.x + r, y: n.y + 4, anchor: "start" as const };
 }

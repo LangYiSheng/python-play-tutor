@@ -758,4 +758,37 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
       screen.getByText("已开放 4 场测验暂无出分；另 1 场已发布测验所属章节尚未开放。"),
     ).toBeVisible();
   });
+
+  it("harmonizes KPI progress bar colors and separates objective practice from unit assessment hues in chapter overview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(makeOverview())),
+    );
+
+    const { container } = render(<InsightsPage courseId={9} courseName="Python 程序设计" />);
+    await screen.findByText("章节推进总览");
+
+    // Card 1 progress bar softened from harsh bg-primary to slate blue
+    const coverageBar = screen.getByRole("progressbar", { name: "活跃学生覆盖率" });
+    const coverageIndicator = coverageBar.querySelector('[data-slot="progress-indicator"]') as HTMLElement;
+    expect(coverageIndicator.className).toContain("bg-slate-500/85");
+    expect(coverageIndicator.className).not.toContain("bg-primary");
+
+    const reqBar = screen.getByRole("progressbar", { name: "开放必做完成率" });
+    expect(reqBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain("bg-teal-600/80");
+
+    const examBar = screen.getByRole("progressbar", { name: "测验交卷率" });
+    expect(examBar.querySelector('[data-slot="progress-indicator"]')?.className).toContain("bg-amber-500/80");
+
+    // 4-stage chapter chart defines 4 distinct hues separating 客观练习 (indigo) & 单元测验 (amber gold)
+    const chartEl = container.querySelector('[data-slot="chart"]') as HTMLElement;
+    expect(chartEl).not.toBeNull();
+    const readingColor = chartEl.style.getPropertyValue("--color-reading");
+    const objectiveColor = chartEl.style.getPropertyValue("--color-objective");
+    const programmingColor = chartEl.style.getPropertyValue("--color-programming");
+    const assessmentColor = chartEl.style.getPropertyValue("--color-assessment");
+    expect(new Set([readingColor, objectiveColor, programmingColor, assessmentColor]).size).toBe(4);
+    expect(objectiveColor).toContain("276");
+    expect(assessmentColor).toContain("78");
+  });
 });

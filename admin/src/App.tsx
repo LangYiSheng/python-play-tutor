@@ -236,6 +236,53 @@ const allRouteKeys = [
 ] as const;
 type Page = (typeof allRouteKeys)[number];
 
+const ADMIN_PAGE_TITLES: Record<(typeof adminAllKeys)[number], string> = {
+  overview: "全站运行概览",
+  "global-courses": "全站课程",
+  "global-classes": "教学班级",
+  "global-packages": "全站课程包",
+  teachers: "教师账号",
+  accounts: "学生账号",
+  "global-synthesis": "后台任务队列",
+  "global-judge": "判题服务与提交",
+  system: "服务与角色设置",
+};
+
+const HUB_PAGE_TITLES: Record<(typeof hubNav)[number]["key"], string> = {
+  courses: "我的课程",
+  packages: "课程包中心",
+  voices: "我的音色",
+};
+
+const COURSE_PAGE_TITLES: Record<string, string> = {
+  ...Object.fromEntries(coursePrimaryNav.map((item) => [item.key, item.title])),
+  ...Object.fromEntries(courseSubRoutes.map((item) => [item.key, item.title])),
+};
+
+function resolveDocumentTitle(opts: {
+  loading: boolean;
+  user: User | null;
+  page: Page;
+  courseName?: string;
+}): string {
+  if (opts.loading) return "教学工作台";
+  if (!opts.user) return "登录 · 教学工作台";
+  if (opts.user.must_change_password) return "修改初始密码 · 教学工作台";
+  if (opts.page === "courses" || opts.page === "packages" || opts.page === "voices") {
+    return `${HUB_PAGE_TITLES[opts.page]} · 教学工作台`;
+  }
+  if (adminKeySet.has(opts.page)) {
+    const subTitle =
+      ADMIN_PAGE_TITLES[opts.page as (typeof adminAllKeys)[number]] ??
+      "全站运行概览";
+    return `平台管理台 · ${subTitle}`;
+  }
+  const routeTitle = COURSE_PAGE_TITLES[opts.page] ?? "课程工作台";
+  return opts.courseName
+    ? `${routeTitle} · ${opts.courseName}`
+    : `${routeTitle} · 教学工作台`;
+}
+
 const SIDEBAR_STORAGE_KEY = "pythontopia_sidebar_collapsed";
 
 function readInitialSidebarOpen(): boolean {
@@ -1238,6 +1285,17 @@ function Workbench() {
     setTownDialogOpen(true);
   }
 
+  const documentTitle = resolveDocumentTitle({
+    loading,
+    user,
+    page,
+    courseName: course?.name,
+  });
+
+  useEffect(() => {
+    document.title = documentTitle;
+  }, [documentTitle]);
+
   if (loading) return <AppShellSkeleton />;
   if (!user)
     return (
@@ -1498,7 +1556,8 @@ function Workbench() {
           classroomId={guideClassroomId}
           activeClasses={inCourseActive}
           archivedClasses={inCourseArchived}
-          revision={classListRevision + inCourseActive.length + inboxRevision}
+          revision={classListRevision + inboxRevision}
+          reviewSummary={inboxBadge.reviewSummary}
           openingTown={openingTown}
           onEnterTown={(id) => void enterTown(id)}
           onCreateClass={openNewClassDialog}
@@ -1859,6 +1918,7 @@ function Workbench() {
             <Button
               variant="ghost"
               size="sm"
+              className="h-8 gap-1.5 text-xs font-medium"
               disabled={openingTown || user.must_change_password}
               aria-busy={openingTown}
               title="以教师体验身份进入学生学习世界，独立沙盒不污染真实成绩"
@@ -2248,8 +2308,6 @@ function Workbench() {
         onOpenCourse={(cid) => selectCourse(cid)}
         onUpdated={() => {
           setInboxRevision((n) => n + 1);
-          inboxBadge.refresh();
-          adminBadge.refresh();
         }}
       />
 

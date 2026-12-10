@@ -17,6 +17,7 @@ import { isInteractiveValue } from "../../../../shared/interactiveValues";
 import { validateInteractiveSource } from "./validate-interactive";
 
 const emptyInteractiveSource = { html: "", css: "", js: "" };
+const DEFAULT_CHOICE_OPTIONS = ["", "", "", ""];
 
 function deriveTitle(promptText: string): string {
   const first = promptText.trim().split(/\r?\n/)[0]?.trim() ?? "";
@@ -38,8 +39,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     [starterCode, setStarterCode] = useState(""),
     [referenceSolution, setReferenceSolution] = useState(""),
     [kind, setKind] = useState<Question["kind"]>("single_choice"),
-    [status, setStatus] = useState<Question["status"]>("draft"),
-    [options, setOptions] = useState<string[]>(["", ""]),
+    [status, setStatus] = useState<Question["status"]>("ready"),
+    [options, setOptions] = useState<string[]>(() => [...DEFAULT_CHOICE_OPTIONS]),
     [answer, setAnswer] = useState<EditorAnswer>(""),
     [interactive, setInteractive] = useState(emptyInteractiveSource),
     [interactiveAnswer, setInteractiveAnswer] = useState<EditorAnswer>(""),
@@ -85,8 +86,8 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setStarterCode(q?.starter_code ?? "");
     setReferenceSolution(q?.kind === "python" ? readReferenceSolution(q.answer) : "");
     setKind(q?.kind ?? "single_choice");
-    setStatus(q?.status ?? "draft");
-    setOptions(q?.options?.length ? q.options : ["", ""]);
+    setStatus(q?.status ?? "ready");
+    setOptions(q?.options?.length ? q.options : [...DEFAULT_CHOICE_OPTIONS]);
     setInteractive(
       q?.kind === "interactive"
         ? (q.interactive ?? emptyInteractiveSource)

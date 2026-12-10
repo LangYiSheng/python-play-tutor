@@ -156,13 +156,13 @@ export function ChapterNavRail({
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 lg:border-r lg:border-b-0"
     >
       {/* Top header */}
-      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b py-2.5 pl-3 pr-3.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <BookOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate text-sm font-semibold">章节目录</span>
           <span className="text-xs text-muted-foreground tabular-nums">{chapters.length}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button type="button" size="xs" variant="outline" onClick={onAddChapter}>
             <Plus /> 新章
           </Button>
@@ -173,6 +173,7 @@ export function ChapterNavRail({
                   type="button"
                   size="icon-xs"
                   variant="ghost"
+                  className="mr-0.5"
                   aria-label="收起章节目录"
                   onClick={onCollapse}
                 />

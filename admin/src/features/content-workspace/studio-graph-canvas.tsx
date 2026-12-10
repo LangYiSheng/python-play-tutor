@@ -355,10 +355,24 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
                   <circle className="lg-dot" cx={n.x} cy={n.y} r={NODE_RADIUS[n.kind]} />
                   {(() => {
                     const attr = treeLabelAttrs(n);
+                    const isBranch = n.depth > 0 && n.children.length > 0;
                     return (
-                      <text x={attr.x} y={attr.y} textAnchor={attr.anchor}>
-                        {n.label}
-                      </text>
+                      <>
+                        {isBranch && (
+                          <rect
+                            className="lg-tree-label-bg"
+                            aria-hidden="true"
+                            x={attr.x - n.pw + 5}
+                            y={attr.y - n.ph + 5}
+                            width={n.pw}
+                            height={n.ph}
+                            rx={5}
+                          />
+                        )}
+                        <text className="lg-tree-label" x={attr.x} y={attr.y} textAnchor={attr.anchor}>
+                          {n.label}
+                        </text>
+                      </>
                     );
                   })()}
                 </>

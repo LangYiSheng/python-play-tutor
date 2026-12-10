@@ -392,7 +392,7 @@ function FocusScriptPanel({
             {audioPage?.ready ? (
               <>
                 <span className="font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  已就绪{audioPage.seconds ? ` ${audioPage.seconds}s` : ""}
+                  已就绪{audioPage.seconds ? ` ${audioPage.seconds} 秒` : ""}
                 </span>
                 {audioPage.voice_mismatch && (
                   <Badge variant="warning" className="h-4 px-1 text-[10px]">
@@ -2220,6 +2220,18 @@ export function NarrationWorkbench({
       },
     ];
 
+    const step1NeedsPrimary =
+      !pipelineCompleted && (pipelineUntouched || untouchedCount > 0 || pendingCount > 0);
+    const step2CanRun = !audioCompleted && acceptedCount > 0 && audioState?.available !== false;
+    const step3CanRun = !insertedConfigured && !insertedActionDisabled;
+    const primaryCoreStep: "script" | "audio" | "inserted" | null = step1NeedsPrimary
+      ? "script"
+      : step2CanRun
+        ? "audio"
+        : step3CanRun
+          ? "inserted"
+          : null;
+
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
         <ErrorNotice message={error} />
@@ -2275,7 +2287,11 @@ export function NarrationWorkbench({
                   <Button
                     type="button"
                     size="xs"
-                    variant={untouchedCount === 0 ? "default" : "outline"}
+                    variant={
+                      primaryCoreStep === "script" && untouchedCount === 0
+                        ? "default"
+                        : "outline"
+                    }
                     disabled={busyNow}
                     title="一键接受全部待审讲稿"
                     onClick={() => void acceptAllDrafts()}
@@ -2323,7 +2339,8 @@ export function NarrationWorkbench({
                     type="button"
                     size="xs"
                     variant={
-                      pipelineUntouched || (!pipelineCompleted && untouchedCount > 0)
+                      primaryCoreStep === "script" &&
+                      (pipelineUntouched || (!pipelineCompleted && untouchedCount > 0))
                         ? "default"
                         : "outline"
                     }
@@ -2416,9 +2433,7 @@ export function NarrationWorkbench({
                 <Button
                   type="button"
                   size="xs"
-                  variant={
-                    !audioCompleted && acceptedCount > 0 ? "default" : "outline"
-                  }
+                  variant={primaryCoreStep === "audio" ? "default" : "outline"}
                   aria-label="生成全文配音"
                   disabled={busyNow || audioState?.available === false || acceptedCount === 0}
                   onClick={handleSynthesizeAllClick}
@@ -2462,7 +2477,13 @@ export function NarrationWorkbench({
               <Button
                 type="button"
                 size="xs"
-                variant={insertedConfigured ? "outline" : "default"}
+                variant={
+                  primaryCoreStep === "inserted"
+                    ? "default"
+                    : insertedConfigured
+                      ? "outline"
+                      : "secondary"
+                }
                 disabled={insertedActionDisabled}
                 title={insertedActionDisabled ? "课件页面就绪后即可配置随堂小测" : undefined}
                 onClick={() => {
@@ -2646,9 +2667,9 @@ export function NarrationWorkbench({
         />
 
         {/* 3-Column Bounded Editor Grid */}
-        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[196px_minmax(0,1fr)_364px] xl:grid-cols-[212px_minmax(0,1fr)_404px]">
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[204px_minmax(0,1fr)_360px] xl:grid-cols-[216px_minmax(0,1fr)_400px]">
           {/* Left: Slide Page Outline */}
-          <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-background p-2">
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-background px-2.5 py-2">
             {pageList}
           </div>
 
