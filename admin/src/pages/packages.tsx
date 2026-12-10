@@ -757,7 +757,7 @@ export function Packages({
                         当前交换目录中有 {available.data.unavailable} 个目录未通过格式或清单校验，系统已自动跳过，不影响其他可用课程包。
                       </p>
                       <p className="text-muted-foreground">
-                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出中断残留目录、版本不兼容或媒体文件缺失。当前服务端列表仅返回汇总数量，如需核对或清理请联系管理员在「平台管理台 → 课程与班级 → 课程包管理」中处理。
+                        常见原因包括缺少或损坏的 <code className="font-mono">manifest.yaml</code>、导出中断残留目录、版本不兼容或媒体文件缺失。当前服务端列表仅返回汇总数量，如需核对或清理请联系管理员在「平台管理台 → 课程与班级 → 全站课程包」中处理。
                       </p>
                     </div>
                   )}

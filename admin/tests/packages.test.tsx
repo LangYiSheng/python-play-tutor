@@ -188,6 +188,8 @@ it("does not show the unavailable cleanup button in regular teacher mode and exp
   await user.click(toggle);
   expect(screen.getByRole("button", { name: "收起详情" })).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText(/manifest\.yaml/)).toBeVisible();
+  expect(screen.getByText(/平台管理台 → 课程与班级 → 全站课程包/)).toBeVisible();
+  expect(screen.queryByText(/课程包管理/)).not.toBeInTheDocument();
 });
 
 it("renders unavailable package names and validation reasons when backend supplies detail items", async () => {

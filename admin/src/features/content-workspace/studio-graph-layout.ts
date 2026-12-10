@@ -28,6 +28,95 @@ const FONT_SIZE: Record<GraphNodeKind, number> = {
   point: 13.5,
 };
 
+export const RADIAL_BASE_FONT_PX = {
+  hub: 16,
+  chapter: 14.5,
+  section: 13.5,
+  leaf: 13.5,
+} as const;
+
+export interface RadialLabelScales {
+  hub: number;
+  chapter: number;
+  section: number;
+  leaf: number;
+  focus: number;
+}
+
+const RADIAL_MIN_SCREEN_PX = {
+  hub: 13.5,
+  chapter: 12.2,
+  section: 11,
+  leaf: 10.6,
+  focus: 12,
+} as const;
+
+const RADIAL_MAX_BOOST = {
+  hub: 1.5,
+  chapter: 1.48,
+  section: 1.4,
+  leaf: 1.38,
+  focus: 1.48,
+} as const;
+
+function clampScaleBoost(
+  renderScale: number,
+  baseFontPx: number,
+  minScreenPx: number,
+  maxBoost: number,
+): number {
+  const safeScale = Number.isFinite(renderScale) && renderScale > 0 ? renderScale : 1;
+  if (safeScale >= 1) return 1;
+  const needed = minScreenPx / (baseFontPx * safeScale);
+  const clamped = Math.max(1, Math.min(maxBoost, needed));
+  return Math.round(clamped * 1000) / 1000;
+}
+
+/**
+ * Compute scale-compensated label multipliers for radial view so outer leaf
+ * and inner chapter labels stay legible under zoomed-out fit (e.g. 1280×800)
+ * while staying within safe overlap bounds.
+ */
+export function computeRadialLabelScales(renderScale: number): RadialLabelScales {
+  const leaf = clampScaleBoost(
+    renderScale,
+    RADIAL_BASE_FONT_PX.leaf,
+    RADIAL_MIN_SCREEN_PX.leaf,
+    RADIAL_MAX_BOOST.leaf,
+  );
+  const focus = Math.max(
+    leaf,
+    clampScaleBoost(
+      renderScale,
+      RADIAL_BASE_FONT_PX.leaf,
+      RADIAL_MIN_SCREEN_PX.focus,
+      RADIAL_MAX_BOOST.focus,
+    ),
+  );
+  return {
+    hub: clampScaleBoost(
+      renderScale,
+      RADIAL_BASE_FONT_PX.hub,
+      RADIAL_MIN_SCREEN_PX.hub,
+      RADIAL_MAX_BOOST.hub,
+    ),
+    chapter: clampScaleBoost(
+      renderScale,
+      RADIAL_BASE_FONT_PX.chapter,
+      RADIAL_MIN_SCREEN_PX.chapter,
+      RADIAL_MAX_BOOST.chapter,
+    ),
+    section: clampScaleBoost(
+      renderScale,
+      RADIAL_BASE_FONT_PX.section,
+      RADIAL_MIN_SCREEN_PX.section,
+      RADIAL_MAX_BOOST.section,
+    ),
+    leaf,
+    focus,
+  };
+}
+
 export interface GNode {
   id: string;
   kind: GraphNodeKind;
@@ -344,7 +433,7 @@ function settleParents(n: GNode, key: "angle" | "y") {
 }
 
 function relaxHorizontalPills(items: GNode[]) {
-  for (let iter = 0; iter < 18; iter++) {
+  for (let iter = 0; iter < 22; iter++) {
     let moved = false;
     for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
@@ -352,8 +441,8 @@ function relaxHorizontalPills(items: GNode[]) {
         const b = items[j];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const needX = (a.pw + b.pw) / 2 + 12;
-        const needY = (a.ph + b.ph) / 2 + 8;
+        const needX = (a.pw + b.pw) / 2 + 16;
+        const needY = (a.ph + b.ph) / 2 + 12;
         const ax = Math.abs(dx);
         const ay = Math.abs(dy);
         if (ax < needX && ay < needY) {
@@ -405,7 +494,7 @@ function leafPillBounds(n: GNode): { cx: number; cy: number; hw: number; hh: num
 }
 
 function relaxRadialLeafPills(leaves: GNode[]) {
-  for (let iter = 0; iter < 24; iter++) {
+  for (let iter = 0; iter < 30; iter++) {
     let moved = false;
     for (let i = 0; i < leaves.length; i++) {
       for (let j = i + 1; j < leaves.length; j++) {
@@ -415,8 +504,8 @@ function relaxRadialLeafPills(leaves: GNode[]) {
         const bb = leafPillBounds(b);
         const dx = bb.cx - ba.cx;
         const dy = bb.cy - ba.cy;
-        const needX = ba.hw + bb.hw + 8;
-        const needY = ba.hh + bb.hh + 5;
+        const needX = ba.hw + bb.hw + 12;
+        const needY = ba.hh + bb.hh + 9;
         const ax = Math.abs(dx);
         const ay = Math.abs(dy);
         if (ax < needX && ay < needY) {
@@ -451,35 +540,35 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
   if (mode === "radial") {
     for (const n of nodes) {
       if (n.depth === 0) {
-        n.pw = Math.max(132, Math.min(440, measureChars(n.shortLabel, 15.5) + 44));
-        n.ph = 42;
+        n.pw = Math.max(132, Math.min(360, measureChars(n.shortLabel, RADIAL_BASE_FONT_PX.hub) + 40));
+        n.ph = 44;
       } else if (n.kind === "chapter") {
-        n.pw = Math.max(88, measureChars(n.shortLabel, 13.5) + 34);
-        n.ph = 30;
+        n.pw = Math.max(92, measureChars(n.shortLabel, RADIAL_BASE_FONT_PX.chapter) + 34);
+        n.ph = 32;
       } else if (n.kind === "section") {
-        n.pw = Math.max(96, measureChars(n.shortLabel, 12.5) + 36);
-        n.ph = 27;
+        n.pw = Math.max(96, measureChars(n.shortLabel, RADIAL_BASE_FONT_PX.section) + 36);
+        n.ph = 28;
       } else {
-        n.pw = Math.max(66, measureChars(n.shortLabel, 12) + 22);
-        n.ph = 21;
+        n.pw = Math.max(72, measureChars(n.shortLabel, RADIAL_BASE_FONT_PX.leaf) + 24);
+        n.ph = 23;
       }
     }
 
     const sectionsCount = nodes.filter((n) => n.kind === "section" && n.depth > 0).length;
-    const minLeafArc = span >= 30 ? 44 : 34;
+    const minLeafArc = span >= 36 ? 38 : span >= 20 ? 32 : 28;
     const radius = [0];
     if (maxDepth >= 3) {
-      const r1 = Math.max(132, top.pw / 2 + 86);
-      const r2 = Math.max(r1 + 168, (sectionsCount * 96) / (2 * Math.PI));
-      const r3 = Math.max(r2 + 168, (span * minLeafArc) / (2 * Math.PI));
+      const r1 = Math.max(118, top.pw / 2 + 52);
+      const r2 = Math.max(r1 + 116, (sectionsCount * 82) / (2 * Math.PI));
+      const r3 = Math.max(r2 + 118, (span * minLeafArc) / (2 * Math.PI));
       radius.push(r1, r2, r3);
-      for (let d = 4; d <= maxDepth; d++) radius.push(radius[d - 1] + 140);
+      for (let d = 4; d <= maxDepth; d++) radius.push(radius[d - 1] + 116);
     } else if (maxDepth === 2) {
-      const r1 = Math.max(176, top.pw / 2 + 112, (sectionsCount * 92) / (2 * Math.PI));
-      const r2 = Math.max(r1 + 172, (span * minLeafArc) / (2 * Math.PI));
+      const r1 = Math.max(142, top.pw / 2 + 64, (sectionsCount * 82) / (2 * Math.PI));
+      const r2 = Math.max(r1 + 126, (span * minLeafArc) / (2 * Math.PI));
       radius.push(r1, r2);
     } else {
-      radius.push(Math.max(176, top.pw / 2 + 114, (span * minLeafArc) / (2 * Math.PI)));
+      radius.push(Math.max(148, top.pw / 2 + 70, (span * minLeafArc) / (2 * Math.PI)));
     }
 
     for (const [leaf, slot] of slots) leaf.angle = (slot / span) * Math.PI * 2;
@@ -516,18 +605,18 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
 
     for (const n of nodes) {
       if (n.depth === 0 || n.children.length) {
-        minX = Math.min(minX, n.x - n.pw / 2 - 8);
-        maxX = Math.max(maxX, n.x + n.pw / 2 + 8);
-        minY = Math.min(minY, n.y - n.ph / 2 - 8);
-        maxY = Math.max(maxY, n.y + n.ph / 2 + 8);
+        minX = Math.min(minX, n.x - n.pw / 2 - 12);
+        maxX = Math.max(maxX, n.x + n.pw / 2 + 12);
+        minY = Math.min(minY, n.y - n.ph / 2 - 10);
+        maxY = Math.max(maxY, n.y + n.ph / 2 + 10);
         continue;
       }
       const rad = (n.rot * Math.PI) / 180;
       const dir = n.flip ? -1 : 1;
       const tipX = n.x + dir * (9 + n.pw) * Math.cos(rad);
       const tipY = n.y + dir * (9 + n.pw) * Math.sin(rad);
-      const halfH = n.ph / 2 + 4;
-      const padX = Math.abs(halfH * Math.sin(rad)) + 12;
+      const halfH = n.ph / 2 + 5;
+      const padX = Math.abs(halfH * Math.sin(rad)) + 16;
       const padY = Math.abs(halfH * Math.cos(rad)) + 12;
       minX = Math.min(minX, n.x - padX, tipX - padX);
       maxX = Math.max(maxX, n.x + padX, tipX + padX);
@@ -535,10 +624,10 @@ export function computeGraphLayout(top: GNode | null, mode: GraphVisualMode): Gr
       maxY = Math.max(maxY, n.y + padY, tipY + padY);
     }
 
-    minX -= 48;
-    maxX += 48;
-    minY -= 44;
-    maxY += 88;
+    minX -= 64;
+    maxX += 64;
+    minY -= 28;
+    maxY += 56;
     return { width: maxX - minX, height: maxY - minY, minX, minY, ring, orbits: radius, nodes };
   }
 

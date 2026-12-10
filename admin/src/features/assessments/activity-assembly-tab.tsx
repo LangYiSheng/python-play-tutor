@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { codingTypeLabels, kinds } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
 import {
@@ -1390,7 +1391,7 @@ function ActivityAssemblyInner({
                     >
                       {chapters.map((ch) => (
                         <option key={ch.id} value={String(ch.id)}>
-                          第 {ch.order_index} 章 · {ch.title}
+                          {formatChapterLabel(ch.title, ch.order_index, " · ")}
                         </option>
                       ))}
                     </SelectField>
@@ -2128,7 +2129,7 @@ function ActivityAssemblyInner({
                             : "题库校验未通过"}
                     </Badge>
                     <span className="text-xs text-muted-foreground">
-                      {activeChapter ? `第 ${activeChapter.order_index} 章 · ${activeChapter.title}` : ""} ·{" "}
+                      {activeChapter ? formatChapterLabel(activeChapter.title, activeChapter.order_index, " · ") : ""} ·{" "}
                       {effectiveTitle}
                     </span>
                     <div className="ml-auto flex items-center gap-2">

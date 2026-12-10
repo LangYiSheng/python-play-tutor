@@ -86,6 +86,8 @@ export interface ChapterPrepSummary {
   warningCount: number;
   todos: ChapterPrepTodoItem[];
   stages: ChapterPrepStage[];
+  releaseReady: boolean;
+  releaseTodo: ChapterPrepTodoItem | null;
   deckCount: number;
   practiceCount: number;
   assessmentCount: number;
@@ -132,7 +134,8 @@ function detectThresholdTierLabel(
 }
 
 /**
- * Compute minimal 7-step chapter readiness:
+ * Compute unified 6-step chapter content readiness (used consistently across
+ * 课程概览, 备课与章节, 章节安排, and 开放确认弹窗):
  * Stage 1 (课件准备, 4 checks):
  *   1. 导入至少 1 份 PPT / PDF 课件且就绪
  *   2. 一键梳理完成（就绪课件逐页讲稿全部接受）
@@ -141,8 +144,10 @@ function detectThresholdTierLabel(
  * Stage 2 (练习与测验, 2 checks):
  *   5. 至少 1 个已发布练习
  *   6. 至少 1 个已发布章末测验
- * Stage 3 (开放安排, 1 check):
- *   7. 参考班已开放或已定时开放本章
+ *
+ * Stage 3 (开放安排) is tracked independently via `releaseReady` / `releaseTodo`
+ * and `stages[2]` so classroom release status never skews chapter prep percent
+ * or triggers contradictory "missing release" blockers when opening a chapter.
  */
 export function computeChapterPrepSummary({
   chapter,
@@ -409,10 +414,11 @@ export function computeChapterPrepSummary({
     (pt) => pt.question_count === 0,
   ).length;
 
-  // Stage 3: 开放安排 (1 check — 需要被开放或定时)
-  let check7ReleaseReady = false;
+  // Stage 3: 开放安排（班级维度状态，独立于 6 项备课完成度分母与缺项列表）
+  let releaseReady = false;
+  let releaseTodo: ChapterPrepTodoItem | null = null;
   if (activeClassrooms.length === 0) {
-    todos.push({
+    releaseTodo = {
       key: "release-no-class",
       stage: 3,
       level: "warn",
@@ -420,7 +426,7 @@ export function computeChapterPrepSummary({
       sub: "创建班级后，在章节安排中开放或定时开放本章",
       actionKind: "open_release",
       actionLabel: "去章节安排",
-    });
+    };
   } else if (releasesLoaded) {
     const targetRoom = refClassroom ?? activeClassrooms[0] ?? null;
     if (targetRoom) {
@@ -428,9 +434,9 @@ export function computeChapterPrepSummary({
       const rel = list.find((r) => r.chapter_id === chapter.id);
       const state = chapterReleaseState(rel);
       const opened = state === "published" || state === "scheduled";
-      check7ReleaseReady = opened;
+      releaseReady = opened;
       if (!opened) {
-        todos.push({
+        releaseTodo = {
           key: `release-${targetRoom.id}`,
           stage: 3,
           level: "warn",
@@ -441,13 +447,13 @@ export function computeChapterPrepSummary({
               : "备课就绪后请在章节安排中立即开放或定时开放本章",
           actionKind: "open_release",
           actionLabel: "去开放 / 定时",
-        });
+        };
       }
     }
   }
 
-  const stageDefs: {
-    key: 1 | 2 | 3;
+  const prepStageDefs: {
+    key: 1 | 2;
     label: string;
     checks: boolean[];
   }[] = [
@@ -466,11 +472,6 @@ export function computeChapterPrepSummary({
       label: "练习与测验",
       checks: [check5PracticeReady, check6AssessmentReady],
     },
-    {
-      key: 3,
-      label: "开放安排",
-      checks: [check7ReleaseReady],
-    },
   ];
 
   const levelOrder: Record<PrepTodoLevel, number> = {
@@ -482,24 +483,34 @@ export function computeChapterPrepSummary({
     (a, b) => levelOrder[a.level] - levelOrder[b.level] || a.stage - b.stage,
   );
 
-  const stages: ChapterPrepStage[] = stageDefs.map((s) => {
-    const passed = s.checks.filter(Boolean).length;
-    const todoCount = todos.filter(
-      (t) => t.stage === s.key && t.level !== "info",
-    ).length;
-    return {
-      key: s.key,
-      label: s.label,
-      passed,
-      total: s.checks.length,
-      todoCount,
-      done: passed === s.checks.length,
-    };
-  });
+  const stages: ChapterPrepStage[] = [
+    ...prepStageDefs.map((s) => {
+      const passed = s.checks.filter(Boolean).length;
+      const todoCount = todos.filter(
+        (t) => t.stage === s.key && t.level !== "info",
+      ).length;
+      return {
+        key: s.key,
+        label: s.label,
+        passed,
+        total: s.checks.length,
+        todoCount,
+        done: passed === s.checks.length,
+      };
+    }),
+    {
+      key: 3,
+      label: "开放安排",
+      passed: releaseReady ? 1 : 0,
+      total: 1,
+      todoCount: releaseTodo ? 1 : 0,
+      done: releaseReady,
+    },
+  ];
 
-  const allChecks = stageDefs.flatMap((s) => s.checks);
-  const doneCount = allChecks.filter(Boolean).length;
-  const totalCount = allChecks.length;
+  const prepChecks = prepStageDefs.flatMap((s) => s.checks);
+  const doneCount = prepChecks.filter(Boolean).length;
+  const totalCount = prepChecks.length;
   const percent =
     totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
   const todoCount = todos.filter((t) => t.level !== "info").length;
@@ -512,6 +523,8 @@ export function computeChapterPrepSummary({
     warningCount: todoCount,
     todos,
     stages,
+    releaseReady,
+    releaseTodo,
     deckCount: decks.length,
     practiceCount: practices.length,
     assessmentCount: assessments.length,

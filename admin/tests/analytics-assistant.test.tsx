@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
+import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import type { AssistantStatsReport } from "@/features/analytics/assistant/types";
 
 afterEach(() => {
@@ -670,5 +671,218 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     // Switching classroom scope automatically closes open Sheet
     rerender(<AssistantStatsPage courseId={9} scope={{ kind: "room", id: 2 }} />);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("enforces compact column widths, clamps long location/question cells, and renders Markdown Python replies in Sheet", async () => {
+    const longMaterial =
+      "第 02 章 Python 程序设计与变量命名规范进阶综合讲义（2026秋季修订版）";
+    const longQuestionTitle = "变量命名与切片右端点边界条件综合练习题";
+    const longStudentQuestion =
+      "老师，为什么我在循环里用切片截取列表元素的时候，最后一位总是取不到，而且改成负步长之后顺序全反过来了，这里边界到底是怎么算的？";
+    const markdownReply = [
+      "### 切片边界规则",
+      "",
+      "在 Python 中，**切片**遵循左闭右开规则，比如 `s[a:b]` 包含 `a` 但不含 `b`。",
+      "",
+      "```python",
+      'name = "Python"',
+      "print(name[0:2])  # 输出 Py",
+      "print(name[::-1]) # 倒序输出",
+      "```",
+      "",
+      "- 省略起点默认从 `0` 开始",
+      "- 负步长会从右向左遍历",
+    ].join("\n");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const base = makeBase(url);
+        const p = new URL(url, location.origin).searchParams;
+        if (p.get("view") === "messages") {
+          base.messages = {
+            total: 1,
+            page: 1,
+            size: 10,
+            items: [
+              {
+                ...base.messages!.items[0]!,
+                material_title: longMaterial,
+                question_title: longQuestionTitle,
+                content: longStudentQuestion,
+                reply: markdownReply,
+                reply_status: "complete",
+              },
+            ],
+          };
+        }
+        return Response.json(base);
+      }),
+    );
+
+    const onOpenCoursewarePage = vi.fn();
+    const user = userEvent.setup();
+    history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=messages");
+    render(
+      <AssistantStatsPage
+        courseId={9}
+        scope={{ kind: "active" }}
+        onOpenCoursewarePage={onOpenCoursewarePage}
+      />,
+    );
+
+    const table = await screen.findByRole("table");
+    expect(table.className).toContain("table-fixed");
+    expect(table.className).toContain("min-w-[830px]");
+
+    const cols = Array.from(table.querySelectorAll("colgroup col"));
+    expect(cols.map((c) => c.className)).toEqual([
+      "w-[124px]",
+      "w-[144px]",
+      "w-[220px]",
+      "min-w-[260px]",
+      "w-[78px]",
+    ]);
+
+    const sceneHead = screen.getByRole("columnheader", { name: "场景与位置" });
+    expect(sceneHead.className).toContain("w-[220px]");
+    expect(sceneHead.className).toContain("max-w-[240px]");
+
+    const questionHead = screen.getByRole("columnheader", { name: "提问原文" });
+    expect(questionHead.className).toContain("min-w-[260px]");
+
+    const actionHead = screen.getByRole("columnheader", { name: "操作" });
+    expect(actionHead.className).toContain("w-[78px]");
+
+    const fullLocation = `${longMaterial} · ${longQuestionTitle}`;
+    const locationNode = screen.getByText(fullLocation);
+    expect(locationNode).toHaveAttribute("title", fullLocation);
+    expect(locationNode.className).toContain("line-clamp-2");
+    expect(locationNode.className).toContain("break-words");
+    expect(locationNode.closest("td")?.className).toContain("whitespace-normal");
+    expect(locationNode.closest("td")?.className).toContain("max-w-[240px]");
+
+    const previewSpan = screen.getByText(longStudentQuestion);
+    expect(previewSpan.className).toContain("line-clamp-3");
+    expect(previewSpan.className).toContain("break-words");
+
+    const viewBtn = screen.getByRole("button", { name: "查看回复" });
+    expect(viewBtn).toHaveTextContent("查看");
+
+    // Clicking nested courseware page button triggers page navigation without opening Sheet
+    await user.click(screen.getByRole("button", { name: /第 4 页/ }));
+    expect(onOpenCoursewarePage).toHaveBeenCalledWith(5, 4);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Clicking the table row itself opens the Sheet drawer with formatted Markdown reply
+    const bodyRow = table.querySelector("tbody tr")!;
+    await user.click(bodyRow.querySelector("td")!);
+    const dialog = await screen.findByRole("dialog");
+
+    const mdRoot = dialog.querySelector('[data-slot="reply-markdown"]') as HTMLElement;
+    expect(mdRoot).not.toBeNull();
+    expect(within(mdRoot).getByRole("heading", { name: "切片边界规则" })).toBeVisible();
+    expect(mdRoot.querySelector("strong")?.textContent).toBe("切片");
+    expect(Array.from(mdRoot.querySelectorAll("p code")).map((el) => el.textContent)).toEqual([
+      "s[a:b]",
+      "a",
+      "b",
+    ]);
+    expect(mdRoot.querySelector('[data-slot="code-language"]')?.textContent).toBe("python");
+    const pre = mdRoot.querySelector("pre")!;
+    expect(pre.className).toContain("overflow-x-auto");
+    expect(pre.textContent).toContain('name = "Python"');
+    expect(pre.textContent).toContain("print(name[0:2])");
+    expect(mdRoot.querySelectorAll("ul li")).toHaveLength(2);
+    expect(mdRoot.textContent).not.toContain("**切片**");
+    expect(mdRoot.textContent).not.toContain("```python");
+  });
+});
+
+describe("ReplyMarkdown safe rendering", () => {
+  it("renders paragraphs, headings, lists, inline code/bold, Python code fences, and preserves Python identifiers", () => {
+    const content = [
+      "## 核心思路",
+      "",
+      "第一段第一行",
+      "第一段第二行，包含 **使用 `range()` 函数** 与 `__init__` 以及 2 ** 3 + 4 ** 5。",
+      "",
+      "1. 先写循环骨架：",
+      "```python",
+      "for i in range(3):",
+      "    print(i)",
+      "```",
+      "2. 再核对 `a ** 2` 的结果。",
+      "",
+      "- 检查缩进",
+      "- 检查边界",
+      "",
+      "```python",
+      "# 未闭合代码块也应安全渲染",
+      "x = 42",
+    ].join("\n");
+
+    const { container } = render(<ReplyMarkdown content={content} />);
+    const root = container.querySelector('[data-slot="reply-markdown"]') as HTMLElement;
+    expect(root).not.toBeNull();
+
+    // Compact heading
+    expect(screen.getByRole("heading", { level: 3, name: "核心思路" })).toBeVisible();
+
+    // Paragraph with hard line break, nested bold+code, intact Python dunder & exponent spaces
+    const firstPara = root.querySelector("p")!;
+    expect(firstPara.querySelector("br")).not.toBeNull();
+    const strong = firstPara.querySelector("strong")!;
+    expect(strong.textContent).toBe("使用 range() 函数");
+    expect(strong.querySelector("code")?.textContent).toBe("range()");
+    expect(firstPara.textContent).toContain("__init__");
+    expect(firstPara.textContent).toContain("2 ** 3 + 4 ** 5");
+
+    // Ordered lists preserve numbering across intervening code fence
+    const orderedLists = root.querySelectorAll("ol");
+    expect(orderedLists).toHaveLength(2);
+    expect(orderedLists[0]).not.toHaveAttribute("start");
+    expect(orderedLists[1]).toHaveAttribute("start", "2");
+    expect(orderedLists[1]?.querySelector("code")?.textContent).toBe("a ** 2");
+
+    // Unordered list
+    expect(Array.from(root.querySelectorAll("ul li")).map((el) => el.textContent)).toEqual([
+      "检查缩进",
+      "检查边界",
+    ]);
+
+    // Fenced code blocks (closed & unclosed) preserve indentation and language labels
+    const codeBlocks = root.querySelectorAll('[data-slot="code-block"]');
+    expect(codeBlocks).toHaveLength(2);
+    expect(codeBlocks[0]?.querySelector('[data-slot="code-language"]')?.textContent).toBe(
+      "python",
+    );
+    expect(codeBlocks[0]?.querySelector("pre code")?.textContent).toBe(
+      "for i in range(3):\n    print(i)",
+    );
+    expect(codeBlocks[1]?.querySelector("pre code")?.textContent).toBe(
+      "# 未闭合代码块也应安全渲染\nx = 42",
+    );
+  });
+
+  it("escapes HTML and XSS payloads without creating script, img, or anchor nodes", () => {
+    const xssPayload = [
+      '<script>alert("xss")</script>',
+      '<img src=x onerror="alert(1)" />',
+      "**[点击执行](javascript:alert(1))**",
+      "",
+      "```<script>alert(2)</script>",
+      'print("<iframe src=javascript:alert(3)></iframe>")',
+      "```",
+    ].join("\n");
+
+    const { container } = render(<ReplyMarkdown content={xssPayload} />);
+    expect(container.querySelectorAll("script, img, iframe, a")).toHaveLength(0);
+    expect(container.textContent).toContain('<script>alert("xss")</script>');
+    expect(container.textContent).toContain('<img src=x onerror="alert(1)" />');
+    expect(container.textContent).toContain("[点击执行](javascript:alert(1))");
+    expect(container.textContent).toContain(
+      'print("<iframe src=javascript:alert(3)></iframe>")',
+    );
   });
 });

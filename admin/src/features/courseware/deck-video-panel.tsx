@@ -485,6 +485,34 @@ export function DeckVideoStage({
   const inVideo = Boolean(pageBookmark);
   const pageTitle = page.digest?.title || page.title || `第 ${page.page_no} 页`;
   const scriptExcerpt = (page.narration?.text ?? "").trim();
+  const [subtitleExpanded, setSubtitleExpanded] = useState(false);
+  const [subtitleTruncated, setSubtitleTruncated] = useState(false);
+  const subtitleRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    setSubtitleExpanded(false);
+  }, [page.page_no]);
+
+  useEffect(() => {
+    if (!inVideo || !video.includeSubtitles || !scriptExcerpt) {
+      setSubtitleTruncated(false);
+      return;
+    }
+    const el = subtitleRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (subtitleExpanded) return;
+      const measuredOverflow = el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1;
+      setSubtitleTruncated(
+        measuredOverflow || (el.clientHeight === 0 && scriptExcerpt.length > 56),
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [inVideo, video.includeSubtitles, scriptExcerpt, subtitleExpanded]);
 
   return (
     <div className="flex min-w-0 flex-col gap-2 lg:h-full lg:min-h-0 lg:overflow-hidden">
@@ -604,12 +632,30 @@ export function DeckVideoStage({
                     这一页讲稿尚未接受或尚未配音，合成视频时暂不会收录本页。
                   </p>
                 ) : video.includeSubtitles && scriptExcerpt ? (
-                  <p
-                    aria-label="字幕叠加预览"
-                    className="line-clamp-2 max-w-[92%] rounded-md bg-black/75 px-3.5 py-2 text-center text-xs leading-relaxed text-white shadow-sm ring-1 ring-white/15 backdrop-blur-[2px]"
-                  >
-                    {scriptExcerpt}
-                  </p>
+                  <div className="pointer-events-auto flex max-w-[92%] flex-col items-center rounded-md bg-black/80 px-3.5 py-2 text-center shadow-sm ring-1 ring-white/15 backdrop-blur-[2px]">
+                    <p
+                      ref={subtitleRef}
+                      aria-label="字幕叠加预览"
+                      className={cn(
+                        "w-full text-xs leading-5 text-white",
+                        subtitleExpanded
+                          ? "max-h-32 overflow-y-auto pr-1 whitespace-pre-wrap [scrollbar-width:thin]"
+                          : "line-clamp-2 overflow-hidden",
+                      )}
+                    >
+                      {scriptExcerpt}
+                    </p>
+                    {(subtitleTruncated || subtitleExpanded) && (
+                      <button
+                        type="button"
+                        aria-expanded={subtitleExpanded}
+                        onClick={() => setSubtitleExpanded((prev) => !prev)}
+                        className="mt-1 inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+                      >
+                        {subtitleExpanded ? "收起" : "展开全文"}
+                      </button>
+                    )}
+                  </div>
                 ) : !video.includeSubtitles ? (
                   <span className="rounded bg-black/60 px-2.5 py-1 text-[11px] text-slate-200 ring-1 ring-white/10">
                     已关闭硬字幕叠加
@@ -625,21 +671,13 @@ export function DeckVideoStage({
                 variant="secondary"
                 onClick={onListenAll}
               >
-                <Headphones /> 连播试听
+                <Headphones /> 试听连播
               </Button>
-              <Button
-                type="button"
-                size="xs"
-                disabled={
-                  video.playablePages === 0 ||
-                  !video.ffmpegAvailable ||
-                  video.videoState === "running" ||
-                  Boolean(video.busyAction)
-                }
-                onClick={() => void video.triggerExport(false)}
-              >
-                <Film /> 立即合成 MP4
-              </Button>
+              <span className="text-[11px] text-slate-400">
+                {video.videoState === "running"
+                  ? "视频正在后台合成，可在右侧查看进度"
+                  : "确认右侧字幕设置后即可合成 MP4"}
+              </span>
             </div>
           </div>
         )}

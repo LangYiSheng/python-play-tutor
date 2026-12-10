@@ -6,6 +6,8 @@ import {
   LayoutList,
   ListTodo,
   Orbit,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Sparkles,
   X,
@@ -47,6 +49,11 @@ type ViewMode = "tree" | "radial" | "list";
 type SideOverlay = "review" | "tasks" | null;
 
 const VIEW_STORAGE_KEY = "courseStudio.graphView";
+const NARROW_INSPECTOR_MAX_WIDTH = 1366;
+
+function isNarrowGraphViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth <= NARROW_INSPECTOR_MAX_WIDTH;
+}
 
 function readInitialView(): ViewMode {
   if (new URLSearchParams(location.search).get("view") === "list") return "list";
@@ -66,6 +73,7 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
   const [scope, setScope] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string>("");
   const [overlay, setOverlay] = useState<SideOverlay>(initialReview ? "review" : null);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(isNarrowGraphViewport);
   const [reviewScope, setReviewScope] = useState(initialReview);
   const [bookmarkNotice, setBookmarkNotice] = useState("");
   const [revision, setRevision] = useState(0);
@@ -78,7 +86,33 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
   const [exportingGraph, setExportingGraph] = useState(false);
 
   const panelRef = useRef<HTMLElement>(null);
+  const inspectorManualRef = useRef(false);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(`(max-width: ${NARROW_INSPECTOR_MAX_WIDTH}px)`);
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      if (!inspectorManualRef.current && !selectedIdRef.current) {
+        setInspectorCollapsed(event.matches);
+      }
+    };
+    mq.addEventListener?.("change", handleMediaChange);
+    return () => mq.removeEventListener?.("change", handleMediaChange);
+  }, []);
+
+  const collapseInspector = useCallback(() => {
+    inspectorManualRef.current = true;
+    setInspectorCollapsed(true);
+  }, []);
+
+  const expandInspector = useCallback(() => {
+    inspectorManualRef.current = true;
+    setOverlay(null);
+    setInspectorCollapsed(false);
+  }, []);
 
   const endpoint = (suffix: string) => scoped("/teacher/course-graph" + suffix, courseId);
   const catalog = useGraphData<GraphData>(endpoint(""), revision);
@@ -239,11 +273,11 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
     }
   }
 
-  const showSidePanel = viewMode !== "list" || overlay !== null;
+  const showSidePanel = overlay !== null || (viewMode !== "list" && !inspectorCollapsed);
   const bodyClass =
     viewMode === "list"
       ? `lg-body lg-list-mode${overlay ? " lg-list-with-panel" : ""}`
-      : "lg-body";
+      : `lg-body${showSidePanel ? "" : " lg-panel-collapsed"}`;
 
   return (
     <>
@@ -405,9 +439,28 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
               root={treeRoot}
               mode={viewMode}
               selectedId={selectedId}
+              topRightAction={
+                !showSidePanel ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="lg-panel-expand-btn"
+                    aria-label="展开详情"
+                    onClick={expandInspector}
+                  >
+                    <PanelRightOpen /> 展开详情
+                  </Button>
+                ) : undefined
+              }
               onSelect={(node) => {
                 setOverlay(null);
-                setSelectedId((prev) => (prev === node.id ? "" : node.id));
+                if (inspectorCollapsed) {
+                  setInspectorCollapsed(false);
+                  setSelectedId(node.id);
+                } else {
+                  setSelectedId((prev) => (prev === node.id ? "" : node.id));
+                }
                 panelRef.current?.scrollTo?.(0, 0);
               }}
             />
@@ -456,23 +509,38 @@ function GraphPage({ courseId, initialReview }: GraphProps) {
                   )}
                 </>
               ) : (
-                <StudioGraphInspector
-                  courseId={courseId}
-                  courseTitle={courseTitle}
-                  overview={overview?.data ?? null}
-                  selected={selectedNode}
-                  extractingChapterId={extractingChapterId}
-                  onSelectNode={(node) => setSelectedId(node.id)}
-                  onSelectChapterScope={(cid) => {
-                    setScope(String(cid));
-                    setSelectedId("");
-                  }}
-                  onAddPoint={(cid) => setAction({ kind: "point", mode: "create", chapterId: cid })}
-                  onEditPoint={(pid) => setAction({ kind: "point", mode: "edit", id: pid })}
-                  onDeletePoint={(pt) => setDeletingPoint(pt)}
-                  onExtractChapter={(cid) => void extractForChapter(cid)}
-                  onOpenMaterial={(mid, pageNo) => setAction({ kind: "material", mode: "narration", id: mid, pageNo })}
-                />
+                <>
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <strong className="text-sm">{selectedNode ? "节点详情" : "图谱概览"}</strong>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      aria-label="收起详情"
+                      title="收起右侧面板以扩大画布"
+                      onClick={collapseInspector}
+                    >
+                      <PanelRightClose /> 收起
+                    </Button>
+                  </div>
+                  <StudioGraphInspector
+                    courseId={courseId}
+                    courseTitle={courseTitle}
+                    overview={overview?.data ?? null}
+                    selected={selectedNode}
+                    extractingChapterId={extractingChapterId}
+                    onSelectNode={(node) => setSelectedId(node.id)}
+                    onSelectChapterScope={(cid) => {
+                      setScope(String(cid));
+                      setSelectedId("");
+                    }}
+                    onAddPoint={(cid) => setAction({ kind: "point", mode: "create", chapterId: cid })}
+                    onEditPoint={(pid) => setAction({ kind: "point", mode: "edit", id: pid })}
+                    onDeletePoint={(pt) => setDeletingPoint(pt)}
+                    onExtractChapter={(cid) => void extractForChapter(cid)}
+                    onOpenMaterial={(mid, pageNo) => setAction({ kind: "material", mode: "narration", id: mid, pageNo })}
+                  />
+                </>
               )}
             </aside>
           )}

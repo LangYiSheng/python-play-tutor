@@ -5,6 +5,8 @@ import { StudioGraphCanvas } from "@/features/content-workspace/studio-graph-can
 import {
   buildKnowledgeTree,
   computeGraphLayout,
+  computeRadialLabelScales,
+  RADIAL_BASE_FONT_PX,
 } from "@/features/content-workspace/studio-graph-layout";
 import {
   hasActiveCourseGraphTasks,
@@ -163,6 +165,39 @@ describe("教师课程图谱", () => {
     for (const leaf of leaves) {
       expect(Math.abs(leaf.rot)).toBeLessThanOrEqual(22);
     }
+
+    // At 1280×800 (canvas ~1160×670 after collapsing right overview), scale compensation keeps labels legible (>= 10px)
+    const fitScale = Math.min(1160 / radial.width, 670 / radial.height);
+    expect(fitScale).toBeGreaterThan(0.55);
+    const scales = computeRadialLabelScales(fitScale);
+    expect(RADIAL_BASE_FONT_PX.leaf * scales.leaf * fitScale).toBeGreaterThanOrEqual(10);
+    expect(RADIAL_BASE_FONT_PX.chapter * scales.chapter * fitScale).toBeGreaterThanOrEqual(12);
+    expect(scales.focus).toBeGreaterThanOrEqual(scales.leaf);
+
+    // StudioGraphCanvas exposes scale-compensated radial leaf boost when fitted into 1160×670
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+    render(
+      createElement(StudioGraphCanvas, {
+        root,
+        mode: "radial",
+        selectedId: "",
+        onSelect: vi.fn(),
+      }),
+    );
+    const svg = screen.getByRole("group", { name: "PPT 知识点图谱画布" });
+    Object.defineProperty(svg, "clientWidth", { value: 1160, configurable: true });
+    Object.defineProperty(svg, "clientHeight", { value: 670, configurable: true });
+    act(() => {
+      while (rafQueue.length > 0) rafQueue.shift()?.(16);
+    });
+    expect(Number(svg.getAttribute("data-render-scale"))).toBeGreaterThan(0.55);
+    expect(Number(svg.getAttribute("data-radial-leaf-scale"))).toBeGreaterThan(1);
   });
 
   it("stops /course-graph/tasks polling when idle and aborts immediately on unmount", async () => {

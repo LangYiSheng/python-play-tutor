@@ -72,7 +72,6 @@ interface PrepExtrasSnapshot {
   key: string;
   loaded: boolean;
   materials: Material[];
-  hasVideos: boolean;
   videosByMaterialId: Map<number, CourseVideoItem>;
   materialTasksByChapter: Map<number, ChapterMaterialTask[]>;
 }
@@ -140,8 +139,7 @@ function computeChapterReadiness(
   const materialTasks = prepLoaded
     ? extras!.materialTasksByChapter.get(chapter.id)
     : undefined;
-  const videosMap =
-    prepLoaded && extras!.hasVideos ? extras!.videosByMaterialId : undefined;
+  const videosMap = prepLoaded ? extras!.videosByMaterialId : undefined;
 
   const prep: ChapterPrepSummary = computeChapterPrepSummary({
     chapter,
@@ -189,19 +187,10 @@ function computeChapterReadiness(
   if (parts.length === 0 && kpCount > 0) parts.push(`知识点 ${kpCount}`);
   const summaryText = parts.length > 0 ? parts.join(" · ") : "暂未编排内容";
 
-  const contentTodos = prep.todos.filter((t) => t.stage === 1 || t.stage === 2);
-  const stage1 = prep.stages.find((s) => s.key === 1);
-  const stage2 = prep.stages.find((s) => s.key === 2);
-  const useFullStage1 = Boolean(extras?.hasVideos || decks.length === 0);
-  const contentDone = useFullStage1
-    ? (stage1?.passed ?? 0) + (stage2?.passed ?? 0)
-    : (decks.length > 0 && decks.every((d) => d.status === "ready") ? 1 : 0) +
-      (stage2?.passed ?? 0);
-  const contentTotal = useFullStage1
-    ? (stage1?.total ?? 4) + (stage2?.total ?? 2)
-    : 3;
-  const contentPercent =
-    contentTotal > 0 ? Math.round((contentDone / contentTotal) * 100) : 0;
+  const contentTodos = prep.todos;
+  const contentDone = prep.doneCount;
+  const contentTotal = prep.totalCount;
+  const contentPercent = prep.percent;
   const isContentReady =
     prepLoaded && contentTodos.length === 0 && contentDone === contentTotal;
 
@@ -265,7 +254,6 @@ export function Teaching({
     key: "",
     loaded: false,
     materials: [],
-    hasVideos: false,
     videosByMaterialId: new Map(),
     materialTasksByChapter: new Map(),
   });
@@ -292,12 +280,12 @@ export function Teaching({
 
       const materials =
         matRes.status === "fulfilled" ? normalizeMaterials(matRes.value) : [];
-      const hasVideos =
+      const videosByMaterialId = new Map<number, CourseVideoItem>();
+      if (
         videosRes.status === "fulfilled" &&
         Boolean(videosRes.value) &&
-        Array.isArray(videosRes.value.items);
-      const videosByMaterialId = new Map<number, CourseVideoItem>();
-      if (hasVideos && videosRes.status === "fulfilled") {
+        Array.isArray(videosRes.value.items)
+      ) {
         for (const item of videosRes.value.items) {
           videosByMaterialId.set(item.material_id, item);
         }
@@ -333,7 +321,6 @@ export function Teaching({
         key: prepScopeKey,
         loaded: true,
         materials,
-        hasVideos,
         videosByMaterialId,
         materialTasksByChapter,
       });
@@ -682,7 +669,9 @@ export function Teaching({
               </DialogTitle>
               <DialogDescription>
                 「{confirmingOpen?.chapter.title}」当前备课完成度{" "}
-                {confirmingOpen?.readiness.contentPercent ?? 0}%，仍有{" "}
+                {confirmingOpen?.readiness.contentPercent ?? 0}%（
+                {confirmingOpen?.readiness.contentDone ?? 0}/
+                {confirmingOpen?.readiness.contentTotal ?? 0}），仍有{" "}
                 {confirmingOpen?.readiness.contentTodos.length ?? 0} 项内容未备齐。立即开放后，本班学生即可进入本章学习。
               </DialogDescription>
             </DialogHeader>

@@ -1,11 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ChapterStudioPage } from "../src/features/chapter-studio/chapter-studio-page";
 import { Teaching } from "../src/pages/teaching";
 import { api } from "../src/lib/api";
 import type { ChapterRelease } from "../src/lib/chapter-release";
+import { render } from "./render-with-toasts";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("schedules, confirms before opening an incomplete chapter, and pauses the classroom chapter", async () => {
   const user = userEvent.setup();
@@ -94,4 +99,132 @@ it("aligns required counts with courseware + practices and publishes ready chapt
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith("/teacher/classrooms/11/releases/1", { status: "published", opens_at: null }),
   );
+});
+
+it("displays identical prep percentages and missing items across 备课与章节, 章节安排 rows, and 开放确认弹窗", async () => {
+  const user = userEvent.setup();
+  const classrooms = [
+    { id: 11, course_id: 10, name: "计科 1 班", teacher_id: 1, join_code: "CLS11", status: "active" as const },
+  ];
+  const catalogData = {
+    id: 10,
+    name: "Python 程序设计",
+    chapters: [
+      { id: 1, title: "第一章：Python 简介", order_index: 1, owner_id: 1, boss_star_threshold: null },
+      { id: 2, title: "第二章：数据结构", order_index: 2, owner_id: 1, boss_star_threshold: null },
+    ],
+    knowledge_points: [],
+    activities: [
+      {
+        id: "p1",
+        chapter_id: 1,
+        title: "第一章练习",
+        kind: "practice" as const,
+        required: true,
+        published: true,
+        npc_key: null,
+        assistant_allowed: true,
+        knowledge_point_ids: [],
+        question_ids: ["q1"],
+        owner_id: 1,
+      },
+    ],
+    npcs: [],
+  };
+  const materialsData = [
+    { id: 101, title: "第1讲.pptx", kind: "presentation", status: "ready", chapter_ids: [1], owner_id: 1 },
+    { id: 102, title: "第2讲.pptx", kind: "presentation", status: "ready", chapter_ids: [2], owner_id: 1 },
+  ];
+  const videosData = {
+    ffmpeg_available: true,
+    chapters: [],
+    items: [
+      {
+        material_id: 101,
+        title: "第1讲.pptx",
+        kind: "presentation",
+        source_type: "narrated_deck",
+        status: "ready",
+        chapter_ids: [1],
+        total_pages: 10,
+        accepted_pages: 10,
+        playable_pages: 10,
+        inserted_exercise_count: 2,
+        estimated_seconds: 120,
+        size_bytes: 0,
+        export: null,
+        active_job: null,
+        media_url: null,
+      },
+      {
+        material_id: 102,
+        title: "第2讲.pptx",
+        kind: "presentation",
+        source_type: "narrated_deck",
+        status: "ready",
+        chapter_ids: [2],
+        total_pages: 8,
+        accepted_pages: 0,
+        playable_pages: 0,
+        inserted_exercise_count: 0,
+        estimated_seconds: 0,
+        size_bytes: 0,
+        export: null,
+        active_job: null,
+        media_url: null,
+      },
+    ],
+  };
+  const releasesData: ChapterRelease[] = [
+    { chapter_id: 1, status: "published", opens_at: null },
+  ];
+
+  const jsonResp = (data: unknown) =>
+    new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/releases")) return jsonResp(releasesData);
+    if (url.pathname.endsWith("/catalog")) return jsonResp(catalogData);
+    if (url.pathname.endsWith("/materials")) return jsonResp(materialsData);
+    if (url.pathname.endsWith("/course-studio/videos")) return jsonResp(videosData);
+    if (url.pathname.endsWith("/material-tasks")) return jsonResp({ items: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return jsonResp({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return jsonResp([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return jsonResp({ jobs: [] });
+    if (url.pathname.endsWith("/content-review/summary")) return jsonResp({ material_count: 0, question_count: 0 });
+    return jsonResp({});
+  });
+
+  // 1) 备课与章节: Chapter 1 -> 83% (only missing 测验); Chapter 2 -> 17% (5 missing items)
+  const studioView = render(
+    <ChapterStudioPage courseId={10} classrooms={classrooms} defaultClassroomId={11} />,
+  );
+  const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
+  expect(within(prepStrip).getByText("83%")).toBeVisible();
+  expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
+  const navRail = screen.getByRole("complementary", { name: "章节目录" });
+  expect(within(navRail).getByText("83%")).toBeVisible();
+  expect(within(navRail).getByText("17%")).toBeVisible();
+  studioView.unmount();
+
+  // 2) 章节安排 rows & 开放确认弹窗: exact same 83% & 17% and identical missing items
+  render(<Teaching classroomId={11} courseId={10} />);
+  expect(await screen.findByText("备课 83%")).toBeVisible();
+  expect(screen.getByText(/待补：缺测验/)).toBeVisible();
+  expect(screen.getByText("备课 17%")).toBeVisible();
+
+  const ch2Row = screen.getByText("第二章：数据结构").closest("tr") as HTMLElement;
+  await user.click(within(ch2Row).getByRole("button", { name: "立即开放" }));
+
+  const confirmDialog = await screen.findByRole("dialog", { name: /确认提前开放本章/ });
+  expect(within(confirmDialog).getByText(/当前备课完成度 17%（1\/6），仍有 5 项内容未备齐/)).toBeVisible();
+  expect(within(confirmDialog).getByText(/「第2讲\.pptx」尚未一键梳理/)).toBeVisible();
+  expect(within(confirmDialog).getByText(/「第2讲\.pptx」尚未生成配音/)).toBeVisible();
+  expect(within(confirmDialog).getByText(/本章尚未配置随堂测试/)).toBeVisible();
+  expect(within(confirmDialog).getByText(/本章尚未创建练习/)).toBeVisible();
+  expect(within(confirmDialog).getByText(/本章尚未创建测验/)).toBeVisible();
 });

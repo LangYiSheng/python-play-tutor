@@ -1630,7 +1630,9 @@ it("supports select-all, editing already-configured KPs with inserted_page_id up
 
   const recDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
   expect(recDialog.className).toContain("sm:max-w-5xl");
-  expect(within(recDialog).getByText("本地临时草稿 · 确认后落库")).toBeVisible();
+  expect(within(recDialog).getByText("确认后加入课件")).toBeVisible();
+  expect(within(recDialog).getByText(/确认后才会加入课件，取消将放弃本次选择/)).toBeVisible();
+  expect(within(recDialog).queryByText(/本地临时草稿|落库|重摇/)).not.toBeInTheDocument();
   expect(await within(recDialog).findByText("已配置原题")).toBeVisible();
   expect(within(recDialog).getByText("已配置")).toBeVisible();
 
@@ -1988,7 +1990,7 @@ it("supports global and per-KP question count controls, question deletion/replac
   expect(within(recDialog).queryByText("变量概念题C")).not.toBeInTheDocument();
 
   // Card-level reroll on KP 81 (1/1, currently q-81-a) picks from unused candidates (q-81-b or q-81-c)
-  await user.click(within(recDialog).getByRole("button", { name: "重摇知识点「变量概念」题目" }));
+  await user.click(within(recDialog).getByRole("button", { name: "为知识点「变量概念」重新选题" }));
   expect(within(recDialog).queryByText("变量概念题A")).not.toBeInTheDocument();
 
   // On KP 82 (currently 1/1 with '命名题A'): delete '命名题A' -> creates 1 empty slot; fill back or swap, then set KP 82 targetCount to 3
@@ -2028,12 +2030,12 @@ it("supports global and per-KP question count controls, question deletion/replac
   await user.clear(firstDraftTitleInput);
   await user.type(firstDraftTitleInput, "AI关键字规避题（已审）");
 
-  await user.click(within(reviewDialog).getByRole("button", { name: "采用已审题目到草稿（2）" }));
+  await user.click(within(reviewDialog).getByRole("button", { name: "加入当前方案（2）" }));
 
-  // Back in main draft workbench: reviewed AI items show 'AI 已审校 · 待入库' badge, DB still untouched!
+  // Back in main draft workbench: reviewed AI items show 'AI 已审校 · 待保存' badge, DB still untouched!
   const backToDraftDialog = await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" });
   expect(within(backToDraftDialog).getByText("AI关键字规避题（已审）")).toBeVisible();
-  expect(within(backToDraftDialog).getAllByText("AI 已审校 · 待入库")).toHaveLength(2);
+  expect(within(backToDraftDialog).getAllByText("AI 已审校 · 待保存")).toHaveLength(2);
   expect(approveBatchBody).toBeNull();
   expect(within(backToDraftDialog).getByRole("button", { name: "批量 AI 补全题目" })).toBeDisabled();
 
@@ -2112,16 +2114,16 @@ it("prefers bank questions unused on other selected cards and keeps reviewed que
   expect(card.getByText("独有候选")).toBeVisible();
   await user.click(card.getByRole("button", { name: "从题库补入「知识点81」题目" }));
   expect(card.getByText("原题81")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "全部重摇" }));
+  await user.click(screen.getByRole("button", { name: "全部重新选题" }));
   expect(card.queryByText("原题82")).toBeNull();
   await user.click(card.getByRole("button", { name: "删除题目：原题81" }));
   await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
-  await user.click(await screen.findByRole("button", { name: "采用已审题目到草稿（1）" }));
+  await user.click(await screen.findByRole("button", { name: "加入当前方案（1）" }));
   const resumed = within(screen.getByLabelText("选择知识点「知识点81」的推荐插页").closest("div.rounded-xl") as HTMLElement);
   await user.click(resumed.getByRole("button", { name: "增加知识点「知识点81」题数" }));
   await user.click(resumed.getByRole("button", { name: "从题库补入「知识点81」题目" }));
   expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
-  await user.click(resumed.getByRole("button", { name: /重摇/ }));
+  await user.click(resumed.getByRole("button", { name: /重新选题/ }));
   expect(resumed.queryByText("原题82")).toBeNull();
   expect(resumed.getAllByRole("listitem").at(-1)).toHaveTextContent("补题81");
 });
@@ -2151,11 +2153,11 @@ it("discards old review groups when the next generation fails after deselecting 
   await user.click(screen.getByRole("button", { name: /批量 AI 补全题目/ }));
   expect(await screen.findByText("本轮生成失败")).toBeVisible();
   expect(screen.queryByDisplayValue("补题81")).toBeNull();
-  expect(screen.getByRole("button", { name: /采用已审题目到草稿/ })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /审核通过并批量落库/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /加入当前方案/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /审核通过并加入课件/ })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "重新批量生成" }));
   await screen.findByDisplayValue("补题82");
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   expect(targets).toEqual([[81, 82], [82], [82]]);
   expect(approvals).toEqual([expect.objectContaining({ items: [
     expect.objectContaining({ knowledge_point_id: 82 }),
@@ -2215,34 +2217,34 @@ it("reuses the batch request_id across unchanged retries, difficulty tweaks, and
 
   // Attempt 1 fails with 503 -> records UUID
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败1");
   expect(attempts[0].request_id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
 
   // Attempt 2: changing next-gen difficulty without altering payload reuses exact request_id
   await user.click(screen.getByLabelText("批量补题难度"));
   await user.click(await screen.findByRole("option", { name: "综合拔高" }));
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败2");
   expect(attempts[1]).toEqual(attempts[0]);
 
   // Attempt 3: closing & reopening dialog with identical payload still reuses unconfirmed request_id and succeeds
   reopen();
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await waitFor(() => expect(attempts).toHaveLength(3));
   expect(attempts[2]).toEqual(attempts[0]);
 
   // Attempt 4: after 200 confirmation, reopening gets a fresh request_id
   reopen();
   await openBatchAndWait();
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await screen.findByText("保存失败4");
   expect(attempts[3].request_id).not.toBe(attempts[0].request_id);
 
   // Attempt 5: editing payload items rotates request_id immediately
   fireEvent.change(screen.getByLabelText("「知识点81」草稿 1 标题"), { target: { value: "修订题目" } });
-  await user.click(screen.getByRole("button", { name: /审核通过并批量落库/ }));
+  await user.click(screen.getByRole("button", { name: /审核通过并加入课件/ }));
   await waitFor(() => expect(attempts).toHaveLength(5));
   expect(attempts[4].request_id).not.toBe(attempts[3].request_id);
   expect(attempts[4].items).not.toEqual(attempts[3].items);
@@ -2349,7 +2351,7 @@ it("keeps RecommendInsertedPagesDialog open and preserves Card A adopted AI draf
   // 1) Batch-generate and adopt an AI-reviewed question onto Card A (KP 81)
   await user.click(await screen.findByRole("button", { name: /批量 AI 补全题目/ }));
   await screen.findByDisplayValue("补题81");
-  await user.click(screen.getByRole("button", { name: /采用已审题目到草稿/ }));
+  await user.click(screen.getByRole("button", { name: /加入当前方案/ }));
   expect(await screen.findByText("补题81")).toBeVisible();
 
   // 2) Trigger single-card AI on Card B (KP 82) while Card A holds unsaved adopted AI question

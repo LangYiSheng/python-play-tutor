@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
 import { api, errorMessage, scoped } from "@/lib/api";
 import type { CourseStudioJob } from "@/lib/course-studio-api";
@@ -1024,7 +1025,7 @@ export function Questions({
             <option value="all">全部章节</option>
             {(chapters.data?.chapters ?? []).map((ch) => (
               <option key={ch.id} value={String(ch.id)}>
-                第 {ch.order_index} 章 · {ch.title}
+                {formatChapterLabel(ch.title, ch.order_index, " · ")}
               </option>
             ))}
           </SelectField>

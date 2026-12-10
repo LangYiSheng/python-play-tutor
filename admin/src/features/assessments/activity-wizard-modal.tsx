@@ -55,6 +55,7 @@ import {
   parseClearPrompt,
   type ClearRecordsPrompt,
 } from "@/features/activities/use-editor";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
 import {
@@ -1137,7 +1138,8 @@ function ActivityWizardBody({
   const [quotas, setQuotas] = useState<Record<string, number>>(() =>
     defaultQuotasForCategory(initialCategory),
   );
-  const [quotasEdited, setQuotasEdited] = useState(false);
+  const [reassembleOpen, setReassembleOpen] = useState(false);
+  const [reassembled, setReassembled] = useState(false);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>(
     () => editing?.question_ids ?? [],
   );
@@ -1253,10 +1255,18 @@ function ActivityWizardBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, chapterId, category, effectiveDifficulty, refreshTick]);
 
-  const chapterTitle = inventory?.chapter_title ?? "";
+  const chapterTitle = formatChapterLabel(inventory?.chapter_title, null);
   const effectiveTitle = titleEdited
     ? title
     : [chapterTitle, categoryLabel(category)].filter(Boolean).join(" ") || categoryLabel(category);
+
+  const isExistingFixedPaper = Boolean(
+    editing
+    && !editing.practice_rules
+    && editing.question_ids.length > 0
+    && mode === "fixed",
+  );
+  const quotaModeActive = !isExistingFixedPaper || reassembleOpen || reassembled;
 
   const editingQuestionIdSet = useMemo(
     () => new Set(editing?.question_ids ?? []),
@@ -1267,6 +1277,16 @@ function ActivityWizardBody({
     () => new Map(candidates.map((q) => [q.id, q])),
     [candidates],
   );
+
+  const selectedKindSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const qid of selectedQuestionIds) {
+      const q = candidateById.get(qid);
+      const label = q ? (kinds[q.kind as QuestionKind] ?? q.kind) : "其他题目";
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [selectedQuestionIds, candidateById]);
 
   const { eligibleAll, excludedList } = useMemo(() => {
     const ok: QuestionCandidate[] = [];
@@ -1492,14 +1512,16 @@ function ActivityWizardBody({
         reason: `章末测验最多 100 题（当前已选 ${selectedQuestionIds.length} 题），请减少题目后再发布。`,
       };
     }
-    const effectiveFixedTarget =
-      editing && !editing.practice_rules && !quotasEdited && editing.question_ids.length > 0
-        ? editing.question_ids.length
-        : totalTargetCount;
-    if (effectiveFixedTarget > 0 && selectedQuestionIds.length < effectiveFixedTarget) {
+    if (!quotaModeActive) {
+      return {
+        status: "full",
+        reason: `当前题单共 ${selectedQuestionIds.length} 题，可直接原样保存，也可继续调题或调序。`,
+      };
+    }
+    if (totalTargetCount > 0 && selectedQuestionIds.length < totalTargetCount) {
       return {
         status: "degraded",
-        reason: `当前已选 ${selectedQuestionIds.length} 题，少于目标配额 ${effectiveFixedTarget} 题，将按现有题单发布。`,
+        reason: `当前已选 ${selectedQuestionIds.length} 题，少于目标配额 ${totalTargetCount} 题，将按现有题单发布。`,
       };
     }
     return {
@@ -1520,8 +1542,7 @@ function ActivityWizardBody({
     selectedQuestionIds.length,
     eligibleAll.length,
     category,
-    editing,
-    quotasEdited,
+    quotaModeActive,
     totalTargetCount,
   ]);
 
@@ -1644,7 +1665,7 @@ function ActivityWizardBody({
       setError("请至少设置一种题型的目标抽取题数。");
       return;
     }
-    setQuotasEdited(true);
+    setReassembled(true);
     setAssembling(true);
     setError("");
     try {
@@ -1915,6 +1936,242 @@ function ActivityWizardBody({
     />
   ) : null;
 
+  const inventoryGapBannerNode = (
+    <Alert variant={totalGap > 0 || eligibleAll.length === 0 ? "warning" : "info"}>
+      {totalGap > 0 || eligibleAll.length === 0 ? (
+        <AlertTriangle aria-hidden="true" />
+      ) : (
+        <Info aria-hidden="true" />
+      )}
+      <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-0.5 text-xs leading-relaxed">
+          <div>
+            本章可用题 <strong>{eligibleAll.length}</strong> 道 · 已排除互斥/不符题{" "}
+            <strong>{excludedList.length}</strong> 道
+            {draftCount > 0 ? (
+              <>
+                {" "}
+                · 另有 <strong>{draftCount}</strong> 道待审草稿
+              </>
+            ) : null}
+            {totalGap > 0 ? (
+              <>
+                {" "}
+                · <strong className="text-destructive">按当前配额还缺 {totalGap} 道题</strong>
+              </>
+            ) : null}
+          </div>
+          {eligibleAll.length === 0 && (
+            <div className="text-muted-foreground">
+              当前章节还没有可用题，可直接点右侧「AI 批量补题」成批生成并在此审校。
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {draftCount > 0 && (
+            <Button type="button" size="xs" variant="default" onClick={() => setSubView("review")}>
+              <ClipboardCheck aria-hidden="true" />
+              审校草稿 ({draftCount})
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="xs"
+            variant={totalGap > 0 || eligibleAll.length === 0 ? "default" : "outline"}
+            onClick={() => setFillOpen((v) => !v)}
+          >
+            <Sparkles aria-hidden="true" />
+            AI 批量补题
+          </Button>
+        </div>
+      </div>
+    </Alert>
+  );
+
+  const fixedQuotaSectionNode = (
+    <section className={cn("space-y-4", !isExistingFixedPaper && "border-t pt-4")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-foreground">命题范围与难度</h3>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <SelectField
+            aria-label="命题难度筛选"
+            className="h-7 w-28 text-xs"
+            value={difficulty}
+            onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
+          >
+            <option value="all">全部难度</option>
+            <option value="易">难度：易</option>
+            <option value="中">难度：中</option>
+            <option value="难">难度：难</option>
+          </SelectField>
+          {(category === "assessment" || category === "programming_practice") && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+              <Checkbox
+                checked={splitCoding}
+                onCheckedChange={(c: boolean) => setSplitCoding(c)}
+              />
+              <span>细分编程子类（填空/改错/设计）</span>
+            </label>
+          )}
+        </div>
+      </div>
+
+      {points.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              覆盖知识点（已选 {selectedKpIds.length} / {points.length}）
+            </span>
+            <div className="flex items-center gap-1.5">
+              {points.length > 6 && (
+                <div className="relative w-40">
+                  <Search
+                    className="pointer-events-none absolute left-2 top-1.5 size-3 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    aria-label="搜索覆盖知识点"
+                    placeholder="搜知识点…"
+                    className="h-6.5 pl-6.5 text-xs"
+                    value={kpSearch}
+                    onChange={(e) => setKpSearch(e.target.value)}
+                  />
+                </div>
+              )}
+              <Button type="button" size="xs" variant="ghost" onClick={selectAllKps}>
+                <CheckSquare aria-hidden="true" />
+                全选
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedKpIds([])}>
+                <Square aria-hidden="true" />
+                清空
+              </Button>
+            </div>
+          </div>
+          <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5">
+            {filteredGoalRows.map(({ pt }) => {
+              const checked = selectedKpSet.has(pt.id);
+              return (
+                <label
+                  key={pt.id}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs transition-colors",
+                    checked
+                      ? "border-primary bg-primary/10 font-medium text-primary"
+                      : "border-border bg-background hover:bg-muted/50",
+                  )}
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(c: boolean) => toggleGoalKp(pt.id, c)}
+                  />
+                  <span>{pt.title}</span>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    ({pt.ready_total})
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {(inventory?.untagged_ready ?? 0) > 0 && (
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <Checkbox
+            checked={includeUntagged}
+            onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
+          />
+          <span>
+            包含未关联知识点的本章题目（可用 {inventory?.untagged_ready ?? 0} 题）
+          </span>
+        </label>
+      )}
+
+      <div className="space-y-2">
+        <div className="text-xs font-medium text-muted-foreground tabular-nums">
+          各题型目标题数（合计目标 {totalTargetCount} 题 · 缺口 {totalGap} 题）
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {quotaRows.map((r) => {
+            const cap = category === "assessment" ? 100 : 500;
+            return (
+              <div
+                key={r.slot}
+                className={cn(
+                  "space-y-1.5 rounded-md border bg-background p-2.5 text-xs",
+                  r.gap > 0 && "border-destructive/40 bg-destructive/[0.02]",
+                )}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <strong className="font-medium text-foreground">{r.label}</strong>
+                  {r.gap > 0 ? (
+                    <Badge variant="destructive" className="h-4.5 px-1.5 text-[10px] tabular-nums">
+                      缺 {r.gap}
+                    </Badge>
+                  ) : r.need > 0 ? (
+                    <Badge variant="success" className="h-4.5 px-1.5 text-[10px]">
+                      充足
+                    </Badge>
+                  ) : (
+                    <span className="text-[11px] text-muted-foreground">不抽</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={cap}
+                    aria-label={`${r.label}目标题数`}
+                    className="h-7 w-16 px-1.5 text-center text-xs tabular-nums"
+                    value={r.need}
+                    onChange={(e) => {
+                      setQuotas((prev) => ({
+                        ...prev,
+                        [r.slot]: Math.max(0, Math.min(cap, Math.floor(Number(e.target.value) || 0))),
+                      }));
+                    }}
+                  />
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    可用 {r.avail}
+                    {r.draft > 0 ? ` +${r.draft}审` : ""}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <span className="text-xs text-muted-foreground">
+          {totalGap > 0
+            ? "题库不足时可先点上方「AI 批量补题」，或先按现有可用题抽卷。"
+            : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
+            <ListChecks aria-hidden="true" />
+            手动选题 ({selectedQuestionIds.length})
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            disabled={assembling}
+            onClick={() => void handleAutoAssemble(false)}
+          >
+            {assembling ? (
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            ) : (
+              <Wand2 aria-hidden="true" />
+            )}
+            {totalGap > 0 ? "按现有可用题抽卷" : "按配额自动抽卷并预览"}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+
   return (
     <>
       <DialogHeader className="shrink-0">
@@ -1931,7 +2188,9 @@ function ActivityWizardBody({
           )}
         </DialogTitle>
         <DialogDescription>
-          按规则配额、题单预览换题与本章草稿审校三步完成活动配置；审校通过的题目立即进入本章可用题池。
+          {isExistingFixedPaper
+            ? "可直接修改名称、发布状态或微调当前题单；如需按新题量重抽整卷，可展开「重新按配额组卷」。"
+            : "按规则配额、题单预览换题与本章草稿审校三步完成活动配置；审校通过的题目立即进入本章可用题池。"}
         </DialogDescription>
       </DialogHeader>
 
@@ -1966,7 +2225,7 @@ function ActivityWizardBody({
             onClick={() => setSubView("config")}
           >
             <SlidersHorizontal aria-hidden="true" />
-            1. 规则与配额
+            {isExistingFixedPaper ? "1. 基础设置与现有题单" : "1. 规则与配额"}
           </Button>
           <Button
             type="button"
@@ -2116,60 +2375,147 @@ function ActivityWizardBody({
               </div>
             )}
 
-            {/* Inventory & Gap summary banner */}
-            <Alert variant={totalGap > 0 || eligibleAll.length === 0 ? "warning" : "info"}>
-              {totalGap > 0 || eligibleAll.length === 0 ? (
-                <AlertTriangle aria-hidden="true" />
-              ) : (
-                <Info aria-hidden="true" />
-              )}
-              <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5 text-xs leading-relaxed">
-                  <div>
-                    本章可用题 <strong>{eligibleAll.length}</strong> 道 · 已排除互斥/不符题{" "}
-                    <strong>{excludedList.length}</strong> 道
-                    {draftCount > 0 ? (
-                      <>
-                        {" "}
-                        · 另有 <strong>{draftCount}</strong> 道待审草稿
-                      </>
-                    ) : null}
-                    {totalGap > 0 ? (
-                      <>
-                        {" "}
-                        · <strong className="text-destructive">按当前配额还缺 {totalGap} 道题</strong>
-                      </>
-                    ) : null}
+            {isExistingFixedPaper ? (
+              <div className="space-y-3.5">
+                <Alert
+                  variant={
+                    selectedQuestionIds.length === 0
+                      ? "warning"
+                      : category === "assessment" && selectedQuestionIds.length > 100
+                        ? "destructive"
+                        : "success"
+                  }
+                >
+                  {selectedQuestionIds.length === 0 || (category === "assessment" && selectedQuestionIds.length > 100) ? (
+                    <AlertTriangle aria-hidden="true" />
+                  ) : (
+                    <Check aria-hidden="true" />
+                  )}
+                  <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5 text-xs leading-relaxed">
+                      <div>
+                        {selectedQuestionIds.length === 0 ? (
+                          <>
+                            当前题单已清空（<strong>0 题</strong>），发布前请至少选入 1 道题目，可进入「题单预览与换题」手动选题或展开下方「重新按配额组卷」。
+                          </>
+                        ) : category === "assessment" && selectedQuestionIds.length > 100 ? (
+                          <>
+                            当前题单共 <strong>{selectedQuestionIds.length}</strong> 题，超出章末测验 100 题上限，请先减少题目后再发布。
+                          </>
+                        ) : (
+                          <>
+                            当前题单共 <strong>{selectedQuestionIds.length}</strong> 题，可直接原样保存
+                            {published ? "并发布" : ""}，或进入「题单预览与换题」调题、调序。
+                          </>
+                        )}
+                      </div>
+                      <div className="text-muted-foreground">
+                        本章题库可用 {eligibleAll.length} 题
+                        {draftCount > 0 ? ` · 待审草稿 ${draftCount} 题` : ""}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
+                        <ListChecks aria-hidden="true" />
+                        编辑题单 / 换题调序 ({selectedQuestionIds.length})
+                      </Button>
+                      {draftCount > 0 && (
+                        <Button type="button" size="xs" variant="ghost" onClick={() => setSubView("review")}>
+                          <ClipboardCheck aria-hidden="true" />
+                          审校草稿 ({draftCount})
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  {eligibleAll.length === 0 && (
-                    <div className="text-muted-foreground">
-                      当前章节还没有可用题，可直接点右侧「AI 批量补题」成批生成并在此审校。
+                </Alert>
+
+                {selectedQuestionIds.length > 0 && (
+                  <section className="space-y-2 rounded-lg border bg-background p-3.5" aria-label="现有题单概览">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-sm font-semibold text-foreground">
+                          现有题单 ({selectedQuestionIds.length} 题)
+                        </h3>
+                        {selectedKindSummary.map(([label, count]) => (
+                          <Badge key={label} variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
+                            {label} {count}
+                          </Badge>
+                        ))}
+                      </div>
+                      <Button type="button" size="xs" variant="ghost" onClick={() => setSubView("paper")}>
+                        <ArrowLeftRight aria-hidden="true" />
+                        换题与调序
+                      </Button>
+                    </div>
+                    <ol className="divide-y text-xs">
+                      {selectedQuestionIds.slice(0, 5).map((qid, idx) => {
+                        const q = candidateById.get(qid);
+                        const kindLabel = q ? (kinds[q.kind as QuestionKind] ?? q.kind) : "题目";
+                        return (
+                          <li key={`${qid}-${idx}`} className="flex items-center gap-2 py-1.5">
+                            <span className="w-5 shrink-0 font-semibold tabular-nums text-muted-foreground">
+                              {idx + 1}.
+                            </span>
+                            <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[10px]">
+                              {kindLabel}
+                            </Badge>
+                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                              {q?.title ?? qid}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                    {selectedQuestionIds.length > 5 && (
+                      <div className="pt-1 text-xs text-muted-foreground">
+                        另有 {selectedQuestionIds.length - 5} 题未展开，可点击「换题与调序」查看全部题单。
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                <section
+                  className="space-y-3 rounded-lg border border-dashed bg-muted/15 p-3.5"
+                  aria-label="重新按配额组卷"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-semibold text-foreground">重新按配额组卷</h3>
+                      <p className="text-xs text-muted-foreground">
+                        如需按新的目标题量重抽整卷、查看题库缺口或 AI 批量补题，可展开此处配置。
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={reassembleOpen ? "secondary" : "outline"}
+                      aria-expanded={reassembleOpen}
+                      onClick={() => {
+                        setReassembleOpen((prev) => {
+                          const next = !prev;
+                          if (!next) setFillOpen(false);
+                          return next;
+                        });
+                      }}
+                    >
+                      <SlidersHorizontal aria-hidden="true" />
+                      {reassembleOpen ? "收起重新组卷" : "重新按配额组卷"}
+                    </Button>
+                  </div>
+                  {reassembleOpen && (
+                    <div className="space-y-3.5 border-t pt-3.5">
+                      {inventoryGapBannerNode}
+                      {fillPanelNode}
+                      {fixedQuotaSectionNode}
                     </div>
                   )}
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  {draftCount > 0 && (
-                    <Button type="button" size="xs" variant="default" onClick={() => setSubView("review")}>
-                      <ClipboardCheck aria-hidden="true" />
-                      审校草稿 ({draftCount})
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={totalGap > 0 || eligibleAll.length === 0 ? "default" : "outline"}
-                    onClick={() => setFillOpen((v) => !v)}
-                  >
-                    <Sparkles aria-hidden="true" />
-                    AI 批量补题
-                  </Button>
-                </div>
+                </section>
               </div>
-            </Alert>
-
-            {fillPanelNode}
-
-            {mode === "goals" ? (
+            ) : (
+              <>
+                {inventoryGapBannerNode}
+                {fillPanelNode}
+                {mode === "goals" ? (
               <section className="space-y-3 border-t pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -2351,189 +2697,10 @@ function ActivityWizardBody({
                   </Table>
                 </div>
               </section>
-            ) : (
-              <section className="space-y-4 border-t pt-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-foreground">命题范围与难度</h3>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <SelectField
-                      aria-label="命题难度筛选"
-                      className="h-7 w-28 text-xs"
-                      value={difficulty}
-                      onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
-                    >
-                      <option value="all">全部难度</option>
-                      <option value="易">难度：易</option>
-                      <option value="中">难度：中</option>
-                      <option value="难">难度：难</option>
-                    </SelectField>
-                    {(category === "assessment" || category === "programming_practice") && (
-                      <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                        <Checkbox
-                          checked={splitCoding}
-                          onCheckedChange={(c: boolean) => setSplitCoding(c)}
-                        />
-                        <span>细分编程子类（填空/改错/设计）</span>
-                      </label>
-                    )}
-                  </div>
-                </div>
-
-                {points.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        覆盖知识点（已选 {selectedKpIds.length} / {points.length}）
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {points.length > 6 && (
-                          <div className="relative w-40">
-                            <Search
-                              className="pointer-events-none absolute left-2 top-1.5 size-3 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                            <Input
-                              aria-label="搜索覆盖知识点"
-                              placeholder="搜知识点…"
-                              className="h-6.5 pl-6.5 text-xs"
-                              value={kpSearch}
-                              onChange={(e) => setKpSearch(e.target.value)}
-                            />
-                          </div>
-                        )}
-                        <Button type="button" size="xs" variant="ghost" onClick={selectAllKps}>
-                          <CheckSquare aria-hidden="true" />
-                          全选
-                        </Button>
-                        <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedKpIds([])}>
-                          <Square aria-hidden="true" />
-                          清空
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5">
-                      {filteredGoalRows.map(({ pt }) => {
-                        const checked = selectedKpSet.has(pt.id);
-                        return (
-                          <label
-                            key={pt.id}
-                            className={cn(
-                              "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs transition-colors",
-                              checked
-                                ? "border-primary bg-primary/10 font-medium text-primary"
-                                : "border-border bg-background hover:bg-muted/50",
-                            )}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(c: boolean) => toggleGoalKp(pt.id, c)}
-                            />
-                            <span>{pt.title}</span>
-                            <span className="text-[11px] text-muted-foreground tabular-nums">
-                              ({pt.ready_total})
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
+                ) : (
+                  fixedQuotaSectionNode
                 )}
-
-                {(inventory?.untagged_ready ?? 0) > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={includeUntagged}
-                      onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
-                    />
-                    <span>
-                      包含未关联知识点的本章题目（可用 {inventory?.untagged_ready ?? 0} 题）
-                    </span>
-                  </label>
-                )}
-
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-muted-foreground tabular-nums">
-                    各题型目标题数（合计目标 {totalTargetCount} 题 · 缺口 {totalGap} 题）
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    {quotaRows.map((r) => {
-                      const cap = category === "assessment" ? 100 : 500;
-                      return (
-                        <div
-                          key={r.slot}
-                          className={cn(
-                            "space-y-1.5 rounded-md border bg-background p-2.5 text-xs",
-                            r.gap > 0 && "border-destructive/40 bg-destructive/[0.02]",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <strong className="font-medium text-foreground">{r.label}</strong>
-                            {r.gap > 0 ? (
-                              <Badge variant="destructive" className="h-4.5 px-1.5 text-[10px] tabular-nums">
-                                缺 {r.gap}
-                              </Badge>
-                            ) : r.need > 0 ? (
-                              <Badge variant="success" className="h-4.5 px-1.5 text-[10px]">
-                                充足
-                              </Badge>
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground">不抽</span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={cap}
-                              aria-label={`${r.label}目标题数`}
-                              className="h-7 w-16 px-1.5 text-center text-xs tabular-nums"
-                              value={r.need}
-                              onChange={(e) => {
-                                setQuotasEdited(true);
-                                setQuotas((prev) => ({
-                                  ...prev,
-                                  [r.slot]: Math.max(0, Math.min(cap, Math.floor(Number(e.target.value) || 0))),
-                                }));
-                              }}
-                            />
-                            <span className="text-[11px] text-muted-foreground tabular-nums">
-                              可用 {r.avail}
-                              {r.draft > 0 ? ` +${r.draft}审` : ""}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                  <span className="text-xs text-muted-foreground">
-                    {totalGap > 0
-                      ? "题库不足时可先点上方「AI 批量补题」，或先按现有可用题抽卷。"
-                      : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
-                      <ListChecks aria-hidden="true" />
-                      手动选题 ({selectedQuestionIds.length})
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      disabled={assembling}
-                      onClick={() => void handleAutoAssemble(false)}
-                    >
-                      {assembling ? (
-                        <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      ) : (
-                        <Wand2 aria-hidden="true" />
-                      )}
-                      {totalGap > 0 ? "按现有可用题抽卷" : "按配额自动抽卷并预览"}
-                    </Button>
-                  </div>
-                </div>
-              </section>
+              </>
             )}
           </div>
         ) : mode === "goals" ? (
@@ -2646,16 +2813,32 @@ function ActivityWizardBody({
                   已选题单与顺序 ({selectedQuestionIds.length} 题)
                 </h3>
                 <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={assembling}
-                    onClick={() => void handleAutoAssemble(true)}
-                  >
-                    <Wand2 aria-hidden="true" />
-                    重抽
-                  </Button>
+                  {quotaModeActive ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={assembling}
+                      onClick={() => void handleAutoAssemble(true)}
+                    >
+                      <Wand2 aria-hidden="true" />
+                      重抽
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={assembling}
+                      onClick={() => {
+                        setReassembleOpen(true);
+                        setSubView("config");
+                      }}
+                    >
+                      <SlidersHorizontal aria-hidden="true" />
+                      重新按配额组卷
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="xs"
@@ -2977,7 +3160,9 @@ function ActivityWizardBody({
             {!published
               ? "将保存为草稿，不会立即向学生开放"
               : publishGate.status === "full"
-                ? "全部要求已满足，保存后即时同步至本章活动列表"
+                ? !quotaModeActive
+                  ? `当前 ${selectedQuestionIds.length} 题可直接原样保存，或前往「题单预览与换题」调题、调序`
+                  : "全部要求已满足，保存后即时同步至本章活动列表"
                 : publishGate.status === "degraded"
                   ? "已满足基础要求，可按现有题池发布或先保存草稿补题"
                   : "暂不满足发布条件，请先保存草稿或补齐题目"}

@@ -511,3 +511,129 @@ it('loads all chapter knowledge points without pager, pins selected KPs to top, 
   await user.click(screen.getByRole('button', { name: '清空知识点搜索' }));
   expect(screen.getByRole('checkbox', { name: '第13个关键知识点' })).toBeVisible();
 });
+
+it('resets KnowledgePointPicker scrollTop to 0 when searching with overflowing results or changing chapters', async () => {
+  const ch1Points = [
+    ...Array.from({ length: 12 }, (_, idx) => ({
+      id: 200 + idx + 1,
+      chapter_id: 17,
+      title: `计算思维要点 ${idx + 1}`,
+      content: {},
+      owner_id: 1,
+    })),
+    ...Array.from({ length: 8 }, (_, idx) => ({
+      id: 300 + idx + 1,
+      chapter_id: 17,
+      title: `其他基础概念 ${idx + 1}`,
+      content: {},
+      owner_id: 1,
+    })),
+  ];
+  const ch2Points = Array.from({ length: 10 }, (_, idx) => ({
+    id: 400 + idx + 1,
+    chapter_id: 18,
+    title: `第二章变量要点 ${idx + 1}`,
+    content: {},
+    owner_id: 1,
+  }));
+
+  vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+    if (path.includes('chapter_id=17')) {
+      return { page: 1, total: ch1Points.length, items: ch1Points };
+    }
+    if (path.includes('chapter_id=18')) {
+      return { page: 1, total: ch2Points.length, items: ch2Points };
+    }
+    return [];
+  });
+
+  function ScrollHost() {
+    const editor = useQuestionEditor(1, () => {});
+    return (
+      <>
+        <button
+          onClick={() =>
+            editor.edit({
+              ...question,
+              kind: 'single_choice',
+              options: ['A', 'B'],
+              answer: 'A',
+              chapter_ids: [17],
+              knowledge_point_ids: [],
+            })
+          }
+        >
+          打开滚动测试
+        </button>
+        <QuestionDialog
+          editor={editor}
+          courseId={1}
+          course={{
+            data: {
+              chapters: [
+                { id: 17, title: '第一章：计算工具与计算思维', order_index: 1, owner_id: 1 },
+                { id: 18, title: '第二章：Python 基础', order_index: 2, owner_id: 1 },
+              ],
+            },
+          }}
+          materials={{ data: [] }}
+        />
+      </>
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<ScrollHost />);
+  await user.click(screen.getByText('打开滚动测试'));
+  expect(await screen.findByRole('checkbox', { name: '计算思维要点 1' })).toBeVisible();
+
+  const viewport = screen.getByRole('region', { name: '知识点' });
+  Object.defineProperty(viewport, 'clientHeight', { value: 200, configurable: true });
+  Object.defineProperty(viewport, 'scrollHeight', { value: 520, configurable: true });
+
+  // Simulate scrolling to the bottom and searching "计算" (12 matches, still exceeding one screen)
+  viewport.scrollTop = 259;
+  expect(viewport.scrollTop).toBe(259);
+
+  const searchInput = screen.getByLabelText('搜索知识点');
+  await user.type(searchInput, '计算');
+  expect(screen.getByRole('checkbox', { name: '计算思维要点 12' })).toBeVisible();
+  expect(screen.queryByRole('checkbox', { name: '其他基础概念 1' })).not.toBeInTheDocument();
+  expect(viewport.scrollTop).toBe(0);
+
+  // Scroll down again, then clear search -> resets back to top
+  viewport.scrollTop = 180;
+  await user.click(screen.getByRole('button', { name: '清空知识点搜索' }));
+  expect(viewport.scrollTop).toBe(0);
+
+  // Scroll down again, then toggle chapter checkbox -> resets back to top
+  viewport.scrollTop = 210;
+  await user.click(screen.getByRole('checkbox', { name: '关联第一章：计算工具与计算思维' }));
+  expect(viewport.scrollTop).toBe(0);
+
+  // Switch to chapter 2 -> renders at top (scrollTop = 0)
+  await user.click(screen.getByRole('button', { name: '第二章：Python 基础' }));
+  expect(await screen.findByRole('checkbox', { name: '第二章变量要点 1' })).toBeVisible();
+  expect(screen.getByRole('region', { name: '知识点' }).scrollTop).toBe(0);
+});
+
+it('deduplicates chapter prefixes in ImportCodingDialog fallback chapter selector', async () => {
+  const user = userEvent.setup();
+  render(
+    <ImportCodingDialog
+      open
+      courseId={1}
+      chapters={[
+        { id: 5, title: '第一章：计算工具与计算思维', order_index: 1, owner_id: 1 },
+        { id: 6, title: 'Python 语言基础', order_index: 2, owner_id: 1 },
+      ]}
+      onOpenChange={() => {}}
+      onImported={() => {}}
+    />,
+  );
+
+  await user.click(screen.getByRole('combobox', { name: /兜底章节/ }));
+  expect(await screen.findByRole('option', { name: '第一章：计算工具与计算思维' })).toBeVisible();
+  expect(screen.getByRole('option', { name: '第 2 章 · Python 语言基础' })).toBeVisible();
+  expect(screen.queryByRole('option', { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+});

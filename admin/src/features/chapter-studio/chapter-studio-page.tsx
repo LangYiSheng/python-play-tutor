@@ -4011,9 +4011,11 @@ function ChapterStudioInner({
                                   <span className="text-[11px] text-muted-foreground tabular-nums">
                                     {st.done
                                       ? "已就绪"
-                                      : st.todoCount > 0
-                                        ? `${st.todoCount} 待办`
-                                        : `${st.passed}/${st.total}`}
+                                      : st.key === 3
+                                        ? "未开放"
+                                        : st.todoCount > 0
+                                          ? `${st.todoCount} 待办`
+                                          : `${st.passed}/${st.total}`}
                                   </span>
                                 </span>
                               </button>
@@ -4023,7 +4025,7 @@ function ChapterStudioInner({
 
                         <div
                           className="flex items-baseline gap-1.5"
-                          title="按 7 项核心备课步骤实时计算（课件导入、一键梳理、配音、随堂测试、练习、测验、开放安排）"
+                          title="按 6 项核心备课步骤实时计算（课件导入、一键梳理、配音、随堂测试、练习、测验），不含班级开放状态"
                         >
                           <strong
                             className={cn(
@@ -4042,9 +4044,34 @@ function ChapterStudioInner({
                       </div>
 
                       {prepSummary.todos.length === 0 ? (
-                        <div className="flex items-center gap-2 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/25 dark:text-emerald-400">
-                          <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                          <span>本章备课已就绪，并已配置开放安排。</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-700 dark:bg-emerald-950/25 dark:text-emerald-400">
+                          <span className="inline-flex items-center gap-2">
+                            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              {prepSummary.releaseReady
+                                ? `本章备课已就绪（${prepSummary.doneCount}/${prepSummary.totalCount}），且参考班已配置开放安排。`
+                                : `本章备课已就绪（${prepSummary.doneCount}/${prepSummary.totalCount}）。`}
+                            </span>
+                          </span>
+                          {!prepSummary.releaseReady && prepSummary.releaseTodo && (
+                            <span className="inline-flex flex-wrap items-center gap-2 font-normal text-muted-foreground">
+                              <span>{prepSummary.releaseTodo.text}</span>
+                              {prepSummary.releaseTodo.actionKind &&
+                                prepSummary.releaseTodo.actionLabel && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    onClick={() =>
+                                      prepSummary.releaseTodo &&
+                                      handlePrepTodoAction(prepSummary.releaseTodo)
+                                    }
+                                  >
+                                    <CalendarDays /> {prepSummary.releaseTodo.actionLabel}
+                                  </Button>
+                                )}
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-1">

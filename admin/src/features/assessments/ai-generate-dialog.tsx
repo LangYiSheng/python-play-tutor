@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import { codingTypeLabels, codingUsageLabels } from "@/features/questions/types";
 import { errorMessage } from "@/lib/api";
@@ -487,7 +488,7 @@ function DialogBody({
               >
                 {chapters.map((ch) => (
                   <option key={ch.id} value={ch.id}>
-                    第 {ch.order_index} 章 · {ch.title}
+                    {formatChapterLabel(ch.title, ch.order_index, " · ")}
                   </option>
                 ))}
               </SelectField>

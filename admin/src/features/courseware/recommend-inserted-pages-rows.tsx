@@ -205,22 +205,22 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
           </div>
           <span
             className="inline-flex"
-            title={candidatePool.length === 0 ? "本知识点题库暂无候选题可重摇" : undefined}
+            title={candidatePool.length === 0 ? "本知识点题库暂无候选题可重新选题" : undefined}
           >
             <Button
               type="button"
               size="xs"
               variant="outline"
-              aria-label={`重摇知识点「${rec.knowledge_point_title}」题目`}
+              aria-label={`为知识点「${rec.knowledge_point_title}」重新选题`}
               title={
                 candidatePool.length === 0
-                  ? "本知识点题库暂无候选题可重摇"
-                  : "从本知识点题库候选池随机重抽题目（保留已审校 AI 题）"
+                  ? "本知识点题库暂无候选题可重新选题"
+                  : "从本知识点题库候选池重新抽取题目（保留已审校 AI 题）"
               }
               disabled={busy || candidatePool.length === 0}
               onClick={() => onRerollSingle(rec.knowledge_point_id)}
             >
-              <Dices /> 重摇
+              <Dices /> 重新选题
             </Button>
           </span>
         </div>
@@ -261,7 +261,7 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
                       variant="secondary"
                       className="h-4.5 shrink-0 border-emerald-500/35 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-700 dark:text-emerald-300"
                     >
-                      AI 已审校 · 待入库
+                      AI 已审校 · 待保存
                     </Badge>
                   )}
                   <div className="min-w-0 flex-1 truncate" title={itemPrompt || itemTitle}>
@@ -298,7 +298,7 @@ export const RecommendKnowledgePointRow = memo(function RecommendKnowledgePointR
                       variant="ghost"
                       className="text-muted-foreground hover:text-destructive"
                       aria-label={`删除题目：${itemTitle}`}
-                      title="从当前草稿移除此题（留出空位）"
+                      title="从当前方案移除此题（留出空位）"
                       disabled={busy}
                       onClick={() => onRemoveQuestion(rec.knowledge_point_id, idx)}
                     >
@@ -407,7 +407,7 @@ export const BatchAiReviewGroupRow = memo(function BatchAiReviewGroupRow({
           第 {pageRanges(group.rec.pages)} 页
         </Badge>
         <span className="text-muted-foreground tabular-nums">
-          草稿已有 {group.existingDraftCount} 题 · 空位缺 {group.missingCount} 题 · 已选新题{" "}
+          当前已配 {group.existingDraftCount} 题 · 空位缺 {group.missingCount} 题 · 已选新题{" "}
           {chosenCount} 道（合并共 {totalForKp} / 5 题）
         </span>
         {group.error && (

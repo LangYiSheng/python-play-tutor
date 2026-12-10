@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { errorMessage } from "@/lib/api";
 import { courseStudioApi, type ExerciseValidateResult, type KnowledgeChapter } from "@/lib/course-studio-api";
 
@@ -103,7 +104,7 @@ function XuexitongBody({ courseId, onClose }: { courseId: number; onClose: () =>
                 <option value="all">全部章节</option>
                 {chapters.map((ch) => (
                   <option key={ch.id} value={ch.id}>
-                    第 {ch.order_index} 章 · {ch.title}
+                    {formatChapterLabel(ch.title, ch.order_index, " · ")}
                   </option>
                 ))}
               </SelectField>

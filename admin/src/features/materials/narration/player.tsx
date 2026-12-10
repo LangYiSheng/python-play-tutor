@@ -58,7 +58,7 @@ export function pickInitialListenPage(
 }
 
 /**
- * 教师试听：支持从当前浏览页或任意可听页连播试听。
+ * 教师试听：支持从当前浏览页或任意可听页试听连播。
  * 整页画面 + 整段字幕 + 自动连播；只播放已接受且已合成音频的页。
  */
 export function NarrationPlayer({

@@ -171,3 +171,48 @@ it("strips leading numeric/chapter/section prefixes while preserving normal numb
   expect(cleanGraphLabel("0和1的思维与逻辑运算")).toBe("0和1的思维与逻辑运算");
   expect(cleanGraphLabel("10.1")).toBe("10.1");
 });
+
+it("defaults right overview panel to collapsed on narrow (<=1366px) screens, auto-expands on node click, and toggles manually", async () => {
+  const prevWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-graph")) {
+      return json({
+        title: "Python 基础课",
+        chapters: [{ id: 17, title: "基础语法", order_index: 1 }],
+        materials: [{ id: 9, title: "变量课件", kind: "presentation", status: "ready", chapter_ids: [17] }],
+      });
+    }
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json(overview);
+    if (url.pathname.endsWith("/questions")) return json({ items: [], total: 0, page: 1 });
+    return json({});
+  });
+
+  try {
+    const user = userEvent.setup();
+    render(<KnowledgeGraph courseId={12} />);
+
+    // Narrow 1280px viewport starts with right overview collapsed and shows 展开详情 toggle
+    expect(await screen.findByRole("group", { name: "PPT 知识点图谱画布" })).toBeVisible();
+    expect(screen.queryByRole("complementary", { name: "知识点详情" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "展开详情" })).toBeVisible();
+
+    // Clicking a knowledge point node auto-expands the right inspector
+    await user.click(screen.getByText("变量定义"));
+    expect(await screen.findByRole("complementary", { name: "知识点详情" })).toBeVisible();
+    expect(screen.getByText("命名与赋值")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "展开详情" })).not.toBeInTheDocument();
+
+    // Explicit collapse button folds the inspector back and restores 展开详情
+    await user.click(screen.getByRole("button", { name: "收起详情" }));
+    expect(screen.queryByRole("complementary", { name: "知识点详情" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "展开详情" }));
+    expect(await screen.findByRole("complementary", { name: "知识点详情" })).toBeVisible();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { value: prevWidth, configurable: true });
+  }
+});

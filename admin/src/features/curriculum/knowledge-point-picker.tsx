@@ -1,3 +1,4 @@
+import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ import { api, errorMessage, scoped } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import type { Chapter, Point } from "@/lib/types";
 import { Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
@@ -137,9 +138,23 @@ export function KnowledgePointPicker({
     );
   }, [chapterPoints, search, selectedSet]);
 
+  const pointsViewportRef = useRef<HTMLDivElement>(null);
+  const chapterSelectionKey = chapterSelection?.ids.join(",") ?? "";
+  const chaptersKey = chapters.map((c) => c.id).join(",");
+
+  useLayoutEffect(() => {
+    const viewport = pointsViewportRef.current;
+    if (viewport) {
+      viewport.scrollTop = 0;
+    }
+  }, [search, chapterId, chapterSelectionKey, chaptersKey]);
+
   function focusChapter(next: number) {
     setFocused(next);
     setSearch("");
+    if (pointsViewportRef.current) {
+      pointsViewportRef.current.scrollTop = 0;
+    }
   }
 
   return (
@@ -212,59 +227,68 @@ export function KnowledgePointPicker({
               </span>
             )}
           </div>
-          <ScrollArea
-            label="知识点"
+          <ScrollAreaPrimitive.Root
             key={chapterId}
-            className="min-h-0 flex-1 rounded-none border-0"
+            className="relative min-h-0 min-w-0 flex-1 rounded-none border-0"
           >
-            {remote && remoteLoading ? (
-              <div className="p-2">
-                <Loading />
-              </div>
-            ) : visible.length ? (
-              <div className="knowledge-rows" role="group" aria-label="当前章节知识点">
-                {visible.map((point) => {
-                  const checked = selectedSet.has(point.id);
-                  return (
-                    <Label
-                      key={point.id}
-                      htmlFor={`${id}-point-${point.id}`}
-                      className={
-                        checked
-                          ? "min-h-10 cursor-pointer rounded-sm bg-primary/5 px-2 font-medium hover:bg-primary/10"
-                          : "min-h-10 cursor-pointer rounded-sm px-2 hover:bg-muted"
-                      }
-                    >
-                      <Checkbox
-                        id={`${id}-point-${point.id}`}
-                        checked={checked}
-                        disabled={!checked && selectedIds.length >= 65}
-                        onCheckedChange={(nextChecked) => {
-                          if (
-                            nextChecked
-                            && chapterSelection
-                            && !chapterSelection.ids.includes(point.chapter_id)
-                          ) {
-                            chapterSelection.change([...chapterSelection.ids, point.chapter_id]);
-                          }
-                          onChange(
-                            nextChecked
-                              ? [...new Set([...selectedIds, point.id])]
-                              : selectedIds.filter((key) => key !== point.id),
-                          );
-                        }}
-                      />
-                      <span className="min-w-0 break-words">{point.title}</span>
-                    </Label>
-                  );
-                })}
-              </div>
-            ) : chapterPoints.length > 0 ? (
-              <p className="hint p-3">未找到匹配的知识点，可清空搜索词重试。</p>
-            ) : (
-              <p className="hint p-3">本章暂无知识点，可选择其他章节。</p>
-            )}
-          </ScrollArea>
+            <ScrollAreaPrimitive.Viewport
+              ref={pointsViewportRef}
+              role="region"
+              aria-label="知识点"
+              className="size-full rounded-[inherit] focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {remote && remoteLoading ? (
+                <div className="p-2">
+                  <Loading />
+                </div>
+              ) : visible.length ? (
+                <div className="knowledge-rows" role="group" aria-label="当前章节知识点">
+                  {visible.map((point) => {
+                    const checked = selectedSet.has(point.id);
+                    return (
+                      <Label
+                        key={point.id}
+                        htmlFor={`${id}-point-${point.id}`}
+                        className={
+                          checked
+                            ? "min-h-10 cursor-pointer rounded-sm bg-primary/5 px-2 font-medium hover:bg-primary/10"
+                            : "min-h-10 cursor-pointer rounded-sm px-2 hover:bg-muted"
+                        }
+                      >
+                        <Checkbox
+                          id={`${id}-point-${point.id}`}
+                          checked={checked}
+                          disabled={!checked && selectedIds.length >= 65}
+                          onCheckedChange={(nextChecked) => {
+                            if (
+                              nextChecked
+                              && chapterSelection
+                              && !chapterSelection.ids.includes(point.chapter_id)
+                            ) {
+                              chapterSelection.change([...chapterSelection.ids, point.chapter_id]);
+                            }
+                            onChange(
+                              nextChecked
+                                ? [...new Set([...selectedIds, point.id])]
+                                : selectedIds.filter((key) => key !== point.id),
+                            );
+                          }}
+                        />
+                        <span className="min-w-0 break-words">{point.title}</span>
+                      </Label>
+                    );
+                  })}
+                </div>
+              ) : chapterPoints.length > 0 ? (
+                <p className="hint p-3">未找到匹配的知识点，可清空搜索词重试。</p>
+              ) : (
+                <p className="hint p-3">本章暂无知识点，可选择其他章节。</p>
+              )}
+            </ScrollAreaPrimitive.Viewport>
+            <ScrollAreaPrimitive.Scrollbar className="absolute inset-y-1 right-0 flex w-3 touch-none justify-center px-1 opacity-0 transition-opacity data-hovering:opacity-100 data-scrolling:opacity-100">
+              <ScrollAreaPrimitive.Thumb className="w-full rounded-full bg-muted-foreground/45" />
+            </ScrollAreaPrimitive.Scrollbar>
+          </ScrollAreaPrimitive.Root>
         </div>
       </div>
       <div className="space-y-2" role="group" aria-label="已选知识点">

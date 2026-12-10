@@ -68,8 +68,8 @@ import {
   RecommendKnowledgePointRow,
 } from "./recommend-inserted-pages-rows";
 
-const DISCARD_CLOSE_MESSAGE = "有尚未保存的推荐练习草稿修改，关闭后将丢失，是否继续？";
-const DISCARD_BATCH_EDIT_MESSAGE = "当前有尚未采纳的 AI 草稿修改，继续操作将丢弃这些修改，是否继续？";
+const DISCARD_CLOSE_MESSAGE = "有尚未保存的推荐练习调整，关闭后将放弃本次选择，是否继续？";
+const DISCARD_BATCH_EDIT_MESSAGE = "当前有尚未采纳的 AI 题目修改，继续操作将放弃这些修改，是否继续？";
 
 const unconfirmedRecommendationRequestIds = new Map<string, string>();
 let lastRequestIdCacheToken: string | null = null;
@@ -811,7 +811,7 @@ export function RecommendInsertedPagesDialog({
       );
       unconfirmedRecommendationRequestIds.delete(signature);
       toast.add({
-        title: `已审核通过 ${res.created_questions?.length ?? totalNewAiCount} 道 AI 新题，并落库 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
+        title: `已审核通过 ${res.created_questions?.length ?? totalNewAiCount} 道 AI 新题，并加入 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
         type: "success",
       });
       finishSubmitAndClose(res.items ?? []);
@@ -854,7 +854,7 @@ export function RecommendInsertedPagesDialog({
         );
         unconfirmedRecommendationRequestIds.delete(signature);
         toast.add({
-          title: `已审核通过 ${res.created_questions?.length ?? selectedAiQuestionCount} 道 AI 新题，并落库 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
+          title: `已审核通过 ${res.created_questions?.length ?? selectedAiQuestionCount} 道 AI 新题，并加入 ${res.created_pages?.length ?? payloadItems.length} 页随堂练习`,
           type: "success",
         });
         finishSubmitAndClose(res.items ?? []);
@@ -903,7 +903,7 @@ export function RecommendInsertedPagesDialog({
       ? NO_CHAPTER_AI_HINT
       : !hasEmptyTargets
         ? NO_EMPTY_SLOT_AI_HINT
-        : `仅为已勾选的 ${selectedEmptyTargets.length} 个知识点补齐 ${totalMissingInSelected} 个空位草稿`;
+        : `仅为已勾选的 ${selectedEmptyTargets.length} 个知识点补齐 ${totalMissingInSelected} 个空位题目`;
 
     const button = (
       <Button
@@ -930,7 +930,7 @@ export function RecommendInsertedPagesDialog({
   }
 
   const primarySubmitLabel = submitting
-    ? "正在落库…"
+    ? "正在保存…"
     : selectedExistingPageCount > 0
       ? `批量保存插页（${selectedStates.length}）`
       : `批量创建插页（${selectedStates.length}）`;
@@ -953,13 +953,13 @@ export function RecommendInsertedPagesDialog({
               variant="outline"
               className="h-5 border-primary/30 bg-primary/[0.04] px-2 text-[11px] font-normal text-primary"
             >
-              本地临时草稿 · 确认后落库
+              确认后加入课件
             </Badge>
           </div>
           <DialogDescription>
             {viewMode === "batch-review"
-              ? "逐题核对并编辑待审草稿；可先「采用已审题目到草稿」回工作台继续微调，或直接「审核通过并批量落库」。"
-              : "弹窗内的勾选、题数设置、换题重摇与 AI 审校均为本地临时草稿，点「取消」或关闭不修改课件；确认无误后点击底部按钮一次性落库。"}
+              ? "逐题核对并编辑 AI 生成的题目；可先「加入当前方案」回推荐列表微调，或直接「审核通过并加入课件」。"
+              : "弹窗内的勾选、题数调整、重新选题与 AI 审校均不会立即生效，确认后才会加入课件，取消将放弃本次选择。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -1012,10 +1012,10 @@ export function RecommendInsertedPagesDialog({
                   size="xs"
                   variant="outline"
                   disabled={loading || busy || recommendations.length === 0}
-                  title="为全部知识点从各自题库候选池重新随机抽取题目（保留已审校 AI 题）"
+                  title="为全部知识点从各自题库候选池重新抽取题目（保留已审校 AI 题）"
                   onClick={rerollAllKps}
                 >
-                  <Dices /> 全部重摇
+                  <Dices /> 全部重新选题
                 </Button>
               </div>
             </div>
@@ -1067,16 +1067,16 @@ export function RecommendInsertedPagesDialog({
                   </p>
                 ) : selectedStates.length > 0 ? (
                   <p className="text-muted-foreground tabular-nums">
-                    将落库 {selectedStates.length} 页随堂练习
+                    确认后将加入 {selectedStates.length} 页随堂练习
                     {selectedExistingPageCount > 0
                       ? `（含更新已配置 ${selectedExistingPageCount} 页）`
                       : ""}
                     {selectedAiQuestionCount > 0
-                      ? ` · 含 AI 已审校待入库 ${selectedAiQuestionCount} 道新题`
+                      ? ` · 含 AI 已审校 ${selectedAiQuestionCount} 道新题`
                       : ""}
                   </p>
                 ) : (
-                  <p className="text-muted-foreground">请至少勾选 1 个知识点插页后确认落库</p>
+                  <p className="text-muted-foreground">请至少勾选 1 个知识点插页后再确认加入课件</p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1157,13 +1157,13 @@ export function RecommendInsertedPagesDialog({
               {batchGenerating ? (
                 <div className="space-y-2 py-2">
                   <p className="text-xs text-muted-foreground">
-                    正在为已选的 {selectedEmptyTargets.length} 个知识点生成随堂补题草稿，请稍候…
+                    正在为已选的 {selectedEmptyTargets.length} 个知识点生成随堂补题，请稍候…
                   </p>
                   <DialogSkeleton rows={3} />
                 </div>
               ) : batchGroups.length === 0 ? (
                 <Empty
-                  title="尚未生成批量草稿"
+                  title="尚未生成批量补题"
                   description="点击上方「重新批量生成」为已勾选知识点的空位生成待审 AI 题目。"
                 />
               ) : (
@@ -1203,7 +1203,7 @@ export function RecommendInsertedPagesDialog({
                   }
                   onClick={adoptBatchApprovedToDraft}
                 >
-                  采用已审题目到草稿（{batchSummary.selectedDraftCount}）
+                  加入当前方案（{batchSummary.selectedDraftCount}）
                 </Button>
                 <Button
                   type="button"
@@ -1217,8 +1217,8 @@ export function RecommendInsertedPagesDialog({
                 >
                   <Check />{" "}
                   {submitting
-                    ? "正在审核落库…"
-                    : `审核通过并批量落库（${batchSummary.totalPageCount} 页 / ${batchSummary.selectedDraftCount} 道新题）`}
+                    ? "正在审核并加入…"
+                    : `审核通过并加入课件（${batchSummary.totalPageCount} 页 / ${batchSummary.selectedDraftCount} 道新题）`}
                 </Button>
               </div>
             </DialogFooter>

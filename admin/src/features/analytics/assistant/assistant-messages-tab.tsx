@@ -3,8 +3,6 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
-  ChevronDown,
-  ChevronUp,
   Eye,
   Search,
   User,
@@ -31,11 +29,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatTimestamp } from "@/lib/time";
 import type { PaginatedAnalytics } from "../types";
+import { ReplyMarkdown } from "./reply-markdown";
 import type { AssistantMessageItem, AssistantTab, QuestionSourceFilter } from "./types";
-
-const LONG_MESSAGE_THRESHOLD = 120;
 
 const TAB_LABELS: Record<AssistantTab, string> = {
   overview: "概览",
@@ -122,7 +120,6 @@ export function AssistantMessagesTab({
   onClickStudentName: (userId: number, label: string) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedMessage, setSelectedMessage] = useState<AssistantMessageItem | null>(null);
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
   if (prevResetKey !== resetKey) {
@@ -261,49 +258,80 @@ export function AssistantMessagesTab({
                 loading ? "opacity-65" : ""
               }`}
             >
-              <Table>
+              <Table className="min-w-[830px] table-fixed">
+                <colgroup>
+                  <col className="w-[124px]" />
+                  <col className="w-[144px]" />
+                  <col className="w-[220px]" />
+                  <col className="min-w-[260px]" />
+                  <col className="w-[78px]" />
+                </colgroup>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-36">时间</TableHead>
-                    <TableHead className="w-40">学生</TableHead>
-                    <TableHead className="w-60">场景与位置</TableHead>
-                    <TableHead>提问原文</TableHead>
-                    <TableHead className="w-28 text-right">操作</TableHead>
+                    <TableHead className="w-[124px] px-3 first:pl-4">时间</TableHead>
+                    <TableHead className="w-[144px] px-3">学生</TableHead>
+                    <TableHead className="w-[220px] max-w-[240px] px-3">场景与位置</TableHead>
+                    <TableHead className="min-w-[260px] px-3">提问原文</TableHead>
+                    <TableHead className="w-[78px] px-2 text-right last:pr-3">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {items.map((msg) => {
-                    const isLong = msg.content.length > LONG_MESSAGE_THRESHOLD;
-                    const isOpen = Boolean(expanded[msg.id]);
-                    const display =
-                      isLong && !isOpen
-                        ? `${msg.content.slice(0, LONG_MESSAGE_THRESHOLD)}…`
-                        : msg.content;
                     const studentLabel = msg.student_id
                       ? `${msg.student_name}（${msg.student_id}）`
                       : msg.student_name;
+                    const studentMeta = [msg.student_id, msg.classroom_name]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const locationSummary = [
+                      msg.material_title,
+                      msg.activity_title,
+                      msg.question_title,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const previewContent = msg.content.trim() || msg.content;
 
                     return (
-                      <TableRow key={msg.id}>
-                        <TableCell className="align-top font-mono text-xs text-muted-foreground tabular-nums">
+                      <TableRow
+                        key={msg.id}
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest("button, a")) return;
+                          if (window.getSelection()?.toString()) return;
+                          setSelectedMessage(msg);
+                        }}
+                      >
+                        <TableCell className="w-[124px] px-3 align-top font-mono text-xs leading-snug whitespace-normal text-muted-foreground tabular-nums first:pl-4">
                           {safeTime(msg.created_at)}
                         </TableCell>
-                        <TableCell className="align-top text-xs">
+                        <TableCell className="w-[144px] px-3 align-top text-xs whitespace-normal">
                           <button
                             type="button"
-                            onClick={() => onClickStudentName(msg.user_id, studentLabel)}
-                            className="text-left font-medium text-foreground underline-offset-4 hover:underline"
+                            title={studentLabel}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClickStudentName(msg.user_id, studentLabel);
+                            }}
+                            className="block max-w-full truncate text-left font-medium text-foreground underline-offset-4 hover:underline"
                           >
                             {msg.student_name}
                           </button>
-                          <div className="mt-0.5 text-[11px] text-muted-foreground">
-                            {msg.student_id ? `${msg.student_id} · ` : ""}
-                            {msg.classroom_name}
-                          </div>
+                          {studentMeta && (
+                            <div
+                              title={studentMeta}
+                              className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-muted-foreground"
+                            >
+                              {studentMeta}
+                            </div>
+                          )}
                         </TableCell>
-                        <TableCell className="align-top text-xs">
+                        <TableCell className="w-[220px] max-w-[240px] px-3 align-top text-xs whitespace-normal">
                           <div className="flex flex-wrap items-center gap-1">
-                            <Badge variant={msg.scene === "practice" ? "secondary" : "outline"}>
+                            <Badge
+                              variant={msg.scene === "practice" ? "secondary" : "outline"}
+                              className="shrink-0"
+                            >
                               {sceneLabel(msg)}
                             </Badge>
                             {msg.material_id !== null && msg.page_no !== null && (
@@ -311,65 +339,64 @@ export function AssistantMessagesTab({
                                 type="button"
                                 variant="ghost"
                                 size="xs"
-                                className="h-5 px-1.5 text-[11px]"
-                                onClick={() =>
-                                  onOpenCoursewarePage?.(msg.material_id!, msg.page_no)
-                                }
+                                className="h-5 shrink-0 px-1.5 text-[11px]"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenCoursewarePage?.(msg.material_id!, msg.page_no);
+                                }}
                               >
-                                <BookOpen className="size-3" />
+                                <BookOpen className="size-3" aria-hidden="true" />
                                 第 {msg.page_no} 页
                               </Button>
                             )}
                           </div>
-                          {(msg.material_title || msg.activity_title || msg.question_title) && (
-                            <p className="mt-1 line-clamp-2 break-words text-[11px] text-muted-foreground">
-                              {[msg.material_title, msg.activity_title, msg.question_title]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </p>
+                          {locationSummary && (
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <p
+                                    tabIndex={0}
+                                    title={locationSummary}
+                                    className="mt-1 line-clamp-2 rounded-xs break-words text-[11px] leading-snug text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  />
+                                }
+                              >
+                                {locationSummary}
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-sm">
+                                <p className="leading-snug break-words">{locationSummary}</p>
+                              </TooltipContent>
+                            </Tooltip>
                           )}
                         </TableCell>
-                        <TableCell className="align-top whitespace-normal">
+                        <TableCell className="min-w-[260px] px-3 align-top whitespace-normal">
                           <button
                             type="button"
-                            onClick={() => setSelectedMessage(msg)}
-                            className="block w-full rounded-sm text-left whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedMessage(msg);
+                            }}
+                            className="block w-full rounded-sm text-left text-sm leading-relaxed text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            {display}
+                            <span className="line-clamp-3 break-words whitespace-pre-wrap">
+                              {previewContent}
+                            </span>
                           </button>
-                          {isLong && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              className="mt-1 -ml-1.5 h-6 text-xs text-muted-foreground"
-                              onClick={() =>
-                                setExpanded((prev) => ({ ...prev, [msg.id]: !isOpen }))
-                              }
-                            >
-                              {isOpen ? (
-                                <>
-                                  <ChevronUp data-icon="inline-start" />
-                                  收起
-                                </>
-                              ) : (
-                                <>
-                                  <ChevronDown data-icon="inline-start" />
-                                  展开全文
-                                </>
-                              )}
-                            </Button>
-                          )}
                         </TableCell>
-                        <TableCell className="align-top text-right">
+                        <TableCell className="w-[78px] px-2 align-top text-right last:pr-3">
                           <Button
                             type="button"
                             variant="outline"
                             size="xs"
-                            onClick={() => setSelectedMessage(msg)}
+                            aria-label="查看回复"
+                            title="查看回复"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedMessage(msg);
+                            }}
                           >
-                            <Eye data-icon="inline-start" />
-                            查看回复
+                            <Eye data-icon="inline-start" aria-hidden="true" />
+                            查看
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -435,7 +462,7 @@ export function AssistantMessagesTab({
                   </SheetDescription>
                 </SheetHeader>
 
-                <div className="space-y-4 px-4 pb-6 text-sm">
+                <div className="min-w-0 space-y-4 px-5 pt-4 pb-6 text-sm">
                   <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
                     <Badge variant={selectedMessage.scene === "practice" ? "secondary" : "outline"}>
                       {sceneLabel(selectedMessage)}
@@ -480,8 +507,8 @@ export function AssistantMessagesTab({
                       )}
                     </div>
                     {hasReply ? (
-                      <div className="whitespace-pre-wrap break-words rounded-lg border border-primary/15 bg-primary/[0.03] p-3.5 leading-relaxed text-foreground">
-                        {selectedMessage.reply}
+                      <div className="min-w-0 rounded-lg border border-primary/15 bg-primary/[0.03] p-3.5 text-sm leading-relaxed text-foreground">
+                        <ReplyMarkdown content={selectedMessage.reply!} />
                       </div>
                     ) : (
                       <div className="rounded-lg border border-dashed bg-muted/15 px-3.5 py-5 text-center text-xs text-muted-foreground">

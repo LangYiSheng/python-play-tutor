@@ -92,8 +92,8 @@ const PUBLISHED_ASSESSMENT: Activity = {
   question_ids: ["q2"],
 };
 
-describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
-  it("reports 0% on a brand-new chapter with only the core actionable prompts", () => {
+describe("computeChapterPrepSummary (unified 6-step content readiness + independent release status)", () => {
+  it("reports 0% on a brand-new chapter with only the core content prompts (excluding release from prep percent)", () => {
     const res = computeChapterPrepSummary({
       chapter: BASE_CHAPTER,
       chapterMaterials: [],
@@ -106,7 +106,7 @@ describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
       releasesLoaded: true,
     });
 
-    expect(res.totalCount).toBe(7);
+    expect(res.totalCount).toBe(6);
     expect(res.doneCount).toBe(0);
     expect(res.percent).toBe(0);
     expect(res.stages.map((s) => s.label)).toEqual(["课件准备", "练习与测验", "开放安排"]);
@@ -114,11 +114,12 @@ describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
       "upload_deck",
       "create_practice",
       "create_assessment",
-      "open_release",
     ]);
+    expect(res.releaseReady).toBe(false);
+    expect(res.releaseTodo?.actionKind).toBe("open_release");
   });
 
-  it("after importing a ready PPT/PDF, prompts exactly 一键梳理, 生成配音, and 随堂测试", () => {
+  it("after importing a ready PPT/PDF, reports 1/6 = 17% and prompts 一键梳理, 生成配音, and 随堂测试", () => {
     const res = computeChapterPrepSummary({
       chapter: BASE_CHAPTER,
       chapterMaterials: [READY_DECK],
@@ -145,7 +146,8 @@ describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
     });
 
     expect(res.doneCount).toBe(1);
-    expect(res.totalCount).toBe(7);
+    expect(res.totalCount).toBe(6);
+    expect(res.percent).toBe(17);
     expect(res.stages[0].passed).toBe(1);
     expect(res.stages[0].total).toBe(4);
     const stage1Todos = res.todos.filter((t) => t.stage === 1);
@@ -159,7 +161,7 @@ describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
     expect(res.todos.some((t) => t.text.includes("门槛"))).toBe(false);
   });
 
-  it("reaches 100% ready when all 7 core steps pass (even with zero-question KPs, stale video, or high threshold)", () => {
+  it("reaches 100% (6/6) ready when all 6 content steps pass and keeps release status consistent", () => {
     const res = computeChapterPrepSummary({
       chapter: BASE_CHAPTER,
       chapterMaterials: [READY_DECK],
@@ -199,34 +201,56 @@ describe("computeChapterPrepSummary (minimal 7-step readiness)", () => {
       releasesLoaded: true,
     });
 
-    expect(res.doneCount).toBe(7);
-    expect(res.totalCount).toBe(7);
+    expect(res.doneCount).toBe(6);
+    expect(res.totalCount).toBe(6);
     expect(res.percent).toBe(100);
     expect(res.todos).toEqual([]);
+    expect(res.releaseReady).toBe(true);
+    expect(res.releaseTodo).toBeNull();
     expect(res.stages.every((s) => s.done)).toBe(true);
   });
 
-  it("holds readiness below 100% when content is ready but chapter is neither opened nor scheduled", () => {
-    const res = computeChapterPrepSummary({
+  it("keeps prep percent & todos identical regardless of classroom open/paused release state", () => {
+    const baseInput = {
       chapter: BASE_CHAPTER,
       chapterMaterials: [READY_DECK],
-      activities: [PUBLISHED_PRACTICE, PUBLISHED_ASSESSMENT],
+      activities: [PUBLISHED_PRACTICE], // missing assessment -> 5/6 = 83%
       videosByMaterialId: new Map([[501, makeVideo()]]),
       activeClassrooms: [BASE_CLASSROOM],
       refClassroom: BASE_CLASSROOM,
+      releasesLoaded: true,
+    };
+
+    const opened = computeChapterPrepSummary({
+      ...baseInput,
+      releasesByClassroom: new Map([
+        [100, [{ chapter_id: 10, status: "published", opens_at: null }]],
+      ]),
+    });
+    const paused = computeChapterPrepSummary({
+      ...baseInput,
       releasesByClassroom: new Map([
         [100, [{ chapter_id: 10, status: "paused", opens_at: null }]],
       ]),
-      releasesLoaded: true,
+    });
+    const noClassroom = computeChapterPrepSummary({
+      ...baseInput,
+      activeClassrooms: [],
+      refClassroom: null,
+      releasesByClassroom: new Map(),
+      releasesLoaded: false,
     });
 
-    expect(res.doneCount).toBe(6);
-    expect(res.totalCount).toBe(7);
-    expect(res.percent).toBe(86);
-    expect(res.stages[0].done).toBe(true);
-    expect(res.stages[1].done).toBe(true);
-    expect(res.stages[2].done).toBe(false);
-    expect(res.todos).toHaveLength(1);
-    expect(res.todos[0].actionKind).toBe("open_release");
+    for (const res of [opened, paused, noClassroom]) {
+      expect(res.doneCount).toBe(5);
+      expect(res.totalCount).toBe(6);
+      expect(res.percent).toBe(83);
+      expect(res.todos.map((t) => t.key)).toEqual(["assessment-empty"]);
+    }
+    expect(opened.releaseReady).toBe(true);
+    expect(opened.releaseTodo).toBeNull();
+    expect(paused.releaseReady).toBe(false);
+    expect(paused.releaseTodo?.actionKind).toBe("open_release");
+    expect(paused.stages[2].done).toBe(false);
   });
 });

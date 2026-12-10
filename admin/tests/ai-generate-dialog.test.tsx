@@ -264,3 +264,44 @@ it("shows 教学用途 selector with only 通用 and 测验专用 in objective a
   expect(submittedBodies[2].path).toContain("/coding-exercises/generate");
   expect(submittedBodies[2].body).toMatchObject({ usage: "both" });
 });
+
+it("deduplicates chapter prefixes in AiGenerateDialog chapter selector", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) {
+      return json({
+        chapters: [
+          {
+            id: 1,
+            stable_id: "ch-1",
+            title: "第一章：计算工具与计算思维",
+            order_index: 1,
+            materials: [{ id: 2, stable_id: "m-2", title: "第一章课件", kind: "presentation", pages: 20 }],
+            points: [],
+          },
+          {
+            id: 2,
+            stable_id: "ch-2",
+            title: "数据结构进阶",
+            order_index: 2,
+            materials: [],
+            points: [],
+          },
+        ],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<AiGenerateDialog open courseId={7} onOpenChange={() => {}} onSubmitted={() => {}} />);
+
+  const chapterSelect = await screen.findByRole("combobox", { name: "目标章节" });
+  expect(chapterSelect).toHaveTextContent("第一章：计算工具与计算思维");
+  expect(chapterSelect).not.toHaveTextContent("第 1 章 · 第一章");
+
+  await user.click(chapterSelect);
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+});

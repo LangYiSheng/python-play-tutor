@@ -3,7 +3,11 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChapterStudioPage } from "@/features/chapter-studio/chapter-studio-page";
 import { formatChapterLabel, hasChapterPrefix } from "@/features/chapter-studio/chapter-title";
-import { DeckVideoStage, type DeckVideoController } from "@/features/courseware/deck-video-panel";
+import {
+  DeckVideoPanel,
+  DeckVideoStage,
+  type DeckVideoController,
+} from "@/features/courseware/deck-video-panel";
 import { NarrationPlayer, pickInitialListenPage } from "@/features/materials/narration/player";
 import { formatVoiceDisplayName } from "@/features/materials/narration/voice-labels";
 import {
@@ -378,25 +382,41 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
     expect(onListenSpy).toHaveBeenCalledWith(3);
   });
 
-  it("renders real slide image and WYSIWYG subtitle bar in DeckVideoStage preview", () => {
+  it("renders real slide image, non-clipped 2-line subtitle with expand toggle, single MP4 button, and unified 试听连播 label", async () => {
+    const user = userEvent.setup();
     const mockVideo = {
       item: null,
-      videoState: "idle",
+      videoState: "none",
+      videoError: "",
+      activeJob: null,
+      loading: false,
+      error: "",
       playablePages: 3,
       totalPages: 3,
       durationSeconds: 90,
       includeSubtitles: true,
+      setIncludeSubtitles: vi.fn(),
       ffmpegAvailable: true,
       busyAction: "",
       videoUrl: "",
       videoLoading: false,
       streamError: "",
-      bookmarks: [{ page_no: 2, title: "第二页", start_seconds: 30, duration_seconds: 30 }],
+      currentTime: 0,
+      activeBookmarkPageNo: null,
+      bookmarks: [{ page_no: 2, title: "第二页", start_sec: 30, end_sec: 60, text: "" }],
       videoRef: { current: null },
       setCurrentTime: vi.fn(),
+      seekTo: vi.fn(),
       reloadVideoStream: vi.fn(),
+      reloadCatalog: vi.fn(),
       triggerExport: vi.fn(),
+      cancelExport: vi.fn(),
+      downloadMp4: vi.fn(),
+      downloadSubtitles: vi.fn(),
     } as unknown as DeckVideoController;
+
+    const longScript =
+      "这一页我们来看 Python 中变量赋值的底层绑定机制，对象本身存放在堆内存中，变量名只是指向该对象的引用标签，因此重新赋值时改变的是引用指向，而不是原地覆写原有不可变对象的内容。";
 
     const mockPage: NarrationPage = {
       page_no: 2,
@@ -407,7 +427,7 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
       raw_text: "x = 1",
       digest: { title: "变量赋值", topic: "", tags: [], text: "x = 1", status: "draft", source: "ai", image_state: "sent", model: "m" },
       narration: {
-        text: "这一页我们来看 Python 中变量赋值的底层绑定机制。",
+        text: longScript,
         target_seconds: 30,
         status: "accepted",
         source: "ai_generated",
@@ -421,23 +441,52 @@ describe("Teacher UX polish — Focus NarrationWorkbench, DeckVideoStage, Narrat
     };
 
     render(
-      <DeckVideoStage
-        video={mockVideo}
-        page={mockPage}
-        totalPages={3}
-        previousPage={1}
-        nextPage={3}
-        pageImage="blob:slide-2-preview"
-        imageFailed={false}
-        onSelectPage={vi.fn()}
-        onListenAll={vi.fn()}
-      />,
+      <div>
+        <DeckVideoStage
+          video={mockVideo}
+          page={mockPage}
+          totalPages={3}
+          previousPage={1}
+          nextPage={3}
+          pageImage="blob:slide-2-preview"
+          imageFailed={false}
+          onSelectPage={vi.fn()}
+          onListenAll={vi.fn()}
+        />
+        <DeckVideoPanel
+          video={mockVideo}
+          currentPageNo={2}
+          onSelectPage={vi.fn()}
+        />
+      </div>,
     );
 
     const previewImg = screen.getByRole("img", { name: "第 2 页视频画面预览" });
     expect(previewImg).toHaveAttribute("src", "blob:slide-2-preview");
+
+    // Inner clamped <p> has exact leading-5 and line-clamp-2 with zero vertical padding so no half-line text leaks
     const subtitle = screen.getByLabelText("字幕叠加预览");
-    expect(subtitle).toHaveTextContent("这一页我们来看 Python 中变量赋值的底层绑定机制。");
+    expect(subtitle).toHaveTextContent(longScript);
+    expect(subtitle.className).toContain("line-clamp-2");
+    expect(subtitle.className).toContain("leading-5");
+    expect(subtitle.className).not.toMatch(/\bpy-\d/);
+
+    // Long script provides expand/collapse toggle
+    const expandBtn = screen.getByRole("button", { name: "展开全文" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(expandBtn);
+    expect(subtitle.className).not.toContain("line-clamp-2");
+    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(subtitle.className).toContain("line-clamp-2");
+
+    // Unified listen button label & strictly one MP4 synthesis button on screen
+    expect(screen.getByRole("button", { name: "试听连播" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /连播试听/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /立即合成 MP4/ })).not.toBeInTheDocument();
+    const mp4Buttons = screen.getAllByRole("button", { name: /合成 MP4/ });
+    expect(mp4Buttons).toHaveLength(1);
+    expect(mp4Buttons[0]).toHaveTextContent("合成 MP4");
   });
 
   it("opens NarrationPlayer on current browsed page with clear header count and quick page jump strip", async () => {

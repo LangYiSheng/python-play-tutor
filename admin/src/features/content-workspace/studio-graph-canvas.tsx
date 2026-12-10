@@ -8,12 +8,14 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { Maximize2, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageRanges } from "./graph-layout";
 import {
   computeGraphLayout,
+  computeRadialLabelScales,
   edgePath,
   NODE_RADIUS,
   treeLabelAttrs,
@@ -35,6 +37,7 @@ const INITIAL_BOX: ViewBox = { x: -200, y: -150, w: 800, h: 500 };
 interface GraphSceneLayerProps {
   layout: ComputedGraphLayout;
   mode: GraphVisualMode;
+  renderScale: number;
   selectedId: string;
   hoveredId: string;
   onHoverNode: (id: string) => void;
@@ -46,6 +49,7 @@ interface GraphSceneLayerProps {
 export const GraphSceneLayer = memo(function GraphSceneLayer({
   layout,
   mode,
+  renderScale,
   selectedId,
   hoveredId,
   onHoverNode,
@@ -82,6 +86,20 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
   );
 
   const hasFocus = Boolean(selectedId || hoveredId);
+  const labelScales = useMemo(
+    () => (mode === "radial" ? computeRadialLabelScales(renderScale) : null),
+    [mode, renderScale],
+  );
+  const orderedNodes = useMemo(() => {
+    if (mode !== "radial" || !hasFocus) return layout.nodes;
+    const background: GNode[] = [];
+    const focused: GNode[] = [];
+    for (const node of layout.nodes) {
+      if (focusIds.has(node.id)) focused.push(node);
+      else background.push(node);
+    }
+    return [...background, ...focused];
+  }, [layout.nodes, mode, hasFocus, focusIds]);
 
   return (
     <>
@@ -105,7 +123,7 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
         ))}
       </g>
 
-      {layout.nodes.map((n) => {
+      {orderedNodes.map((n) => {
         const isSelected = n.id === selectedId;
         const isPath = focusIds.has(n.id);
         const isDim = hasFocus && !isPath;
@@ -126,6 +144,23 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
             onKeySelectNode(n);
           }
         };
+
+        const hubScale = labelScales?.hub ?? 1;
+        const internalScale = labelScales
+          ? isSelected || isPath
+            ? Math.max(
+                n.kind === "chapter" ? labelScales.chapter : labelScales.section,
+                labelScales.focus,
+              )
+            : n.kind === "chapter"
+              ? labelScales.chapter
+              : labelScales.section
+          : 1;
+        const leafScale = labelScales
+          ? isSelected || isPath
+            ? labelScales.focus
+            : labelScales.leaf
+          : 1;
 
         return (
           <g
@@ -149,7 +184,13 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
             <title>{tip}</title>
             {mode === "radial" ? (
               n.depth === 0 ? (
-                <>
+                <g
+                  transform={
+                    hubScale !== 1
+                      ? `translate(${n.x} ${n.y}) scale(${hubScale}) translate(${-n.x} ${-n.y})`
+                      : undefined
+                  }
+                >
                   <rect
                     className="lg-hub-aura"
                     x={n.x - n.pw / 2 - 6}
@@ -170,9 +211,15 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
                   <text className="lg-hub-text" x={n.x} y={n.y} dy="0.35em" textAnchor="middle">
                     {n.shortLabel}
                   </text>
-                </>
+                </g>
               ) : n.children.length > 0 ? (
-                <>
+                <g
+                  transform={
+                    internalScale !== 1
+                      ? `translate(${n.x} ${n.y}) scale(${internalScale}) translate(${-n.x} ${-n.y})`
+                      : undefined
+                  }
+                >
                   {isSelected && (
                     <rect
                       className="lg-pill-halo"
@@ -207,16 +254,18 @@ export const GraphSceneLayer = memo(function GraphSceneLayer({
                   >
                     {n.shortLabel}
                   </text>
-                </>
+                </g>
               ) : (
-                <g transform={`translate(${n.x} ${n.y}) rotate(${n.rot})`}>
+                <g
+                  transform={`translate(${n.x} ${n.y}) rotate(${n.rot})${leafScale !== 1 ? ` scale(${leafScale})` : ""}`}
+                >
                   {isSelected && <circle className="lg-halo" cx={0} cy={0} r={9.5} />}
                   <rect
                     className="lg-leaf-pill"
                     x={n.flip ? -7 - n.pw : 7}
-                    y={-10.5}
+                    y={-n.ph / 2}
                     width={n.pw}
-                    height={21}
+                    height={n.ph}
                     rx={7}
                   />
                   <circle className="lg-dot" cx={0} cy={0} r={4.2} />
@@ -257,11 +306,13 @@ export function StudioGraphCanvas({
   mode,
   selectedId,
   onSelect,
+  topRightAction,
 }: {
   root: GNode | null;
   mode: GraphVisualMode;
   selectedId: string;
   onSelect: (node: GNode) => void;
+  topRightAction?: ReactNode;
 }) {
   const layout = useMemo(() => computeGraphLayout(root, mode), [root, mode]);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -283,8 +334,23 @@ export function StudioGraphCanvas({
   const [grabbing, setGrabbing] = useState(false);
   const [hoveredId, setHoveredId] = useState("");
   const [box, setBox] = useState<ViewBox>(INITIAL_BOX);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
 
   const userInteractedRef = useRef(false);
+
+  const syncViewportSize = useCallback(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const width = el.clientWidth;
+    const height = el.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    setViewportSize((prev) =>
+      prev.width === width && prev.height === height ? prev : { width, height },
+    );
+  }, []);
 
   const cancelPendingPan = useCallback(() => {
     if (panRafRef.current !== null) {
@@ -310,6 +376,7 @@ export function StudioGraphCanvas({
     (resetInteraction = true) => {
       if (!layout.width || !layout.height) return;
       if (resetInteraction) userInteractedRef.current = false;
+      syncViewportSize();
       const el = svgRef.current;
       const aspect = el && el.clientHeight > 0 ? el.clientWidth / el.clientHeight : 1.6;
       let w = layout.width;
@@ -323,7 +390,7 @@ export function StudioGraphCanvas({
         h,
       });
     },
-    [layout.width, layout.height, layout.minX, layout.minY, commitBox],
+    [layout.width, layout.height, layout.minX, layout.minY, commitBox, syncViewportSize],
   );
 
   useEffect(() => {
@@ -336,11 +403,12 @@ export function StudioGraphCanvas({
     const el = svgRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const obs = new ResizeObserver(() => {
+      syncViewportSize();
       if (!userInteractedRef.current) fit(false);
     });
     obs.observe(el);
     return () => obs.disconnect();
-  }, [fit]);
+  }, [fit, syncViewportSize]);
 
   useEffect(() => {
     const el = svgRef.current;
@@ -487,12 +555,25 @@ export function StudioGraphCanvas({
     onSelectRef.current(node);
   }, []);
 
+  const rawRenderScale =
+    viewportSize.width > 0 && viewportSize.height > 0 && box.w > 0 && box.h > 0
+      ? Math.min(viewportSize.width / box.w, viewportSize.height / box.h)
+      : 1;
+  const renderScale = Math.round(rawRenderScale * 1000) / 1000;
+  const radialScales = useMemo(
+    () => (mode === "radial" ? computeRadialLabelScales(renderScale) : null),
+    [mode, renderScale],
+  );
+
   return (
     <div className="lg-canvas-wrap">
+      {topRightAction && <div className="lg-panel-expand-wrap">{topRightAction}</div>}
       <svg
         ref={svgRef}
         className={`lg-svg view-${mode}${grabbing ? " grabbing" : ""}`}
         viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+        data-render-scale={mode === "radial" ? String(renderScale) : undefined}
+        data-radial-leaf-scale={radialScales ? String(radialScales.leaf) : undefined}
         role="group"
         aria-label="PPT 知识点图谱画布"
         onPointerDown={onPointerDown}
@@ -507,6 +588,7 @@ export function StudioGraphCanvas({
         <GraphSceneLayer
           layout={layout}
           mode={mode}
+          renderScale={renderScale}
           selectedId={selectedId}
           hoveredId={hoveredId}
           onHoverNode={handleHoverNode}

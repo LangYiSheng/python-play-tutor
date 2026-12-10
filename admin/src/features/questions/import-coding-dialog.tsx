@@ -16,6 +16,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { formatChapterLabel } from "@/features/chapter-studio/chapter-title";
 import { api, errorMessage, scoped } from "@/lib/api";
 import type { Chapter } from "@/lib/types";
 
@@ -225,7 +226,7 @@ export function ImportCodingDialog({
                   <option value="">自动按 chapter_order 匹配（不兜底）</option>
                   {chapters.map((ch) => (
                     <option key={ch.id} value={String(ch.id)}>
-                      第 {ch.order_index} 章 · {ch.title}
+                      {formatChapterLabel(ch.title, ch.order_index, " · ")}
                     </option>
                   ))}
                 </SelectField>

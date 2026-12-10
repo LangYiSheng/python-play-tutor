@@ -6,6 +6,7 @@ import { ActivityAssemblyTab, clearAssemblyDraftStorage } from "../src/features/
 import { ActivityWizardModal, allocateCountsByRatios } from "../src/features/assessments/activity-wizard-modal";
 import { ActivityDraftReviewDialog } from "../src/features/assessments/activity-draft-review-dialog";
 import { assemblyDraftKey, readAssemblyDraft } from "../src/features/assessments/assembly-draft-storage";
+import { DraftProvider } from "../src/lib/drafts";
 import { render as renderWithToasts } from "./render-with-toasts";
 
 const chapter = { id: 17, stable_id: "ch-17", title: "基础语法", order_index: 1, materials: [], points: [] };
@@ -3161,4 +3162,243 @@ it("uses natural teaching wording 按现有题池保存并发布 when editing an
 
   expect(await screen.findByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
   expect(screen.queryByText(/降级/)).not.toBeInTheDocument();
+});
+
+it("separates existing fixed-paper editing from quota re-assembly in ActivityWizardModal without contradictory gap warnings", async () => {
+  const candidates = Array.from({ length: 6 }, (_, idx) => ({
+    id: `q-existing-${idx + 1}`,
+    title: `第${idx + 1}题标题`,
+    kind: idx < 4 ? "single_choice" : "boolean",
+    status: "ready",
+    owner_id: 1,
+    knowledge_point_ids: [81],
+    has_samples: false,
+    prompt_preview: `题干 ${idx + 1}`,
+    difficulty: "易",
+    usage: "both",
+    usages: [],
+    used_in_assessment: idx < 3,
+    used_in_practice: false,
+    used_in_inserted_page: false,
+  }));
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "第一章：计算工具与计算思维",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 6,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: { single_choice: 4, boolean: 2 },
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [
+          {
+            id: 81,
+            title: "计算思维",
+            section: "1.1",
+            ready_total: 6,
+            draft_total: 0,
+            ready_by_slot: { single_choice: 4, boolean: 2 },
+            draft_by_slot: {},
+          },
+        ],
+        existing_activities: [],
+      });
+    }
+    if (url.pathname.endsWith("/question-candidates")) return json(candidates);
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(
+    <ActivityWizardModal
+      open
+      courseId={12}
+      chapterId={17}
+      initialKind="assessment"
+      editing={{
+        id: "act-quiz-3",
+        chapter_id: 17,
+        title: "三题小测",
+        kind: "assessment",
+        npc_key: null,
+        assistant_allowed: false,
+        knowledge_point_ids: [81],
+        question_ids: ["q-existing-1", "q-existing-2", "q-existing-5"],
+        required: true,
+        practice_kind: undefined,
+        practice_rules: null,
+        published: true,
+        owner_id: 1,
+      }}
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+
+  // Initial open focuses on existing 3-question paper without 15-question default gap warning
+  expect(await screen.findByText(/当前题单共/)).toBeVisible();
+  expect(screen.getByText("现有题单 (3 题)")).toBeVisible();
+  expect(screen.getByText("第1题标题")).toBeVisible();
+  expect(screen.getByText("第5题标题")).toBeVisible();
+  expect(screen.queryByText(/按当前配额还缺/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "AI 批量补题" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/各题型目标题数/)).not.toBeInTheDocument();
+  expect(screen.getByText(/当前 3 题可直接原样保存/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存并发布" })).toBeEnabled();
+
+  // Tab 2 shows 重新按配额组卷 instead of blind 重抽 when editing an existing fixed paper
+  await user.click(screen.getByRole("button", { name: /2\. 题单预览与换题 \(3 题\)/ }));
+  expect(screen.queryByRole("button", { name: "重抽" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "重新按配额组卷" }));
+  expect(screen.getByRole("button", { name: "收起重新组卷" })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText(/按当前配额还缺 9 道题/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "AI 批量补题" })).toBeVisible();
+  expect(screen.getByText(/各题型目标题数（合计目标 15 题 · 缺口 9 题）/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "按现有题池保存并发布" })).toBeEnabled();
+
+  // Collapsing 重新按配额组卷 restores clean existing-paper state consistently
+  await user.click(screen.getByRole("button", { name: "收起重新组卷" }));
+  expect(screen.queryByText(/按当前配额还缺/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存并发布" })).toBeEnabled();
+
+  // Re-expanding from Tab 1 toggle button also works
+  const toggleBtn = screen.getByRole("button", { name: "重新按配额组卷" });
+  expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggleBtn);
+  expect(screen.getByText(/按当前配额还缺 9 道题/)).toBeVisible();
+});
+
+it("applies consistent dirty-state leave guard for ExamWizard across tab switch, back, and cancel, and deduplicates chapter prefixes", async () => {
+  const prefixedChapters = [
+    { id: 17, stable_id: "ch-17", title: "第一章：计算工具与计算思维", order_index: 1, materials: [], points: [] },
+    { id: 18, stable_id: "ch-18", title: "数据结构进阶", order_index: 2, materials: [], points: [] },
+  ];
+
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/questions")) return json({ page: 1, total: 0, items: [] });
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    if (url.pathname.endsWith("/course-studio/exams")) return json({ exams: [] });
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/content-review/summary")) return json({ question_count: 0 });
+    return json({});
+  });
+
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+  history.replaceState({}, "", "/teacher/assessments?course=12&tab=exams");
+  const user = userEvent.setup();
+  render(
+    <DraftProvider>
+      <AssessmentsPage courseId={12} />
+    </DraftProvider>,
+  );
+
+  // Open wizard from empty state without editing -> chapter labels must be deduplicated
+  await user.click(await screen.findByRole("button", { name: "新建离线试卷" }));
+  expect(await screen.findByText("第一章：计算工具与计算思维")).toBeVisible();
+  expect(screen.queryByText(/第 1 章 · 第一章/)).not.toBeInTheDocument();
+  expect(screen.getByText("第 2 章 · 数据结构进阶")).toBeVisible();
+
+  // Switching to 智能题库 without editing must NOT prompt confirmation
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(location.search).toBe("?course=12&tab=bank");
+
+  // Questions page chapter filter & Xuexitong dialog also deduplicate chapter prefixes
+  await user.click(screen.getByRole("combobox", { name: "所属章节" }));
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  await user.click(screen.getByRole("button", { name: "学习通导出/预检" }));
+  const xueChapter = await screen.findByRole("combobox", { name: "章节范围" });
+  await user.click(xueChapter);
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  // Re-enter wizard without editing -> clicking 返回列表 returns cleanly without confirmation
+  await user.click(screen.getByRole("tab", { name: /离线组卷与导出/ }));
+  await user.click(await screen.findByRole("button", { name: "新建离线试卷" }));
+  await user.click(screen.getByRole("button", { name: "返回列表" }));
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(await screen.findByText("本课程尚未生成试卷")).toBeVisible();
+
+  // Re-enter wizard and actually modify title -> 返回列表, 取消, and tab switch ALL trigger confirmation
+  await user.click(screen.getByRole("button", { name: "新建离线试卷" }));
+  const titleInput = screen.getByLabelText("试卷名称");
+  await user.clear(titleInput);
+  await user.type(titleInput, "期中测试卷");
+
+  await user.click(screen.getByRole("button", { name: "返回列表" }));
+  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("试卷名称")).toHaveValue("期中测试卷");
+
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("试卷名称")).toHaveValue("期中测试卷");
+
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).toHaveBeenCalledTimes(3);
+  expect(location.search).toBe("?course=12&tab=exams");
+
+  confirmSpy.mockReturnValue(true);
+  await user.click(screen.getByRole("tab", { name: /智能题库/ }));
+  expect(confirmSpy).toHaveBeenCalledTimes(4);
+  expect(location.search).toBe("?course=12&tab=bank");
+});
+
+it("deduplicates chapter prefixes in ActivityAssemblyTab chapter selector", async () => {
+  const prefixedChapters = [
+    { id: 17, stable_id: "ch-17", title: "第一章：计算工具与计算思维", order_index: 1, materials: [], points: [] },
+    { id: 18, stable_id: "ch-18", title: "数据结构进阶", order_index: 2, materials: [], points: [] },
+  ];
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: prefixedChapters });
+    if (url.pathname.endsWith("/activity-assembly/inventory")) {
+      return json({
+        chapter_id: 17,
+        chapter_title: "第一章：计算工具与计算思维",
+        category: "assessment",
+        difficulty: "all",
+        total_ready: 0,
+        total_draft: 0,
+        untagged_ready: 0,
+        untagged_draft: 0,
+        ready_by_slot: {},
+        draft_by_slot: {},
+        untagged_ready_by_slot: {},
+        untagged_draft_by_slot: {},
+        points: [],
+        existing_activities: [],
+      });
+    }
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<ActivityAssemblyTab courseId={12} revision={0} onJobSubmitted={() => {}} />);
+
+  const chapterSelect = await screen.findByRole("combobox", { name: "目标章节" });
+  expect(chapterSelect).toHaveTextContent("第一章：计算工具与计算思维");
+  expect(chapterSelect).not.toHaveTextContent("第 1 章 · 第一章");
+
+  await user.click(chapterSelect);
+  expect(await screen.findByRole("option", { name: "第一章：计算工具与计算思维" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "第 2 章 · 数据结构进阶" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /第 1 章 · 第一章/ })).not.toBeInTheDocument();
 });
