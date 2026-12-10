@@ -7,7 +7,7 @@ it("uses the configured sheet and frame size, revoking private images on replace
   const blob = vi.spyOn(api, "blob").mockResolvedValue(new Blob(["fixture"]));
   const create = vi.fn().mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
   const revoke = vi.fn();
-  vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+  vi.stubGlobal("URL", class extends URL { static override createObjectURL = create; static override revokeObjectURL = revoke; });
   const wrapper = mount(CharacterSprite, { props: { sprite: { id:"one", url:"/api/classrooms/1/character-assets/one", frame_width:16, frame_height:20 } } });
   await flushPromises();
   expect(wrapper.get("span").attributes("style")).toContain('blob:first');

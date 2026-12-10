@@ -55,7 +55,14 @@ describe("classroom cache reset", () => {
 });
 
 describe("developer capability", () => {
-  it.each([undefined, null, { role: "student" }, { role: "student", dev_tools_enabled: false }, { role: "teacher", dev_tools_enabled: true }, { role: "admin", dev_tools_enabled: true }])("rejects unavailable capabilities %s", user => {
+  it.each([
+    undefined,
+    null,
+    { role: "student" as const },
+    { role: "student" as const, dev_tools_enabled: false },
+    { role: "teacher" as const, dev_tools_enabled: true },
+    { role: "admin" as const, dev_tools_enabled: true },
+  ])("rejects unavailable capabilities %s", user => {
     expect(canUseDevTools(user)).toBe(false);
   });
   it("allows a student with an explicit server capability", () => {

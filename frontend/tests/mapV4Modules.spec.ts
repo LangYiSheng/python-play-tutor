@@ -440,6 +440,7 @@ describe("v4 chapter state mapping and simplification rules", () => {
       }),
     ];
     const world: World = {
+      default_role: null,
       current_chapter_id: 1,
       unlocked_chapter_ids: [1, 2],
       player: { map_key: "town_hub", tile_x: 28, tile_y: 34, direction: "down" },

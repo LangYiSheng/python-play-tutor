@@ -12,8 +12,8 @@ async function setup() {
   const pinia = createPinia(); setActivePinia(pinia);
   const session = useSession();
   session.user = {id:1,name:'Test',student_id:'123',role:'student'}; session.classroomId = 2;
-  vi.spyOn(session, 'activity').mockResolvedValue({id:'practice',chapter_id:1,title:'练习',kind:'practice',npc_key:'',assistant_allowed:false,resources:[],
-    questions:[{id:'python',kind:'python',title:'Echo',prompt:'Echo',samples:[{input:'hello',output:'hello'}],starter_code:'print(input())'}]});
+  vi.spyOn(session, 'activity').mockResolvedValue({id:'practice',chapter_id:1,title:'练习',kind:'practice',npc_key:'',role:null,assistant_allowed:false,
+    questions:[{id:'python',kind:'python',title:'Echo',prompt:'Echo',options:[],samples:[{input:'hello',output:'hello'}],starter_code:'print(input())'}]});
   vi.spyOn(api, 'get').mockResolvedValue({completed:false,accepted_question_ids:['python']});
   const wrapper = mount(PracticeWorkspace, {props:{activityId:'practice'},global:{plugins:[pinia],stubs:{AssistantPanel:true,ProgrammingQuestion:true}}});
   await flushPromises();

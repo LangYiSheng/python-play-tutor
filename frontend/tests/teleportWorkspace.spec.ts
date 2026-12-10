@@ -415,7 +415,7 @@ it("removes legacy market bars and renders native locked & unlocked 松荫集 is
       ],
     }),
   ];
-  const marketTravel = vi.fn(async () => null);
+  const marketTravel = vi.fn<() => Promise<unknown>>(async () => null);
   session.open({ kind: "teleport" });
 
   const wrapper = mount(TeleportWorkspace, {

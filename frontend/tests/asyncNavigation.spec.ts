@@ -37,9 +37,9 @@ const classroom = (id: number): Classroom => ({
   teacher_id: 9,
 });
 const world = (flag = "current"): World => ({
+  default_role: null,
   player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
   npcs: [],
-  quests: [],
   chapters: [],
   flags: [flag],
 });

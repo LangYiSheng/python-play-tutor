@@ -11,6 +11,7 @@ import { pdfCache } from "../src/shared/pdfCache";
 import { useSession } from "../src/shared/session";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import type {
+  InlineAnswerValue,
   StudentInsertedPage,
   StudentInsertedPagesPayload,
   SubmitInsertedPageResult,
@@ -490,7 +491,7 @@ describe("inline exercise living textbook flow", () => {
     const wrapper = await mountWorkspace({ materialId: 201 });
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
     await wrapper.get('[aria-label="下一页"]').trigger("click");
     await flushPromises();
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
@@ -859,7 +860,6 @@ describe("inline exercise living textbook flow", () => {
       title: "变量随堂练（已掌握）",
       knowledge_point_id: 11,
       knowledge_point_title: "变量与赋值",
-      required: true,
       progress: {
         total_questions: 1,
         answered_questions: 1,
@@ -875,7 +875,6 @@ describe("inline exercise living textbook flow", () => {
       title: "分支随堂练（有错题）",
       knowledge_point_id: 12,
       knowledge_point_title: "条件分支",
-      required: false,
       progress: {
         total_questions: 1,
         answered_questions: 1,
@@ -954,7 +953,6 @@ describe("inline exercise living textbook flow", () => {
       id: 501,
       after_page_no: 1,
       title: "选答热身练习",
-      required: false,
       questions: [
         {
           id: "q-shared",
@@ -980,7 +978,6 @@ describe("inline exercise living textbook flow", () => {
       id: 502,
       after_page_no: 2,
       title: "必答核心门禁",
-      required: true,
       questions: [
         {
           id: "q-shared",
@@ -1137,7 +1134,6 @@ describe("inline exercise living textbook flow", () => {
       id: 601,
       after_page_no: 1,
       title: "必答导言门禁",
-      required: true,
     });
 
     let fail503 = true;
@@ -1409,7 +1405,6 @@ describe("inline exercise living textbook flow", () => {
     const exercise = createInsertedPage({
       id: 501,
       after_page_no: 2,
-      required: true,
     });
 
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
@@ -1974,7 +1969,6 @@ describe("inline exercise living textbook flow", () => {
       const exercise = createInsertedPage({
         id: 501,
         after_page_no: 2,
-        required: false,
       });
 
       vi.spyOn(api, "get").mockImplementation(async (path: string) => {
@@ -3425,7 +3419,6 @@ describe("inline exercise living textbook flow", () => {
       id: 505,
       after_page_no: 2, // Slide 2 has NO audio!
       title: "无配音页后选做小测",
-      required: false,
       questions: [
         {
           id: "q-opt-silent",
@@ -3680,7 +3673,7 @@ describe("inline exercise living textbook flow", () => {
 
       vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
         if (path.includes("/inserted-pages/501/submit")) {
-          const payload = body as { question_id: string; answer: unknown };
+          const payload = body as { question_id: string; answer: InlineAnswerValue };
           const isCorrect =
             payload.question_id === "q-var-1"
               ? payload.answer === "user_name"
@@ -3963,7 +3956,6 @@ describe("inline exercise living textbook flow", () => {
       title: "练习 A",
       knowledge_point_id: 11,
       knowledge_point_title: "变量与赋值",
-      required: false,
     });
     const exerciseB = createInsertedPage({
       id: 502,
@@ -3971,7 +3963,6 @@ describe("inline exercise living textbook flow", () => {
       title: "练习 B",
       knowledge_point_id: 11,
       knowledge_point_title: "变量与赋值",
-      required: false,
     });
 
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {

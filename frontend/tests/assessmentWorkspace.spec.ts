@@ -11,13 +11,14 @@ import { useSession } from "../src/shared/session";
 import { api, ApiError, notices } from "../src/shared/api";
 import * as pythonRunner from "../src/features/practice/pythonRunner";
 import type {
+  ActivityKind,
   AssessmentAttempt,
   AssessmentAnswer,
   PracticeRoundPayload,
   Submission,
 } from "../src/shared/types";
 
-function setup(kind = "assessment") {
+function setup(kind: ActivityKind = "assessment") {
   const pinia = createPinia();
   setActivePinia(pinia);
   const session = useSession();
@@ -1259,7 +1260,7 @@ describe("assessment and practice presentation", () => {
       ...activity,
       questions: [
         ...activity.questions.slice(0, 1),
-        { id: "q2", title: "编程", kind: "python", prompt: "输入名字", samples: [], starter_code: "name = input()" },
+        { id: "q2", title: "编程", kind: "python", prompt: "输入名字", options: [], samples: [], starter_code: "name = input()" },
       ],
     });
     vi.spyOn(api, "get").mockResolvedValue(paper({ answers: [{ question_id: "q2", code: "print('saved')" }] }));
@@ -1313,7 +1314,7 @@ describe("assessment and practice presentation", () => {
         await ackBossBriefing(wrapper);
         expect(wrapper.find(".boss-briefing-card").exists()).toBe(false);
         expect(sessionStorage.getItem("boss-ack:1:2:test")).toBeNull();
-        expect(wrapper.get("#test-practice-toolbar .practice-navigation").exists()).toBe(true);
+        expect(wrapper.find("#test-practice-toolbar .practice-navigation").exists()).toBe(true);
         expect(wrapper.findAll("#test-mode-toolbar button")).toHaveLength(1);
         expect(wrapper.find(".practice-heading .assessment-mode-toggle").exists()).toBe(false);
         await wrapper.get("#test-mode-toolbar button").trigger("click");
@@ -2105,8 +2106,9 @@ describe("multiple-choice answers", () => {
       ...base,
       assistant_allowed: true,
       role: {
+        key: "mayor",
         name: "镇长",
-        portrait_url: "",
+        portrait: "",
         sprite: { id: "chara_2", url: "", frame_width: 16, frame_height: 20 },
       },
     });

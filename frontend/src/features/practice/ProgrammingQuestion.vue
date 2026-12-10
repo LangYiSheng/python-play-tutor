@@ -119,6 +119,7 @@ import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onBefo
 import GameIcon from "../../shared/GameIcon.vue";
 import GamePanelHeader from "../../shared/GamePanelHeader.vue";
 import { randomUUID } from '../../shared/uuid';
+import { assertNever } from '../../shared/assertNever';
 import type { RunPythonSample } from './browserSubmission';
 import type { AssistantFeedback, AssistantLocalRun } from '../../shared/assistantState';
 import { createPythonRunner, sameOutput } from "./pythonRunner";
@@ -244,12 +245,23 @@ const submissionCounts = computed(() => {
   return Number.isInteger(passed) && Number.isInteger(total) && total! > 0 && passed! >= 0 && passed! <= total! ? {passed, total} : undefined;
 });
 const failureHints = computed(() => {
-  switch (outcome.value) {
+  const status = outcome.value;
+  if (!status) return [];
+  switch (status) {
     case 'wrong_answer': return [props.result?.feedback.source === 'browser_practice' ? '提交时会用本次代码重新执行全部公开样例，请检查未通过的样例。' : '公开样例只覆盖部分输入，正式提交还会检查其他数据和边界情况。', '核对空格、换行、中英文标点；不要输出 input() 提示、调试文字或多余说明。', '检查最小值、零、负数、重复值及多行输入，避免只针对示例写死答案。'];
     case 'runtime_error': case 'compile_error': return ['检查缩进、语法、变量名，以及输入是否按题目要求读取。', '考虑空输入、下标越界、除零或类型转换失败；浏览器与判题环境的 Python 版本、可用库也可能不同。'];
     case 'time_limit': return ['检查循环是否能够结束，是否读取了超出题目范围的输入。', '较大的测试数据可能使重复计算超时，尝试减少循环和重复工作。'];
     case 'memory_limit': return ['检查是否创建了过大的列表、字符串，或不断向容器中添加数据。'];
-    default: return [];
+    case 'prepared':
+    case 'dispatching':
+    case 'submission_unknown':
+    case 'queued':
+    case 'running':
+    case 'accepted':
+    case 'infrastructure_error':
+      return [];
+    default:
+      return assertNever(status);
   }
 });
 const outcome = computed<SubmissionStatus | undefined>(() => {

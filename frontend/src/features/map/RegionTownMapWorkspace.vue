@@ -366,7 +366,6 @@ import {
   worldConfig,
 } from "../../game/config/worldConfig";
 import { useMarketTravel } from "../market/useMarketTravel";
-import type { MapFilterKind } from "../mapTargets";
 import MapToolbar from "./MapToolbar.vue";
 import RegionSidebar from "./RegionSidebar.vue";
 import TownSidebar from "./TownSidebar.vue";
@@ -431,6 +430,7 @@ import {
 import type {
   GateKind,
   MapEntryMode,
+  MapFilterKind,
   MapTarget,
   MapViewKind,
   RegionCameraState,

@@ -307,7 +307,7 @@ describe("classroom workspace", () => {
     expect(post).toHaveBeenCalledWith("/classrooms/join", { join_code: "code-from-teacher" });
     expect(load).toHaveBeenCalledOnce();
     expect(session.classroomId).toBe(2);
-    expect(wrapper.get('[aria-label="切换到：新班级"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-label="切换到：新班级"]').exists()).toBe(true);
     expect(wrapper.get('[role="status"]').text()).toContain("可以在列表中选择切换");
     wrapper.unmount();
   });

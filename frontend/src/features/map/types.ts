@@ -10,6 +10,7 @@ export type RegionThemeId = "fixed_hub" | ChapterMapThemeId;
 
 export type MapEntryMode = "map" | "teleport";
 export type MapViewKind = "region" | "town";
+export type MapFilterKind = "all" | "buildings" | "people";
 
 export interface MarketNode {
   x: number;

@@ -1,3 +1,4 @@
+/* eslint-disable-next-line @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 /**
  * generator.js — Pythontopia「青松学镇」第 2~N 章多主题、可变尺幅确定性地图生成器（Carbon × Astra 融合精修版 V4）
@@ -23,7 +24,6 @@ import {
   THEME_MAP,
   getChapterTopic,
 } from './lore';
-import { findRoadWeightedPath } from './pathfinding';
 
 export const TILE = 16;
 
@@ -2286,7 +2286,7 @@ function buildSingleAttempt(opts, manifest, attemptSeed) {
       if (heap.length) {
         heap[0] = last;
         let i = 0;
-        while (true) {
+        while (i < heap.length) {
           let best = i;
           const l = i * 2 + 1;
           const r = l + 1;

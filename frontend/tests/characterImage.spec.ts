@@ -38,7 +38,7 @@ it("ignores a late private response after account change and aborts on exit", as
   await flushPromises();
   expect(create).not.toHaveBeenCalled();
   expect(wrapper!.text()).toBe("");
-  const signal = read.mock.calls[0][1]!;
+  const signal = read.mock.calls[0]![1]!;
   source.value = undefined;
   await nextTick();
   expect(signal.aborted).toBe(true);

@@ -74,7 +74,7 @@ export function clearStarCelebration() {
   celebrationPhase.value = "idle";
 }
 
-export function dismissStarCelebration() {
+function dismissStarCelebration() {
   if (!activeCelebration.value) {
     clearStarCelebration();
     return;

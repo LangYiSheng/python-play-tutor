@@ -931,7 +931,7 @@ export function createTownScene(
       }
     }
 
-    update(time: number, delta: number) {
+    override update(time: number, delta: number) {
       if (!this.player) return;
       updateEnvironment(this, state, time);
 

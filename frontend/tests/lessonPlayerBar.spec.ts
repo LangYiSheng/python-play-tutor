@@ -89,7 +89,6 @@ function makeExerciseItem(
     knowledge_point_id: kpId,
     knowledge_point_title: kpTitle,
     review_page_no: afterPageNo,
-    required: Boolean(opts.required),
     questions: [],
     progress,
   };
@@ -102,7 +101,6 @@ function makeExerciseItem(
     title: insertedPage.title,
     knowledgePointId: kpId,
     knowledgePointTitle: kpTitle,
-    required: insertedPage.required,
     progress,
     skippedIncomplete: false,
   };
@@ -1076,8 +1074,8 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
     const textMaterial = {
       id: 301,
       title: "文本资料",
-      kind: "text",
-      status: "ready",
+      kind: "text" as const,
+      status: "ready" as const,
       media_url: null,
       pages: [{ id: 1, page_no: 1, title: "第一页", text: "正文" }],
     };
@@ -1086,6 +1084,7 @@ describe("LessonPlayerBar segmentation, hover preview, D+C+E micro-capsules and 
         const video = useLessonVideo({
           readingKey: ref("read:9:4:material-301"),
           initialTime: () => undefined,
+          onSeek: () => {},
         });
         return () =>
           h(LessonMaterial, {

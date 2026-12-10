@@ -5,7 +5,7 @@ import { mountInteractivePractice, type InteractiveResult } from "../../shared/i
 import PracticeWorkspace from "../src/features/practice/PracticeWorkspace.vue";
 import { api } from "../src/shared/api";
 import { useSession } from "../src/shared/session";
-import type { Activity, PracticeRoundPayload } from "../src/shared/types";
+import type { Activity, ActivityKind, PracticeRoundPayload } from "../src/shared/types";
 
 vi.mock("../../shared/interactivePractice", () => ({ mountInteractivePractice: vi.fn() }));
 const mountFrame = vi.mocked(mountInteractivePractice);
@@ -73,7 +73,7 @@ const practice: Activity = {
 
 const key = "draft:1:2:practice:workshop:item:500";
 
-function start(kind = "practice", realAssistant = false, activity = practice) {
+function start(kind: ActivityKind = "practice", realAssistant = false, activity = practice) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const session = useSession();

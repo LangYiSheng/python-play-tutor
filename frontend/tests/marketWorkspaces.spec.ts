@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import OverlayHost from "../src/features/OverlayHost.vue";
 import GameHUD from "../src/features/GameHUD.vue";
+import { makeTaskChapter } from "./chapterTaskFixtures";
 import { ApiError, api } from "../src/shared/api";
 import { useSession } from "../src/shared/session";
 import {
@@ -1316,7 +1317,7 @@ describe("Market workspaces mounted in OverlayHost", () => {
     const session = useSession();
     session.open(null);
     session.taskChapters = [
-      {
+      makeTaskChapter({
         id: 10,
         title: "变量与表达式",
         order_index: 1,
@@ -1332,12 +1333,14 @@ describe("Market workspaces mounted in OverlayHost", () => {
             max_stars: 3,
             required: true,
             completed: false,
+            locked: false,
+            lock_reason: null,
             current: 1,
             total: 3,
             unit: "页",
           },
         ],
-      },
+      }),
     ];
     session.world = {
       default_role: null,

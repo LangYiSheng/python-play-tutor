@@ -9,6 +9,7 @@ import { useSession } from "../src/shared/session";
 import { useStudentPreferences } from "../src/shared/studentPreferences";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
+import type { UserRole } from "../src/shared/types";
 
 const mounted: VueWrapper[] = [];
 const disconnect: (() => void)[] = [];
@@ -33,7 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function panel(role = "student", options: { townPreview?: boolean } = {}) {
+async function panel(role: UserRole = "student", options: { townPreview?: boolean } = {}) {
   const session = useSession();
   session.user = {
     id: 7,

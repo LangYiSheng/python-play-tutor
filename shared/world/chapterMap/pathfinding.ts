@@ -1,3 +1,4 @@
+/* eslint-disable-next-line @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 /**
  * pathfinding.js — 道路加权 8 方向 A* 寻路与网格连通工具（浏览器与 Node 校验脚本同构复用）
@@ -53,7 +54,7 @@ class MinHeap {
   }
   _down(i) {
     const n = this.items.length;
-    while (true) {
+    while (i < n) {
       let best = i;
       const l = i * 2 + 1;
       const r = l + 1;

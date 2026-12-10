@@ -24,9 +24,9 @@ function makeCompiledRuntime(overrides?: Partial<ChapterCompiledMap["stage_point
     height: 36,
     walk_bounds: { x: 0, y: 0, width: 48, height: 36 },
     render_bounds: { x: -8, y: -8, width: 64, height: 52 },
-    spawn: { tile_x: 4, y: 18, direction: "right" },
-    shrine_landing: { tile_x: 26, y: 18, direction: "down" },
-    exit_return_landing: { tile_x: 24, y: 4, direction: "down" },
+    spawn: { tile_x: 4, tile_y: 18, direction: "right" },
+    shrine_landing: { tile_x: 26, tile_y: 18, direction: "down" },
+    exit_return_landing: { tile_x: 24, tile_y: 4, direction: "down" },
     stage_points: {
       entry: { edge: "west", tile_x: 1, tile_y: 18, spawn_x: 4, spawn_y: 18, direction: "right" },
       exit: { edge: "north", tile_x: 24, tile_y: 1, spawn_x: 24, spawn_y: 4, direction: "down" },

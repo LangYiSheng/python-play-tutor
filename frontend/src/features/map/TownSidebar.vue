@@ -464,8 +464,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import GameIcon from "../../shared/GameIcon.vue";
-import type { MapFilterKind } from "../mapTargets";
-import type { GateKind, TownMainGoal, TownPlaceItem } from "./types";
+import type { GateKind, MapFilterKind, TownMainGoal, TownPlaceItem } from "./types";
 
 const props = defineProps<{
   places: readonly TownPlaceItem[];

@@ -23,7 +23,7 @@ describe("learning material wire context", () => {
   });
   it("keeps original text page numbers and never invents a missing page", () => {
     const text = {
-      kind: "text",
+      kind: "text" as const,
       pages: [{ id: 42, page_no: 42, title: "计算思维", text: "课程文本" }],
     };
     expect(learningContext(text, 42, 100)).toEqual({ page_no: 42 });

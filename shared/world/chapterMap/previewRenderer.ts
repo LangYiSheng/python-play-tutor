@@ -15,6 +15,7 @@ import {
 import type {
   AtlasManifestLike,
   ChapterMapBounds,
+  ChapterTownMeta,
   GeneratedTiledMap,
 } from "./types";
 
@@ -24,7 +25,7 @@ const TOWN_HUB_META_URL = "/assets/maps/town_hub_meta.json";
 
 export interface ChapterMapPreviewOptions {
   tiledMap: GeneratedTiledMap;
-  townMeta: Record<string, any>;
+  townMeta: ChapterTownMeta;
   manifest: AtlasManifestLike;
   timeOfDay?: "day" | "night";
   bounds?: ChapterMapBounds;
@@ -34,7 +35,7 @@ export interface ChapterMapPreviewOptions {
 
 export interface FixedTownHubPreviewData {
   tiledMap: GeneratedTiledMap;
-  townMeta: Record<string, any>;
+  townMeta: ChapterTownMeta;
 }
 
 const manifestCache = new Map<string, AtlasManifestLike>();
@@ -133,7 +134,7 @@ export function loadFixedTownHubPreviewData(
       const [tiledMap, townMeta] = (await Promise.all([
         mapRes.json(),
         metaRes.json(),
-      ])) as [GeneratedTiledMap, Record<string, any>];
+      ])) as [GeneratedTiledMap, ChapterTownMeta];
       const data: FixedTownHubPreviewData = { tiledMap, townMeta };
       fixedHubCache.set(cacheKey, data);
       return data;
@@ -294,7 +295,7 @@ export function drawVerticalBridgeDeckAndRails(
 }
 
 function collectPreviewUrls(
-  townMeta: Record<string, any>,
+  townMeta: ChapterTownMeta,
   manifest: AtlasManifestLike,
   includeSurround: boolean,
 ): { required: string[]; optional: string[] } {
@@ -305,7 +306,7 @@ function collectPreviewUrls(
   if (manifest.waterAnim?.url) required.add(String(manifest.waterAnim.url));
 
   for (const b of townMeta.buildings ?? []) {
-    const houseUrl = manifest.houses?.[b.houseKey]?.url;
+    const houseUrl = b.houseKey ? manifest.houses?.[b.houseKey]?.url : undefined;
     if (houseUrl) optional.add(String(houseUrl));
     if (b.crestKey) {
       const crestUrl = manifest.props?.[b.crestKey]?.url;
@@ -603,7 +604,7 @@ export async function renderChapterMapPreview(
     for (const st of townMeta.surroundTrees ?? []) {
       const pm = manifest.props?.[st.spriteKey];
       const img = pm?.url ? images.get(String(pm.url)) : undefined;
-      if (!img) continue;
+      if (!img || !pm) continue;
       drawables.push({
         depth: st.y - 500,
         draw: () => {
@@ -614,7 +615,7 @@ export async function renderChapterMapPreview(
   }
 
   for (const b of townMeta.buildings ?? []) {
-    const hm = manifest.houses?.[b.houseKey];
+    const hm = b.houseKey ? manifest.houses?.[b.houseKey] : undefined;
     const img = hm?.url ? images.get(String(hm.url)) : undefined;
     if (!img || !hm) continue;
     drawables.push({

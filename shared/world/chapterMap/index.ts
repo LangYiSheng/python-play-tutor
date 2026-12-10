@@ -22,6 +22,8 @@ import type {
   ChapterMapScaleMode,
   ChapterMapThemeId,
   ChapterMapWorldPayload,
+  ChapterTownBuildingMeta,
+  ChapterTownMeta,
   CompiledBuildingAnchor,
   GeneratedChapterMapBundle,
   GeneratedTiledMap,
@@ -84,6 +86,7 @@ export type {
   ChapterMapScaleMode,
   ChapterMapThemeId,
   ChapterMapWorldPayload,
+  ChapterTownMeta,
   CompiledBuildingAnchor,
   GeneratedChapterMapBundle,
   GeneratedTiledMap,
@@ -135,7 +138,7 @@ export function decodeBlockedBitset(b64: string, width: number, height: number):
   return out;
 }
 
-export function compileChapterMap(townMeta: Record<string, any>): ChapterCompiledMap {
+export function compileChapterMap(townMeta: ChapterTownMeta): ChapterCompiledMap {
   const width = Number(townMeta.width);
   const height = Number(townMeta.height);
   const rb = townMeta.renderBounds ?? { x: -16, y: -14, width: width + 40, height: height + 28 };
@@ -144,19 +147,21 @@ export function compileChapterMap(townMeta: Record<string, any>): ChapterCompile
   const shrine = townMeta.stagePoints?.shrine;
   const spawn = townMeta.spawn;
 
-  const buildings: CompiledBuildingAnchor[] = (townMeta.buildings ?? []).map((b: any) => {
-    const core = Boolean(b.core);
-    const portalId = core ? CORE_PORTAL_IDS[String(b.id)] : undefined;
-    return {
-      id: String(b.id),
-      object_name: String(b.objectName || b.id),
-      label: String(b.label),
-      purpose: String(b.purpose || ""),
-      core,
-      anchor: { x: Number(b.anchor.x), y: Number(b.anchor.y) },
-      ...(portalId ? { portal_id: portalId } : {}),
-    };
-  });
+  const buildings: CompiledBuildingAnchor[] = (townMeta.buildings ?? []).map(
+    (b: ChapterTownBuildingMeta) => {
+      const core = Boolean(b.core);
+      const portalId = core ? CORE_PORTAL_IDS[String(b.id)] : undefined;
+      return {
+        id: String(b.id),
+        object_name: String(b.objectName || b.id),
+        label: String(b.label),
+        purpose: String(b.purpose || ""),
+        core,
+        anchor: { x: Number(b.anchor.x), y: Number(b.anchor.y) },
+        ...(portalId ? { portal_id: portalId } : {}),
+      };
+    },
+  );
 
   return {
     schema_version: 1,
@@ -170,49 +175,49 @@ export function compileChapterMap(townMeta: Record<string, any>): ChapterCompile
       height: Number(rb.height),
     },
     spawn: {
-      tile_x: Number(spawn.tileX),
-      tile_y: Number(spawn.tileY),
-      direction: normalizeDirection(spawn.direction, "up"),
+      tile_x: Number(spawn?.tileX),
+      tile_y: Number(spawn?.tileY),
+      direction: normalizeDirection(spawn?.direction, "up"),
     },
     shrine_landing: {
-      tile_x: Number(shrine.spawnX ?? shrine.interactX),
-      tile_y: Number(shrine.spawnY ?? shrine.interactY),
-      direction: normalizeDirection(shrine.direction, "up"),
+      tile_x: Number(shrine?.spawnX ?? shrine?.interactX),
+      tile_y: Number(shrine?.spawnY ?? shrine?.interactY),
+      direction: normalizeDirection(shrine?.direction, "up"),
     },
     exit_return_landing: {
-      tile_x: Number(exit.spawnX),
-      tile_y: Number(exit.spawnY),
-      direction: normalizeDirection(exit.direction, "left"),
+      tile_x: Number(exit?.spawnX),
+      tile_y: Number(exit?.spawnY),
+      direction: normalizeDirection(exit?.direction, "left"),
     },
     stage_points: {
       entry: {
-        edge: (entry.edge || "south") as "north" | "south" | "east" | "west",
-        tile_x: Number(entry.tileX),
-        tile_y: Number(entry.tileY),
-        spawn_x: Number(entry.spawnX),
-        spawn_y: Number(entry.spawnY),
-        direction: normalizeDirection(entry.direction, "up"),
+        edge: (entry?.edge || "south") as "north" | "south" | "east" | "west",
+        tile_x: Number(entry?.tileX),
+        tile_y: Number(entry?.tileY),
+        spawn_x: Number(entry?.spawnX),
+        spawn_y: Number(entry?.spawnY),
+        direction: normalizeDirection(entry?.direction, "up"),
       },
       exit: {
-        edge: (exit.edge || "east") as "north" | "south" | "east" | "west",
-        tile_x: Number(exit.tileX),
-        tile_y: Number(exit.tileY),
-        spawn_x: Number(exit.spawnX),
-        spawn_y: Number(exit.spawnY),
-        direction: normalizeDirection(exit.direction, "left"),
+        edge: (exit?.edge || "east") as "north" | "south" | "east" | "west",
+        tile_x: Number(exit?.tileX),
+        tile_y: Number(exit?.tileY),
+        spawn_x: Number(exit?.spawnX),
+        spawn_y: Number(exit?.spawnY),
+        direction: normalizeDirection(exit?.direction, "left"),
       },
       teleport_shrine: {
-        tile_x: Number(shrine.tileX),
-        tile_y: Number(shrine.tileY),
-        interact_x: Number(shrine.interactX),
-        interact_y: Number(shrine.interactY),
-        spawn_x: Number(shrine.spawnX ?? shrine.interactX),
-        spawn_y: Number(shrine.spawnY ?? shrine.interactY),
-        direction: normalizeDirection(shrine.direction, "up"),
+        tile_x: Number(shrine?.tileX),
+        tile_y: Number(shrine?.tileY),
+        interact_x: Number(shrine?.interactX),
+        interact_y: Number(shrine?.interactY),
+        spawn_x: Number(shrine?.spawnX ?? shrine?.interactX),
+        spawn_y: Number(shrine?.spawnY ?? shrine?.interactY),
+        direction: normalizeDirection(shrine?.direction, "up"),
       },
     },
     buildings,
-    blocked_b64: encodeBlockedBitset(townMeta.navGrid as number[], width, height),
+    blocked_b64: encodeBlockedBitset(townMeta.navGrid ?? [], width, height),
   };
 }
 
@@ -256,10 +261,11 @@ export function buildChapterMapBundle(
   manifest: AtlasManifestLike,
 ): GeneratedChapterMapBundle {
   const { tiledMap, townMeta, audit } = generateRawChapterMap(options, manifest);
-  const compiled = compileChapterMap(townMeta);
+  const typedTownMeta = townMeta as ChapterTownMeta;
+  const compiled = compileChapterMap(typedTownMeta);
   return {
     tiledMap: tiledMap as GeneratedTiledMap,
-    townMeta,
+    townMeta: typedTownMeta,
     compiled,
     audit: audit as GeneratedChapterMapBundle["audit"],
   };

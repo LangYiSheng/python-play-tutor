@@ -23,19 +23,25 @@ const math = {
   ],
 };
 
-const provider = () => {
+type CompletionProvider = {
+  provideCompletionItems: (model: unknown, position: unknown) => Promise<{
+    suggestions: {
+      label: string;
+      kind: number;
+      detail?: string;
+      insertText?: string;
+      insertTextRules?: number;
+    }[];
+  }>;
+};
+
+let cachedProvider: CompletionProvider | undefined;
+
+const provider = (): CompletionProvider => {
   installPythonCompletions();
-  return register.mock.calls[0]?.[1] as {
-    provideCompletionItems: (model: unknown, position: unknown) => Promise<{
-      suggestions: {
-        label: string;
-        kind: number;
-        detail?: string;
-        insertText?: string;
-        insertTextRules?: number;
-      }[];
-    }>;
-  };
+  cachedProvider ??= register.mock.calls[0]?.[1] as CompletionProvider | undefined;
+  if (!cachedProvider) throw new Error("Completion provider was not registered");
+  return cachedProvider;
 };
 
 function model(line: string, source = line) {

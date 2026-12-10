@@ -5,7 +5,6 @@ import DeveloperWorkspace from "../src/features/developer/DeveloperWorkspace.vue
 import { mapDebug, resetMapDebug } from "../src/features/developer/mapDebug";
 import GameHUD from "../src/features/GameHUD.vue";
 import OverlayHost from "../src/features/OverlayHost.vue";
-import GameSelect from "../src/shared/GameSelect.vue";
 import { useSession } from "../src/shared/session";
 import { useUiPreferences } from "../src/shared/uiPreferences";
 import { api } from "../src/shared/api";
@@ -111,8 +110,8 @@ describe("developer workspace", () => {
     expect(preferences.autoRun).toBe(true);
     await wrapper.get("#developer-debug-autorun").setValue(false);
     expect(preferences.autoRun).toBe(false);
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-time")!.vm.$emit("update:modelValue", "dusk");
-    wrapper.findAllComponents(GameSelect).find(select => select.props("id") === "developer-debug-weather")!.vm.$emit("update:modelValue", "rain");
+    wrapper.findAllComponents({ name: "GameSelect" }).find(select => select.props("id") === "developer-debug-time")!.vm.$emit("update:modelValue", "dusk");
+    wrapper.findAllComponents({ name: "GameSelect" }).find(select => select.props("id") === "developer-debug-weather")!.vm.$emit("update:modelValue", "rain");
     await flushPromises();
     expect(preferences.townTimeOverride).toBe("dusk");
     expect(preferences.townWeatherOverride).toBe("rain");

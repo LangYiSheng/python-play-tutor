@@ -17,9 +17,9 @@ function setup(compact = false) {
     role: "student" };
   session.classroomId = 2;
   session.world = {
+    default_role: null,
     player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
     npcs: [],
-    quests: [],
     chapters: [],
     flags: [] };
   vi.stubGlobal(
@@ -85,7 +85,7 @@ describe("learning workspace usability", () => {
       id: "practice",
       chapter_id: 179,
       title: "练习",
-      kind: "practice",
+      kind: "practice" as const,
       npc_key: "professor",
       role: null,
       assistant_allowed: false,
@@ -288,6 +288,7 @@ describe("learning workspace usability", () => {
   it("requires a deliberate boolean choice and sends false only after the student selects it", async () => {
     const { pinia, session } = setup();
     vi.spyOn(session, "activity").mockResolvedValue({id: "practice",
+role: null,
 chapter_id: 179,
 title: "判断题夹具",
 kind: "practice",
@@ -301,8 +302,7 @@ questions: [
           prompt: "请选择你的判断。",
           options: [],
           samples: [] },
-      ],
-resources: []});
+      ]});
     const post = vi
       .spyOn(api, "post")
       .mockResolvedValue({

@@ -42,10 +42,10 @@ beforeEach(() => {
   session.user = { id: 1, student_id: "97590652190498", name: "地图居民", role: "student" };
   session.classroomId = 2;
   session.world = {
+    default_role: null,
     player: { map_key: "town_hub", tile_x: 22, tile_y: 36, direction: "down" },
     flags: [],
     chapters: [],
-    quests: [],
     npcs: [
       {
         key: "mayor_py",
@@ -106,7 +106,7 @@ describe("the map previews places and navigates only on request", () => {
       session.world!.player = { map_key: "library", tile_x: 9, tile_y: 11, direction: "up" };
 
       const wrapper = await map();
-      expect(wrapper.get(".map-player").exists()).toBe(true);
+      expect(wrapper.find(".map-player").exists()).toBe(true);
 
       // Switch to 青松郡 Region Map via breadcrumb
       await wrapper.get('[aria-label="返回青松郡地区图"]').trigger("click");
@@ -119,7 +119,7 @@ describe("the map previews places and navigates only on request", () => {
       await flushPromises();
 
       expect(wrapper.find(".map-player").exists()).toBe(false);
-      expect(wrapper.get('[data-target="chapter_entry"].place-row').exists()).toBe(true);
+      expect(wrapper.find('[data-target="chapter_entry"].place-row').exists()).toBe(true);
       expect(wrapper.get('[data-target="chapter_exit"].place-row').attributes("data-exit-state")).toBe("locked");
       expect(paintMapPreview).toHaveBeenLastCalledWith(
         expect.anything(),
@@ -324,10 +324,10 @@ describe("the map previews places and navigates only on request", () => {
     const player = wrapper.get('[aria-label="玩家当前位置"]');
     expect(player.attributes("role")).toBe("img");
     expect(player.text()).toBe("你在这里");
-    expect(wrapper.get('[aria-label="选择图书管理员"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-label="选择图书管理员"]').exists()).toBe(true);
     expect(wrapper.findAll('[aria-label="选择图书馆书架"]')).toHaveLength(0);
     await wrapper.get('[aria-label="筛选场馆"]').trigger("click");
-    expect(wrapper.get('[aria-label="选择返回小镇"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-label="选择返回小镇"]').exists()).toBe(true);
     expect(session.world!.player).toEqual(original);
     expect(session.workspace).toEqual({ kind: "map" });
     expect(session.navigationTarget).toBeNull();
@@ -426,7 +426,7 @@ describe("the map previews places and navigates only on request", () => {
     const buttons = hud.findAll(".hud-dock button");
     expect(buttons.slice(1, 4).map((button) => button.text())).toEqual(["资料总览", "地图", "我的班级"]);
 
-    buttons[2]!.element.focus();
+    (buttons[2]!.element as HTMLElement).focus();
     await buttons[2]!.trigger("click");
     const invoker = document.activeElement;
 
@@ -579,7 +579,7 @@ describe("the map previews places and navigates only on request", () => {
     session.world!.current_chapter_id = 1;
     session.world!.unlocked_chapter_ids = [1];
     session.world!.chapters = [{ id: 1, order_index: 1, title: "序章", available: true }];
-    session.world!.market = { enabled: true, unlocked: true } as typeof session.world.market;
+    session.world!.market = { enabled: true, unlocked: true } as NonNullable<typeof session.world>["market"];
 
     const marketTravel = vi.fn(async () => ({
       player: { map_key: "market_hub", tile_x: 20, tile_y: 6, direction: "down" },
@@ -649,7 +649,7 @@ describe("the map previews places and navigates only on request", () => {
       unlocked: true,
       in_market: true,
       return_chapter_id: 1,
-    } as typeof session.world.market;
+    } as NonNullable<typeof session.world>["market"];
 
     const marketTravel = vi.fn(async () => null);
     const wrapper = mount(MapWorkspace, {
@@ -661,7 +661,7 @@ describe("the map previews places and navigates only on request", () => {
 
     // Opens directly into 松荫集 detail map with player dot & top return bar
     expect(wrapper.get(".crumb-title").text()).toBe("松荫集");
-    expect(wrapper.get(".map-player").exists()).toBe(true);
+    expect(wrapper.find(".map-player").exists()).toBe(true);
     const returnBar = wrapper.get('[aria-label="松荫集往返"]');
     expect(returnBar.text()).toContain("返回第 1 章");
 
@@ -721,11 +721,30 @@ describe("the map previews places and navigates only on request", () => {
 
     await renderChapterMapPreview(fakeCanvas, {
       tiledMap: {
+        version: 1.1,
+        tiledversion: "1.10.2",
+        type: "map",
+        orientation: "orthogonal",
+        renderorder: "right-down",
         width: 4,
         height: 4,
         tilewidth: 16,
         tileheight: 16,
-        layers: [{ name: "ground", data: new Array(16).fill(0) }],
+        infinite: false,
+        layers: [
+          {
+            id: 1,
+            name: "ground",
+            type: "tilelayer",
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+            opacity: 1,
+            visible: true,
+            data: new Array<number>(16).fill(0),
+          },
+        ],
       },
       townMeta: {
         width: 4,

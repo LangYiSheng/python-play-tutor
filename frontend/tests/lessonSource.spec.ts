@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { api } from "../src/shared/api";
-import type { Material } from "../src/shared/types";
+import type { Material, MaterialKind } from "../src/shared/types";
 import { useLessonSource } from "../src/features/learning/useLessonSource";
 
-const material = (id: number, kind = "text"): Material => ({
+const material = (id: number, kind: MaterialKind = "text"): Material => ({
   id,
   kind,
   title: `资料 ${id}`,

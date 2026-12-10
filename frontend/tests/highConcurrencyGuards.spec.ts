@@ -152,7 +152,6 @@ function makeAssessmentPaper(
     status: "grading",
     revision: 2,
     locked: true,
-    legacy: false,
     score: null,
     max_score: 100,
     correct_count: 0,
@@ -433,7 +432,6 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
       kind: "assessment",
       npc_key: "mayor",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -1191,7 +1189,7 @@ describe("Wave 2 Track 4 high-concurrency guards and equivalence", () => {
     expect(buildVideoOutline("video")).toEqual([{ timeSeconds: 0, title: "视频开始" }]);
     expect(
       buildMaterialKnowledgeGoals({
-        materialKind: "page_group",
+        materialKind: "presentation",
         segments: [{ knowledge_point_id: 5, title: "变量", section: "1.1", start_page: 1, end_page: 2, pages: [1, 2] }],
         slideDescriptors: [{ pageNo: 1 }, { pageNo: 2 }],
         visitedPages: new Set([1]),
@@ -1552,7 +1550,6 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -1741,7 +1738,6 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: [
         { id: "q1", title: "第一题", kind: "boolean", prompt: "True?", options: [], samples: [] },
         { id: "q2", title: "第二题", kind: "boolean", prompt: "False?", options: [], samples: [] },
@@ -1935,12 +1931,12 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
     });
     vi.spyOn(api, "post").mockResolvedValue({ accepted: true } as never);
 
-    await expect(fetchInsertedPages(404, 2)).resolves.toEqual({
+    await expect(fetchInsertedPages(404, 2, null)).resolves.toEqual({
       material_id: 404,
       knowledge_segments: [],
       items: [],
     });
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
+    await expect(fetchInsertedPages(201, 2, null)).rejects.toThrow("随堂练习数据格式异常");
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -2125,6 +2121,7 @@ describe("Astra Round 2 concurrency & state-machine regressions", () => {
       baseCallbacks,
       meta,
       { frames: {} } as never,
+      { layers: [], width: meta.width, height: meta.height } as never,
     );
     const lineToSpy = vi.fn();
     const clearSpy = vi.fn();
@@ -2174,7 +2171,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -2385,9 +2381,9 @@ describe("Astra Round 3 boundary & regression suite", () => {
     });
     vi.spyOn(api, "post").mockResolvedValue({ id: "r", completed: false } as never);
 
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
+    await expect(fetchInsertedPages(201, 2, null)).rejects.toThrow("随堂练习数据格式异常");
     mode = "null-questions";
-    await expect(fetchInsertedPages(201, 2)).rejects.toThrow("随堂练习数据格式异常");
+    await expect(fetchInsertedPages(201, 2, null)).rejects.toThrow("随堂练习数据格式异常");
 
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -2578,7 +2574,6 @@ describe("Astra Round 3 boundary & regression suite", () => {
       kind: "assessment",
       npc_key: "prof",
       assistant_allowed: false,
-      resources: [],
       questions: DEFAULT_ASSESSMENT_QUESTIONS,
     });
 
@@ -2614,7 +2609,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
     expect(wrapper.get('[role="alert"]').text()).toContain("试卷服务暂时不可用");
 
     // 2) Programmatic edit() and submitPaper() are strictly blocked while !paperHydrated
-    const vmRecord = wrapper.vm as Record<string, unknown>;
+    const vmRecord = wrapper.vm as unknown as Record<string, unknown>;
     expect(typeof vmRecord.edit).toBe("function");
     expect(typeof vmRecord.submitPaper).toBe("function");
     if (typeof vmRecord.edit === "function") {
@@ -2666,7 +2661,7 @@ describe("Astra Round 3 boundary & regression suite", () => {
         },
       ],
     } as never);
-    await expect(fetchInsertedPages(501, 10)).rejects.toThrow("随堂练习数据格式异常");
+    await expect(fetchInsertedPages(501, 10, null)).rejects.toThrow("随堂练习数据格式异常");
 
     // Impossible progress counts (answered_questions: -1, correct_questions > total_questions)
     getSpy.mockResolvedValueOnce({
@@ -2691,13 +2686,13 @@ describe("Astra Round 3 boundary & regression suite", () => {
         },
       ],
     } as never);
-    await expect(fetchInsertedPages(501, 10)).rejects.toThrow("随堂练习数据格式异常");
+    await expect(fetchInsertedPages(501, 10, null)).rejects.toThrow("随堂练习数据格式异常");
 
     // Cross-gen release with expectedDoc / expectedUrl when new gen releases FIRST keeps old gen alive
     let oldDestroyed = 0;
     let newDestroyed = 0;
-    const oldDoc: PdfDocumentLike = { numPages: 1, destroy: async () => { oldDestroyed += 1; } };
-    const newDoc: PdfDocumentLike = { numPages: 1, destroy: async () => { newDestroyed += 1; } };
+    const oldDoc: PdfDocumentLike = { destroy: async () => { oldDestroyed += 1; } };
+    const newDoc: PdfDocumentLike = { destroy: async () => { newDestroyed += 1; } };
     const pCache = new PdfDocumentCache<PdfDocumentLike>();
     await pCache.acquire("/m.pdf", async () => oldDoc, 100);
     pCache.clear();

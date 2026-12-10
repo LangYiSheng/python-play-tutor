@@ -12,11 +12,13 @@ import type {
   MarketWallet,
 } from "./marketTypes";
 
+export type UserRole = "student" | "teacher" | "admin";
+
 export interface User {
   id: number;
   student_id: string;
   name: string;
-  role: string;
+  role: UserRole;
   dev_tools_enabled?: boolean;
   town_preview?: boolean;
   must_change_password?: boolean;
@@ -146,11 +148,14 @@ export interface Page {
   text: string;
 }
 
+export type MaterialKind = "pdf" | "presentation" | "video" | "text";
+export type MaterialStatus = "queued" | "processing" | "ready" | "failed" | "missing";
+
 export interface Material {
   id: number;
   title: string;
-  kind: string;
-  status: string;
+  kind: MaterialKind;
+  status: MaterialStatus;
   pages: Page[];
   media_url?: string | null;
   notice?: string;
@@ -284,13 +289,15 @@ export interface ArenaSubmitResponse extends Submission {
   session?: ArenaSessionPayload;
 }
 
+export type ActivityKind = "practice" | "assessment";
+
 export interface Activity {
   knowledge_points?: { id: number; title: string }[];
   role: CharacterIdentity | null;
   id: string;
   chapter_id: number;
   title: string;
-  kind: string;
+  kind: ActivityKind;
   npc_key: string | null;
   assistant_allowed: boolean;
   questions: Question[];

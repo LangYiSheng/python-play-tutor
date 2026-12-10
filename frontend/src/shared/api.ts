@@ -106,6 +106,3 @@ export const api = {
     return res.blob();
   },
 };
-export async function reportError(error: unknown) {
-  notify(error instanceof Error ? error.message : String(error));
-}

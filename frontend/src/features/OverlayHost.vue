@@ -156,6 +156,7 @@ import { computed, defineAsyncComponent, ref, watch, type Component } from "vue"
 import { useSession } from "../shared/session";
 import { useModalFocus } from "../shared/modalFocus";
 import {notify} from "../shared/api";
+import { assertNever } from "../shared/assertNever";
 import ChapterActivityList from "./ChapterActivityList.vue";
 import { taskRoles, type TaskKind } from "../shared/chapterTasks";
 import GameIcon from "../shared/GameIcon.vue";
@@ -291,7 +292,9 @@ const currentGoalTaskKind = computed<TaskKind | null>(() => {
 });
 const currentGoalCompleted = computed(() => currentGoalTaskKind.value !== null);
 const goalDoneModuleId = computed<TutorialModuleId | null>(() => {
-  switch (currentGoalTaskKind.value) {
+  const kind = currentGoalTaskKind.value;
+  if (kind === null) return null;
+  switch (kind) {
     case "reading":
       return "goal_done_reading";
     case "objective":
@@ -301,7 +304,7 @@ const goalDoneModuleId = computed<TutorialModuleId | null>(() => {
     case "assessment":
       return "goal_done_assessment";
     default:
-      return null;
+      return assertNever(kind);
   }
 });
 async function back() {

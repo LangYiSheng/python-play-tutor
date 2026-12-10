@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import PracticeQuestionCard from '../src/features/practice/PracticeQuestionCard.vue';
 import type { AssistantLocalRun } from '../src/shared/assistantState';
 import type { Submission } from '../src/shared/types';
-const question = { id: 'py', title: '问好', kind: 'python' as const, prompt: '读取名字并问好。', starter_code: 'name = input()', samples: [{ input: '小林', output: '你好，小林！' }, { input: 'Python', output: '你好，Python！' }] };
+const question = { id: 'py', title: '问好', kind: 'python' as const, prompt: '读取名字并问好。', options: [], starter_code: 'name = input()', samples: [{ input: '小林', output: '你好，小林！' }, { input: 'Python', output: '你好，Python！' }] };
 const props = { question, index: 14, answer: '', code: question.starter_code, paperMode: true };
 const run: AssistantLocalRun = { question_id: 'py', run_id: 'run', code: 'print(input())', completed_at: '', duration_ms: 1, error: '', stopped: false, cases: [{stdout: '', error: '', status: 'accepted'}, {stdout: '', error: '', status: 'wrong_answer'}] };
 describe('programming paper summary', () => {

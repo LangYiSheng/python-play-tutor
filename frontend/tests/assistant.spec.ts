@@ -15,7 +15,7 @@ it('uses the send-button shape for an accessible stop icon and cancels the respo
     signal=init?.signal as AbortSignal;
     signal.addEventListener('abort',()=>reject(new DOMException('Stopped','AbortError')),{once:true});
   }));
-  const wrapper=mount(AssistantPanel,{props:{activityId:'practice',allowed:true},global:{plugins:[pinia]}});
+  const wrapper=mount(AssistantPanel,{props:{activityId:'practice',allowed:true,roleName:'教练'},global:{plugins:[pinia]}});
   await flushPromises();
   const sendClasses=wrapper.get('[aria-label="发送"]').classes();
   await wrapper.get('textarea').setValue('问题'); await wrapper.get('form').trigger('submit'); await flushPromises();
@@ -194,15 +194,22 @@ it("starts a new conversation only after success, preserves failed drafts and co
   const get=vi.spyOn(api,'get').mockImplementation(async path => (path==='/assistant/status'?{available:true,reason:''}:{messages:[{role:'user',content:'你好'},{role:'assistant',content:'**先尝试**\n\n1. 读取输入'}]}) as never);
   const post=vi.spyOn(api,'post').mockRejectedValueOnce(new Error('创建失败')).mockResolvedValue({id:'new'});
   const fetch=vi.spyOn(globalThis,'fetch');const writeText=vi.fn().mockResolvedValue(undefined);
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
-  const wrapper=mount(AssistantPanel,{props:{activityId:'lesson',allowed:true,roleName:'教练'},global:{plugins:[pinia]}});await flushPromises();
-  expect(wrapper.get('article.user .message-author').text()).toBe('小林');expect(wrapper.find('article.user button').exists()).toBe(false);
-  expect(wrapper.get('.assistant-markdown strong').text()).toBe('先尝试');
-  await wrapper.get('[aria-label="复制回复"]').trigger('click');await flushPromises();expect(writeText).toHaveBeenCalledWith('**先尝试**\n\n1. 读取输入');
-  await wrapper.get('textarea').setValue('保留草稿');await wrapper.get('[aria-label="创建新对话"]').trigger('click');await flushPromises();
-  expect(wrapper.text()).toContain('先尝试');expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('保留草稿');expect(sessionStorage.getItem('assistant:9:4:lesson')).toBe('old');
-  await wrapper.get('[aria-label="创建新对话"]').trigger('click');await flushPromises();expect(wrapper.findAll('article')).toHaveLength(0);expect(sessionStorage.getItem('assistant:9:4:lesson')).toBe('new');expect(fetch).not.toHaveBeenCalled();
-  wrapper.unmount();get.mockRestore();post.mockRestore();fetch.mockRestore();sessionStorage.clear();
+  const wrapper=mount(AssistantPanel,{props:{activityId:'lesson',allowed:true,roleName:'教练'},global:{plugins:[pinia]}});
+  try {
+    await flushPromises();
+    expect(wrapper.get('article.user .message-author').text()).toBe('小林');expect(wrapper.find('article.user button').exists()).toBe(false);
+    expect(wrapper.get('.assistant-markdown strong').text()).toBe('先尝试');
+    await wrapper.get('[aria-label="复制回复"]').trigger('click');await flushPromises();expect(writeText).toHaveBeenCalledWith('**先尝试**\n\n1. 读取输入');
+    await wrapper.get('textarea').setValue('保留草稿');await wrapper.get('[aria-label="创建新对话"]').trigger('click');await flushPromises();
+    expect(wrapper.text()).toContain('先尝试');expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('保留草稿');expect(sessionStorage.getItem('assistant:9:4:lesson')).toBe('old');
+    await wrapper.get('[aria-label="创建新对话"]').trigger('click');await flushPromises();expect(wrapper.findAll('article')).toHaveLength(0);expect(sessionStorage.getItem('assistant:9:4:lesson')).toBe('new');expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    wrapper.unmount();get.mockRestore();post.mockRestore();fetch.mockRestore();sessionStorage.clear();
+  }
 });
 it("ignores IME and Shift+Enter and isolates a late new-session response after switching class", async () => {
   sessionStorage.clear();const pinia=createPinia();setActivePinia(pinia);const session=useSession();session.user={id:9,student_id:'fixture',name:'小林',role:'student'};session.classroomId=4;

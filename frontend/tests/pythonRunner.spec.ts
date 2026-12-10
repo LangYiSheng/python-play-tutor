@@ -36,11 +36,11 @@ describe("public sample execution", () => {
     vi.resetModules();
     const { createPythonRunner } = await import("../src/features/practice/pythonRunner");
     const runner = createPythonRunner(2);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(fetchSpy).toHaveBeenCalledTimes(5);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(5));
     runner.dispose();
     const nextRunner = createPythonRunner(2);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(fetchSpy).toHaveBeenCalledTimes(5);
     nextRunner.dispose();
   });
@@ -55,15 +55,13 @@ describe("public sample execution", () => {
     vi.resetModules();
     const { createPythonRunner } = await import("../src/features/practice/pythonRunner");
     const runner = createPythonRunner(2);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+    await vi.waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(0));
 
     shouldFail = false;
     const callsBeforeRetry = fetchSpy.mock.calls.length;
     const controller = new AbortController();
     const pending = runner.run("print(1)", "", controller.signal);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(fetchSpy.mock.calls.length).toBe(callsBeforeRetry + 5);
+    await vi.waitFor(() => expect(fetchSpy.mock.calls.length).toBe(callsBeforeRetry + 5));
     controller.abort();
     await expect(pending).rejects.toThrow("已停止");
     runner.dispose();

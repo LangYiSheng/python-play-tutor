@@ -23,7 +23,7 @@ it("opens and selects by click while preserving numeric values", async () => {
   expect(wrapper.get('[role="listbox"]').attributes("aria-label")).toBe("文字大小");
   expect(wrapper.get('[aria-selected="true"]').text()).toBe("标准");
   expect(wrapper.emitted("update:modelValue")).toBeUndefined();
-  await wrapper.findAll('[role="option"]')[2].trigger("click");
+  await wrapper.findAll('[role="option"]')[2]!.trigger("click");
   expect(wrapper.emitted("update:modelValue")).toEqual([[2]]);
   expect(trigger.attributes("aria-expanded")).toBe("false");
 });

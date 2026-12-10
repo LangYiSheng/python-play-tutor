@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
-import { defineComponent, h, ref } from "vue";
+import { computed, defineComponent, h, ref } from "vue";
 import LessonMaterial from "../src/features/learning/LessonMaterial.vue";
 import VideoPlayerBar from "../src/features/learning/VideoPlayerBar.vue";
 import type { useLessonVideo } from "../src/features/learning/useLessonVideo";
@@ -48,7 +48,8 @@ describe("VideoPlayerBar & unified LessonMaterial video controls", () => {
       setup() {
         provideWorkspaceSidebar(sidebar);
         provideWorkspaceFullscreen({
-          isFullscreen: fsActive,
+          isFullscreen: computed(() => fsActive.value),
+          isFallbackFullscreen: ref(false),
           toggleFullscreen,
           exitFullscreen,
         });

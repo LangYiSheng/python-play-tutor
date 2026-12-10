@@ -195,11 +195,11 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
         outfit_id: "outfit_stargazer",
         outfit_sprite_key: "chara_14",
         dye_id: "original",
-        title: null,
+        title_id: null,
         pet_id: "pet_fox",
         pet_sprite_key: "fox1",
         pet_name: "赤尾",
-        show_in_photo_wall: true,
+        photo_wall_visible: true,
       },
     });
 
@@ -245,10 +245,11 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
       cottageDecor: {
         layout: {
           version: 1,
+          preset_key: null,
           items: [{ item_id: "furn_side_table", x: 4, y: 6 }],
         },
         placements: {},
-        frames: [],
+        code_frames: [],
         trophies: [],
       },
     });
@@ -360,11 +361,11 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
         outfit_id: "outfit_stargazer",
         outfit_sprite_key: "chara_14",
         dye_id: "original",
-        title: null,
+        title_id: null,
         pet_id: "pet_fox",
         pet_sprite_key: "fox1",
         pet_name: "赤尾",
-        show_in_photo_wall: true,
+        photo_wall_visible: true,
       },
     });
 
@@ -529,13 +530,14 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     const decorV1 = {
       layout: {
         version: 1,
+        preset_key: null,
         items: [
           { item_id: "furn_side_table", x: 4, y: 6 },
           { item_id: "furn_plant_pine_l", x: 2, y: 7 },
         ],
       },
       placements: {},
-      frames: [],
+      code_frames: [],
       trophies: [],
     };
     controller.render(decorV1);

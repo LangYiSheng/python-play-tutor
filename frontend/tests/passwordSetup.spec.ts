@@ -12,7 +12,7 @@ vi.mock("../src/app/arrival", async () => {
   return { preloadWorld: vi.fn().mockResolvedValue(undefined), startArrival: vi.fn(), endArrival: vi.fn(),
     backdropReady: ref(true), worldAssetsReady: ref(true), resourceError: ref("") };
 });
-const user = { id: 1, name: "同学", student_id: "00012", role: "student", must_change_password: true };
+const user = { id: 1, name: "同学", student_id: "00012", role: "student" as const, must_change_password: true };
 let wrapper: VueWrapper;
 beforeEach(() => { setActivePinia(createPinia()); sessionStorage.clear(); });
 afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks(); });
@@ -50,18 +50,18 @@ it("validates confirmation, retains failed input, then rotates session and conti
   const post = vi.spyOn(api, "post").mockRejectedValueOnce(new Error("暂时无法保存"));
   vi.spyOn(session, "load").mockResolvedValue(undefined);
   const inputs = wrapper.findAll("input");
-  await inputs[0].setValue("private-password");
-  await inputs[1].setValue("mismatch-password");
+  await inputs[0]!.setValue("private-password");
+  await inputs[1]!.setValue("mismatch-password");
   await wrapper.get("form").trigger("submit");
   expect(post).not.toHaveBeenCalled();
   expect(wrapper.get('input[aria-invalid="true"]').attributes("aria-describedby")).toBeTruthy();
   expect(wrapper.get("small.error").text()).toContain("不一致");
-  await inputs[1].setValue("private-password");
+  await inputs[1]!.setValue("private-password");
   expect(wrapper.find("small.error").exists()).toBe(false);
   await wrapper.get("form").trigger("submit");
   await flushPromises();
   expect(wrapper.get('[role="alert"]').text()).toBe("暂时无法保存");
-  expect((inputs[0].element as HTMLInputElement).value).toBe("private-password");
+  expect((inputs[0]!.element as HTMLInputElement).value).toBe("private-password");
   post.mockResolvedValueOnce({ access_token: "rotated-token", user: { ...user, must_change_password: false } });
   await wrapper.get("form").trigger("submit");
   await flushPromises();
@@ -89,9 +89,9 @@ it("keeps current password verification in ordinary account settings", async () 
   expect(inputs).toHaveLength(3);
   expect(wrapper.get('button[type="submit"]').classes()).toContain("town-primary");
   expect(wrapper.find(".error").exists()).toBe(false);
-  await inputs[1].setValue("short");
+  await inputs[1]!.setValue("short");
   expect(wrapper.get("small.error").text()).toBe("密码至少需要 8 位");
-  for (const [index, value] of ["old-password", "new-password", "new-password"].entries()) await inputs[index].setValue(value);
+  for (const [index, value] of ["old-password", "new-password", "new-password"].entries()) await inputs[index]!.setValue(value);
   expect(wrapper.find("small.error").exists()).toBe(false);
   await wrapper.get("form").trigger("submit");
   await flushPromises();

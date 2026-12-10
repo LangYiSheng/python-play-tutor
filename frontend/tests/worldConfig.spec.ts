@@ -21,11 +21,11 @@ describe("configured world places and portals", () => {
     const map = getWorldMap("town_hub");
     const art = tiledTown.layers.flatMap(layer => "objects" in layer ? layer.objects : []);
     const collision = tiledTown.layers.find(layer => layer.name === "collision")!;
-    const blocked = (x: number, y: number) => "data" in collision && Boolean(collision.data[y * map.width + x]);
+    const blocked = (x: number, y: number) => "data" in collision && Array.isArray(collision.data) && Boolean(collision.data[y * map.width + x]);
     expect(map.buildings).toHaveLength(8);
     for (const building of map.buildings) {
       expect(building.label).toMatch(/[\u4e00-\u9fff]/);
-      expect(art.some(object => object.name === building.object_name)).toBe(true);
+      expect(art.some(object => object?.name === building.object_name)).toBe(true);
       const target = resolveWorldTarget(building.id, []);
       expect(target).toBeDefined();
       expect(reachableApproach({ x: worldConfig.default_spawn.tile_x, y: worldConfig.default_spawn.tile_y }, target!, 2, map.width, map.height, blocked)).not.toBeNull();

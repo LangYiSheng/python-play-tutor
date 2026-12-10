@@ -142,7 +142,7 @@ describe("V2 town metadata invariants and color-locked wildlife", () => {
     const serialized = JSON.stringify(meta);
     expect(serialized.toLowerCase()).not.toContain("chest");
     expect(serialized).not.toMatch(/宝箱|优化后的青松学镇|本展示版|按\s*F2|右上角|V2/u);
-    expect(meta.interactables.some((item) => item.kind === "chest")).toBe(false);
+    expect(meta.interactables.some((item) => (item.kind as string) === "chest")).toBe(false);
 
     // Core teaching NPCs remain strictly indoors, never spawned in outdoor town_hub_meta.
     const villagerIds = new Set([

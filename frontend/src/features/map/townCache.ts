@@ -5,6 +5,7 @@ import {
   renderChapterMapPreview,
   type ChapterCompiledMap,
   type ChapterMapConfig,
+  type ChapterTownMeta,
   type GeneratedTiledMap,
 } from "../../../../shared/world/chapterMap";
 import { withWorldAssetVersion } from "../../../../shared/world/srwAssets.config";
@@ -41,7 +42,7 @@ export interface TownLoadRequest {
 }
 
 const cacheMap = new Map<string, TownCacheEntry>();
-let cachedMarketHubData: { tiledMap: GeneratedTiledMap; townMeta: Record<string, unknown> } | null =
+let cachedMarketHubData: { tiledMap: GeneratedTiledMap; townMeta: ChapterTownMeta } | null =
   null;
 let activeOwnerKey = "";
 let activeLoadSeq = 0;
@@ -133,7 +134,7 @@ export function syncMapCacheOwner(ownerKey: string): boolean {
 
 async function loadMarketHubPreviewData(
   signal: AbortSignal,
-): Promise<{ tiledMap: GeneratedTiledMap; townMeta: Record<string, unknown> }> {
+): Promise<{ tiledMap: GeneratedTiledMap; townMeta: ChapterTownMeta }> {
   if (cachedMarketHubData) {
     if (signal.aborted) throw new DOMException("地图预览已取消", "AbortError");
     return cachedMarketHubData;
@@ -149,7 +150,7 @@ async function loadMarketHubPreviewData(
   }
   const [tiledMap, townMeta] = (await Promise.all([mapRes.json(), metaRes.json()])) as [
     GeneratedTiledMap,
-    Record<string, unknown>,
+    ChapterTownMeta,
   ];
   cachedMarketHubData = { tiledMap, townMeta };
   return cachedMarketHubData;

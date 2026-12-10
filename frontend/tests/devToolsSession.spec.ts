@@ -10,7 +10,7 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
-const world = (): World => ({ player: { map_key: "town_hub", tile_x: 24, tile_y: 28, direction: "left" }, flags: ["old"], chapters: [], quests: [], npcs: [] });
+const world = (): World => ({ default_role: null, player: { map_key: "town_hub", tile_x: 24, tile_y: 28, direction: "left" }, flags: ["old"], chapters: [], npcs: [] });
 function context() {
   const session = useSession();
   session.user = { id: 7, name: "演示学生", student_id: "223767516863239", role: "student", dev_tools_enabled: true };

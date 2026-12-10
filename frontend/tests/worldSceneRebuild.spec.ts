@@ -17,7 +17,7 @@ function assetPath(url: string) {
 function installHeadlessAssets() {
   // jsdom has neither a canvas renderer nor an image decoder. Phaser only needs
   // PNG dimensions to construct the original texture frames and hit areas.
-  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (url) {
+  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (this: HTMLImageElement, url: string) {
     const png = url.startsWith("data:")
       ? Buffer.from(url.split(",")[1]!, "base64")
       : readFileSync(assetPath(url));
@@ -61,7 +61,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     hint: vi.fn(), progress: vi.fn(), error: message => { throw new Error(message); },
   }, value => { scene = value; });
   class LocalTown extends Scene {
-    preload() {
+    override preload() {
       // Feed the production loader local JSON instead of making HTTP requests.
       const json = this.load.json.bind(this.load);
       vi.spyOn(this.load, "json").mockImplementation((key, url) =>
@@ -76,13 +76,15 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
   try {
     await vi.waitFor(() => expect(scene?.townHub).toBeTruthy(), { timeout: 5000 });
     game.loop.sleep();
+    vi.useFakeTimers();
     let rendered = false;
     const renderedTwice = scene.waitForRender(2).then(() => { rendered = true; });
     game.events.emit(Phaser.Core.Events.POST_RENDER);
-    await new Promise(resolve => setTimeout(resolve, 180));
+    await vi.advanceTimersByTimeAsync(180);
     expect(rendered).toBe(false);
     game.events.emit(Phaser.Core.Events.POST_RENDER);
     await renderedTwice;
+    vi.useRealTimers();
     const input = scene.input as Phaser.Input.InputPlugin & {
       _list: Phaser.GameObjects.GameObject[];
       update(type: number, pointers: Phaser.Input.Pointer[]): boolean;
@@ -93,7 +95,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     const hits = (x: number, y: number) => {
       const camera = scene.cameras.main;
       camera.stopFollow().removeBounds().setZoom(1).setScroll(0, 0);
-      camera.preRender();
+      (camera as unknown as { preRender(): void }).preRender();
       input.activePointer.position.set(x, y);
       return input.hitTestPointer(input.activePointer);
     };
@@ -116,7 +118,7 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     expect(hits(x, y).includes(office)).toBe(true);
     const approach = vi.spyOn(scene, "approach");
     const press = () => {
-      input.activePointer.downElement = game.canvas;
+      (input.activePointer as unknown as { downElement: unknown }).downElement = game.canvas;
       input.update(Phaser.Input.MOUSE_DOWN, [input.activePointer]);
     };
     press();
@@ -258,7 +260,7 @@ it("keeps indoor cottage walking animation continuous across tiles, stops cleanl
     },
   );
   class LocalCottageTown extends Scene {
-    preload() {
+    override preload() {
       const json = this.load.json.bind(this.load);
       vi.spyOn(this.load, "json").mockImplementation((key, url) =>
         json(key, JSON.parse(readFileSync(assetPath(String(url)), "utf8"))),

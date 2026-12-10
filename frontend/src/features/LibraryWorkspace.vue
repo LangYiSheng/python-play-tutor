@@ -74,7 +74,7 @@
                     :max-stars="group.tasks.get(material.id)?.max_stars ?? 3"
                     :progress="cardProgress(material, group.tasks.get(material.id))"
                     :disabled="material.status !== 'ready'"
-                    :action="material.status === 'ready' ? '阅读' : material.status === 'failed' ? '处理失败' : '处理中'"
+                    :action="materialActionLabel(material)"
                     @click="open(material, group.id)"
                   >
                     {{ kindLabels[material.kind] ?? '课程课件' }}<template v-if="group.tasks.has(material.id)"> · {{ taskProgress(group.tasks.get(material.id)!) }}</template>
@@ -104,7 +104,7 @@
                     badge="参考资料"
                     badge-tone="reference"
                     :disabled="material.status !== 'ready'"
-                    :action="material.status === 'ready' ? (material.kind === 'video' ? '观看' : '阅读') : material.status === 'failed' ? '处理失败' : '处理中'"
+                    :action="materialActionLabel(material, true)"
                     @click="open(material, group.id)"
                   >
                     {{ kindLabels[material.kind] ?? '参考资料' }}<template v-if="duration(material)"> · {{ duration(material) }}</template> · 不计星
@@ -148,9 +148,10 @@ import {
 import GameIcon from "../shared/GameIcon.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { api, isAbortError, withGetSignal } from "../shared/api";
+import { assertNever } from "../shared/assertNever";
 import { useSession } from "../shared/session";
 import { useTutorialGuide } from "../shared/tutorialGuide";
-import type { Material } from "../shared/types";
+import type { Material, MaterialKind } from "../shared/types";
 import TutorialSpotlight from "./tutorial/TutorialSpotlight.vue";
 
 type ChapterSelection = "all" | number;
@@ -158,8 +159,24 @@ interface SavedView { query?: string; chapter?: ChapterSelection; scroll?: numbe
 const props = defineProps<{ scope?: "all" | "chapter"; chapterId?: number }>();
 const session = useSession(), tutorialGuide = useTutorialGuide(), content = ref<HTMLElement>(), materials = ref<Material[]>([]), error = ref(""), loading = ref(true);
 const query = ref(""), chapter = ref<ChapterSelection>("all");
-const kindLabels: Record<string, string> = { text: "参考文本", pdf: "PDF 课件", presentation: "演示课件", video: "参考视频" };
+const kindLabels: Record<MaterialKind, string> = { text: "参考文本", pdf: "PDF 课件", presentation: "演示课件", video: "参考视频" };
 let ownerKey = "", generation = 0, disposed = false, scrollPosition = 0, loadController: AbortController | undefined;
+
+function materialActionLabel(material: Material, isReference = false): string {
+  switch (material.status) {
+    case "ready":
+      return isReference && material.kind === "video" ? "观看" : "阅读";
+    case "failed":
+      return "处理失败";
+    case "missing":
+      return "资料不可用";
+    case "queued":
+    case "processing":
+      return "处理中";
+    default:
+      return assertNever(material.status);
+  }
+}
 
 function isReferenceMaterial(material: Material, task?: ChapterTask): boolean {
   if (material.kind === "video" || material.kind === "text") return true;

@@ -1,3 +1,5 @@
+import type { NightLightInput, NightWindowInput } from "./nightLighting";
+
 export type ChapterMapMode = "fixed_hub" | "procedural";
 
 export type ChapterMapThemeId =
@@ -34,6 +36,8 @@ export interface CompiledStageGate {
   edge: "north" | "south" | "east" | "west";
   tile_x: number;
   tile_y: number;
+  interact_x?: number | null;
+  interact_y?: number | null;
   spawn_x: number;
   spawn_y: number;
   direction: ChapterDirection;
@@ -56,7 +60,7 @@ export interface CompiledBuildingAnchor {
   purpose: string;
   core: boolean;
   anchor: { x: number; y: number };
-  portal_id?: string;
+  portal_id?: string | null;
 }
 
 export interface ChapterCompiledMap {
@@ -114,9 +118,128 @@ export interface GeneratedTiledMap {
   layers: TiledLayerData[];
 }
 
+export interface ChapterTownBoxMeta {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ChapterTownDoorMeta {
+  doorKey?: string;
+  x: number;
+  y: number;
+}
+
+export interface ChapterTownBuildingMeta {
+  id: string;
+  objectName?: string;
+  label: string;
+  purpose?: string;
+  core?: boolean;
+  anchor: { x: number; y: number };
+  houseKey?: string;
+  crestKey?: string;
+  crestOffY?: number;
+  spriteX: number;
+  spriteY: number;
+  door?: ChapterTownDoorMeta | null;
+  wallBox?: ChapterTownBoxMeta;
+  windows?: NightWindowInput[];
+}
+
+export interface ChapterTownStagePointMeta {
+  edge?: "north" | "south" | "east" | "west";
+  tileX: number;
+  tileY: number;
+  interactX?: number;
+  interactY?: number;
+  spawnX?: number;
+  spawnY?: number;
+  direction?: string;
+}
+
+export interface ChapterTownBridgeMeta {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  orientation?: string;
+  style?: string;
+  material?: string;
+  openEast?: boolean;
+  openWest?: boolean;
+}
+
+export interface ChapterTownWaterAnimCellMeta {
+  x: number;
+  y: number;
+  kind: "water" | "pool";
+  mask: number;
+}
+
+export interface ChapterTownPropMeta {
+  id?: string;
+  spriteKey: string;
+  tileFrame?: number;
+  x: number;
+  y: number;
+  depthY?: number;
+}
+
+export interface ChapterTownAnimPropMeta {
+  id?: string;
+  animKey: string;
+  x: number;
+  y: number;
+  depthY?: number;
+  kind?: string;
+}
+
+export interface ChapterTownCustomPropMeta {
+  id?: string;
+  texture?: string;
+  width?: number;
+  height?: number;
+  tileX?: number;
+  tileY?: number;
+  x?: number;
+  y?: number;
+  depthY?: number;
+}
+
+export interface ChapterTownSurroundTreeMeta {
+  spriteKey: string;
+  x: number;
+  y: number;
+}
+
+export type ChapterTownMeta = {
+  width: number;
+  height: number;
+  resolvedScaleBucket?: string;
+  chapterTopic?: { title: string; summary: string };
+  renderBounds?: ChapterMapBounds;
+  spawn?: { tileX: number; tileY: number; direction?: string };
+  stagePoints?: {
+    entry?: ChapterTownStagePointMeta;
+    exit?: ChapterTownStagePointMeta;
+    shrine?: ChapterTownStagePointMeta;
+  };
+  buildings?: ChapterTownBuildingMeta[];
+  bridges?: ChapterTownBridgeMeta[];
+  waterAnimCells?: ChapterTownWaterAnimCellMeta[];
+  props?: ChapterTownPropMeta[];
+  animProps?: ChapterTownAnimPropMeta[];
+  customProps?: ChapterTownCustomPropMeta[];
+  surroundTrees?: ChapterTownSurroundTreeMeta[];
+  lights?: NightLightInput[];
+  navGrid?: number[];
+};
+
 export interface GeneratedChapterMapBundle {
   tiledMap: GeneratedTiledMap;
-  townMeta: Record<string, any>;
+  townMeta: ChapterTownMeta;
   compiled: ChapterCompiledMap;
   audit: {
     ok: boolean;
@@ -125,4 +248,62 @@ export interface GeneratedChapterMapBundle {
   };
 }
 
-export type AtlasManifestLike = Record<string, any>;
+export interface AtlasTilesetManifestLike {
+  url?: string;
+  columns?: number;
+  tileCount?: number;
+  imageWidth?: number;
+  imageHeight?: number;
+  single?: Record<string, number>;
+  blob?: Record<string, Record<string, number>>;
+}
+
+export interface AtlasWaterAnimManifestLike {
+  url?: string;
+  columns?: number;
+  rows?: number;
+  frames?: number;
+  masks?: Partial<Record<"water" | "pool", Record<string, number>>>;
+}
+
+export interface AtlasHouseManifestLike {
+  url?: string;
+  width: number;
+  height: number;
+}
+
+export interface AtlasDoorManifestLike {
+  url?: string;
+  frameWidth: number;
+  frameHeight: number;
+  frames?: number;
+}
+
+export interface AtlasPropManifestLike {
+  url?: string;
+  width: number;
+  height: number;
+  baseSpan?: readonly number[];
+}
+
+export interface AtlasAnimManifestLike {
+  url?: string;
+  width: number;
+  height: number;
+  frameWidth: number;
+  frameHeight: number;
+  cols?: number;
+  rows?: number;
+}
+
+export interface AtlasManifestLike {
+  version?: number;
+  tileSize?: number;
+  columns?: number;
+  tileset?: AtlasTilesetManifestLike;
+  waterAnim?: AtlasWaterAnimManifestLike;
+  houses?: Record<string, AtlasHouseManifestLike>;
+  doors?: Record<string, AtlasDoorManifestLike>;
+  props?: Record<string, AtlasPropManifestLike>;
+  anims?: Record<string, AtlasAnimManifestLike>;
+}
