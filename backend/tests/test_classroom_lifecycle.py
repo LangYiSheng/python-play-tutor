@@ -1,8 +1,7 @@
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect, select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import issue
@@ -10,7 +9,7 @@ from app.models import (
     Activity, AssessmentAttempt, Chapter, Classroom, MaterialParticipation, Membership,
     PracticeRound, Question, Submission, User,
 )
-from test_curriculum_migration import migrate, sqlite_engine
+from course_fixtures import create_test_class
 
 
 def staff(db, number, role):
@@ -192,28 +191,12 @@ def test_assigned_practice_without_submission_protects_class(client, db, classro
     assert client.delete(path, headers=headers).status_code == 403
 
 
-@pytest.mark.parametrize("previous_head", ["f6512e40a77d", "ab430d96c215"])
-def test_previous_schema_upgrade_preserves_class(tmp_path, previous_head):
-    path = tmp_path / "classroom.sqlite3"
-    url = "sqlite:///" + path.as_posix()
-    migrate(url, "upgrade", "e51b92fa60c3")
-    engine = sqlite_engine(path)
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("INSERT INTO users (id, student_id, name, role, password_hash) VALUES (71,'0071','T','teacher','hash')"))
-            conn.execute(text("INSERT INTO users (id, student_id, name, role, password_hash) VALUES (72,'0072','A','admin','hash')"))
-            conn.execute(text("INSERT INTO classrooms (id, name, teacher_id, join_code) VALUES (42, 'test', 71, 'join')"))
-            conn.execute(text("""INSERT INTO course_instances (id, classroom_id, package_id, name, package_version, created_at)
-                                 VALUES (50,42,'sample','sample','1',CURRENT_TIMESTAMP)"""))
-            conn.execute(text("""INSERT INTO chapters (id, title, order_index, course_id, owner_id, course_instance_id)
-                                 VALUES (90,'class chapter',1,43,72,50), (91,'source',1,43,72,NULL)"""))
-        migrate(url, "upgrade", previous_head)
-        migrate(url, "upgrade", "head")
-        with engine.connect() as conn:
-            assert inspect(conn).has_table("practice_rounds")
-            assert not inspect(conn).has_table("practice_sessions")
-            assert conn.execute(text("SELECT COUNT(*) FROM alembic_version")).scalar_one() == 1
-            assert conn.execute(text("SELECT r.status, c.teacher_id FROM classrooms r JOIN course_instances c ON c.id=r.course_id WHERE r.id=42")).one() == ("active", 71)
-            assert conn.execute(text("SELECT id,owner_id FROM chapters ORDER BY id")).all() == [(90, 71), (91, 72)]
-    finally:
-        engine.dispose()
+def test_classroom_summary_shows_only_authorized_teacher_name(client, teacher, student, classroom):
+    other = create_test_class(client, json={"name": "未加入的班级"}, headers=teacher["headers"])
+    assert other.status_code == 201
+    response = client.get("/api/classrooms", headers=student["headers"])
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [classroom["id"]]
+    assert response.json()[0]["teacher_name"] == "教师"
+    assert "join_code" not in response.json()[0]
+    assert teacher["student_id"] not in response.text

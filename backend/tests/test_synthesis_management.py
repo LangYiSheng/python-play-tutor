@@ -16,7 +16,6 @@ from app.course_studio.models import CourseStudioJob
 from app.models import Chapter, Classroom, Material, User, now
 from app.narration import management, repository, service, task_commands, tts
 from app.narration.models import NarrationJob, NarrationRun
-from app.narration.tts import endpoint
 from test_narration import material_fixture, url
 
 
@@ -412,11 +411,6 @@ def test_legacy_failure_has_no_blind_retry(client, db, classroom, teacher):
     db.commit()
     items = client.get(overview(classroom), headers=teacher["headers"]).json()["items"]
     assert not next(i for i in items if i["material_id"] == material.id)["retryable"]
-
-
-@pytest.mark.parametrize("root", ["https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/tools/tts/"])
-def test_speech_endpoint_accepts_root_or_complete_url(root):
-    assert endpoint(root, "/v1/tools/tts") == "https://api.deepseek.com/v1/tools/tts"
 
 
 def test_combined_feed_filters_and_persists_dismissed_attempts(client, db, classroom, teacher, student):

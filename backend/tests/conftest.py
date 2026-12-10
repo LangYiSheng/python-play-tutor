@@ -273,7 +273,7 @@ def branching_course(db, teacher):
     import json
     import os
     from pathlib import Path
-    from app.models import Activity, KnowledgePoint, QuestDefinition, Question, QuestionSecret, StoryDefinition
+    from app.models import Activity, KnowledgePoint, Question, QuestionSecret
     from fixture_content import load_content
     from sqlalchemy import select
 
@@ -315,36 +315,8 @@ def branching_course(db, teacher):
                         for case in source["test_cases"] if not case.get("is_sample")])
                 db.add(secret)
         set_activity_questions(db, activity["id"], activity["content"]["question_ids"])
-    quest = spec["quest"]
-    story_id = "test-branching-flow"
-    entries, nodes = {}, []
-    for goal in quest["nodes"]:
-        if goal["type"] not in {"TALK_TO_NPC", "PLAY_DIALOGUE", "REPORT_BACK"}:
-            continue
-        if goal["type"] == "PLAY_DIALOGUE":
-            goal["dialogue_id"] = f"story:{story_id}:{goal['id']}"
-        entries.setdefault(goal["target"], []).append({"when": {"goal_ready": goal["id"]}, "node": goal["id"]})
-        node = {"id": goal["id"], "type": "dialogue", "speaker_npc_id": goal["target"], "text": "测试检查点", "checkpoint": goal["id"]}
-        if goal.get("choices"):
-            node["choices"] = [{**choice, "next": "end"} for choice in goal["choices"]]
-        else:
-            node["next"] = "end"
-        nodes.append(node)
-    nodes.append({"id": "end", "type": "end"})
-    db.add(StoryDefinition(id=story_id, chapter_id=quest["chapter_id"], quest_id=quest["id"], content={
-        "schema_version": 1, "mode": "task", "priority": -10, "bindings": {}, "entries": entries, "nodes": nodes}))
-    db.add(QuestDefinition(id=quest["id"], chapter_id=quest["chapter_id"], title=quest["title"],
-                           owner_id=teacher["id"], definition=quest))
     db.commit()
-    return quest
-def read_activity(client, headers, classroom_id, activity_id):
-    payload = client.get(f"/api/activities/{activity_id}?classroom_id={classroom_id}", headers=headers).json()
-    for resource in payload["resources"]:
-        if resource["required"] and resource["material"]["kind"] != "video":
-            for page in resource["material"]["pages"]:
-                response = client.post(f"/api/activities/{activity_id}/progress", headers=headers,
-                    json={"classroom_id": classroom_id, "material_id": resource["material_id"], "page_no": page["page_no"]})
-                assert response.status_code == 200, response.text
+    return spec["activities"]
 
 
 def stage_server_submission(db, student, classroom, *, key="server-judge-test", code="print(input())"):

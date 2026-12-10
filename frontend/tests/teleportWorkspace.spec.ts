@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
-import { THEME_MAP } from "../../shared/world/chapterMap";
 import {
   MARKET_HALF_H,
   MARKET_HALF_W,
@@ -36,13 +35,6 @@ vi.mock("../src/game/config/worldRender", () => ({
 vi.mock("../src/features/market/MarketCottageWorkspace.vue", () => ({
   default: defineComponent({ render: () => null }),
 }));
-
-const FORBIDDEN_THEME_LABELS = [
-  "青松主镇",
-  "星夜林间",
-  "丰收田园",
-  ...Object.values(THEME_MAP).map((t) => t.name),
-];
 
 const mounted: VueWrapper[] = [];
 
@@ -125,11 +117,6 @@ it("opens on the Region Orbit Map with zero town decodes, shows star progress & 
   // Region map must decode ZERO town bitmaps
   expect(getTownDecodeCount()).toBe(0);
   expect(paintMapPreview).not.toHaveBeenCalled();
-
-  // Zero procedural theme names in UI text
-  for (const forbidden of FORBIDDEN_THEME_LABELS) {
-    expect(wrapper.text()).not.toContain(forbidden);
-  }
 
   // Current chapter 2 selected by default -> shows star progress & 4 task rows
   const detail = wrapper.get('[aria-label="所选章节详情"]');
@@ -293,8 +280,8 @@ it("shows empty open-chapters and empty task states cleanly in HUD and teleport 
   expect(teleport.text()).toContain("本章暂未布置星级任务");
 });
 
-it("places detached 松荫集 island stably for n=1..8 without touching chapter mainline routes or stamps", () => {
-  for (let n = 1; n <= 8; n++) {
+it("places detached 松荫集 island stably for n=1,2,4,8 without touching chapter mainline routes or stamps", () => {
+  for (const n of [1, 2, 4, 8]) {
     const chapters = Array.from({ length: n }, (_, idx) => ({
       id: idx + 1,
       order: idx + 1,

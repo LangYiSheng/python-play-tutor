@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import tiledTown from "../public/assets/maps/town_hub.json";
+import workshop from "../public/assets/maps/workshop.json";
 import { stageContextFor, buildingMessage, getWorldMap, mapTargets, nearbyWorldTarget, portalRoute, reachableApproach, resolveWorldTarget, worldConfig, worldTargetHint, type WorldDefinition, type WorldTarget } from "../src/game/config/worldConfig";
 const courseAccess = (can_enter: boolean) => ({ building_access: { library: { enabled: true, unlocked: can_enter, can_enter, blocked_message: "课程尚未开放" } } });
 
@@ -53,6 +54,21 @@ describe("configured world places and portals", () => {
     const town = { building_access: { library: open, mayor_hall: open, arena: open } };
     expect(portalRoute("mayor_hall", "library", [], worldConfig, town)?.map(item => item.id)).toEqual(["mayor_hall_exit", "library_door"]);
     expect(portalRoute("library", "arena", [], worldConfig, town)?.map(item => item.id)).toEqual(["library_exit", "arena_door"]);
+    for (const room of ["library", "workshop", "arena", "mayor_hall"]) {
+      expect(portalRoute("town_hub", room, [])?.at(-1)?.to.map_key).toBe(room);
+      expect(mapTargets(room).some((target) => target.portal?.to.map_key === "town_hub")).toBe(true);
+    }
+    const door = worldConfig.portals.find((portal) => portal.to.map_key === "workshop")!;
+    const collision = workshop.layers.find((layer) => layer.name === "collision")!.data!;
+    const route = reachableApproach(
+      { x: door.to.tile_x, y: door.to.tile_y },
+      { x: 9, y: 5 },
+      1,
+      workshop.width,
+      workshop.height,
+      (x, y) => Boolean(collision[y * workshop.width + x]),
+    );
+    expect(route?.path.length).toBeGreaterThan(0);
   });
   it("routes through several arbitrary maps without special map-name branches", () => {
     const base = worldConfig.portals[0]!;

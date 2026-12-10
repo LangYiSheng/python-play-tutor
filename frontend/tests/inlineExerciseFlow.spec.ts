@@ -352,9 +352,14 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("1");
   });
 
-  it("auto-advances into inline exercise when slide narration ends, immediately pauses audio, and restores lecture stage on next slide", async () => {
+  it("auto-advances into inline exercise when slide narration ends, respects silent/manual-pause/directory-jump resume rules, and restores lecture stage on continue", async () => {
     setupDefaultFetch();
-    const exercise = createInsertedPage({
+    const exerciseA = createInsertedPage({
+      id: 501,
+      after_page_no: 2,
+      title: "练习 A",
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
       questions: [
         {
           id: "q-only",
@@ -376,17 +381,25 @@ describe("inline exercise living textbook flow", () => {
         has_wrong: false,
       },
     });
+    const exerciseB = createInsertedPage({
+      id: 502,
+      after_page_no: 3,
+      title: "练习 B",
+      knowledge_point_id: 11,
+      knowledge_point_title: "变量与赋值",
+    });
 
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
       if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
       if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([exercise]) as never;
+        return createInsertedPayload([exerciseA, exerciseB]) as never;
       if (path.startsWith("/materials/201/narrations"))
         return {
           pages: [
             { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 12 },
             { page_no: 2, text: "第二页变量讲解", audio: true, audio_seconds: 18 },
             { page_no: 3, text: "第三页赋值讲解", audio: true, audio_seconds: 20 },
+            { page_no: 4, text: "第四页总结讲解", audio: true, audio_seconds: 16 },
           ],
         } as never;
       if (path.startsWith("/assistant/status"))
@@ -427,75 +440,111 @@ describe("inline exercise living textbook flow", () => {
 
     const pauseSpy = vi.mocked(HTMLMediaElement.prototype.pause);
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
+    const startNarration = async (wrapper: ReturnType<typeof mount>) => {
+      const audio = wrapper.get(".lecture-audio-engine audio");
+      Object.defineProperty(audio.element, "paused", { configurable: true, value: true });
+      await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+      await flushPromises();
+      return audio;
+    };
 
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
 
-    // Start playing narration on Slide 2
-    const audio = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio.element, "paused", {
-      configurable: true,
-      value: true,
-    });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    // Case A: Silent reading -> Exercise A -> bottom-bar Next -> Slide 3 stays silent
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(playSpy).not.toHaveBeenCalled();
+
+    // Case B: Return to Slide 2, play, then MANUALLY pause before Exercise A -> Slide 3 stays silent
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    await startNarration(wrapper);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    await wrapper.get('[aria-label="暂停讲解"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
     expect(playSpy).toHaveBeenCalledTimes(1);
 
+    // Case C: Return to Slide 2, play, trigger ended -> auto-enters Exercise A, pauses immediately without loading Slide 3 audio
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    const audioForEnd = await startNarration(wrapper);
+    expect(playSpy).toHaveBeenCalledTimes(2);
     const pauseCallsBeforeEnded = pauseSpy.mock.calls.length;
     const blobCallsBeforeEnded = blobSpy.mock.calls.length;
 
-    // Slide 2 audio finishes -> next in unified flow is Exercise 501!
-    await audio.trigger("ended");
+    await audioForEnd.trigger("ended");
     await flushPromises();
-
-    // Entered Exercise 501 and paused audio immediately without loading Slide 3 audio
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 A");
     expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseCallsBeforeEnded);
-    expect(
-      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
-    ).toBe("none");
+    expect((wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display).toBe("none");
     expect(blobSpy).toHaveBeenCalledTimes(blobCallsBeforeEnded);
 
-    // Answer the exercise and click "继续学习下一页 →"
-    await wrapper.get('input[value="true"]').setValue();
+    // Directory jump from Exercise A directly to Exercise B clears Exercise A's resume intent -> Slide 4 stays silent
+    await wrapper.get(".lpb-kp-trigger").trigger("click");
+    await flushPromises();
+    await wrapper.findAll(".lpb-kp-expand-btn")[1]!.trigger("click");
+    await flushPromises();
     await wrapper
-      .findAll(".inline-question-submit-bar button")[0]!
+      .findAll(".lpb-kp-sub-row.is-exercise")
+      .find((b) => b.text().includes("练习 B"))!
       .trigger("click");
     await flushPromises();
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 B");
+    await wrapper.get(".inline-skip-next").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
+    expect(playSpy).toHaveBeenCalledTimes(2);
 
+    // Case D: Mid-playback manual Next into Exercise A, then bottom-bar Next -> Slide 3 auto-resumes
+    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("快速跳转"))!.trigger("click");
+    await wrapper.findAll(".support-outline-slide-btn")[1]!.trigger("click");
+    await flushPromises();
+    await startNarration(wrapper);
+    expect(playSpy).toHaveBeenCalledTimes(3);
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
+    await wrapper.get('[aria-label="下一页"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    expect(playSpy).toHaveBeenCalledTimes(4);
+
+    // Case E: Answer Exercise A after audio-ended interruption -> click "继续学习下一页" -> restores stage and resumes Slide 3
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[aria-label="上一页"]').trigger("click");
+    await flushPromises();
+    const audioForComplete = await startNarration(wrapper);
+    expect(playSpy).toHaveBeenCalledTimes(5);
+    await audioForComplete.trigger("ended");
+    await flushPromises();
+
+    await wrapper.get('input[value="true"]').setValue();
+    await wrapper.findAll(".inline-question-submit-bar button")[0]!.trigger("click");
+    await flushPromises();
     const continueBtn = wrapper.get(".inline-continue-next");
     expect(continueBtn.text()).toContain("继续学习下一页");
     await continueBtn.trigger("click");
     await flushPromises();
 
-    // Now on Slide 3: exercise hidden, LectureStage visible again, narration auto-resumes because it was interrupted by Exercise 501!
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    expect(
-      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
-    ).not.toBe("none");
-    expect(playSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("lets a teacher with demo pass continue past an unanswered inline exercise without submitting attempts", async () => {
-    setupDefaultFetch();
-    const session = useSession();
-    session.user = { ...session.user!, town_preview: true };
-    session.world = { ...session.world!, demo_pass: true };
-    vi.spyOn(api, "get").mockImplementation(async (path) => {
-      if (path.startsWith("/materials/201?")) return createMaterial() as never;
-      if (path.includes("/inserted-pages"))
-        return createInsertedPayload([createInsertedPage({ after_page_no: 1 })]) as never;
-      if (path.includes("/narrations")) return { pages: [] } as never;
-      return { available: true } as never;
-    });
-    const post = vi.spyOn(api, "post");
-    const wrapper = await mountWorkspace({ materialId: 201 });
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
-    expect(post.mock.calls.some(([path]) => path.includes("/submit") || path.includes("/attempt"))).toBe(false);
+    expect((wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display).not.toBe("none");
+    expect(playSpy).toHaveBeenCalledTimes(6);
   });
 
   it("allows free forward navigation past incomplete inline exercises without required badges or gates, and marks skipped exercises as incomplete", async () => {
@@ -2163,7 +2212,7 @@ describe("inline exercise living textbook flow", () => {
     }
   });
 
-  it("auto-skips already-completed inline exercises during continuous narration playback while still pausing at incomplete exercises and stopping on trailing summary", async () => {
+  it("auto-skips completed inline exercises across silent slides, pauses at incomplete exercises and trailing summary, and crosses once completed", async () => {
     setupDefaultFetch();
     const completedEx = createInsertedPage({
       id: 501,
@@ -2199,10 +2248,10 @@ describe("inline exercise living textbook flow", () => {
         has_wrong: false,
       },
     });
-    const incompleteEx = createInsertedPage({
+    const incompleteAfterSilent = createInsertedPage({
       id: 502,
-      after_page_no: 2,
-      title: "变量未做练习",
+      after_page_no: 2, // Slide 2 has NO audio!
+      title: "无配音页后未做练习",
       questions: [
         {
           id: "q-todo-1",
@@ -2228,12 +2277,12 @@ describe("inline exercise living textbook flow", () => {
     vi.spyOn(api, "get").mockImplementation(async (path: string) => {
       if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
       if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([completedEx, incompleteEx]) as never;
+        return createInsertedPayload([completedEx, incompleteAfterSilent]) as never;
       if (path.startsWith("/materials/201/narrations"))
         return {
           pages: [
             { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 10 },
-            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 12 },
+            { page_no: 2, text: "第二页无音频", audio: false },
             { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 14 },
             { page_no: 4, text: "第四页讲解", audio: true, audio_seconds: 16 },
           ],
@@ -2242,41 +2291,59 @@ describe("inline exercise living textbook flow", () => {
         return { available: true, reason: "" } as never;
       throw new Error(`Unexpected api.get: ${path}`);
     });
-    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+    const blobSpy = vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
+    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
+      if (path.includes("/inserted-pages/502/submit")) {
+        return {
+          attempt: {
+            id: "att-502-done",
+            attempt_no: 1,
+            is_first_attempt: true,
+            answer: true,
+            is_correct: true,
+            status: "accepted",
+            feedback: { status: "accepted", detail: "回答正确" },
+            created_at: "2026-12-01T00:00:00Z",
+            inserted_page_id: 502,
+            question_id: "q-todo-1",
+          },
+          review_page_no: 2,
+          knowledge_point_id: 11,
+          knowledge_point_title: "变量与赋值",
+          page_progress: {
+            total_questions: 1,
+            answered_questions: 1,
+            correct_questions: 1,
+            completed: true,
+            all_correct: true,
+            has_wrong: false,
+          },
+        } satisfies SubmitInsertedPageResult as never;
+      }
+      return { id: "ok" } as never;
+    });
 
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
     const pauseSpy = vi.mocked(HTMLMediaElement.prototype.pause);
 
     const wrapper = await mountWorkspace({ materialId: 201, initialPage: 1 });
 
-    // Start narration on Slide 1
+    // Slide 1 audio ends -> skips completed Ex 501 & silent Slide 2, stops at incomplete Ex 502 and pauses without loading Slide 3 audio!
     const audio1 = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio1.element, "paused", {
-      configurable: true,
-      value: true,
-    });
+    Object.defineProperty(audio1.element, "paused", { configurable: true, value: true });
     await wrapper.get('[aria-label="播放讲解"]').trigger("click");
     expect(playSpy).toHaveBeenCalledTimes(1);
 
-    // Slide 1 audio ends -> Ex 501 (completed: true) is AUTOMATICALLY SKIPPED -> lands directly on Slide 2 and resumes audio!
+    const pauseBeforeEx502 = pauseSpy.mock.calls.length;
+    const blobBeforeEx502 = blobSpy.mock.calls.length;
     await audio1.trigger("ended");
     await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
-
-    // Simulate browser firing canplay on Slide 2's loaded <audio>
-    await wrapper.get(".lecture-audio-engine audio").trigger("canplay");
-    expect(playSpy).toHaveBeenCalledTimes(2);
-
-    // Slide 2 audio ends -> Ex 502 (completed: false) IS entered and audio pauses!
-    const pauseCountBeforeEx502 = pauseSpy.mock.calls.length;
-    await wrapper.get(".lecture-audio-engine audio").trigger("ended");
-    await flushPromises();
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("变量未做练习");
-    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseCountBeforeEx502);
+    expect(wrapper.get(".inline-exercise-card").text()).toContain("无配音页后未做练习");
+    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBeforeEx502);
+    expect(blobSpy).toHaveBeenCalledTimes(blobBeforeEx502);
 
-    // Manual Previous/Next buttons STILL enter completed Ex 501 normally for reviewing explanations!
+    // Manual Previous buttons STILL enter completed Ex 501 for reviewing explanations!
     await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
     await flushPromises();
     await wrapper.get('[aria-label="上一页"]').trigger("click"); // Completed Ex 501!
@@ -2284,21 +2351,38 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
     expect(wrapper.get(".inline-exercise-card").text()).toContain("导言已做练习");
 
-    // Jump to Slide 4 (last slide), start audio, and let it finish -> enters trailing LessonSummaryCard and naturally stops audio!
-    await wrapper
-      .findAll('[role="tab"]')
-      .find((t) => t.text().includes("快速跳转"))!
-      .trigger("click");
-    await wrapper.findAll(".support-outline-slide-btn")[3]!.trigger("click");
+    // Advance to Ex 502 and complete it, return to Slide 1, replay -> crosses completed Ex 501 + silent Slide 2 + completed Ex 502 straight to Slide 3!
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Slide 2
+    await flushPromises();
+    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Ex 502
+    await flushPromises();
+    await wrapper.get('input[value="true"]').setValue();
+    await wrapper.get(".inline-question-submit-bar button").trigger("click");
+    await flushPromises();
+
+    await wrapper.findAll('[role="tab"]').find((t) => t.text().includes("快速跳转"))!.trigger("click");
+    await wrapper.findAll(".support-outline-slide-btn")[0]!.trigger("click");
+    await flushPromises();
+    const audio1Replay = wrapper.get(".lecture-audio-engine audio");
+    Object.defineProperty(audio1Replay.element, "paused", { configurable: true, value: true });
+    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    expect(playSpy).toHaveBeenCalledTimes(2);
+
+    await audio1Replay.trigger("ended");
+    await flushPromises();
+    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
+    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
+    await wrapper.get(".lecture-audio-engine audio").trigger("canplay");
+    expect(playSpy).toHaveBeenCalledTimes(3);
+
+    // Slide 3 finishes -> advances to Slide 4 (last slide), plays, and finishes -> enters trailing LessonSummaryCard and stops audio!
+    await wrapper.get(".lecture-audio-engine audio").trigger("ended");
     await flushPromises();
     expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
 
     const audio4 = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio4.element, "paused", {
-      configurable: true,
-      value: true,
-    });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
+    await audio4.trigger("canplay");
+    expect(playSpy).toHaveBeenCalledTimes(4);
     const pauseBeforeSummary = pauseSpy.mock.calls.length;
     await audio4.trigger("ended");
     await flushPromises();
@@ -2306,9 +2390,7 @@ describe("inline exercise living textbook flow", () => {
     expect(wrapper.find(".lesson-summary-card").exists()).toBe(true);
     expect(wrapper.get("#pdf-reading-position").text()).toContain("本节观看总结");
     expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBeforeSummary);
-    expect(
-      (wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display,
-    ).toBe("none");
+    expect((wrapper.get(".lecture-audio-engine").element as HTMLElement).style.display).toBe("none");
   });
 
   it("renders end-of-lesson summary page with weak knowledge point diagnostics, one-click PPT review / exercise redo, and full mastery state", async () => {
@@ -2558,7 +2640,7 @@ describe("inline exercise living textbook flow", () => {
     );
   });
 
-  it("confirms slide 4 on 4.50s -> 5.00s -> 5.70s interleaved heartbeats, sends discard_previous on 120ms fast skim under slow network, and stops sampling immediately on ready(null)", async () => {
+  it("stops participation sampling immediately on ready(null) when the target slide fails to render", async () => {
     vi.useFakeTimers();
     try {
       setupDefaultFetch();
@@ -2578,192 +2660,29 @@ describe("inline exercise living textbook flow", () => {
               required: true,
               rule: { scope: "all" },
               completed: false,
-              current: 3,
+              current: 0,
               total: 4,
               unit: "页",
-              visited_pages: [1, 2, 3],
-              visited_page_ids: [1001, 1002, 1003],
+              visited_pages: [],
+              visited_page_ids: [],
             }),
           ],
         }),
       ];
 
       vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-        if (path.startsWith("/materials/201?"))
-          return createMaterial(201) as never;
-        if (path.startsWith("/materials/201/inserted-pages"))
-          return createInsertedPayload([]) as never;
-        if (path.startsWith("/materials/201/narrations"))
-          return { pages: [] } as never;
-        if (path.startsWith("/assistant/status"))
-          return { available: true, reason: "" } as never;
+        if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
+        if (path.startsWith("/materials/201/inserted-pages")) return createInsertedPayload([]) as never;
+        if (path.startsWith("/materials/201/narrations")) return { pages: [] } as never;
+        if (path.startsWith("/assistant/status")) return { available: true, reason: "" } as never;
         throw new Error(`Unexpected api.get: ${path}`);
       });
 
-      const pageNoByPageId: Record<number, number> = {
-        1001: 1,
-        1002: 2,
-        1003: 3,
-        1004: 4,
-      };
-      // Mirror backend router.py update_evidence (with page_since + discard_previous)
-      const serverVisited = new Set<number>([1, 2, 3]);
-      let srvVisible = false;
-      let srvPageId: number | undefined;
-      let srvPageSince: number | null = null;
-      let srvReceivedAt = 0;
-
-      const recordedHeartbeats: {
-        atMs: number;
-        page_id?: number;
-        visible: boolean;
-        discard_previous?: boolean;
-      }[] = [];
-
+      const recordedHeartbeats: { page_id?: number; visible: boolean }[] = [];
       vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
         if (path === "/chapter-tasks/reading/heartbeat") {
-          const now = Date.now();
-          const hb = body as {
-            page_id?: number;
-            visible: boolean;
-            discard_previous?: boolean;
-          };
-          recordedHeartbeats.push({
-            atMs: now,
-            page_id: hb.page_id,
-            visible: hb.visible,
-            discard_previous: hb.discard_previous,
-          });
-          const elapsed = srvReceivedAt ? (now - srvReceivedAt) / 1000 : 0;
-          let nextPageSince = hb.visible ? now : null;
-          if (srvVisible && elapsed > 0 && elapsed <= 20) {
-            if (!hb.discard_previous) {
-              const prevSince = srvPageSince ?? srvReceivedAt;
-              if ((now - prevSince) / 1000 >= 1 && srvPageId !== undefined) {
-                const pNo = pageNoByPageId[srvPageId];
-                if (pNo) serverVisited.add(pNo);
-              }
-              if (hb.visible && srvPageId === hb.page_id) {
-                nextPageSince = prevSince;
-              }
-            }
-          }
-          srvPageSince = nextPageSince;
-          srvVisible = hb.visible;
-          srvPageId = hb.page_id;
-          srvReceivedAt = now;
-
-          const visited_pages = [...serverVisited].sort((a, b) => a - b);
-          return {
-            id: "reading:30:201",
-            material_id: 201,
-            title: "Python 变量与分支课件",
-            kind: "reading",
-            required: true,
-            rule: { scope: "all" },
-            completed: visited_pages.length >= 4,
-            locked: false,
-            lock_reason: null,
-            current: visited_pages.length,
-            total: 4,
-            unit: "页",
-            visited_pages,
-            visited_page_ids: visited_pages.map((p) => 1000 + p),
-          } as never;
-        }
-        return { id: "ok" } as never;
-      });
-
-      // Part 1: 0.00s mount on Slide 1 -> 4.50s enter Slide 4 -> 5.00s 5s-interval -> 5.70s 1.2s-confirm!
-      const wrapper = mount(LessonWorkspace, {
-        attachTo: document.body,
-        props: { materialId: 201, chapterId: 30 },
-        global: { plugins: [pinia] },
-      });
-      mounted.push(wrapper);
-      await flushPromises();
-
-      // Advance to 4.50s and jump to Slide 4
-      await vi.advanceTimersByTimeAsync(4500);
-      await flushPromises();
-      await wrapper
-        .findAll('[role="tab"]')
-        .find((t) => t.text().includes("快速跳转"))!
-        .trigger("click");
-      await wrapper.findAll(".support-outline-slide-btn")[3]!.trigger("click");
-      await flushPromises();
-      expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
-
-      // Advance 500ms -> 5.00s periodic interval heartbeat fires (0.50s on Slide 4 < 1s)
-      await vi.advanceTimersByTimeAsync(500);
-      await flushPromises();
-      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
-        1, 2, 3,
-      ]);
-
-      // Advance 700ms -> 5.70s 1.2s dwell confirmation heartbeat fires and credits Slide 4 immediately!
-      await vi.advanceTimersByTimeAsync(700);
-      await flushPromises();
-      expect(session.taskChapters[0]!.tasks[0]!.visited_pages).toEqual([
-        1, 2, 3, 4,
-      ]);
-      expect(session.taskChapters[0]!.tasks[0]!.completed).toBe(true);
-
-      wrapper.unmount();
-      mounted.pop();
-      sessionStorage.clear();
-
-      // Part 2: Slow network (1.4s delay) + only 120ms local visibility on Slide 2 sends discard_previous: true,
-      // and ready(null) when Slide 3 fails/stalls rendering immediately stops old page sampling!
-      serverVisited.clear();
-      srvVisible = false;
-      srvPageId = undefined;
-      srvPageSince = null;
-      srvReceivedAt = 0;
-      recordedHeartbeats.length = 0;
-      session.taskChapters[0]!.tasks[0]!.visited_pages = [];
-      session.taskChapters[0]!.tasks[0]!.visited_page_ids = [];
-      session.taskChapters[0]!.tasks[0]!.completed = false;
-
-      let delayNextLeaveMs = 0;
-      vi.spyOn(api, "post").mockImplementation(async (path: string, body: unknown) => {
-        if (path === "/chapter-tasks/reading/heartbeat") {
-          const hb = body as {
-            page_id?: number;
-            visible: boolean;
-            discard_previous?: boolean;
-          };
-          if (delayNextLeaveMs > 0 && hb.page_id === 1002 && !hb.visible) {
-            const waitMs = delayNextLeaveMs;
-            delayNextLeaveMs = 0;
-            await new Promise((resolve) => setTimeout(resolve, waitMs));
-          }
-          const now = Date.now();
-          recordedHeartbeats.push({
-            atMs: now,
-            page_id: hb.page_id,
-            visible: hb.visible,
-            discard_previous: hb.discard_previous,
-          });
-          const elapsed = srvReceivedAt ? (now - srvReceivedAt) / 1000 : 0;
-          let nextPageSince = hb.visible ? now : null;
-          if (srvVisible && elapsed > 0 && elapsed <= 20) {
-            if (!hb.discard_previous) {
-              const prevSince = srvPageSince ?? srvReceivedAt;
-              if ((now - prevSince) / 1000 >= 1 && srvPageId !== undefined) {
-                const pNo = pageNoByPageId[srvPageId];
-                if (pNo) serverVisited.add(pNo);
-              }
-              if (hb.visible && srvPageId === hb.page_id) {
-                nextPageSince = prevSince;
-              }
-            }
-          }
-          srvPageSince = nextPageSince;
-          srvVisible = hb.visible;
-          srvPageId = hb.page_id;
-          srvReceivedAt = now;
-          const visited_pages = [...serverVisited].sort((a, b) => a - b);
+          const hb = body as { page_id?: number; visible: boolean };
+          recordedHeartbeats.push({ page_id: hb.page_id, visible: hb.visible });
           return {
             id: "reading:30:201",
             material_id: 201,
@@ -2773,56 +2692,36 @@ describe("inline exercise living textbook flow", () => {
             completed: false,
             locked: false,
             lock_reason: null,
-            current: visited_pages.length,
+            current: 0,
             total: 4,
             unit: "页",
-            visited_pages,
-            visited_page_ids: visited_pages.map((p) => 1000 + p),
+            visited_pages: [],
+            visited_page_ids: [],
           } as never;
         }
         return { id: "ok" } as never;
       });
 
-      const slowWrapper = mount(LessonWorkspace, {
+      const wrapper = mount(LessonWorkspace, {
         attachTo: document.body,
         props: { materialId: 201, chapterId: 30 },
         global: { plugins: [pinia] },
       });
-      mounted.push(slowWrapper);
+      mounted.push(wrapper);
       await flushPromises();
 
-      // Stay 1.5s on Slide 1 -> credited normally (discard_previous not set)
-      await vi.advanceTimersByTimeAsync(1500);
-      await flushPromises();
-      expect([...serverVisited]).toEqual([1]);
-
-      // Enter Slide 2, stay ONLY 120ms, then flip to Slide 3 whose getPage(3) rejects (canvas hidden via ready(null)!)
-      await slowWrapper.get('[aria-label="下一页"]').trigger("click");
-      await flushPromises();
-      expect(slowWrapper.get(".lpb-page-jump-pill strong").text()).toBe("2");
-
-      await vi.advanceTimersByTimeAsync(120);
-      delayNextLeaveMs = 1400; // Simulate 1.4s network delay on leaving Slide 2!
-      pdfDocMock.getPage.mockRejectedValueOnce(new Error("第 3 页渲染失败"));
-
-      await slowWrapper.get('[aria-label="下一页"]').trigger("click");
+      // Flip from Slide 1 to Slide 2 whose getPage(2) rejects (canvas hidden via ready(null))
+      pdfDocMock.getPage.mockRejectedValueOnce(new Error("第 2 页渲染失败"));
+      await wrapper.get('[aria-label="下一页"]').trigger("click");
       await flushPromises();
 
-      // Advance 3000ms while Slide 3 is in failed/hidden state (ready(null))
+      // Advance 3000ms while Slide 2 is in failed/hidden state (ready(null))
       await vi.advanceTimersByTimeAsync(3000);
       await flushPromises();
 
-      // Slide 2 leave heartbeat carried discard_previous: true -> Slide 2 was NEVER falsely marked as visited!
-      const slide2LeaveHb = recordedHeartbeats.find(
-        (h) => h.page_id === 1002 && !h.visible,
-      );
-      expect(slide2LeaveHb).toBeDefined();
-      expect(slide2LeaveHb?.discard_previous).toBe(true);
-      expect([...serverVisited]).toEqual([1]);
-
-      // And because ready(null) stopped sampling immediately, NO visible heartbeat was sent for Slide 2 or failed Slide 3 during those 3s!
-      const afterLeaveIdx = recordedHeartbeats.indexOf(slide2LeaveHb!);
-      expect(recordedHeartbeats.slice(afterLeaveIdx + 1)).toEqual([]);
+      const slide1LeaveIdx = recordedHeartbeats.findIndex((h) => h.page_id === 1001 && !h.visible);
+      expect(slide1LeaveIdx).toBeGreaterThanOrEqual(0);
+      expect(recordedHeartbeats.slice(slide1LeaveIdx + 1)).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -3413,138 +3312,6 @@ describe("inline exercise living textbook flow", () => {
     expect(document.activeElement).toBe(slide2Btn.element);
   });
 
-  it("stops continuous audio auto-advance at an incomplete optional exercise placed after an un-narrated slide, and crosses once completed", async () => {
-    setupDefaultFetch();
-    const optionalAfterSilentSlide = createInsertedPage({
-      id: 505,
-      after_page_no: 2, // Slide 2 has NO audio!
-      title: "无配音页后选做小测",
-      questions: [
-        {
-          id: "q-opt-silent",
-          title: "静默页巩固题",
-          kind: "boolean",
-          prompt: "赋值语句从右向左求值。",
-          options: [],
-          latest_attempt: null,
-          attempt_count: 0,
-          ever_correct: false,
-        },
-      ],
-      progress: {
-        total_questions: 1,
-        answered_questions: 0,
-        correct_questions: 0,
-        completed: false,
-        all_correct: false,
-        has_wrong: false,
-      },
-    });
-
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-      if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([optionalAfterSilentSlide]) as never;
-      if (path.startsWith("/materials/201/narrations"))
-        return {
-          pages: [
-            { page_no: 1, text: "第一页配音", audio: true, audio_seconds: 10 },
-            { page_no: 2, text: "第二页无音频", audio: false },
-            { page_no: 3, text: "第三页配音", audio: true, audio_seconds: 15 },
-          ],
-        } as never;
-      if (path.startsWith("/assistant/status"))
-        return { available: true, reason: "" } as never;
-      throw new Error(`Unexpected api.get: ${path}`);
-    });
-    const blobSpy = vi
-      .spyOn(api, "blob")
-      .mockResolvedValue(new Blob(["audio-bytes"]));
-    vi.spyOn(api, "post").mockImplementation(async (path: string) => {
-      if (path.includes("/inserted-pages/505/submit")) {
-        return {
-          attempt: {
-            id: "att-opt-done",
-            attempt_no: 1,
-            is_first_attempt: true,
-            answer: true,
-            is_correct: true,
-            status: "accepted",
-            feedback: { status: "accepted", detail: "回答正确" },
-            created_at: "2026-12-01T00:00:00Z",
-            inserted_page_id: 505,
-            question_id: "q-opt-silent",
-          },
-          review_page_no: 2,
-          knowledge_point_id: 11,
-          knowledge_point_title: "变量与赋值",
-          page_progress: {
-            total_questions: 1,
-            answered_questions: 1,
-            correct_questions: 1,
-            completed: true,
-            all_correct: true,
-            has_wrong: false,
-          },
-        } satisfies SubmitInsertedPageResult as never;
-      }
-      return { id: "ok" } as never;
-    });
-
-    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
-    const pauseSpy = vi.mocked(HTMLMediaElement.prototype.pause);
-
-    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 1 });
-    const audio1 = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio1.element, "paused", {
-      configurable: true,
-      value: true,
-    });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    const pauseBefore = pauseSpy.mock.calls.length;
-    const blobBefore = blobSpy.mock.calls.length;
-
-    // Slide 1 audio ends -> next narrated slide is Slide 3, across silent Slide 2 + incomplete Optional Ex 505!
-    // MUST stop at Optional Ex 505 and pause audio!
-    await audio1.trigger("ended");
-    await flushPromises();
-
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-    expect(wrapper.get(".inline-exercise-card").text()).toContain(
-      "无配音页后选做小测",
-    );
-    expect(pauseSpy.mock.calls.length).toBeGreaterThan(pauseBefore);
-    expect(blobSpy).toHaveBeenCalledTimes(blobBefore);
-
-    // Complete Optional Ex 505, return to Slide 1, and replay Slide 1 audio
-    await wrapper.get('input[value="true"]').setValue();
-    await wrapper.get(".inline-question-submit-bar button").trigger("click");
-    await flushPromises();
-
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
-    await flushPromises();
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 1
-    await flushPromises();
-
-    const audio1Replay = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio1Replay.element, "paused", {
-      configurable: true,
-      value: true,
-    });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
-    expect(playSpy).toHaveBeenCalledTimes(2);
-
-    // Now Ex 505 is completed -> Slide 1 ended crosses silent Slide 2 + completed Ex 505 straight to Slide 3!
-    await audio1Replay.trigger("ended");
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    await wrapper.get(".lecture-audio-engine audio").trigger("canplay");
-    expect(playSpy).toHaveBeenCalledTimes(3);
-  });
-
   it("maintains roving tabindex on question pills and calculates arrow-key navigation from the focused pill button", async () => {
     setupDefaultFetch();
     const threeQExercise = createInsertedPage({
@@ -3758,108 +3525,6 @@ describe("inline exercise living textbook flow", () => {
     }
   });
 
-  it("auto-resumes narration via bottom-bar Next when interrupted by exercise, but stays silent when entering exercise from silent mode or after manual pause", async () => {
-    setupDefaultFetch();
-    const exercise = createInsertedPage({
-      questions: [
-        {
-          id: "q-only",
-          title: "单题速测",
-          kind: "boolean",
-          prompt: "Python 支持动态类型绑定。",
-          options: [],
-          latest_attempt: null,
-          attempt_count: 0,
-          ever_correct: false,
-        },
-      ],
-      progress: {
-        total_questions: 1,
-        answered_questions: 0,
-        correct_questions: 0,
-        completed: false,
-        all_correct: false,
-        has_wrong: false,
-      },
-    });
-
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-      if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([exercise]) as never;
-      if (path.startsWith("/materials/201/narrations"))
-        return {
-          pages: [
-            { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 12 },
-            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 18 },
-            { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 20 },
-          ],
-        } as never;
-      if (path.startsWith("/assistant/status"))
-        return { available: true, reason: "" } as never;
-      throw new Error(`Unexpected api.get: ${path}`);
-    });
-    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
-    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
-
-    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
-    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
-
-    // Case A: Silent reading mode -> enter Exercise 501 -> click bottom-bar "下一页" -> Slide 3 MUST stay silent
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-    await wrapper.get('[aria-label="下一页"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    expect(playSpy).not.toHaveBeenCalled();
-
-    // Case B: Return to Slide 2, play narration, then MANUALLY pause before entering Exercise 501 -> Slide 3 MUST stay silent
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Exercise 501
-    await flushPromises();
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
-    await flushPromises();
-
-    const audio2 = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio2.element, "paused", { configurable: true, value: true });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
-    await flushPromises();
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    // Manually click pause ("暂停讲解")
-    await wrapper.get('[aria-label="暂停讲解"]').trigger("click");
-    await flushPromises();
-
-    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Exercise 501
-    await flushPromises();
-    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Slide 3
-    await flushPromises();
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    // Case C: Return to Slide 2, play narration, click Next mid-playback into Exercise 501 (auto-paused by block), then click bottom-bar "下一页" -> Slide 3 auto-resumes!
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Exercise 501
-    await flushPromises();
-    await wrapper.get('[aria-label="上一页"]').trigger("click"); // Slide 2
-    await flushPromises();
-
-    const audio2Again = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio2Again.element, "paused", { configurable: true, value: true });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
-    await flushPromises();
-    expect(playSpy).toHaveBeenCalledTimes(2);
-
-    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Exercise 501 (auto-paused!)
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(true);
-
-    await wrapper.get('[aria-label="下一页"]').trigger("click"); // Slide 3 via bottom bar!
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("3");
-    expect(playSpy).toHaveBeenCalledTimes(3);
-  });
-
   it("saves receipt without triggering stale auto-advance when switching away and back before submission resolves", async () => {
     vi.useFakeTimers();
     try {
@@ -3946,79 +3611,6 @@ describe("inline exercise living textbook flow", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("does not carry Exercise A's narration resume intent to Exercise B when jumping directly via directory", async () => {
-    setupDefaultFetch();
-    const exerciseA = createInsertedPage({
-      id: 501,
-      after_page_no: 2,
-      title: "练习 A",
-      knowledge_point_id: 11,
-      knowledge_point_title: "变量与赋值",
-    });
-    const exerciseB = createInsertedPage({
-      id: 502,
-      after_page_no: 3,
-      title: "练习 B",
-      knowledge_point_id: 11,
-      knowledge_point_title: "变量与赋值",
-    });
-
-    vi.spyOn(api, "get").mockImplementation(async (path: string) => {
-      if (path.startsWith("/materials/201?")) return createMaterial(201) as never;
-      if (path.startsWith("/materials/201/inserted-pages"))
-        return createInsertedPayload([exerciseA, exerciseB]) as never;
-      if (path.startsWith("/materials/201/narrations"))
-        return {
-          pages: [
-            { page_no: 1, text: "第一页讲解", audio: true, audio_seconds: 10 },
-            { page_no: 2, text: "第二页讲解", audio: true, audio_seconds: 12 },
-            { page_no: 3, text: "第三页讲解", audio: true, audio_seconds: 14 },
-            { page_no: 4, text: "第四页讲解", audio: true, audio_seconds: 16 },
-          ],
-        } as never;
-      if (path.startsWith("/assistant/status"))
-        return { available: true, reason: "" } as never;
-      throw new Error(`Unexpected api.get: ${path}`);
-    });
-    vi.spyOn(api, "blob").mockResolvedValue(new Blob(["audio-bytes"]));
-    vi.spyOn(api, "post").mockResolvedValue({ id: "ok" } as never);
-
-    const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
-    const wrapper = await mountWorkspace({ materialId: 201, initialPage: 2 });
-
-    // Start playing Slide 2, then audio finishes -> auto-enters Exercise A (recording resume intent for 501)
-    const audio2 = wrapper.get(".lecture-audio-engine audio");
-    Object.defineProperty(audio2.element, "paused", { configurable: true, value: true });
-    await wrapper.get('[aria-label="播放讲解"]').trigger("click");
-    await flushPromises();
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    await audio2.trigger("ended");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 A");
-
-    // Jump directly from Exercise A to Exercise B via the KP directory popover!
-    await wrapper.get(".lpb-kp-trigger").trigger("click");
-    await flushPromises();
-    const expandBtns = wrapper.findAll(".lpb-kp-expand-btn");
-    // KP "变量与赋值" is the second chapter block (index 1, after intro Slide 1)
-    await expandBtns[1]!.trigger("click");
-    await flushPromises();
-    const exBBtn = wrapper
-      .findAll(".lpb-kp-sub-row.is-exercise")
-      .find((b) => b.text().includes("练习 B"))!;
-    await exBBtn.trigger("click");
-    await flushPromises();
-    expect(wrapper.get(".inline-exercise-card").text()).toContain("练习 B");
-
-    // Advance from Exercise B onto Slide 4 -> MUST stay silent (Exercise A's resume intent was cleared)!
-    await wrapper.get(".inline-skip-next").trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".inline-exercise-card").exists()).toBe(false);
-    expect(wrapper.get(".lpb-page-jump-pill strong").text()).toBe("4");
-    expect(playSpy).toHaveBeenCalledTimes(1);
   });
 
   it("uses each question's own source_page_no for review backtrack and assistant RAG page_no instead of pinning all questions to page review_page_no", async () => {

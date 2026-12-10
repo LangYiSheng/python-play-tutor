@@ -270,6 +270,8 @@ def test_endpoint_accepts_a_full_dashscope_url():
     root = "https://workspace.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
     assert tts.endpoint(root, "/api/v1/services/audio/tts/SpeechSynthesizer") == root
     assert tts.endpoint("  https://workspace.cn-beijing.maas.aliyuncs.com  ", "/api/v1/services/audio/tts/SpeechSynthesizer") == root
+    for base in ("https://api.deepseek.com", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/tools/tts/"):
+        assert tts.endpoint(base, "/v1/tools/tts") == "https://api.deepseek.com/v1/tools/tts"
 
 
 def test_dashscope_instruction_respects_model_support_and_cosyvoice_weight(monkeypatch):

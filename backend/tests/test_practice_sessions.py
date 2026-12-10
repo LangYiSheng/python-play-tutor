@@ -1,10 +1,4 @@
 """A learner's assigned queue, corrections, and completion all use the same receipts."""
-import os
-from pathlib import Path
-import sqlite3
-import subprocess
-import sys
-
 from sqlalchemy import select
 
 from app.content_relations import set_question_knowledge_points
@@ -62,19 +56,6 @@ def test_assigned_only_retry_once_and_complete_every_added_question(client, db, 
     finished = client.get(path, params=params, headers=headers).json()["latest_round"]
     assert finished["total_count"] == finished["answered_count"] == 2
 
-
-def test_practice_session_migration_round_trip(tmp_path):
-    path = tmp_path / "isolated-practice.db"
-    env = {**os.environ, "REBORN_ENV": "development", "REBORN_DATABASE_URL": "sqlite:///" + path.as_posix()}
-    backend = Path(__file__).resolve().parents[1]
-    for command, target, expected in [("upgrade", "f6512e40a77d", True), ("downgrade", "e51b92fa60c3", False), ("upgrade", "head", False)]:
-        result = subprocess.run([sys.executable, "-m", "alembic", command, target], env=env, cwd=backend,
-                                capture_output=True, text=True, timeout=60)
-        assert result.returncode == 0, result.stderr
-        with sqlite3.connect(path) as db:
-            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='practice_sessions'").fetchone()
-            assert bool(exists) == expected
-            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 def test_concurrent_open_and_retried_submission_share_one_draw(db, student, classroom, tmp_path):
     from concurrent.futures import ThreadPoolExecutor

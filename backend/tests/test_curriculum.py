@@ -1,9 +1,24 @@
-from course_fixtures import create_test_class
 from uuid import uuid4
-from sqlalchemy import select
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+
 from app.auth import hash_password, issue
-from app.models import Activity, Chapter, KnowledgePoint, User
-from fixture_seed import seed
+from app.content_relations import (
+    activity_questions,
+    material_chapter_ids,
+    material_in_chapter,
+    question_chapter_ids,
+    question_knowledge_point_ids,
+    set_activity_questions,
+    set_material_chapters,
+    set_question_chapters,
+    set_question_knowledge_points,
+)
+from app.models import Activity, ActivityQuestion, Chapter, KnowledgePoint, User
+from conftest import make_material, make_question
+from course_fixtures import create_test_class
 
 
 def another_teacher(db):
@@ -143,21 +158,7 @@ def test_activity_kc_binding_validates_owner_course_and_current_binding(client, 
     assert client.delete(f"/api/teacher/courses/{classroom['course_id']}/knowledge-points/{own['id']}", headers=teacher["headers"]).status_code == 200
 
 
-def test_seed_binds_test_course_kcs_idempotently(db, teacher, branching_course):
-    seed(db)
-    seed(db)
-    for activity in db.scalars(
-        select(Activity).where(Activity.id.in_(["ch1-lesson", "ch1-practice", "ch2-lesson", "ch2-concept", "ch2-io", "ch2-code"]))
-    ):
-        assert activity.content["knowledge_point_ids"]
-        assert all(db.get(KnowledgePoint, id).chapter_id == activity.chapter_id for id in activity.content["knowledge_point_ids"])
-    assert db.get(Activity, "ch2-code").content["knowledge_point_ids"] == [1844]
-
-
-def test_admin_can_manage_selected_classroom_and_seed_cannot_overwrite_it(client, db, teacher, classroom):
-    import pytest
-    with pytest.raises(ValueError, match="班级课程冲突"):
-        seed(db)
+def test_admin_can_manage_selected_classroom_shared_curriculum(client, db, teacher, classroom):
     user = db.get(User, teacher["id"])
     user.role = "admin"
     db.commit()
@@ -167,3 +168,57 @@ def test_admin_can_manage_selected_classroom_and_seed_cannot_overwrite_it(client
         == 200
     )
     assert db.get(Chapter, 179).owner_id is None and db.get(KnowledgePoint, 1809).owner_id is None
+
+
+def test_relations_reuse_order_validation_and_constraints(db, teacher, classroom):
+    chapter_1, chapter_2 = db.get(Chapter, 179), db.get(Chapter, 180)
+    assert chapter_1 is not None and chapter_2 is not None
+    kp = KnowledgePoint(chapter_id=chapter_1.id, course_instance_id=chapter_1.course_instance_id,
+                        title="Iteration", owner_id=teacher["id"], content={})
+    db.add(kp)
+    db.flush()
+    material = make_material(db, chapter_ids=[chapter_1.id], title="Notes", kind="pdf", owner_id=teacher["id"],
+                             content={"pages": [{"id": 41, "page_no": 1}]}, status="ready")
+    for qid, title in (("rel-q1", "First"), ("rel-q2", "Second"), ("rel-q3", "Fallback")):
+        make_question(db, id=qid, chapter_ids=[chapter_1.id], title=title, kind="boolean", prompt=f"{title}?",
+                      owner_id=teacher["id"])
+    for key, chapter in (("rel-practice", chapter_1), ("rel-review", chapter_2)):
+        db.add(Activity(id=key, chapter_id=chapter.id, course_instance_id=chapter.course_instance_id,
+                        title=key, kind="practice", owner_id=teacher["id"], content={"published": True}))
+    db.flush()
+
+    set_activity_questions(db, "rel-practice", ["rel-q2", "rel-q1"])
+    set_material_chapters(db, material.id, [chapter_2.id, chapter_1.id])
+    assert material_chapter_ids(db, material.id) == [chapter_1.id, chapter_2.id]
+    assert material_in_chapter(db, material.id, chapter_2.id)
+    set_question_chapters(db, "rel-q1", [chapter_1.id, chapter_2.id])
+    set_question_knowledge_points(db, "rel-q1", [kp.id])
+    set_activity_questions(db, db.get(Activity, "rel-review"), ["rel-q3", "rel-q1"])
+    assert [row.id for row in activity_questions(db, "rel-review")] == ["rel-q3", "rel-q1"]
+    assert [row.id for row in activity_questions(db, "rel-practice")] == ["rel-q2", "rel-q1"]
+    assert question_chapter_ids(db, "rel-q1") == [chapter_1.id, chapter_2.id]
+    assert question_knowledge_point_ids(db, "rel-q1") == [kp.id]
+    set_activity_questions(db, "rel-review", ["rel-q1", "rel-q3"])
+    assert [row.id for row in activity_questions(db, "rel-review")] == ["rel-q1", "rel-q3"]
+    for operation in (
+        lambda: set_material_chapters(db, material.id, [True]),
+        lambda: set_question_chapters(db, "rel-q1", [chapter_1.id, chapter_1.id]),
+        lambda: set_question_knowledge_points(db, "rel-q1", [999999]),
+        lambda: set_activity_questions(db, "rel-review", ["missing"]),
+    ):
+        with pytest.raises(ValueError):
+            operation()
+    assert [row.id for row in activity_questions(db, "rel-review")] == ["rel-q1", "rel-q3"]
+    db.commit()
+    assert not db.execute(text("PRAGMA foreign_key_check")).all()
+    with pytest.raises(IntegrityError):
+        db.execute(text("UPDATE questions SET source_type='manual' WHERE id='rel-q1'"))
+    db.rollback()
+    with pytest.raises(IntegrityError):
+        db.execute(text("UPDATE questions SET status='unknown' WHERE id='rel-q1'"))
+    db.rollback()
+    with pytest.raises(IntegrityError):
+        db.add(ActivityQuestion(activity_id="rel-review", question_id="rel-q1", order_index=0))
+        db.flush()
+    db.rollback()
+    assert len(list(db.scalars(select(ActivityQuestion).where(ActivityQuestion.question_id == "rel-q1")))) == 2

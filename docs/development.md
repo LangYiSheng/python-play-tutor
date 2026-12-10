@@ -66,8 +66,6 @@ docker compose --env-file deploy/.env -p pythontopia-reborn -f deploy/compose.ym
 
 命令拒绝已占用的工号。该命令用于后续教师或管理员增补（管理员用 `--role admin`）；首次管理员优先使用上述启动变量。本机 API 可直接执行同一命令。用后清除临时密码环境变量。学生账号通过教师名册导入。
 
-后台权限端到端用例 `admin/e2e/staff-workbench.spec.ts` 使用隔离环境的 `E2E_ADMIN_STUDENT_ID` 和 `E2E_ADMIN_PASSWORD`，会创建专用教师、学生和班级以验证正式删除后的数据保留。
-
 ### 更新与停止
 
 从邮箱账号升级前先备份数据库与私有文件。学号迁移保留历史用户和学习数据，撤销旧会话并移除邮箱字段；不会自动编造学号或清空账号。需要保留的历史账号先通过可信名册核对用户ID，再分配真实学号（只能分配给尚未设置学号的账号）：
@@ -372,8 +370,6 @@ git diff --check
 
 ### 浏览器环境与专项
 
-已知待核实项（记录于2026-11-16，本次文档整理未重跑）：学生浏览器用例assessmentPaper仍引用已移除的禁用按钮，narrationLearning仍使用旧material_id请求字段。相关套件不能视为全通过；修改对应功能时需先核对现行界面与契约，再修复用例并定向验证。
-
 Playwright不会自动启动服务器。先准备独立验收数据库、媒体/交换目录及专用教师账号，设置E2E_URL、ADMIN_E2E_URL（同域入口）、E2E_TEACHER_STUDENT_ID、E2E_TEACHER_PASSWORD。跨教师权限另需E2E_OTHER_TEACHER_STUDENT_ID/PASSWORD。将解压后的完整测试包放进隔离交换目录，设置 REBORN_E2E_COURSE_PACKAGE 为清单的 package_id。学生用例先创建课程、显式导入，再开班并开放测试章节。后台包往返测试在同一隔离环境运行，测试进程的 REBORN_COURSE_EXCHANGE_ROOT 指向可访问的交换目录。
 
 本机浏览器验收使用 tests/fixture_package 生成格式 4 合成测试包并解压到隔离交换目录，再启动API、React和Vue。依赖在启动服务器前安装，浏览器运行期间不要执行npm ci。后台e2e在admin指定相关测试文件执行；游戏按下方专项表选择用例，只有需要完整浏览器回归时才不指定文件。
@@ -387,17 +383,13 @@ npm run test:e2e -- --project=desktop --workers=1
 
 也可将 `PLAYWRIGHT_CHANNEL=chrome` 指向已安装的Chrome。默认门禁为桌面Chromium、1920×1080，文字偏好100%–200%；额外小屏/手机视口仅在显式E2E_EXTRA_VIEWPORTS=1时运行，不作为默认提交前门槛。PYTHON_RUNNER_DEV_URL指向已准备Python运行时的Vite，公开样例真实WASM验证需显式启用该变量。资料转换测试必须启动API生命周期中的资料处理worker，并使用独立存储目录，不能用lifespan=off后把一直排队误认成业务失败。
 
-| 专项 | 前置条件与命令（在 `frontend`） |
+| 专项 | 前置条件与命令（在 `frontend` 或 `admin`） |
 | --- | --- |
-| 唯一主线、刷新续玩、账号隔离 | `npx playwright test rebornJourney.spec.ts storyChapter.spec.ts --project=desktop --workers=1` |
-| 练习与不可重复整卷交卷 | `npx playwright test assessmentPaper.spec.ts --project=desktop --workers=1` |
-| 交互练习题模板、草稿、重置、助教快照及保存校验 | `E2E_VITE_URL` 指向本地学生端 Vite 服务，在 frontend 运行 `npx playwright test interactivePractice.spec.ts --project=desktop --workers=1`。教师端在 admin 运行 `npx playwright test interactive-practice.spec.ts`。学生题卡与发送流程由 `frontend/tests/interactivePracticeWorkspace.spec.ts` 覆盖，授权、快照及模型工具由 `backend/tests/test_assistant_interactive_state.py` 覆盖。 |
-| 地图、工作区、焦点、200%字号 | `npx playwright test worldConfiguration.spec.ts uiUsability.spec.ts --project=desktop --workers=1` |
-| 真实课程媒体、学习规则、页面样式 | REBORN_E2E_COURSE_PACKAGE本身含真实PDF/视频，显式设置`E2E_COURSE_MEDIA_IMPORTED=1`；运行 `npx playwright test courseMediaPack.spec.ts learningRules.spec.ts gameDesign.spec.ts townWorkspaces.spec.ts --project=desktop --workers=1` |
-| 所有原始视频首帧 | 在媒体前置条件上额外设置 `E2E_ALL_COURSE_VIDEOS=1`，运行 `courseMediaPack.spec.ts`；首帧不代表完整逐段播放 |
-| 开发重置 | 隔离开发环境显式设置 `E2E_DEV_TOOLS=1`，运行 `devTools.spec.ts --grep-invert production`；只作用于测试创建的学生 |
-| 生产禁用开发工具 | 独立生产配置的 `E2E_PRODUCTION_URL`，及 `E2E_PRODUCTION_TEACHER_STUDENT_ID/PASSWORD`（缺省使用测试教师变量），运行 `devTools.spec.ts --grep production` |
-| 自制PPTX上传转换 | `ADMIN_E2E_PPTX` 指向明确提供的自制测试文件，转换服务就绪，在admin运行`media.spec.ts` |
+| 章节任务主线、NPC 交互与流转 | 在 `frontend` 运行 `npx playwright test chapterTasks.spec.ts --project=desktop --workers=1` |
+| 浏览器编程练习、反馈与 Pyodide 运行时 | 在 `frontend` 运行 `npx playwright test browserPractice.spec.ts programmingFeedback.spec.ts --project=desktop --workers=1`；设置 `PYTHON_RUNNER_DEV_URL` 后追加 `pythonRunner.spec.ts` |
+| 交互练习题模板、草稿、重置、助教快照及保存校验 | `E2E_VITE_URL` 指向本地学生端 Vite 服务，在 `frontend` 运行 `npx playwright test interactivePractice.spec.ts --project=desktop --workers=1`。教师端在 `admin` 运行 `npx playwright test interactive-practice.spec.ts`。学生题卡与发送流程由 `frontend/tests/interactivePracticeWorkspace.spec.ts` 覆盖，授权、快照及模型工具由 `backend/tests/test_assistant_interactive_state.py` 覆盖。 |
+| 地图画布、季节风场与非 localhost HTTP UUID | 在 `frontend` 运行 `npx playwright test gameDesign.spec.ts seasonalWind.spec.ts httpUuid.spec.ts --project=desktop --workers=1` |
+| 教师后台管理、活动排序、图谱、小镇预览与 PPTX 转换 | 在 `admin` 按需运行 `npx playwright test teacher.spec.ts accounts.spec.ts content.spec.ts activity-order.spec.ts content-graph.spec.ts town-preview.spec.ts`；自制 PPTX 转换设置 `ADMIN_E2E_PPTX` 且转换服务就绪后运行 `media.spec.ts` |
 
 表中简写的测试文件同样通过 `npx playwright test` 执行。缺少条件的用例可能跳过；不得把跳过、契约模拟或“服务可连通”记录为实际外部服务成功。
 

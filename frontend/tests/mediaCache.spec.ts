@@ -181,5 +181,16 @@ describe("media cache", () => {
     expect(
       vi.mocked(URL.revokeObjectURL).mock.calls.filter(([u]) => u === gen2Lease.url),
     ).toHaveLength(1);
+
+    // 4) Cross-generation unpin(key, expectedUrl) keeps Gen 1 alive when Gen 2 releases first
+    const oldUrl = await cache.load("audio:cross", "audio", async () => blob("a"), { pin: true });
+    cache.clear();
+    const newUrl = await cache.load("audio:cross", "audio", async () => blob("b"), { pin: true });
+    cache.unpin("audio:cross", newUrl);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(oldUrl);
+    cache.unpin("audio:cross", oldUrl);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(oldUrl);
+    cache.clear();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(newUrl);
   });
 });

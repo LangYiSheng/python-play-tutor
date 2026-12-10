@@ -21,7 +21,7 @@ test("学生批量选择、筛选隔离、密码重置、移出与账号键盘�
         data: { student_id: target.student_id, password: target.student_id },
       }),
     );
-  await go(page, "学生账号");
+  await go(page, "学生管理");
   await expect(page.locator("tbody tr")).toHaveCount(25);
   await page.getByRole("checkbox", { name: "选择本页学生" }).click();
   await expect(page.getByText("已选择 25 名学生")).toBeVisible();

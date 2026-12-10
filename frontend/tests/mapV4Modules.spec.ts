@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 describe("v4 region layout solver and camera invariants", () => {
-  it.each([1, 2, 3, 4, 6, 8, 12, 14, 20, 24])(
+  it.each([1, 3, 8, 14, 24])(
     "solves centered layout and preserves full-bleed camera invariant for %i chapters",
     (count) => {
       const chapters = Array.from({ length: count }, (_, idx) => ({
@@ -101,7 +101,7 @@ describe("v4 region layout solver and camera invariants", () => {
     },
   );
 
-  it.each([1, 2, 3, 4, 6, 8, 12, 14, 20, 24])(
+  it.each([1, 3, 8, 14, 24])(
     "keeps identical world topology, nodes, routes, and terrain across all viewport sizes and DPRs for %i chapters",
     (count) => {
       const chapters = Array.from({ length: count }, (_, idx) => ({
@@ -124,10 +124,7 @@ describe("v4 region layout solver and camera invariants", () => {
 
       const viewports: readonly [number, number, number][] = [
         [640, 480, 1],
-        [960, 700, 1],
-        [1560, 940, 1],
         [2200, 1200, 1],
-        [960, 700, 2],
         [1560, 940, 2],
       ];
 

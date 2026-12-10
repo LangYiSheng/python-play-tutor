@@ -1,18 +1,16 @@
 """Supplemental library media preserves chapter authorization and learning state."""
 
-from course_fixtures import empty_course
-from copy import deepcopy
+from datetime import UTC
 
 import pytest
 from sqlalchemy import func, select
 
 from app.models import (
     Activity, MaterialParticipation, ChapterRelease, Classroom, LearningEvent, LearningRecord,
-    Material, Membership, NodeState, PlayerQuest, QuestDefinition, Submission, User,
+    Membership, NodeState, PlayerQuest, Submission, User,
 )
-from fixture_seed import seed
 from conftest import make_material
-from datetime import UTC
+from course_fixtures import empty_course
 
 
 def add_media(db, *, chapter_id=179, owner_id=None, kind="video", **metadata):
@@ -42,7 +40,6 @@ def test_imported_library_media_needs_no_activity_or_task(client, db, student, c
     assert detail.status_code == 200, detail.text
     assert "supplementary" not in detail.json()
     assert detail.json()["duration_seconds"] == 460
-    assert {row.id for row in db.scalars(select(QuestDefinition))} == {"arrival"}
 
 
 def test_supplemental_file_stream_is_private_and_read_only(client, db, student, classroom, monkeypatch, tmp_path):
@@ -139,21 +136,3 @@ def test_video_metadata_is_typed(client, db, student, classroom, duration):
     assert response.status_code == 200
     assert response.json()["duration_seconds"] is None
     assert "supplementary" not in response.json()
-
-
-def test_seed_preserves_current_pdf_pages_and_library_publication(db):
-    material = db.get(Material, 186)
-    original_pages = deepcopy(material.content["pages"])
-    material.kind, material.storage_key, material.status = "pdf", "course-media/current.pdf", "ready"
-    material.content = {"pages": original_pages, "library_available": True,
-                        "source": {"kind": "course_media_pack", "course_id": 43, "document_id": 186}}
-    db.commit()
-    seed(db)
-    seed(db)
-    db.expire_all()
-    current = db.get(Material, 186)
-    assert current.kind == "pdf"
-    assert current.storage_key == "course-media/current.pdf"
-    assert current.content["pages"] == original_pages
-    assert current.content["library_available"] is True
-    assert {row.id for row in db.scalars(select(QuestDefinition))} == {"arrival"}

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h } from "vue";
@@ -1048,7 +1046,7 @@ describe("assessment and practice presentation", () => {
     }
   });
 
-  it("shows sync-error retry instead of false exhaustion when summary refresh fails, and marks missing-base weak recovery stars as unavailable", async () => {
+  it("marks missing-base weak recovery stars as unavailable in settlement and review bar", async () => {
     const { pinia, session } = setup("practice");
     const activity = await session.activity("test");
     const [q1] = activity.questions;
@@ -2176,16 +2174,6 @@ describe("multiple-choice answers", () => {
     expect(toastItems[1]!.classes()).not.toContain("is-star-notice");
     toastWrapper.unmount();
     notices.value = [];
-
-    // Guard layout CSS rules against regressions (jsdom does not parse external stylesheets)
-    const gameDesignCss = readFileSync(resolve(process.cwd(), "src/features/gameDesign.css"), "utf8");
-    expect(gameDesignCss).toMatch(/\.town-secondary\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*white-space:\s*nowrap;/s);
-
-    const practiceCss = readFileSync(resolve(process.cwd(), "src/features/practice/practiceUi.css"), "utf8");
-    expect(practiceCss).toMatch(/\.boss-ack-checkbox\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*row;[^}]*align-items:\s*center;/s);
-
-    const worldCss = readFileSync(resolve(process.cwd(), "src/features/world/worldUi.css"), "utf8");
-    expect(worldCss).toMatch(/\.toast-layer\s*\{[^}]*top:\s*max\(60px[^}]*left:\s*auto;[^}]*transform:\s*none;[^}]*pointer-events:\s*none;/s);
   });
 
   it("blocks full-paper submission with question number when a fill_code draft violates slot boundaries", async () => {

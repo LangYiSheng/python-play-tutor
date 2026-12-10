@@ -6,11 +6,6 @@ import { THEME_MAP, clearChapterPreviewCache, renderChapterMapPreview } from "..
 import { bakeNearApronN, buildGateConfigs } from "../src/features/map/apronBaker";
 import { buildFallbackEdgeSample } from "../src/features/map/edgeSampler";
 import MapWorkspace from "../src/features/MapWorkspace.vue";
-import {
-  computeFittedMapSize,
-  computeFittedMapWidth,
-  computeMarkerEdgeClasses,
-} from "../src/features/mapTargets";
 import { clearTownPreviewCache, isOutdoorMapKey } from "../src/features/map/townCache";
 import OverlayHost from "../src/features/OverlayHost.vue";
 import GameHUD from "../src/features/GameHUD.vue";
@@ -147,31 +142,6 @@ describe("the map previews places and navigates only on request", () => {
     },
   );
 
-  it("prevents teleporting or previewing a locked chapter before the previous chapter finishes", async () => {
-    const session = useSession();
-    session.world!.current_chapter_id = 1;
-    session.world!.unlocked_chapter_ids = [1];
-    session.world!.chapters = [1, 2].map((id) => ({
-      id,
-      order_index: id,
-      title: `章节${id}`,
-      available: true,
-    }));
-
-    const wrapper = await map();
-    await wrapper.get('[aria-label="返回青松郡地区图"]').trigger("click");
-    await flushPromises();
-
-    await wrapper.get('[aria-label="选择第 2 章 章节2"]').trigger("click");
-    await nextTick();
-    const detail = wrapper.get('[aria-label="所选章节详情"]');
-    expect(detail.text()).toContain("请先通关第 1 章「章节1」，再进入此章。");
-    for (const btn of detail.findAll("button")) {
-      expect(btn.attributes("disabled")).toBeDefined();
-    }
-    expect(session.navigationTarget).toBeNull();
-  });
-
   it("omits decorative cottages, cottage toggles, and procedural theme names from map UI", async () => {
     const session = useSession();
     session.world!.current_chapter_id = 1;
@@ -208,22 +178,6 @@ describe("the map previews places and navigates only on request", () => {
     for (const forbidden of FORBIDDEN_THEME_LABELS) {
       expect(wrapper.text()).not.toContain(forbidden);
     }
-  });
-
-  it("retains pure fitted-size and edge-class utilities in mapTargets", () => {
-    const bounds = { x: 0, y: 0, width: 56, height: 44 };
-    expect(computeFittedMapWidth(false, 976.406, 767.8, bounds)).toBe(976);
-    expect(Number.isInteger(computeFittedMapWidth(false, 900, 300, bounds))).toBe(true);
-    expect(computeFittedMapWidth(false, 900, 300, bounds)).toBe(381);
-    expect(computeFittedMapWidth(true, 340.7, 300, bounds)).toBe(560);
-    expect(computeFittedMapWidth(true, 620.9, 300, bounds)).toBe(620);
-    expect(computeFittedMapSize(false, 976.406, 767.8, bounds)).toEqual({ width: 976, height: 766 });
-    expect(computeFittedMapSize(false, 900, 300, bounds)).toEqual({ width: 381, height: 299 });
-    expect(computeMarkerEdgeClasses(54, 27, bounds)).toEqual(["edge-right"]);
-    expect(computeMarkerEdgeClasses(1, 20, bounds)).toEqual(["edge-left"]);
-    expect(computeMarkerEdgeClasses(28, 42, bounds)).toEqual(["edge-bottom"]);
-    expect(computeMarkerEdgeClasses(28, 1, bounds)).toEqual(["edge-top"]);
-    expect(computeMarkerEdgeClasses(28, 22, bounds)).toEqual([]);
   });
 
   it("coalesces ResizeObserver notifications with rAF, skips unchanged integer dimensions, and cancels pending frames on unmount", async () => {

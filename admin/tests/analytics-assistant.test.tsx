@@ -458,39 +458,30 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     expect(await screen.findByText("已定位：第 15 页")).toBeVisible();
   });
 
-  it("P2-4: clamps out-of-range URL p_page=10001 to 10000 and auto-resets to page 1 when total=0", async () => {
+  it("P2-4: clamps out-of-range URL p_page=10001 to 10000, auto-resets when empty, and canonicalizes URL when rows exist", async () => {
     const urls: string[] = [];
+    let hasRows = false;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         urls.push(url);
         const base = makeBase(url);
-        base.page_items = { total: 0, page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1), size: 10, items: [] };
+        base.page_items = hasRows
+          ? { total: 200000, page: 10000, size: 10, items: base.page_items!.items }
+          : { total: 0, page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1), size: 10, items: [] };
         return Response.json(base);
       }),
     );
+
     history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=pages&p_page=10001");
-    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+    const { unmount } = render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
     await waitFor(() => expect(urls.some((u) => u.includes("page=10000"))).toBe(true));
     expect(urls.some((u) => u.includes("page=10001"))).toBe(false);
     expect(location.search).not.toContain("p_page=10001");
     await waitFor(() => expect(urls.some((u) => u.includes("page=1&size=10"))).toBe(true));
-  });
+    unmount();
 
-  it("P2-4 deep-link canonicalization: rewrites p_page=10001 in URL to p_page=10000 when page 10000 has rows", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        const base = makeBase(url);
-        base.page_items = {
-          total: 200000,
-          page: 10000,
-          size: 10,
-          items: base.page_items!.items,
-        };
-        return Response.json(base);
-      }),
-    );
+    hasRows = true;
     history.replaceState({}, "", "/teacher/assistant-stats?course=9&tab=pages&p_page=10001");
     render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
     await waitFor(() => expect(location.search).toBe("?course=9&tab=pages&p_page=10000"));

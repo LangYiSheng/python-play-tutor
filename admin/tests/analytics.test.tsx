@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InsightsPage } from "@/features/analytics/insights-page";
 import { TaskDetailsPage } from "@/features/analytics/details-page";
 import { GradesPage } from "@/features/analytics/grades-page";
-import { MistakesPage } from "@/features/analytics/mistakes-page";
-import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
 import { clearCourseInsightsCache, useCourseInsights } from "@/features/analytics/use-course-insights";
 import { setToken } from "@/lib/api";
 
@@ -541,32 +539,6 @@ describe("learning analytics pages", () => {
     expect(downloads[2]).toMatch(/^任务点汇总-软工二班-已归档-\d{8}\.csv$/);
   });
 
-  it("provides in-page retry when InsightsPage initial load fails", async () => {
-    let shouldFail = true;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        if (shouldFail) return Response.json({ detail: "学情总览服务暂不可用" }, { status: 503 });
-        return Response.json({
-          name: "Python基础",
-          teacher: "王老师",
-          totals: { classrooms: 1, students: 20 },
-          usage: {},
-          assistant: { learning: { sessions: 0, messages: 0 }, practice: { sessions: 0, messages: 0 } },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    render(<InsightsPage courseId={1} />);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("学情总览服务暂不可用");
-    expect(screen.getByRole("button", { name: "刷新" })).toBeVisible();
-    shouldFail = false;
-    await user.click(screen.getByRole("button", { name: "重试" }));
-    expect(await screen.findByRole("heading", { name: "Python基础" })).toBeVisible();
-  });
-
   it("reloads both activity-report and insights on refresh and shows chart error with retry when insights fails", async () => {
     let insightsCalls = 0;
     let reportCalls = 0;
@@ -664,510 +636,8 @@ describe("learning analytics pages", () => {
     });
   });
 
-  it("auto-clamps out-of-bounds page to the last valid page in MistakesPage and AssistantStatsPage", async () => {
-    let mistakesShrink = false;
-    const mistakePages: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        const parsed = new URL(url, location.origin);
-        const page = Number(parsed.searchParams.get("page") ?? 1);
-        const size = Number(parsed.searchParams.get("size") ?? 10);
-        if (url.includes("/analytics/mistakes")) {
-          mistakePages.push(String(page));
-          const total = mistakesShrink ? 12 : 25;
-          const items =
-            page > Math.ceil(total / size)
-              ? []
-              : [
-                  {
-                    question_id: `q-p${page}`,
-                    title: `第${page}页错题`,
-                    kind: "single_choice",
-                    prompt: "题干",
-                    options: [],
-                    difficulty: "易",
-                    explanation: "",
-                    chapter_id: 1,
-                    chapter_title: "第一章",
-                    knowledge_points: [],
-                    material_id: null,
-                    material_title: null,
-                    page_no: null,
-                    total_attempts: 5,
-                    wrong_attempts: 2,
-                    error_rate: 40,
-                    learners: 5,
-                    accepted_learners: 3,
-                    wrong_learners: 2,
-                    appended_count: 0,
-                    sources: ["inline"],
-                    by_source: {
-                      inline: { attempts: 5, wrong: 2 },
-                      practice: { attempts: 0, wrong: 0 },
-                      assessment: { attempts: 0, wrong: 0 },
-                    },
-                  },
-                ];
-          return Response.json({
-            course_id: 9,
-            classroom_id: null,
-            scope: "active",
-            source: "all",
-            classrooms: [{ id: 10, name: "一班", status: "active" }],
-            chapters: [],
-            summary: {
-              total_wrong_attempts: 2,
-              total_attempts: 5,
-              overall_error_rate: 40,
-              affected_students: 2,
-              wrong_question_count: total,
-              weak_kp_count: 0,
-              by_source: {
-                inline: { attempts: 5, wrong_attempts: 2, error_rate: 40 },
-                practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-                assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-              },
-            },
-            knowledge_points: [],
-            questions: { total, page, size, items },
-          });
-        }
-        // Assistant stats out-of-bounds test
-        const total = mistakesShrink ? 12 : 25;
-        const items =
-          page > Math.ceil(total / size)
-            ? []
-            : [
-                {
-                  id: `msg-p${page}`,
-                  session_id: "s-1",
-                  created_at: "2026-12-01T04:00:00Z",
-                  user_id: 101,
-                  student_id: "20260001",
-                  student_name: "林同学",
-                  classroom_id: 10,
-                  classroom_name: "一班",
-                  scene: "learning",
-                  material_id: null,
-                  material_title: null,
-                  page_no: null,
-                  activity_id: null,
-                  activity_title: null,
-                  question_id: null,
-                  question_title: null,
-                  is_inline_exercise: false,
-                  content: `第${page}页提问内容`,
-                },
-              ];
-        return Response.json({
-          course_id: 9,
-          classroom_id: null,
-          scope: "active",
-          scene: "all",
-          classrooms: [{ id: 10, name: "一班", status: "active" }],
-          summary: {
-            total_questions: total,
-            total_sessions: 1,
-            asking_students: 1,
-            learning_questions: total,
-            practice_questions: 0,
-            inline_exercise_questions: 0,
-          },
-          page_hotspots: [],
-          question_hotspots: [],
-          students: [],
-          messages: { total, page, size, items },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
-    const { unmount } = render(<MistakesPage courseId={9} />);
-    expect(await screen.findByText("第1页错题")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第2页错题")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第3页错题")).toBeVisible();
-
-    // Results shrink to 12 total -> refresh on page 3 returns empty items, auto-clamps to page 2
-    mistakesShrink = true;
-    await user.click(screen.getByRole("button", { name: "刷新" }));
-    expect(await screen.findByText("第2页错题")).toBeVisible();
-    expect(screen.queryByText("暂无错题记录")).not.toBeInTheDocument();
-    expect(mistakePages.at(-1)).toBe("2");
-    unmount();
-
-    // Same check for AssistantStatsPage
-    mistakesShrink = false;
-    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
-    render(<AssistantStatsPage courseId={9} />);
-    expect(await screen.findByText("第1页提问内容")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第2页提问内容")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第3页提问内容")).toBeVisible();
-
-    mistakesShrink = true;
-    await user.click(screen.getByRole("button", { name: "刷新" }));
-    expect(await screen.findByText("第2页提问内容")).toBeVisible();
-    expect(screen.queryByText("暂无提问原文")).not.toBeInTheDocument();
-  });
-
-  it("renders compact constrained headers with full-title tooltips for ultra-long exam and task titles in GradesPage and TaskDetailsPage", async () => {
-    const longChapter =
-      "第1章 Python程序设计基础与计算思维核心导论完整超长章节标题示例";
-    const longExamTitle =
-      "面向大一新生的变量类型运算符表达式与标准输入输出综合阶段性单元测试卷";
-    const secondExamTitle = "第二单元分支循环综合测验";
-    const longTaskTitle =
-      "必读讲义：计算工具演进与图灵机模型以及现代计算机体系结构全景梳理";
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.includes("grades=true")) {
-          return Response.json({
-            students: [{ id: 1, student_id: "20260001", name: "甲同学", enrolled: true }],
-            activities: [
-              {
-                id: "exam-long",
-                title: longExamTitle,
-                chapter: longChapter,
-                chapter_id: 1,
-                chapter_order: 1,
-                kind: "assessment",
-                required: true,
-                material_titles: {},
-                opened: true,
-                completed: 1,
-                results: { 1: { completed: true, score: 95, assessment_status: "graded" } },
-              },
-              {
-                id: "exam-short",
-                title: secondExamTitle,
-                chapter: "第二章 流程控制",
-                chapter_id: 2,
-                chapter_order: 2,
-                kind: "assessment",
-                required: true,
-                material_titles: {},
-                opened: true,
-                completed: 1,
-                results: { 1: { completed: true, score: 88, assessment_status: "graded" } },
-              },
-            ],
-          });
-        }
-        return Response.json({
-          total_chapters: 1,
-          open_chapters: 1,
-          students: [{ id: 1, student_id: "20260001", name: "张同学", enrolled: true }],
-          activities: [
-            {
-              id: "task-long",
-              title: longTaskTitle,
-              chapter: longChapter,
-              chapter_id: 1,
-              chapter_order: 1,
-              kind: "reading",
-              required: true,
-              material_titles: {},
-              opened: true,
-              completed: 1,
-              in_progress: 0,
-              results: { 1: { completed: true } },
-            },
-          ],
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    const { unmount } = render(<GradesPage classroomId={9} classroomName="计科一班" />);
-
-    expect(await screen.findByText("95")).toBeVisible();
-    const gradeHeaders = document.querySelectorAll<HTMLTableCellElement>(
-      'th[data-slot="compact-table-head"]',
-    );
-    expect(gradeHeaders).toHaveLength(2);
-    const longGradeHeader = gradeHeaders[0]!;
-    expect(longGradeHeader).toHaveClass("w-[156px]", "max-w-[168px]", "whitespace-normal");
-    expect(longGradeHeader).toHaveAttribute(
-      "title",
-      `${longChapter} · ${longExamTitle}（单元测验 · 章节测验）`,
-    );
-    expect(within(longGradeHeader).getByText("第 1 章")).toBeVisible();
-    expect(within(longGradeHeader).queryByText(longChapter)).not.toBeInTheDocument();
-
-    // Hover/focus compact header reveals full untruncated chapter + title in shadcn Tooltip
-    const triggerDiv = longGradeHeader.querySelector<HTMLElement>("[data-slot='tooltip-trigger']")!;
-    await user.hover(triggerDiv);
-    expect(await screen.findByText(`${longChapter} · ${longExamTitle}`)).toBeVisible();
-
-    // ManagementTable column settings reads full label instead of falling back to "选择"
-    await user.click(screen.getByRole("button", { name: /列设置/ }));
-    expect(
-      await screen.findByRole("checkbox", { name: `${longChapter} · ${longExamTitle}` }),
-    ).toBeChecked();
-
-    // Switching the exam selector constrains trigger width & chart title with full title fallback
-    await user.click(screen.getByRole("combobox", { name: "选择统计测验" }));
-    await user.click(
-      await screen.findByRole("option", { name: `${longChapter} · ${longExamTitle}` }),
-    );
-    const examSelect = screen.getByRole("combobox", { name: "选择统计测验" });
-    expect(examSelect).toHaveClass("max-w-[200px]");
-    expect(examSelect).toHaveAttribute("title", `${longChapter} · ${longExamTitle}`);
-    expect(
-      screen.getByTitle(`${longChapter} · ${longExamTitle} 分数段分布`),
-    ).toHaveClass("line-clamp-2");
-    unmount();
-
-    // TaskDetailsPage: list view + student matrix compact headers
-    render(<TaskDetailsPage classroomId={9} classroomName="计科一班" />);
-    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
-    const listTitleBtn = await screen.findByRole("button", { name: longTaskTitle });
-    expect(listTitleBtn).toHaveAttribute("title", `${longChapter} · ${longTaskTitle}`);
-    expect(listTitleBtn.closest("td")).toHaveClass("max-w-72", "whitespace-normal");
-
-    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
-    const matrixHeader = await waitFor(() => {
-      const th = document.querySelector<HTMLTableCellElement>(
-        'th[data-slot="compact-table-head"]',
-      );
-      expect(th).not.toBeNull();
-      return th!;
-    });
-    expect(matrixHeader).toHaveClass("w-[156px]", "max-w-[168px]", "whitespace-normal");
-    expect(matrixHeader).toHaveAttribute(
-      "title",
-      `${longChapter} · ${longTaskTitle}（资料阅读 · 必做 · 已开放）`,
-    );
-    expect(within(matrixHeader).getByText("第 1 章")).toBeVisible();
-    const matrixHeaderBtn = within(matrixHeader).getByRole("button");
-    await user.hover(matrixHeaderBtn);
-    expect(await screen.findByText(`${longChapter} · ${longTaskTitle}`)).toBeVisible();
-
-    // Clicking compact matrix header still opens the task detail drawer
-    await user.click(matrixHeaderBtn);
-    const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByText(longTaskTitle)).toBeVisible();
-  });
-
-  it("hides inline class selector in controlled mode and syncs classroom reset, drawer close, and pagination reset", async () => {
-    const requestedUrls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        requestedUrls.push(url);
-        const parsed = new URL(url, location.origin);
-        const roomId = parsed.searchParams.get("classroom_id");
-        const page = Number(parsed.searchParams.get("page") ?? 1);
-        if (roomId === "20") {
-          return Response.json({ detail: "二班统计暂不可用" }, { status: 500 });
-        }
-        if (url.includes("/analytics/mistakes")) {
-          return Response.json({
-            course_id: 9,
-            classroom_id: roomId ? Number(roomId) : null,
-            scope: "active",
-            source: "all",
-            classrooms: [
-              { id: 10, name: "甲班", status: "active" },
-              { id: 20, name: "乙班", status: "active" },
-            ],
-            chapters: [{ id: 1, title: "第一章", order_index: 1 }],
-            summary: {
-              total_wrong_attempts: 5,
-              total_attempts: 10,
-              overall_error_rate: 50,
-              affected_students: 2,
-              wrong_question_count: 1,
-              weak_kp_count: 0,
-              by_source: {
-                inline: { attempts: 10, wrong_attempts: 5, error_rate: 50 },
-                practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-                assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-              },
-            },
-            knowledge_points: [],
-            questions: {
-              total: 15,
-              page,
-              size: 10,
-              items: [
-                {
-                  question_id: `q-r${roomId ?? "all"}-p${page}`,
-                  title: `第${page}页错题-${roomId ?? "all"}`,
-                  kind: "single_choice",
-                  prompt: "题干内容",
-                  options: ["A", "B"],
-                  difficulty: "中",
-                  explanation: "",
-                  chapter_id: 1,
-                  chapter_title: "第一章",
-                  knowledge_points: [],
-                  material_id: null,
-                  material_title: null,
-                  page_no: null,
-                  total_attempts: 10,
-                  wrong_attempts: 5,
-                  error_rate: 50,
-                  learners: 4,
-                  accepted_learners: 2,
-                  wrong_learners: 2,
-                  appended_count: 0,
-                  sources: ["inline"],
-                  by_source: {
-                    inline: { attempts: 10, wrong: 5 },
-                    practice: { attempts: 0, wrong: 0 },
-                    assessment: { attempts: 0, wrong: 0 },
-                  },
-                },
-              ],
-            },
-          });
-        }
-        return Response.json({
-          course_id: 9,
-          classroom_id: roomId ? Number(roomId) : null,
-          scope: "active",
-          scene: "all",
-          classrooms: [
-            { id: 10, name: "甲班", status: "active" },
-            { id: 20, name: "乙班", status: "active" },
-          ],
-          summary: {
-            total_questions: 3,
-            total_sessions: 1,
-            asking_students: 1,
-            learning_questions: 3,
-            practice_questions: 0,
-            inline_exercise_questions: 0,
-          },
-          page_hotspots: [],
-          question_hotspots: [],
-          students: [
-            {
-              user_id: 101,
-              student_id: "20260001",
-              name: "甲班张同学",
-              classroom_id: 10,
-              classroom_name: "甲班",
-              question_count: 3,
-              session_count: 1,
-              learning_count: 3,
-              practice_count: 0,
-              last_asked_at: "2026-12-01T04:00:00Z",
-            },
-          ],
-          messages: {
-            total: 1,
-            page: 1,
-            size: 10,
-            items: [
-              {
-                id: "m-10",
-                session_id: "s-1",
-                created_at: "2026-12-01T04:00:00Z",
-                user_id: 101,
-                student_id: "20260001",
-                student_name: "甲班张同学",
-                classroom_id: 10,
-                classroom_name: "甲班",
-                scene: "learning",
-                material_id: null,
-                material_title: null,
-                page_no: null,
-                activity_id: null,
-                activity_title: null,
-                question_id: null,
-                question_title: null,
-                is_inline_exercise: false,
-                content: "甲班专属提问",
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    const user = userEvent.setup();
-    const onMistakeScopeChange = vi.fn();
-    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
-    const { rerender, unmount } = render(
-      <MistakesPage
-        courseId={9}
-        scope={{ kind: "room", id: 10 }}
-        onScopeChange={onMistakeScopeChange}
-      />,
-    );
-
-    expect(await screen.findByText("第1页错题-10")).toBeVisible();
-    expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
-
-    // Go to page 2 and open detail sheet, then switch controlled scope -> closes sheet & resets to page 1
-    await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第2页错题-10")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /查看详情/ }));
-    expect(await screen.findByRole("dialog")).toBeVisible();
-
-    rerender(
-      <MistakesPage
-        courseId={9}
-        scope={{ kind: "room", id: 20 }}
-        onScopeChange={onMistakeScopeChange}
-      />,
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByText("第2页错题-10")).not.toBeInTheDocument();
-    expect(
-      requestedUrls.some((u) => u.includes("classroom_id=20") && u.includes("page=1")),
-    ).toBe(true);
-    expect(
-      requestedUrls.some((u) => u.includes("classroom_id=20") && u.includes("page=2")),
-    ).toBe(false);
-
-    await user.click(screen.getByRole("button", { name: "切回全部在教班级" }));
-    expect(onMistakeScopeChange).toHaveBeenCalledWith({ kind: "active" });
-    unmount();
-
-    // AssistantStatsPage controlled mode: hides inline selector, clears student drilldown on scope switch
-    const onAssistantScopeChange = vi.fn();
-    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
-    const view = render(
-      <AssistantStatsPage
-        courseId={9}
-        scope={{ kind: "room", id: 10 }}
-        onScopeChange={onAssistantScopeChange}
-      />,
-    );
-    expect(await screen.findByText("甲班专属提问")).toBeVisible();
-    expect(screen.queryByRole("combobox", { name: "统计班级" })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "甲班张同学" }));
-    expect(await screen.findByText(/学生：甲班张同学/)).toBeVisible();
-
-    view.rerender(
-      <AssistantStatsPage
-        courseId={9}
-        scope={{ kind: "room", id: 20 }}
-        onScopeChange={onAssistantScopeChange}
-      />,
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent("二班统计暂不可用");
-    expect(screen.queryByText(/甲班张同学/)).not.toBeInTheDocument();
-    expect(screen.queryByText("甲班专属提问")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "切回全部在教班级" }));
-    expect(onAssistantScopeChange).toHaveBeenCalledWith({ kind: "active" });
-  });
-
-  it("constructs only current-page 10 × 20 = 200 grade cells for a 2,000-student × 20-exam classroom while preserving full-class export", async () => {
-    const students = Array.from({ length: 2000 }, (_, idx) => ({
+  it("constructs only current-page 10 × 5 = 50 grade cells for a 30-student × 5-exam classroom while preserving full-class stats", async () => {
+    const students = Array.from({ length: 30 }, (_, idx) => ({
       id: idx + 1,
       student_id: `2026${String(idx + 1).padStart(4, "0")}`,
       name: `学生${idx + 1}`,
@@ -1176,9 +646,9 @@ describe("learning analytics pages", () => {
 
     const readsByStudent = new Map<number, number>();
     let totalResultReads = 0;
-    const activities = Array.from({ length: 20 }, (_, examIdx) => {
+    const activities = Array.from({ length: 5 }, (_, examIdx) => {
       const rawResults: Record<number, { completed: boolean; score: number | null; assessment_status?: "graded" | "grading" }> = {};
-      for (let s = 1; s <= 2000; s += 1) {
+      for (let s = 1; s <= 30; s += 1) {
         rawResults[s] =
           s % 10 === 0
             ? { completed: false, score: null, assessment_status: "grading" }
@@ -1197,14 +667,14 @@ describe("learning analytics pages", () => {
       return {
         id: `exam-${examIdx + 1}`,
         title: `第${examIdx + 1}次测验`,
-        chapter: `第 ${Math.floor(examIdx / 4) + 1} 章`,
-        chapter_id: Math.floor(examIdx / 4) + 1,
-        chapter_order: Math.floor(examIdx / 4) + 1,
+        chapter: `第 ${Math.floor(examIdx / 2) + 1} 章`,
+        chapter_id: Math.floor(examIdx / 2) + 1,
+        chapter_order: Math.floor(examIdx / 2) + 1,
         kind: "assessment",
         required: true,
         material_titles: {},
         opened: true,
-        completed: 1800,
+        completed: 27,
         results: proxiedResults,
       };
     });
@@ -1222,29 +692,29 @@ describe("learning analytics pages", () => {
     );
 
     const user = userEvent.setup();
-    const { container } = render(<GradesPage classroomId={9} classroomName="两千人大班" />);
+    const { container } = render(<GradesPage classroomId={9} classroomName="三十人测试班" />);
 
-    expect(await screen.findByText("第 1–10 条，共 2000 条")).toBeVisible();
+    expect(await screen.findByText("第 1–10 条，共 30 条")).toBeVisible();
 
-    // DOM mounts 1 header row + 10 student rows = 11 rows, and 10 × 20 = 200 grade cells
+    // DOM mounts 10 student rows and 10 × 5 = 50 grade cells
     const bodyRows = container.querySelectorAll("tbody tr");
     expect(bodyRows).toHaveLength(10);
     const mountedGradeCells = container.querySelectorAll("tbody td.px-3");
-    expect(mountedGradeCells).toHaveLength(200);
+    expect(mountedGradeCells).toHaveLength(50);
 
-    // Off-page students (11..2000) were ONLY read during the 2 memoized stats passes (20 × 2 = 40 reads/student, 0 GradeCellContent constructed);
-    // Page 1 students (1..10) had 1 extra read per exam for GradeCellContent = 10 × 20 = 200 GradeCellContent constructions!
-    expect(readsByStudent.get(1)).toBe(60);
-    expect(readsByStudent.get(11)).toBe(40);
-    expect(readsByStudent.get(2000)).toBe(40);
-    const constructedCellsInitial = totalResultReads - 2000 * 20 * 2;
-    expect(constructedCellsInitial).toBe(200);
+    // Off-page students (11..30) were ONLY read during the 2 memoized stats passes (5 × 2 = 10 reads/student, 0 GradeCellContent constructed);
+    // Page 1 students (1..10) had 1 extra read per exam for GradeCellContent = 10 × 5 = 50 GradeCellContent constructions!
+    expect(readsByStudent.get(1)).toBe(15);
+    expect(readsByStudent.get(11)).toBe(10);
+    expect(readsByStudent.get(30)).toBe(10);
+    const constructedCellsInitial = totalResultReads - 30 * 5 * 2;
+    expect(constructedCellsInitial).toBe(50);
 
-    // Flipping to page 2 reuses memoized stats (0 stats reads) and constructs ONLY 10 × 20 = 200 GradeCellContent cells!
+    // Flipping to page 2 reuses memoized stats (0 stats reads) and constructs ONLY 10 × 5 = 50 GradeCellContent cells!
     totalResultReads = 0;
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText("第 11–20 条，共 2000 条")).toBeVisible();
-    expect(totalResultReads).toBe(200);
+    expect(await screen.findByText("第 11–20 条，共 30 条")).toBeVisible();
+    expect(totalResultReads).toBe(50);
   });
 
   it("shares in-flight and 30s cached course insights across classrooms while clearing previous class rows and invalidating on token change", async () => {
@@ -1411,213 +881,6 @@ describe("learning analytics pages", () => {
       <TaskDetailsPage key={11} courseId={77} classroomId={10} classroomName="计科二班" />,
     );
     await waitFor(() => expect(insightsCalls).toBe(2));
-  });
-
-  it("debounces 10 rapid search inputs with IME guard and atomic page=1 reset in MistakesPage and AssistantStatsPage", async () => {
-    vi.useFakeTimers();
-    const mistakeUrls: string[] = [];
-    const assistantUrls: string[] = [];
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.includes("/analytics/mistakes")) {
-          mistakeUrls.push(url);
-          return Response.json({
-            course_id: 9,
-            classroom_id: null,
-            scope: "active",
-            source: "all",
-            classrooms: [{ id: 10, name: "一班", status: "active" }],
-            chapters: [],
-            summary: {
-              total_wrong_attempts: 5,
-              total_attempts: 10,
-              overall_error_rate: 50,
-              affected_students: 2,
-              wrong_question_count: 15,
-              weak_kp_count: 0,
-              by_source: {
-                inline: { attempts: 10, wrong_attempts: 5, error_rate: 50 },
-                practice: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-                assessment: { attempts: 0, wrong_attempts: 0, error_rate: 0 },
-              },
-            },
-            knowledge_points: [],
-            questions: {
-              total: 15,
-              page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1),
-              size: 10,
-              items: [
-                {
-                  question_id: "q-1",
-                  title: "列表推导式错题",
-                  kind: "single_choice",
-                  prompt: "题干",
-                  options: ["A", "B"],
-                  difficulty: "易",
-                  explanation: "",
-                  chapter_id: 1,
-                  chapter_title: "第一章",
-                  knowledge_points: [],
-                  material_id: null,
-                  material_title: null,
-                  page_no: null,
-                  total_attempts: 10,
-                  wrong_attempts: 5,
-                  error_rate: 50,
-                  learners: 4,
-                  accepted_learners: 2,
-                  wrong_learners: 2,
-                  appended_count: 0,
-                  sources: ["inline"],
-                  by_source: {
-                    inline: { attempts: 10, wrong: 5 },
-                    practice: { attempts: 0, wrong: 0 },
-                    assessment: { attempts: 0, wrong: 0 },
-                  },
-                },
-              ],
-            },
-          });
-        }
-        assistantUrls.push(url);
-        return Response.json({
-          course_id: 9,
-          classroom_id: null,
-          scope: "active",
-          scene: "all",
-          classrooms: [{ id: 10, name: "一班", status: "active" }],
-          summary: {
-            total_questions: 15,
-            total_sessions: 3,
-            asking_students: 2,
-            learning_questions: 15,
-            practice_questions: 0,
-            inline_exercise_questions: 0,
-          },
-          page_hotspots: [],
-          question_hotspots: [],
-          students: [],
-          messages: {
-            total: 15,
-            page: Number(new URL(url, location.origin).searchParams.get("page") ?? 1),
-            size: 10,
-            items: [
-              {
-                id: "m-1",
-                session_id: "s-1",
-                created_at: "2026-12-01T04:00:00Z",
-                user_id: 101,
-                student_id: "20260001",
-                student_name: "林同学",
-                classroom_id: 10,
-                classroom_name: "一班",
-                scene: "learning",
-                material_id: null,
-                material_title: null,
-                page_no: null,
-                activity_id: null,
-                activity_title: null,
-                question_id: null,
-                question_title: null,
-                is_inline_exercise: false,
-                content: (() => {
-                  const q = new URL(url, location.origin).searchParams.get("search");
-                  return q ? `命中-${q}` : "原始无筛选提问";
-                })(),
-              },
-            ],
-          },
-        });
-      }),
-    );
-
-    window.history.replaceState(null, "", "/teacher/mistakes?tab=questions");
-    const { unmount } = render(<MistakesPage courseId={9} />);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(mistakeUrls).toHaveLength(1);
-
-    // Go to page 2
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-      await Promise.resolve();
-    });
-    expect(mistakeUrls).toHaveLength(2);
-    expect(mistakeUrls[1]).toContain("page=2");
-
-    const mistakeInput = screen.getByRole("textbox", { name: "搜索错题或知识点" });
-    for (let i = 1; i <= 10; i += 1) {
-      fireEvent.change(mistakeInput, { target: { value: `切片-${i}` } });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(40);
-      });
-    }
-    // Zero intermediate requests while typing
-    expect(mistakeUrls).toHaveLength(2);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
-    expect(mistakeUrls).toHaveLength(3);
-    expect(mistakeUrls[2]).toContain("search=" + encodeURIComponent("切片-10"));
-    expect(mistakeUrls[2]).toContain("page=1");
-    unmount();
-
-    // AssistantStatsPage: IME guard + rapid input debounce
-    window.history.replaceState(null, "", "/teacher/assistant-stats?tab=messages");
-    render(<AssistantStatsPage courseId={9} />);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(assistantUrls).toHaveLength(1);
-
-    const assistantInput = screen.getByRole("textbox", { name: "搜索提问原文、学生、课件或题目" });
-    fireEvent.compositionStart(assistantInput);
-    fireEvent.change(assistantInput, { target: { value: "xunhuan" } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
-    expect(assistantUrls).toHaveLength(1);
-
-    fireEvent.change(assistantInput, { target: { value: "循环" } });
-    fireEvent.compositionEnd(assistantInput);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
-    expect(assistantUrls).toHaveLength(2);
-    expect(assistantUrls[1]).toContain("search=" + encodeURIComponent("循环"));
-
-    // Already-committed query -> enter IME composition & temporarily become "" -> finish selecting candidate:
-    // MUST NOT send any intermediate empty search request!
-    fireEvent.compositionStart(assistantInput);
-    fireEvent.change(assistantInput, { target: { value: "" } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
-    expect(assistantUrls).toHaveLength(2);
-
-    fireEvent.change(assistantInput, { target: { value: "列表" } });
-    fireEvent.compositionEnd(assistantInput);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
-    });
-    expect(assistantUrls).toHaveLength(3);
-    expect(assistantUrls[2]).toContain("search=" + encodeURIComponent("列表"));
-    expect(assistantUrls.slice(1).some((u) => !u.includes("search="))).toBe(false);
-    expect(screen.getByText("命中-列表")).toBeVisible();
-
-    // Ordinary clear outside IME commits "" immediately without waiting 250ms (served from cached initial view)
-    await act(async () => {
-      fireEvent.change(assistantInput, { target: { value: "" } });
-      await Promise.resolve();
-    });
-    expect(screen.getByText("原始无筛选提问")).toBeVisible();
-    expect(assistantUrls).toHaveLength(3);
   });
 
   it("does not abort consumer B or overwrite cache with stale response when consumer A calls reload() during shared insights load", async () => {

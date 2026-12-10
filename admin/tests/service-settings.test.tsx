@@ -1,7 +1,9 @@
-﻿import { render } from "./render-with-toasts";
+﻿import { useState } from "react";
+import { render } from "./render-with-toasts";
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { SettingsGroup } from '../src/components/settings-layout';
 import { GlobalSettings } from '../src/features/management/settings';
 import { ServiceSettings } from '../src/components/service-settings';
 import { api } from '../src/lib/api';
@@ -29,14 +31,33 @@ it('retains service drafts across icon tabs', async () => {
   expect(api.put).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
   w.unmount();
 });
-it('shows the settings categories as a compact vertical list without a top page header', async () => {
-  const { container } = render(<GlobalSettings />);
-  expect(container.querySelector('.page-heading')).toBeNull();
-  const list = screen.getByRole('tablist', { name: '全站设置分类' });
-  expect(list).toHaveAttribute('aria-orientation', 'vertical');
-  expect(within(list).getAllByRole('tab')).toHaveLength(4);
-  await waitFor(() => expect(screen.getByRole('tab', { name: '讲稿生成' })).toHaveAccessibleDescription('已配置'));
-  expect(screen.getByRole('tab', { name: '语音合成' })).toHaveAccessibleDescription('待完善');
+it('respects forceOpen on collapsible SettingsGroup', async () => {
+  const user = userEvent.setup();
+  function ForcedDemo() {
+    const [force, setForce] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setForce(false)}>
+          解除强制展开
+        </button>
+        <SettingsGroup title="高级参数" collapsible forceOpen={force}>
+          <label>
+            最大并发
+            <input type="number" defaultValue={4} />
+          </label>
+        </SettingsGroup>
+      </>
+    );
+  }
+  render(<ForcedDemo />);
+  const groupToggle = screen.getByRole('button', { name: '高级参数' });
+  expect(groupToggle.closest('.settings-group')).toHaveAttribute('data-collapsible', 'true');
+  expect(groupToggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('spinbutton', { name: '最大并发' })).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: '解除强制展开' }));
+  expect(groupToggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('spinbutton', { name: '最大并发' })).toBeNull();
 });
 it('preserves keys after a conflict and clears transient key text only after save', async () => {
   vi.mocked(api.put).mockRejectedValueOnce(new Error('版本冲突')).mockResolvedValueOnce({ ...config, revision: 1 });

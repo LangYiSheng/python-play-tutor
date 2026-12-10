@@ -56,6 +56,10 @@ def test_large_class_catalogues_page_before_loading_details(client, db, teacher,
             "difficulty",
             "coding_type",
             "usage",
+            "usages",
+            "used_in_assessment",
+            "used_in_inserted_page",
+            "used_in_practice",
             "created_at",
         }
         assert get(f"questions/{row['id']}")["prompt"] == "100% Python"

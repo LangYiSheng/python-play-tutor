@@ -197,5 +197,18 @@ describe("pdf document cache", () => {
     gen2Lease.release();
     cache.prune(Date.now() + 10_000);
     expect(gen2Doc.destroy).toHaveBeenCalledTimes(1);
+
+    // 3) Cross-generation release(url, expectedDoc) keeps Gen 1 alive when Gen 2 releases first
+    const oldDoc = fakeDoc();
+    const newDoc = fakeDoc();
+    await cache.acquire("cross.pdf", async () => oldDoc, 100);
+    cache.clear();
+    await cache.acquire("cross.pdf", async () => newDoc, 100);
+    cache.release("cross.pdf", newDoc);
+    expect(oldDoc.destroy).not.toHaveBeenCalled();
+    cache.release("cross.pdf", oldDoc);
+    expect(oldDoc.destroy).toHaveBeenCalledTimes(1);
+    cache.clear();
+    expect(newDoc.destroy).toHaveBeenCalledTimes(1);
   });
 });

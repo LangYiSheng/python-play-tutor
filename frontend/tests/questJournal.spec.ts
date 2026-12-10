@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { it, expect } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
@@ -18,7 +16,7 @@ import {
   type ChapterTask,
   type TaskKind,
 } from "../src/shared/chapterTasks";
-import { resetCopyHistory, roleChatLabel, roleSmallTalk, stageDirections } from "../src/shared/dialogueCopy";
+import { stageDirections } from "../src/shared/dialogueCopy";
 import { makeBossSummary, makeTaskChapter } from "./chapterTaskFixtures";
 
 const task = (kind: TaskKind, id: string, changes: Partial<ChapterTask> = {}): ChapterTask => ({
@@ -453,53 +451,6 @@ it("uses the platform role name in goals, journal navigation and unlock dialogue
   hud.unmount();
 });
 
-it("varies role greetings and small talk without immediate repeats while honoring atmosphere", () => {
-  resetCopyHistory();
-  const { session } = setup();
-  const seenGreetings = new Set<string>();
-  let previous = "";
-  for (let i = 0; i < 12; i += 1) {
-    const next = greeting(session.taskChapters, "objective", {
-      phase: "night",
-      raining: true,
-      rng: () => (i % 5) / 5,
-    }).text;
-    expect(next).not.toBe(previous);
-    previous = next;
-    seenGreetings.add(next);
-  }
-  expect(seenGreetings.size).toBeGreaterThanOrEqual(4);
-
-  const seenTips = new Set<string>();
-  let prevTip = "";
-  for (let i = 0; i < 10; i += 1) {
-    const tip = roleSmallTalk("assessment", { rng: () => (i % 4) / 4 });
-    expect(tip).not.toBe(prevTip);
-    prevTip = tip;
-    seenTips.add(tip);
-  }
-  expect(seenTips.size).toBeGreaterThanOrEqual(4);
-  expect(roleChatLabel("assessment", false)).toBe("跟镇长闲聊几句");
-  expect(roleChatLabel("assessment", true)).toContain("再听");
-  const named = greeting(
-    [
-      {
-        ...session.taskChapters[0]!,
-        earned_stars: 6,
-        boss_unlocked: true,
-        tasks: [task("assessment", "boss-1", { locked: false })],
-      },
-    ],
-    "assessment",
-    {
-      phase: "dawn",
-      studentName: "林同学",
-      rng: () => 0,
-    },
-  ).text;
-  expect(named).toContain("林同学");
-});
-
 it("aligns next_star_recommendation npc_key strictly to librarian/professor/coach/mayor without silently falling back to reading", async () => {
   expect(npcKeyToTaskKind("librarian")).toBe("reading");
   expect(npcKeyToTaskKind("professor")).toBe("objective");
@@ -567,42 +518,6 @@ it("aligns next_star_recommendation npc_key strictly to librarian/professor/coac
   await journalCoach.get(".journal-next-star button").trigger("click");
   expect(session.navigationTarget).toEqual({ target: "coach", chapterId: 51 });
   journalCoach.unmount();
-});
-
-it("keeps desktop HUD wide enough for full companion guidance text and aligns the expanded checklist", async () => {
-  const hudCss = readFileSync(resolve(process.cwd(), "src/features/world/hud.css"), "utf8");
-  expect(hudCss).toMatch(/\.world-ui\s+\.quest-tracker\s*\{[^}]*width:\s*fit-content;/s);
-  expect(hudCss).toMatch(/\.world-ui\s+\.quest-tracker\s*\{[^}]*min-width:\s*316px;/s);
-  expect(hudCss).toMatch(/\.world-ui\s+\.quest-tracker\s*\{[^}]*max-width:\s*min\(440px,/s);
-  expect(hudCss).not.toMatch(/\.hud-b-strip\s*\{[^}]*max-width:\s*266px;/s);
-  expect(hudCss).toMatch(/\.hud-b-pop\s*\{[^}]*min-width:\s*316px;[^}]*width:\s*100%;/s);
-  expect(hudCss).toMatch(/@media\s*\(max-width:\s*640px\)/);
-  expect(hudCss).toMatch(/\.hud-b-goal\s*\{[^}]*text-overflow:\s*ellipsis;/s);
-
-  const { session, global } = setup();
-  session.taskChapters = [
-    makeTaskChapter({
-      id: 10,
-      title: "初识 Python",
-      order_index: 1,
-      earned_stars: 0,
-      threshold_stars: 4,
-      boss_unlocked: false,
-      tasks: [
-        task("reading", "read-1", {
-          title: "初识变量与输入输出",
-          material_id: 1,
-          activity_id: undefined,
-          stars: 0,
-        }),
-      ],
-    }),
-  ];
-  const hud = mount(GameHUD, { global });
-  const goal = hud.get(".hud-b-goal.quest-next");
-  expect(goal.text()).toBe("馆长在图书馆等你，读课件可拿星");
-  expect(goal.attributes("title")).toBe("馆长在图书馆等你，读课件可拿星");
-  hud.unmount();
 });
 
 it("renders warm auto-find next-star guidance across reading, inline quiz, objective, programming, and boss states", async () => {

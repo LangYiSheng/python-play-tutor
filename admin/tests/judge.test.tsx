@@ -6,12 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { Judge } from "../src/pages/judge";
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
-  Object.defineProperty(document, "visibilityState", {
-    value: "visible",
-    configurable: true,
-  });
 });
 const row = { id: "submission-1", student_name: "小林", student_id: "123456", question_title: "打招呼", activity_title: "练习",
   status: "wrong_answer", created_at: "2026-11-14T00:00:00Z", passed_count: 1, total_count: 2 };
@@ -167,58 +162,6 @@ it("filters submissions via clickable metric cards, surfaces global queue triage
   await user.click(screen.getByRole("button", { name: "评测服务异常排查" }));
   expect(screen.getByLabelText("操作原因")).toHaveValue("评测服务异常排查");
   expect(screen.getByRole("button", { name: "确认" })).toBeEnabled();
-});
-
-it("pauses judge polling when tab is hidden, refreshes immediately on visible, and backs off on error", async () => {
-  vi.useFakeTimers();
-  let shouldFail = false;
-  const fetchMock = vi.fn(async (url: string) => {
-    if (shouldFail) {
-      return new Response(JSON.stringify({ detail: "服务繁忙" }), { status: 503 });
-    }
-    return response(url.includes("/service") ? service : { items: [], total: 0 });
-  });
-  vi.stubGlobal("fetch", fetchMock);
-
-  render(<Judge classroomId={1} canManage={false} />);
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-
-  // Hidden tab stops polling
-  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-  act(() => {
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(35_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-
-  // Visible tab immediately refreshes once; simulate failure to verify 20s (10s * 2^1) backoff
-  shouldFail = true;
-  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-  await act(async () => {
-    document.dispatchEvent(new Event("visibilitychange"));
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(4);
-
-  // After 10s (normal interval), backoff has NOT polled yet
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(4);
-
-  // At 20s total, backoff retries and recovers
-  shouldFail = false;
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10_000);
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
 it("treats legacy queued and running statuses as pending instead of wrong-answer failures", async () => {

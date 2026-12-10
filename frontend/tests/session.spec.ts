@@ -67,7 +67,6 @@ it("ignores a late world response from a previously selected classroom", async (
   resolve({
     player: { tile_x: 1, tile_y: 1, map_key: "town_hub", direction: "down" },
     npcs: [],
-    quests: [],
     chapters: [],
     flags: ["old-class"],
   });

@@ -228,67 +228,6 @@ export interface ApproveAndInsertResponse {
   inserted_page: InsertedPageItem;
 }
 
-export interface InsertedPageStatsSummary {
-  inserted_page_count: number;
-  question_count: number;
-  participating_students: number;
-  total_students: number;
-  total_attempts: number;
-  first_attempt_count: number;
-  first_attempt_correct_rate: number | null;
-  latest_correct_rate: number | null;
-}
-
-export interface InsertedPageKnowledgeStat {
-  knowledge_point_id: number | null;
-  knowledge_point_title: string | null;
-  pages: number[];
-  review_page_no: number | null;
-  after_page_no: number;
-  attempt_students: number;
-  first_attempts: number;
-  first_wrong_count: number;
-  first_accuracy: number | null;
-  first_error_rate: number | null;
-  total_attempts: number;
-  wrong_attempts: number;
-  retry_count: number;
-  latest_accuracy: number | null;
-}
-
-export interface InsertedPageQuestionStat {
-  inserted_page_id: number | null;
-  inserted_page_title: string;
-  after_page_no: number;
-  review_page_no: number | null;
-  knowledge_point_id: number | null;
-  knowledge_point_title: string | null;
-  question_id: string;
-  question_title: string;
-  question_kind: string;
-  attempt_students: number;
-  first_attempts: number;
-  first_correct_count: number;
-  first_wrong_count: number;
-  first_accuracy: number | null;
-  first_error_rate: number | null;
-  total_attempts: number;
-  retry_count: number;
-  latest_correct_count: number;
-  latest_accuracy: number | null;
-}
-
-export interface InsertedPageStatsResponse {
-  classroom_id: number;
-  classroom_name: string;
-  classroom_status: "active" | "archived" | string;
-  material_id: number;
-  material_title: string;
-  summary: InsertedPageStatsSummary;
-  knowledge_points: InsertedPageKnowledgeStat[];
-  questions: InsertedPageQuestionStat[];
-}
-
 const base = (courseId: number, materialId: number) =>
   `/teacher/courses/${courseId}/materials/${materialId}/inserted-pages`;
 
@@ -392,20 +331,4 @@ export const materialBlocksApi = {
       `${base(courseId, materialId)}/clear`,
       {},
     ),
-
-  getStats: (
-    classroomId: number,
-    materialId: number,
-    chapterId: number,
-    signal?: AbortSignal,
-  ) => {
-    if (!Number.isInteger(chapterId) || chapterId <= 0) {
-      return Promise.reject(new Error("查看随堂统计前请先选择有效章节。"));
-    }
-    const query = new URLSearchParams({ chapter_id: String(chapterId) });
-    return api.get<InsertedPageStatsResponse>(
-      `/teacher/classrooms/${classroomId}/materials/${materialId}/inserted-page-stats?${query.toString()}`,
-      signal,
-    );
-  },
 };

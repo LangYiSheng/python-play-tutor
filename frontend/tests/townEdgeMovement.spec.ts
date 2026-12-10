@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildChapterMapBundle, TILE } from "../../shared/world/chapterMap";
+import presets from "../../shared/world/chapter_map_presets.json";
 import fixedTownRaw from "../public/assets/maps/town_hub_meta.json";
 import manifest from "../public/assets/pixel/tilesets/super-retro-world/town_tiles.json";
 import {
@@ -32,10 +33,11 @@ describe("town outdoor edge & boundary movement", () => {
     { chapterIndex: 2, theme: "spring_academy", scaleMode: "auto", seed: "PRESET-SPRING-06" },
     manifest,
   ).townMeta as unknown as TownMeta;
-  const spring01 = buildChapterMapBundle(
+  const spring01Bundle = buildChapterMapBundle(
     { chapterIndex: 2, theme: "spring_academy", scaleMode: "auto", seed: "PRESET-SPRING-01" },
     manifest,
-  ).townMeta as unknown as TownMeta;
+  );
+  const spring01 = spring01Bundle.townMeta as unknown as TownMeta;
 
   it("keeps all reachable border tile centers collision-free on fixed and procedural maps", () => {
     for (const meta of [fixedTown, spring06, spring01]) {
@@ -321,5 +323,41 @@ describe("town outdoor edge & boundary movement", () => {
       fixedUpdate(3000 + i * 7, 1 / 144);
     }
     expect(playerY).toBeGreaterThan(topY + 5);
+  });
+
+  function checkWell(meta: TownMeta, tileX: number, tileY: number, lanes: number[]) {
+    const { width, height, colliders, navGrid } = meta;
+    const { hits } = makeCollisionContext(meta);
+    const well = colliders.find((c) => c.propId === "plaza_well")!;
+    const wellGrid = createColliderSpatialGrid([well], width * TILE, height * TILE);
+    const centerX = tileX * TILE + 8;
+    const feetY = tileY * TILE + 11;
+    expect(navGrid[tileY * width + tileX]).toBe(9);
+    expect(hitsColliderGrid(centerX, feetY, wellGrid)).toBe(true);
+    expect(hitsColliderGrid(centerX - TILE, feetY, wellGrid)).toBe(false);
+    expect(hitsColliderGrid(centerX + TILE, feetY, wellGrid)).toBe(false);
+
+    for (const lane of lanes) {
+      const x = lane * TILE + 8;
+      let y = feetY - TILE;
+      for (let i = 0; i < 2 * TILE; i += 1) {
+        const step = stepSmoothPosition(x, y, 0, 1, width, height, hits);
+        expect([step.nx, step.ny]).toEqual([x, y + 1]);
+        y = step.ny;
+      }
+      expect(y).toBe(feetY + TILE);
+    }
+  }
+
+  it("walks straight past both sides of the fixed town well", () => {
+    checkWell(fixedTown, 28, 23, [27, 29]);
+  });
+
+  it("walks past the east side of the spring well with its saved obstacle grid", () => {
+    const preset = presets.presets_by_theme.spring_academy.find(
+      (p) => p.map_config.seed === "PRESET-SPRING-01",
+    )!;
+    expect(spring01Bundle.compiled.blocked_b64).toBe(preset.map_compiled.blocked_b64);
+    checkWell(spring01, 23, 15, [24]);
   });
 });

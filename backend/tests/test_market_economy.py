@@ -29,7 +29,7 @@ from app.models import (
 from app.progress_reset import reset_students_progress
 from app.teaching.world.fixed import load_chapter_world
 from app.world_config import load_world_config
-from test_curriculum_migration import migrate, sqlite_engine
+from migration_helpers import migrate, sqlite_engine
 from test_chapter_stars import bank  # noqa: F401 -- isolated authoring fixture
 
 

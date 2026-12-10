@@ -72,27 +72,6 @@ def test_generation_cannot_overwrite_edit_made_during_model_call(client, db, cla
     assert not repository.job_running(repository.job_of(db, material.id))
 
 
-def test_window_payload_carries_the_raw_text(client, db, classroom, teacher, run_jobs, monkeypatch):
-    """校准要能对照原文：请求里必须带上 raw，而不只是整理稿。"""
-    import json
-    material = doc_material(db, classroom, "原文中的独特证据" + "字" * 700)
-    db.commit()
-    repository.upsert_content(db, material, 1, title="主题", topic="", tags=["标签"], text="整理" * 40)
-    db.commit()
-    calls = []
-
-    def model(messages, **kwargs):
-        payload = json.loads(messages[1]["content"].rsplit("\n\n", 1)[1])
-        calls.append(payload)
-        return {"raw": {"fixes": [], "issues": []}, "text": "", "bridge_in": "", "anchors": [],
-                "usage": {}, "model": kwargs.get("model")}
-
-    monkeypatch.setattr("app.narration.calibrate.model_client.chat", model)
-    assert client.post(url(classroom, material, "/calibrate"), headers=teacher["headers"]).status_code == 202
-    run_jobs()
-    assert calls[0]["pages"][0]["source_text"].startswith("原文中的独特证据")
-    assert calls[0]["pages"][0]["digest"].startswith("整理")
-
 def test_old_worker_cannot_release_replacement_lease(db, classroom):
     from datetime import timedelta
     from sqlalchemy.orm import Session

@@ -512,7 +512,6 @@ describe("WorldCanvas map_revision reconciliation and relocation notices", () =>
           unlocked_chapter_ids: [1, 2],
           player: { map_key: "town_hub", tile_x: 28, tile_y: 22, direction: "down", map_revision: 2 },
           flags: [],
-          quests: [],
           npcs: [],
           chapters: [
             { id: 1, order_index: 1, title: "序章", available: true, map_mode: "fixed_hub", map_revision: 1 },

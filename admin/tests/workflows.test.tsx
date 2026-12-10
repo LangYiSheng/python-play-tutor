@@ -11,39 +11,7 @@ function json(data: unknown, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
-it("previews a roster without creating accounts and preserves leading zeroes on confirmation", async () => {
-  const calls: { url: string; body: unknown }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit) => {
-      if (url.endsWith("/import-preview"))
-        return json({ students: [{ student_id: "00123456", name: "测试学生", action: "create" }] });
-      if (init.method === "POST") {
-        calls.push({ url, body: JSON.parse(init.body as string) });
-        return json({ created: 1, bound: 0, existing: 0 });
-      }
-      return json([]);
-    }),
-  );
-  const user = userEvent.setup();
-  render(<Students classroomId={31} />);
-  await user.click(screen.getByRole("button", { name: "导入学生" }));
-  expect(screen.getByRole("button", { name: "下载 Excel 模板" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "下载 CSV 模板" })).toBeVisible();
-  await user.upload(screen.getByLabelText("CSV 或 XLSX 文件"),
-    new File(["学号,姓名\n00123456,测试学生"], "students.csv", { type: "text/csv" }));
-  await screen.findByText(/将新建 1 人/);
-  expect(calls).toEqual([]);
-  await user.click(screen.getByRole("button", { name: "确认导入" }));
-  await screen.findByText("名册已导入");
-  expect(calls).toEqual([
-    {
-      url: "/api/teacher/classrooms/31/students",
-      body: { students: [{ student_id: "00123456", name: "测试学生" }] },
-    },
-  ]);
-});
-it("supports drag-and-drop import with detected header columns and tabular preview", async () => {
+it("previews drag-and-drop roster without creating accounts, shows detected header columns, and preserves leading zeroes on confirmation", async () => {
   const previewUploads: string[] = [];
   const confirmCalls: { url: string; body: unknown }[] = [];
   vi.stubGlobal(
@@ -55,7 +23,7 @@ it("supports drag-and-drop import with detected header columns and tabular previ
         previewUploads.push(uploaded instanceof File ? uploaded.name : "");
         return json({
           students: [
-            { student_id: "20250001", name: "张同学", action: "create" },
+            { student_id: "00123456", name: "张同学", action: "create" },
             { student_id: "20250002", name: "李同学", action: "bind" },
             { student_id: "20250003", name: "王同学", action: "existing" },
           ],
@@ -78,6 +46,8 @@ it("supports drag-and-drop import with detected header columns and tabular previ
   const user = userEvent.setup();
   render(<Students classroomId={31} />);
   await user.click(screen.getByRole("button", { name: "导入学生" }));
+  expect(screen.getByRole("button", { name: "下载 Excel 模板" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "下载 CSV 模板" })).toBeVisible();
 
   const dialog = within(await screen.findByRole("dialog"));
   const dropzone = dialog.getByTestId("roster-dropzone");
@@ -93,6 +63,7 @@ it("supports drag-and-drop import with detected header columns and tabular previ
 
   await dialog.findByText(/已识别第 2 行表头：学号列「学号\/工号」· 姓名列「姓名」/);
   expect(previewUploads).toEqual(["2025级名册.xlsx"]);
+  expect(confirmCalls).toEqual([]);
   expect(dialog.getByTestId("roster-selected-file")).toHaveTextContent("2025级名册.xlsx");
   expect(dialog.getByRole("button", { name: "更换文件" })).toBeVisible();
   expect(
@@ -100,7 +71,7 @@ it("supports drag-and-drop import with detected header columns and tabular previ
   ).toBeVisible();
 
   const table = within(dialog.getByRole("table"));
-  expect(table.getByText("20250001")).toBeVisible();
+  expect(table.getByText("00123456")).toBeVisible();
   expect(table.getByText("张同学")).toBeVisible();
   expect(table.getByText("新建")).toBeVisible();
   expect(table.getByText("20250002")).toBeVisible();
@@ -117,7 +88,7 @@ it("supports drag-and-drop import with detected header columns and tabular previ
       url: "/api/teacher/classrooms/31/students",
       body: {
         students: [
-          { student_id: "20250001", name: "张同学" },
+          { student_id: "00123456", name: "张同学" },
           { student_id: "20250002", name: "李同学" },
           { student_id: "20250003", name: "王同学" },
         ],

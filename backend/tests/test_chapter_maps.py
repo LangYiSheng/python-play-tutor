@@ -312,7 +312,7 @@ def test_package_roundtrip_legacy_defaults_and_diff(client, db, teacher, course,
 def test_migration_backfills_each_course_and_template(tmp_path):
     from sqlalchemy import text
     from sqlalchemy.orm import Session
-    from test_curriculum_migration import migrate, sqlite_engine
+    from migration_helpers import migrate, sqlite_engine
 
     path = tmp_path / "previous.sqlite3"
     url = "sqlite:///" + path.as_posix()

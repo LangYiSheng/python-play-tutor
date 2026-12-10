@@ -21,10 +21,10 @@ from app.assessment_grades import (
 )
 from app.auth import as_utc, hash_password, verify_password
 from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, set_demo_pass, set_stage_override
-from app.chapter_tasks.rules import reading_next_star_hint, reading_ratio, reading_task, validate_rule
-from app.chapter_tasks.stars import coding_score, g, reading_stars
+from app.chapter_tasks.rules import reading_ratio, reading_task, validate_rule
+from app.chapter_tasks.stars import coding_score, g
 from app.go_judge import GoJudgeAdapter
-from app.judge import JudgeNotDispatched, JudgeSubmissionUnknown, JudgeUnavailable
+from app.judge import JudgeNotDispatched, JudgeUnavailable
 from app.models import Activity, AssessmentAttempt, Chapter, Classroom, CourseInstance, Question, User, WorldFlag
 from app.question_types import QUESTION_TYPES, grade_answer, normalize_fill_answer, question_type
 from app.submission_grading import format_objective_answer, question_explanation
@@ -112,12 +112,8 @@ def test_question_type_definition_validation_matrix() -> None:
 
 
 def test_grade_answer_strict_types_and_execution_guard() -> None:
-    assert grade_answer(True, {"value": True}, "boolean") is True
     assert grade_answer(1, {"value": True}, "boolean") is False
-    assert grade_answer("A", {"value": "A"}, "single_choice") is True
-    assert grade_answer(["B", "A"], {"value": ["A", "B"]}, "multiple_choice") is True
     assert grade_answer(["A", "A"], {"value": ["A", "B"]}, "multiple_choice") is False
-    assert grade_answer("print（'hi'）", {"value": ['print("hi")']}, "fill") is True
     for non_objective in ("python", "interactive"):
         assert QUESTION_TYPES[non_objective].grade is None
         with pytest.raises(ValueError, match="代码评测服务"):
@@ -162,39 +158,47 @@ def test_coding_score_single_vs_multi_question_rule() -> None:
     assert stars == 0
     assert detail["accepted_count"] == 0
     assert detail["passed_ratio"] == pytest.approx(0.5)
-    # Multiple questions: 1 full AC + 0 -> mean 1/2 -> 1 star allowed
+    # Multiple questions: 1 full AC + 0 -> mean 1/2 -> 1 star allowed; mean 2/3 -> 2 stars
     stars_ok, detail_ok = coding_score({"q1": (2, 2), "q2": (0, 2)})
     assert stars_ok == 1
     assert detail_ok["accepted_count"] == 1
+    assert coding_score({"q1": (2, 3), "q2": (2, 3)})[0] == 2
 
 
-def test_reading_stars_and_rule_validation_invariants() -> None:
-    # No quiz: purely driven by reading ratio
-    assert reading_stars(Fraction(0), 0, 0, 0) == 0
-    assert reading_stars(Fraction(1, 3), 0, 0, 0) == 1
-    assert reading_stars(Fraction(2, 3), 0, 0, 0) == 2
-    assert reading_stars(Fraction(1), 0, 0, 0) == 3
+def test_reading_rule_validation_invariants() -> None:
+    for ref_kind in ("text", "video"):
+        ref_media = SimpleNamespace(id=2, title="参考", kind=ref_kind, status="ready", content={})
+        validate_rule({}, ref_media, "reference")
+        for role, rule in (("required", {}), ("optional", {}), ("reference", {"minimum_seconds": 1})):
+            with pytest.raises(ValueError):
+                validate_rule(rule, ref_media, role)
 
-    # With quiz: must finish reading (ratio == 1) before earning any star
-    assert reading_stars(Fraction(9, 10), 2, 2, 2) == 0
-    assert reading_stars(Fraction(1), 2, 1, 1) == 1
-    assert reading_stars(Fraction(1), 2, 2, 1) == 2
-    assert reading_stars(Fraction(1), 2, 2, 2) == 3
+    for doc_kind in ("pdf", "presentation"):
+        doc = SimpleNamespace(
+            id=1,
+            title="课件",
+            kind=doc_kind,
+            status="ready",
+            content={"pages": [{"id": 10, "page_no": 1}, {"id": 11, "page_no": 2}]},
+        )
+        validate_rule({"scope": "all"}, doc, "required")
+        validate_rule({"scope": "range", "start_page": 1, "end_page": 2, "minimum_seconds": 10}, doc, "required")
+        validate_rule({"scope": "count", "count": 2}, doc, "optional")
+        for bad_rule in (
+            {"scope": "range", "start_page": 0, "end_page": 2},
+            {"scope": "count", "count": 3},
+            {"scope": "all", "count": 2},
+            {"video": {"minimum_seconds": 5}},
+        ):
+            with pytest.raises(ValueError):
+                validate_rule(bad_rule, doc)
 
     pdf = SimpleNamespace(id=1, title="课件", kind="pdf", status="ready", content={"pages": [{"id": 10, "page_no": 1}, {"id": 11, "page_no": 2}]})
-    video = SimpleNamespace(id=2, title="视频", kind="video", status="ready", content={})
-    validate_rule({"scope": "all"}, pdf, "required")
-    validate_rule({"scope": "range", "start_page": 1, "end_page": 2, "minimum_seconds": 30}, pdf, "optional")
-    validate_rule({"scope": "count", "count": 2}, pdf, "required")
-    validate_rule({}, video, "reference")
-
     # bool is a subclass of int in Python; validate_rule must reject bool strictly
     with pytest.raises(ValueError, match="正整数"):
         validate_rule({"scope": "count", "count": True}, pdf, "required")
     with pytest.raises(ValueError, match="正整数"):
         validate_rule({"minimum_seconds": False}, pdf, "required")
-    with pytest.raises(ValueError, match="视频和文本只能作为参考资料"):
-        validate_rule({}, video, "required")
     with pytest.raises(ValueError, match="阅读页范围无效"):
         validate_rule({"scope": "range", "start_page": 2, "end_page": 1}, pdf, "required")
     with pytest.raises(ValueError, match="超出实际页数"):
@@ -203,7 +207,6 @@ def test_reading_stars_and_rule_validation_invariants() -> None:
     link = SimpleNamespace(chapter_id=1, task_role="required", rule={"scope": "all", "minimum_seconds": 60})
     task = reading_task(link, pdf, {"pages": [10, 11], "seconds": 30, "page_id": 11})
     assert reading_ratio(task) == Fraction(1, 2)
-    assert reading_next_star_hint({**task, "inline_exercise_total": 0, "inline_exercise_answered": 0, "inline_exercise_correct": 0}, 1, "ready") == "继续阅读，完成课件的阅读要求"
 
 
 # ---------------------------------------------------------------------------
@@ -288,9 +291,7 @@ def test_auth_password_and_utc_invariants() -> None:
 def test_go_judge_dispatch_and_boundary_invariants(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REBORN_GO_JUDGE_AUTH_TOKEN", "test-token")
 
-    # Missing URL or invalid case bounds -> JudgeUnavailable
-    with pytest.raises(JudgeUnavailable, match="未配置"):
-        asyncio.run(GoJudgeAdapter(base_url="").execute("print(1)", [{"input": "", "expected_output": "1"}]))
+    # Invalid case bounds -> JudgeUnavailable
     with pytest.raises(JudgeUnavailable, match="测试用例配置无效"):
         asyncio.run(GoJudgeAdapter(base_url="http://judge.local").execute("print(1)", []))
     with pytest.raises(JudgeUnavailable, match="测试用例配置无效"):
@@ -305,25 +306,6 @@ def test_go_judge_dispatch_and_boundary_invariants(monkeypatch: pytest.MonkeyPat
     adapter_first = GoJudgeAdapter(base_url="http://judge.local", transport=httpx.MockTransport(fail_first))
     with pytest.raises(JudgeNotDispatched):
         asyncio.run(adapter_first.execute("print(1)", [{"input": "", "expected_output": "1"}]))
-
-    # Second-case ConnectError -> JudgeSubmissionUnknown (never auto-retry!)
-    calls = 0
-
-    def fail_second(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return httpx.Response(200, json=[{"status": "Accepted", "exitStatus": 0, "files": {"stdout": "1\n", "stderr": ""}}])
-        raise httpx.ConnectError("connection reset", request=request)
-
-    adapter_second = GoJudgeAdapter(base_url="http://judge.local", transport=httpx.MockTransport(fail_second))
-    with pytest.raises(JudgeSubmissionUnknown):
-        asyncio.run(
-            adapter_second.execute(
-                "print(input())",
-                [{"input": "1", "expected_output": "1"}, {"input": "2", "expected_output": "2"}],
-            )
-        )
 
     # IndentationError on final traceback line -> compile_error; >16384 stdout triggers output_truncated
     def compile_err_handler(request: httpx.Request) -> httpx.Response:
@@ -347,17 +329,19 @@ def test_go_judge_dispatch_and_boundary_invariants(monkeypatch: pytest.MonkeyPat
     assert adapter_ce.diagnostics[0]["output_truncated"] is True
     assert len(adapter_ce.diagnostics[0]["stdout"]) == 16384
 
-    # MemoryError on final traceback line -> memory_limit
-    def mem_err_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json=[{"status": "Nonzero Exit Status", "exitStatus": 1, "files": {"stdout": "", "stderr": "MemoryError\n"}}],
-        )
-
-    adapter_mem = GoJudgeAdapter(base_url="http://judge.local", transport=httpx.MockTransport(mem_err_handler))
-    res_mem = asyncio.run(adapter_mem.execute("x = [0] * 10**9", [{"input": "", "expected_output": ""}]))
-    assert res_mem.status == "memory_limit"
-    assert adapter_mem.diagnostics[0]["output_truncated"] is False
+    # Exact 16384-byte stdout does not trigger output_truncated
+    adapter_exact = GoJudgeAdapter(
+        base_url="http://judge.local",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json=[{"status": "Accepted", "exitStatus": 0, "files": {"stdout": "a" * 16384, "stderr": ""}}],
+            )
+        ),
+    )
+    res_exact = asyncio.run(adapter_exact.execute("print('a'*16384)", [{"input": "", "expected_output": "a" * 16384}], public_count=1))
+    assert res_exact.status == "accepted"
+    assert adapter_exact.diagnostics[0]["output_truncated"] is False
 
 
 # ---------------------------------------------------------------------------

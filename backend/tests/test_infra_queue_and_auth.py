@@ -28,7 +28,7 @@ from app.models import Activity, ChapterRelease, Classroom, Membership, Question
 from conftest import bind_test_course, make_question, stage_server_submission
 from course_fixtures import empty_course
 from fixture_seed import seed
-from test_curriculum_migration import migrate, sqlite_engine
+from migration_helpers import migrate, sqlite_engine
 from datetime import UTC
 
 
@@ -830,9 +830,20 @@ def test_nginx_static_asset_immutable_cache_preserves_api_streaming_and_unhashed
     assert "proxy_buffering off;" in upload_batch_block
     assert "proxy_request_buffering off;" in upload_batch_block
 
-    for unhashed in ("location ^~ /assets/maps/", "location ^~ /assets/pixel/", "location = /index.html", "location = /teacher/index.html"):
+    for unhashed in ("location = /index.html", "location = /teacher/index.html"):
         block = _nginx_location_block(conf, unhashed)
         assert 'Cache-Control "no-cache"' in block
+        assert "immutable" not in block
+
+    for location_header, var_name in (
+        ("location ^~ /assets/maps/", "$map_asset_cache_control"),
+        ("location ^~ /assets/pixel/", "$pixel_asset_cache_control"),
+    ):
+        map_block = _nginx_location_block(conf, f"map $arg_v {var_name}")
+        assert '"" "no-cache";' in map_block
+        assert "immutable" not in map_block
+        block = _nginx_location_block(conf, location_header)
+        assert f"add_header Cache-Control {var_name} always;" in block
         assert "immutable" not in block
 
     for hashed in ("location /teacher/assets/", "location /assets/", "location ~ ^/assets/.*\\.mjs$"):

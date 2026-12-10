@@ -1,15 +1,22 @@
-from course_fixtures import create_test_class
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy.orm import sessionmaker
+
+from app import main
 from conftest import make_material
-from datetime import datetime, timedelta, UTC
-from sqlalchemy import func, select
-from app.models import Question
-from fixture_seed import seed
+from course_fixtures import create_test_class
 
 
-def test_seed_idempotent(db):
-    counts = seed(db)
-    assert counts == {"documents": 7, "pages": 561, "chapters": 7, "knowledge_points": 65, "examples": 46, "problems": 39}
-    assert db.scalar(select(func.count()).select_from(Question)) == 6
+def test_health_version(client, db, monkeypatch):
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(db.get_bind()))
+    version = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf8").strip()
+    assert client.get("/api/health").json() == {
+        "status": "ok",
+        "service": "pythontopia-reborn",
+        "version": version,
+    }
+    assert main.app.version == version
 
 
 def test_answers_private(client, db, student, classroom):
@@ -37,7 +44,6 @@ def test_release_server_time_and_cross_classroom(client, db, student, teacher, c
     path = f"/api/teacher/classrooms/{cid}/releases/180"
     assert client.put(path, json={"status": "published", "opens_at": future}, headers=teacher["headers"]).status_code == 200
     assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 403
-    assert client.get(f"/api/materials/187?classroom_id={cid}", headers=student["headers"]).status_code == 403
     other = create_test_class(client, json={"name": "另一个班"}, headers=teacher["headers"]).json()
     assert client.get(f"/api/world?classroom_id={other['id']}", headers=student["headers"]).status_code == 403
     assert (
@@ -58,7 +64,6 @@ def test_release_server_time_and_cross_classroom(client, db, student, teacher, c
 
 
 def test_unbound_material_is_private(client, db, student, teacher, classroom):
-
     cid, headers = classroom["id"], student["headers"]
     db.add(make_material(db, id=9000, chapter_ids=[], title="Unbound material", kind="text", owner_id=teacher["id"],
                     status="ready", content={"pages": [{"id": 9000, "page_no": 1, "title": "private", "text": "unpublished"}]}))
@@ -68,8 +73,3 @@ def test_unbound_material_is_private(client, db, student, teacher, classroom):
     library = client.get(f"/api/library?classroom_id={cid}", headers=headers).json()
     assert all(item["id"] != 9000 for item in library)
     assert "version" not in next(item for item in library if item["id"] == 186)
-
-
-def test_retired_dialogue_and_independent_creation_routes_are_removed(client, student, teacher, classroom):
-    assert client.post("/api/dialogues/mayor_py/steps", json={"classroom_id": classroom["id"]}, headers=student["headers"]).status_code == 404
-    assert client.post("/api/teacher/npcs", json={}, headers=teacher["headers"]).status_code == 404

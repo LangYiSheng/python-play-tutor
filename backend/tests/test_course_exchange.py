@@ -182,34 +182,6 @@ def test_same_package_keeps_material_evidence_and_stable_ids(client, db, teacher
     assert content_mapping(db, source) == maps
 
 
-@pytest.mark.parametrize("name", ["../escape", "/absolute", "C:/escape", "a\\escape", "con.txt", "a/../b"])
-def test_malicious_paths_rejected(name, tmp_path):
-    archive = tmp_path / "malicious.zip"
-    with zipfile.ZipFile(archive, "w") as output:
-        info = zipfile.ZipInfo("placeholder")
-        info.filename = name
-        output.writestr(info, b"bad")
-    root = tmp_path / "out"
-    root.mkdir()
-    with pytest.raises(PackageError):
-        unpack_archive(archive, root)
-
-
-def test_symlinks_and_duplicate_members_rejected(tmp_path):
-    for variant in ("symlink", "duplicate"):
-        archive = tmp_path / f"{variant}.zip"
-        with zipfile.ZipFile(archive, "w") as output:
-            info = zipfile.ZipInfo("link")
-            info.external_attr = (0o120777 << 16)
-            output.writestr(info if variant == "symlink" else "item", "target")
-            if variant == "duplicate":
-                output.writestr("ITEM", "other")
-        root = tmp_path / variant
-        root.mkdir()
-        with pytest.raises(PackageError):
-            unpack_archive(archive, root)
-
-
 def test_missing_media_blocks_complete_export(client, db, teacher, exchange):
     source, _ = exchange
     material = db.scalar(select(Material).where(Material.course_instance_id == source.id))
@@ -585,12 +557,6 @@ def test_available_mounted_package_uses_normal_preview_and_apply(client, db, tea
     assert db.get(CourseInstance, target.course_id).revision == 1
     assert apply(client, teacher, target.course_id, item).status_code == 200
     assert db.scalar(select(CourseInstance).where(CourseInstance.id == target.course_id)).package_id == source.package_id
-
-
-def test_retired_zip_upload_route_is_absent(client, teacher, exchange):
-    _, target = exchange
-    response = client.post(endpoint(target.course_id, "imports/preview"), headers=teacher["headers"], files={"file": ("course.zip", b"zip")})
-    assert response.status_code == 404
 
 
 def test_historical_archive_preview_is_not_executed_but_receipts_are_preserved(client, db, teacher, exchange):

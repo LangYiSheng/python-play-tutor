@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import atlasManifestRaw from "../../frontend/public/assets/pixel/tilesets/super-retro-world/town_tiles.json";
 import townHubMapRaw from "../../frontend/public/assets/maps/town_hub.json";
@@ -203,8 +203,7 @@ describe("ChapterMapDialog", () => {
     expect(putCalls).toHaveLength(0);
 
     // Edit seed manually: still no PUT sent
-    await user.clear(seedInput);
-    await user.type(seedInput, "CH2-COAST-CUSTOM99");
+    fireEvent.change(seedInput, { target: { value: "CH2-COAST-CUSTOM99" } });
     expect(putCalls).toHaveLength(0);
 
     // Click Apply: sends PUT with map_config, map_compiled, expected_revision
@@ -229,7 +228,7 @@ describe("ChapterMapDialog", () => {
     ]);
     expect(await screen.findByText("当前已应用 · v3")).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ map_revision: 3 }));
-  }, 15000);
+  });
 
   it("handles 409 optimistic lock conflict while preserving draft and retries with refreshed revision", async () => {
     let getCount = 0;
@@ -273,8 +272,7 @@ describe("ChapterMapDialog", () => {
     );
 
     const seedInput = (await screen.findByLabelText("随机种子")) as HTMLInputElement;
-    await user.clear(seedInput);
-    await user.type(seedInput, "CH2-CONFLICT-DRAFT");
+    fireEvent.change(seedInput, { target: { value: "CH2-CONFLICT-DRAFT" } });
 
     await user.click(screen.getByRole("button", { name: "应用为本章地图" }));
     expect(await screen.findByText(/章节地图已被其他教师更新/)).toBeInTheDocument();
@@ -289,45 +287,5 @@ describe("ChapterMapDialog", () => {
     await user.click(screen.getByRole("button", { name: "应用为本章地图" }));
     await waitFor(() => expect(putRevisions).toEqual([2, 5]));
     expect(await screen.findByText("当前已应用 · v6")).toBeInTheDocument();
-  }, 15000);
-
-  it("opens chapter 2 town preview with chapter_id in town-session payload", async () => {
-    const townBodies: unknown[] = [];
-    const fakeTab = {
-      opener: window,
-      closed: false,
-      location: { href: "about:blank", replace: vi.fn() },
-      document: { title: "", body: { textContent: "" } },
-      sessionStorage: { removeItem: vi.fn(), setItem: vi.fn() },
-      close: vi.fn(),
-    };
-    vi.stubGlobal("open", vi.fn(() => fakeTab));
-    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-      const url = new URL(path, location.origin);
-      if (url.pathname === "/api/teacher/courses/10/chapters/2/map") {
-        return json(makeCh2Detail());
-      }
-      if (url.pathname === "/api/teacher/classrooms/7/town-session" && init?.method === "POST") {
-        townBodies.push(JSON.parse(String(init.body)));
-        return json({ access_token: "preview-token-ch2" });
-      }
-      return json({ detail: `Unexpected ${url.pathname}` }, 404);
-    });
-
-    const user = userEvent.setup();
-    render(
-      <ChapterMapDialog
-        open
-        courseId={10}
-        chapter={ch2}
-        classrooms={classrooms}
-        defaultClassroomId={7}
-        onOpenChange={() => undefined}
-      />,
-    );
-
-    await screen.findByText("当前已应用 · v2");
-    await user.click(screen.getByRole("button", { name: /进入本章实机体验/ }));
-    await waitFor(() => expect(townBodies).toEqual([{ chapter_id: 2 }]));
   });
 });

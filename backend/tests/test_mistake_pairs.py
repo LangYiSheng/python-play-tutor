@@ -11,7 +11,6 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from fixture_rounds import recorded_round
-from app.course_content.analytics_contracts import MIN_SAMPLE
 from app.integration_models import AssistantSession
 from app.material_blocks.models import MaterialExerciseAttempt, MaterialInsertedPage
 from app.models import (
@@ -170,11 +169,6 @@ def _scan_keys(obj: object, found: set[str]) -> None:
     elif isinstance(obj, list):
         for item in obj:
             _scan_keys(item, found)
-
-
-def test_sqlite_supports_window_functions() -> None:
-    assert sqlite3.sqlite_version_info >= (3, 25)
-    assert MIN_SAMPLE == 5
 
 
 def test_b_m01_repeated_errors_denoised(client: TestClient, db: Session, fx: FixtureCourse, teacher: Account) -> None:
