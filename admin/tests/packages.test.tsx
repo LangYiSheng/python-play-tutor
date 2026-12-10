@@ -208,6 +208,10 @@ it("renders unavailable package names and validation reasons, lists them in clea
   );
 
   expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
+  expect(
+    screen.getByText(/当前仅展示共享课程包与本人导出的课程包/),
+  ).toBeVisible();
+  expect(screen.queryByText(/您本人/)).not.toBeInTheDocument();
   const shortcut = screen.getByRole("button", { name: "前往全站课程包" });
   expect(shortcut).toBeVisible();
   await user.click(shortcut);

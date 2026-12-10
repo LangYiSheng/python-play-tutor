@@ -21,6 +21,28 @@ import type { usePageMedia } from "./use-page-media";
 import type { useNarrationReview } from "./use-review";
 import { formatVoiceDisplayName } from "./voice-labels";
 
+export function getNarrationVisibilityHint(
+  status: string | undefined,
+  dirty: boolean,
+): { text: string; tone: "published" | "dirty" | "pending" } {
+  if (status === "accepted") {
+    if (dirty) {
+      return {
+        text: "当前有未保存修改，保存后学生才能看到更新后的本页讲稿。",
+        tone: "dirty",
+      };
+    }
+    return {
+      text: "当前讲稿已对学生可见，支持配音与视频收录。",
+      tone: "published",
+    };
+  }
+  return {
+    text: "接受后学生才能看到本页讲稿，并支持配音与视频收录。",
+    tone: "pending",
+  };
+}
+
 export function NarrationPageEditor({
   review,
   media,
@@ -67,6 +89,7 @@ export function NarrationPageEditor({
 
   const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
+  const visibilityHint = getNarrationVisibilityHint(page.narration?.status, dirty);
   const isPendingStatus = (status?: string) => status === "draft" || status === "stale";
   const nextDraftPage =
     data.pages.find(
@@ -135,6 +158,15 @@ export function NarrationPageEditor({
           ? `${draft.trim().length} 字 · 约 ${Math.max(5, Math.round(draft.trim().length / 4.2))} 秒`
           : "0 字 · —"}
         {audioPage?.seconds ? ` · 实际音频 ${audioPage.seconds} 秒` : ""}
+      </p>
+      <p
+        className={
+          visibilityHint.tone === "dirty"
+            ? "text-xs leading-relaxed text-amber-700 dark:text-amber-300"
+            : "hint"
+        }
+      >
+        {visibilityHint.text}
       </p>
       {page.narration?.anchors?.length ? (
         <p className="hint">要点锚点：{page.narration.anchors.join(" / ")}</p>

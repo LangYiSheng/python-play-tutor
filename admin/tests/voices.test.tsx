@@ -704,3 +704,102 @@ it("aligns enroll form top row with items-start, caps enroll/bind subview width 
   await user.click(screen.getByRole("button", { name: "返回音色列表" }));
   expect(await screen.findByText("张老师-课堂原声")).toBeVisible();
 });
+
+it("unifies pronoun-free copy and duration guidance across empty list, recording form (30s cap), local upload hint, and bind view", async () => {
+  const prevMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  const stopSpy = vi.fn();
+  class FakeMediaRecorder {
+    static isTypeSupported() {
+      return true;
+    }
+    state = "inactive";
+    mimeType = "audio/webm";
+    ondataavailable: ((e: BlobEvent) => void) | null = null;
+    onstop: (() => void) | null = null;
+    start = vi.fn(() => {
+      this.state = "recording";
+    });
+    stop = vi.fn(() => {
+      this.state = "inactive";
+      stopSpy();
+      this.onstop?.();
+    });
+  }
+  const fakeStream = {
+    getTracks: () => [{ stop: vi.fn() }],
+  } as unknown as MediaStream;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn(async () => fakeStream) },
+  });
+  vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/teacher/voices")) {
+        return json({ capabilities: sampleCapabilities, voices: [] });
+      }
+      return json({});
+    }),
+  );
+
+  try {
+    const user = userEvent.setup();
+    const view = render(<MyVoicesPanel />);
+
+    // 1) Empty list view: pronoun-free copy + unified duration rule (no conflicting "15 秒" or "你/您")
+    expect(await screen.findByText("还没有专属教学音色")).toBeVisible();
+    expect(screen.getAllByText(/建议 10–20 秒，网页录音最长 30 秒/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/15 秒/)).not.toBeInTheDocument();
+    expect(view.container.textContent).not.toMatch(/[你您]/);
+
+    // 2) Enroll form -> web recording tab: unified duration rule + 00:30 upper-limit timer + auto-stop at 30s
+    await user.click(screen.getByRole("button", { name: /开始复刻我的声音/ }));
+    expect(await screen.findByText(/2\. 录制或上传清晰干声（建议 10–20 秒，网页录音最长 30 秒）/)).toBeVisible();
+    expect(screen.getByText(/00:00 \/ 00:30/)).toBeVisible();
+    expect(screen.getByText(/建议 10–20 秒，网页录音最长 30 秒，达到上限将自动停止录音。/)).toBeVisible();
+    expect(view.container.textContent).not.toMatch(/[你您]/);
+
+    // Auto-stop triggers at 30 seconds (matching / 00:30 timer limit)
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /开始录音/ }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("button", { name: /停止录音/ })).toBeVisible();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(29_000);
+      });
+      expect(stopSpy).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_250);
+      });
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 3) Enroll form -> local audio upload tab: unified duration rule + file size limit, no "你/您"
+    await user.click(screen.getByRole("tab", { name: /上传本地音频/ }));
+    expect(
+      await screen.findByText(/单文件 ≤ 10 MB（建议 10–20 秒，网页录音最长 30 秒）/),
+    ).toBeVisible();
+    expect(view.container.textContent).not.toMatch(/[你您]/);
+
+    // 4) Bind existing voice ID view: pronoun-free description
+    await user.click(screen.getByRole("button", { name: "返回音色列表" }));
+    await user.click(await screen.findByRole("button", { name: /绑定已有音色 ID/ }));
+    expect(
+      await screen.findByText("如已在云平台控制台创建过复刻音色，可直接粘贴音色 ID 绑定至当前账号。"),
+    ).toBeVisible();
+    expect(view.container.textContent).not.toMatch(/[你您]/);
+  } finally {
+    if (prevMediaDevices) {
+      Object.defineProperty(navigator, "mediaDevices", prevMediaDevices);
+    } else {
+      Reflect.deleteProperty(navigator, "mediaDevices");
+    }
+  }
+});

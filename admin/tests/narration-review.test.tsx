@@ -1,5 +1,5 @@
 import { it, expect, vi, afterEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NarrationReview } from "../src/features/materials/narration/review";
 import { NarrationWorkbench } from "../src/features/materials/narration/workbench";
@@ -1408,4 +1408,351 @@ it("preserves explicit taskRevision retry backoff when an older in-flight idle /
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("shows explicit 补齐 N 页配音 CTA for 3/4 voiced deck in focus mode and updates visibility hint for accepted vs dirty script", async () => {
+  const acceptedFourPages = {
+    material_id: 11,
+    title: "第 2 讲 列表与循环",
+    coverage: { pages: 4, covered: 4, missing: 0, draft: 0, accepted: 4, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [1, 2, 3, 4].map((n) => ({
+      page_no: n,
+      title: `内容页 ${n}`,
+      has_text: true,
+      source_chars: 20,
+      source_text: `第 ${n} 页原文`,
+      raw_text: `第 ${n} 页原文`,
+      digest: null,
+      narration: {
+        text: `第 ${n} 页已接受口播讲稿。`,
+        target_seconds: 20,
+        status: "accepted" as const,
+        source: "ai_generated",
+        model: "deepseek-flash",
+        image_used: true,
+        anchors: [],
+        edited_by_teacher: false,
+        reviewed_at: "2026-12-01T00:00:00Z",
+        stale_reason: null,
+      },
+    })),
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/narrations")) return Promise.resolve(json(acceptedFourPages));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [
+              { page_no: 1, status: "accepted", ready: true, seconds: 10 },
+              { page_no: 2, status: "accepted", ready: true, seconds: 11 },
+              { page_no: 3, status: "accepted", ready: true, seconds: 9 },
+              { page_no: 4, status: "accepted", ready: false, seconds: null },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "audio", status: "done", done: 3, total: 4, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({}));
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <NarrationWorkbench
+      courseId={3}
+      materialId={11}
+      title="第 2 讲 列表与循环"
+      mode="focus"
+      focusContext={{
+        activePanel: "script",
+        onPanelChange: () => undefined,
+        hasChapters: true,
+        selectedInsertedId: null,
+        onSelectInsertedId: () => undefined,
+        onInsertedItemsChanged: () => undefined,
+        onReloadInserted: async () => undefined,
+      }}
+    />,
+  );
+
+  const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
+  const primaryBtns = within(coreOps)
+    .getAllByRole("button")
+    .filter((btn) => btn.className.includes("bg-primary "));
+  expect(primaryBtns).toHaveLength(1);
+  expect(primaryBtns[0]).toHaveTextContent("补齐 1 页配音");
+  expect(screen.queryByText(/补充完成/)).not.toBeInTheDocument();
+
+  // Accepted clean page shows live student-visibility note instead of pre-acceptance hint
+  expect(screen.getByText("当前讲稿已对学生可见，支持配音与视频收录。")).toBeVisible();
+  expect(screen.queryByText(/接受后学生才能看到本页讲稿/)).not.toBeInTheDocument();
+
+  // Editing an accepted page replaces the live-visible note with an unsaved-change warning
+  const textarea = screen.getByLabelText("第 1 页口播讲稿") as HTMLTextAreaElement;
+  await user.type(textarea, "追加一句说明");
+  expect(screen.getByText("当前有未保存修改，保存后学生才能看到更新后的本页讲稿。")).toBeVisible();
+  expect(screen.queryByText(/当前讲稿已对学生可见/)).not.toBeInTheDocument();
+
+  // Reverting back to saved accepted text restores the clean student-visible state
+  await user.clear(textarea);
+  await user.type(textarea, "第 1 页已接受口播讲稿。");
+  expect(screen.getByText("当前讲稿已对学生可见，支持配音与视频收录。")).toBeVisible();
+});
+
+it("shows 补齐 N 页讲稿 / fallback 补齐讲稿 & 补齐配音 and preserves pre-acceptance hint on draft/missing pages", async () => {
+  const partialDeck = {
+    material_id: 12,
+    title: "第 3 讲 函数",
+    coverage: { pages: 4, covered: 3, missing: 1, draft: 1, accepted: 2, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [
+      {
+        page_no: 1,
+        title: "已接受页 1",
+        has_text: true,
+        source_chars: 18,
+        source_text: "原文 1",
+        raw_text: "原文 1",
+        digest: null,
+        narration: {
+          text: "第一页已接受讲稿。",
+          target_seconds: 20,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 2,
+        title: "已接受页 2",
+        has_text: true,
+        source_chars: 18,
+        source_text: "原文 2",
+        raw_text: "原文 2",
+        digest: null,
+        narration: {
+          text: "第二页已接受讲稿。",
+          target_seconds: 20,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 3,
+        title: "待审页 3",
+        has_text: true,
+        source_chars: 18,
+        source_text: "原文 3",
+        raw_text: "原文 3",
+        digest: null,
+        narration: {
+          text: "第三页待审草稿。",
+          target_seconds: 20,
+          status: "draft" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: null,
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 4,
+        title: "缺失页 4",
+        has_text: true,
+        source_chars: 18,
+        source_text: "原文 4",
+        raw_text: "原文 4",
+        digest: null,
+        narration: null,
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/narrations")) return Promise.resolve(json(partialDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [
+              { page_no: 1, status: "accepted", ready: true, seconds: 8 },
+              { page_no: 2, status: "accepted", ready: true, seconds: 9 },
+              { page_no: 3, status: "draft", ready: false, seconds: null },
+              { page_no: 4, status: "missing", ready: false, seconds: null },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "pipeline", status: "done", done: 3, total: 4, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({}));
+    }),
+  );
+
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <NarrationWorkbench
+      courseId={3}
+      materialId={12}
+      title="第 3 讲 函数"
+      mode="focus"
+      focusContext={{
+        activePanel: "script",
+        onPanelChange: () => undefined,
+        hasChapters: true,
+        selectedInsertedId: null,
+        onSelectInsertedId: () => undefined,
+        onInsertedItemsChanged: () => undefined,
+        onReloadInserted: async () => undefined,
+      }}
+    />,
+  );
+
+  const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
+  expect(within(coreOps).getByRole("button", { name: "一键梳理文本" })).toHaveTextContent("补齐 1 页讲稿");
+  // All accepted pages (2/2) are already voiced while 2 pages are unaccepted -> falls back to 补齐配音
+  expect(within(coreOps).getByRole("button", { name: "生成全文配音" })).toHaveTextContent("补齐配音");
+  expect(screen.queryByText(/补充完成/)).not.toBeInTheDocument();
+
+  // Page 1 (accepted) -> live visible copy
+  expect(screen.getByText("当前讲稿已对学生可见，支持配音与视频收录。")).toBeVisible();
+
+  // Page 3 (draft) -> pre-acceptance hint preserved
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("接受后学生才能看到本页讲稿，并支持配音与视频收录。")).toBeVisible();
+  expect(screen.queryByText(/当前讲稿已对学生可见/)).not.toBeInTheDocument();
+
+  // Page 4 (missing) -> pre-acceptance hint preserved
+  await user.click(screen.getByRole("button", { name: /第 4 页/ }));
+  expect(screen.getByText("接受后学生才能看到本页讲稿，并支持配音与视频收录。")).toBeVisible();
+
+  unmount();
+
+  // Legacy script mode (NarrationPageEditor) + zero-missing fallback 补齐讲稿
+  const noMissingPartialDeck = {
+    ...partialDeck,
+    material_id: 13,
+    coverage: { pages: 4, covered: 4, missing: 0, draft: 2, accepted: 2, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [
+      partialDeck.pages[0],
+      partialDeck.pages[1],
+      partialDeck.pages[2],
+      {
+        ...partialDeck.pages[3],
+        narration: {
+          text: "第四页待审草稿。",
+          target_seconds: 20,
+          status: "draft" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: false,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: null,
+          stale_reason: null,
+        },
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/narrations")) return Promise.resolve(json(noMissingPartialDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 0, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [
+              { page_no: 1, status: "accepted", ready: true, seconds: 8 },
+              { page_no: 2, status: "accepted", ready: false, seconds: null },
+              { page_no: 3, status: "draft", ready: false, seconds: null },
+              { page_no: 4, status: "draft", ready: false, seconds: null },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "pipeline", status: "done", done: 4, total: 4, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({}));
+    }),
+  );
+
+  render(<NarrationWorkbench courseId={3} materialId={13} title="第 3 讲 函数" mode="script" />);
+
+  const legacyCoreOps = await screen.findByRole("region", { name: "课件核心操作" });
+  expect(within(legacyCoreOps).getByRole("button", { name: "一键梳理文本" })).toHaveTextContent("补齐讲稿");
+  expect(within(legacyCoreOps).getByRole("button", { name: "生成全文配音" })).toHaveTextContent("补齐 1 页配音");
+  expect(screen.queryByText(/补充完成/)).not.toBeInTheDocument();
+
+  // Page 1 (accepted) in NarrationPageEditor -> live visible copy
+  expect(screen.getByText("当前讲稿已对学生可见，支持配音与视频收录。")).toBeVisible();
+  expect(screen.queryByText(/接受后学生才能看到本页讲稿/)).not.toBeInTheDocument();
+
+  // Dirty edit on Page 1 switches to unsaved-change hint
+  const legacyTextarea = screen.getByLabelText("讲解稿") as HTMLTextAreaElement;
+  await user.type(legacyTextarea, "补充");
+  expect(screen.getByText("当前有未保存修改，保存后学生才能看到更新后的本页讲稿。")).toBeVisible();
+
+  // Switch to Page 3 (draft) -> pre-acceptance hint shown
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("接受后学生才能看到本页讲稿，并支持配音与视频收录。")).toBeVisible();
 });

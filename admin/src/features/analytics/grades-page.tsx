@@ -75,6 +75,12 @@ function medianOf(sortedValues: number[]): number | null {
   return Math.round(((sortedValues[mid - 1] + sortedValues[mid]) / 2) * 10) / 10;
 }
 
+function isUnsubmittedAssessmentResult(res: ActivityStudentResult): boolean {
+  if (res.reopened || res.assessment_status === "reopened") return false;
+  if (res.score != null) return false;
+  return !res.assessment_status || res.assessment_status === "draft";
+}
+
 export function GradeCellContent({
   result,
   opened = true,
@@ -230,11 +236,7 @@ export function GradesPage({
       let hasPendingOrAttention = false;
       for (const a of openedActivities) {
         const res = a.results[s.id];
-        if (!res || (!res.assessment_status && !res.reopened && res.score == null)) {
-          hasMissing = true;
-          continue;
-        }
-        if (res.assessment_status === "draft" && res.score == null) {
+        if (!res || isUnsubmittedAssessmentResult(res)) {
           hasMissing = true;
           continue;
         }
@@ -281,6 +283,7 @@ export function GradesPage({
         gradingCount: 0,
         reopenedCount: 0,
         attentionCount: 0,
+        pendingStudentsInDist: 0,
         sortedDistScores: [] as number[],
         meanScore: null as number | null,
         medianScore: null as number | null,
@@ -303,39 +306,42 @@ export function GradesPage({
     let attentionCount = 0;
     const distributionScores: number[] = [];
     let missingStudentsInDist = 0;
+    let pendingStudentsInDist = 0;
 
     if (activeExam) {
       const isOpened = activeExam.opened !== false;
       expectedPairs = isOpened ? analysisPopulation.length : 0;
       for (const s of analysisPopulation) {
         const res = activeExam.results[s.id];
-        if (
-          !res ||
-          (res.score == null &&
-            !res.reopened &&
-            (!res.assessment_status || res.assessment_status === "draft"))
-        ) {
+        if (!res || isUnsubmittedAssessmentResult(res)) {
           if (isOpened) missingStudentsInDist += 1;
           continue;
         }
         submittedPairs += 1;
         if (res.assessment_status === "reopened" || res.reopened) {
           reopenedCount += 1;
+          pendingStudentsInDist += 1;
         } else if (res.score != null) {
           distributionScores.push(res.score);
-        } else if (res.assessment_status === "grading") {
-          gradingCount += 1;
-        } else if (res.assessment_status === "attention") {
-          attentionCount += 1;
+        } else {
+          pendingStudentsInDist += 1;
+          if (res.assessment_status === "grading") {
+            gradingCount += 1;
+          } else if (res.assessment_status === "attention") {
+            attentionCount += 1;
+          }
         }
       }
     } else {
       expectedPairs = analysisPopulation.length * openedActivities.length;
       for (const s of analysisPopulation) {
         const st = studentStats.get(s.id);
-        submittedPairs += st?.submittedCount ?? 0;
+        const submittedCount = st?.submittedCount ?? 0;
+        submittedPairs += submittedCount;
         if (st?.average != null) {
           distributionScores.push(st.average);
+        } else if (submittedCount > 0) {
+          pendingStudentsInDist += 1;
         } else if (openedActivities.length > 0) {
           missingStudentsInDist += 1;
         }
@@ -372,14 +378,27 @@ export function GradesPage({
         label: "未交",
         count: missingStudentsInDist,
         color: "oklch(0.75 0 0)",
-        detail: activeExam ? "尚未提交本场测验" : "尚无已判完测验成绩",
+        detail: activeExam ? "尚未提交本场测验" : "范围内已开放测验均尚未提交",
       },
+      ...(pendingStudentsInDist > 0
+        ? [
+            {
+              key: "pending",
+              label: "待出分",
+              count: pendingStudentsInDist,
+              color: "oklch(0.66 0.10 285)",
+              detail: activeExam
+                ? "已提交本场测验，正在判分或待核查（待判定 / 待补答 / 评测异常）"
+                : "至少已交 1 份测验，尚无已判完成绩（待判定 / 待补答 / 评测异常）",
+            },
+          ]
+        : []),
       {
         key: "fail",
         label: "<60",
         count: sortedDistScores.filter((v) => v < 60).length,
         color: "var(--chart-5)",
-        detail: "不及格（低于 60 分）",
+        detail: "不及格（低于 60 分，含已判 0 分）",
       },
       {
         key: "pass60",
@@ -419,6 +438,7 @@ export function GradesPage({
       gradingCount,
       reopenedCount,
       attentionCount,
+      pendingStudentsInDist,
       sortedDistScores,
       meanScore,
       medianScore,
@@ -503,6 +523,7 @@ export function GradesPage({
     gradingCount,
     reopenedCount,
     attentionCount,
+    pendingStudentsInDist,
     sortedDistScores,
     meanScore,
     medianScore,
@@ -792,14 +813,18 @@ export function GradesPage({
                 )}
               </CardTitle>
               <CardDescription>
-                直观查看未交人数与各分数段人数聚集情况（悬浮柱体查看比例）。
+                {pendingStudentsInDist > 0
+                  ? "按真实交卷状态区分未交、待出分与各已判分数段人数（悬浮柱体查看占比与说明）。"
+                  : "直观查看未交人数与各已判分数段人数聚集情况（悬浮柱体查看占比与说明）。"}
               </CardDescription>
             </CardHeader>
             <CardContent className="pt-2">
               <ScoreDistributionChart
                 bins={bins}
                 total={analysisTotal}
-                dividerAfterKey="missing"
+                dividerAfterKey={pendingStudentsInDist > 0 ? "pending" : "missing"}
+                leftGroupLabel={pendingStudentsInDist > 0 ? "未出分" : "未参与"}
+                rightGroupLabel="已判分数段"
               />
             </CardContent>
           </Card>
@@ -990,6 +1015,10 @@ export function GradesPage({
                           }
                         >
                           {st.average} 分
+                        </span>
+                      ) : (st?.submittedCount ?? 0) > 0 ? (
+                        <span className="font-sans font-normal text-muted-foreground">
+                          待出分
                         </span>
                       ) : (
                         <span className="text-muted-foreground">—</span>

@@ -62,7 +62,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
         <form onSubmit={submit}>
           <h2>登录工作台</h2>
           <p className="text-muted-foreground mb-8">
-            使用你的教师或管理员账号。
+            使用教师或管理员账号登录。
           </p>
           <ErrorNotice message={error} />
           <div className="field">

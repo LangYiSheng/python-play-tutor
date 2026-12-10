@@ -951,13 +951,13 @@ export function CourseOverview({
                 )}
                 <span className="font-semibold tabular-nums">
                   {onboardingComplete
-                    ? `开课准备已全部完成（${doneCount}/7）`
+                    ? `已满足开课条件（${doneCount}/7）`
                     : `开课准备 ${doneCount}/7`}
                 </span>
               </div>
               {onboardingComplete ? (
                 <span className="text-xs text-emerald-800/85 dark:text-emerald-300/85">
-                  班级、课件、讲稿、题库与章节开放均已就位
+                  基础开课流程已就绪，可按授课进度继续完善各章备课
                 </span>
               ) : (
                 <>
@@ -970,7 +970,7 @@ export function CourseOverview({
                   <span className="text-xs text-muted-foreground">
                     {firstPendingStep
                       ? `下一步：${firstPendingStep.title}`
-                      : "开课准备已全部完成"}
+                      : "已满足开课条件"}
                   </span>
                 </>
               )}
@@ -1025,7 +1025,7 @@ export function CourseOverview({
                 >
                   {firstPendingStep
                     ? `建议下一步：第 ${firstPendingStep.id} 步「${firstPendingStep.title}」`
-                    : "开课准备已全部完成"}
+                    : "已满足开课条件，可按授课进度继续完善各章备课"}
                 </CardDescription>
                 <CardAction className="flex flex-wrap items-center gap-1.5">
                   {firstPendingStep && (

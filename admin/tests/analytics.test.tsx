@@ -1871,4 +1871,233 @@ describe("learning analytics pages", () => {
     expect(screen.getByText("未参与")).toBeInTheDocument();
     expect(screen.getByText("已判分数段")).toBeInTheDocument();
   });
+
+  it("separates 未交, 待出分, and graded 0-score (<60) across both personal-average and single-exam modes with aligned tooltips, KPIs, and table rows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          students: [
+            { id: 1, student_id: "20260001", name: "学生A未交", enrolled: true },
+            { id: 2, student_id: "20260002", name: "学生B待判", enrolled: true },
+            { id: 3, student_id: "20260003", name: "学生C零分", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "exam-1",
+              title: "第一章测验",
+              chapter: "第一章",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 1,
+              results: {
+                2: { completed: false, score: null, assessment_status: "grading" },
+                3: { completed: true, score: 0, assessment_status: "graded" },
+              },
+            },
+            {
+              id: "exam-2",
+              title: "第二章测验",
+              chapter: "第二章",
+              chapter_id: 2,
+              chapter_order: 2,
+              kind: "assessment",
+              required: true,
+              material_titles: {},
+              opened: true,
+              completed: 0,
+              results: {
+                1: { completed: false, score: null, assessment_status: "draft" },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<GradesPage classroomId={9} classroomName="计科一班" />);
+
+    // 1. Personal-average mode ("全部测验（个人均分）"): KPIs, bins, divider, tooltips, and student rows align
+    expect(await screen.findByText("2 / 6 份已交")).toBeVisible();
+    expect(screen.getByText("共 1 人已有有效成绩")).toBeVisible();
+    expect(screen.getByText("待判定 1 份")).toBeVisible();
+
+    const distList = screen.getByRole("list", { name: "成绩分数段分布" });
+    const missingBin = within(distList).getByRole("listitem", { name: "未交：1 人" });
+    const pendingBin = within(distList).getByRole("listitem", { name: "待出分：1 人" });
+    const failBin = within(distList).getByRole("listitem", { name: "<60：1 人" });
+    const divider = distList.querySelector('[data-slot="distribution-divider"]') as HTMLElement;
+    expect(divider).not.toBeNull();
+    expect(
+      missingBin.compareDocumentPosition(pendingBin) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      pendingBin.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      divider.compareDocumentPosition(failBin) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("未出分")).toBeInTheDocument();
+    expect(screen.getByText("已判分数段")).toBeInTheDocument();
+
+    // Hover/focus tooltips match exact counts, shares, and personal-average descriptions
+    await user.hover(missingBin);
+    expect(await screen.findByText("未交：1 人（33%）")).toBeVisible();
+    expect(screen.getByText("范围内已开放测验均尚未提交")).toBeVisible();
+    await user.unhover(missingBin);
+
+    await user.hover(pendingBin);
+    expect(await screen.findByText("待出分：1 人（33%）")).toBeVisible();
+    expect(
+      screen.getByText("至少已交 1 份测验，尚无已判完成绩（待判定 / 待补答 / 评测异常）"),
+    ).toBeVisible();
+    await user.unhover(pendingBin);
+
+    await user.hover(failBin);
+    expect(await screen.findByText("<60：1 人（33%）")).toBeVisible();
+    expect(screen.getByText("不及格（低于 60 分，含已判 0 分）")).toBeVisible();
+    await user.unhover(failBin);
+
+    // Student detail rows match: Student A -> 0 / 2 & —; Student B -> 1 / 2 & 待出分 & 待判定; Student C -> 1 / 2 & 0 分 & 0
+    const tableRows = screen.getAllByRole("row");
+    expect(within(tableRows[1]!).getByText(/学生A未交/)).toBeVisible();
+    expect(within(tableRows[1]!).getByText("0 / 2")).toBeVisible();
+    expect(within(tableRows[1]!).getByText("—")).toBeVisible();
+
+    expect(within(tableRows[2]!).getByText(/学生B待判/)).toBeVisible();
+    expect(within(tableRows[2]!).getByText("1 / 2")).toBeVisible();
+    expect(within(tableRows[2]!).getByText("待出分")).toBeVisible();
+    expect(within(tableRows[2]!).getByText("待判定")).toBeVisible();
+
+    expect(within(tableRows[3]!).getByText(/学生C零分/)).toBeVisible();
+    expect(within(tableRows[3]!).getByText("1 / 2")).toBeVisible();
+    expect(within(tableRows[3]!).getByText("0 分")).toBeVisible();
+    expect(within(tableRows[3]!).getByRole("cell", { name: "0" })).toBeVisible();
+
+    // 2. Single-exam mode ("第一章 · 第一章测验"): Student A -> 未交, Student B -> 待出分, Student C -> <60
+    await user.click(screen.getByRole("combobox", { name: "选择统计测验" }));
+    await user.click(await screen.findByRole("option", { name: "第一章 · 第一章测验" }));
+
+    expect(await screen.findByText("2 / 3 份已交")).toBeVisible();
+    expect(screen.getByText("67%")).toBeVisible();
+    const singleDistList = screen.getByRole("list", { name: "成绩分数段分布" });
+    const singleMissing = within(singleDistList).getByRole("listitem", { name: "未交：1 人" });
+    const singlePending = within(singleDistList).getByRole("listitem", { name: "待出分：1 人" });
+    const singleFail = within(singleDistList).getByRole("listitem", { name: "<60：1 人" });
+
+    await user.hover(singleMissing);
+    expect(await screen.findByText("尚未提交本场测验")).toBeVisible();
+    await user.unhover(singleMissing);
+
+    await user.hover(singlePending);
+    expect(
+      await screen.findByText("已提交本场测验，正在判分或待核查（待判定 / 待补答 / 评测异常）"),
+    ).toBeVisible();
+    await user.unhover(singlePending);
+
+    await user.hover(singleFail);
+    expect(await screen.findByText("<60：1 人（33%）")).toBeVisible();
+    await user.unhover(singleFail);
+
+    // 3. Single-exam mode with 0 pending ("第二章 · 第二章测验"): 待出分 bin hides and group reverts to 未参与
+    await user.click(screen.getByRole("combobox", { name: "选择统计测验" }));
+    await user.click(await screen.findByRole("option", { name: "第二章 · 第二章测验" }));
+    expect(await screen.findByText("0 / 3 份已交")).toBeVisible();
+    expect(within(singleDistList).queryByRole("listitem", { name: /待出分/ })).toBeNull();
+    expect(within(singleDistList).getByRole("listitem", { name: "未交：3 人" })).toBeVisible();
+    expect(screen.getByText("未参与")).toBeInTheDocument();
+  });
+
+  it("tightens task list column widths and cell padding for 1280px zero-overflow while keeping min-w-[140px] chapter, full 查看学生 button, and independent matrix scroll", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          total_chapters: 2,
+          open_chapters: 1,
+          students: [
+            { id: 1, student_id: "20260001", name: "张同学", enrolled: true },
+            { id: 2, student_id: "20260002", name: "李同学", enrolled: true },
+          ],
+          activities: [
+            {
+              id: "exam-1",
+              title: "第一章综合测验任务点",
+              chapter: "第一章 计算工具与计算思维",
+              chapter_id: 1,
+              chapter_order: 1,
+              kind: "assessment",
+              task_role: "boss",
+              required: true,
+              material_titles: {},
+              published: true,
+              opened: true,
+              completed: 1,
+              in_progress: 1,
+              results: {
+                1: { completed: true, score: 85, assessment_status: "graded" },
+                2: { completed: false, score: null, assessment_status: "grading" },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<TaskDetailsPage classroomId={9} />);
+
+    await user.click(await screen.findByRole("tab", { name: /任务列表/ }));
+    const listTable = await screen.findByRole("table");
+    const headers = within(listTable).getAllByRole("columnheader");
+    expect(headers).toHaveLength(6);
+
+    // Chapter column keeps min-w-[140px] with tightened w-[152px] and compact px-2.5 / first:pl-3.5 padding
+    const chapterHeaderClasses = headers[0]!.className.split(/\s+/);
+    expect(chapterHeaderClasses).toContain("min-w-[140px]");
+    expect(chapterHeaderClasses).toContain("w-[152px]");
+    expect(chapterHeaderClasses).toContain("px-2.5");
+    expect(chapterHeaderClasses).toContain("first:pl-3.5");
+    expect(chapterHeaderClasses).not.toContain("w-48");
+    expect(chapterHeaderClasses).not.toContain("px-4");
+    expect(chapterHeaderClasses).not.toContain("first:pl-5");
+
+    // Task title & class progress columns reclaim width without sacrificing readability
+    expect(headers[1]!.className.split(/\s+/)).toContain("min-w-44");
+    expect(headers[1]!.className.split(/\s+/)).toContain("px-2.5");
+    expect(headers[1]!.className.split(/\s+/)).not.toContain("min-w-52");
+    expect(headers[2]!.className.split(/\s+/)).toContain("px-2.5");
+    expect(headers[3]!.className.split(/\s+/)).toContain("px-2.5");
+    expect(headers[4]!.className.split(/\s+/)).toContain("min-w-52");
+    expect(headers[4]!.className.split(/\s+/)).toContain("px-2.5");
+    expect(headers[4]!.className.split(/\s+/)).not.toContain("min-w-64");
+    expect(headers[5]!.className.split(/\s+/)).toContain("px-2");
+    expect(headers[5]!.className.split(/\s+/)).toContain("last:pr-3.5");
+    expect(headers[5]!.className.split(/\s+/)).not.toContain("last:pr-5");
+
+    // Body cells mirror tightened horizontal padding and allow graceful wrapping on dense badges/metrics
+    const bodyCells = Array.from(listTable.querySelectorAll("tbody tr:first-child td"));
+    expect(bodyCells).toHaveLength(6);
+    expect(bodyCells[0]!.className.split(/\s+/)).toContain("min-w-[140px]");
+    expect(bodyCells[0]!.className.split(/\s+/)).toContain("px-2.5");
+    expect(bodyCells[2]!.className.split(/\s+/)).toContain("whitespace-normal");
+    expect(bodyCells[4]!.className.split(/\s+/)).toContain("whitespace-normal");
+    expect(bodyCells[5]!.className.split(/\s+/)).toContain("last:pr-3.5");
+
+    // Full 查看学生 button remains visible and intact inside compact action cell
+    const viewBtn = within(listTable).getByRole("button", { name: /查看学生/ });
+    expect(viewBtn).toBeVisible();
+    expect(viewBtn).toHaveTextContent("查看学生");
+    expect(viewBtn.className.split(/\s+/)).toContain("px-2");
+
+    // Student matrix retains independent horizontal scroll wrapper untouched
+    await user.click(screen.getByRole("tab", { name: /学生矩阵/ }));
+    const matrixTable = await screen.findByRole("table");
+    expect(matrixTable.closest(".overflow-x-auto")).not.toBeNull();
+  });
 });

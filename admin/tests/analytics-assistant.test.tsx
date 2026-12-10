@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssistantStatsPage } from "@/features/analytics/assistant-stats-page";
 import { ReplyMarkdown } from "@/features/analytics/assistant/reply-markdown";
 import type { AssistantStatsReport } from "@/features/analytics/assistant/types";
+import { StackedDayBars } from "@/features/analytics/charts/stacked-day-bars";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -913,6 +914,83 @@ describe("AssistantStatsPage 5-tab redesign (F-A01..F-A09)", () => {
     expect(screen.queryByRole("button", { name: /打开 PPT 页/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /打开课件页/ }));
     expect(onOpenCoursewarePage).toHaveBeenCalledWith(5, 2);
+  });
+
+  it("removes zero-question trend dates from keyboard Tab order, renders visible SVG focus rings for interactive bars, and uses ArrowRight for same-page hotspot drilldown links", async () => {
+    const onSelectBucket = vi.fn();
+    const user = userEvent.setup();
+    const trendHarness = render(
+      <div>
+        <button type="button">图表前控件</button>
+        <StackedDayBars
+          granularity="day"
+          onSelectBucket={onSelectBucket}
+          items={[
+            { start: "2026-12-01", learning: 0, inline: 0, practice: 0, students: 0 },
+            { start: "2026-12-02", learning: 2, inline: 1, practice: 0, students: 2 },
+            { start: "2026-12-03", learning: 0, inline: 0, practice: 0, students: 0 },
+            { start: "2026-12-04", learning: 0, inline: 0, practice: 2, students: 1 },
+            { start: "2026-12-05", learning: 0, inline: 0, practice: 0, students: 0 },
+          ]}
+        />
+        <button type="button">图表后控件</button>
+      </div>,
+    );
+
+    const zeroDay1 = screen.getByRole("img", { name: /2026-12-01：共 0 条提问/ });
+    const zeroDay3 = screen.getByRole("img", { name: /2026-12-03：共 0 条提问/ });
+    const zeroDay5 = screen.getByRole("img", { name: /2026-12-05：共 0 条提问/ });
+    expect(zeroDay1).not.toHaveAttribute("tabindex");
+    expect(zeroDay3).not.toHaveAttribute("tabindex");
+    expect(zeroDay5).not.toHaveAttribute("tabindex");
+    expect(zeroDay1.querySelector('[data-slot="trend-focus-ring"]')).toBeNull();
+
+    const activeDay2 = screen.getByRole("button", { name: /2026-12-02：共 3 条提问/ });
+    const activeDay4 = screen.getByRole("button", { name: /2026-12-04：共 2 条提问/ });
+    expect(activeDay2).toHaveAttribute("tabindex", "0");
+    expect(activeDay4).toHaveAttribute("tabindex", "0");
+
+    const focusRing2 = activeDay2.querySelector('[data-slot="trend-focus-ring"]');
+    expect(focusRing2).not.toBeNull();
+    expect(focusRing2?.getAttribute("stroke")).toBe("var(--primary)");
+    expect(focusRing2?.getAttribute("class")).toContain("group-focus-visible/slot:opacity-100");
+
+    // Tab traversal visits ONLY non-zero dates, drills on Enter & Space, then exits cleanly to next control
+    const beforeBtn = screen.getByRole("button", { name: "图表前控件" });
+    const afterBtn = screen.getByRole("button", { name: "图表后控件" });
+    beforeBtn.focus();
+    expect(document.activeElement).toBe(beforeBtn);
+
+    await user.tab();
+    expect(document.activeElement).toBe(activeDay2);
+    await user.keyboard("{Enter}");
+    expect(onSelectBucket).toHaveBeenNthCalledWith(1, "2026-12-02", "2026-12-02");
+
+    await user.tab();
+    expect(document.activeElement).toBe(activeDay4);
+    await user.keyboard(" ");
+    expect(onSelectBucket).toHaveBeenNthCalledWith(2, "2026-12-04", "2026-12-04");
+
+    await user.tab();
+    expect(document.activeElement).toBe(afterBtn);
+    trendHarness.unmount();
+
+    // Overview hotspot card's two same-page "查看全部" buttons use ArrowRight (not external ArrowUpRight)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(makeBase(url))),
+    );
+    render(<AssistantStatsPage courseId={9} scope={{ kind: "active" }} />);
+    const viewAllBtns = await screen.findAllByRole("button", { name: "查看全部" });
+    expect(viewAllBtns).toHaveLength(2);
+    for (const btn of viewAllBtns) {
+      expect(btn.querySelector("svg.lucide-arrow-right")).not.toBeNull();
+      expect(btn.querySelector("svg.lucide-arrow-up-right")).toBeNull();
+    }
+
+    // Clicking first "查看全部" switches in-page to 课件页码 tab
+    await user.click(viewAllBtns[0]!);
+    expect(screen.getByRole("tab", { name: /课件页码/ })).toHaveAttribute("aria-selected", "true");
   });
 });
 

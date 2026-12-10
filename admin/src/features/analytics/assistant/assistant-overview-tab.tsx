@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, FileQuestionMark, TrendingUp } from "lucide-react";
+import { ArrowRight, BookOpen, FileQuestionMark, TrendingUp } from "lucide-react";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -133,7 +133,7 @@ export function AssistantOverviewTab({
                 </span>
                 <Button type="button" variant="ghost" size="xs" onClick={onOpenPagesTab}>
                   查看全部
-                  <ArrowUpRight data-icon="inline-end" />
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </div>
               {pageHotspots.length === 0 ? (
@@ -173,7 +173,7 @@ export function AssistantOverviewTab({
                 </span>
                 <Button type="button" variant="ghost" size="xs" onClick={onOpenQuestionsTab}>
                   查看全部
-                  <ArrowUpRight data-icon="inline-end" />
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </div>
               {questionHotspots.length === 0 ? (

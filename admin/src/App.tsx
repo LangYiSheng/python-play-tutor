@@ -1982,7 +1982,7 @@ function Workbench() {
                   欢迎，{user.name} 老师
                 </h1>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  在此管理您负责的课程、课程包导入导出与个人配音音色。
+                  在此管理负责的课程、课程包导入导出与个人配音音色。
                 </p>
               </div>
               <Button

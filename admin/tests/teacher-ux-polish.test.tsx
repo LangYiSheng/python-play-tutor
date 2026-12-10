@@ -1008,7 +1008,7 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
     expect(cancelBtn.querySelector("svg")).toBeNull();
   });
 
-  it("keeps strictly one solid primary CTA in focus core ops (no competing 补充完成 + 去配置), uses Chinese 秒 for audio ready status, and pads left rail collapse button", async () => {
+  it("keeps strictly one solid primary CTA in focus core ops (no competing 补齐 1 页配音 + 去配置), uses Chinese 秒 for audio ready status, and pads left rail collapse button", async () => {
     const pages: NarrationPage[] = [1, 2].map((n) => ({
       page_no: n,
       title: `内容页 ${n}`,
@@ -1096,7 +1096,7 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
       .getAllByRole("button")
       .filter((btn) => btn.className.includes("bg-primary "));
     expect(primaryBtns).toHaveLength(1);
-    expect(primaryBtns[0]).toHaveTextContent("补充完成");
+    expect(primaryBtns[0]).toHaveTextContent("补齐 1 页配音");
 
     const configureBtn = within(coreOps).getByRole("button", { name: /去配置/ });
     expect(configureBtn.className).not.toContain("bg-primary ");

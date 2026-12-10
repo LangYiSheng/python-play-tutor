@@ -670,7 +670,7 @@ export function Packages({
           )}
           {onOpenGlobalPackages && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
-              <span>当前仅展示共享课程包与您本人导出的课程包；管理员可前往全站课程包统一管理与清理无效目录。</span>
+              <span>当前仅展示共享课程包与本人导出的课程包；管理员可前往全站课程包统一管理与清理无效目录。</span>
               <Button
                 type="button"
                 size="xs"

@@ -1446,9 +1446,11 @@ it("sends zero extra /teacher/judge/service requests when switching across all 5
 });
 
 it("updates document.title dynamically across login, hub, course, and admin routes, aligns topbar 体验小镇 height to h-8, and deduplicates content-review/summary on /teacher/guide", async () => {
-  // 1) Unauthenticated login view sets 登录 · 教学工作台
+  // 1) Unauthenticated login view sets 登录 · 教学工作台 and uses pronoun-free subtitle
   const loginView = render(<App />);
   await waitFor(() => expect(document.title).toBe("登录 · 教学工作台"));
+  expect(screen.getByText("使用教师或管理员账号登录。")).toBeVisible();
+  expect(screen.queryByText(/[你您]/)).not.toBeInTheDocument();
   loginView.unmount();
 
   // 2) Authenticated admin navigates Hub -> Course Overview -> Courseware -> Admin Global Classes
@@ -1507,6 +1509,10 @@ it("updates document.title dynamically across login, hub, course, and admin rout
   const user = userEvent.setup();
   render(<App />);
   await screen.findByRole("heading", { name: "欢迎，王老师 老师" });
+  expect(
+    screen.getByText("在此管理负责的课程、课程包导入导出与个人配音音色。"),
+  ).toBeVisible();
+  expect(screen.queryByText(/您负责的课程/)).not.toBeInTheDocument();
   await waitFor(() => expect(document.title).toBe("我的课程 · 教学工作台"));
 
   // Enter course overview (/teacher/guide?course=9)

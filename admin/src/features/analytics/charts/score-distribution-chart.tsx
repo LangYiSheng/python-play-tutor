@@ -9,12 +9,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 export function ScoreDistributionChart({
   bins,
   total,
-  dividerAfterKey = "missing",
+  dividerAfterKey,
+  leftGroupLabel,
+  rightGroupLabel = "已判分数段",
   className,
 }: {
   bins: DistributionBin[];
   total: number;
   dividerAfterKey?: string;
+  leftGroupLabel?: string;
+  rightGroupLabel?: string;
   className?: string;
 }) {
   const maxCount = Math.max(1, ...bins.map((b) => b.count));
@@ -22,12 +26,17 @@ export function ScoreDistributionChart({
     bins.map((b) => [b.key, { label: b.label, color: b.color }]),
   );
 
-  const dividerIndex = dividerAfterKey
-    ? bins.findIndex((b) => b.key === dividerAfterKey)
+  const resolvedDividerAfterKey =
+    dividerAfterKey ??
+    (bins.some((b) => b.key === "pending") ? "pending" : "missing");
+  const dividerIndex = resolvedDividerAfterKey
+    ? bins.findIndex((b) => b.key === resolvedDividerAfterKey)
     : -1;
   const hasDivider = dividerIndex >= 0 && dividerIndex < bins.length - 1;
   const leftCount = hasDivider ? dividerIndex + 1 : bins.length;
   const rightCount = hasDivider ? bins.length - leftCount : 0;
+  const resolvedLeftGroupLabel =
+    leftGroupLabel ?? (leftCount > 1 ? "未出分" : "未参与");
 
   const gridTemplateColumns = hasDivider
     ? `repeat(${leftCount}, minmax(0, 1fr)) auto repeat(${rightCount}, minmax(0, 1fr))`
@@ -39,20 +48,22 @@ export function ScoreDistributionChart({
         <div
           aria-hidden="true"
           style={{ gridTemplateColumns }}
-          className="grid items-center gap-2 text-[11px] text-muted-foreground"
+          className="grid items-center gap-1.5 text-[11px] text-muted-foreground sm:gap-2"
         >
           <span
+            data-slot="distribution-left-group"
             style={{ gridColumn: `span ${leftCount} / span ${leftCount}` }}
             className="text-center"
           >
-            未参与
+            {resolvedLeftGroupLabel}
           </span>
           <span className="mx-1 w-0" />
           <span
+            data-slot="distribution-right-group"
             style={{ gridColumn: `span ${rightCount} / span ${rightCount}` }}
             className="text-center"
           >
-            已判分数段
+            {rightGroupLabel}
           </span>
         </div>
       )}
@@ -61,7 +72,7 @@ export function ScoreDistributionChart({
         role="list"
         aria-label="成绩分数段分布"
         style={{ gridTemplateColumns }}
-        className="grid h-44 items-end gap-2 pt-3"
+        className="grid h-44 items-end gap-1.5 pt-3 sm:gap-2"
       >
         {bins.map((bin, idx) => {
           const heightPct =
@@ -94,7 +105,7 @@ export function ScoreDistributionChart({
                       }}
                     />
                   </div>
-                  <span className="text-center text-[11px] leading-tight text-muted-foreground">
+                  <span className="text-center text-[11px] leading-tight whitespace-nowrap text-muted-foreground">
                     {bin.label}
                   </span>
                 </TooltipTrigger>

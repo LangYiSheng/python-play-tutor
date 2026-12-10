@@ -1084,24 +1084,34 @@ it("collapses 7/7 completed onboarding into a light-green summary bar by default
     />,
   );
 
-  // 7/7 completed defaults to collapsed light-green bar with 展开查看 toggle
-  const summaryText = await screen.findByText("开课准备已全部完成（7/7）");
+  // 7/7 completed defaults to collapsed light-green bar with non-misleading copy & 展开查看 toggle
+  const summaryText = await screen.findByText("已满足开课条件（7/7）");
   const bar = summaryText.closest('[data-slot="onboarding-summary-bar"]')!;
   expect(bar).toHaveAttribute("data-complete", "true");
   expect(bar.className).toContain("bg-emerald-50");
+  expect(within(bar as HTMLElement).getByText("基础开课流程已就绪，可按授课进度继续完善各章备课")).toBeVisible();
+  expect(screen.queryByText(/开课准备已全部完成/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/均已就位/)).not.toBeInTheDocument();
   expect(screen.queryByText("配置练习与测验")).not.toBeInTheDocument();
+  // Chapter prep progress & pending todo indicator remain visible below the 7/7 summary bar
+  const chapterRow = screen.getByRole("button", { name: /第一章：Python 入门/ });
+  expect(chapterRow).toBeVisible();
+  expect(within(chapterRow).getByText(/\d+%/)).toBeVisible();
+  expect(within(chapterRow).getByText(/\d+ 待办/)).toBeVisible();
 
   // KPI Card 1 reconciles 12 published + 1 draft unambiguously
   expect(screen.getByText(/24 知识点 · 练习测验 12 已发布 · 1 草稿/)).toBeVisible();
 
-  // Expand to inspect Step 6 -> also shows matching published + draft breakdown
+  // Expand to inspect Step 6 -> also avoids misleading "全部完成" copy and shows matching published + draft breakdown
   await user.click(screen.getByRole("button", { name: "展开查看" }));
   expect(await screen.findByText("配置练习与测验")).toBeVisible();
+  expect(screen.getByText("已满足开课条件，可按授课进度继续完善各章备课")).toBeVisible();
+  expect(screen.queryByText(/开课准备已全部完成/)).not.toBeInTheDocument();
   expect(screen.getByText("已发布 练习 6 · 测验 6（1 草稿）")).toBeVisible();
 
   // Collapse again
   await user.click(screen.getByRole("button", { name: "收起" }));
-  expect(screen.getByText("开课准备已全部完成（7/7）")).toBeVisible();
+  expect(screen.getByText("已满足开课条件（7/7）")).toBeVisible();
 
   // Because external reviewSummary was passed, CourseOverview did NOT make a duplicate summary request
   expect(requestedUrls.some((u) => u.includes("/content-review/summary"))).toBe(false);

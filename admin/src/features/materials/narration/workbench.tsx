@@ -98,7 +98,7 @@ import {
 } from "./api";
 import { CalibrationPanel } from "./calibration-panel";
 import { JobProgressBar } from "./job-progress-bar";
-import { NarrationPageEditor } from "./page-editor";
+import { getNarrationVisibilityHint, NarrationPageEditor } from "./page-editor";
 import { NarrationPagePreview, NarrationSourceInspector } from "./page-preview";
 import {
   buildSlidePageGroups,
@@ -201,6 +201,7 @@ function FocusScriptPanel({
 
   const pageBusy = busyNow || audioLoading;
   const isAccepted = page.narration?.status === "accepted";
+  const visibilityHint = getNarrationVisibilityHint(page.narration?.status, dirty);
   const isPendingStatus = (status?: string) => status === "draft" || status === "stale";
   const nextPendingPage =
     data.pages.find(
@@ -278,8 +279,15 @@ function FocusScriptPanel({
           onChange={(e) => setDraft(e.target.value)}
           placeholder="还没有讲稿草稿，可点上方「一键梳理」或下方「重写本页」生成，也可直接输入。"
         />
-        <p className="text-[11px] text-muted-foreground">
-          接受后学生才能看到本页讲稿，并支持配音与视频收录。
+        <p
+          className={cn(
+            "text-[11px]",
+            visibilityHint.tone === "dirty"
+              ? "text-amber-700 dark:text-amber-300"
+              : "text-muted-foreground",
+          )}
+        >
+          {visibilityHint.text}
         </p>
       </div>
 
@@ -1863,6 +1871,11 @@ export function NarrationWorkbench({
     !speechStyleDirty;
   const audioUntouched = readyAudioCount === 0;
   const unvoicedAccepted = Math.max(0, acceptedCount - readyAudioCount);
+  const missingScriptCount = Math.max(0, untouchedCount || 0);
+  const partialScriptLabel =
+    missingScriptCount > 0 ? `补齐 ${missingScriptCount} 页讲稿` : "补齐讲稿";
+  const partialAudioLabel =
+    unvoicedAccepted > 0 ? `补齐 ${unvoicedAccepted} 页配音` : "补齐配音";
 
   const insertedCount = insertedSummary?.count ?? insertedPages.length;
   const insertedQuestionCount =
@@ -2366,7 +2379,7 @@ export function NarrationWorkbench({
                       </>
                     ) : (
                       <>
-                        <Sparkles /> 补充完成
+                        <Sparkles /> {partialScriptLabel}
                       </>
                     )}
                   </Button>
@@ -2448,7 +2461,7 @@ export function NarrationWorkbench({
                     </>
                   ) : (
                     <>
-                      <Mic /> 补充完成
+                      <Mic /> {partialAudioLabel}
                     </>
                   )}
                 </Button>
@@ -2940,7 +2953,7 @@ export function NarrationWorkbench({
                   ) : (
                     <>
                       <Sparkles />
-                      <span>补充完成</span>
+                      <span>{partialScriptLabel}</span>
                     </>
                   )}
                 </Button>
@@ -3020,7 +3033,7 @@ export function NarrationWorkbench({
                 ) : (
                   <>
                     <Mic />
-                    <span>补充完成</span>
+                    <span>{partialAudioLabel}</span>
                   </>
                 )}
               </Button>

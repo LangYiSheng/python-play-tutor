@@ -158,22 +158,28 @@ export function StackedDayBars({
                 render={
                   <g
                     role={interactive ? "button" : "img"}
-                    tabIndex={0}
+                    tabIndex={interactive ? 0 : undefined}
                     aria-label={`${dateLabel}：共 ${total} 条提问（阅读 ${pt.learning}、随堂 ${pt.inline}、练习 ${pt.practice}），${pt.students} 名学生`}
                     className={
                       interactive
-                        ? "group/slot cursor-pointer outline-none focus-visible:opacity-90"
-                        : "group/slot outline-none"
+                        ? "group/slot cursor-pointer outline-none"
+                        : "group/slot"
                     }
-                    onClick={() => {
-                      if (interactive && onSelectBucket) onSelectBucket(pt.start, dateTo);
-                    }}
-                    onKeyDown={(e) => {
-                      if (interactive && onSelectBucket && (e.key === "Enter" || e.key === " ")) {
-                        e.preventDefault();
-                        onSelectBucket(pt.start, dateTo);
-                      }
-                    }}
+                    onClick={
+                      interactive && onSelectBucket
+                        ? () => onSelectBucket(pt.start, dateTo)
+                        : undefined
+                    }
+                    onKeyDown={
+                      interactive && onSelectBucket
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectBucket(pt.start, dateTo);
+                            }
+                          }
+                        : undefined
+                    }
                   />
                 }
               >
@@ -184,7 +190,11 @@ export function StackedDayBars({
                   height={plotH}
                   rx={3}
                   fill="var(--muted)"
-                  className="opacity-0 transition-opacity duration-150 group-hover/slot:opacity-45 motion-reduce:transition-none"
+                  className={
+                    interactive
+                      ? "opacity-0 transition-opacity duration-150 group-hover/slot:opacity-45 group-focus-visible/slot:opacity-55 motion-reduce:transition-none"
+                      : "opacity-0 transition-opacity duration-150 group-hover/slot:opacity-45 motion-reduce:transition-none"
+                  }
                 />
                 {hPrac > 0 && (
                   <rect
@@ -240,6 +250,20 @@ export function StackedDayBars({
                   >
                     {formatShortDate(pt.start)}
                   </text>
+                )}
+                {interactive && (
+                  <rect
+                    data-slot="trend-focus-ring"
+                    x={slotX + 1}
+                    y={padTop + 1}
+                    width={Math.max(2, slotW - 2)}
+                    height={Math.max(2, plotH - 2)}
+                    rx={4}
+                    fill="none"
+                    stroke="var(--primary)"
+                    strokeWidth={2}
+                    className="pointer-events-none opacity-0 transition-opacity duration-150 group-focus-visible/slot:opacity-100 motion-reduce:transition-none"
+                  />
                 )}
               </TooltipTrigger>
               <TooltipContent>

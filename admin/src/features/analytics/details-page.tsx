@@ -1388,12 +1388,19 @@ export function TaskDetailsPage({
             >
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-48 min-w-[140px] max-w-56">章节</TableHead>
-                  <TableHead className="min-w-52 max-w-72">任务点</TableHead>
-                  <TableHead>类型 / 要求</TableHead>
-                  <TableHead>教学状态</TableHead>
-                  <TableHead className="min-w-64">班级推进（已完成 / 进行中 / 未开始）</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableHead className="w-[152px] min-w-[140px] max-w-48 px-2.5 first:pl-3.5">
+                    章节
+                  </TableHead>
+                  <TableHead className="min-w-44 max-w-64 px-2.5">任务点</TableHead>
+                  <TableHead className="px-2.5">类型 / 要求</TableHead>
+                  <TableHead className="px-2.5">教学状态</TableHead>
+                  <TableHead className="min-w-52 px-2.5">
+                    班级推进
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">
+                      （已完成 / 进行中 / 未开始）
+                    </span>
+                  </TableHead>
+                  <TableHead className="px-2 text-right last:pr-3.5">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1419,7 +1426,7 @@ export function TaskDetailsPage({
 
                   return (
                     <TableRow key={a.id}>
-                      <TableCell className="w-48 min-w-[140px] max-w-56 whitespace-normal text-muted-foreground">
+                      <TableCell className="w-[152px] min-w-[140px] max-w-48 px-2.5 first:pl-3.5 whitespace-normal text-muted-foreground">
                         <Tooltip>
                           <TooltipTrigger
                             render={
@@ -1449,7 +1456,7 @@ export function TaskDetailsPage({
                           </TooltipContent>
                         </Tooltip>
                       </TableCell>
-                      <TableCell className="max-w-72 whitespace-normal">
+                      <TableCell className="min-w-44 max-w-64 px-2.5 whitespace-normal">
                         <Tooltip>
                           <TooltipTrigger
                             render={
@@ -1476,16 +1483,18 @@ export function TaskDetailsPage({
                           </TooltipContent>
                         </Tooltip>
                       </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <TableCell className="px-2.5 whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-1">
                           <Badge variant="secondary">{taskKindLabels[a.kind] ?? a.kind}</Badge>
                           <Badge variant={role === "optional" ? "ghost" : "outline"}>
                             {roleLabel}
                           </Badge>
                         </div>
                       </TableCell>
-                      <TableCell>{availabilityBadge(availability, { withIcon: true })}</TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
+                        {availabilityBadge(availability, { withIcon: true })}
+                      </TableCell>
+                      <TableCell className="min-w-52 px-2.5 whitespace-normal">
                         {availability !== "open" ? (
                           <div className="space-y-1 text-xs text-muted-foreground">
                             <p className="font-medium text-muted-foreground">
@@ -1502,8 +1511,8 @@ export function TaskDetailsPage({
                           </div>
                         ) : (
                           <div className="space-y-1.5">
-                            <div className="flex items-baseline justify-between gap-2 text-xs">
-                              <span className="font-mono font-medium tabular-nums text-foreground">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs">
+                              <span className="font-mono font-medium whitespace-nowrap tabular-nums text-foreground">
                                 {a.completed} / {totalStudents} 人完成（{donePct}%）
                               </span>
                               <span className="text-muted-foreground">
@@ -1525,10 +1534,11 @@ export function TaskDetailsPage({
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="px-2 text-right last:pr-3.5">
                         <Button
                           variant="ghost"
                           size="sm"
+                          className="px-2"
                           onClick={() => openTaskDrawer(a.id)}
                         >
                           <Eye />
