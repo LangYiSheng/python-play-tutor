@@ -338,10 +338,10 @@ python -m pytest -q --durations=10 --basetemp .pytest-local
 
 ```powershell
 python -m pip install -r requirements.lock  # 仅准备或更新依赖时执行
-python -m mypy          # 读取 pyproject 里的 [tool.mypy]，当前只检查 app/narration
+python -m mypy          # 读取 pyproject 里的 [tool.mypy]（按 files 列表严格检查核心包与已注解模块）
 ```
 
-`[tool.mypy]` 先只对 `app/narration` 开启严格检查（`disallow_untyped_defs`、`check_untyped_defs`、`warn_return_any`），其余模块尚未注解，全量打开会淹没真问题。让某个旧模块也纳入时，把它加进 `files` 并先补齐注解，不要直接放宽全局设置。涉及该包的类型约定时执行此检查；未改依赖且环境可用时无需重新安装。
+`[tool.mypy]` 对 `files` 列表中的包与核心模块开启严格检查（`disallow_untyped_defs`、`check_untyped_defs`、`warn_return_any`），目前已覆盖 `app/narration`、`app/material_blocks`、`app/market`、`app/course_studio` 及题型、判题、测验评分、任务规则、存储交付与课程分析切片，其余旧模块仍按渐进方式迁移。让某个旧模块也纳入时，把它加进 `files` 并先补齐注解，不要直接放宽全局设置。涉及对应模块的类型约定时执行此检查；未改依赖且环境可用时无需重新安装。
 
 Windows测试进程显式使用UTF-8，避免旧夹具的默认文本读取采用系统GBK；这些设置只影响当前终端及其子进程，不修改系统语言。pytest临时目录保持在项目忽略目录内。
 
@@ -496,13 +496,15 @@ python -m app.course_packages.manifest --check 'E:/course-exchange/my-course'
 目录和依赖归属见[架构](architecture.md#模块组织与依赖边界)。整理或新增模块后执行：
 
 ```powershell
-node --test scripts/tests/module-boundaries.test.mjs
+node scripts/verify-fast.mjs  # 一键执行全部静态护栏（含下方模块边界、跨端契约、文档与世界校验）
+node --test scripts/tests/module-boundaries.test.mjs scripts/tests/check-contracts.test.mjs
 node scripts/check-modules.mjs
+node scripts/check-contracts.mjs
 python -m unittest discover -s scripts/tests -p "test_*.py"
 python scripts/check-python-imports.py
 ```
 
-模块拆分或依赖关系变化时在本机运行此检查，不使用自动流水线。Python 检查只静态读取 `backend/app`，包含函数内导入、常量动态导入、循环依赖与跨模块私有访问，不加载应用或连接数据库。边界违规阻断，行数与压行只提醒复核职责；其他验证按[基础检查](#基础检查)选择受影响模块。删除旧路径时同步真实调用、测试模拟和命令，不用兼容转发遮蔽缺漏。
+模块拆分、依赖关系或跨端契约变化时在本机运行此检查，不使用自动流水线。`check-modules.mjs` 覆盖 `backend/app`、`frontend/src`、`admin/src` 与 `shared/`；Python 检查只静态读取 `backend/app`，包含函数内导入、常量动态导入、循环依赖与跨模块私有访问，不加载应用或连接数据库。边界违规阻断，行数与压行只提醒复核职责；其他验证按[基础检查](#基础检查)选择受影响模块。删除旧路径时同步真实调用、测试模拟和命令，不用兼容转发遮蔽缺漏。
 
 ## 多资料活动升级
 
