@@ -12,6 +12,7 @@ import {
   worldTargetHint,
   type WorldTarget,
 } from "../config/worldConfig";
+import { setSheetSpriteFrame } from "./atlasRuntime";
 import { relocateChapterWorld, takeRelocation } from "./chapterTravel";
 import { findRoadWeightedPath, nearestWalkableTile } from "./townPathfinding";
 import type { WorldCallbacks, WorldSceneSurface, WorldState } from "./types";
@@ -253,7 +254,7 @@ export class WorldInteractions {
               ? 2
               : 3;
       near.sprite.anims.stop();
-      near.sprite.setFrame(dir * 3 + 1);
+      setSheetSpriteFrame(scene, near.sprite, near.npc.sprite.url, dir * 3 + 1);
       scene.save();
       callbacks.interact(near.npc.key, "npc");
       return;

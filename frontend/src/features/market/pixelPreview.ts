@@ -1,4 +1,10 @@
 import {
+  atlasSpriteCssStyle,
+  loadSharedWorldImage,
+  lookupAtlasImage,
+  type AtlasCssSpriteOptions,
+} from "../../../../shared/world/worldAtlas";
+import {
   SRW_ANIMALS,
   SRW_CHARA_FRAME,
   SRW_CHARA_KEYS,
@@ -136,23 +142,57 @@ export function resolvePetSpriteUrl(
   return withWorldAssetVersion(fallback);
 }
 
-const imageCache = new Map<string, Promise<HTMLImageElement>>();
-
-export function loadPixelImage(url: string): Promise<HTMLImageElement> {
-  const existing = imageCache.get(url);
-  if (existing) return existing;
-  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => {
-      imageCache.delete(url);
-      reject(new Error(`无法加载像素资源：${url}`));
-    };
-    img.src = url;
+export function resolveSpriteThumbStyle(
+  urlOrSheetKey: string,
+  options: AtlasCssSpriteOptions = {},
+): Record<string, string> | null {
+  return atlasSpriteCssStyle(urlOrSheetKey, {
+    assetHref: withWorldAssetVersion,
+    ...options,
   });
-  imageCache.set(url, promise);
-  return promise;
+}
+
+const croppedByAtlasImage = new WeakMap<
+  HTMLImageElement,
+  Map<string, HTMLCanvasElement>
+>();
+
+export async function loadPixelImage(
+  url: string,
+): Promise<HTMLImageElement | HTMLCanvasElement> {
+  const packed = lookupAtlasImage(url);
+  if (packed) {
+    const atlasImg = await loadSharedWorldImage(packed.canonicalUrl);
+    let crops = croppedByAtlasImage.get(atlasImg);
+    if (!crops) {
+      crops = new Map<string, HTMLCanvasElement>();
+      croppedByAtlasImage.set(atlasImg, crops);
+    }
+    const cached = crops.get(packed.canonicalUrl);
+    if (cached) return cached;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = packed.w;
+    canvas.height = packed.h;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        atlasImg,
+        packed.x,
+        packed.y,
+        packed.w,
+        packed.h,
+        0,
+        0,
+        packed.w,
+        packed.h,
+      );
+    }
+    crops.set(packed.canonicalUrl, canvas);
+    return canvas;
+  }
+  return loadSharedWorldImage(url, { assetHref: (path) => path, useAtlas: false });
 }
 
 const MAX_DYED_CANVAS_CACHE = 128;

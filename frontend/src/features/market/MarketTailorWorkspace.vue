@@ -204,9 +204,7 @@
                   <div class="outfit-thumb-stage">
                     <span
                       class="outfit-thumb-sprite"
-                      :style="{
-                        backgroundImage: `url('${resolveOutfitSpriteUrl(item.sprite_key ?? item.id, item.sprite_url)}')`,
-                      }"
+                      :style="outfitThumbStyle(item)"
                       aria-hidden="true"
                     />
                   </div>
@@ -412,6 +410,7 @@ import {
   isNeutralDye,
   loadPixelImage,
   resolveOutfitSpriteUrl,
+  resolveSpriteThumbStyle,
   type SpriteDirection,
 } from "./pixelPreview";
 
@@ -545,6 +544,15 @@ const hasUnsavedPreview = computed(() => {
     (previewTitleId.value ?? null) !== (appearance.value.title_id ?? null)
   );
 });
+
+function outfitThumbStyle(item: MarketCatalogItem): Record<string, string> {
+  const url = resolveOutfitSpriteUrl(item.sprite_key ?? item.id, item.sprite_url);
+  return (
+    resolveSpriteThumbStyle(url, { col: 1, row: 0, scale: 3 }) ?? {
+      backgroundImage: `url('${url}')`,
+    }
+  );
+}
 
 async function renderPreview() {
   const canvas = previewCanvas.value;

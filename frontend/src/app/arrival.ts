@@ -1,5 +1,8 @@
 import { ref } from "vue";
-import { withWorldAssetVersion } from "../game/config/srwAssets.config";
+import {
+  WORLD_ATLASES,
+  loadSharedWorldImage,
+} from "../../../shared/world/worldAtlas";
 export interface ArrivalCamera {
   x: number;
   y: number;
@@ -74,20 +77,20 @@ export function retryBackdrop() {
 }
 let preload: Promise<void> | undefined;
 export function preloadWorld() {
+  const preloadAtlasUrls = [
+    WORLD_ATLASES.atlases.world_props.url,
+    WORLD_ATLASES.atlases.world_characters.url,
+  ];
   return (preload ??= Promise.all([
     import("../features/WorldPage.vue"),
     import("../game/adapters/world"),
-    // Only the player appearance is fixed; course characters load from /world.
-    ...["chara_0"].map(
-      (key) =>
-        new Promise<void>((resolve, reject) => {
-          const image = new Image();
-          image.onload = () => resolve();
-          image.onerror = () => reject(new Error("角色资源加载失败，请重试"));
-          image.src = withWorldAssetVersion(
-            `/assets/pixel/sprites/super-retro-world/characters/${key}.png`,
-          );
-        }),
+    ...preloadAtlasUrls.map((url) =>
+      loadSharedWorldImage(url, { useAtlas: false }).then(
+        () => undefined,
+        () => {
+          throw new Error("角色资源加载失败，请重试");
+        },
+      ),
     ),
   ])
     .then(() => {

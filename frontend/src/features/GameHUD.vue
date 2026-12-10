@@ -31,7 +31,14 @@
             :aria-label="`松果余额 ${pineconeBalance}，查看松果获取与使用说明`"
             @click="togglePineconeCard"
           >
+            <span
+              v-if="pineconePillIconStyle"
+              class="hud-pinecone-icon"
+              :style="pineconePillIconStyle"
+              aria-hidden="true"
+            />
             <img
+              v-else
               :src="pineconeCoinUrl"
               alt=""
               width="16"
@@ -52,7 +59,13 @@
             <div class="pinecone-card-scroll">
               <div class="pinecone-card-hero">
                 <span class="pinecone-card-coin-frame" aria-hidden="true">
+                  <span
+                    v-if="pineconeCardIconStyle"
+                    class="pinecone-card-icon"
+                    :style="pineconeCardIconStyle"
+                  />
                   <img
+                    v-else
                     :src="pineconeCoinUrl"
                     alt=""
                     width="24"
@@ -324,6 +337,8 @@ import {
 import { useSession } from "../shared/session";
 import GameIcon from "../shared/GameIcon.vue";
 import { getWorldMap, isMarketMap } from "../game/config/worldConfig";
+import { withWorldAssetVersion } from "../game/config/srwAssets.config";
+import { atlasSpriteCssStyle } from "../../../shared/world/worldAtlas";
 import { getUnreadReleaseState } from "../shared/releases";
 import { useStudentPreferences } from "../shared/studentPreferences";
 import { useTutorialGuide } from "../shared/tutorialGuide";
@@ -841,7 +856,10 @@ const inCottage = computed(() => session.world?.player.map_key === "market_cotta
 const showCottageDecorShortcut = computed(
   () => inCottage.value && !props.blocked && !session.workspace,
 );
-const pineconeCoinUrl = "/assets/pixel/props/market/pinecone_coin.png";
+const PINECONE_COIN_ASSET = "/assets/pixel/props/market/pinecone_coin.png";
+const pineconeCoinUrl = withWorldAssetVersion(PINECONE_COIN_ASSET);
+const pineconePillIconStyle = atlasSpriteCssStyle(PINECONE_COIN_ASSET, { scale: 1 });
+const pineconeCardIconStyle = atlasSpriteCssStyle(PINECONE_COIN_ASSET, { scale: 1.5 });
 const marketSubLocation = computed(() => {
   const key = session.world?.player.map_key;
   if (!key || !isMarketMap(key) || key === "market_hub") return "";
@@ -1028,6 +1046,7 @@ watch(
 }
 
 .hud-pinecone-icon {
+  display: inline-block;
   width: 15px;
   height: 15px;
   flex-shrink: 0;
@@ -1121,6 +1140,7 @@ watch(
 }
 
 .pinecone-card-icon {
+  display: inline-block;
   width: 1.5rem;
   height: 1.5rem;
   image-rendering: pixelated;

@@ -6,6 +6,7 @@ import type {
 import type { Npc, Player, World } from "../../shared/types";
 import { chapterMapSignature } from "../world/chapterMapRuntime";
 import { guideChapter, relocateChapterWorld } from "../world/chapterTravel";
+import { withWorldAssetVersion } from "../config/srwAssets.config";
 import type { WorldRuntime, WorldStageContext } from "../config/worldConfig";
 import { bindWorldKeyboard } from "../world/keyboard";
 import { createTownScene, type TownScene } from "../world/scene";
@@ -83,7 +84,10 @@ export function createWorld(
     },
     sfx,
   };
-  const ambient = new Audio("/assets/pixel/bgm/track_01.mp3");
+  const ambient = new Audio(
+    withWorldAssetVersion("/assets/pixel/bgm/track_01.mp3"),
+  );
+  ambient.preload = "none";
   ambient.loop = true;
   ambient.volume = 0.15;
   let scene: TownScene | undefined;

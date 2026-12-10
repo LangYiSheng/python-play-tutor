@@ -40,6 +40,7 @@ const steps = [
   { name: 'docs-links', cmd: process.execPath, args: ['scripts/check-docs.mjs'] },
   { name: 'world-config', cmd: process.execPath, args: ['scripts/validate-world.mjs'] },
   { name: 'library-geometry', cmd: process.execPath, args: ['scripts/generate-library.mjs', '--check'] },
+  { name: 'world-atlases', cmd: python, args: ['scripts/build_world_atlases.py', '--check'] },
   { name: 'asset-audit', cmd: process.execPath, args: ['scripts/audit-assets.mjs'] },
   { name: 'version-sync', cmd: process.execPath, args: ['scripts/sync-version.mjs', '--check'] },
 ];

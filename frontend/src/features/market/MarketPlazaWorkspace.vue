@@ -500,9 +500,7 @@
                       <span
                         v-if="hasPet(card)"
                         class="photo-pet-sprite"
-                        :style="{
-                          backgroundImage: `url('${resolvePetSpriteUrl(card.appearance.pet_sprite_key ?? card.appearance.pet_id, card.pet_sprite_url ?? card.appearance.pet_sprite_url)}')`,
-                        }"
+                        :style="cardPetThumbStyle(card)"
                         :aria-label="`伴宠：${cardPetName(card) || '小动物'}`"
                       />
                     </div>
@@ -636,6 +634,7 @@ import {
   loadPixelImage,
   resolveOutfitSpriteUrl,
   resolvePetSpriteUrl,
+  resolveSpriteThumbStyle,
 } from "./pixelPreview";
 
 const props = withDefaults(
@@ -869,6 +868,18 @@ function hasPet(card: PhotoWallCard): boolean {
 
 function cardPetName(card: PhotoWallCard): string {
   return card.pet_name ?? card.appearance.pet_name ?? "";
+}
+
+function cardPetThumbStyle(card: PhotoWallCard): Record<string, string> {
+  const url = resolvePetSpriteUrl(
+    card.appearance.pet_sprite_key ?? card.appearance.pet_id,
+    card.pet_sprite_url ?? card.appearance.pet_sprite_url,
+  );
+  return (
+    resolveSpriteThumbStyle(url, { col: 1, row: 0, scale: 3 }) ?? {
+      backgroundImage: `url('${url}')`,
+    }
+  );
 }
 
 function resolveEntryDye(entry: {

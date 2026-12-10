@@ -5,6 +5,7 @@ import type Phaser from "phaser";
 import type { TownScene } from "../src/game/world/scene";
 import type { WorldState } from "../src/game/world/types";
 import { stageContextFor } from "../src/game/config/worldConfig";
+import { WORLD_ATLAS_KEYS, hasSheetSprite } from "../src/game/world/atlasRuntime";
 import { TownSfx } from "../src/game/world/townAudio";
 
 // Use the installed browser build, including its real input and scene plugins.
@@ -154,9 +155,13 @@ it("rebuilds fixed, procedural and indoor maps on one Phaser input plugin withou
     assertGone(oldObjects);
     const newSpriteUrl = "/assets/pixel/sprites/super-retro-world/characters/chara_13.png";
     state.npcs[0]!.sprite = { ...state.npcs[0]!.sprite, url: newSpriteUrl };
+    // Builtin characters are served from the packed character atlas without creating per-character textures.
+    expect(hasSheetSprite(scene, newSpriteUrl)).toBe(true);
     expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(false);
     await goTo(2, "mayor_hall");
-    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(true);
+    expect(scene.textures.exists(`world-image:${newSpriteUrl}`)).toBe(false);
+    expect(scene.activeNpcs[0]!.sprite.texture.key).toBe(WORLD_ATLAS_KEYS.world_characters);
+    expect(scene.activeNpcs[0]!.sprite.frame.name).toBe("chara_13#1");
     flush();
     expect(input._list.includes(scene.activeNpcs[0]!.sprite)).toBe(true);
     expect(input._list.includes(scene.portalMarkers[0]!.image)).toBe(true);
@@ -292,9 +297,14 @@ it("keeps indoor cottage walking animation continuous across tiles, stops cleanl
     expect(scene.portalMarkers[0]!.image.depth).toBe(1);
     expect(scene.portalMarkers[0]!.image.depth).toBeLessThan(scene.player.depth);
 
-    // Indoor walk animation uses symmetric 4-frame stride cycle.
+    // Indoor walk animation uses symmetric 4-frame stride cycle on the packed character atlas.
     const upAnim = scene.anims.get("chara_0-3");
-    expect(upAnim?.frames.map((f) => Number(f.frame.name))).toEqual([9, 10, 11, 10]);
+    expect(upAnim?.frames.map((f) => f.frame.name)).toEqual([
+      "chara_0#9",
+      "chara_0#10",
+      "chara_0#11",
+      "chara_0#10",
+    ]);
 
     // Continuous multi-tile walk must NOT snap back to standing frame between tiles.
     // Advance Date.now alongside game.headlessStep so Phaser's TweenManager and AnimationState both step deterministically.
@@ -306,7 +316,7 @@ it("keeps indoor cottage walking animation continuous across tiles, stops cleanl
     };
 
     const setFrameSpy = vi.spyOn(scene.player, "setFrame");
-    const observedFrames = new Set<number>();
+    const observedFrames = new Set<string>();
     state.pressed.add("w");
     stepLoop(16);
     expect(scene.tileY).toBe(5);
@@ -317,22 +327,22 @@ it("keeps indoor cottage walking animation continuous across tiles, stops cleanl
     // Advance across two full 96ms sprint tiles (y=6 -> 5 -> 4 -> 3) and verify stride frames progress smoothly.
     for (let i = 0; i < 16; i += 1) {
       stepLoop(16);
-      observedFrames.add(Number(scene.player.frame.name));
+      observedFrames.add(String(scene.player.frame.name));
     }
     expect(scene.tileY).toBe(3);
     expect(scene.player.anims.isPlaying).toBe(true);
     expect(setFrameSpy).not.toHaveBeenCalled();
-    expect([...observedFrames].sort((a, b) => a - b)).toEqual([9, 10, 11]);
+    expect([...observedFrames].sort()).toEqual(["chara_0#10", "chara_0#11", "chara_0#9"]);
 
     // Let y=3 step finish and keep holding "w" against blocked north wall y=2:
-    // animation must stop cleanly, reset timeScale, and settle onto standing frame 10.
+    // animation must stop cleanly, reset timeScale, and settle onto standing frame chara_0#10.
     for (let i = 0; i < 10; i += 1) {
       stepLoop(16);
     }
     expect(scene.tileY).toBe(3);
     expect(scene.player.anims.isPlaying).toBe(false);
     expect(scene.player.anims.timeScale).toBe(1);
-    expect(setFrameSpy).toHaveBeenLastCalledWith(10);
+    expect(setFrameSpy).toHaveBeenLastCalledWith("chara_0#10");
 
     // Walk south once then pause: animation must stop and reset timeScale + standing frame.
     state.pressed.clear();
@@ -346,7 +356,7 @@ it("keeps indoor cottage walking animation continuous across tiles, stops cleanl
     stepLoop(16);
     expect(scene.player.anims.isPlaying).toBe(false);
     expect(scene.player.anims.timeScale).toBe(1);
-    expect(setFrameSpy).toHaveBeenLastCalledWith(1);
+    expect(setFrameSpy).toHaveBeenLastCalledWith("chara_0#1");
   } finally {
     game.destroy(true);
     game.headlessStep(0, 0);

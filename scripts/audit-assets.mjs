@@ -111,6 +111,41 @@ for (const rel of [
   paths.add(rel);
 }
 
+const worldAtlasesPath = path.join(root, 'shared/world/worldAtlases.json');
+if (!fs.existsSync(worldAtlasesPath)) {
+  throw new Error('Missing shared/world/worldAtlases.json');
+}
+const worldAtlases = JSON.parse(fs.readFileSync(worldAtlasesPath, 'utf8'));
+const atlasDims = new Map();
+for (const [atlasId, info] of Object.entries(worldAtlases.atlases ?? {})) {
+  const rel = String(info.url ?? '').replace(/^\//, '');
+  paths.add(rel);
+  const full = path.join(publicDir, rel);
+  if (fs.existsSync(full)) {
+    const png = fs.readFileSync(full);
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    if (width !== info.width || height !== info.height) {
+      throw new Error(`Atlas dimensions mismatch for ${atlasId}: file=${width}x${height}, manifest=${info.width}x${info.height}`);
+    }
+    atlasDims.set(atlasId, { width, height });
+  }
+}
+for (const [url, rect] of Object.entries(worldAtlases.images ?? {})) {
+  const dim = atlasDims.get(rect.atlas);
+  if (!dim) throw new Error(`Unknown atlas "${rect.atlas}" for image ${url}`);
+  if (rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 || rect.x + rect.w > dim.width || rect.y + rect.h > dim.height) {
+    throw new Error(`Atlas frame out of bounds for ${url}`);
+  }
+}
+for (const [sheetKey, rect] of Object.entries(worldAtlases.sheets ?? {})) {
+  const dim = atlasDims.get(rect.atlas);
+  if (!dim) throw new Error(`Unknown atlas "${rect.atlas}" for sheet ${sheetKey}`);
+  if (rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 || rect.x + rect.w > dim.width || rect.y + rect.h > dim.height) {
+    throw new Error(`Atlas sheet out of bounds for ${sheetKey}`);
+  }
+}
+
 const missing = [...paths].filter((p) => !fs.existsSync(path.join(publicDir, p)));
 if (missing.length) {
   console.error(missing.join('\n'));

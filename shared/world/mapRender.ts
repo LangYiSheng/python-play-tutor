@@ -5,6 +5,13 @@ import {
   SRW_TILESET_URL,
   withWorldAssetVersion,
 } from "./srwAssets.config";
+import {
+  clearSharedWorldImageCache,
+  getSharedWorldImageCacheEpoch,
+  loadSharedWorldImagesBounded,
+  resolveSharedDrawable,
+  type ResolvedDrawableRect,
+} from "./worldAtlas";
 import definition from "./world.json";
 
 export interface WorldBounds { x: number; y: number; width: number; height: number }
@@ -119,24 +126,63 @@ export function drawTileLayers(context: CanvasRenderingContext2D, map: RenderMap
     context.save();
     context.globalAlpha *= layer.opacity;
     layer.data.forEach((gid, index) => {
-      const source = tileSource(map, gid), image = source && images.get(source.imageUrl);
-      if (!source || !image) return;
+      const source = tileSource(map, gid);
+      if (!source) return;
+      const drawable = resolveSharedDrawable(
+        source.imageUrl,
+        images as ReadonlyMap<string, HTMLImageElement>,
+      );
+      if (!drawable) return;
       const x = layer.x + index % layer.width * map.tileWidth, y = layer.y + Math.floor(index / layer.width) * map.tileHeight;
       context.save();
       context.translate(x + map.tileWidth / 2, y + map.tileHeight / 2);
       if (source.diagonal) context.transform(0, 1, 1, 0, 0, 0);
       context.scale(source.flipX ? -1 : 1, source.flipY ? -1 : 1);
       const frame = source.frame;
-      context.drawImage(image, frame.x, frame.y, frame.width, frame.height, -map.tileWidth / 2, -map.tileHeight / 2, map.tileWidth, map.tileHeight);
+      context.drawImage(
+        drawable.image,
+        drawable.x + frame.x,
+        drawable.y + frame.y,
+        frame.width,
+        frame.height,
+        -map.tileWidth / 2,
+        -map.tileHeight / 2,
+        map.tileWidth,
+        map.tileHeight,
+      );
       context.restore();
     });
     context.restore();
   }
 }
 
-export function drawRenderProp(context: CanvasRenderingContext2D, prop: RenderProp, image: HTMLImageElement) {
-  const frame = prop.frame ?? { x: 0, y: 0, width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
-  context.drawImage(image, frame.x, frame.y, frame.width, frame.height, prop.x - frame.width / 2, prop.y - frame.height, frame.width, frame.height);
+export function drawRenderProp(
+  context: CanvasRenderingContext2D,
+  prop: RenderProp,
+  source: HTMLImageElement | ResolvedDrawableRect,
+) {
+  const isRect =
+    typeof source === "object" &&
+    source !== null &&
+    "image" in source &&
+    "packed" in source;
+  const image = isRect ? source.image : source;
+  const offsetX = isRect ? source.x : 0;
+  const offsetY = isRect ? source.y : 0;
+  const baseWidth = isRect ? source.w : (image.naturalWidth || image.width);
+  const baseHeight = isRect ? source.h : (image.naturalHeight || image.height);
+  const frame = prop.frame ?? { x: 0, y: 0, width: baseWidth, height: baseHeight };
+  context.drawImage(
+    image,
+    offsetX + frame.x,
+    offsetY + frame.y,
+    frame.width,
+    frame.height,
+    prop.x - frame.width / 2,
+    prop.y - frame.height,
+    frame.width,
+    frame.height,
+  );
 }
 
 export function mapPreviewLayout(mapKey: string, width: number, height: number, previewBounds?: WorldBounds) {
@@ -147,13 +193,10 @@ export function mapPreviewLayout(mapKey: string, width: number, height: number, 
 }
 
 const MAX_PARSED_MAP_CACHE = 8;
-const MAX_TEXTURE_CACHE = 160;
 const MAX_PREVIEW_BITMAP_CACHE = 8;
 
 const parsedMapCache = new Map<string, RenderMap>();
 const inFlightMaps = new Map<string, Promise<RenderMap>>();
-const decodedTextureCache = new Map<string, HTMLImageElement>();
-const inFlightTextures = new Map<string, Promise<HTMLImageElement>>();
 const previewBitmapCache = new Map<string, HTMLCanvasElement>();
 
 function getLru<K, V>(cache: Map<K, V>, key: K): V | undefined {
@@ -189,8 +232,7 @@ export function clearMapPreviewCache() {
   previewCacheEpoch += 1;
   parsedMapCache.clear();
   inFlightMaps.clear();
-  decodedTextureCache.clear();
-  inFlightTextures.clear();
+  clearSharedWorldImageCache();
   for (const bitmap of previewBitmapCache.values()) {
     bitmap.width = 0;
     bitmap.height = 0;
@@ -219,58 +261,6 @@ function racePreviewAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise
       },
     );
   });
-}
-
-function loadRawPreviewImage(
-  url: string,
-  callerEpoch = previewCacheEpoch,
-): Promise<HTMLImageElement> {
-  if (callerEpoch === previewCacheEpoch) {
-    const cached = getLru(decodedTextureCache, url);
-    if (cached) return Promise.resolve(cached);
-    const existing = inFlightTextures.get(url);
-    if (existing) return existing;
-  }
-  const requestEpoch = callerEpoch;
-  let settleResolve!: (img: HTMLImageElement) => void;
-  let settleReject!: (err: Error) => void;
-  const pending = new Promise<HTMLImageElement>((resolve, reject) => {
-    settleResolve = resolve;
-    settleReject = reject;
-  });
-  if (requestEpoch === previewCacheEpoch) {
-    inFlightTextures.set(url, pending);
-  }
-  const image = new Image();
-  image.onload = () => {
-    image.onload = null;
-    image.onerror = null;
-    if (inFlightTextures.get(url) === pending) {
-      inFlightTextures.delete(url);
-    }
-    if (requestEpoch === previewCacheEpoch) {
-      setLru(decodedTextureCache, url, image, MAX_TEXTURE_CACHE);
-    }
-    settleResolve(image);
-  };
-  image.onerror = () => {
-    image.onload = null;
-    image.onerror = null;
-    if (inFlightTextures.get(url) === pending) {
-      inFlightTextures.delete(url);
-    }
-    settleReject(new Error("地图预览素材加载失败。"));
-  };
-  image.src = url;
-  return pending;
-}
-
-function loadPreviewImage(
-  url: string,
-  signal?: AbortSignal,
-  callerEpoch = previewCacheEpoch,
-): Promise<HTMLImageElement> {
-  return racePreviewAbort(loadRawPreviewImage(url, callerEpoch), signal);
 }
 
 function loadParsedPreviewMap(
@@ -321,35 +311,13 @@ function renderMapToContext(
   context.imageSmoothingEnabled = false;
   drawTileLayers(context, map, images);
   for (const prop of [...map.props].sort((a, b) => a.depth - b.depth)) {
-    const image = images.get(prop.textureUrl);
-    if (image) drawRenderProp(context, prop, image);
+    const drawable = resolveSharedDrawable(prop.textureUrl, images);
+    if (drawable) drawRenderProp(context, prop, drawable);
   }
   context.restore();
 }
 
 const MAX_CONCURRENT_PREVIEW_IMAGE_LOADS = 6;
-
-async function loadPreviewImagesBounded(
-  urls: readonly string[],
-  assetHref: (path: string) => string,
-  signal: AbortSignal | undefined,
-  callerEpoch: number,
-): Promise<Map<string, HTMLImageElement>> {
-  const images = new Map<string, HTMLImageElement>();
-  if (!urls.length) return images;
-  let nextIndex = 0;
-  const workerCount = Math.min(MAX_CONCURRENT_PREVIEW_IMAGE_LOADS, urls.length);
-  const runWorker = async () => {
-    while (nextIndex < urls.length) {
-      if (signal?.aborted) throw mapPreviewAbortError();
-      const url = urls[nextIndex++]!;
-      const img = await loadPreviewImage(assetHref(url), signal, callerEpoch);
-      images.set(url, img);
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return images;
-}
 
 export async function paintMapPreview(
   canvas: HTMLCanvasElement,
@@ -363,6 +331,7 @@ export async function paintMapPreview(
   if (!config.asset) throw new Error("此地图尚未配置真实素材。");
   if (signal?.aborted) throw mapPreviewAbortError();
   const requestEpoch = previewCacheEpoch;
+  const imageEpoch = getSharedWorldImageCacheEpoch();
   const layout = mapPreviewLayout(mapKey, canvas.width, canvas.height, previewBounds);
   const bounds = layout.bounds;
   const previewKey = `${assetHref(config.asset)}|${assetHref("/assets/pixel/_probe.png")}|${canvas.width}x${canvas.height}|${bounds.x},${bounds.y},${bounds.width},${bounds.height}|${background}`;
@@ -382,12 +351,12 @@ export async function paintMapPreview(
   }
 
   const map = await loadParsedPreviewMap(config.asset, assetHref, signal);
-  const images = await loadPreviewImagesBounded(
-    mapTextureUrls(map),
+  const images = await loadSharedWorldImagesBounded(mapTextureUrls(map), {
     assetHref,
     signal,
-    requestEpoch,
-  );
+    concurrency: MAX_CONCURRENT_PREVIEW_IMAGE_LOADS,
+    cacheEpoch: imageEpoch,
+  });
   if (signal?.aborted) return;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法显示地图预览。");

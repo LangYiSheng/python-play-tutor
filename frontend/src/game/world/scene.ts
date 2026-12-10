@@ -22,7 +22,12 @@ import {
   ensureTownHubAssets,
   preloadWorld,
   queueCharacterSprites,
+  scheduleWorldIdlePrewarm,
 } from "./assets";
+import {
+  ensureAllLoadedWorldAtlasFrames,
+  setSheetSpriteFrame,
+} from "./atlasRuntime";
 import { getOrBuildChapterMapBundle } from "./chapterMapRuntime";
 import type { CottageDecorController } from "./cottageDecor";
 import { puffDust, showClickRipple, updateEffects } from "./effects";
@@ -212,6 +217,7 @@ export function createTownScene(
     }
 
     create() {
+      ensureAllLoadedWorldAtlasFrames(this);
       // Phaser 3.87 processes removals before insertions. An interactive object
       // created and destroyed between frames must not be inserted afterwards.
       const input = this.input as Phaser.Input.InputPlugin & {
@@ -309,10 +315,17 @@ export function createTownScene(
           map: this.mapKey,
         });
         this.emitLabels(true);
+        scheduleWorldIdlePrewarm(this, state);
       });
     }
 
+    private setPlayerFrame(frameIndex: number) {
+      const texKey = this.playerVisuals?.textureKey ?? "chara_0";
+      setSheetSpriteFrame(this, this.player, texKey, frameIndex);
+    }
+
     build() {
+      ensureAllLoadedWorldAtlasFrames(this);
       this.labelAnchorEpoch += 1;
       this.lastLabelEpoch = -1;
       this.lastLabelNpcCoords.length = 0;
@@ -609,7 +622,7 @@ export function createTownScene(
         }
         this.player.anims.timeScale = 1;
         this.player.anims.stop();
-        this.player.setFrame(row * 3 + 1);
+        this.setPlayerFrame(row * 3 + 1);
         this.playerVisuals?.resetTrail();
         this.cameras.main.centerOn(this.player.x, this.player.y - 10);
         callbacks.mapPosition?.(this.mapPosition());
@@ -926,7 +939,7 @@ export function createTownScene(
           : item.baseRow;
         if (row !== item.lastRow) {
           item.lastRow = row;
-          item.sprite.setFrame(row * 3 + 1);
+          setSheetSpriteFrame(this, item.sprite, item.npc.sprite.url, row * 3 + 1);
         }
       }
     }
@@ -976,7 +989,7 @@ export function createTownScene(
         this.player.anims.timeScale = 1;
         this.player.anims.stop();
         const row = DIRECTION_ROWS[this.direction] ?? 0;
-        this.player.setFrame(row * 3 + 1);
+        this.setPlayerFrame(row * 3 + 1);
         return;
       }
       if (this.busy || this.transitioning) return;
@@ -1003,7 +1016,7 @@ export function createTownScene(
         this.player.anims.timeScale = 1;
         this.player.anims.stop();
         const row = DIRECTION_ROWS[this.direction] ?? 0;
-        this.player.setFrame(row * 3 + 1);
+        this.setPlayerFrame(row * 3 + 1);
         if (this.pendingTarget) {
           const target = this.pendingTarget;
           this.pendingTarget = null;
@@ -1019,7 +1032,7 @@ export function createTownScene(
       if (this.blocked(this.tileX + dx, this.tileY + dy)) {
         this.player.anims.timeScale = 1;
         this.player.anims.stop();
-        this.player.setFrame(row * 3 + 1);
+        this.setPlayerFrame(row * 3 + 1);
         return;
       }
       this.tileX += dx;

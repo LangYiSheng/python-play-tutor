@@ -1,4 +1,5 @@
 import type Phaser from "phaser";
+import { lookupAtlasSheet } from "../../../../shared/world/worldAtlas";
 import { applyDyePixels, isNeutralDyeSpec } from "../../shared/dyePixels";
 import type { MarketAppearance } from "../../shared/marketTypes";
 import {
@@ -8,6 +9,11 @@ import {
   withWorldAssetVersion,
 } from "../config/srwAssets.config";
 import { fromWorldCanvas } from "../pointerBoundary";
+import {
+  hasSheetSprite,
+  queueWorldAtlas,
+  resolveSheetSprite,
+} from "./atlasRuntime";
 import {
   pickPetCelebrationLine,
   pickPetEntryLine,
@@ -171,18 +177,17 @@ export function ensureCharacterWalkAnims(
   scene: Phaser.Scene,
   texKey: string,
 ): void {
-  if (!scene.textures.exists(texKey)) return;
+  const ref = resolveSheetSprite(scene, texKey);
+  if (!ref) return;
   for (let row = 0; row < 4; row += 1) {
     const outdoorKey = `${texKey}_walk_${row}`;
     if (!scene.anims.exists(outdoorKey)) {
       scene.anims.create({
         key: outdoorKey,
-        frames: [
-          { key: texKey, frame: row * 3 + 0 },
-          { key: texKey, frame: row * 3 + 1 },
-          { key: texKey, frame: row * 3 + 2 },
-          { key: texKey, frame: row * 3 + 1 },
-        ],
+        frames: [0, 1, 2, 1].map((col) => ({
+          key: ref.key,
+          frame: ref.frameOf(row * 3 + col),
+        })),
         frameRate: 8,
         repeat: -1,
       });
@@ -191,12 +196,10 @@ export function ensureCharacterWalkAnims(
     if (!scene.anims.exists(indoorKey)) {
       scene.anims.create({
         key: indoorKey,
-        frames: [
-          { key: texKey, frame: row * 3 + 0 },
-          { key: texKey, frame: row * 3 + 1 },
-          { key: texKey, frame: row * 3 + 2 },
-          { key: texKey, frame: row * 3 + 1 },
-        ],
+        frames: [0, 1, 2, 1].map((col) => ({
+          key: ref.key,
+          frame: ref.frameOf(row * 3 + col),
+        })),
         frameRate: 8,
         repeat: -1,
       });
@@ -205,19 +208,18 @@ export function ensureCharacterWalkAnims(
 }
 
 export function ensurePetMoveAnims(scene: Phaser.Scene, petKey: string): void {
-  if (!scene.textures.exists(petKey)) return;
+  const ref = resolveSheetSprite(scene, petKey);
+  if (!ref) return;
   const frameRate = petKey.startsWith("bird") ? 10 : 7;
   for (let row = 0; row < 4; row += 1) {
     const key = `${petKey}_pet_move_${row}`;
     if (!scene.anims.exists(key)) {
       scene.anims.create({
         key,
-        frames: [
-          { key: petKey, frame: row * 3 + 0 },
-          { key: petKey, frame: row * 3 + 1 },
-          { key: petKey, frame: row * 3 + 2 },
-          { key: petKey, frame: row * 3 + 1 },
-        ],
+        frames: [0, 1, 2, 1].map((col) => ({
+          key: ref.key,
+          frame: ref.frameOf(row * 3 + col),
+        })),
         frameRate,
         repeat: -1,
       });
@@ -235,10 +237,11 @@ export function resolvePlayerTextureKey(
   raw?: MarketAppearance | null,
 ): string {
   const resolved = resolveAppearanceData(raw);
-  const baseKey = scene.textures.exists(resolved.baseSpriteKey)
+  const baseKey = hasSheetSprite(scene, resolved.baseSpriteKey)
     ? resolved.baseSpriteKey
     : "chara_0";
-  if (!scene.textures.exists(baseKey)) return "chara_0";
+  const baseRef = resolveSheetSprite(scene, baseKey);
+  if (!baseRef) return "chara_0";
 
   const isOriginal =
     !resolved.dyeId ||
@@ -255,8 +258,8 @@ export function resolvePlayerTextureKey(
 
   const dyedKey = `dyed_${baseKey}_${resolved.dyeId}`;
   if (!scene.textures.exists(dyedKey)) {
-    const sourceTex = scene.textures.get(baseKey);
-    const sourceImg = sourceTex.getSourceImage() as
+    const sourceTex = scene.textures.get(baseRef.key);
+    const sourceImg = sourceTex?.getSourceImage?.() as
       | HTMLImageElement
       | HTMLCanvasElement
       | null;
@@ -264,8 +267,10 @@ export function resolvePlayerTextureKey(
       ensureCharacterWalkAnims(scene, baseKey);
       return baseKey;
     }
-    const width = sourceImg.width || 48;
-    const height = sourceImg.height || 80;
+    const sx = baseRef.sheet ? baseRef.sheet.x : 0;
+    const sy = baseRef.sheet ? baseRef.sheet.y : 0;
+    const width = baseRef.sheet ? baseRef.sheet.w : sourceImg.width || 48;
+    const height = baseRef.sheet ? baseRef.sheet.h : sourceImg.height || 80;
     const canvasTex = scene.textures.createCanvas(dyedKey, width, height);
     if (!canvasTex) {
       ensureCharacterWalkAnims(scene, baseKey);
@@ -274,7 +279,7 @@ export function resolvePlayerTextureKey(
     const ctx = canvasTex.getContext();
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(sourceImg, 0, 0);
+    ctx.drawImage(sourceImg, sx, sy, width, height, 0, 0, width, height);
     const imageData = ctx.getImageData(0, 0, width, height);
     applyDyePixels(imageData.data, {
       hue: resolved.dyeHue,
@@ -282,12 +287,14 @@ export function resolvePlayerTextureKey(
       light: resolved.dyeLight,
     });
     ctx.putImageData(imageData, 0, 0);
-    const cols = Math.max(1, Math.floor(width / 16));
-    const rows = Math.max(1, Math.floor(height / 20));
+    const fw = baseRef.sheet?.fw ?? 16;
+    const fh = baseRef.sheet?.fh ?? 20;
+    const cols = Math.max(1, Math.floor(width / fw));
+    const rows = Math.max(1, Math.floor(height / fh));
     let idx = 0;
     for (let row = 0; row < rows; row += 1) {
       for (let col = 0; col < cols; col += 1) {
-        canvasTex.add(idx, 0, col * 16, row * 20, 16, 20);
+        canvasTex.add(idx, 0, col * fw, row * fh, fw, fh);
         idx += 1;
       }
     }
@@ -306,6 +313,7 @@ export class PlayerVisualsController {
   private petShadow: Phaser.GameObjects.Ellipse | null = null;
   private petRow = 0;
   private petKey: string | null = null;
+  private petFrameOf: ((idx: number) => string | number) | null = null;
   private petBaseX = 0;
   private petBaseY = 0;
   private hopElapsedMs = 0;
@@ -353,15 +361,20 @@ export class PlayerVisualsController {
     initial = false,
   ): void {
     this.resolved = resolveAppearanceData(appearance);
+    const prevTexKey = this.currentTexKey;
     const nextTex = resolvePlayerTextureKey(this.scene, appearance);
     this.currentTexKey = nextTex;
 
     const player = this.scene.player;
-    if (player && player.scene) {
+    const playerRef = resolveSheetSprite(this.scene, nextTex);
+    if (player && player.scene && playerRef) {
       const row = DIR_ROWS[this.scene.direction] ?? 0;
+      const standFrame = playerRef.frameOf(row * 3 + 1);
       const wasPlaying = player.anims?.isPlaying ?? false;
-      if (player.texture.key !== nextTex) {
-        player.setTexture(nextTex, row * 3 + 1);
+      if (player.texture.key !== playerRef.key) {
+        player.setTexture(playerRef.key, standFrame);
+      } else if (!wasPlaying && (prevTexKey !== nextTex || initial)) {
+        player.setFrame(standFrame);
       }
       if (wasPlaying) {
         const animKey = this.indoor
@@ -370,8 +383,6 @@ export class PlayerVisualsController {
         if (this.scene.anims.exists(animKey)) {
           player.play(animKey, true);
         }
-      } else if (initial) {
-        player.setFrame(row * 3 + 1);
       }
     }
 
@@ -386,7 +397,7 @@ export class PlayerVisualsController {
     const needBase =
       Boolean(baseKey) &&
       SRW_CHARA_KEYS.includes(baseKey) &&
-      !this.scene.textures.exists(baseKey);
+      !hasSheetSprite(this.scene, baseKey);
     const petSpec = petKey
       ? (
           SRW_ANIMALS as Readonly<
@@ -394,35 +405,45 @@ export class PlayerVisualsController {
           >
         )[petKey]
       : undefined;
-    const needPet = Boolean(petKey && petSpec && !this.scene.textures.exists(petKey));
+    const needPet = Boolean(petKey && petSpec && !hasSheetSprite(this.scene, petKey));
     if (!needBase && !needPet) return;
 
     const queuedSet = this.scene.queuedTextures;
     let queued = false;
     if (needBase && !this.pendingTextureRetryKeys.has(baseKey)) {
-      const token = `chara:${baseKey}`;
-      if (!queuedSet?.has(token)) {
-        queuedSet?.add(token);
-        this.scene.load.spritesheet(
-          baseKey,
-          withWorldAssetVersion(
-            `/assets/pixel/sprites/super-retro-world/characters/${baseKey}.png`,
-          ),
-          SRW_CHARA_FRAME,
-        );
-        queued = true;
+      const packed = lookupAtlasSheet(baseKey);
+      if (packed) {
+        if (queueWorldAtlas(this.scene, packed.atlas)) queued = true;
+      } else {
+        const token = `chara:${baseKey}`;
+        if (!queuedSet?.has(token)) {
+          queuedSet?.add(token);
+          this.scene.load.spritesheet(
+            baseKey,
+            withWorldAssetVersion(
+              `/assets/pixel/sprites/super-retro-world/characters/${baseKey}.png`,
+            ),
+            SRW_CHARA_FRAME,
+          );
+          queued = true;
+        }
       }
       this.pendingTextureRetryKeys.add(baseKey);
     }
     if (needPet && petKey && petSpec && !this.pendingTextureRetryKeys.has(petKey)) {
-      const token = `shared:${petKey}`;
-      if (!queuedSet?.has(token)) {
-        queuedSet?.add(token);
-        this.scene.load.spritesheet(petKey, withWorldAssetVersion(petSpec.url), {
-          frameWidth: petSpec.frameWidth,
-          frameHeight: petSpec.frameHeight,
-        });
-        queued = true;
+      const packed = lookupAtlasSheet(petKey);
+      if (packed) {
+        if (queueWorldAtlas(this.scene, packed.atlas)) queued = true;
+      } else {
+        const token = `shared:${petKey}`;
+        if (!queuedSet?.has(token)) {
+          queuedSet?.add(token);
+          this.scene.load.spritesheet(petKey, withWorldAssetVersion(petSpec.url), {
+            frameWidth: petSpec.frameWidth,
+            frameHeight: petSpec.frameHeight,
+          });
+          queued = true;
+        }
       }
       this.pendingTextureRetryKeys.add(petKey);
     }
@@ -433,8 +454,8 @@ export class PlayerVisualsController {
         if (this.destroyed || this.state.destroyed) return;
         const latest = resolveAppearanceData(this.state.appearance);
         if (
-          (latest.baseSpriteKey && this.scene.textures.exists(latest.baseSpriteKey)) ||
-          (latest.petSpriteKey && this.scene.textures.exists(latest.petSpriteKey))
+          (latest.baseSpriteKey && hasSheetSprite(this.scene, latest.baseSpriteKey)) ||
+          (latest.petSpriteKey && hasSheetSprite(this.scene, latest.petSpriteKey))
         ) {
           this.applyAppearance(this.state.appearance);
         }
@@ -470,7 +491,9 @@ export class PlayerVisualsController {
       this.lastPlayerY = player.y;
       this.petSprite.setPosition(startX, startY);
       this.petSprite.anims.stop();
-      this.petSprite.setFrame(row * 3 + 1);
+      this.petSprite.setFrame(
+        this.petFrameOf ? this.petFrameOf(row * 3 + 1) : row * 3 + 1,
+      );
       this.syncPetDepth();
     }
   }
@@ -491,12 +514,18 @@ export class PlayerVisualsController {
 
   private rebuildPet(): void {
     const nextKey = this.resolved.petSpriteKey;
-    if (!nextKey || !this.scene.textures.exists(nextKey)) {
+    const petRef = nextKey ? resolveSheetSprite(this.scene, nextKey) : null;
+    if (!nextKey || !petRef) {
       this.destroyPet();
       return;
     }
     ensurePetMoveAnims(this.scene, nextKey);
-    if (this.petSprite && this.petSprite.scene && this.petKey === nextKey) {
+    if (
+      this.petSprite &&
+      this.petSprite.scene &&
+      this.petKey === nextKey &&
+      this.petSprite.texture?.key === petRef.key
+    ) {
       return;
     }
 
@@ -511,6 +540,7 @@ export class PlayerVisualsController {
     const row = DIR_ROWS[this.scene.direction] ?? 0;
 
     this.petKey = nextKey;
+    this.petFrameOf = petRef.frameOf;
     this.petRow = row;
     this.petBaseX = x;
     this.petBaseY = y;
@@ -520,7 +550,7 @@ export class PlayerVisualsController {
       .ellipse(x, y - 1, 9, 3, 0x1e3025, 0.22)
       .setDepth(0);
     this.petSprite = this.scene.add
-      .sprite(x, y, nextKey, row * 3 + 1)
+      .sprite(x, y, petRef.key, petRef.frameOf(row * 3 + 1))
       .setOrigin(0.5, 1)
       .setDepth(0);
     this.petSprite.setAlpha(this.dimAlpha);
@@ -706,11 +736,15 @@ export class PlayerVisualsController {
         this.petSprite.play(animKey, true);
       } else {
         this.petSprite.anims.stop();
-        this.petSprite.setFrame(row * 3 + 1);
+        this.petSprite.setFrame(
+          this.petFrameOf ? this.petFrameOf(row * 3 + 1) : row * 3 + 1,
+        );
       }
     } else {
       this.petSprite.anims.stop();
-      this.petSprite.setFrame(this.petRow * 3 + 1);
+      this.petSprite.setFrame(
+        this.petFrameOf ? this.petFrameOf(this.petRow * 3 + 1) : this.petRow * 3 + 1,
+      );
     }
 
     const hopOffset = this.currentHopOffset(delta);
@@ -795,6 +829,7 @@ export class PlayerVisualsController {
     this.petSprite = null;
     this.petShadow = null;
     this.petKey = null;
+    this.petFrameOf = null;
   }
 
   destroy(): void {

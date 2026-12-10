@@ -3,6 +3,13 @@ import {
   withWorldAssetVersion,
 } from "../srwAssets.config";
 import {
+  clearSharedWorldImageCache,
+  loadSharedWorldImage,
+  loadSharedWorldImagesBounded,
+  resolveSharedDrawable,
+  type ResolvedDrawableRect,
+} from "../worldAtlas";
+import {
   collectDoubleLampProps,
   computeShadowCutouts,
   isDoubleHeadedLamp,
@@ -42,10 +49,8 @@ const manifestCache = new Map<string, AtlasManifestLike>();
 const inFlightManifests = new Map<string, Promise<AtlasManifestLike>>();
 const fixedHubCache = new Map<string, FixedTownHubPreviewData>();
 const inFlightFixedHub = new Map<string, Promise<FixedTownHubPreviewData>>();
-const imageCache = new Map<string, HTMLImageElement>();
-const inFlightImages = new Map<string, Promise<HTMLImageElement>>();
 
-const MAX_IMAGE_CACHE = 220;
+const MAX_PREVIEW_CONCURRENCY = 6;
 
 function createAbortError(): DOMException {
   return new DOMException("章节地图预览已取消", "AbortError");
@@ -70,23 +75,12 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
-function touchImageLru(key: string, image: HTMLImageElement) {
-  if (imageCache.has(key)) imageCache.delete(key);
-  imageCache.set(key, image);
-  while (imageCache.size > MAX_IMAGE_CACHE) {
-    const oldest = imageCache.keys().next().value;
-    if (oldest === undefined) break;
-    imageCache.delete(oldest);
-  }
-}
-
 export function clearChapterPreviewCache() {
   manifestCache.clear();
   inFlightManifests.clear();
   fixedHubCache.clear();
   inFlightFixedHub.clear();
-  imageCache.clear();
-  inFlightImages.clear();
+  clearSharedWorldImageCache();
 }
 
 export function loadChapterAtlasManifest(
@@ -147,41 +141,15 @@ export function loadFixedTownHubPreviewData(
   return raceAbort(pending, signal);
 }
 
-function loadRawImage(url: string): Promise<HTMLImageElement> {
-  const cached = imageCache.get(url);
-  if (cached) {
-    touchImageLru(url, cached);
-    return Promise.resolve(cached);
-  }
-  const existing = inFlightImages.get(url);
-  if (existing) return existing;
-
-  const task = new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      img.onload = null;
-      img.onerror = null;
-      if (inFlightImages.get(url) === task) inFlightImages.delete(url);
-      touchImageLru(url, img);
-      resolve(img);
-    };
-    img.onerror = () => {
-      img.onload = null;
-      img.onerror = null;
-      if (inFlightImages.get(url) === task) inFlightImages.delete(url);
-      reject(new Error(`地图预览素材加载失败：${url}`));
-    };
-    img.src = url;
-  });
-  inFlightImages.set(url, task);
-  return task;
-}
-
 export function loadChapterPreviewImage(
   url: string,
   signal?: AbortSignal,
 ): Promise<HTMLImageElement> {
-  return raceAbort(loadRawImage(url), signal);
+  return loadSharedWorldImage(url, {
+    assetHref: (path) => path,
+    signal,
+    useAtlas: false,
+  });
 }
 
 /**
@@ -366,33 +334,30 @@ export async function renderChapterMapPreview(
     bounds.x < 0 || bounds.y < 0 || bounds.x + bounds.width > W || bounds.y + bounds.height > H;
 
   const { required, optional } = collectPreviewUrls(townMeta, manifest, includeSurround);
-  const images = new Map<string, HTMLImageElement>();
-
-  await Promise.all([
-    ...required.map(async (rawUrl) => {
-      const img = await loadChapterPreviewImage(assetHref(rawUrl), signal);
-      images.set(rawUrl, img);
-    }),
-    ...optional.map(async (rawUrl) => {
-      try {
-        const img = await loadChapterPreviewImage(assetHref(rawUrl), signal);
-        images.set(rawUrl, img);
-      } catch (err) {
-        if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-          throw err;
-        }
-        // Gracefully skip missing decorative sprites rather than failing the whole preview.
-      }
-    }),
-  ]);
+  const requiredImages = await loadSharedWorldImagesBounded(required, {
+    assetHref,
+    signal,
+    concurrency: MAX_PREVIEW_CONCURRENCY,
+    ignoreErrors: false,
+  });
+  const optionalImages = await loadSharedWorldImagesBounded(optional, {
+    assetHref,
+    signal,
+    concurrency: MAX_PREVIEW_CONCURRENCY,
+    ignoreErrors: true,
+  });
+  const images = new Map<string, HTMLImageElement>(requiredImages);
+  for (const [key, img] of optionalImages) {
+    if (!images.has(key)) images.set(key, img);
+  }
 
   if (signal?.aborted) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const atlasImg = images.get(String(manifest.tileset?.url ?? ""));
-  const waterImg = images.get(String(manifest.waterAnim?.url ?? ""));
-  if (!atlasImg) throw new Error("小镇主图集未能加载。");
+  const atlasDrawable = resolveSharedDrawable(String(manifest.tileset?.url ?? ""), images);
+  const waterDrawable = resolveSharedDrawable(String(manifest.waterAnim?.url ?? ""), images);
+  if (!atlasDrawable) throw new Error("小镇主图集未能加载。");
 
   const cw = canvas.width || bounds.width * TILE;
   const ch = canvas.height || bounds.height * TILE;
@@ -413,9 +378,9 @@ export async function renderChapterMapPreview(
   const grassIdx = Number(manifest.tileset?.single?.grass ?? 0);
   const drawAtlasTile = (idx: number, dx: number, dy: number) => {
     ctx.drawImage(
-      atlasImg,
-      (idx % cols) * TILE,
-      Math.floor(idx / cols) * TILE,
+      atlasDrawable.image,
+      atlasDrawable.x + (idx % cols) * TILE,
+      atlasDrawable.y + Math.floor(idx / cols) * TILE,
       TILE,
       TILE,
       dx,
@@ -445,15 +410,15 @@ export async function renderChapterMapPreview(
 
   // 3. Static frame 0 water tiles
   const waterMaskMap = manifest.waterAnim?.masks;
-  if (waterImg && waterMaskMap) {
+  if (waterDrawable && waterMaskMap) {
     for (const wc of townMeta.waterAnimCells ?? []) {
       const col = waterMaskMap[wc.kind]?.[String(wc.mask)];
       if (col === undefined) continue;
       const row = wc.kind === "pool" ? 4 : 0;
       ctx.drawImage(
-        waterImg,
-        col * TILE,
-        row * TILE,
+        waterDrawable.image,
+        waterDrawable.x + col * TILE,
+        waterDrawable.y + row * TILE,
         TILE,
         TILE,
         wc.x * TILE,
@@ -518,7 +483,7 @@ export async function renderChapterMapPreview(
     }
   }
   const resolvedCustomProps: Array<{
-    img: HTMLImageElement;
+    drawable: ResolvedDrawableRect;
     w: number;
     h: number;
     anchorX: number;
@@ -528,17 +493,17 @@ export async function renderChapterMapPreview(
     depth: number;
   }> = [];
   for (const cp of townMeta.customProps ?? []) {
-    const img = cp.texture ? images.get(String(cp.texture)) : undefined;
-    if (!img) continue;
-    const w = Number(cp.width) || img.naturalWidth || img.width || TILE;
-    const h = Number(cp.height) || img.naturalHeight || img.height || TILE;
+    const drawable = cp.texture ? resolveSharedDrawable(String(cp.texture), images) : null;
+    if (!drawable) continue;
+    const w = Number(cp.width) || drawable.w || TILE;
+    const h = Number(cp.height) || drawable.h || TILE;
     const hasTile = typeof cp.tileX === "number" && typeof cp.tileY === "number";
     const anchorX = hasTile ? Number(cp.tileX) * TILE + 8 : Number(cp.x ?? 0) + w / 2;
     const anchorY = hasTile ? (Number(cp.tileY) + 1) * TILE : Number(cp.y ?? 0) + h;
     const drawX = Math.round(anchorX - w / 2);
     const drawY = Math.round(anchorY - h);
     resolvedCustomProps.push({
-      img,
+      drawable,
       w,
       h,
       anchorX,
@@ -603,12 +568,24 @@ export async function renderChapterMapPreview(
   if (includeSurround) {
     for (const st of townMeta.surroundTrees ?? []) {
       const pm = manifest.props?.[st.spriteKey];
-      const img = pm?.url ? images.get(String(pm.url)) : undefined;
-      if (!img || !pm) continue;
+      const drawable = pm?.url ? resolveSharedDrawable(String(pm.url), images) : null;
+      if (!drawable || !pm) continue;
+      const sw = drawable.w || pm.width;
+      const sh = drawable.h || pm.height;
       drawables.push({
         depth: st.y - 500,
         draw: () => {
-          ctx.drawImage(img, Math.round(st.x - pm.width / 2), Math.round(st.y - pm.height));
+          ctx.drawImage(
+            drawable.image,
+            drawable.x,
+            drawable.y,
+            sw,
+            sh,
+            Math.round(st.x - pm.width / 2),
+            Math.round(st.y - pm.height),
+            pm.width,
+            pm.height,
+          );
         },
       });
     }
@@ -616,20 +593,32 @@ export async function renderChapterMapPreview(
 
   for (const b of townMeta.buildings ?? []) {
     const hm = b.houseKey ? manifest.houses?.[b.houseKey] : undefined;
-    const img = hm?.url ? images.get(String(hm.url)) : undefined;
-    if (!img || !hm) continue;
+    const houseDrawable = hm?.url ? resolveSharedDrawable(String(hm.url), images) : null;
+    if (!houseDrawable || !hm) continue;
+    const hsw = houseDrawable.w || hm.width;
+    const hsh = houseDrawable.h || hm.height;
     drawables.push({
       depth: Number(b.spriteY),
       draw: () => {
-        ctx.drawImage(img, Math.round(b.spriteX - hm.width / 2), Math.round(b.spriteY - hm.height));
+        ctx.drawImage(
+          houseDrawable.image,
+          houseDrawable.x,
+          houseDrawable.y,
+          hsw,
+          hsh,
+          Math.round(b.spriteX - hm.width / 2),
+          Math.round(b.spriteY - hm.height),
+          hm.width,
+          hm.height,
+        );
         if (b.door?.doorKey) {
           const dm = manifest.doors?.[b.door.doorKey];
-          const doorImg = dm?.url ? images.get(String(dm.url)) : undefined;
-          if (doorImg && dm) {
+          const doorDrawable = dm?.url ? resolveSharedDrawable(String(dm.url), images) : null;
+          if (doorDrawable && dm) {
             ctx.drawImage(
-              doorImg,
-              0,
-              0,
+              doorDrawable.image,
+              doorDrawable.x,
+              doorDrawable.y,
               dm.frameWidth,
               dm.frameHeight,
               Math.round(b.door.x),
@@ -641,12 +630,20 @@ export async function renderChapterMapPreview(
         }
         if (b.crestKey) {
           const cm = manifest.props?.[b.crestKey];
-          const crestImg = cm?.url ? images.get(String(cm.url)) : undefined;
-          if (crestImg && cm) {
+          const crestDrawable = cm?.url ? resolveSharedDrawable(String(cm.url), images) : null;
+          if (crestDrawable && cm) {
+            const csw = crestDrawable.w || cm.width;
+            const csh = crestDrawable.h || cm.height;
             ctx.drawImage(
-              crestImg,
+              crestDrawable.image,
+              crestDrawable.x,
+              crestDrawable.y,
+              csw,
+              csh,
               Math.round(b.spriteX - cm.width / 2),
               Math.round(b.spriteY + (b.crestOffY ?? -30) - cm.height),
+              cm.width,
+              cm.height,
             );
           }
         }
@@ -666,8 +663,10 @@ export async function renderChapterMapPreview(
       continue;
     }
     const pm = manifest.props?.[p.spriteKey];
-    const img = pm?.url ? images.get(String(pm.url)) : undefined;
-    if (!img || !pm) continue;
+    const drawable = pm?.url ? resolveSharedDrawable(String(pm.url), images) : null;
+    if (!drawable || !pm) continue;
+    const sw = drawable.w || pm.width;
+    const sh = drawable.h || pm.height;
     drawables.push({
       depth: Number(p.depthY ?? p.y),
       draw: () => {
@@ -683,26 +682,36 @@ export async function renderChapterMapPreview(
           ctx.stroke();
           ctx.restore();
         }
-        ctx.drawImage(img, Math.round(p.x - pm.width / 2), Math.round(p.y - pm.height));
+        ctx.drawImage(
+          drawable.image,
+          drawable.x,
+          drawable.y,
+          sw,
+          sh,
+          Math.round(p.x - pm.width / 2),
+          Math.round(p.y - pm.height),
+          pm.width,
+          pm.height,
+        );
       },
     });
   }
 
   for (const a of townMeta.animProps ?? []) {
     const am = manifest.anims?.[a.animKey];
-    const img = am?.url ? images.get(String(am.url)) : undefined;
-    if (!img || !am) continue;
+    const drawable = am?.url ? resolveSharedDrawable(String(am.url), images) : null;
+    if (!drawable || !am) continue;
     const frameIndex = a.animKey === "campfire" ? 6 : 0;
     const amCols = Number(am.cols) || Math.max(1, Math.floor(am.width / am.frameWidth));
-    const sx = (frameIndex % amCols) * am.frameWidth;
-    const sy = Math.floor(frameIndex / amCols) * am.frameHeight;
+    const sx = drawable.x + (frameIndex % amCols) * am.frameWidth;
+    const sy = drawable.y + Math.floor(frameIndex / amCols) * am.frameHeight;
     drawables.push({
       depth: Number(a.depthY ?? a.y),
       draw: () => {
         ctx.save();
         if (a.kind === "water_fx") ctx.globalAlpha = 0.62;
         ctx.drawImage(
-          img,
+          drawable.image,
           sx,
           sy,
           am.frameWidth,
@@ -721,7 +730,19 @@ export async function renderChapterMapPreview(
     drawables.push({
       depth: cp.depth,
       draw: () => {
-        ctx.drawImage(cp.img, cp.drawX, cp.drawY, cp.w, cp.h);
+        const sw = cp.drawable.w || cp.w;
+        const sh = cp.drawable.h || cp.h;
+        ctx.drawImage(
+          cp.drawable.image,
+          cp.drawable.x,
+          cp.drawable.y,
+          sw,
+          sh,
+          cp.drawX,
+          cp.drawY,
+          cp.w,
+          cp.h,
+        );
       },
     });
   }

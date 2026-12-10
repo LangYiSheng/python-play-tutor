@@ -367,9 +367,14 @@
               :class="{ 'is-unlocked': trophy.unlocked }"
             >
               <span class="trophy-icon-box" aria-hidden="true">
+                <span
+                  v-if="trophy.unlocked && trophyIconStyle(trophy.icon)"
+                  class="trophy-pixel-sprite"
+                  :style="trophyIconStyle(trophy.icon)!"
+                />
                 <img
-                  v-if="trophy.unlocked && trophy.icon && trophy.icon.startsWith('/')"
-                  :src="trophy.icon"
+                  v-else-if="trophy.unlocked && trophy.icon && trophy.icon.startsWith('/')"
+                  :src="withWorldAssetVersion(trophy.icon)"
                   alt=""
                   class="trophy-pixel-img"
                 />
@@ -412,6 +417,8 @@ import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { notify } from "../../shared/api";
 import { useSession } from "../../shared/session";
 import { randomUUID } from "../../shared/uuid";
+import { withWorldAssetVersion } from "../../game/config/srwAssets.config";
+import { resolveSpriteThumbStyle } from "./pixelPreview";
 import {
   clearCottageCodeFrame,
   fetchEligibleCodes,
@@ -505,6 +512,11 @@ function framedSlotLabelFor(submissionId: string): string {
   const matched = codeFrames.value.find((f) => f.submission_id === submissionId);
   if (!matched) return "";
   return FRAME_SLOTS.find((fs) => fs.slot === matched.slot)?.label ?? "已装裱";
+}
+
+function trophyIconStyle(icon?: string | null): Record<string, string> | null {
+  if (!icon || !icon.startsWith("/")) return null;
+  return resolveSpriteThumbStyle(icon, { scale: 1 });
 }
 
 function frameBySlot(slot: string): CottageCodeFrame | undefined {
@@ -1265,6 +1277,12 @@ onBeforeUnmount(() => {
 .trophy-pixel-img {
   width: 24px;
   height: 24px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.trophy-pixel-sprite {
+  display: inline-block;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }

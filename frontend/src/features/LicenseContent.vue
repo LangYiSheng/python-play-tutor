@@ -157,7 +157,7 @@ const artCredits = [
   {
     label: "背景音乐",
     detail:
-      "小镇主题曲 Medieval: The Old Tower Inn by RandomMind（CC0 1.0）；随包曲目含 A Warm Fireplace by MouthlessGames（CC0 1.0 / CC-BY 3.0）与 Cozy Puzzle In-Game 1 by MintoDog（CC0 1.0），源自 OpenGameArt",
+      "小镇主题曲 Medieval: The Old Tower Inn by RandomMind（CC0 1.0），源自 OpenGameArt",
   },
   {
     label: "交互音效",
@@ -166,7 +166,7 @@ const artCredits = [
   {
     label: "字体",
     detail:
-      "JetBrains Mono（代码编辑与展示），Ark Pixel Font / Fusion Pixel Font by TakWolf，均遵循 SIL OFL 1.1",
+      "JetBrains Mono（代码编辑与展示），遵循 SIL OFL 1.1",
   },
 ] as const;
 

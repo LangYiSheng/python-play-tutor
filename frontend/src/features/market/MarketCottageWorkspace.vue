@@ -70,7 +70,14 @@
 
       <div class="editor-topbar-right">
         <span class="editor-pinecone-pill" :aria-label="`当前松果余额 ${wallet.balance}`">
+          <span
+            v-if="pineconeCoinStyle"
+            class="editor-pinecone-icon"
+            :style="pineconeCoinStyle"
+            aria-hidden="true"
+          />
           <img
+            v-else
             :src="pineconeCoinUrl"
             alt=""
             width="15"
@@ -319,9 +326,9 @@
             >
               <div class="drawer-thumb">
                 <span
-                  v-if="item.frame"
+                  v-if="thumbStyleById[item.id]"
                   class="drawer-frame-sprite"
-                  :style="framePreviewStyle(item)"
+                  :style="thumbStyleById[item.id]!"
                   role="img"
                   :aria-label="item.name"
                 />
@@ -626,6 +633,8 @@ import { randomUUID } from "../../shared/uuid";
 import TutorialSpotlight from "../tutorial/TutorialSpotlight.vue";
 import { isTextFocus } from "../../game/pathfinding";
 import { withWorldAssetVersion } from "../../game/config/srwAssets.config";
+import { lookupAtlasImage } from "../../../../shared/world/worldAtlas";
+import { resolveSpriteThumbStyle } from "./pixelPreview";
 import {
   fetchCottageLayout,
   fetchMarketState,
@@ -668,7 +677,9 @@ const session = useSession();
 const tutorialGuide = useTutorialGuide();
 
 const MAX_HISTORY = 30;
-const pineconeCoinUrl = "/assets/pixel/props/market/pinecone_coin.png";
+const PINECONE_COIN_ASSET = "/assets/pixel/props/market/pinecone_coin.png";
+const pineconeCoinUrl = withWorldAssetVersion(PINECONE_COIN_ASSET);
+const pineconeCoinStyle = resolveSpriteThumbStyle(PINECONE_COIN_ASSET, { scale: 1 });
 
 type CategoryFilter = "all" | CottageFurnitureCategoryGroup;
 
@@ -1060,12 +1071,16 @@ function persistDraftLocally() {
   });
 }
 
-function resolveThumbUrl(item: CottageFurnitureMeta): string {
+function resolveRawThumbUrl(item: CottageFurnitureMeta): string {
   const url =
     item.variants.length > 0 && item.variants[0]?.asset
       ? item.variants[0].asset
       : item.asset;
-  return withWorldAssetVersion(normalizeCottageAssetUrl(url));
+  return normalizeCottageAssetUrl(url);
+}
+
+function resolveThumbUrl(item: CottageFurnitureMeta): string {
+  return withWorldAssetVersion(resolveRawThumbUrl(item));
 }
 
 function framePreviewStyle(item: CottageFurnitureMeta): CSSProperties {
@@ -1083,6 +1098,26 @@ function framePreviewStyle(item: CottageFurnitureMeta): CSSProperties {
     backgroundSize: `${Math.round(COTTAGE_FARMING_ATLAS_WIDTH * scale)}px ${Math.round(COTTAGE_FARMING_ATLAS_HEIGHT * scale)}px`,
   };
 }
+
+function resolveThumbSpriteStyle(item: CottageFurnitureMeta): CSSProperties | null {
+  if (item.frame) {
+    return framePreviewStyle(item);
+  }
+  const rawUrl = resolveRawThumbUrl(item);
+  const packed = lookupAtlasImage(rawUrl);
+  if (!packed) return null;
+  const maxDim = Math.max(packed.w, packed.h, 1);
+  const opts = maxDim > 52 ? { scale: 52 / maxDim } : { maxSize: 44 };
+  return resolveSpriteThumbStyle(rawUrl, opts);
+}
+
+const thumbStyleById = computed<Record<string, CSSProperties | null>>(() => {
+  const map: Record<string, CSSProperties | null> = {};
+  for (const item of catalogList.value) {
+    map[item.id] = resolveThumbSpriteStyle(item);
+  }
+  return map;
+});
 
 function markFurnitureGuideSeen() {
   if (tutorialGuide.shouldShowModule("market_cottage_buy")) {
@@ -2148,6 +2183,8 @@ onBeforeUnmount(() => {
 }
 
 .editor-pinecone-icon {
+  display: inline-block;
+  flex-shrink: 0;
   width: 15px;
   height: 15px;
   image-rendering: pixelated;

@@ -1,16 +1,34 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  clearChapterPreviewCache,
+  renderChapterMapPreview,
+  type AtlasManifestLike,
+  type ChapterTownMeta,
+  type GeneratedTiledMap,
+} from "../../shared/world/chapterMap";
 import { clearMapPreviewCache, paintMapPreview } from "../../shared/world/mapRender";
+import {
+  ALL_WORLD_ATLAS_IDS,
+  WORLD_ATLASES,
+  atlasSheetFrameName,
+  clearSharedWorldImageCache,
+} from "../../shared/world/worldAtlas";
 import {
   ensureIndoorSprites,
   preloadWorld,
+  scheduleWorldIdlePrewarm,
   textureKey,
 } from "../src/game/world/assets";
+import { WORLD_ATLAS_KEYS } from "../src/game/world/atlasRuntime";
 import { CottageDecorController } from "../src/game/world/cottageDecor";
 import {
   PlayerVisualsController,
   ensureCharacterWalkAnims,
 } from "../src/game/world/playerVisuals";
 import type { WorldSceneSurface, WorldState } from "../src/game/world/types";
+import realAtlasManifest from "../public/assets/pixel/tilesets/super-retro-world/town_tiles.json";
+import realTownMap from "../public/assets/maps/town_hub.json";
+import realTownMeta from "../public/assets/maps/town_hub_meta.json";
 
 vi.mock("phaser", () => ({
   default: {
@@ -29,8 +47,9 @@ function createFakeLoaderScene(initialMapKey = "town_hub") {
   const existingTextures = new Set<string>();
   const jsonCache = new Map<string, unknown>();
   const listeners = new Map<string, Map<(...args: unknown[]) => void, (...args: unknown[]) => void>>();
+  const sceneEventListeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const queuedImages: Array<{ key: string; url: string }> = [];
-  const queuedSheets: Array<{ key: string; url: string }> = [];
+  const queuedSheets: Array<{ key: string; url: string; hasAuth?: boolean }> = [];
   const queuedJsons: Array<{ key: string; url: string }> = [];
   let loading = false;
 
@@ -74,6 +93,19 @@ function createFakeLoaderScene(initialMapKey = "town_hub") {
     atlasManifest: null,
     townMeta: null,
     marketMeta: null,
+    events: {
+      once: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        let set = sceneEventListeners.get(event);
+        if (!set) {
+          set = new Set();
+          sceneEventListeners.set(event, set);
+        }
+        set.add(fn);
+      }),
+      off: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+        sceneEventListeners.get(event)?.delete(fn);
+      }),
+    },
     textures: {
       exists: vi.fn((key: string) => existingTextures.has(key)),
       get: vi.fn(),
@@ -93,13 +125,22 @@ function createFakeLoaderScene(initialMapKey = "town_hub") {
       image: vi.fn((key: string, url: string) => {
         queuedImages.push({ key, url });
       }),
-      spritesheet: vi.fn((keyOrConfig: string | { key: string; url: string }, url?: string) => {
-        if (typeof keyOrConfig === "string") {
-          queuedSheets.push({ key: keyOrConfig, url: url ?? "" });
-        } else {
-          queuedSheets.push({ key: keyOrConfig.key, url: keyOrConfig.url });
-        }
-      }),
+      spritesheet: vi.fn(
+        (
+          keyOrConfig: string | { key: string; url: string; xhrSettings?: { headers?: Record<string, string> } },
+          url?: string,
+        ) => {
+          if (typeof keyOrConfig === "string") {
+            queuedSheets.push({ key: keyOrConfig, url: url ?? "" });
+          } else {
+            queuedSheets.push({
+              key: keyOrConfig.key,
+              url: keyOrConfig.url,
+              hasAuth: Boolean(keyOrConfig.xhrSettings?.headers?.Authorization),
+            });
+          }
+        },
+      ),
       json: vi.fn((key: string, url: string) => {
         queuedJsons.push({ key, url });
       }),
@@ -139,7 +180,7 @@ function makeBaseState(overrides: Partial<WorldState> = {}): WorldState {
         map_key: "library",
         tile_x: 8,
         tile_y: 5,
-        portrait: "",
+        portrait: "/assets/pixel/portraits/galgame/professor.webp",
         direction: "down",
         sprite: {
           id: "builtin:sprite:chara_24",
@@ -154,7 +195,7 @@ function makeBaseState(overrides: Partial<WorldState> = {}): WorldState {
         map_key: "mayor_hall",
         tile_x: 8,
         tile_y: 5,
-        portrait: "",
+        portrait: "/api/teaching-roles/mayor/image/portrait?v=2",
         direction: "down",
         sprite: {
           id: "builtin:sprite:chara_2",
@@ -182,13 +223,16 @@ function makeBaseState(overrides: Partial<WorldState> = {}): WorldState {
 
 afterEach(() => {
   clearMapPreviewCache();
+  clearChapterPreviewCache();
+  clearSharedWorldImageCache();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("world asset lazy-loading, deduplication, and concurrency bounds", () => {
-  it("keeps initial town_hub preload scoped to current map without market, cottage, indoor maps, or indoor NPC bursts", () => {
-    const { scene, queuedImages, queuedSheets, queuedJsons, emit } = createFakeLoaderScene("town_hub");
+describe("world asset atlas packing, L0/L1 tiered loading, deduplication, and concurrency bounds", () => {
+  it("loads town_hub L0 in exactly 8 packed requests with zero loose sprite/prop PNG bursts", () => {
+    const { scene, jsonCache, queuedImages, queuedSheets, queuedJsons, emit } =
+      createFakeLoaderScene("town_hub");
     const errors: string[] = [];
     const state = makeBaseState({
       appearance: {
@@ -213,34 +257,46 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
       error: (msg) => errors.push(msg),
     });
 
-    // Equipped outfit + default chara_0 loaded, but not all 32 outfits.
-    const sheetKeys = queuedSheets.map((item) => item.key);
-    expect(sheetKeys).toContain("chara_0");
-    expect(sheetKeys).toContain("chara_14");
-    expect(sheetKeys).not.toContain("chara_20");
-    expect(sheetKeys).not.toContain("chara_22");
-    expect(sheetKeys).not.toContain("chara_31");
+    // Simulate town_tiles.json & town_hub_meta.json completing during preload:
+    // must NOT queue any individual building/prop/character/animal PNGs!
+    jsonCache.set("srw-atlas-manifest", realAtlasManifest);
+    jsonCache.set("town-hub-meta", realTownMeta);
+    emit("filecomplete-json-srw-atlas-manifest");
+    emit("filecomplete-json-town-hub-meta");
 
-    // Indoor NPC sprites (library/mayor_hall) must NOT be queued during outdoor town_hub preload.
-    expect(sheetKeys.some((key) => key.startsWith("world-image:"))).toBe(false);
-
-    // Market props, cottage assets, market_hub_meta, and indoor room JSONs stay lazy.
+    const imageKeys = queuedImages.map((item) => item.key);
     const jsonKeys = queuedJsons.map((item) => item.key);
+
+    // Exactly 5 images (3 packed atlases + town_tiles + water_anim) + 3 JSONs = 8 files total!
+    expect(imageKeys).toEqual([
+      WORLD_ATLAS_KEYS.world_props,
+      WORLD_ATLAS_KEYS.world_characters,
+      WORLD_ATLAS_KEYS.world_creatures,
+      "srw_town",
+      "srw_water_anim",
+    ]);
     expect(jsonKeys).toEqual(["srw-atlas-manifest", "town-hub-meta", "world-map-town_hub"]);
-    expect(queuedImages.some((item) => item.url.includes("/props/market/"))).toBe(false);
+    expect(queuedSheets).toEqual([]);
+    expect(queuedImages.length + queuedSheets.length + queuedJsons.length).toBe(8);
+
+    // No loose prop/building/market/farming_source requests during L0 town_hub preload.
+    expect(queuedImages.some((item) => item.url.includes("/props/"))).toBe(false);
+    expect(queuedImages.some((item) => item.url.includes("/buildings/"))).toBe(false);
     expect(queuedImages.some((item) => item.url.includes("farming_source.png"))).toBe(false);
 
-    // A loaderror clears queuedTextures so subsequent visits can retry cleanly.
-    const failedUrl = "/assets/pixel/props/super-retro-world/town/well_full.png";
-    scene.queuedTextures.add(failedUrl);
-    emit("loaderror", { key: textureKey(failedUrl) });
-    expect(scene.queuedTextures.has(failedUrl)).toBe(false);
-    expect(errors).toEqual([`素材未能加载：${textureKey(failedUrl)}`]);
+    // A loaderror clears the atlas queue token so subsequent retries succeed.
+    emit("loaderror", { key: WORLD_ATLAS_KEYS.world_props });
+    expect(scene.queuedTextures.has("atlas:world_props")).toBe(false);
+    expect(errors).toEqual([`素材未能加载：${WORLD_ATLAS_KEYS.world_props}`]);
   });
 
-  it("loads only placed cottage furniture plus static wall frames when entering market_cottage", async () => {
+  it("serves packed cottage furniture and wall frames from world_props with zero loose PNG requests", async () => {
     const { scene, existingTextures, jsonCache, queuedImages, queuedJsons, setLoading, emit } =
       createFakeLoaderScene("market_hub");
+    // Core atlases already loaded from L0
+    for (const id of ALL_WORLD_ATLAS_IDS) {
+      existingTextures.add(WORLD_ATLAS_KEYS[id]);
+    }
     const state = makeBaseState({
       cottageDecor: {
         layout: {
@@ -287,7 +343,6 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
         for (const img of queuedImages) {
           existingTextures.add(img.key);
         }
-        existingTextures.add("chara_0");
         setLoading(false);
         emit("complete");
       });
@@ -296,16 +351,82 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     await ensureIndoorSprites(scene, state, "market_cottage");
 
     expect(queuedJsons.map((item) => item.key)).toEqual(["world-map-market_cottage"]);
-    const loadedUrls = queuedImages.map((item) => item.url);
-    expect(loadedUrls.some((u) => u.includes("table_wood.png"))).toBe(true);
-    expect(loadedUrls.some((u) => u.includes("code_frame_empty.png"))).toBe(true);
-    // Unused catalog items (like potted plants & book variants) are NOT preloaded eagerly.
-    expect(loadedUrls.some((u) => u.includes("potted_plant_05.png"))).toBe(false);
-    expect(loadedUrls.some((u) => u.includes("book_07.png"))).toBe(false);
+    // Only unpacked tileset town_tiles.png is fetched; all cottage props/wall frames come from world_props atlas.
+    expect(queuedImages.map((item) => item.url)).toEqual([
+      expect.stringContaining("/assets/pixel/tilesets/super-retro-world/town_tiles.png"),
+    ]);
   });
 
-  it("lazy-loads newly equipped outfit and pet textures in PlayerVisualsController and cleans up on destroy", () => {
-    const { scene, existingTextures, queuedSheets, setLoading, emit, listenerCount } =
+  it("queues custom /api/ uploaded NPC sprites independently while serving builtin NPCs from atlas", async () => {
+    const { scene, existingTextures, jsonCache, queuedSheets, setLoading, emit } =
+      createFakeLoaderScene("town_hub");
+    for (const id of ALL_WORLD_ATLAS_IDS) {
+      existingTextures.add(WORLD_ATLAS_KEYS[id]);
+    }
+    existingTextures.add(textureKey("/assets/pixel/tilesets/super-retro-world/town_tiles.png"));
+    jsonCache.set("world-map-mayor_hall", {
+      width: 2,
+      height: 2,
+      tilewidth: 16,
+      tileheight: 16,
+      tilesets: [
+        {
+          firstgid: 1,
+          name: "tiles",
+          image: "../pixel/tilesets/super-retro-world/town_tiles.png",
+          tilewidth: 16,
+          tileheight: 16,
+          columns: 2,
+          tilecount: 4,
+        },
+      ],
+      layers: [
+        { name: "ground", type: "tilelayer", width: 2, height: 2, data: [1, 1, 1, 1] },
+        { name: "collision", type: "tilelayer", width: 2, height: 2, data: [0, 0, 0, 0] },
+      ],
+    });
+    const customUrl = "/api/teaching-roles/mayor/image/sprite?v=3";
+    const state = makeBaseState({
+      npcs: [
+        {
+          key: "mayor",
+          name: "镇长",
+          map_key: "mayor_hall",
+          tile_x: 8,
+          tile_y: 5,
+          portrait: "",
+          direction: "down",
+          sprite: {
+            id: "custom",
+            url: customUrl,
+            frame_width: 16,
+            frame_height: 20,
+          },
+        },
+      ],
+    });
+
+    (scene.load.start as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      setLoading(true);
+      queueMicrotask(() => {
+        for (const s of queuedSheets) existingTextures.add(s.key);
+        setLoading(false);
+        emit("complete");
+      });
+    });
+
+    await ensureIndoorSprites(scene, state, "mayor_hall");
+    expect(queuedSheets).toEqual([
+      {
+        key: textureKey(customUrl),
+        url: customUrl,
+        hasAuth: true,
+      },
+    ]);
+  });
+
+  it("lazy-loads backing atlases in PlayerVisualsController when absent and swaps in with atlas frame names", () => {
+    const { scene, existingTextures, queuedImages, queuedSheets, setLoading, emit, listenerCount } =
       createFakeLoaderScene("town_hub");
     existingTextures.add("chara_0");
 
@@ -323,7 +444,7 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
       setFrame: vi.fn().mockReturnThis(),
       play: vi.fn(),
     };
-    const createdSprites: string[] = [];
+    const createdSprites: Array<{ key: string; frame?: string | number }> = [];
     Object.assign(scene, {
       player,
       game: { canvas: {} },
@@ -336,8 +457,8 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
           scene: {},
           depth: 0,
         })),
-        sprite: vi.fn((_x: number, _y: number, key: string) => {
-          createdSprites.push(key);
+        sprite: vi.fn((_x: number, _y: number, key: string, frame?: string | number) => {
+          createdSprites.push({ key, frame });
           return {
             scene: {},
             depth: 0,
@@ -372,34 +493,123 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     const controller = new PlayerVisualsController(scene, state, false);
     controller.applyAppearance(state.appearance, true);
 
-    expect(queuedSheets.map((s) => s.key)).toEqual(["chara_14", "fox1"]);
+    expect(queuedSheets).toEqual([]);
+    expect(queuedImages.map((img) => img.key)).toEqual([
+      WORLD_ATLAS_KEYS.world_characters,
+      WORLD_ATLAS_KEYS.world_creatures,
+    ]);
     expect(player.texture.key).toBe("chara_0");
     expect(createdSprites).toEqual([]);
     expect(listenerCount("complete")).toBe(1);
 
-    // Complete load: outfit and pet swap in automatically.
-    existingTextures.add("chara_14");
-    existingTextures.add("fox1");
+    // Complete atlas load: outfit and pet resolve straight from packed atlases.
+    existingTextures.add(WORLD_ATLAS_KEYS.world_characters);
+    existingTextures.add(WORLD_ATLAS_KEYS.world_creatures);
     setLoading(false);
     emit("complete");
 
-    expect(player.setTexture).toHaveBeenCalledWith("chara_14", 1);
-    expect(createdSprites).toEqual(["fox1"]);
+    expect(player.setTexture).toHaveBeenCalledWith(
+      WORLD_ATLAS_KEYS.world_characters,
+      atlasSheetFrameName("chara_14", 1),
+    );
+    expect(createdSprites).toEqual([
+      {
+        key: WORLD_ATLAS_KEYS.world_creatures,
+        frame: atlasSheetFrameName("fox1", 1),
+      },
+    ]);
     expect(listenerCount("complete")).toBe(0);
 
-    // Switching again before completion and destroying must clean up the pending listener.
+    // Switching outfits once world_characters is loaded requires ZERO new loads.
+    const prevImages = queuedImages.length;
     state.appearance = {
       ...state.appearance!,
       outfit_id: "outfit_grand_scholar",
       outfit_sprite_key: "chara_20",
     };
     controller.applyAppearance(state.appearance);
-    expect(listenerCount("complete")).toBe(1);
+    expect(queuedImages.length).toBe(prevImages);
+    expect(player.setFrame).toHaveBeenCalledWith(atlasSheetFrameName("chara_20", 1));
     controller.destroy();
     expect(listenerCount("complete")).toBe(0);
   });
 
-  it("bounds concurrent image downloads in paintMapPreview to at most 6 in flight", async () => {
+  it("deduplicates 92 town_hub preview textures into 3 atlas/tileset requests and bounds unpacked concurrency to 6", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      save: vi.fn(),
+      restore: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      ellipse: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      imageSmoothingEnabled: false,
+      fillStyle: "",
+      strokeStyle: "",
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+    } as unknown as CanvasRenderingContext2D);
+
+    // 1. Real town_hub.json (92 logical texture refs) collapses to ONLY 2 backing PNG loads!
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(realTownMap), { status: 200 })),
+    );
+    const loadedSrcs: string[] = [];
+    class InstantFakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      width = 640;
+      height = 512;
+      naturalWidth = 640;
+      naturalHeight = 512;
+      set src(value: string) {
+        loadedSrcs.push(value);
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", InstantFakeImage);
+
+    const townCanvas = document.createElement("canvas");
+    townCanvas.width = 64;
+    townCanvas.height = 64;
+    await paintMapPreview(townCanvas, "town_hub");
+
+    expect(loadedSrcs).toHaveLength(3);
+    expect(loadedSrcs.some((u) => u.includes("town_tiles.png"))).toBe(true);
+    expect(loadedSrcs.some((u) => u.includes(WORLD_ATLASES.atlases.world_props.url))).toBe(true);
+    expect(loadedSrcs.some((u) => u.includes(WORLD_ATLASES.atlases.world_creatures.url))).toBe(true);
+
+    // 2. Real renderChapterMapPreview collapses ~90+ logical props/houses/doors/anims to ONLY 4 PNGs!
+    clearMapPreviewCache();
+    clearChapterPreviewCache();
+    clearSharedWorldImageCache();
+    loadedSrcs.length = 0;
+
+    await renderChapterMapPreview(townCanvas, {
+      tiledMap: realTownMap as unknown as GeneratedTiledMap,
+      townMeta: realTownMeta as unknown as ChapterTownMeta,
+      manifest: realAtlasManifest as unknown as AtlasManifestLike,
+      bounds: { x: -4, y: -4, width: 64, height: 52 },
+    });
+    expect(loadedSrcs).toHaveLength(4);
+    expect(loadedSrcs.some((u) => u.includes("town_tiles.png"))).toBe(true);
+    expect(loadedSrcs.some((u) => u.includes("water_anim.png"))).toBe(true);
+    expect(loadedSrcs.some((u) => u.includes(WORLD_ATLASES.atlases.world_props.url))).toBe(true);
+    expect(loadedSrcs.some((u) => u.includes(WORLD_ATLASES.atlases.world_creatures.url))).toBe(true);
+
+    // 3. Unpacked synthetic URLs are strictly bounded to <= 6 concurrent downloads.
+    clearMapPreviewCache();
+    clearSharedWorldImageCache();
     const props = Array.from({ length: 18 }, (_, idx) => ({
       name: `prop_${idx}`,
       x: idx * 16,
@@ -430,7 +640,6 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
         { name: "objects", type: "objectgroup", objects: props },
       ],
     };
-
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify(rawMap), { status: 200 })),
@@ -453,37 +662,22 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
       }
     }
     vi.stubGlobal("Image", BoundedFakeImage);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-      save: vi.fn(),
-      restore: vi.fn(),
-      clearRect: vi.fn(),
-      fillRect: vi.fn(),
-      drawImage: vi.fn(),
-      translate: vi.fn(),
-      scale: vi.fn(),
-      imageSmoothingEnabled: false,
-      fillStyle: "",
-      globalAlpha: 1,
-    } as unknown as CanvasRenderingContext2D);
 
-    const canvas = document.createElement("canvas");
-    canvas.width = 64;
-    canvas.height = 64;
-    await paintMapPreview(canvas, "library");
+    await paintMapPreview(townCanvas, "library");
 
     expect(totalLoads).toBe(19);
     expect(maxInFlight).toBeLessThanOrEqual(6);
     expect(maxInFlight).toBeGreaterThanOrEqual(2);
   });
 
-  it("creates symmetric 4-frame indoor walk animations and stops retrying failed cottage textures", () => {
+  it("creates symmetric 4-frame indoor walk animations and deduplicates missing cottage props onto 1 atlas retry", () => {
     const { scene, existingTextures, queuedImages, setLoading, emit } =
       createFakeLoaderScene("market_cottage");
     existingTextures.add("chara_0");
 
-    const createdAnims: Array<{ key: string; frames: Array<{ frame: number }> }> = [];
+    const createdAnims: Array<{ key: string; frames: Array<{ frame: number | string }> }> = [];
     (scene.anims.create as ReturnType<typeof vi.fn>).mockImplementation(
-      (cfg: { key: string; frames: Array<{ frame: number }> }) => {
+      (cfg: { key: string; frames: Array<{ frame: number | string }> }) => {
         createdAnims.push(cfg);
       },
     );
@@ -493,15 +687,15 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     expect(indoorDown?.frames.map((f) => f.frame)).toEqual([0, 1, 2, 1]);
     expect(indoorUp?.frames.map((f) => f.frame)).toEqual([9, 10, 11, 10]);
 
-    const addedImages: string[] = [];
+    const addedImages: Array<{ key: string; frame?: string }> = [];
     Object.assign(scene, {
       width: 18,
       height: 14,
       collision: new Array(18 * 14).fill(0),
       game: { canvas: {} },
       add: {
-        image: vi.fn((_x: number, _y: number, key: string) => {
-          addedImages.push(key);
+        image: vi.fn((_x: number, _y: number, key: string, frame?: string) => {
+          addedImages.push({ key, frame });
           const img = {
             scene: {},
             setOrigin: vi.fn().mockReturnThis(),
@@ -519,7 +713,7 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
       tweens: { killTweensOf: vi.fn() },
     });
 
-    // Wall frame assets are already loaded; only the furniture assets below are missing.
+    // Wall frame assets are already loaded; both missing furniture items map to ONE world_props atlas!
     existingTextures.add(textureKey("/assets/pixel/props/market/code_frame_empty.png"));
     existingTextures.add(textureKey("/assets/pixel/props/market/code_frame_filled.png"));
 
@@ -542,30 +736,86 @@ describe("world asset lazy-loading, deduplication, and concurrency bounds", () =
     };
     controller.render(decorV1);
     expect(scene.load.start).toHaveBeenCalledTimes(1);
-    expect(queuedImages.length).toBe(2);
+    expect(queuedImages.map((i) => i.key)).toEqual([WORLD_ATLAS_KEYS.world_props]);
 
-    // Simulate both furniture textures failing to load: must NOT re-queue or re-render in a loop.
+    // Simulate atlas failing to load: must NOT re-queue or re-render in a loop.
     setLoading(false);
     emit("complete");
     expect(scene.load.start).toHaveBeenCalledTimes(1);
     expect(scene.queuedTextures.size).toBe(0);
 
-    // A brand-new decor payload allows retrying once; if one succeeds and one fails,
-    // the succeeded asset renders once and the failed asset is not re-queued.
+    // A brand-new decor payload allows retrying once; once world_props loads, BOTH items render from it.
     const decorV2 = {
       ...decorV1,
       layout: { ...decorV1.layout, version: 2 },
     };
     controller.render(decorV2);
     expect(scene.load.start).toHaveBeenCalledTimes(2);
-    existingTextures.add(textureKey("/assets/pixel/props/super-retro-world/town/table_wood.png"));
+    existingTextures.add(WORLD_ATLAS_KEYS.world_props);
     setLoading(false);
     emit("complete");
     expect(scene.load.start).toHaveBeenCalledTimes(2);
     expect(
-      addedImages.includes(textureKey("/assets/pixel/props/super-retro-world/town/table_wood.png")),
+      addedImages.some(
+        (img) =>
+          img.key === WORLD_ATLAS_KEYS.world_props &&
+          img.frame === "/assets/pixel/props/super-retro-world/town/table_wood.png",
+      ),
+    ).toBe(true);
+    expect(
+      addedImages.some(
+        (img) =>
+          img.key === WORLD_ATLAS_KEYS.world_props &&
+          img.frame === "/assets/pixel/props/super-retro-world/potted_plants/potted_plant_01.png",
+      ),
     ).toBe(true);
 
     controller.destroy();
+  });
+
+  it("prewarms farming_source, remaining map JSONs, and builtin WebP portraits during L1 idle time without touching /api/ portraits", () => {
+    vi.useFakeTimers();
+    const { scene, existingTextures, jsonCache, queuedImages, queuedJsons, setLoading, emit } =
+      createFakeLoaderScene("town_hub");
+    jsonCache.set("world-map-town_hub", realTownMap);
+    jsonCache.set("town-hub-meta", realTownMeta);
+
+    const prefetchedPortraits: string[] = [];
+    class PortraitSpyImage {
+      decoding = "";
+      set src(url: string) {
+        prefetchedPortraits.push(url);
+      }
+    }
+    vi.stubGlobal("Image", PortraitSpyImage);
+    // Force deterministic setTimeout fallback path in jsdom.
+    vi.stubGlobal("requestIdleCallback", undefined);
+
+    (scene.load.start as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      setLoading(true);
+      for (const img of queuedImages) existingTextures.add(img.key);
+      for (const j of queuedJsons) jsonCache.set(j.key, {});
+      setLoading(false);
+      emit("complete");
+    });
+
+    const controller = new AbortController();
+    const state = makeBaseState({ lifetime: controller.signal });
+    scheduleWorldIdlePrewarm(scene, state);
+
+    // Run through all idle prewarm ticks.
+    vi.advanceTimersByTime(5000);
+
+    expect(queuedImages.some((img) => img.url.includes("farming_source.png"))).toBe(true);
+    expect(queuedJsons.map((j) => j.key)).toContain("world-map-library");
+    expect(queuedJsons.map((j) => j.key)).toContain("world-map-market_cottage");
+    expect(queuedJsons.map((j) => j.key)).toContain("market-hub-meta");
+    // Builtin WebP portrait is prefetched with version hash, while /api/ private portrait is strictly skipped.
+    expect(prefetchedPortraits).toHaveLength(1);
+    expect(prefetchedPortraits[0]).toContain("/assets/pixel/portraits/galgame/professor.webp?v=");
+    expect(prefetchedPortraits.some((u) => u.startsWith("/api/"))).toBe(false);
+
+    controller.abort();
+    vi.useRealTimers();
   });
 });

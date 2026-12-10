@@ -80,6 +80,18 @@ class Role:
         return {"key": self.key, "name": self.name, "portrait": self.portrait["url"], "sprite": self.sprite}
 
 
+def _resolve_role_asset(saved: dict | None, fallback_ref: str, kind: str) -> dict:
+    if isinstance(saved, dict):
+        asset_id = saved.get("id")
+        if isinstance(asset_id, str) and asset_id.startswith("builtin:"):
+            try:
+                return asset_descriptor(asset_id, kind)
+            except ValueError:
+                return saved
+        return saved
+    return asset_descriptor(fallback_ref, kind)
+
+
 def _build_role(key: str, row: PlatformRole | None) -> Role:
     name, room, portrait, sprite, persona = DEFAULT_ROLES[key]
     config = row.configuration if row else {}
@@ -87,8 +99,8 @@ def _build_role(key: str, row: PlatformRole | None) -> Role:
         key,
         config.get("name", name),
         config.get("persona", persona),
-        config.get("portrait") or asset_descriptor(f"builtin:portrait:{portrait}", "portrait"),
-        config.get("sprite") or asset_descriptor(f"builtin:sprite:chara_{sprite}", "sprite"),
+        _resolve_role_asset(config.get("portrait"), f"builtin:portrait:{portrait}", "portrait"),
+        _resolve_role_asset(config.get("sprite"), f"builtin:sprite:chara_{sprite}", "sprite"),
         {"map_key": room, "tile_x": 9, "tile_y": 5, "direction": "down"},
         row.revision if row else 0,
     )

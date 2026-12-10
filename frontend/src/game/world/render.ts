@@ -17,6 +17,11 @@ import {
   queueTownMetaTextures,
   textureKey,
 } from "./assets";
+import {
+  resolveSheetSprite,
+  resolveStaticCroppedSprite,
+  resolveStaticSprite,
+} from "./atlasRuntime";
 import { resolveActiveTownMap } from "./chapterMapRuntime";
 import { CottageDecorController } from "./cottageDecor";
 import { createEffectObjects, createLampGlow } from "./effects";
@@ -419,24 +424,12 @@ export function buildWorld(
     .setDepth(-1000);
 
   for (const prop of data.props) {
-    const key = textureKey(prop.textureUrl);
-    if (!scene.textures.exists(key)) continue;
-    const texture = scene.textures.get(key);
-    const frameKey = prop.frame
-      ? `crop:${prop.frame.x}:${prop.frame.y}:${prop.frame.width}:${prop.frame.height}`
-      : undefined;
-    if (prop.frame && frameKey && !texture.has(frameKey)) {
-      texture.add(
-        frameKey,
-        0,
-        prop.frame.x,
-        prop.frame.y,
-        prop.frame.width,
-        prop.frame.height,
-      );
-    }
+    const resolved = prop.frame
+      ? resolveStaticCroppedSprite(scene, prop.textureUrl, prop.frame)
+      : resolveStaticSprite(scene, prop.textureUrl);
+    if (!resolved) continue;
     const image = scene.add
-      .image(prop.x, prop.y, key, frameKey)
+      .image(prop.x, prop.y, resolved.key, resolved.frame)
       .setOrigin(0.5, 1)
       .setDepth(prop.depth);
     const light = createLampGlow(scene, prop);
@@ -453,7 +446,10 @@ export function buildWorld(
     }
   }
 
-  if (worldConfig.portal_marker && scene.textures.exists("portal-marker")) {
+  const portalMarkerRef = worldConfig.portal_marker
+    ? resolveStaticSprite(scene, "portal-marker")
+    : null;
+  if (worldConfig.portal_marker && portalMarkerRef) {
     for (const target of scene.objects.filter((item) => item.portal)) {
       const marker = worldConfig.portal_marker;
       const angle: Record<string, number> = {
@@ -463,7 +459,12 @@ export function buildWorld(
         left: 270,
       };
       const arrow = scene.add
-        .image(target.x * 16 + 8, target.y * 16 + 8, "portal-marker")
+        .image(
+          target.x * 16 + 8,
+          target.y * 16 + 8,
+          portalMarkerRef.key,
+          portalMarkerRef.frame,
+        )
         .setDisplaySize(marker.width, marker.height)
         .setAngle(angle[target.portal!.to.direction] ?? 0)
         .setAlpha(
@@ -495,18 +496,18 @@ export function buildWorld(
   available.forEach((npc) => {
     const x = npc.tile_x;
     const y = npc.tile_y;
-    const texture = textureKey(npc.sprite.url);
-    if (!scene.textures.exists(texture)) return;
+    const ref = resolveSheetSprite(scene, npc.sprite.url);
+    if (!ref) return;
     const baseRow = Math.max(
       0,
       ["down", "left", "right", "up"].indexOf(npc.direction),
     );
-    const frame = baseRow * 3 + 1;
+    const frame = ref.frameOf(baseRow * 3 + 1);
     const shadow = scene.add
       .ellipse(x * 16 + 8, y * 16 + 11, 10, 3.5, 0x0a1712, 0.2)
       .setDepth(y + 2);
     const sprite = scene.add
-      .sprite(x * 16 + 8, y * 16 + 12, texture, frame)
+      .sprite(x * 16 + 8, y * 16 + 12, ref.key, frame)
       .setOrigin(0.5, 1)
       .setDepth(y + 3)
       .setInteractive({ useHandCursor: true });
@@ -528,7 +529,8 @@ export function buildWorld(
   // Render friendly shopkeeper / academy mentor sprites in market indoor rooms
   const indoorMarketNpcs = INDOOR_MARKET_NPCS[scene.mapKey] ?? [];
   for (const spec of indoorMarketNpcs) {
-    if (!scene.textures.exists(spec.spriteKey)) continue;
+    const ref = resolveSheetSprite(scene, spec.spriteKey);
+    if (!ref) continue;
     const baseRow = Math.max(
       0,
       ["down", "left", "right", "up"].indexOf(spec.direction),
@@ -537,7 +539,12 @@ export function buildWorld(
       .ellipse(spec.tileX * 16 + 8, spec.tileY * 16 + 11, 10, 3.5, 0x0a1712, 0.2)
       .setDepth(spec.tileY + 2);
     const sp = scene.add
-      .sprite(spec.tileX * 16 + 8, spec.tileY * 16 + 12, spec.spriteKey, baseRow * 3 + 1)
+      .sprite(
+        spec.tileX * 16 + 8,
+        spec.tileY * 16 + 12,
+        ref.key,
+        ref.frameOf(baseRow * 3 + 1),
+      )
       .setOrigin(0.5, 1)
       .setDepth(spec.tileY + 3)
       .setInteractive({ useHandCursor: true });
@@ -578,13 +585,15 @@ export function buildWorld(
   }
 
   const playerTex = resolvePlayerTextureKey(scene, state.appearance);
+  const playerRef = resolveSheetSprite(scene, playerTex);
   const startRow = DIRECTION_ROWS[scene.direction] ?? 0;
+  const startFrame = startRow * 3 + 1;
   scene.player = scene.add
     .sprite(
       scene.tileX * 16 + 8,
       scene.tileY * 16 + 12,
-      playerTex,
-      startRow * 3 + 1,
+      playerRef?.key ?? playerTex,
+      playerRef ? playerRef.frameOf(startFrame) : startFrame,
     )
     .setOrigin(0.5, 1)
     .setDepth(scene.tileY + 3);

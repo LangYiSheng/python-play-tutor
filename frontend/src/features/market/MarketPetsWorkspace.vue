@@ -216,9 +216,7 @@
                 <div class="pet-thumb-stage">
                   <span
                     class="pet-thumb-sprite"
-                    :style="{
-                      backgroundImage: `url('${resolvePetSpriteUrl(pet.sprite_key ?? pet.id, pet.sprite_url)}')`,
-                    }"
+                    :style="petThumbStyle(pet)"
                     aria-hidden="true"
                   />
                 </div>
@@ -270,6 +268,7 @@ import {
   drawSpriteFrame,
   loadPixelImage,
   resolvePetSpriteUrl,
+  resolveSpriteThumbStyle,
 } from "./pixelPreview";
 import {
   formatPetNameAssignment,
@@ -328,6 +327,15 @@ const displayPetName = computed(() => {
   }
   return appearance.value.pet_name ?? "";
 });
+
+function petThumbStyle(pet: MarketPetItem): Record<string, string> {
+  const url = resolvePetSpriteUrl(pet.sprite_key ?? pet.id, pet.sprite_url);
+  return (
+    resolveSpriteThumbStyle(url, { col: 1, row: 0, scale: 3 }) ?? {
+      backgroundImage: `url('${url}')`,
+    }
+  );
+}
 
 async function renderPetCanvas() {
   const canvas = petCanvas.value;

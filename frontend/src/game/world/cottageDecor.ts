@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { lookupAtlasImage } from "../../../../shared/world/worldAtlas";
 import type {
   CottageDecorState,
   CottageFurnitureMeta,
@@ -9,6 +10,14 @@ import { withWorldAssetVersion } from "../config/srwAssets.config";
 import { fromWorldCanvas, startedOnWorldCanvas } from "../pointerBoundary";
 import { lightingAt } from "./atmosphere";
 import { textureKey } from "./assets";
+import {
+  atlasQueueToken,
+  hasStaticSprite,
+  queueWorldAtlas,
+  registerWorldAtlasFrames,
+  resolveStaticCroppedSprite,
+  resolveStaticSprite,
+} from "./atlasRuntime";
 import {
   COTTAGE_GALLERY_WALL_POINTS,
   COTTAGE_RESERVED_POINTS,
@@ -516,19 +525,19 @@ export class CottageDecorController implements CottageEditorHost {
     missingUrls: Set<string>,
   ): { key: string; frameKey?: string } | null {
     const normalized = normalizeCottageAssetUrl(url);
-    const key = textureKey(normalized);
-    if (!this.scene.textures.exists(key)) {
+    const resolved = frame
+      ? resolveStaticCroppedSprite(this.scene, normalized, {
+          x: frame.x,
+          y: frame.y,
+          width: frame.w,
+          height: frame.h,
+        })
+      : resolveStaticSprite(this.scene, normalized);
+    if (!resolved) {
       missingUrls.add(normalized);
       return null;
     }
-    if (!frame) return { key };
-
-    const texture = this.scene.textures.get(key);
-    const frameKey = `crop:${frame.x}:${frame.y}:${frame.w}:${frame.h}`;
-    if (!texture.has(frameKey)) {
-      texture.add(frameKey, 0, frame.x, frame.y, frame.w, frame.h);
-    }
-    return { key, frameKey };
+    return { key: resolved.key, frameKey: resolved.frame };
   }
 
   private queueMissingTextures(missingUrls: Set<string>): void {
@@ -538,6 +547,22 @@ export class CottageDecorController implements CottageEditorHost {
     for (const url of missingUrls) {
       if (this.failedAssetUrls.has(url)) continue;
       this.pendingMissingUrls.add(url);
+      const packed = lookupAtlasImage(url);
+      if (packed) {
+        if (this.scene.textures.exists(packed.atlasKey)) {
+          registerWorldAtlasFrames(this.scene, packed.atlas);
+          continue;
+        }
+        const token = atlasQueueToken(packed.atlas);
+        if (this.scene.queuedTextures.has(token)) {
+          waitingForPending = true;
+          continue;
+        }
+        if (queueWorldAtlas(this.scene, packed.atlas)) {
+          queued = true;
+        }
+        continue;
+      }
       if (this.scene.queuedTextures.has(url)) {
         waitingForPending = true;
         continue;
@@ -555,11 +580,16 @@ export class CottageDecorController implements CottageEditorHost {
         this.pendingMissingUrls.clear();
         let loadedAny = false;
         for (const url of trackedUrls) {
-          if (this.scene.textures.exists(textureKey(url))) {
+          if (hasStaticSprite(this.scene, url)) {
             this.failedAssetUrls.delete(url);
             loadedAny = true;
           } else {
-            this.scene.queuedTextures.delete(url);
+            const packed = lookupAtlasImage(url);
+            if (packed) {
+              this.scene.queuedTextures.delete(atlasQueueToken(packed.atlas));
+            } else {
+              this.scene.queuedTextures.delete(url);
+            }
             this.failedAssetUrls.add(url);
           }
         }
@@ -641,9 +671,17 @@ export class CottageDecorController implements CottageEditorHost {
       });
 
       const glowSpec = LAMP_GLOW_SPECS[spec.id];
-      if (glowSpec && this.scene.textures.exists("glow-soft")) {
+      const glowRef = glowSpec
+        ? resolveStaticSprite(this.scene, "glow-soft")
+        : null;
+      if (glowSpec && glowRef) {
         const glow = this.scene.add
-          .image(xform.px, xform.py - glowSpec.yOffset, "glow-soft")
+          .image(
+            xform.px,
+            xform.py - glowSpec.yOffset,
+            glowRef.key,
+            glowRef.frame,
+          )
           .setDisplaySize(glowSpec.size, glowSpec.size)
           .setTint(glowSpec.tint)
           .setBlendMode(Phaser.BlendModes.ADD)
@@ -688,7 +726,7 @@ export class CottageDecorController implements CottageEditorHost {
       const x = spec.tileX * 16 + 8;
       const y = spec.tileY * 16 + 14;
       const img = this.scene.add
-        .image(x, y, tex.key)
+        .image(x, y, tex.key, tex.frameKey)
         .setOrigin(0.5, 1)
         .setDepth(spec.tileY + 1.5);
       if (!this.editActive) {
@@ -730,7 +768,7 @@ export class CottageDecorController implements CottageEditorHost {
       const x = slot.tileX * 16 + 8;
       const y = slot.tileY * 16 + 14;
       const img = this.scene.add
-        .image(x, y, tex.key)
+        .image(x, y, tex.key, tex.frameKey)
         .setOrigin(0.5, 1)
         .setDepth(slot.tileY + 1.6);
       this.managedStaticWall.push(img);
@@ -1540,8 +1578,13 @@ export class CottageDecorController implements CottageEditorHost {
       this.loadCompleteHandler = null;
     }
     for (const url of this.pendingMissingUrls) {
-      if (!this.scene.textures.exists(textureKey(url))) {
-        this.scene.queuedTextures.delete(url);
+      if (!hasStaticSprite(this.scene, url)) {
+        const packed = lookupAtlasImage(url);
+        if (packed) {
+          this.scene.queuedTextures.delete(atlasQueueToken(packed.atlas));
+        } else {
+          this.scene.queuedTextures.delete(url);
+        }
       }
     }
     this.pendingMissingUrls.clear();

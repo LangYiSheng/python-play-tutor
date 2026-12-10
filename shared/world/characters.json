@@ -3,67 +3,67 @@
     "id": "builtin:portrait:arena_guard",
     "kind": "portrait",
     "name": "编程教练",
-    "url": "/assets/pixel/portraits/galgame/arena_guard.png"
+    "url": "/assets/pixel/portraits/galgame/arena_guard.webp"
   },
   {
     "id": "builtin:portrait:class_president",
     "kind": "portrait",
     "name": "class_president",
-    "url": "/assets/pixel/portraits/galgame/class_president.png"
+    "url": "/assets/pixel/portraits/galgame/class_president.webp"
   },
   {
     "id": "builtin:portrait:coach_q",
     "kind": "portrait",
     "name": "coach_q",
-    "url": "/assets/pixel/portraits/galgame/coach_q.png"
+    "url": "/assets/pixel/portraits/galgame/coach_q.webp"
   },
   {
     "id": "builtin:portrait:foreman_bug",
     "kind": "portrait",
     "name": "foreman_bug",
-    "url": "/assets/pixel/portraits/galgame/foreman_bug.png"
+    "url": "/assets/pixel/portraits/galgame/foreman_bug.webp"
   },
   {
     "id": "builtin:portrait:librarian_doc",
     "kind": "portrait",
     "name": "图书管理员",
-    "url": "/assets/pixel/portraits/galgame/librarian_doc.png"
+    "url": "/assets/pixel/portraits/galgame/librarian_doc.webp"
   },
   {
     "id": "builtin:portrait:mayor_py",
     "kind": "portrait",
     "name": "镇长",
-    "url": "/assets/pixel/portraits/galgame/mayor_py.png"
+    "url": "/assets/pixel/portraits/galgame/mayor_py.webp"
   },
   {
     "id": "builtin:portrait:mine_keeper",
     "kind": "portrait",
     "name": "mine_keeper",
-    "url": "/assets/pixel/portraits/galgame/mine_keeper.png"
+    "url": "/assets/pixel/portraits/galgame/mine_keeper.webp"
   },
   {
     "id": "builtin:portrait:professor",
     "kind": "portrait",
     "name": "教授",
-    "url": "/assets/pixel/portraits/galgame/professor.png"
+    "url": "/assets/pixel/portraits/galgame/professor.webp"
   },
   {
     "id": "builtin:portrait:sage_review",
     "kind": "portrait",
     "name": "sage_review",
-    "url": "/assets/pixel/portraits/galgame/sage_review.png"
+    "url": "/assets/pixel/portraits/galgame/sage_review.webp"
   },
   {
     "id": "builtin:portrait:student_a",
     "kind": "portrait",
     "name": "student_a",
-    "url": "/assets/pixel/portraits/galgame/student_a.png"
+    "url": "/assets/pixel/portraits/galgame/student_a.webp"
   },
   {
     "id": "builtin:portrait:workshop_master",
     "kind": "portrait",
     "name": "workshop_master",
-    "url": "/assets/pixel/portraits/galgame/workshop_master.png"
+    "url": "/assets/pixel/portraits/galgame/workshop_master.webp"
   },
   {
     "id": "builtin:sprite:chara_0",

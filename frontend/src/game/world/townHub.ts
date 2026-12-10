@@ -26,7 +26,12 @@ import { crossedGate, FIXED_HUB_GATES } from "./transition/vectors";
 import { reachableFromAnchor } from "./safeSpawn";
 import { fromWorldCanvas } from "../pointerBoundary";
 import { phaseLabel, type VillageLighting } from "./atmosphere";
-import { SRW_WATER_ANIM_KEY, textureKey } from "./assets";
+import { SRW_WATER_ANIM_KEY } from "./assets";
+import {
+  resolveSheetSprite,
+  resolveStaticSprite,
+  setSheetSpriteFrame,
+} from "./atlasRuntime";
 import {
   birdStandingFrame,
   type SrwAtlasManifest,
@@ -88,6 +93,7 @@ interface RuntimeDoor {
   core: boolean;
   portal?: WorldPortal;
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   glow: Phaser.GameObjects.Image;
   doorX: number;
   doorY: number;
@@ -99,7 +105,7 @@ interface RuntimeDoor {
 interface LoopSpriteEntry {
   sprite: Phaser.GameObjects.Sprite;
   animKey: string;
-  idleFrame: number;
+  idleFrame: string | number;
 }
 
 interface RuntimeWindowGlow {
@@ -137,6 +143,7 @@ interface RuntimeLampGlow {
 
 interface RuntimeVillager extends TownVillagerMeta {
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   shadow: Phaser.GameObjects.Ellipse;
   x: number;
   y: number;
@@ -147,6 +154,7 @@ interface RuntimeVillager extends TownVillagerMeta {
 
 interface RuntimeAnimal extends TownWildlifeMeta {
   sprite: Phaser.GameObjects.Sprite;
+  frameOf: (idx: number) => string | number;
   shadow: Phaser.GameObjects.Ellipse;
   state: string;
   colorIdx: number;
@@ -790,8 +798,9 @@ export class TownHubController implements TownHubSurface {
     this.shadowCutoutImage = null;
   }
 
-  private resolveManifestTexture(url: string): string {
-    return textureKey(url);
+  private setPlayerFrame(frameIndex: number) {
+    const texKey = this.scene.playerVisuals?.textureKey ?? "chara_0";
+    setSheetSpriteFrame(this.scene, this.scene.player, texKey, frameIndex);
   }
 
   private createLightTextures() {
@@ -841,18 +850,17 @@ export class TownHubController implements TownHubSurface {
   private createAnimations() {
     const charKeys = ["chara_0", ...chapterResidentTextures, ...this.meta.villagers.map((v) => v.spriteKey)];
     for (const ck of new Set(charKeys)) {
-      if (!this.scene.textures.exists(ck)) continue;
+      const ref = resolveSheetSprite(this.scene, ck);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${ck}_walk_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: [
-              { key: ck, frame: row * 3 + 0 },
-              { key: ck, frame: row * 3 + 1 },
-              { key: ck, frame: row * 3 + 2 },
-              { key: ck, frame: row * 3 + 1 },
-            ],
+            frames: [0, 1, 2, 1].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: 8,
             repeat: -1,
           });
@@ -861,16 +869,17 @@ export class TownHubController implements TownHubSurface {
     }
 
     for (const fk of Object.keys(this.manifest.farmers)) {
-      if (!this.scene.textures.exists(fk)) continue;
+      const ref = resolveSheetSprite(this.scene, fk);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${fk}_work_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: this.scene.anims.generateFrameNumbers(fk, {
-              start: row * 3,
-              end: row * 3 + 2,
-            }),
+            frames: [0, 1, 2].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: 4.5,
             repeat: -1,
           });
@@ -891,16 +900,17 @@ export class TownHubController implements TownHubSurface {
       "cat3",
       "fox1",
     ]) {
-      if (!this.scene.textures.exists(ak)) continue;
+      const ref = resolveSheetSprite(this.scene, ak);
+      if (!ref) continue;
       for (let row = 0; row < 4; row += 1) {
         const key = `${ak}_move_${row}`;
         if (!this.scene.anims.exists(key)) {
           this.scene.anims.create({
             key,
-            frames: this.scene.anims.generateFrameNumbers(ak, {
-              start: row * 3,
-              end: row * 3 + 2,
-            }),
+            frames: [0, 1, 2].map((col) => ({
+              key: ref.key,
+              frame: ref.frameOf(row * 3 + col),
+            })),
             frameRate: ak.startsWith("bird") ? 10 : 6,
             repeat: -1,
           });
@@ -920,10 +930,15 @@ export class TownHubController implements TownHubSurface {
     ];
     for (const [k, s, e, fps] of loops) {
       const animKey = `${k}_loop`;
-      if (this.scene.textures.exists(k) && !this.scene.anims.exists(animKey)) {
+      const ref = resolveSheetSprite(this.scene, k);
+      if (ref && !this.scene.anims.exists(animKey)) {
+        const frames: Phaser.Types.Animations.AnimationFrame[] = [];
+        for (let idx = s; idx <= e; idx += 1) {
+          frames.push({ key: ref.key, frame: ref.frameOf(idx) });
+        }
         this.scene.anims.create({
           key: animKey,
-          frames: this.scene.anims.generateFrameNumbers(k, { start: s, end: e }),
+          frames,
           frameRate: fps,
           repeat: -1,
         });
@@ -1356,10 +1371,10 @@ export class TownHubController implements TownHubSurface {
     for (const st of this.meta.surroundTrees) {
       const pm = this.manifest.props[st.spriteKey];
       if (!pm) continue;
-      const texKey = this.resolveManifestTexture(pm.url);
-      if (!this.scene.textures.exists(texKey)) continue;
+      const ref = resolveStaticSprite(this.scene, pm.url);
+      if (!ref) continue;
       this.scene.add
-        .image(st.x, st.y, texKey)
+        .image(st.x, st.y, ref.key, ref.frame)
         .setOrigin(0.5, 1)
         .setDepth(st.y - 500);
     }
@@ -1375,13 +1390,16 @@ export class TownHubController implements TownHubSurface {
       this.state.runtime,
     );
     const portals = resolveWorldPortals(this.state.runtime);
+    const markerRef = worldConfig.portal_marker
+      ? resolveStaticSprite(this.scene, "portal-marker")
+      : null;
     for (const b of this.meta.buildings) {
       const hm = this.manifest.houses[b.houseKey];
       if (!hm) continue;
-      const houseTex = this.resolveManifestTexture(hm.url);
-      if (!this.scene.textures.exists(houseTex)) continue;
+      const houseRef = resolveStaticSprite(this.scene, hm.url);
+      if (!houseRef) continue;
       const img = this.scene.add
-        .image(b.spriteX, b.spriteY, houseTex)
+        .image(b.spriteX, b.spriteY, houseRef.key, houseRef.frame)
         .setOrigin(0.5, 1)
         .setDepth(b.spriteY);
       const linkedSprites: Phaser.GameObjects.Image[] = [img];
@@ -1389,10 +1407,15 @@ export class TownHubController implements TownHubSurface {
       if (b.crestKey) {
         const cm = this.manifest.props[b.crestKey];
         if (cm) {
-          const crestTex = this.resolveManifestTexture(cm.url);
-          if (this.scene.textures.exists(crestTex)) {
+          const crestRef = resolveStaticSprite(this.scene, cm.url);
+          if (crestRef) {
             const crest = this.scene.add
-              .image(b.spriteX, b.spriteY + (b.crestOffY ?? -30), crestTex)
+              .image(
+                b.spriteX,
+                b.spriteY + (b.crestOffY ?? -30),
+                crestRef.key,
+                crestRef.frame,
+              )
               .setOrigin(0.5, 1)
               .setDepth(b.spriteY + 0.08);
             linkedSprites.push(crest);
@@ -1405,9 +1428,10 @@ export class TownHubController implements TownHubSurface {
         ? portals.find((p) => p.id === cfgBuilding.portal_id)
         : undefined;
 
-      if (b.door && this.scene.textures.exists(b.door.doorKey)) {
+      const doorRef = b.door ? resolveSheetSprite(this.scene, b.door.doorKey) : null;
+      if (b.door && doorRef) {
         const doorSprite = this.scene.add
-          .sprite(b.door.x, b.door.y, b.door.doorKey, 0)
+          .sprite(b.door.x, b.door.y, doorRef.key, doorRef.frameOf(0))
           .setOrigin(0, 0)
           .setDepth(b.spriteY + 0.05);
         const doorGlow = this.scene.add
@@ -1421,6 +1445,7 @@ export class TownHubController implements TownHubSurface {
           core: b.core,
           portal: buildingPortal,
           sprite: doorSprite,
+          frameOf: doorRef.frameOf,
           glow: doorGlow,
           doorX: b.door.x + 8,
           doorY: b.door.y + 16,
@@ -1490,11 +1515,16 @@ export class TownHubController implements TownHubSurface {
       );
 
       // Doorway portal chevron marker for core buildings
-      if (b.core && worldConfig.portal_marker && this.scene.textures.exists("portal-marker")) {
+      if (b.core && worldConfig.portal_marker && markerRef) {
         const portal = buildingPortal;
         if (portal) {
           const chevron = this.scene.add
-            .image(b.anchor.x * TILE + 8, b.anchor.y * TILE + 7, "portal-marker")
+            .image(
+              b.anchor.x * TILE + 8,
+              b.anchor.y * TILE + 7,
+              markerRef.key,
+              markerRef.frame,
+            )
             .setDisplaySize(worldConfig.portal_marker.width, worldConfig.portal_marker.height)
             .setTint(0xf2d180)
             .setAlpha(portalAvailable(portal, this.state.flags, this.state.runtime) ? 0.92 : 0.55)
@@ -1558,9 +1588,12 @@ export class TownHubController implements TownHubSurface {
       } else {
         const pm = this.manifest.props[p.spriteKey];
         if (!pm) continue;
-        const texKey = this.resolveManifestTexture(pm.url);
-        if (!this.scene.textures.exists(texKey)) continue;
-        img = this.scene.add.image(p.x, p.y, texKey).setOrigin(0.5, 1).setDepth(p.depthY);
+        const ref = resolveStaticSprite(this.scene, pm.url);
+        if (!ref) continue;
+        img = this.scene.add
+          .image(p.x, p.y, ref.key, ref.frame)
+          .setOrigin(0.5, 1)
+          .setDepth(p.depthY);
         if (p.canopyFade) {
           const oh = this.meta.overhangs.find((o) => o.propId === p.id);
           if (oh) {
@@ -1616,12 +1649,12 @@ export class TownHubController implements TownHubSurface {
   private buildCustomProps() {
     const customProps = (this.meta as MarketTownMeta).customProps ?? [];
     for (const cp of customProps) {
-      const key = textureKey(cp.texture);
-      if (!this.scene.textures.exists(key)) continue;
+      const ref = resolveStaticSprite(this.scene, cp.texture);
+      if (!ref) continue;
       const x = cp.tileX * TILE + 8;
       const y = (cp.tileY + 1) * TILE;
       const img = this.scene.add
-        .image(x, y, key)
+        .image(x, y, ref.key, ref.frame)
         .setOrigin(0.5, 1)
         .setDepth(y);
       if (cp.interactionId) {
@@ -1642,10 +1675,12 @@ export class TownHubController implements TownHubSurface {
   private buildAnimProps() {
     this.campfirePos = null;
     for (const a of this.meta.animProps) {
-      if (!this.scene.textures.exists(a.animKey)) continue;
-      const startFrame = a.animKey === "campfire" ? 6 : 0;
+      const ref = resolveSheetSprite(this.scene, a.animKey);
+      if (!ref) continue;
+      const startFrameIdx = a.animKey === "campfire" ? 6 : 0;
+      const startFrame = ref.frameOf(startFrameIdx);
       const sp = this.scene.add
-        .sprite(a.x, a.y, a.animKey, startFrame)
+        .sprite(a.x, a.y, ref.key, startFrame)
         .setOrigin(0.5, 1)
         .setDepth(a.depthY);
       if (a.kind === "water_fx") sp.setAlpha(0.62);
@@ -1675,17 +1710,19 @@ export class TownHubController implements TownHubSurface {
 
   private buildFarmersAndVillagers() {
     for (const f of this.meta.farmers) {
-      if (!this.scene.textures.exists(f.spriteKey)) continue;
+      const ref = resolveSheetSprite(this.scene, f.spriteKey);
+      if (!ref) continue;
+      const idleFrame = ref.frameOf(f.row * 3);
       const px = f.tileX * TILE + 8;
       const py = (f.tileY + 1) * TILE + 4;
       this.scene.add.ellipse(px, py - 6, 11, 4, 0x26382b, 0.22).setDepth(py - 6.1);
       const sp = this.scene.add
-        .sprite(px, py, f.spriteKey, f.row * 3)
+        .sprite(px, py, ref.key, idleFrame)
         .setOrigin(0.5, 1)
         .setDepth(py - 5);
       const workKey = `${f.spriteKey}_work_${f.row}`;
       if (this.scene.anims.exists(workKey)) {
-        this.loopSprites.push({ sprite: sp, animKey: workKey, idleFrame: f.row * 3 });
+        this.loopSprites.push({ sprite: sp, animKey: workKey, idleFrame });
         if (!this.state.reducedMotion) {
           sp.play(workKey);
         }
@@ -1709,15 +1746,20 @@ export class TownHubController implements TownHubSurface {
   private buildVillagers() {
     const stage = this.state.runtime?.stageContext;
     for (const v of chapterResidents(this.meta.villagers, stage?.orderIndex || stage?.chapterId || 1)) {
-      if (!this.scene.textures.exists(v.spriteKey)) continue;
+      const ref = resolveSheetSprite(this.scene, v.spriteKey);
+      if (!ref) continue;
       const start = v.waypoints[0]!;
       const px = start[0] * TILE + 8;
       const py = start[1] * TILE + 12;
       const shadow = this.scene.add.ellipse(px, py - 1, 10, 3.5, 0x26382b, 0.22).setDepth(py - 0.1);
-      const sprite = this.scene.add.sprite(px, py, v.spriteKey, 1).setOrigin(0.5, 1).setDepth(py);
+      const sprite = this.scene.add
+        .sprite(px, py, ref.key, ref.frameOf(1))
+        .setOrigin(0.5, 1)
+        .setDepth(py);
       const runtimeV: RuntimeVillager = {
         ...v,
         sprite,
+        frameOf: ref.frameOf,
         shadow,
         x: px,
         y: py,
@@ -1818,19 +1860,21 @@ export class TownHubController implements TownHubSurface {
 
   private buildWildlife() {
     for (const w of this.meta.wildlife) {
-      const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
-
       if (w.species === "bird") {
+        const standRef = resolveSheetSprite(this.scene, "bird_standing");
+        if (!standRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const colorIdx = w.colorIdx ?? 0;
         const facingLeft = Boolean(w.facingLeft);
         const initFrame = birdStandingFrame(colorIdx, facingLeft);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, "bird_standing", initFrame)
+          .sprite(w.x, w.y, standRef.key, standRef.frameOf(initFrame))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         this.animals.push({
           ...w,
           sprite,
+          frameOf: standRef.frameOf,
           shadow,
           state: "perched",
           colorIdx,
@@ -1856,13 +1900,17 @@ export class TownHubController implements TownHubSurface {
           speed: 0,
         });
       } else if (w.species === "cat_sleep") {
+        const sleepRef = resolveSheetSprite(this.scene, "cat_extra");
+        if (!sleepRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, "cat_extra", 0)
+          .sprite(w.x, w.y, sleepRef.key, sleepRef.frameOf(0))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         const animal: RuntimeAnimal = {
           ...w,
           sprite,
+          frameOf: sleepRef.frameOf,
           shadow,
           state: "sleeping",
           colorIdx: 0,
@@ -1897,13 +1945,17 @@ export class TownHubController implements TownHubSurface {
         );
         this.animals.push(animal);
       } else {
+        const animalRef = resolveSheetSprite(this.scene, w.spriteKey);
+        if (!animalRef) continue;
+        const shadow = this.scene.add.ellipse(w.x, w.y - 1, 9, 3, 0x26382b, 0.22).setDepth(w.y - 0.1);
         const sprite = this.scene.add
-          .sprite(w.x, w.y, w.spriteKey, 1)
+          .sprite(w.x, w.y, animalRef.key, animalRef.frameOf(1))
           .setOrigin(0.5, 1)
           .setDepth(w.y);
         const animal: RuntimeAnimal = {
           ...w,
           sprite,
+          frameOf: animalRef.frameOf,
           shadow,
           state: "idle",
           colorIdx: 0,
@@ -1944,12 +1996,19 @@ export class TownHubController implements TownHubSurface {
   private buildPlayer() {
     const { x: px, y: py } = this.safeTilePixel(this.scene.tileX, this.scene.tileY, 12);
     const startRow = DIR_ROWS[this.scene.direction] ?? 3;
+    const startFrame = startRow * 3 + 1;
     const playerTex = resolvePlayerTextureKey(this.scene, this.state.appearance);
+    const playerRef = resolveSheetSprite(this.scene, playerTex);
     this.scene.playerShadow = this.scene.add
       .ellipse(px, py - 1, 11, 4, 0x26382b, 0.25)
       .setDepth(py - 0.1);
     this.scene.player = this.scene.add
-      .sprite(px, py, playerTex, startRow * 3 + 1)
+      .sprite(
+        px,
+        py,
+        playerRef?.key ?? playerTex,
+        playerRef ? playerRef.frameOf(startFrame) : startFrame,
+      )
       .setOrigin(0.5, 1)
       .setDepth(py);
 
@@ -2233,7 +2292,7 @@ export class TownHubController implements TownHubSurface {
     const row = DIR_ROWS[this.scene.direction] ?? 3;
     this.scene.player.setPosition(px, py).setDepth(py);
     this.scene.player.anims.stop();
-    this.scene.player.setFrame(row * 3 + 1);
+    this.setPlayerFrame(row * 3 + 1);
     this.scene.playerShadow?.setPosition(px, py - 1).setDepth(py - 0.1);
     this.scene.playerVisuals?.resetTrail();
     this.scene.cameras.main.centerOn(px, py - 10);
@@ -2469,7 +2528,7 @@ export class TownHubController implements TownHubSurface {
       v.sprite.anims.stop();
       const row = this.dirRowToward(v.x, v.y, this.scene.player.x, this.scene.player.y);
       v.curRow = row;
-      v.sprite.setFrame(row * 3 + 1);
+      v.sprite.setFrame(v.frameOf(row * 3 + 1));
       sfx.playUi();
       const line = pickVillagerLine(
         v.id,
@@ -2516,7 +2575,7 @@ export class TownHubController implements TownHubSurface {
       sfx.playUi();
       this.scene.direction = "DOWN";
       this.scene.player.anims.stop();
-      this.scene.player.setFrame(DIR_ROWS.DOWN! * 3 + 1);
+      this.setPlayerFrame(DIR_ROWS.DOWN! * 3 + 1);
       this.spawnSparkleDot(this.scene.player.x, this.scene.player.y - 20, 0xf2d180);
       const anchor = this.interactableSpeechAnchor(item, 20);
       this.scene.showSpeech({
@@ -2568,7 +2627,10 @@ export class TownHubController implements TownHubSurface {
       // Strictly wake into matching ginger cat1 (never cross-color cat_extra frame 1)
       a.awakeMs = 1900;
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
-      a.sprite.setTexture(a.spriteKey, row * 3 + 1);
+      const wakeRef = resolveSheetSprite(this.scene, a.spriteKey);
+      if (wakeRef) {
+        a.sprite.setTexture(wakeRef.key, wakeRef.frameOf(row * 3 + 1));
+      }
       if (!this.state.reducedMotion) {
         this.scene.tweens.add({
           targets: a.sprite,
@@ -2584,7 +2646,7 @@ export class TownHubController implements TownHubSurface {
       a.timerMs = 2000;
       a.sprite.anims.stop();
       const row = this.dirRowToward(a.sprite.x, a.sprite.y, this.scene.player.x, this.scene.player.y);
-      a.sprite.setFrame(row * 3 + 1);
+      a.sprite.setFrame(a.frameOf(row * 3 + 1));
     }
     this.scene.showSpeech({
       speaker: a.name,
@@ -2780,7 +2842,7 @@ export class TownHubController implements TownHubSurface {
     } else {
       this.scene.player.anims.timeScale = 1;
       this.scene.player.anims.stop();
-      this.scene.player.setFrame(row * 3 + 1);
+      this.setPlayerFrame(row * 3 + 1);
     }
 
     setDepthIfChanged(this.scene.player, this.scene.player.y);
@@ -2851,7 +2913,7 @@ export class TownHubController implements TownHubSurface {
         if (d.timer >= 65) {
           d.timer = 0;
           d.frame += d.frame < targetFrame ? 1 : -1;
-          d.sprite.setFrame(d.frame);
+          d.sprite.setFrame(d.frameOf(d.frame));
         }
       }
       const targetGlow = d.frame > 0 ? (d.frame / 3) * (0.28 + lampGlow * 0.45) : 0;
@@ -2865,13 +2927,13 @@ export class TownHubController implements TownHubSurface {
       if (pDist < 22) {
         v.sprite.anims.stop();
         const row = this.dirRowToward(v.x, v.y, this.scene.player.x, this.scene.player.y);
-        v.sprite.setFrame(row * 3 + 1);
+        v.sprite.setFrame(v.frameOf(row * 3 + 1));
         continue;
       }
       if (v.pauseMs > 0) {
         v.pauseMs -= delta;
         v.sprite.anims.stop();
-        v.sprite.setFrame(v.curRow * 3 + 1);
+        v.sprite.setFrame(v.frameOf(v.curRow * 3 + 1));
         continue;
       }
       const wp = v.waypoints[v.wpIdx]!;
@@ -2918,7 +2980,7 @@ export class TownHubController implements TownHubSurface {
               a.peckTimer = 950 + Math.random() * 1450;
               if (Math.random() < 0.55) {
                 a.facingLeft = !a.facingLeft;
-                a.sprite.setFrame(birdStandingFrame(a.colorIdx, a.facingLeft));
+                a.sprite.setFrame(a.frameOf(birdStandingFrame(a.colorIdx, a.facingLeft)));
               } else {
                 a.hopMs = 160;
               }
@@ -2956,7 +3018,10 @@ export class TownHubController implements TownHubSurface {
             a.endX = snapped ? snapped.x * TILE + 8 : a.homeX;
             a.endY = snapped ? snapped.y * TILE + 10 : a.homeY;
             const flyRow = this.dirRowToward(a.startX, a.startY, a.endX, a.endY);
-            a.sprite.setTexture(a.spriteKey);
+            const flyRef = resolveSheetSprite(this.scene, a.spriteKey);
+            if (flyRef) {
+              a.sprite.setTexture(flyRef.key, flyRef.frameOf(flyRow * 3 + 1));
+            }
             a.sprite.play(`${a.spriteKey}_move_${flyRow}`, true);
             this.state.sfx.playBirdFlap();
           }
@@ -2969,7 +3034,14 @@ export class TownHubController implements TownHubSurface {
             a.cooldownMs = 2600;
             a.facingLeft = a.endX < a.startX;
             a.sprite.anims.stop();
-            a.sprite.setTexture("bird_standing", birdStandingFrame(a.colorIdx, a.facingLeft));
+            const standRef = resolveSheetSprite(this.scene, "bird_standing");
+            if (standRef) {
+              a.frameOf = standRef.frameOf;
+              a.sprite.setTexture(
+                standRef.key,
+                standRef.frameOf(birdStandingFrame(a.colorIdx, a.facingLeft)),
+              );
+            }
             a.sprite.setPosition(a.x, a.y);
             setDepthIfChanged(a.sprite, a.y);
             a.shadow
@@ -2997,7 +3069,10 @@ export class TownHubController implements TownHubSurface {
         if (a.awakeMs > 0) {
           a.awakeMs -= delta;
           if (a.awakeMs <= 0) {
-            a.sprite.setTexture("cat_extra", 0);
+            const sleepRef = resolveSheetSprite(this.scene, "cat_extra");
+            if (sleepRef) {
+              a.sprite.setTexture(sleepRef.key, sleepRef.frameOf(0));
+            }
             a.sprite.setScale(1, 1);
           }
         } else if (!this.state.reducedMotion) {
@@ -3041,7 +3116,7 @@ export class TownHubController implements TownHubSurface {
             this.scene.player.x,
             this.scene.player.y,
           );
-          a.sprite.setFrame(row * 3 + 1);
+          a.sprite.setFrame(a.frameOf(row * 3 + 1));
         }
       } else {
         const dx = a.targetX - a.sprite.x;
@@ -3053,7 +3128,7 @@ export class TownHubController implements TownHubSurface {
           a.state = "idle";
           a.timerMs = 1600 + Math.random() * 2600;
           a.sprite.anims.stop();
-          a.sprite.setFrame(a.curRow * 3 + 1);
+          a.sprite.setFrame(a.frameOf(a.curRow * 3 + 1));
         } else {
           const nx = a.sprite.x + (dx / dist) * step;
           const ny = a.sprite.y + (dy / dist) * step;
@@ -3063,7 +3138,7 @@ export class TownHubController implements TownHubSurface {
             a.state = "idle";
             a.timerMs = 1200;
             a.sprite.anims.stop();
-            a.sprite.setFrame(a.curRow * 3 + 1);
+            a.sprite.setFrame(a.frameOf(a.curRow * 3 + 1));
           }
         }
         setDepthIfChanged(a.sprite, a.sprite.y);
