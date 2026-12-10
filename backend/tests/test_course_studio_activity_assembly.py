@@ -366,30 +366,30 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     _assert_no_secret_leak(inv_a, res_assess.text)
     assert inv_a["chapter_id"] == ch1
     assert inv_a["chapter_title"] == "第一章 变量"
-    # Ready eligible for assessment: sc_exam_only, py_fill, py_nosamples, py_exam = 4
-    # (excludes interactive, draft, disabled, deleted, py_unspec[usage=practice], and sc_shared[occupied by act_fixed])
-    assert inv_a["total_ready"] == 4
+    # Ready eligible for assessment: sc_exam_only, py_fill, py_nosamples, py_exam, py_unspec (Plan A: legacy usage=practice is general) = 5
+    # (excludes interactive, draft, disabled, deleted, and sc_shared[occupied by act_fixed])
+    assert inv_a["total_ready"] == 5
     assert inv_a["excluded_conflict_count"] == 1
     assert inv_a["total_draft"] == 2
-    assert inv_a["untagged_ready"] == 1
+    assert inv_a["untagged_ready"] == 2
     assert inv_a["untagged_draft"] == 0
     assert inv_a["ready_by_slot"] == {
         "single_choice": 1,
         "multiple_choice": 0,
         "boolean": 0,
         "fill": 0,
-        "python": 3,
+        "python": 4,
         "fill_code": 1,
         "debug": 1,
         "design": 1,
-        "unspecified": 0,
+        "unspecified": 1,
     }
     assert inv_a["draft_by_slot"]["single_choice"] == 1
     assert inv_a["draft_by_slot"]["python"] == 1
     assert inv_a["draft_by_slot"]["fill_code"] == 1
     assert inv_a["untagged_ready_by_slot"]["single_choice"] == 1
-    assert inv_a["untagged_ready_by_slot"]["python"] == 0
-    assert inv_a["untagged_ready_by_slot"]["unspecified"] == 0
+    assert inv_a["untagged_ready_by_slot"]["python"] == 1
+    assert inv_a["untagged_ready_by_slot"]["unspecified"] == 1
 
     pts = {p["id"]: p for p in inv_a["points"]}
     assert pts[kp1]["section"] == "1.1"
@@ -454,7 +454,7 @@ def test_inventory_eligibility_difficulty_and_existing_activities(client: Any, d
     )
     assert res_easy.status_code == 200, res_easy.text
     inv_easy = res_easy.json()
-    assert inv_easy["total_ready"] == 1  # py_fill (sc_shared occupied by practice; py_unspec usage=practice)
+    assert inv_easy["total_ready"] == 2  # py_fill + py_unspec (sc_shared occupied by practice)
     assert inv_easy["excluded_conflict_count"] == 1
     assert inv_easy["total_draft"] == 2  # sc_draft + py_draft
 
@@ -1346,7 +1346,7 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
     )
     db.commit()
 
-    # 1) Assessment drafts scoped to kp1 (excludes usage=practice, interactive, ready, untagged, other-teacher)
+    # 1) Assessment drafts scoped to kp1 (Plan A: includes legacy usage=practice as general; excludes interactive, ready, untagged, other-teacher)
     res_a = client.post(
         f"{ws['base_url']}/drafts",
         json={"chapter_id": ch1, "category": "assessment", "knowledge_point_ids": [kp1], "include_untagged": False},
@@ -1356,12 +1356,13 @@ def test_activity_assembly_drafts_endpoint_filtering_sorting_admin_parity_and_pr
     data_a = res_a.json()
     _assert_no_secret_leak(data_a, res_a.text)
     assert data_a["chapter_id"] == ch1 and data_a["category"] == "assessment"
-    assert data_a["total"] == 5
+    assert data_a["total"] == 6
     # Newest created_at desc -> tie-break id asc -> empty created_at last (id asc)
     assert [it["id"] for it in data_a["items"]] == [
         f"c{cid}-d-py-nosamples",
         f"c{cid}-d-new-1",
         f"c{cid}-d-new-2",
+        f"c{cid}-d-old",
         f"c{cid}-d-a",
         f"c{cid}-d-b",
     ]
@@ -1473,10 +1474,10 @@ def test_activity_assembly_mutual_exclusion_and_conflict_counts(
     set_activity_questions(db, act_a, [q_in_exam.id])
     db.commit()
 
-    # Assessment inventory in ch1: q_in_prac excluded by conflict (1); q_in_prac_only excluded by usage (not conflict!)
+    # Assessment inventory in ch1: BOTH q_in_prac & q_in_prac_only are occupied by act_p -> excluded by dynamic conflict (2)!
     inv_a = client.get(f"{ws['base_url']}/inventory", params={"chapter_id": ch1, "category": "assessment"}, headers=teacher["headers"]).json()
     assert inv_a["total_ready"] == 2  # q_in_exam + q_free
-    assert inv_a["excluded_conflict_count"] == 1
+    assert inv_a["excluded_conflict_count"] == 2
 
     # Difficulty="中" excludes q_in_prac (difficulty="易") from conflict count as well
     inv_a_med = client.get(
@@ -1622,7 +1623,7 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
     inline_url = f"/api/teacher/courses/{cid}/materials/{mat.id}/inserted-pages"
     act_url = f"/api/teacher/courses/{cid}/activities"
 
-    # 1) Approve-and-insert creates AI question with default usage="inserted_page" and binds q_bound_inline
+    # 1) Approve-and-insert creates AI question with canonical general usage (no static 'inserted_page') and dynamically binds it + q_bound_inline
     approved = client.post(
         f"{inline_url}/approve-and-insert",
         headers=headers,
@@ -1647,24 +1648,26 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
     created_qid = approved.json()["created_questions"][0]["id"]
     page_id = approved.json()["inserted_page"]["id"]
     created_row = db.get(Question, created_qid)
-    assert created_row is not None and created_row.source.get("usage") == "inserted_page"
+    assert created_row is not None and created_row.source.get("usage") is None
 
-    # Question bank usage filter supports usage=inserted_page
-    q_filtered = client.get(
+    # Question bank usage_state=used includes both inline-bound questions; unused excludes them
+    q_used = client.get(
         f"/api/teacher/courses/{cid}/questions",
-        params={"usage": "inserted_page"},
+        params={"usage_state": "used"},
         headers=headers,
     )
-    assert q_filtered.status_code == 200, q_filtered.text
-    assert {item["id"] for item in q_filtered.json()["items"]} == {created_qid}
+    assert q_used.status_code == 200, q_used.text
+    used_ids = {item["id"] for item in q_used.json()["items"]}
+    assert {created_qid, q_bound_inline.id, q_fixed_prac.id}.issubset(used_ids)
+    assert q_free.id not in used_ids
 
-    # 2) Activity assembly excludes BOTH q_bound_inline (dynamic) and created_qid (usage=inserted_page) from assessment & practice
+    # 2) Activity assembly excludes BOTH q_bound_inline and created_qid via dynamic inserted-page mutual exclusion
     inv_a = client.get(
         f"{assembly_url}/inventory",
         params={"chapter_id": ch1, "category": "assessment"},
         headers=headers,
     ).json()
-    assert inv_a["excluded_conflict_count"] >= 2  # q_fixed_prac + q_bound_inline
+    assert inv_a["excluded_conflict_count"] >= 3  # q_fixed_prac + q_bound_inline + created_qid
 
     prev_a = client.post(
         f"{assembly_url}/preview",
@@ -1677,7 +1680,7 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
         },
         headers=headers,
     ).json()
-    assert {q["id"] for q in prev_a["questions"]} == {q_free.id}
+    assert {q["id"] for q in prev_a["questions"]} == {q_free.id, q_prac_only.id}
 
     prev_p = client.post(
         f"{assembly_url}/preview",
@@ -1714,6 +1717,8 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
     }
     assert cand_rows[q_bound_inline.id]["conflicts_with_assessment"] is True
     assert cand_rows[q_bound_inline.id]["conflicts_with_practice"] is True
+    assert cand_rows[created_qid]["conflicts_with_assessment"] is True
+    assert cand_rows[created_qid]["conflicts_with_practice"] is True
     for kind, bad_qid in (
         ("assessment", q_bound_inline.id),
         ("assessment", created_qid),
@@ -1727,21 +1732,20 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
         )
         assert resp.status_code == 422, resp.text
 
-    # 4) Reverse direction: inline exercise picker & save reject practice-bound and practice-only questions
+    # 4) Reverse direction: inline exercise picker & save reject practice-bound questions (while legacy usage=practice is general)
     inline_cands = {
         item["id"]
         for item in client.get(f"{inline_url}/candidate-questions", params={"knowledge_point_id": kp1}, headers=headers).json()["items"]
     }
-    assert q_fixed_prac.id not in inline_cands and q_prac_only.id not in inline_cands
-    assert created_qid in inline_cands and q_free.id in inline_cands
-    for bad_inline_qid in (q_fixed_prac.id, q_prac_only.id):
-        assert client.post(
-            inline_url,
-            headers=headers,
-            json={"after_page_no": 1, "knowledge_point_id": kp1, "config": {"question_ids": [bad_inline_qid]}},
-        ).status_code == 422
+    assert q_fixed_prac.id not in inline_cands
+    assert created_qid in inline_cands and q_free.id in inline_cands and q_prac_only.id in inline_cands
+    assert client.post(
+        inline_url,
+        headers=headers,
+        json={"after_page_no": 1, "knowledge_point_id": kp1, "config": {"question_ids": [q_fixed_prac.id]}},
+    ).status_code == 422
 
-    # 5) Runtime candidate_pool & Training Arena both exclude inline-bound and usage=inserted_page questions
+    # 5) Runtime candidate_pool & Training Arena both exclude inline-bound questions dynamically
     kp_activity = Activity(
         id=f"c{cid}-act-kp-mutex",
         stable_id="act-kp-mutex",
@@ -1775,7 +1779,7 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
     assert gaps.status_code == 200, gaps.text
     assert gaps.json()["byType"][0]["available"] >= 5
 
-    # 7) Dynamic release: deleting the inserted page releases q_bound_inline back to assembly, while created_qid (usage=inserted_page) stays inline-only
+    # 7) Dynamic release: deleting the inserted page releases BOTH q_bound_inline and created_qid smoothly back to the general pool
     assert client.delete(f"{inline_url}/{page_id}", headers=headers).status_code == 204
     assert db.get(MaterialInsertedPage, page_id) is None
     prev_after = client.post(
@@ -1789,8 +1793,7 @@ def test_inserted_page_three_way_mutual_exclusion_default_usage_arena_and_exam_e
         },
         headers=headers,
     ).json()
-    assert {q["id"] for q in prev_after["questions"]} == {q_free.id, q_bound_inline.id}
-    assert created_qid not in {q["id"] for q in prev_after["questions"]}
+    assert {q["id"] for q in prev_after["questions"]} == {q_free.id, q_prac_only.id, q_bound_inline.id, created_qid}
 
 
 def test_activity_assembly_avoids_historical_cross_kind_twins_and_deprioritizes_in_candidates(

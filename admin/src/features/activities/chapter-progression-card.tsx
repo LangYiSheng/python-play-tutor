@@ -27,8 +27,8 @@ import { toast } from "@/components/ui/toast";
 import { errorMessage, updateChapterProgression } from "@/lib/api";
 import type { Activity, Chapter, ChapterMaterialTask } from "@/lib/types";
 
-export function isStarCoursewareKind(kind: string): boolean {
-  const normalized = kind.trim().toLowerCase();
+export function isStarCoursewareKind(kind?: string | null): boolean {
+  const normalized = (kind ?? "").trim().toLowerCase();
   return normalized === "pdf" || normalized === "presentation";
 }
 

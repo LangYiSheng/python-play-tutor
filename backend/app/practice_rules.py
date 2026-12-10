@@ -13,19 +13,19 @@ KIND_LABELS = {"single_choice": "单选", "multiple_choice": "多选", "boolean"
 
 
 def eligible_questions(course_id, *, exclude_question_ids=None, allow_inserted_page_usage: bool = False):
+    _ = allow_inserted_page_usage
     bound = (
         select(ActivityQuestion.question_id)
         .join(Activity, Activity.id == ActivityQuestion.activity_id)
         .where(Activity.course_instance_id == course_id, Activity.kind == "assessment", Activity.deleted_at.is_(None))
     )
     usage = Question.source["usage"].as_string()
-    disallowed_usages = ("assessment",) if allow_inserted_page_usage else ("assessment", "inserted_page")
     stmt = select(Question).where(
         Question.course_instance_id == course_id,
         Question.deleted_at.is_(None),
         Question.status == "ready",
         Question.kind.in_(("single_choice", "multiple_choice", "boolean", "fill", "interactive")),
-        usage.is_(None) | (~usage.in_(disallowed_usages)),
+        usage.is_(None) | (usage != "assessment"),
         Question.id.not_in(bound),
     )
     if exclude_question_ids:
@@ -71,8 +71,8 @@ class PracticeRules(BaseModel):
 
 
 def practice_question_available(kind, status, has_public_samples, usage=None):
-    """Formal browser Python submissions require a nonempty public sample set and cannot be assessment- or inline-only."""
-    return status == "ready" and usage not in {"assessment", "inserted_page"} and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
+    """Formal browser Python submissions require a nonempty public sample set and cannot be assessment-only."""
+    return status == "ready" and usage != "assessment" and (kind in KIND_LABELS or (kind == "python" and has_public_samples))
 
 
 def candidate_pool(db, activity, *, rules=None):

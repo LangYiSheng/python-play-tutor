@@ -21,7 +21,7 @@ import type { Course, Material, Question } from "@/lib/types";
 import { Cases } from "./cases-editor";
 import { questionEditors } from "./editor-registry";
 import "./questions.css";
-import { codingTypeLabels, codingUsageLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
+import { codingTypeLabels, kinds, questionUsageLabels, statuses, type CodingType, type QuestionUsage } from "./types";
 import type { useQuestionEditor } from "./use-editor";
 
 export interface QuestionReviewQueue {
@@ -455,13 +455,13 @@ export function QuestionDialog({
                       <Label htmlFor="q-coding-usage">教学用途</Label>
                       <SelectField
                         id="q-coding-usage"
-                        value={kind === "python" && usage === "inserted_page" ? "both" : usage}
+                        value={usage}
                         onValueChange={(value) => {
                           setUsage(value as QuestionUsage);
                           setDirty(true);
                         }}
                       >
-                        {Object.entries(kind === "python" ? codingUsageLabels : questionUsageLabels).map(([k, v]) => (
+                        {Object.entries(questionUsageLabels).map(([k, v]) => (
                           <option key={k} value={k}>
                             {v}
                           </option>

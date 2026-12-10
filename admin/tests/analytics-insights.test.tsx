@@ -156,7 +156,7 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     await waitFor(() => expect(urls.some((u) => u.includes("classroom_id=11"))).toBe(true));
   });
 
-  it("F-I02: single-room layout hides class comparison and shows 4 chapter shortcut buttons", async () => {
+  it("F-I02: single-room layout hides class comparison and supports clickable KPI cards without duplicate chapter shortcut buttons", async () => {
     const onNav = vi.fn();
     vi.stubGlobal(
       "fetch",
@@ -171,6 +171,7 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
       ),
     );
 
+    const user = userEvent.setup();
     render(
       <InsightsPage
         courseId={9}
@@ -181,10 +182,17 @@ describe("InsightsPage redesign (F-I01..F-I09)", () => {
     );
     expect(await screen.findByText("第一章 变量")).toBeVisible();
     expect(screen.queryByText("在教班级横向对比")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "任务明细" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "成绩册" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "错题" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "助教统计" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "任务明细" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "成绩册" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "错题" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "助教统计" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看活跃学生任务点明细" }));
+    expect(onNav).toHaveBeenCalledWith("details", 11);
+    await user.click(screen.getByRole("button", { name: "查看学生成绩详情" }));
+    expect(onNav).toHaveBeenCalledWith("grades", 11);
+    await user.click(screen.getByRole("button", { name: "查看 AI 助教活跃度详情" }));
+    expect(onNav).toHaveBeenCalledWith("assistant-stats", undefined);
   });
 
   it("F-I03 & F-I05: renders only graded assessments, folds ungraded footnote, and collapses >10 graded rows", async () => {

@@ -32,12 +32,14 @@ export function GlobalCourses({
   exporting,
   exportCourse,
   onOpen,
+  embedded = false,
 }: {
   courses: CourseResource;
   classes: Classroom[];
   exporting: number | null;
   exportCourse: (course: CourseInstance) => Promise<void>;
   onOpen: (id: number) => void;
+  embedded?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [teacherFilter, setTeacherFilter] = useState("all");
@@ -140,21 +142,29 @@ export function GlobalCourses({
 
   const isFiltered = Boolean(needle) || teacherFilter !== "all";
 
+  const courseActions = (
+    <>
+      <Button variant="outline" onClick={courses.reload} disabled={courses.loading}>
+        <RefreshCw />
+        刷新
+      </Button>
+      <Button onClick={() => setCreating(true)}>
+        <Plus />
+        创建课程
+      </Button>
+    </>
+  );
+
   return (
     <>
-      <PageHeader
-        title="课程管理"
-        description="管理全站所有教师负责的课程，支持进入课程工作台、导出课程包、转交或删除。"
-      >
-        <Button variant="outline" onClick={courses.reload} disabled={courses.loading}>
-          <RefreshCw />
-          刷新
-        </Button>
-        <Button onClick={() => setCreating(true)}>
-          <Plus />
-          创建课程
-        </Button>
-      </PageHeader>
+      {!embedded && (
+        <PageHeader
+          title="课程管理"
+          description="管理全站所有教师负责的课程，支持进入课程工作台、导出课程包、转交或删除。"
+        >
+          {courseActions}
+        </PageHeader>
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <TableSearch
@@ -181,7 +191,10 @@ export function GlobalCourses({
             </option>
           ))}
         </SelectField>
-        <span id="global-courses-columns" className="ml-auto" />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span id="global-courses-columns" />
+          {embedded && courseActions}
+        </div>
       </div>
 
       <ErrorNotice message={courses.error} />

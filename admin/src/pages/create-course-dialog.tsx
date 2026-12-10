@@ -1,53 +1,78 @@
 import { useRef, useState, type FormEvent } from "react";
+import { BookOpen, LoaderCircle, Package, Plus, RefreshCw, X } from "lucide-react";
 import { ErrorNotice } from "@/components/common";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, errorMessage, token } from "@/lib/api";
-import { type AvailablePackages, createCourseFromPackage, requestId } from "@/lib/course-packages";
+import {
+  type AvailablePackages,
+  createCourseFromPackage,
+  requestId,
+} from "@/lib/course-packages";
 import { useResource } from "@/lib/use-resource";
 
 export function CreateCourseDialog({
   teacherName = "",
+  initialSource = "empty",
+  initialPackageKey = "",
   onClose,
   onCreated,
 }: {
   teacherName?: string;
+  initialSource?: "empty" | "package";
+  initialPackageKey?: string;
   onClose: () => void;
   onCreated: (course: { id: number; name: string }) => void;
 }) {
   const defaultTitle = teacherName.trim() ? `${teacherName.trim()}的课程` : "我的课程";
+  const [source, setSource] = useState<"empty" | "package">(initialSource);
+  const [packageKey, setPackageKey] = useState(initialPackageKey);
   const [name, setName] = useState(defaultTitle);
   const [customName, setCustomName] = useState(false);
-  const [source, setSource] = useState<"empty" | "package" | null>(null);
-  const [packageKey, setPackageKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef<{ name: string; key: string; id: string } | null>(null);
-  const catalog = useResource<AvailablePackages>(source === "package" ? "/teacher/course/packages" : null);
+  const catalog = useResource<AvailablePackages>(
+    source === "package" ? "/teacher/course/packages" : null,
+  );
   const packages = catalog.data?.items.filter((item) => item.mine || item.shared) ?? [];
+  const selectedPkg = packages.find((item) => item.key === packageKey);
+  const effectiveName = customName
+    ? name
+    : source === "package" && selectedPkg
+      ? selectedPkg.name
+      : name;
   const ready = Boolean(
-    name.trim() &&
-      (source === "empty" || (source === "package" && packages.some((item) => item.key === packageKey))),
+    effectiveName.trim() &&
+      (source === "empty" || (source === "package" && Boolean(selectedPkg))),
   );
 
   function selectSource(kind: "empty" | "package") {
     setSource(kind);
     setError("");
     if (!customName) {
-      const selectedPkg = kind === "package" ? packages.find((item) => item.key === packageKey) : undefined;
-      setName(selectedPkg ? selectedPkg.name : defaultTitle);
+      const matched =
+        kind === "package" ? packages.find((item) => item.key === packageKey) : undefined;
+      setName(matched ? matched.name : defaultTitle);
     }
   }
 
   function selectPackage(key: string) {
     setPackageKey(key);
     if (!customName) {
-      const selectedPkg = packages.find((item) => item.key === key);
-      if (selectedPkg) setName(selectedPkg.name);
+      const matched = packages.find((item) => item.key === key);
+      if (matched) setName(matched.name);
     }
   }
 
@@ -55,7 +80,7 @@ export function CreateCourseDialog({
     event.preventDefault();
     if (!ready || busy) return;
     const session = token();
-    const title = name.trim();
+    const title = effectiveName.trim();
     setBusy(true);
     setError("");
     try {
@@ -66,7 +91,9 @@ export function CreateCourseDialog({
         }
         result = await createCourseFromPackage(packageKey, title, attempt.current.id);
       } else {
-        result = await api.post<{ id: number; name?: string }>("/teacher/courses", { name: title });
+        result = await api.post<{ id: number; name?: string }>("/teacher/courses", {
+          name: title,
+        });
       }
       if (session === token()) onCreated({ id: result.id, name: result.name || title });
     } catch (err) {
@@ -83,45 +110,62 @@ export function CreateCourseDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+      >
         <DialogHeader>
-          <DialogTitle>创建课程</DialogTitle>
+          <DialogTitle>创建新课程</DialogTitle>
+          <DialogDescription>
+            选择从空白课程开始，或从已有课程包导入完整章节、课件与题库。
+          </DialogDescription>
         </DialogHeader>
         <form className="grid min-w-0 gap-5" onSubmit={create}>
-          <div className="grid gap-2">
-            <Label htmlFor="course-name">课程名称</Label>
-            <Input
-              id="course-name"
-              value={name}
-              required
-              maxLength={200}
-              disabled={busy}
-              onChange={(e) => {
-                setName(e.target.value);
-                setCustomName(true);
-              }}
-            />
-          </div>
           <fieldset disabled={busy}>
             <legend className="mb-2 text-sm font-medium">创建方式</legend>
-            <div className="grid grid-cols-2 gap-2">
-              {(["empty", "package"] as const).map((kind) => (
-                <label
-                  key={kind}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 has-checked:border-primary"
-                >
-                  <input
-                    type="radio"
-                    name="course-source"
-                    required
-                    checked={source === kind}
-                    onChange={() => selectSource(kind)}
-                  />
-                  {kind === "empty" ? "创建空课程" : "导入课程包"}
-                </label>
-              ))}
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5">
+                <input
+                  type="radio"
+                  name="course-source"
+                  className="mt-1 shrink-0"
+                  required
+                  checked={source === "empty"}
+                  onChange={() => selectSource("empty")}
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                    <BookOpen className="size-3.5 text-primary" aria-hidden />
+                    创建空课程
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    从零创建章节、上传课件与题库
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5">
+                <input
+                  type="radio"
+                  name="course-source"
+                  className="mt-1 shrink-0"
+                  required
+                  checked={source === "package"}
+                  onChange={() => selectSource("package")}
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                    <Package className="size-3.5 text-primary" aria-hidden />
+                    导入课程包
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    复制章节、讲稿、配音与题库内容
+                  </span>
+                </span>
+              </label>
             </div>
           </fieldset>
+
           {source === "package" && (
             <div className="grid min-w-0 gap-2">
               <Label htmlFor="course-package">课程包</Label>
@@ -137,7 +181,7 @@ export function CreateCourseDialog({
                 </option>
                 {packages.map((item) => (
                   <option key={item.key} value={item.key}>
-                    {item.name} · {item.directory}
+                    {item.name}（{item.chapter_count} 章 · {item.question_count} 题）
                   </option>
                 ))}
               </SelectField>
@@ -150,7 +194,8 @@ export function CreateCourseDialog({
               {catalog.error && (
                 <>
                   <ErrorNotice message={catalog.error} />
-                  <Button type="button" variant="outline" onClick={catalog.reload}>
+                  <Button type="button" variant="outline" size="sm" onClick={catalog.reload}>
+                    <RefreshCw aria-hidden />
                     重试
                   </Button>
                 </>
@@ -162,13 +207,40 @@ export function CreateCourseDialog({
               )}
             </div>
           )}
+
+          <div className="grid gap-1.5">
+            <Label htmlFor="course-name">课程名称</Label>
+            <Input
+              id="course-name"
+              value={effectiveName}
+              required
+              maxLength={200}
+              disabled={busy}
+              onChange={(e) => {
+                setName(e.target.value);
+                setCustomName(true);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              {source === "package"
+                ? "默认带入所选课程包名称，可按需修改。"
+                : "可随时在课程概览或课程中心修改课程名称。"}
+            </p>
+          </div>
+
           <ErrorNotice message={error} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+              <X aria-hidden />
               取消
             </Button>
             <Button type="submit" disabled={busy || !ready}>
-              {busy ? "正在创建…" : "创建课程"}
+              {busy ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
+              ) : (
+                <Plus aria-hidden />
+              )}
+              {busy ? "正在创建…" : "创建并进入课程"}
             </Button>
           </DialogFooter>
         </form>

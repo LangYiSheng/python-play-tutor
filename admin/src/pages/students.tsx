@@ -5,13 +5,20 @@ import { SelectField } from "@/components/select-field";
 import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
-  Upload,
+  Check,
+  CheckSquare,
+  FileText,
+  KeyRound,
+  LoaderCircle,
   RefreshCw,
   RotateCcw,
   Search,
-  KeyRound,
+  Star,
+  Upload,
+  User,
   UserMinus,
   UserPlus,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,11 +46,17 @@ import {
   Pager,
 } from "@/components/common";
 import { TableSkeleton } from "@/components/skeletons";
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, token } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useDraft } from "@/lib/drafts";
 import { AddStudentDialog } from "@/features/management/add-student-dialog";
 import { ImportStudentsDialog } from "@/features/management/import-students-dialog";
+import { StudentRecordSheet } from "@/features/analytics/student-record-sheet";
+import {
+  isProcessStarActivity,
+  type AssistantStatsReport,
+  type ClassroomActivityReport,
+} from "@/features/analytics/types";
 import type { Student } from "@/lib/types";
 
 type BatchModalAction = "reset-progress" | "reset-password" | "remove";
@@ -57,17 +70,67 @@ interface ClassroomChapterOption {
   release_status: string;
 }
 
+function computeStudentStarsMap(
+  report: ClassroomActivityReport,
+  rosterIds: number[],
+): Map<number, number> {
+  const map = new Map<number, number>();
+  if (
+    report.student_chapter_stars &&
+    typeof report.student_chapter_stars === "object" &&
+    !Array.isArray(report.student_chapter_stars)
+  ) {
+    for (const id of rosterIds) {
+      const chapters = report.student_chapter_stars[id];
+      const total = Array.isArray(chapters)
+        ? chapters.reduce((sum, item) => sum + (item.earned_stars ?? 0), 0)
+        : 0;
+      map.set(id, total);
+    }
+    return map;
+  }
+
+  const processActivities = report.activities.filter(isProcessStarActivity);
+  for (const id of rosterIds) {
+    let total = 0;
+    for (const act of processActivities) {
+      const res = act.results?.[id];
+      if (!res) continue;
+      if (res.stars != null) {
+        total += Math.max(0, Math.min(res.max_stars ?? 3, Math.floor(res.stars)));
+      } else if (res.completed) {
+        total += res.max_stars ?? 3;
+      } else if (res.fraction != null) {
+        if (res.fraction >= 2 / 3) total += 2;
+        else if (res.fraction >= 1 / 3) total += 1;
+      }
+    }
+    map.set(id, total);
+  }
+  return map;
+}
+
 export function Students({
   classroomId,
+  courseId,
   archived = false,
+  embedded = false,
+  onRosterChanged,
 }: {
   classroomId: number;
+  courseId?: number;
   archived?: boolean;
+  embedded?: boolean;
+  onRosterChanged?: () => void;
 }) {
   const base = `/teacher/classrooms/${classroomId}/students`;
   const list = useResource<Student[]>(base);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [recordStudentId, setRecordStudentId] = useState<number | null>(null);
+  const [metricsRev, setMetricsRev] = useState(0);
+  const [starsByStudent, setStarsByStudent] = useState<Map<number, number> | null>(null);
+  const [aiByStudent, setAiByStudent] = useState<Map<number, number> | null>(null);
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState("all"),
     [sort, setSort] = useState("student_id"),
@@ -94,12 +157,76 @@ export function Students({
     setChapters([]);
     setSelectedChapterIds([]);
     setResetScope("all");
+    setRecordStudentId(null);
+    setStarsByStudent(null);
+    setAiByStudent(null);
     if (archived) {
       setAdding(false);
       setImporting(false);
       setModal(null);
     }
   }, [classroomId, archived]);
+
+  useEffect(() => {
+    const roster = list.data;
+    if (!roster || roster.length === 0) {
+      setStarsByStudent(null);
+      setAiByStudent(null);
+      return;
+    }
+    const rosterIds = roster.map((s) => s.id);
+    const controller = new AbortController();
+    const captured = token();
+
+    void api
+      .get<ClassroomActivityReport>(
+        `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted || captured !== token()) return;
+        if (!res || typeof res !== "object" || Array.isArray(res) || !Array.isArray(res.activities)) {
+          return;
+        }
+        setStarsByStudent(computeStudentStarsMap(res, rosterIds));
+      })
+      .catch(() => {
+        // Silent degradation: keep "—" when report is unavailable or unmocked in tests.
+      });
+
+    if (courseId && courseId > 0) {
+      void api
+        .get<AssistantStatsReport>(
+          `/teacher/courses/${courseId}/analytics/assistant?classroom_id=${classroomId}&view=students&size=100`,
+          controller.signal,
+        )
+        .then((res) => {
+          if (controller.signal.aborted || captured !== token()) return;
+          if (!res || typeof res !== "object" || Array.isArray(res)) return;
+          const paginated = res.student_items;
+          const items = paginated?.items ?? res.students;
+          if (!Array.isArray(items)) return;
+          const map = new Map<number, number>();
+          const exhaustive = !paginated || paginated.total <= items.length;
+          if (exhaustive) {
+            for (const id of rosterIds) map.set(id, 0);
+          }
+          for (const item of items) {
+            if (typeof item.user_id === "number" && typeof item.question_count === "number") {
+              map.set(item.user_id, item.question_count);
+            }
+          }
+          setAiByStudent(map);
+        })
+        .catch(() => {
+          // Silent degradation: keep "—" when assistant stats are unavailable.
+        });
+    } else {
+      setAiByStudent(null);
+    }
+
+    return () => controller.abort();
+  }, [classroomId, courseId, list.data, metricsRev]);
 
   useEffect(() => {
     if (archived || modal !== "reset-progress") return;
@@ -220,6 +347,8 @@ export function Students({
       setSelected((ids) => ids.filter((id) => !targetSet.has(id)));
       setModal(null);
       list.reload();
+      setMetricsRev((n) => n + 1);
+      onRosterChanged?.();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -237,21 +366,23 @@ export function Students({
 
   return (
     <>
-      <PageHeader title="学生管理">
-        {!archived ? (
-          <>
-            <Button variant="outline" onClick={() => setImporting(true)}>
-              <Upload />
-              导入学生
-            </Button>
-            <Button onClick={() => setAdding(true)}>
-              <UserPlus />
-              添加学生
-            </Button>
-          </>
-        ) : null}
-      </PageHeader>
-      {archived ? (
+      {!embedded && (
+        <PageHeader title="学生名单">
+          {!archived ? (
+            <>
+              <Button variant="outline" onClick={() => setImporting(true)}>
+                <Upload />
+                导入学生
+              </Button>
+              <Button onClick={() => setAdding(true)}>
+                <UserPlus />
+                添加学生
+              </Button>
+            </>
+          ) : null}
+        </PageHeader>
+      )}
+      {archived && !embedded ? (
         <div
           role="status"
           className="mb-4 flex items-center gap-2.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
@@ -269,7 +400,11 @@ export function Students({
         <AddStudentDialog
           classroomId={classroomId}
           onClose={() => setAdding(false)}
-          onAdded={list.reload}
+          onAdded={() => {
+            list.reload();
+            setMetricsRev((n) => n + 1);
+            onRosterChanged?.();
+          }}
         />
       )}
       {!archived && (
@@ -277,15 +412,19 @@ export function Students({
           classroomId={classroomId}
           open={importing}
           onOpenChange={setImporting}
-          onImported={list.reload}
+          onImported={() => {
+            list.reload();
+            setMetricsRev((n) => n + 1);
+            onRosterChanged?.();
+          }}
         />
       )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="search">
-          <Search size={16} />
+          <Search size={16} aria-hidden="true" />
           <Input
             aria-label="搜索学生"
-            placeholder="搜索学号或姓名"
+            placeholder="搜索姓名或学号…"
             value={query}
             onChange={(e) => filter("query", e.target.value)}
           />
@@ -295,29 +434,50 @@ export function Students({
           value={status}
           onValueChange={(value) => filter("status", value)}
         >
-          <option value="all">全部状态</option>
+          <option value="all">全部密码状态</option>
           <option value="pending">待修改初始密码</option>
           <option value="ready">已设置密码</option>
           <option value="disabled">已停用</option>
         </SelectField>
-        <SelectField
-          aria-label="学生排序"
-          value={sort}
-          onValueChange={(value) => filter("sort", value)}
-        >
-          <option value="student_id">按学号排序</option>
-          <option value="name">按姓名排序</option>
-        </SelectField>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="刷新学生"
-          onClick={list.reload}
-          disabled={list.loading}
-        >
-          <RefreshCw />
-        </Button>
-        <span id="students-columns-0" className="ml-auto" />
+        {!embedded ? (
+          <>
+            <SelectField
+              aria-label="学生排序"
+              value={sort}
+              onValueChange={(value) => filter("sort", value)}
+            >
+              <option value="student_id">按学号排序</option>
+              <option value="name">按姓名排序</option>
+            </SelectField>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="刷新学生"
+              onClick={() => {
+                list.reload();
+                setMetricsRev((n) => n + 1);
+              }}
+              disabled={list.loading}
+            >
+              <RefreshCw />
+            </Button>
+          </>
+        ) : null}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!embedded ? <span id="students-columns-0" /> : null}
+          {embedded && !archived ? (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
+                <Upload />
+                批量导入
+              </Button>
+              <Button size="sm" onClick={() => setAdding(true)}>
+                <UserPlus />
+                添加学生
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
       {!archived && selected.length > 0 ? (
         <div className="selection-bar mb-3 rounded-lg border">
@@ -328,10 +488,12 @@ export function Students({
               size="sm"
               onClick={() => setSelected(rows.map((s) => s.student_id))}
             >
+              <CheckSquare />
               选择全部筛选结果（{rows.length}）
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
+            <X />
             取消选择
           </Button>
           <div className="ml-auto flex flex-wrap gap-2">
@@ -377,7 +539,10 @@ export function Students({
             }}
             action={
               !archived ? (
-                <Button onClick={() => setImporting(true)}>导入学生名册</Button>
+                <Button onClick={() => setImporting(true)}>
+                  <Upload />
+                  导入学生名单
+                </Button>
               ) : undefined
             }
           />
@@ -385,8 +550,9 @@ export function Students({
       ) : (
         <>
           <ManagementTable
-            key={archived ? "archived" : "active"}
-            toolsId="students-columns-0"
+            key={`${embedded ? "embedded" : "standalone"}:${archived ? "archived" : "active"}`}
+            toolsId={embedded ? undefined : "students-columns-0"}
+            columnTools={!embedded}
             pageSize={{
               value: size,
               total: rows.length,
@@ -423,97 +589,157 @@ export function Students({
                     />
                   </TableHead>
                 ) : null}
-                <TableHead>学号</TableHead>
-                <TableHead>姓名</TableHead>
+                <TableHead>姓名 / 学号</TableHead>
                 <TableHead>密码状态</TableHead>
-                {!archived ? (
+                <TableHead>累计过程星数</TableHead>
+                <TableHead>AI 提问数</TableHead>
+                {!archived || embedded ? (
                   <TableHead className="text-right">操作</TableHead>
                 ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((s) => (
-                <TableRow
-                  key={s.id}
-                  data-state={
-                    !archived && selectedSet.has(s.student_id)
-                      ? "selected"
-                      : undefined
-                  }
-                >
-                  {!archived ? (
+              {visible.map((s) => {
+                const stars = starsByStudent?.get(s.id);
+                const aiCount = aiByStudent?.get(s.id);
+                return (
+                  <TableRow
+                    key={s.id}
+                    data-state={
+                      !archived && selectedSet.has(s.student_id)
+                        ? "selected"
+                        : undefined
+                    }
+                  >
+                    {!archived ? (
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`选择${s.student_id}`}
+                          checked={selectedSet.has(s.student_id)}
+                          disabled={
+                            !selectedSet.has(s.student_id) &&
+                            selected.length >= 500
+                          }
+                          onCheckedChange={() =>
+                            setSelected((v) =>
+                              v.includes(s.student_id)
+                                ? v.filter((id) => id !== s.student_id)
+                                : [...v, s.student_id],
+                            )
+                          }
+                        />
+                      </TableCell>
+                    ) : null}
                     <TableCell>
-                      <Checkbox
-                        aria-label={`选择${s.student_id}`}
-                        checked={selectedSet.has(s.student_id)}
-                        disabled={
-                          !selectedSet.has(s.student_id) &&
-                          selected.length >= 500
-                        }
-                        onCheckedChange={() =>
-                          setSelected((v) =>
-                            v.includes(s.student_id)
-                              ? v.filter((id) => id !== s.student_id)
-                              : [...v, s.student_id],
-                          )
-                        }
-                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="-ml-1.5 h-auto px-1.5 py-0.5 font-semibold text-primary hover:text-primary"
+                        onClick={() => setRecordStudentId(s.id)}
+                      >
+                        <User className="size-3.5" aria-hidden="true" />
+                        {s.name}
+                      </Button>
+                      <div className="pl-1 font-mono text-xs text-muted-foreground">
+                        {s.student_id}
+                      </div>
                     </TableCell>
-                  ) : null}
-                  <TableCell className="font-mono">{s.student_id}</TableCell>
-                  <TableCell>{s.name}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        s.disabled || s.must_change_password
-                          ? "secondary"
-                          : "outline"
-                      }
-                    >
-                      {s.disabled
-                        ? "已停用"
-                        : s.must_change_password
-                          ? "待修改初始密码"
-                          : "已设置"}
-                    </Badge>
-                  </TableCell>
-                  {!archived ? (
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title="重置关卡状态"
-                        aria-label={`重置${s.name}（${s.student_id}）的关卡状态`}
-                        onClick={() =>
-                          openAction("reset-progress", [s.student_id])
+                    <TableCell>
+                      <Badge
+                        variant={
+                          s.disabled
+                            ? "secondary"
+                            : s.must_change_password
+                              ? "warning"
+                              : "success"
                         }
                       >
-                        <RotateCcw />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title="重置密码"
-                        aria-label={`重置${s.name}（${s.student_id}）的密码`}
-                        onClick={() =>
-                          openAction("reset-password", [s.student_id])
-                        }
-                      >
-                        <KeyRound />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title="移出班级"
-                        aria-label={`将${s.name}（${s.student_id}）移出班级`}
-                        onClick={() => openAction("remove", [s.student_id])}
-                      >
-                        <UserMinus />
-                      </Button>
+                        {s.disabled
+                          ? "已停用"
+                          : s.must_change_password
+                            ? "待改初始密码"
+                            : "已改密"}
+                      </Badge>
                     </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
+                    <TableCell className="font-mono text-xs tabular-nums">
+                      {stars !== undefined ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Star
+                            className="size-3.5 fill-amber-400 text-amber-500"
+                            aria-hidden="true"
+                          />
+                          {stars}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs tabular-nums">
+                      {aiCount !== undefined ? (
+                        <span>{aiCount} 次</span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    {!archived || embedded ? (
+                      <TableCell className="text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() => setRecordStudentId(s.id)}
+                          >
+                            <FileText />
+                            学习档案
+                          </Button>
+                          {!archived ? (
+                            <>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                aria-label={`重置${s.name}（${s.student_id}）的关卡状态`}
+                                onClick={() =>
+                                  openAction("reset-progress", [s.student_id])
+                                }
+                              >
+                                <RotateCcw />
+                                重置进度
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                aria-label={`重置${s.name}（${s.student_id}）的密码`}
+                                onClick={() =>
+                                  openAction("reset-password", [s.student_id])
+                                }
+                              >
+                                <KeyRound />
+                                重置密码
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                aria-label={`将${s.name}（${s.student_id}）移出班级`}
+                                onClick={() =>
+                                  openAction("remove", [s.student_id])
+                                }
+                              >
+                                <UserMinus />
+                                移出
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </ManagementTable>
           <Pager
@@ -610,6 +836,7 @@ export function Students({
                         disabled={busy || chaptersLoading || !chapters.length}
                         onClick={() => setSelectedChapterIds(chapters.map((c) => c.id))}
                       >
+                        <CheckSquare />
                         全选
                       </Button>
                       <Button
@@ -620,6 +847,7 @@ export function Students({
                         disabled={busy || !selectedChapterIds.length}
                         onClick={() => setSelectedChapterIds([])}
                       >
+                        <X />
                         清空
                       </Button>
                     </div>
@@ -629,7 +857,10 @@ export function Students({
                   ) : chaptersError ? (
                     <div>
                       <ErrorNotice message={chaptersError} />
-                      <Button type="button" variant="outline" onClick={() => setChaptersRequest(n => n + 1)}>重试加载</Button>
+                      <Button type="button" variant="outline" onClick={() => setChaptersRequest(n => n + 1)}>
+                        <RefreshCw />
+                        重试加载
+                      </Button>
                     </div>
                   ) : !chapters.length ? (
                     <p className="py-2 text-xs text-muted-foreground">本课程暂无可重置的章节。</p>
@@ -669,6 +900,7 @@ export function Students({
               onClick={() => setModal(null)}
               disabled={busy}
             >
+              <X />
               取消
             </Button>
             <Button
@@ -680,6 +912,13 @@ export function Students({
               onClick={() => void batch()}
               disabled={confirmDisabled}
             >
+              {busy ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+              ) : modal === "reset-progress" ? (
+                <RotateCcw />
+              ) : (
+                <Check />
+              )}
               {busy
                 ? "处理中…"
                 : modal === "reset-progress"
@@ -689,6 +928,13 @@ export function Students({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {recordStudentId !== null && (
+        <StudentRecordSheet
+          classroomId={classroomId}
+          studentId={recordStudentId}
+          onClose={() => setRecordStudentId(null)}
+        />
+      )}
     </>
   );
 }

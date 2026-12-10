@@ -173,16 +173,6 @@ const PreviewQuestionItem = memo(function PreviewQuestionItem({
               测验专用
             </Badge>
           )}
-          {question.usage === "practice" && (
-            <Badge variant="outline" className="border-sky-300 bg-sky-50 text-sky-800">
-              练习专用
-            </Badge>
-          )}
-          {question.usage === "inserted_page" && (
-            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
-              随堂专用
-            </Badge>
-          )}
           {question.knowledge_point_titles.slice(0, 3).map((kp, kpIdx) => (
             <Badge key={`${question.knowledge_point_ids[kpIdx] ?? kpIdx}-${kp}`} variant="secondary">
               {kp}

@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, ExternalLink, Sparkles } from "lucide-react";
+import { ArrowUpRight, BookOpen, Bot, ExternalLink, Eye, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,7 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { formatRate, mistakeSourceLabels, questionLabel } from "../types";
+import { formatRate, questionLabel } from "../types";
 import { rateBandColor } from "../shared/rate-badge";
 import {
   compareSeverity,
@@ -19,6 +19,11 @@ import {
 import type { MistakeKnowledgePoint, MistakeSource, StarFocus } from "./types";
 
 const SOURCES: readonly MistakeSource[] = ["inline", "practice", "assessment"];
+const SOURCE_LABELS: Record<MistakeSource, string> = {
+  inline: "随堂小测",
+  practice: "闯关练习",
+  assessment: "章末测验",
+};
 
 export function PointDiagnosisPanel({
   points,
@@ -29,6 +34,7 @@ export function PointDiagnosisPanel({
   onInspectSingleQuestion,
   onOpenCoursewarePage,
   onOpenQuestionBank,
+  onOpenAssistant,
 }: {
   points: MistakeKnowledgePoint[];
   selectedPoint: MistakeKnowledgePoint | null;
@@ -41,6 +47,10 @@ export function PointDiagnosisPanel({
     questionId?: string | null;
     chapterId?: number | null;
     pointId?: number | null;
+  }) => void;
+  onOpenAssistant?: (opts?: {
+    questionId?: string | null;
+    chapterId?: number | null;
   }) => void;
 }) {
   const topFive: EncodedStarPoint[] = [...points]
@@ -181,7 +191,7 @@ export function PointDiagnosisPanel({
             return (
               <div key={src} className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] tabular-nums">
-                  <span className="text-muted-foreground">{mistakeSourceLabels[src]}</span>
+                  <span className="text-muted-foreground">{SOURCE_LABELS[src]}</span>
                   {hasPairs && sr ? (
                     <span className="font-mono text-foreground">
                       {sr.pairs} 对 · 首通 {formatRate(fp)} · 最终 {formatRate(sr.final_mastery_rate)}
@@ -193,7 +203,7 @@ export function PointDiagnosisPanel({
                 {hasPairs && (
                   <div
                     role="progressbar"
-                    aria-label={`${mistakeSourceLabels[src]}首次通过率`}
+                    aria-label={`${SOURCE_LABELS[src]}首次通过率`}
                     aria-valuenow={Math.round(fp ?? 0)}
                     aria-valuemin={0}
                     aria-valuemax={100}
@@ -265,6 +275,7 @@ export function PointDiagnosisPanel({
                     className="shrink-0"
                     onClick={() => onInspectSingleQuestion(selectedPoint, q.question_id)}
                   >
+                    <Eye aria-hidden="true" />
                     查看
                   </Button>
                 </li>
@@ -282,6 +293,21 @@ export function PointDiagnosisPanel({
             在错题明细中查看全部 {wrongCount} 题
             <ArrowUpRight data-icon="inline-end" />
           </Button>
+          {onOpenAssistant && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                onOpenAssistant({
+                  chapterId: selectedPoint.chapter_id,
+                })
+              }
+            >
+              <Bot data-icon="inline-start" />
+              看学生提问
+            </Button>
+          )}
           {onOpenQuestionBank && (
             <Button
               type="button"

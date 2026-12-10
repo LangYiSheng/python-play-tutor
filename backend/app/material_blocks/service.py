@@ -158,7 +158,7 @@ class Catalog:
         return cast(Select[Any], stmt.where(Question.owner_id.is_(None) | (Question.owner_id == self.owner_id)))
 
     def selectable_question_query(self, *, keep_ids: Iterable[str] = ()) -> Select[Any]:
-        """Questions eligible for new/edited inline exercise selection (excludes practice-only and practice-bound)."""
+        """Questions eligible for new/edited inline exercise selection (excludes assessment-only and practice-bound)."""
         stmt = self.question_query()
         keep = set(keep_ids)
         practice_bound = (
@@ -170,15 +170,13 @@ class Catalog:
                 Activity.deleted_at.is_(None),
             )
         )
-        usage = Question.source["usage"].as_string()
         if keep:
             stmt = stmt.where(
                 Question.id.in_(sorted(keep))
-                | ((usage.is_(None) | (usage != "practice")) & Question.id.not_in(practice_bound))
+                | Question.id.not_in(practice_bound)
             )
         else:
             stmt = stmt.where(
-                (usage.is_(None) | (usage != "practice")),
                 Question.id.not_in(practice_bound),
             )
         return stmt

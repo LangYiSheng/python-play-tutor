@@ -16,7 +16,8 @@ from app.course_content.catalog import teacher_courses as _teacher_courses
 from app.course_content.catalog import point_detail, point_page, selected_point_labels
 from app.course_content.progress import progress as _progress
 from app.course_content.progress import student_record as _student_record
-from app.course_content.question_contracts import CodingBatchImportInput, QuestionInput, QuestionUpdate
+from app.course_content.question_contracts import CodingBatchImportInput, QuestionBatchUsageInput, QuestionInput, QuestionUpdate
+from app.course_content.questions import batch_update_question_usage as _batch_update_question_usage
 from app.course_content.questions import create_question as _create_question
 from app.course_content.questions import delete_question as _delete_question
 from app.course_content.questions import import_coding_questions as _import_coding_questions
@@ -126,11 +127,22 @@ def import_coding_questions(
     return _import_coding_questions(body=body, db=db, user=user, course_id=course_id)
 
 
+@router.post("/teacher/courses/{course_id}/questions/batch-usage")
+def batch_update_question_usage(
+    body: QuestionBatchUsageInput,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_teacher)],
+    course_id: int,
+):
+    return _batch_update_question_usage(body=body, db=db, user=user, course_id=course_id)
+
+
 @router.get("/teacher/courses/{course_id}/questions")
 def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)], course_id: int | None = None,
                    page: int | None = Query(None, ge=1), size: int = Query(10, ge=1, le=100), search: str = "",
                    kind: str | None = None, status: str | None = None, source: str | None = None,
                    difficulty: str | None = None, coding_type: str | None = None, usage: str | None = None,
+                   usage_state: Literal["used", "unused"] | None = None,
                    knowledge_point_id: int | None = None, chapter_id: int | None = None, reviewable: bool = False):
     if (
         page is not None
@@ -140,10 +152,11 @@ def list_questions(db: Annotated[Session, Depends(get_db)], user: Annotated[User
         or difficulty is not None
         or coding_type is not None
         or usage is not None
+        or usage_state is not None
     ):
         return question_page(db, user, course_id, page or 1, size, search, kind, status, source,
                              knowledge_point_id, chapter_id, reviewable=reviewable,
-                             difficulty=difficulty, coding_type=coding_type, usage=usage)
+                             difficulty=difficulty, coding_type=coding_type, usage=usage, usage_state=usage_state)
     return _list_questions(db=db, user=user, course_id=course_id)
 
 

@@ -1064,3 +1064,156 @@ def test_fixed_round_without_assigned_point_allows_package_update(client, db, te
     assert reordered["can_apply"] and apply(client, teacher, source.id, reordered).status_code == 200
     db.refresh(round_row)
     assert round_row.status == "abandoned"
+
+
+def test_cleanup_unavailable_packages_requires_admin_and_preserves_valid_entries(
+    client, db, teacher, student, exchange, admin_account, monkeypatch
+):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.course_exchange_models import CourseExport
+    from app.course_packages.exports import cleanup_unavailable_packages
+    from app.course_packages.paths import exchange_root
+    from app.models import User
+
+    source, _ = exchange
+    exported = client.get(endpoint(source.id, "export"), headers=teacher["headers"])
+    assert exported.status_code == 200
+    root = exchange_root()
+    valid_dir_name = exported.json()["directory"]
+    valid_dir = root / valid_dir_name
+
+    # Protected/unrelated entries that must never be deleted.
+    imports_dir = root / "imports"
+    imports_dir.mkdir(exist_ok=True)
+    (imports_dir / "staged.txt").write_text("keep", encoding="utf-8")
+    exports_dir = root / "exports"
+    exports_dir.mkdir(exist_ok=True)
+    (exports_dir / "keep.txt").write_text("keep", encoding="utf-8")
+    hidden_dir = root / ".hidden-bad"
+    hidden_dir.mkdir()
+    (hidden_dir / "manifest.yaml").write_text(":::bad", encoding="utf-8")
+    temp_dirs = []
+    for prefix in ("course-preview-", "course-export-", "course-apply-", "course-catalog-"):
+        temp_dir = root / f"{prefix}abcd1234"
+        temp_dir.mkdir()
+        (temp_dir / "manifest.yaml").write_text(":::bad", encoding="utf-8")
+        temp_dirs.append(temp_dir)
+    plain_dir = root / "unrelated-notes"
+    plain_dir.mkdir()
+    (plain_dir / "readme.txt").write_text("no manifest", encoding="utf-8")
+    plain_file = root / "archive.zip"
+    plain_file.write_bytes(b"zip")
+    junction_like = root / "junction-bad"
+    junction_like.mkdir()
+    (junction_like / "manifest.yaml").write_text(":::bad", encoding="utf-8")
+
+    # Invalid exchange directories that should be counted as unavailable and cleaned.
+    broken_yaml = root / "broken-yaml"
+    broken_yaml.mkdir()
+    (broken_yaml / "manifest.yaml").write_text(":::not valid yaml:::", encoding="utf-8")
+
+    legacy_v4 = root / "legacy-v4"
+    legacy_v4.mkdir()
+    (legacy_v4 / "manifest.yaml").write_text("schema_version: 4\npackage_id: old\n", encoding="utf-8")
+    db.add(CourseExport(directory=legacy_v4.name, exporter_id=teacher["id"]))
+    db.commit()
+
+    # Simulate a Windows reparse point / junction on junction_like.
+    original_lstat = Path.lstat
+
+    def mock_lstat(path):
+        info = original_lstat(path)
+        if path == junction_like:
+            return SimpleNamespace(
+                st_mode=info.st_mode,
+                st_file_attributes=0x400,
+                st_size=info.st_size,
+                st_mtime_ns=info.st_mtime_ns,
+            )
+        return info
+
+    monkeypatch.setattr(Path, "lstat", mock_lstat)
+
+    # Non-admin users are rejected at both HTTP and service layers.
+    assert client.post("/api/teacher/course/packages/cleanup-unavailable").status_code == 401
+    assert client.post("/api/teacher/course/packages/cleanup-unavailable", headers=student["headers"]).status_code == 403
+    assert client.post("/api/teacher/course/packages/cleanup-unavailable", headers=teacher["headers"]).status_code == 403
+    teacher_user = db.get(User, teacher["id"])
+    with pytest.raises(HTTPException) as exc:
+        cleanup_unavailable_packages(db, teacher_user)
+    assert exc.value.status_code == 403
+
+    before = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
+    assert before.status_code == 200
+    assert before.json()["unavailable"] == 2
+    assert any(item["directory"] == valid_dir_name for item in before.json()["items"])
+
+    cleaned = client.post("/api/teacher/course/packages/cleanup-unavailable", headers=admin_account["headers"])
+    assert cleaned.status_code == 200, cleaned.text
+    assert cleaned.json() == {"removed": 2, "directories": ["broken-yaml", "legacy-v4"], "failed": 0}
+
+    # Invalid entries and stale CourseExport row are removed.
+    assert not broken_yaml.exists()
+    assert not legacy_v4.exists()
+    assert db.get(CourseExport, legacy_v4.name) is None
+
+    # Valid package, its ownership record, staging, hidden, temp, unrelated, and junction entries survive.
+    assert valid_dir.exists()
+    assert db.get(CourseExport, valid_dir_name) is not None
+    assert (imports_dir / "staged.txt").exists()
+    assert (exports_dir / "keep.txt").exists()
+    assert hidden_dir.exists()
+    assert all(d.exists() for d in temp_dirs)
+    assert (plain_dir / "readme.txt").exists()
+    assert plain_file.exists()
+    assert junction_like.exists()
+
+    after = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
+    assert after.status_code == 200
+    assert after.json()["unavailable"] == 0
+    assert any(item["directory"] == valid_dir_name for item in after.json()["items"])
+
+    # Repeated cleanup is a safe no-op.
+    again = client.post("/api/teacher/course/packages/cleanup-unavailable", headers=admin_account["headers"])
+    assert again.status_code == 200
+    assert again.json() == {"removed": 0, "directories": [], "failed": 0}
+
+
+def test_cleanup_unavailable_packages_reports_failed_entries_without_losing_ownership(
+    client, db, teacher, exchange, admin_account, monkeypatch
+):
+    from app.course_exchange_models import CourseExport
+    from app.course_packages import cleanup as cleanup_module
+    from app.course_packages.paths import exchange_root
+
+    root = exchange_root()
+    removable = root / "bad-removable"
+    removable.mkdir()
+    (removable / "manifest.yaml").write_text("not: valid", encoding="utf-8")
+
+    locked = root / "bad-locked"
+    locked.mkdir()
+    (locked / "manifest.yaml").write_text("not: valid", encoding="utf-8")
+    db.add(CourseExport(directory=locked.name, exporter_id=teacher["id"]))
+    db.commit()
+
+    real_remove = cleanup_module.remove_scratch
+
+    def partial_remove(base, target):
+        if target.name == locked.name:
+            raise OSError("Linked exchange paths cannot be cleaned")
+        return real_remove(base, target)
+
+    monkeypatch.setattr(cleanup_module, "remove_scratch", partial_remove)
+
+    res = client.post("/api/teacher/course/packages/cleanup-unavailable", headers=admin_account["headers"])
+    assert res.status_code == 200, res.text
+    assert res.json() == {"removed": 1, "directories": ["bad-removable"], "failed": 1}
+    assert not removable.exists()
+    assert locked.exists()
+    assert db.get(CourseExport, locked.name) is not None
+    listed = client.get("/api/teacher/course/packages", headers=admin_account["headers"])
+    assert listed.status_code == 200
+    assert listed.json()["unavailable"] == 1

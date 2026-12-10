@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.question_usages import QuestionUsageFields
 
-from ..coding_questions import CODING_TYPES
+from ..coding_questions import CODING_TYPES, normalize_question_usage
 from ..practice_rules import PracticeGoal
 from .engine import coding_exercises as coding_exercises_engine
 from .engine import exercises as exercises_engine
@@ -181,7 +181,16 @@ class ExerciseGenerateRequest(BaseModel):
     counts: dict[str, int] | None = None
     point_quotas: list[PointQuotaInput] | None = Field(default=None, max_length=60)
     difficulty: ExerciseDifficulty = "balanced"
-    usage: Literal["both", "practice", "assessment"] = "both"
+    usage: Literal["both", "assessment"] = "both"
+
+    @field_validator("usage", mode="before")
+    @classmethod
+    def check_usage(cls, value: Any) -> Any:
+        if value is None:
+            return "both"
+        if isinstance(value, str):
+            return normalize_question_usage(value)
+        return value
 
     @field_validator("counts")
     @classmethod
@@ -223,7 +232,7 @@ class ExerciseValidateResponse(BaseModel):
 
 
 CodingDifficulty = Literal["balanced", "易", "中", "难"]
-CodingUsage = Literal["both", "practice", "assessment"]
+CodingUsage = Literal["both", "assessment"]
 
 
 class CodingExerciseGenerateRequest(BaseModel):
@@ -236,6 +245,15 @@ class CodingExerciseGenerateRequest(BaseModel):
     knowledge_point_ids: list[int] | None = Field(default=None, max_length=20)
     allowed_syntax_note: str = Field(default="", max_length=400)
     enable_blind_solve: bool = True
+
+    @field_validator("usage", mode="before")
+    @classmethod
+    def check_coding_usage(cls, value: Any) -> Any:
+        if value is None:
+            return "both"
+        if isinstance(value, str):
+            return normalize_question_usage(value)
+        return value
 
     @field_validator("counts")
     @classmethod
@@ -640,6 +658,7 @@ class CourseVideoItem(BaseModel):
     total_pages: int
     playable_pages: int
     accepted_pages: int
+    inserted_exercise_count: int = 0
     estimated_seconds: int
     size_bytes: int
     export: VideoExportInfo | None = None

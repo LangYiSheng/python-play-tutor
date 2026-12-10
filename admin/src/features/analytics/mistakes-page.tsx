@@ -39,6 +39,8 @@ export function MistakesPage({
   onScopeChange,
   onOpenCoursewarePage,
   onOpenQuestionBank,
+  onOpenAssistant,
+  embedded = false,
 }: {
   courseId: number;
   scope?: AnalyticsScope;
@@ -50,6 +52,11 @@ export function MistakesPage({
     chapterId?: number | null;
     pointId?: number | null;
   }) => void;
+  onOpenAssistant?: (opts?: {
+    questionId?: string | null;
+    chapterId?: number | null;
+  }) => void;
+  embedded?: boolean;
 }) {
   const scopeKey = analyticsScopeKey(scope);
   const [urlState, updateUrl] = useMistakesUrlState(`${courseId}::${scopeKey}`);
@@ -281,25 +288,31 @@ export function MistakesPage({
   }
 
   if (!d && report.loading && !report.hasLoadedMeta) {
-    return <DashboardSkeleton />;
+    return <DashboardSkeleton withHeader={!embedded} />;
   }
+
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={report.reload}
+      disabled={report.loading}
+    >
+      <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+      刷新
+    </Button>
+  );
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="错题与薄弱点"
-        description="按学生×题去重汇总随堂、练习与测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
-      >
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={report.reload}
-          disabled={report.loading}
+      {!embedded ? (
+        <PageHeader
+          title="错题与薄弱点"
+          description="按学生×题去重汇总随堂小测、闯关练习与章末测验作答，结合薄弱知识点矩形树图快速定位仍未掌握的薄弱环节。"
         >
-          <RefreshCw className={report.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-          刷新
-        </Button>
-      </PageHeader>
+          {refreshButton}
+        </PageHeader>
+      ) : null}
 
       {scopeNotice && (
         <div
@@ -310,7 +323,7 @@ export function MistakesPage({
         </div>
       )}
 
-      {isArchivedSelected && (
+      {!embedded && isArchivedSelected && (
         <ArchivedScopeNotice classroomName={selectedClassroom?.name} />
       )}
 
@@ -339,9 +352,9 @@ export function MistakesPage({
             }}
           >
             <option value="all">全部来源</option>
-            <option value="inline">随堂练习</option>
-            <option value="practice">普通练习</option>
-            <option value="assessment">单元测验</option>
+            <option value="inline">随堂小测</option>
+            <option value="practice">闯关练习</option>
+            <option value="assessment">章末测验</option>
           </SelectField>
 
           <SelectField
@@ -395,7 +408,7 @@ export function MistakesPage({
               updateUrl({ tab: nextTab }, { push: true });
             }}
           >
-            <TabsList variant="line" aria-label="错题视图切换">
+            <TabsList variant="default" aria-label="错题视图切换">
               <TabsTrigger value="map" className="gap-1.5">
                 <span>薄弱知识点分布</span>
                 <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[11px] tabular-nums">
@@ -449,6 +462,7 @@ export function MistakesPage({
                   onInspectSingleQuestion={(kp, qid) => inspectKpQuestions(kp, qid)}
                   onOpenCoursewarePage={onOpenCoursewarePage}
                   onOpenQuestionBank={onOpenQuestionBank}
+                  onOpenAssistant={onOpenAssistant}
                 />
               </div>
             </TabsContent>
@@ -494,6 +508,7 @@ export function MistakesPage({
             }}
             onOpenCoursewarePage={onOpenCoursewarePage}
             onOpenQuestionBank={onOpenQuestionBank}
+            onOpenAssistant={onOpenAssistant}
           />
         </>
       )}

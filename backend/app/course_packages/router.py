@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.auth import require_teacher
+from app.auth import require_admin, require_teacher
 from app.course_packages.contracts import ApplyInput, AvailablePackageInput, CreateFromPackageInput
 from app.course_packages.service import create_from_package
 from app.course_packages.service import apply_course as _apply_course
@@ -27,6 +27,16 @@ def shared_packages(db: Annotated[Session, Depends(get_db)], user: Annotated[Use
 @shared_router.post("/create-course", status_code=201)
 def create_course_from_package(body: CreateFromPackageInput, db: Annotated[Session, Depends(get_db)], user: Annotated[User, Depends(require_teacher)]):
     return create_from_package(body, db, user)
+
+
+@shared_router.post("/cleanup-unavailable")
+def cleanup_unavailable_packages(
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(require_admin)],
+):
+    from app.course_packages.exports import cleanup_unavailable_packages as _cleanup_unavailable_packages
+
+    return _cleanup_unavailable_packages(db, user)
 
 
 @shared_router.delete("/{package_key}")

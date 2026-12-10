@@ -11,7 +11,7 @@ export async function openTownPreview(
   try {
     tab.opener = null;
     tab.sessionStorage.removeItem(TOKEN_KEY);
-    tab.document.title = "教师体验 · 游戏化Python教学智能体";
+    tab.document.title = "教师体验 · Python游戏化教学智能体";
     tab.document.body.textContent = "正在进入小镇体验存档…";
     const body =
       options?.chapterId != null ? { chapter_id: options.chapterId } : {};

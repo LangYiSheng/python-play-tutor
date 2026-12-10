@@ -52,9 +52,9 @@ def package_counts(path, limits):
     return counts
 
 
-def mounted_catalog(root, limits):
-    """List root-level package directories. Internal staging is private."""
-    items, rejected = [], 0
+def scan_mounted_catalog(root, limits):
+    """Scan root-level package directories into valid items and rejected entries."""
+    items, rejected = [], []
     for index, path in enumerate(root.iterdir()):
         if index >= 1000:
             raise PackageError("课程交换目录条目过多，请管理员整理后重试")
@@ -63,10 +63,10 @@ def mounted_catalog(root, limits):
         ):
             continue
         try:
-            relative_package_path(path.name)
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
                 continue
+            relative_package_path(path.name)
             if stat.S_ISDIR(info.st_mode):
                 if not (path / "manifest.yaml").exists():
                     continue
@@ -98,10 +98,16 @@ def mounted_catalog(root, limits):
                 }
             )
         except (PackageError, OSError, UnicodeError, ValueError, RuntimeError, NotImplementedError):
-            rejected += 1
+            rejected.append(path)
+    return sorted(items, key=lambda item: (item["name"], item["key"])), sorted(rejected, key=lambda item: item.name)
+
+
+def mounted_catalog(root, limits):
+    """List root-level package directories. Internal staging is private."""
+    items, rejected = scan_mounted_catalog(root, limits)
     if len(items) > 200:
         raise PackageError("可选课程包超过200份，请管理员整理后重试")
-    return sorted(items, key=lambda item: (item["name"], item["key"])), rejected
+    return items, len(rejected)
 
 
 def copy_directory(source, destination, root, limits):

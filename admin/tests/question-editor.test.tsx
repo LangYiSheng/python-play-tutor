@@ -320,7 +320,7 @@ it('batch imports coding dataset JSON and multi-line JSONL via ImportCodingDialo
   expect(await screen.findByText(/新增草稿 2 道/)).toBeVisible();
 });
 
-it('shows and persists 教学用途 for non-python objective questions and hides/strips it for interactive', async () => {
+it('shows and persists 教学用途 for non-python objective questions, normalizes legacy usage to 通用, and hides/strips it for interactive', async () => {
   const put = vi.spyOn(api, 'put').mockResolvedValue({});
   const user = userEvent.setup();
   const { unmount } = render(
@@ -338,7 +338,10 @@ it('shows and persists 教学用途 for non-python objective questions and hides
   const usageSelect = screen.getByLabelText('教学用途');
   expect(usageSelect).toHaveTextContent('通用');
   await user.click(usageSelect);
-  expect(await screen.findByRole('option', { name: '练习专用' })).toBeVisible();
+  expect(await screen.findByRole('option', { name: '通用' })).toBeVisible();
+  expect(screen.getByRole('option', { name: '测验专用' })).toBeVisible();
+  expect(screen.queryByRole('option', { name: '练习专用' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: '随堂专用' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('option', { name: '测验专用' }));
   await user.click(screen.getByText('保存题目'));
   expect(put).toHaveBeenCalledWith(
@@ -349,6 +352,26 @@ it('shows and persists 教学用途 for non-python objective questions and hides
     }),
   );
   unmount();
+
+  // Legacy usage ("practice" / "inserted_page") normalizes to 通用 and omits source.usage on save
+  put.mockClear();
+  const legacyHost = render(
+    <Host
+      initial={{
+        ...question,
+        kind: 'single_choice',
+        options: ['A', 'B'],
+        answer: 'A',
+        source: { usage: 'practice' },
+      }}
+    />,
+  );
+  await user.click(screen.getByText('打开'));
+  expect(screen.getByLabelText('教学用途')).toHaveTextContent('通用');
+  await user.click(screen.getByText('保存题目'));
+  expect(put).toHaveBeenCalledTimes(1);
+  expect((put.mock.calls[0][1] as { source: Record<string, unknown> }).source).not.toHaveProperty('usage');
+  legacyHost.unmount();
 
   // Switching to interactive hides 教学用途 and omits source.usage on save
   put.mockClear();

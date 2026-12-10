@@ -314,14 +314,12 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
         },
     ).json()["id"]
 
-    # 3) GET /teacher/courses/{course_id}/questions?usage=... (enters question_page even without page param)
+    # 3) GET /teacher/courses/{course_id}/questions?usage=... (Plan A: only 'both' and 'assessment'; legacy 'practice' normalizes to 'both')
     res_both = client.get(q_url, params={"usage": "both"}, headers=headers)
     assert res_both.status_code == 200, res_both.text
-    assert {item["id"] for item in res_both.json()["items"]} == {q_both_unset, q_both_explicit}
-
-    res_prac = client.get(q_url, params={"usage": "practice"}, headers=headers)
-    assert res_prac.status_code == 200
-    assert {item["id"] for item in res_prac.json()["items"]} == {
+    assert {item["id"] for item in res_both.json()["items"]} == {
+        q_both_unset,
+        q_both_explicit,
         q_practice,
         good_interactive.json()["id"],
         unset_interactive.json()["id"],
@@ -331,14 +329,13 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
     assert res_assess.status_code == 200
     assert {item["id"] for item in res_assess.json()["items"]} == {q_assessment}
 
-    # 4) Bidirectional usage enforcement in assign_activity_questions
-    bad_assess = client.post(
+    # 4) Static 'assessment' cannot enter practice; legacy 'practice' was normalized to general ('both') so it can enter assessment unless occupied
+    ok_assess_from_norm = client.post(
         a_url,
         headers=headers,
-        json={"id": "assess-bad", "chapter_id": ch1, "title": "测验", "kind": "assessment", "question_ids": [q_practice]},
+        json={"id": "assess-norm-ok", "chapter_id": ch1, "title": "通用进测验", "kind": "assessment", "question_ids": [q_practice]},
     )
-    assert bad_assess.status_code == 422
-    assert "练习专用题目不能选入测验活动" in bad_assess.json()["detail"]
+    assert ok_assess_from_norm.status_code == 201, ok_assess_from_norm.text
 
     bad_prac = client.post(
         a_url,
@@ -348,7 +345,7 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
     assert bad_prac.status_code == 422
     assert "测验专用题目不能选入练习活动" in bad_prac.json()["detail"]
 
-    # 5) Bidirectional usage protection in stage_question when editing bound questions
+    # 5) Usage protection in stage_question when editing bound questions
     ok_assess = client.post(
         a_url,
         headers=headers,
@@ -362,22 +359,18 @@ def test_full_question_usage_bidirectional_enforcement_and_filters(client, autho
     )
     assert ok_prac.status_code == 201, ok_prac.text
 
-    block_assess_to_prac = client.put(f"{q_url}/{q_both_explicit}", headers=headers, json={"source": {"usage": "practice"}})
-    assert block_assess_to_prac.status_code == 409
-    assert "题目仍被测验引用，不能设为练习专用" in block_assess_to_prac.json()["detail"]
-
     block_prac_to_assess = client.put(f"{q_url}/{q_both_unset}", headers=headers, json={"source": {"usage": "assessment"}})
     assert block_prac_to_assess.status_code == 409
     assert "题目仍被练习引用，不能设为测验专用" in block_prac_to_assess.json()["detail"]
 
-    # 6) Course package validation rejects practice-only question in assessment & same-chapter overlap
+    # 6) Course package validation rejects assessment-only question in practice & same-chapter overlap
     instance = db.get(CourseInstance, course_id)
     write_package(db, instance, tmp_path)
     bundle = load_bundle(tmp_path)
 
     bad_usage_pkg = deepcopy(bundle)
-    next(row for row in bad_usage_pkg["data"]["question"] if row["id"] == "obj-both-explicit")["source"]["usage"] = "practice"
-    with pytest.raises(PackageError, match="练习专用题目不能用于测验活动"):
+    next(row for row in bad_usage_pkg["data"]["question"] if row["id"] == "obj-both-unset")["source"]["usage"] = "assessment"
+    with pytest.raises(PackageError, match="测验专用题目不能用于练习活动"):
         validate_bundle(bad_usage_pkg, tmp_path)
 
     overlap_pkg = deepcopy(bundle)

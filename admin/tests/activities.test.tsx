@@ -411,7 +411,7 @@ it("defaults PaperEditor to the special 全部 view, supports random draw, and l
   expect(saved[0].question_ids).toHaveLength(2);
 });
 
-it("enforces bidirectional usage and same-chapter conflict filtering with exclusion hints and usage badges", async () => {
+it("enforces static assessment-only restriction and dynamic three-way conflict filtering with exclusion hints and usage badges", async () => {
   const course = {
     chapters: [{ id: 1, title: "第一章" }],
     knowledge_points: [{ id: 11, title: "变量", chapter_id: 1 }],
@@ -420,7 +420,7 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   };
   const candidates = [
     { id: "q-assess", title: "测验专用单选", kind: "single_choice", usage: "assessment" },
-    { id: "q-practice", title: "练习专用单选", kind: "single_choice", usage: "practice" },
+    { id: "q-legacy-practice", title: "历史练习标注单选", kind: "single_choice", usage: "practice" },
     {
       id: "q-in-prac",
       title: "已在练习使用的题",
@@ -428,6 +428,14 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
       usage: "both",
       used_in_practice: true,
       usages: [{ kind: "practice", id: "prac-1", title: "变量练习" }],
+    },
+    {
+      id: "q-in-inserted",
+      title: "已在随堂使用的题",
+      kind: "single_choice",
+      usage: "both",
+      used_in_inserted_page: true,
+      usages: [{ kind: "inserted_page", id: "ip-2", title: "函数课件", after_page_no: 2 }],
     },
     {
       id: "q-in-exam",
@@ -452,34 +460,39 @@ it("enforces bidirectional usage and same-chapter conflict filtering with exclus
   const user = userEvent.setup();
   render(<LearningTasks courseId={7} />);
 
-  // Assessment excludes usage=practice and used_in_practice=true, and shows 1-question conflict hint + 测验专用 & usage badges
+  // Assessment allows legacy non-assessment usage (treated as 通用), excludes used_in_practice & used_in_inserted_page, and shows 测验专用 + dynamic usage badges
   await clickCreateTask(user, "新增测验");
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
   expect(await screen.findByRole("checkbox", { name: "测验专用单选" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "历史练习标注单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "已在测验使用的题" })).toBeVisible();
-  expect(screen.queryByRole("checkbox", { name: "练习专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在练习使用的题" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "已在随堂使用的题" })).not.toBeInTheDocument();
   expect(screen.getByText("测验专用")).toBeVisible();
+  expect(screen.queryByText("练习专用")).not.toBeInTheDocument();
+  expect(screen.queryByText("随堂专用")).not.toBeInTheDocument();
   expect(screen.getByTitle("已用于测验：第一章测验")).toHaveTextContent("测验");
   expect(screen.getByTitle("已用于随堂练习：变量课件（第 3 页后）")).toHaveTextContent("随堂练习");
-  expect(screen.getByText("已自动排除 1 道本章练习或随堂练习互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 2 道本章练习或随堂练习互斥题目")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  // Objective practice (fixed) excludes usage=assessment and used_in_assessment=true, and shows 1-question conflict hint + 练习专用 & usage badge
+  // Objective practice (fixed) excludes usage=assessment, used_in_assessment, and used_in_inserted_page, without static 练习专用 badge
   await clickCreateTask(user, "新增客观题练习");
   await user.click(screen.getByRole("radio", { name: "固定题单" }));
   await user.click(screen.getByRole("tab", { name: "按知识点选题" }));
-  expect(await screen.findByRole("checkbox", { name: "练习专用单选" })).toBeVisible();
+  expect(await screen.findByRole("checkbox", { name: "历史练习标注单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "通用单选" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "已在练习使用的题" })).toBeVisible();
   expect(screen.queryByRole("checkbox", { name: "测验专用单选" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "已在测验使用的题" })).not.toBeInTheDocument();
-  expect(screen.getByText("练习专用")).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "已在随堂使用的题" })).not.toBeInTheDocument();
+  expect(screen.queryByText("练习专用")).not.toBeInTheDocument();
+  expect(screen.queryByText("随堂专用")).not.toBeInTheDocument();
   expect(screen.getByTitle("已用于练习：变量练习")).toHaveTextContent("练习");
-  expect(screen.getByText("已自动排除 1 道本章测验或随堂练习互斥题目")).toBeVisible();
+  expect(screen.getByText("已自动排除 2 道本章测验或随堂练习互斥题目")).toBeVisible();
 });
 
 it("explains localized amendment re-issue for Boss assessments and displays amendment_summary toast without clear-records dialog", async () => {
@@ -622,8 +635,8 @@ it("saves fixed practice edits seamlessly without 409 clear-records", async () =
     ],
   };
   const candidates = [
-    { id: "p1", title: "固定练习题一", kind: "single_choice", usage: "practice" },
-    { id: "p2", title: "固定练习题二", kind: "single_choice", usage: "practice" },
+    { id: "p1", title: "固定练习题一", kind: "single_choice", usage: "both" },
+    { id: "p2", title: "固定练习题二", kind: "single_choice", usage: "both" },
   ].map((q) => ({ ...q, chapter_ids: [1], knowledge_point_ids: [11], owner_id: null, status: "ready", has_samples: false }));
 
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -734,7 +747,7 @@ it("prompts to clear existing records when switching fixed practice to goal prac
       id: "q1",
       title: "变量单选一",
       kind: "single_choice",
-      usage: "practice",
+      usage: "both",
       chapter_ids: [1],
       knowledge_point_ids: [11],
       owner_id: null,

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowUpRight, CheckCircle2, Clock, Eye,
   Headphones, History, NotebookPen, RefreshCw, Settings, XCircle,
@@ -73,12 +73,32 @@ function statusTone(item: Task): 'active' | 'danger' | 'warn' | 'ok' | 'muted' {
 
 export type SynthesisProps = {
   courseId?: number;
+  embedded?: boolean;
+  refreshToken?: number;
+  onLiveStatusChange?: (status: { updatedAt: string; refreshing: boolean }) => void;
   onOpenCourse?: (courseId: number) => void;
   onOpenSettings?: () => void;
 };
 
-export function Synthesis({ courseId, onOpenCourse, onOpenSettings }: SynthesisProps) {
-  return <SynthesisPage key={courseId ?? 'global'} courseId={courseId} onOpenCourse={onOpenCourse} onOpenSettings={onOpenSettings} />;
+export function Synthesis({
+  courseId,
+  embedded = false,
+  refreshToken = 0,
+  onLiveStatusChange,
+  onOpenCourse,
+  onOpenSettings,
+}: SynthesisProps) {
+  return (
+    <SynthesisPage
+      key={courseId ?? 'global'}
+      courseId={courseId}
+      embedded={embedded}
+      refreshToken={refreshToken}
+      onLiveStatusChange={onLiveStatusChange}
+      onOpenCourse={onOpenCourse}
+      onOpenSettings={onOpenSettings}
+    />
+  );
 }
 
 function isAbortError(error: unknown): boolean {
@@ -90,7 +110,14 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
-function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProps) {
+function SynthesisPage({
+  courseId,
+  embedded = false,
+  refreshToken = 0,
+  onLiveStatusChange,
+  onOpenCourse,
+  onOpenSettings,
+}: SynthesisProps) {
   const [query, setQuery] = useState(''), [status, setStatus] = useState('all');
   const [view, setView] = useState('running');
   const [page, setPage] = useState(1), [size, setSize] = useState(DEFAULT_PAGE_SIZE), [refresh, setRefresh] = useState(0);
@@ -147,9 +174,16 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
     {
       enabled: true,
       intervalMs: 5000,
-      scopeKey: `${courseId ?? 'global'}|${committedQuery}|${status}|${view}|${effectivePage}|${size}|${refresh}`,
+      scopeKey: `${courseId ?? 'global'}|${committedQuery}|${status}|${view}|${effectivePage}|${size}|${refresh}|${refreshToken}`,
     },
   );
+
+  useEffect(() => {
+    onLiveStatusChange?.({
+      updatedAt,
+      refreshing: refreshing && !firstLoad.current,
+    });
+  }, [onLiveStatusChange, updatedAt, refreshing]);
 
   function focusFilter(nextView: 'running' | 'history', nextStatus: string) {
     setView(nextView);
@@ -164,15 +198,17 @@ function SynthesisPage({ courseId, onOpenCourse, onOpenSettings }: SynthesisProp
   const hasAlerts = failedCount > 0 || interruptedCount > 0;
 
   return <>
-    <PageHeader title="任务管理">
-      {updatedAt && <span className="synthesis-live-meta" aria-live="polite">
-        <span className="synthesis-live-dot" aria-hidden="true" />
-        上次更新 {updatedAt}
-      </span>}
-      <Button variant="outline" onClick={() => setRefresh(n => n + 1)}>
-        <RefreshCw className={refreshing && !firstLoad.current ? 'animate-spin' : ''} />刷新
-      </Button>
-    </PageHeader>
+    {!embedded && (
+      <PageHeader title="任务管理">
+        {updatedAt && <span className="synthesis-live-meta" aria-live="polite">
+          <span className="synthesis-live-dot" aria-hidden="true" />
+          上次更新 {updatedAt}
+        </span>}
+        <Button variant="outline" onClick={() => setRefresh(n => n + 1)}>
+          <RefreshCw className={refreshing && !firstLoad.current ? 'animate-spin' : ''} />刷新
+        </Button>
+      </PageHeader>
+    )}
     <ErrorNotice message={error} />{commands.feedback}
     {!data && !error && <div className="mb-4"><MetricsRowSkeleton embedded /></div>}
     {data && <div className="synthesis-metrics" role="group" aria-label="生成任务总览">

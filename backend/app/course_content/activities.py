@@ -447,8 +447,6 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
                 raise HTTPException(422, "练习题型与类别不符，编程练习须配置公开样例")
             if (question.source or {}).get("usage") == "assessment":
                 raise HTTPException(422, "测验专用题目不能选入练习活动")
-            if (question.source or {}).get("usage") == "inserted_page":
-                raise HTTPException(422, "随堂专用题目不能选入练习活动")
             if question_id in assessment_occupied:
                 raise HTTPException(422, "题目已被本章测验使用，不能同时选入练习")
             if question_id in inserted_occupied:
@@ -456,10 +454,6 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
         if question.kind == "interactive" and activity.kind != "practice":
             raise HTTPException(422, "交互练习题只能用于练习活动")
         if activity.kind == "assessment":
-            if (question.source or {}).get("usage") == "practice":
-                raise HTTPException(422, "练习专用题目不能选入测验活动")
-            if (question.source or {}).get("usage") == "inserted_page":
-                raise HTTPException(422, "随堂专用题目不能选入测验活动")
             if question_id in practice_occupied:
                 raise HTTPException(422, "题目已被本章练习使用，不能同时选入测验")
             if question_id in inserted_occupied:

@@ -53,6 +53,8 @@ export interface MyVoicesDialogProps {
   onChanged?: () => void;
   onApplyVoice?: (voice: TeacherVoice) => Promise<void> | void;
   applyLabel?: string;
+  inline?: boolean;
+  onCountChange?: (count: number) => void;
 }
 
 const PROTOCOL_NAMES: Record<string, string> = {
@@ -190,6 +192,8 @@ export function MyVoicesDialog({
   onChanged,
   onApplyVoice,
   applyLabel = "应用到此课件",
+  inline = false,
+  onCountChange,
 }: MyVoicesDialogProps) {
   const [view, setView] = useState<DialogView>("list");
   const [loading, setLoading] = useState(false);
@@ -914,29 +918,28 @@ export function MyVoicesDialog({
     ? `${PROTOCOL_NAMES[capabilities.protocol] ?? capabilities.protocol}${capabilities.default_model ? ` · ${capabilities.default_model}` : ""}`
     : "";
 
-  return (
-    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[88vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Mic size={18} />
-            {view === "list" ? "我的声音" : view === "enroll" ? "复刻我的声音" : "绑定已有音色 ID"}
-          </DialogTitle>
-          <DialogDescription>
-            {view === "list"
-              ? "你的复刻声音仅本人账号可用，不会影响其他老师的课程。"
-              : view === "enroll"
-                ? "录一段 10–20 秒清晰干声，即可为全部 PPT 讲稿批量合成你的课堂原声。"
-                : "如果你已在云平台控制台创建过复刻音色，可直接粘贴音色 ID 绑定到账号下。"}
-          </DialogDescription>
-        </DialogHeader>
+  useEffect(() => {
+    if (!loading) {
+      onCountChange?.(voices.length);
+    }
+  }, [loading, voices.length, onCountChange]);
 
-        <div className="min-h-0 flex-1 overflow-y-auto space-y-4 pr-1">
-          <ErrorNotice message={error} />
+  const titleText =
+    view === "list" ? "我的音色" : view === "enroll" ? "复刻我的声音" : "绑定已有音色 ID";
+  const descText =
+    view === "list"
+      ? "你的复刻声音仅本人账号可用，不会影响其他老师的课程。"
+      : view === "enroll"
+        ? "录一段 10–20 秒清晰干声，即可为全部 PPT 讲稿批量合成你的课堂原声。"
+        : "如果你已在云平台控制台创建过复刻音色，可直接粘贴音色 ID 绑定到账号下。";
 
-          {loading ? (
-            <DialogSkeleton rows={3} />
-          ) : view === "list" ? (
+  const bodyContent = (
+    <div className={inline ? "space-y-4" : "min-h-0 flex-1 overflow-y-auto space-y-4 pr-1"}>
+      <ErrorNotice message={error} />
+
+      {loading ? (
+        <DialogSkeleton rows={3} />
+      ) : view === "list" ? (
             <>
               {capabilities && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2.5 text-xs">
@@ -1455,70 +1458,125 @@ export function MyVoicesDialog({
             </form>
           )}
         </div>
+  );
 
-        <DialogFooter>
-          {view === "list" ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isDismissBlocked}
-              onClick={() => handleDialogOpenChange(false)}
-            >
-              关闭
-            </Button>
-          ) : view === "enroll" ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy === "enroll"}
-                onClick={() => {
-                  cancelRecordingFlow();
-                  setError("");
-                  setView("list");
-                }}
-              >
-                返回列表
-              </Button>
-              <Button
-                type="submit"
-                form="enroll-voice-form"
-                disabled={
-                  Boolean(busy) ||
-                  requestingMic ||
-                  recording ||
-                  !sampleFile ||
-                  !enrollName.trim() ||
-                  !enrollConsent
-                }
-              >
-                {busy === "enroll" ? "正在复刻…" : "开始复刻声音"}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy === "bind"}
-                onClick={() => {
-                  setError("");
-                  setView("list");
-                }}
-              >
-                返回列表
-              </Button>
-              <Button
-                type="submit"
-                form="bind-voice-form"
-                disabled={Boolean(busy) || !bindName.trim() || !bindVoiceId.trim()}
-              >
-                {busy === "bind" ? "保存中…" : "确认绑定"}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
+  const footerActions =
+    view === "list" ? (
+      inline ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isDismissBlocked}
+          onClick={() => handleDialogOpenChange(false)}
+        >
+          关闭
+        </Button>
+      )
+    ) : view === "enroll" ? (
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy === "enroll"}
+          onClick={() => {
+            cancelRecordingFlow();
+            setError("");
+            setView("list");
+          }}
+        >
+          返回列表
+        </Button>
+        <Button
+          type="submit"
+          form="enroll-voice-form"
+          disabled={
+            Boolean(busy) ||
+            requestingMic ||
+            recording ||
+            !sampleFile ||
+            !enrollName.trim() ||
+            !enrollConsent
+          }
+        >
+          {busy === "enroll" ? "正在复刻…" : "开始复刻声音"}
+        </Button>
+      </>
+    ) : (
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy === "bind"}
+          onClick={() => {
+            setError("");
+            setView("list");
+          }}
+        >
+          返回列表
+        </Button>
+        <Button
+          type="submit"
+          form="bind-voice-form"
+          disabled={Boolean(busy) || !bindName.trim() || !bindVoiceId.trim()}
+        >
+          {busy === "bind" ? "保存中…" : "确认绑定"}
+        </Button>
+      </>
+    );
+
+  if (inline) {
+    return (
+      <div className="space-y-4">
+        {view !== "list" && (
+          <div className="border-b pb-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <Mic className="size-4 text-primary" aria-hidden />
+              {titleText}
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+          </div>
+        )}
+        {bodyContent}
+        {footerActions && (
+          <div className="flex items-center justify-end gap-2 border-t pt-3">
+            {footerActions}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
+      <DialogContent className="sm:max-w-2xl max-h-[88vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Mic size={18} />
+            {view === "list" ? "我的声音" : titleText}
+          </DialogTitle>
+          <DialogDescription>{descText}</DialogDescription>
+        </DialogHeader>
+        {bodyContent}
+        <DialogFooter>{footerActions}</DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function MyVoicesPanel({
+  onChanged,
+  onCountChange,
+}: {
+  onChanged?: () => void;
+  onCountChange?: (count: number) => void;
+}) {
+  return (
+    <MyVoicesDialog
+      open
+      inline
+      onOpenChange={() => {}}
+      onChanged={onChanged}
+      onCountChange={onCountChange}
+    />
   );
 }

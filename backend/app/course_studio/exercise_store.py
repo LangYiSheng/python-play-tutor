@@ -226,8 +226,8 @@ def persist_generated_questions(
         difficulty = str(q.get("difficulty") or "").strip()
         if difficulty in {"易", "中", "难"}:
             source["difficulty"] = difficulty
-        if usage in {"practice", "assessment"}:
-            source["usage"] = usage
+        if usage == "assessment":
+            source["usage"] = "assessment"
 
         stable_id = f"ai-{uuid.uuid4().hex[:12]}"
         payload = convert_generated_to_reborn(
@@ -367,8 +367,8 @@ def persist_generated_coding_questions(
         if difficulty in {"易", "中", "难"}:
             source["difficulty"] = difficulty
         usage = str(q.get("usage") or "both").strip()
-        if usage in {"both", "practice", "assessment"}:
-            source["usage"] = usage
+        if usage == "assessment":
+            source["usage"] = "assessment"
         explanation = str(q.get("explanation") or "").strip()
         if explanation:
             source["explanation"] = explanation[:2000]
