@@ -67,18 +67,27 @@ export interface KnowledgeOverview {
   chapters: KnowledgeChapter[];
 }
 
+export type CourseStudioJobKind =
+  | "knowledge_extract"
+  | "exercises_generate"
+  | "coding_exercises_generate"
+  | "exam_fill_gaps"
+  | "video_export";
+
+export type CourseStudioJobStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
 export interface CourseStudioJob {
   id: string;
   course_instance_id: number;
-  kind:
-    | "knowledge_extract"
-    | "exercises_generate"
-    | "coding_exercises_generate"
-    | "exam_fill_gaps"
-    | "video_export"
-    | string;
+  kind: CourseStudioJobKind;
   scope_key: string;
-  status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted" | string;
+  status: CourseStudioJobStatus;
   progress: { done: number; total: number; message: string };
   result: Record<string, unknown> | null;
   error: string;

@@ -62,16 +62,20 @@ export function usePageMedia(
     return { ticket, signal: controller.signal };
   }, [revokeStoredClipUrl]);
 
-  const invalidateAudio = useCallback(() => {
+  const abortAndBumpAudio = useCallback(() => {
     audioAbortRef.current?.abort();
     audioAbortRef.current = null;
-    ++audioGeneration.current;
+    audioGeneration.current += 1;
     revokeStoredClipUrl();
+  }, [revokeStoredClipUrl]);
+
+  const invalidateAudio = useCallback(() => {
+    abortAndBumpAudio();
     if (mountedRef.current) {
       setClipState("");
       setAudioLoading(false);
     }
-  }, [revokeStoredClipUrl]);
+  }, [abortAndBumpAudio]);
 
   const loadPageAudio = useCallback(
     async (targetPageNo: number, onError?: (msg: string) => void) => {
@@ -118,12 +122,9 @@ export function usePageMedia(
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      audioAbortRef.current?.abort();
-      audioAbortRef.current = null;
-      ++audioGeneration.current;
-      revokeStoredClipUrl();
+      abortAndBumpAudio();
     };
-  }, [revokeStoredClipUrl]);
+  }, [abortAndBumpAudio]);
 
   useEffect(() => {
     usePdfModeRef.current = false;
@@ -133,12 +134,9 @@ export function usePageMedia(
     // 切页必须停掉上一页并立即释放试听加载态与旧音频 URL。
     invalidateAudio();
     return () => {
-      audioAbortRef.current?.abort();
-      audioAbortRef.current = null;
-      ++audioGeneration.current;
-      revokeStoredClipUrl();
+      abortAndBumpAudio();
     };
-  }, [courseId, materialId, pageNo, invalidateAudio, revokeStoredClipUrl]);
+  }, [courseId, materialId, pageNo, invalidateAudio, abortAndBumpAudio]);
 
   useEffect(() => {
     if (pageNo === null) return;

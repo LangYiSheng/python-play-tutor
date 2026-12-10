@@ -114,7 +114,7 @@ function useJudgePolling<T>(path: string) {
 function Status({ value }: { value: string }) {
   const tone = value === "accepted"
     ? "judge-pass"
-    : ["prepared", "dispatching"].includes(value)
+    : ["prepared", "dispatching", "queued", "running"].includes(value)
       ? "judge-pending"
       : value === "submission_unknown"
         ? "judge-warn"
@@ -384,7 +384,7 @@ function SubmissionDialog({ classroomId, id, onClose }: { classroomId?: number; 
       toast.add({ title: "复制失败，请手动选中复制", type: "warning" });
     }
   }
-  const adviceTone = data?.status === "accepted" ? "ok" : ["submission_unknown", "infrastructure_error", "prepared", "dispatching"].includes(data?.status ?? "") ? "warn" : "normal";
+  const adviceTone = data?.status === "accepted" ? "ok" : ["submission_unknown", "infrastructure_error", "prepared", "dispatching", "queued", "running"].includes(data?.status ?? "") ? "warn" : "normal";
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="judge-detail sm:max-w-4xl">
     <DialogHeader><DialogTitle>提交详情</DialogTitle><DialogDescription>仅本班教师与管理员可见。用例来自提交时快照，题目名称为当前名称；隐藏用例与诊断不可转发给学生。</DialogDescription></DialogHeader>
     <ErrorNotice message={detail.error} />{detail.error ? <Button variant="outline" onClick={detail.reload}><RotateCcw />重试</Button> : null}
@@ -431,7 +431,7 @@ function Output({ title, value, tone = "" }: { title: string; value?: string; to
 function advice(data: Detail): string {
   if (data.status === "accepted") return "本次正式提交已通过全部用例。";
   if (data.status === "submission_unknown") return "请求可能已经执行，但完整结果未能确认。请保留提交编号，核对服务事件及执行记录；不要直接重跑或凭推测改成绩。";
-  if (["infrastructure_error", "prepared", "dispatching"].includes(data.status)) return "当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。";
+  if (["infrastructure_error", "prepared", "dispatching", "queued", "running"].includes(data.status)) return "当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。";
   if (data.status === "time_limit") return "可能存在无限循环或算法在较大输入下耗时过长。公开样例较小，不能覆盖正式用例的全部规模。";
   if (data.status === "memory_limit") return "检查是否创建了过大的列表、字符串，或数据随循环持续累积。正式运行有内存限制。";
   if (["runtime_error", "compile_error"].includes(data.status)) return "结合错误输出检查语法、缩进、输入解析和越界；也需考虑 Python 运行环境与第三方包差异。";

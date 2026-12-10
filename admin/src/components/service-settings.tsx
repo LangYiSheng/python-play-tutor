@@ -80,7 +80,7 @@ export function ServiceSettings({ service, active, onStatus }: SettingsActionPla
       .then(value => { if (!controller.signal.aborted) setCatalog(value); })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [service, saved?.key_configured, saved?.revision]);
+  }, [service, saved]);
   useEffect(() => { if (saved) onStatus?.({ ...serviceStatus(service, saved), dirty }); }, [service, saved, dirty, onStatus]);
   const speech = service === 'speech';
   const deepseek = speech && draft?.protocol === 'deepseek';

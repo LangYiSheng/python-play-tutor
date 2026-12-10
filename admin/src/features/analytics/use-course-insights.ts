@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, responseError, token } from "@/lib/api";
 import {
   analyticsScopeKey,
@@ -186,10 +186,20 @@ export function useCourseInsights(
   courseId?: number,
   scope: AnalyticsScope = DEFAULT_SCOPE,
 ) {
-  const scopeToken = analyticsScopeKey(scope);
+  const scopeKind = scope.kind;
+  const scopeRoomId = scope.kind === "room" ? scope.id : null;
+  const stableScope = useMemo<AnalyticsScope>(
+    () =>
+      scopeKind === "room" && scopeRoomId !== null
+        ? { kind: "room", id: scopeRoomId }
+        : scopeKind === "all"
+          ? { kind: "all" }
+          : { kind: "active" },
+    [scopeKind, scopeRoomId],
+  );
   const currentToken = token() ?? "";
   const scopeKey =
-    courseId && courseId > 0 ? makeCacheKey(currentToken, courseId, scope) : null;
+    courseId && courseId > 0 ? makeCacheKey(currentToken, courseId, stableScope) : null;
 
   const [state, setState] = useState<{
     scopeKey: string | null;
@@ -197,7 +207,7 @@ export function useCourseInsights(
     error: string;
     loading: boolean;
   }>(() => {
-    const cached = readFreshInsights(courseId, scope);
+    const cached = readFreshInsights(courseId, stableScope);
     return {
       scopeKey,
       data: cached,
@@ -208,7 +218,7 @@ export function useCourseInsights(
 
   const reload = useCallback(() => {
     if (!courseId || courseId <= 0) return;
-    const currentScopeKey = makeCacheKey(token() ?? "", courseId, scope);
+    const currentScopeKey = makeCacheKey(token() ?? "", courseId, stableScope);
     setState((prev) => {
       const keepSnapshot = prev.scopeKey === currentScopeKey && prev.data !== null;
       return {
@@ -218,8 +228,8 @@ export function useCourseInsights(
         loading: true,
       };
     });
-    requestCourseInsights(courseId, scope, true);
-  }, [courseId, scopeToken]);
+    requestCourseInsights(courseId, stableScope, true);
+  }, [courseId, stableScope]);
 
   useEffect(() => {
     if (!courseId || courseId <= 0 || !scopeKey) {
@@ -253,7 +263,7 @@ export function useCourseInsights(
     }
     subs.add(sub);
 
-    const cached = readFreshInsights(courseId, scope);
+    const cached = readFreshInsights(courseId, stableScope);
     if (cached !== null) {
       setState({ scopeKey, data: cached, error: "", loading: false });
     } else {
@@ -266,7 +276,7 @@ export function useCourseInsights(
           loading: !keepSnapshot,
         };
       });
-      requestCourseInsights(courseId, scope, false);
+      requestCourseInsights(courseId, stableScope, false);
     }
 
     return () => {
@@ -287,10 +297,10 @@ export function useCourseInsights(
         }
       }
     };
-  }, [courseId, scopeKey, scopeToken]);
+  }, [courseId, scopeKey, stableScope]);
 
   const freshCached =
-    state.scopeKey === scopeKey ? null : readFreshInsights(courseId, scope);
+    state.scopeKey === scopeKey ? null : readFreshInsights(courseId, stableScope);
   if (state.scopeKey !== scopeKey) {
     return {
       data: freshCached,

@@ -5,7 +5,12 @@ import atlasManifestRaw from "../../frontend/public/assets/pixel/tilesets/super-
 import townHubMapRaw from "../../frontend/public/assets/maps/town_hub.json";
 import townHubMetaRaw from "../../frontend/public/assets/maps/town_hub_meta.json";
 import * as chapterMapModule from "../../shared/world/chapterMap";
-import { SCALE_POOLS, type AtlasManifestLike, type GeneratedTiledMap } from "../../shared/world/chapterMap";
+import {
+  SCALE_POOLS,
+  type AtlasManifestLike,
+  type ChapterTownMeta,
+  type GeneratedTiledMap,
+} from "../../shared/world/chapterMap";
 import { ChapterMapDialog } from "../src/features/courseware/chapter-map-dialog";
 import { setToken } from "../src/lib/api";
 import type { Chapter, ChapterMapDetail, Classroom } from "../src/lib/types";
@@ -13,7 +18,7 @@ import { render } from "./render-with-toasts";
 
 const manifest = atlasManifestRaw as unknown as AtlasManifestLike;
 const fixedTiledMap = townHubMapRaw as unknown as GeneratedTiledMap;
-const fixedTownMeta = townHubMetaRaw as unknown as Record<string, unknown>;
+const fixedTownMeta = townHubMetaRaw as unknown as ChapterTownMeta;
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {

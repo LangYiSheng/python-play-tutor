@@ -145,11 +145,12 @@ export function useAssistantView({
     setLastSnapshot((prev) => (prev && prev.scope !== fullScopeKey ? null : prev));
   }, [fullScopeKey]);
 
+  const reloadResource = resource.reload;
   const reload = useCallback(() => {
     cacheRef.current.clear();
     setCacheEpoch((v) => v + 1);
-    resource.reload();
-  }, [resource.reload]);
+    reloadResource();
+  }, [reloadResource]);
 
   const sameScopeFallback =
     lastSnapshot?.scope === fullScopeKey ? lastSnapshot.report : null;

@@ -65,11 +65,14 @@ export function MistakesPage({
   const [prevScope, setPrevScope] = useState(`${courseId}::${scopeKey}`);
   const autoSelectedKeyRef = useRef<string | null>(null);
 
-  const searchDebounce = useDebouncedQuery(searchInput, {
-    scopeKey: `${courseId}:${scopeKey}`,
-  });
-  const committedSearch = searchDebounce.committed;
+  const { committed: committedSearch, flush: flushSearch, compositionProps } = useDebouncedQuery(
+    searchInput,
+    {
+      scopeKey: `${courseId}:${scopeKey}`,
+    },
+  );
   const [prevCommittedSearch, setPrevCommittedSearch] = useState(committedSearch);
+  const prevUrlSearchRef = useRef(urlState.search);
 
   let effectivePage = page;
   if (prevScope !== `${courseId}::${scopeKey}`) {
@@ -87,11 +90,13 @@ export function MistakesPage({
   }
 
   useEffect(() => {
+    if (prevUrlSearchRef.current === urlState.search) return;
+    prevUrlSearchRef.current = urlState.search;
     if (urlState.search !== searchInput && urlState.search !== committedSearch) {
       setSearchInput(urlState.search);
-      searchDebounce.flush(urlState.search);
+      flushSearch(urlState.search);
     }
-  }, [urlState.search]);
+  }, [urlState.search, searchInput, committedSearch, flushSearch]);
 
   const report = useMistakesReport({
     courseId,
@@ -120,7 +125,7 @@ export function MistakesPage({
         questionsPage.total > 0 ? Math.max(1, Math.ceil(questionsPage.total / effSize)) : 1;
       setPage(lastPage !== page ? lastPage : 1);
     }
-  }, [report.loading, questionsPage, urlState.tab, page, size]);
+  }, [report.loading, questionsPage, urlState.tab, page, size, setPage]);
 
   // Auto-select single knowledge point in Star Map once per dataset (Esc stays cleared)
   const singleDatasetKey =
@@ -229,7 +234,7 @@ export function MistakesPage({
 
   function resetAllFilters() {
     setSearchInput("");
-    searchDebounce.flush("");
+    flushSearch("");
     setSelectedStarId(null);
     setPage(1);
     updateUrl({
@@ -243,7 +248,7 @@ export function MistakesPage({
 
   function inspectKpQuestions(kp: MistakeKnowledgePoint, questionId?: string) {
     setSearchInput("");
-    searchDebounce.flush("");
+    flushSearch("");
     setPage(1);
     setAutoOpenedFor(null);
     updateUrl(
@@ -260,7 +265,7 @@ export function MistakesPage({
 
   function openUnlinkedQuestions() {
     setSearchInput("");
-    searchDebounce.flush("");
+    flushSearch("");
     setPage(1);
     setAutoOpenedFor(null);
     updateUrl(
@@ -459,12 +464,12 @@ export function MistakesPage({
                 isFiltered={isFiltered}
                 page={effectivePage}
                 size={size}
-                compositionProps={searchDebounce.compositionProps}
+                compositionProps={compositionProps}
                 onSearchChange={(val) => {
                   setSearchInput(val);
                   updateUrl({ search: val });
                 }}
-                onSearchFlush={() => searchDebounce.flush()}
+                onSearchFlush={() => flushSearch()}
                 onSortChange={(next) => {
                   setPage(1);
                   updateUrl({ sort: next });

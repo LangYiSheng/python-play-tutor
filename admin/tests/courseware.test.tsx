@@ -66,6 +66,7 @@ it("shows chapter-material tree, auto-collapses on PPT open, and edits digest te
     }
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [
           {
             page_no: 1,
@@ -188,6 +189,7 @@ it("flips exactly one slide per mouse wheel gesture without skipping pages", asy
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -408,6 +410,7 @@ it("groups PPT slide rail by section and knowledge points with toggle to flat pa
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3, 4].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -524,6 +527,7 @@ it("keeps open PPT workspace mounted without flashing during background conversi
     if (url.pathname.endsWith("/narrations")) {
       narrationFetches += 1;
       return json({
+        material_id: 9,
         pages: [1, 2].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -573,6 +577,7 @@ it("refreshes knowledge points when opening a deck whose pipeline completed in b
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -642,6 +647,7 @@ it("opens target material and slide directly from URL query parameters ?material
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -702,6 +708,7 @@ it("shows clear warning banner when deep-link ?page=99 exceeds actual slide coun
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [1, 2, 3].map((n) => ({
           page_no: n,
           title: `第${n}页`,
@@ -1015,6 +1022,7 @@ it("aborts pending preview A and never pops up A viewer after opening material B
     if (url.pathname.endsWith("/narrations")) {
       return Promise.resolve(
         json({
+          material_id: 9,
           pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
           coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
         }),
@@ -1076,6 +1084,7 @@ it("scrolls active slide button into view after expanding a collapsed knowledge 
       if (url.pathname.endsWith("/materials")) return json([deck]);
       if (url.pathname.endsWith("/narrations")) {
         return json({
+          material_id: 9,
           pages: [1, 2, 3].map((n) => ({
             page_no: n,
             title: `第${n}页`,
@@ -1194,6 +1203,7 @@ it("cancels pending original file preview immediately on new deep-link arrival e
     if (url.pathname.endsWith("/narrations")) {
       return Promise.resolve(
         json({
+          material_id: 9,
           pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 6, source_text: "内容", raw_text: "内容", digest: null, narration: null }],
           coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
         }),
@@ -1262,6 +1272,7 @@ it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", asy
     if (url.pathname.endsWith("/materials")) return json([deck]);
     if (url.pathname.endsWith("/narrations")) {
       return json({
+        material_id: 9,
         pages: [{ page_no: 1, title: "第1页", has_text: true, source_chars: 10, source_text: "内容", raw_text: "内容", digest: { title: "第1页", topic: "", tags: [], text: "内容", status: "draft", source: "ai", image_state: "none", model: "m" }, narration: null }],
         coverage: { pages: 1, covered: 0, missing: 1, draft: 0, accepted: 0, rejected: 0, unavailable: 0, stale: 0 },
       });
@@ -1279,3 +1290,37 @@ it("opens 随堂练习 tab directly via ?material=9&tab=inserted deep link", asy
   render(<CoursewarePage courseId={12} />);
   expect(await screen.findByRole("button", { name: "按知识点一键推荐插页" })).toBeVisible();
 });
+
+it("displays Chinese 文件缺失 badge and unavailable notice for materials with missing status", async () => {
+  const missingDeck = {
+    id: 31,
+    title: "丢失的课件",
+    kind: "presentation",
+    status: "missing",
+    chapter_ids: [17],
+    owner_id: 2,
+  };
+  vi.stubGlobal("fetch", async (path: string) => {
+    const url = new URL(path, location.origin);
+    if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
+    if (url.pathname.endsWith("/materials")) return json([missingDeck]);
+    if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+    if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+    if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+    return json({});
+  });
+
+  const user = userEvent.setup();
+  render(<CoursewarePage courseId={12} />);
+
+  const tree = await screen.findByRole("complementary", { name: "章节与资料目录" });
+  const item = await within(tree).findByRole("button", { name: /丢失的课件/ });
+  expect(within(item).getByText("文件缺失")).toBeVisible();
+  expect(within(item).queryByText("missing")).not.toBeInTheDocument();
+
+  await user.click(item);
+  expect(await screen.findByText("资料源文件缺失，暂不可用；请点击「编辑与替换文件」重新上传。")).toBeVisible();
+  expect(screen.queryByText("missing")).not.toBeInTheDocument();
+  expect(screen.queryByText(/正在转换处理中/)).not.toBeInTheDocument();
+});
+

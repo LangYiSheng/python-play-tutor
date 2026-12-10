@@ -2188,18 +2188,25 @@ it("debounces assembly draft sessionStorage writes by 300ms, flushes synchronous
   expect(screen.getByText("防抖测试题二")).toBeVisible();
 
   // Reordering questions in Step 2 schedules a live 300ms trailing write timer
+  vi.useFakeTimers();
   const writesBeforeReorder = draftWrites().length;
   fireEvent.click(screen.getByRole("button", { name: "下移第 1 题" }));
   expect(draftWrites().length).toBe(writesBeforeReorder);
 
   // Immediately publish before 300ms elapses -> cancels pending timer and clears storage
-  await user.click(screen.getByRole("button", { name: "创建并发布活动" }));
-  expect(await screen.findByRole("button", { name: "继续组建下一个活动" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "创建并发布活动" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByRole("button", { name: "继续组建下一个活动" })).toBeVisible();
   expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
 
-  // Advance >350ms to verify cancelled trailing timer NEVER resurrects the cleared draft
-  await new Promise((r) => setTimeout(r, 350));
+  // Advance >350ms deterministically to verify cancelled trailing timer NEVER resurrects the cleared draft
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+  });
   expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
+  vi.useRealTimers();
   setItemSpy.mockRestore();
 });
 
@@ -2245,6 +2252,7 @@ it("flushes course A draft to course A key and never leaks it into course B key 
   );
 
   const titleA = await screen.findByLabelText("活动名称");
+  vi.useFakeTimers();
   fireEvent.change(titleA, { target: { value: "课程A专属草稿标题" } });
   expect(sessionStorage.getItem("pythontopia-assembly-draft:12")).toBeNull();
 
@@ -2264,9 +2272,18 @@ it("flushes course A draft to course A key and never leaks it into course B key 
   );
   expect(sessionStorage.getItem("pythontopia-assembly-draft:13")).toBeNull();
 
-  expect(await screen.findByDisplayValue("函数进阶 测验")).toBeVisible();
-  await new Promise((r) => setTimeout(r, 350));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByDisplayValue("函数进阶 测验")).toBeVisible();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+  });
   expect(sessionStorage.getItem("pythontopia-assembly-draft:13")).toBeNull();
+  vi.useRealTimers();
 });
 
 it("forces programming_practice to fixed mode in ActivityAssemblyTab and normalizes legacy goals drafts", async () => {

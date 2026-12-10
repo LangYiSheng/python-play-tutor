@@ -592,7 +592,7 @@ export function Questions({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, startFastReview, visible.length]);
+  }, [open, approveAllOpen, startFastReview, visible.length]);
 
   const activeIndex = editor.editing
     ? visible.findIndex((row) => row.id === editor.editing?.id)

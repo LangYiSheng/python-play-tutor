@@ -94,7 +94,11 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.{ts,tsx}"],
     environment: "jsdom",
+    pool: "vmThreads",
     setupFiles: ["./tests/setup.ts"],
     clearMocks: true,
+    restoreMocks: true,
+    unstubGlobals: true,
+    testTimeout: 15000,
   },
 });

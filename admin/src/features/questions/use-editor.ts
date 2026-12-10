@@ -4,8 +4,8 @@ import { api, errorMessage, scoped } from "@/lib/api";
 import { useDraft } from "@/lib/drafts";
 import { newId } from "@/lib/id";
 import type { AssessmentAmendmentSummary, Question } from "@/lib/types";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Case, type CodingType, type QuestionUsage } from "./types";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { Case, CodingType, QuestionUsage } from "./types";
 import { editorPayload, questionEditors, type EditorAnswer } from "./editor-registry";
 import {
   readCodingType,
@@ -58,7 +58,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
   const activeSave = useRef<AbortController | null>(null);
   useEffect(() => () => activeSave.current?.abort(), [courseId]);
 
-  function edit(q: Question | null) {
+  const edit = useCallback((q: Question | null) => {
     if (activeSave.current) return;
     setEditing(q);
     setId(q?.id ?? newId("question"));
@@ -132,7 +132,7 @@ export function useQuestionEditor(courseId: number, onSaved: () => void) {
     setSavedWarning("");
     setDirty(false);
     setOpen(true);
-  }
+  }, []);
 
   async function commitSave(
     overrideStatus?: Question["status"],

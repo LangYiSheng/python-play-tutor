@@ -1140,7 +1140,14 @@ it("consumes chapter tour navigation intent once and keeps narrow-screen chapter
     const url = new URL(path, location.origin);
     if (url.pathname.endsWith("/catalog")) return json({ chapters: [chapter] });
     if (url.pathname.endsWith("/materials")) return json([deck, deck2]);
-    if (url.pathname.endsWith("/narrations")) return json(sampleNarrations);
+    if (url.pathname.endsWith("/narrations")) {
+      const requestedId = url.pathname.includes("/materials/10/") ? 10 : 9;
+      return json({
+        ...sampleNarrations,
+        material_id: requestedId,
+        title: requestedId === 10 ? deck2.title : deck.title,
+      });
+    }
     if (url.pathname.endsWith("/narrations/quota")) return json({ available: true, used_today: 0, daily_limit: 50 });
     if (url.pathname.endsWith("/narrations/audio")) {
       return json({ available: true, voice: "Meilin", voice_name: "美琳", effective_speed: 1, model: "tts-1", pages: [] });
@@ -1151,7 +1158,10 @@ it("consumes chapter tour navigation intent once and keeps narrow-screen chapter
     if (url.pathname.endsWith("/course-studio/knowledge")) return json(sampleKnowledge);
     if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
     if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
-    if (url.pathname.endsWith("/inserted-pages")) return json({ material_id: 9, total_pages: 3, items: [] });
+    if (url.pathname.endsWith("/inserted-pages")) {
+      const requestedId = url.pathname.includes("/materials/10/") ? 10 : 9;
+      return json({ material_id: requestedId, total_pages: 3, items: [] });
+    }
     return json({});
   });
 

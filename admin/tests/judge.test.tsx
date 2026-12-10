@@ -220,3 +220,38 @@ it("pauses judge polling when tab is hidden, refreshes immediately on visible, a
   });
   expect(fetchMock).toHaveBeenCalledTimes(6);
 });
+
+it("treats legacy queued and running statuses as pending instead of wrong-answer failures", async () => {
+  const queuedRow = { ...row, id: "legacy-q", status: "queued" };
+  const runningRow = { ...row, id: "legacy-r", student_name: "小周", status: "running" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/service?")) return response(service);
+    if (url.includes("/submissions/legacy-q")) {
+      return response({ ...detail, id: "legacy-q", status: "queued", cases: [] });
+    }
+    if (url.includes("/submissions/legacy-r")) {
+      return response({ ...detail, id: "legacy-r", student_name: "小周", status: "running", cases: [] });
+    }
+    return response({ items: [queuedRow, runningRow], total: 2 });
+  }));
+  const user = userEvent.setup();
+  render(<Judge classroomId={1} canManage={false} />);
+
+  const queuedBadge = await screen.findByText("历史排队", { selector: "span.judge-status" });
+  const runningBadge = screen.getByText("历史执行中", { selector: "span.judge-status" });
+  expect(queuedBadge).toHaveClass("judge-pending");
+  expect(queuedBadge).not.toHaveClass("judge-fail");
+  expect(runningBadge).toHaveClass("judge-pending");
+  expect(runningBadge).not.toHaveClass("judge-fail");
+
+  await user.click(screen.getByRole("button", { name: /查看 小林 的提交 legacy-q/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。")).toBeVisible();
+  expect(within(dialog).getByText("排查提示").closest(".judge-advice")).toHaveAttribute("data-tone", "warn");
+  await user.keyboard("{Escape}");
+
+  await user.click(screen.getByRole("button", { name: /查看 小周 的提交 legacy-r/ }));
+  const runningDialog = await screen.findByRole("dialog");
+  expect(await within(runningDialog).findByText("当前不是代码正确性的最终结论。请先查看服务连接、队列状态和时间记录。")).toBeVisible();
+  expect(within(runningDialog).getByText("排查提示").closest(".judge-advice")).toHaveAttribute("data-tone", "warn");
+});

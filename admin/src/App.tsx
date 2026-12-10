@@ -2,7 +2,7 @@ import { TablePreferences } from "@/components/management-table";
 import { ClassPicker } from "@/components/class-picker";
 import { RouteErrorBoundary, lazyRoute } from "@/components/route-error-boundary";
 import brandIconUrl from "@/assets/favicon.svg";
-import { useState, useEffect, Suspense, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useMemo, Suspense, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -464,10 +464,22 @@ function Workbench() {
   const canLeave = useCanLeave();
   const courses = useResource<CourseInstance[]>(user && !user.must_change_password ? "/teacher/courses" : null);
   const course = courses.data?.find(row => row.id === courseId) ?? (recentCourse?.id === courseId ? recentCourse : undefined);
-  const activeClasses = (classes ?? []).filter(row => row.status !== "archived" && row.status !== "deleted");
-  const inCourseActive = activeClasses.filter(row => row.course_id === courseId).sort((a, b) => a.id - b.id);
-  const inCourseArchived = (classes ?? []).filter(row => row.course_id === courseId && row.status === "archived").sort((a, b) => a.id - b.id);
-  const inCourseAll = [...inCourseActive, ...inCourseArchived];
+  const { activeClasses, inCourseActive, inCourseArchived, inCourseAll } = useMemo(() => {
+    const list = classes ?? [];
+    const active = list.filter((row) => row.status !== "archived" && row.status !== "deleted");
+    const courseActive = active
+      .filter((row) => row.course_id === courseId)
+      .sort((a, b) => a.id - b.id);
+    const courseArchived = list
+      .filter((row) => row.course_id === courseId && row.status === "archived")
+      .sort((a, b) => a.id - b.id);
+    return {
+      activeClasses: active,
+      inCourseActive: courseActive,
+      inCourseArchived: courseArchived,
+      inCourseAll: [...courseActive, ...courseArchived],
+    };
+  }, [classes, courseId]);
   const storageKey = user && courseId ? `classroom:${user.id}:${courseId}` : null;
   const remembered = storageKey ? Number(sessionStorage.getItem(storageKey)) : null;
   const classroom = inCourseAll.find(row => row.id === requestedClass) ?? inCourseAll.find(row => row.id === remembered) ?? inCourseActive[0] ?? inCourseArchived[0];
@@ -479,23 +491,37 @@ function Workbench() {
   const analyticsAllClassPage = isAnalyticsPage(page);
   const hasOnlyArchivedClasses =
     classes !== null && inCourseActive.length === 0 && inCourseArchived.length > 0;
-  const defaultAnalyticsScope: AnalyticsScope = hasOnlyArchivedClasses
-    ? { kind: "all" }
-    : { kind: "active" };
-  const rememberedAnalyticsScope = readStoredAnalyticsScope(user?.id, courseId);
-  const rawAnalyticsScope: AnalyticsScope = analyticsAllClassPage
-    ? hasExplicitAnalyticsScope(routeSearch)
-      ? readAnalyticsScope(routeSearch, defaultAnalyticsScope)
-      : (routeHistoryScope ?? rememberedAnalyticsScope ?? defaultAnalyticsScope)
-    : (rememberedAnalyticsScope ?? defaultAnalyticsScope);
-  const analyticsScope: AnalyticsScope =
-    classes !== null &&
-    rawAnalyticsScope.kind === "room" &&
-    !inCourseAll.some((row) => row.id === rawAnalyticsScope.id)
-      ? defaultAnalyticsScope
-      : hasOnlyArchivedClasses && rawAnalyticsScope.kind === "active"
-        ? { kind: "all" }
-        : rawAnalyticsScope;
+  const analyticsScope = useMemo<AnalyticsScope>(() => {
+    const defaultScope: AnalyticsScope = hasOnlyArchivedClasses
+      ? { kind: "all" }
+      : { kind: "active" };
+    const rememberedScope = readStoredAnalyticsScope(user?.id, courseId);
+    const rawScope: AnalyticsScope = analyticsAllClassPage
+      ? hasExplicitAnalyticsScope(routeSearch)
+        ? readAnalyticsScope(routeSearch, defaultScope)
+        : (routeHistoryScope ?? rememberedScope ?? defaultScope)
+      : (rememberedScope ?? defaultScope);
+    if (
+      classes !== null &&
+      rawScope.kind === "room" &&
+      !inCourseAll.some((row) => row.id === rawScope.id)
+    ) {
+      return defaultScope;
+    }
+    if (hasOnlyArchivedClasses && rawScope.kind === "active") {
+      return { kind: "all" };
+    }
+    return rawScope;
+  }, [
+    analyticsAllClassPage,
+    classes,
+    courseId,
+    hasOnlyArchivedClasses,
+    inCourseAll,
+    routeHistoryScope,
+    routeSearch,
+    user?.id,
+  ]);
   useEffect(() => {
     if (!classroomId || !storageKey || !usesClassPicker) return;
     sessionStorage.setItem(storageKey, String(classroomId));
@@ -505,27 +531,30 @@ function Workbench() {
       history.replaceState(history.state, "", url);
     }
   }, [classroomId, usesClassPicker, storageKey, requestedClass, page]);
-  function pageUrl(
-    next: Page,
-    cid = courseId,
-    room: number | null = classroomId,
-    extra?: Record<string, string>,
-    scopeOverride?: AnalyticsScope,
-  ) {
-    if (!courseNav.some(item => item.key === next)) return `/teacher/${next}`;
-    const params = new URLSearchParams();
-    params.set("course", String(cid));
-    const roomScoped = ["students", "teaching", "judge", "details", "grades", "activities"].includes(next);
-    if (room && roomScoped) params.set("class", String(room));
-    if (isAnalyticsPage(next)) {
-      const targetScope = scopeOverride ?? (cid === courseId ? analyticsScope : { kind: "active" });
-      writeAnalyticsScope(params, targetScope);
-    }
-    if (extra) {
-      for (const [k, v] of Object.entries(extra)) params.set(k, v);
-    }
-    return `/teacher/${next}?${params}`;
-  }
+  const pageUrl = useCallback(
+    (
+      next: Page,
+      cid = courseId,
+      room: number | null = classroomId,
+      extra?: Record<string, string>,
+      scopeOverride?: AnalyticsScope,
+    ) => {
+      if (!courseNav.some(item => item.key === next)) return `/teacher/${next}`;
+      const params = new URLSearchParams();
+      params.set("course", String(cid));
+      const roomScoped = ["students", "teaching", "judge", "details", "grades", "activities"].includes(next);
+      if (room && roomScoped) params.set("class", String(room));
+      if (isAnalyticsPage(next)) {
+        const targetScope = scopeOverride ?? (cid === courseId ? analyticsScope : { kind: "active" });
+        writeAnalyticsScope(params, targetScope);
+      }
+      if (extra) {
+        for (const [k, v] of Object.entries(extra)) params.set(k, v);
+      }
+      return `/teacher/${next}?${params}`;
+    },
+    [courseId, classroomId, analyticsScope],
+  );
   function pushUrl(url: string, state: unknown = {}) {
     const nextState = state && typeof state === "object" ? state : {};
     history.pushState(nextState, "", url);
@@ -605,8 +634,10 @@ function Workbench() {
     window.addEventListener("session-expired", expire);
     return () => window.removeEventListener("session-expired", expire);
   }, []);
+  const userId = user?.id;
+  const mustChangePassword = user?.must_change_password;
   useEffect(() => {
-    if (!user || user.must_change_password) return;
+    if (!userId || mustChangePassword) return;
     setClassError("");
     const controller = new AbortController();
     const captured = token();
@@ -620,7 +651,7 @@ function Workbench() {
         if (!controller.signal.aborted) setClassError(errorMessage(e));
       });
     return () => controller.abort();
-  }, [user?.id, user?.must_change_password, classListRevision]);
+  }, [userId, mustChangePassword, classListRevision]);
   useEffect(() => {
     const pop = () => {
       if (canLeave()) {
@@ -635,7 +666,7 @@ function Workbench() {
     };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
-  }, [canLeave, page, user?.role]);
+  }, [canLeave, page, pageUrl, user?.role]);
   function navigate(next: Page) {
     if (next !== page && !canLeave()) return;
     if (window.matchMedia?.("(max-width: 700px)").matches) setSidebar(false);

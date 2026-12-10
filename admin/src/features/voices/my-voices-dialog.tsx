@@ -446,15 +446,16 @@ export function MyVoicesDialog({
       );
 
       if (shouldStop()) {
-        return;
+        return false;
       }
       if (changedVoices.some(Boolean)) {
         const refreshed = await loadVoices(true, signal, epoch);
         if (!refreshed || shouldStop()) {
-          return;
+          return shouldStop() ? false : undefined;
         }
         onChangedRef.current?.();
       }
+      return undefined;
     },
     {
       enabled: hasProcessing,

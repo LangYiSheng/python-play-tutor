@@ -6,6 +6,8 @@ import App from "../src/App";
 import { RouteErrorBoundary, lazyRoute, resetLazyRoutes } from "../src/components/route-error-boundary";
 import { setToken } from "../src/lib/api";
 import { Toaster } from "../src/components/ui/toast";
+import type * as ActivitiesPageModule from "../src/features/activities/activities-page";
+import type * as CourseWorkspaceModule from "../src/pages/course-workspace";
 
 let shouldCrashSystemRoute = false;
 let shouldRejectVoicesChunk = false;
@@ -31,7 +33,7 @@ vi.mock("../src/features/voices/my-voices-dialog", () => ({
   },
 }));
 vi.mock("../src/features/activities/activities-page", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/features/activities/activities-page")>();
+  const actual = await importOriginal<typeof ActivitiesPageModule>();
   return {
     ...actual,
     LearningTasks: (props: Parameters<typeof actual.LearningTasks>[0]) => {
@@ -43,7 +45,7 @@ vi.mock("../src/features/activities/activities-page", async (importOriginal) => 
   };
 });
 vi.mock("../src/pages/course-workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/pages/course-workspace")>();
+  const actual = await importOriginal<typeof CourseWorkspaceModule>();
   return {
     ...actual,
     CoursePicker: (props: Parameters<typeof actual.CoursePicker>[0]) => {
@@ -304,6 +306,12 @@ it("defaults course name to teacher/package name, respects custom input, and ent
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       if (init.body instanceof FormData) {
+        if (url.endsWith("/upload-preview")) {
+          return json({
+            items: [{ filename: "第一章讲义.md", title: String(init.body.get("title") ?? "第一章讲义"), chapter: null }],
+            skipped: [],
+          });
+        }
         writes.push({url, body: {title: init.body.get("title")}});
         return json({id: 501, title: String(init.body.get("title") ?? "")});
       }

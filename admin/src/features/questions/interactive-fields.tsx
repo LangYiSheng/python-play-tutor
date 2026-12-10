@@ -40,6 +40,7 @@ function Preview({ source, target, example = false }: { source: InteractiveSourc
       return () => { runner.current = null; session.dispose(); };
     } catch (error) {
       setFailure(errorMessage(error));
+      return undefined;
     }
   }, [source]);
   async function request(action: "check" | "state") {
