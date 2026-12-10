@@ -57,7 +57,7 @@ def authorize_classroom(db: Session, user: User, classroom_id: int) -> Classroom
 
 
 def accessible_chapter_ids(db: Session, user: User, classroom: Classroom, *, through: int | None = None) -> set[int]:
-    from app.chapter_tasks.service import open_chapters
+    from app.chapter_tasks.stars import open_chapters
 
     if user.role == "admin":
         return set(
@@ -247,7 +247,7 @@ def authorize_activity_with_attempt(
                 raise HTTPException(403, "此活动不在当前班级发布范围")
         return activity, classroom, attempt
 
-    from app.chapter_tasks.service import open_chapters
+    from app.chapter_tasks.stars import open_chapters
     from app.chapter_tasks.override import demo_pass_enabled, dev_override_chapter_id, is_preview_student
 
     chapters = open_chapters(db, classroom, current_time=datetime.now(timezone.utc))

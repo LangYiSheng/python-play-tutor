@@ -89,7 +89,11 @@ def read_job(course_id: int, material_id: int, db: Annotated[Session, Depends(ge
              user: Annotated[User, Depends(require_teacher)]) -> dict[str, Any]:
     """前端轮询它来置灰按钮：同一份资料同时只允许一个生成/校准/音频任务。"""
     material = teacher_material(db, user, course_id, material_id)
-    return jobs.state(material.id, repository.job_of(db, material.id))
+    job = repository.job_of(db, material.id)
+    cancel_requested = bool(
+        job and repository.job_running(job) and repository.is_cancel_requested(db, material.id, job.started_at)
+    )
+    return jobs.state(material.id, job, cancel_requested=cancel_requested)
 
 
 @router.get("/quota")

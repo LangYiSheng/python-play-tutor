@@ -510,20 +510,23 @@ class Catalog:
         for key, group_pages in groups.items():
             seg = seg_by_kp.get(int(key[1])) if key[0] == "kp" and isinstance(key[1], int) else None
 
-            def _rank(item: MaterialInsertedPage) -> tuple[bool, bool, int, bool, int]:
+            def _rank(
+                item: MaterialInsertedPage,
+                segment: c.Segment | None = seg,
+            ) -> tuple[bool, bool, int, int]:
                 qids = [
                     qid
                     for qid in item.config.get("question_ids", [])
                     if qid in live_q
                     and (
-                        seg is None
+                        segment is None
                         or (q_no := self.question_page_no(live_q[qid])) is None
-                        or q_no <= seg.end_page
+                        or q_no <= segment.end_page
                     )
                 ]
                 return (
-                    seg is not None and item.knowledge_point_id == seg.knowledge_point_id,
-                    seg is not None and item.after_page_no == seg.end_page,
+                    segment is not None and item.knowledge_point_id == segment.knowledge_point_id,
+                    segment is not None and item.after_page_no == segment.end_page,
                     len(qids),
                     item.id,
                 )

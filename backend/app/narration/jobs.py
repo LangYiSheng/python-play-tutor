@@ -31,12 +31,15 @@ POLL_SECONDS = 2
 _RETRYABLE_OPERATIONS = {"generate_page", "generate_range", "audio_page", "audio_batch", "calibrate", "digest", "pipeline"}
 
 
-def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
+def state(material_id: int, job: NarrationJob | None, *, cancel_requested: bool = False) -> dict[str, Any]:
     """前端轮询用的任务快照；入队与 `GET /job` 共用这一份形状。"""
     progress = (job.progress or {}) if job else {}
     request = progress.get("request") or {}
     operation = request.get("operation")
+    running = bool(job and repository.job_running(job))
     status = repository.displayed_status(job)
+    if running and cancel_requested:
+        status = "cancelling"
     can_resume = status == "cancelled" or (status == "interrupted" and bool(progress.get("never_started")))
     retryable = bool(
         job
@@ -53,7 +56,7 @@ def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
         "material_id": material_id,
         "kind": job.kind if job else "",
         "status": status,
-        "running": bool(job and repository.job_running(job)),
+        "running": running,
         "queued": bool(job and (job.progress or {}).get("queued")),
         "done": progress.get("done", 0),
         "total": progress.get("total", 0),
@@ -66,7 +69,8 @@ def state(material_id: int, job: NarrationJob | None) -> dict[str, Any]:
         "chain": progress.get("chain") or request.get("chain") or [],
         "retryable": retryable,
         "cancellable": bool(job and job.started_at and not progress.get("queue_dismissed") and (
-            job.status in {"failed", "interrupted"} or status == "running" and operation in _RETRYABLE_OPERATIONS - {"generate_page", "audio_page"})),
+            job.status in {"failed", "interrupted"}
+            or (status == "running" and operation in _RETRYABLE_OPERATIONS - {"generate_page", "audio_page"}))),
         "started_at": as_utc(job.started_at).isoformat() if job and job.started_at else None,
     }
 

@@ -129,3 +129,24 @@ def test_drain_runs_every_queued_material(client, db, classroom, teacher, monkey
     assert jobs.drain(db) == 2
     assert jobs.queued(db) == []
     assert [repository.job_of(db, item.id).status for item in (first, second)] == ["done", "done"]
+
+
+def test_job_endpoint_reports_cancelling_when_cancel_requested(client, db, classroom, teacher):
+    """收到取消请求且仍在运行时，/job 应与任务管理一致返回 cancelling 且不可重复取消。"""
+    from sqlalchemy import select
+    from app.models import now
+    from app.narration.models import NarrationRun
+
+    material = doc_material(db, classroom, "一" * 300)
+    db.commit()
+    job = repository.acquire(db, material, "generate", None, request={"operation": "generate_range"})
+    run = db.scalar(select(NarrationRun).where(NarrationRun.material_id == material.id, NarrationRun.started_at == job.started_at))
+    assert run is not None
+    run.cancel_requested_at = now()
+    db.commit()
+
+    state = client.get(url(classroom, material, "/job"), headers=teacher["headers"]).json()
+    assert state["status"] == "cancelling"
+    assert state["running"] is True
+    assert state["cancellable"] is False
+    repository.release(db, material.id)

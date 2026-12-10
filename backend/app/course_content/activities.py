@@ -514,3 +514,4 @@ def assign_activity_questions(db, activity, question_ids, instance_id):
         from app.assessment_amendments import amend_sheets, amendment_summary
         affected = amend_sheets(db, activity.id, question_ids)
         return amendment_summary(affected, set(question_ids) - set(existing_ids), (), set(existing_ids) - set(question_ids))
+    return None

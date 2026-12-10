@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app import assistant_settings
 from app.chapter_maps import geometry
 from app.chapter_tasks.stars import save_best
-from app.market import router as market_router, service
+from app.market import ledger, router as market_router, service
 from app.market.catalog import CATALOG
 from app.market.models import CottageLayout, CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile
 from app.market.pet_name import clear_moderation_cache, parse_pet_name
@@ -274,12 +274,12 @@ def test_social_class_scope_and_reset(db: Session, client: TestClient, classroom
     assert get("photo-wall")["cards"] == []
     jobs = get("bounties")["items"]
     assert 0 < len(jobs) <= 3 and all(j["potential_coins"] == (3 - j["current_stars"]) * 20 for j in jobs)
-    service.ensure_star_coins_synced(db, uid, other.id)
+    ledger.ensure_star_coins_synced(db, uid, other.id)
     reset_students_progress(db, db.get(Classroom, cid), [uid])
     db.commit()
     assert get("state")["wallet"]["balance"] == 0
-    assert service.wallet(db, uid, other.id)["balance"] == 180
-    assert service.wallet(db, preview_id, cid)["balance"] == 180
+    assert ledger.wallet(db, uid, other.id)["balance"] == 180
+    assert ledger.wallet(db, preview_id, cid)["balance"] == 180
 
 
 def test_catalog_examples() -> None:
@@ -460,10 +460,10 @@ def test_market_upgrade_and_concurrent_spending(tmp_path: Path, db: Session, stu
         add_stars(session, uid, cid, tasks=1)
     migrate(url, "upgrade", "head")
     with Session(engine) as session:
-        # Verify the migration itself backfilled ledger rows before calling service.wallet/sync.
+        # Verify the migration itself backfilled ledger rows before calling ledger.wallet/sync.
         assert session.scalar(text("select count(*) from currency_ledger where source_type = 'star_gain'")) == 3
-        assert service.wallet(session, uid, cid)["balance"] == 60
-        service.ensure_star_coins_synced(session, uid, cid)
+        assert ledger.wallet(session, uid, cid)["balance"] == 60
+        ledger.ensure_star_coins_synced(session, uid, cid)
         session.commit()
         assert session.scalar(text("select count(*) from currency_ledger")) == 3
     start = Barrier(2)

@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from fastapi import HTTPException
-from sqlalchemy import Select, case, delete, func, select, text, true
+from sqlalchemy import Select, case, delete, func, select, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -18,56 +18,27 @@ from app.market.catalog import (
     CATALOG, COINS_PER_STAR, COTTAGE_PRESETS, FRAME_PRICE, FREE_ITEMS, FURNITURE, ITEMS, LEGACY_ANCHORS,
     LOCK_MESSAGE, MARKET_MAPS, SCROLL_IDS, SLOT_LABELS, SPRITES, catalog_payload,
 )
+from app.market.ledger import wallet
 from app.market.models import (
     CottageCodeFrame, CottageLayout, CottagePlacement, CurrencyLedger, PlayerMarketAnchor, UserMarketItem, UserMarketProfile,
 )
 from app.market.pet_name import parse_pet_name
 from app.models import (
-    Activity, Chapter, ChapterProgressState, Classroom, Membership, Question, Submission, TaskStarBest, TownPreviewStudent, User,
+    Activity, Chapter, ChapterProgressState, Classroom, Membership, PlayerPosition, Question, Submission, TaskStarBest, TownPreviewStudent, User,
 )
 from app.teaching.world.rules import reachable_cells
 
-if TYPE_CHECKING:
-    from app.teaching.world.fixed import ChapterWorld
 
+class MarketWorldState(Protocol):
+    db: Session
+    user: User
+    room: Classroom
+    released: list[Chapter]
+    position: PlayerPosition | None
+    demo_pass: bool
 
-def award_star_coins(db: Session, user_id: int, classroom_id: int, chapter_id: int, task_key: str,
-                     previous: int, best: int) -> None:
-    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
-    rows = [dict(user_id=user_id, classroom_id=classroom_id, source_type="star_gain", amount=COINS_PER_STAR,
-                 source_key=f"star:{chapter_id}:{task_key}:{level}", note="任务升星") for level in range(previous + 1, best + 1)]
-    if rows:
-        db.execute(insert(CurrencyLedger).values(rows).on_conflict_do_nothing(
-            index_elements=["user_id", "classroom_id", "source_type", "source_key"]))
-
-
-def ensure_star_coins_synced(db: Session, user_id: int, classroom_id: int) -> None:
-    db.flush()
-    db.execute(text("""
-        INSERT INTO currency_ledger (user_id, classroom_id, source_type, source_key, amount, note, created_at)
-        SELECT :uid, :cid, 'star_gain', earned.star_key, :amount, '任务升星', earned.updated_at
-        FROM (
-            SELECT 'star:' || CAST(chapter_id AS VARCHAR) || ':' || task_key || ':' || CAST(level AS VARCHAR) AS star_key, updated_at
-            FROM task_star_bests CROSS JOIN (SELECT 1 AS level UNION ALL SELECT 2 UNION ALL SELECT 3) AS levels
-            WHERE user_id = :uid AND classroom_id = :cid AND level <= best_stars
-        ) AS earned
-        WHERE NOT EXISTS (
-            SELECT 1 FROM currency_ledger
-            WHERE user_id = :uid AND classroom_id = :cid AND source_type = 'star_gain' AND source_key = earned.star_key
-        )
-        ON CONFLICT (user_id, classroom_id, source_type, source_key) DO NOTHING
-    """), dict(uid=user_id, cid=classroom_id, amount=COINS_PER_STAR))
-
-
-def wallet(db: Session, user_id: int, classroom_id: int, *, sync_coins: bool = True) -> dict[str, int]:
-    if sync_coins:
-        ensure_star_coins_synced(db, user_id, classroom_id)
-    earned, spent = db.execute(select(
-        func.sum(case((CurrencyLedger.amount > 0, CurrencyLedger.amount), else_=0)),
-        func.sum(case((CurrencyLedger.amount < 0, -CurrencyLedger.amount), else_=0)),
-    ).filter_by(user_id=user_id, classroom_id=classroom_id)).one()
-    earned, spent = earned or 0, spent or 0
-    return dict(balance=earned - spent, total_earned=earned, total_spent=spent, coins_per_star=COINS_PER_STAR)
+    @property
+    def unlocked(self) -> Collection[int]: ...
 
 
 def first_course_chapter(db: Session, room: Classroom) -> Chapter | None:
@@ -93,7 +64,7 @@ def first_chapter_cleared(db: Session, user_id: int, room: Classroom) -> bool:
     return bool(chapter_metrics(db, user_id, room, first)[0]["chapter_cleared"])
 
 
-def first_cleared(state: ChapterWorld) -> bool:
+def first_cleared(state: MarketWorldState) -> bool:
     if getattr(state, "_first_cleared", False):
         return True
     cleared = first_chapter_cleared(state.db, state.user.id, state.room)
@@ -102,11 +73,11 @@ def first_cleared(state: ChapterWorld) -> bool:
     return cleared
 
 
-def market_unlocked(state: ChapterWorld) -> bool:
+def market_unlocked(state: MarketWorldState) -> bool:
     return bool(state.demo_pass or first_cleared(state))
 
 
-def require_unlocked(state: ChapterWorld) -> None:
+def require_unlocked(state: MarketWorldState) -> None:
     if not market_unlocked(state):
         raise HTTPException(403, LOCK_MESSAGE)
 
@@ -199,13 +170,13 @@ def appearance(profile: UserMarketProfile | None) -> dict[str, Any]:
     }
 
 
-def owned_quantities(state: ChapterWorld) -> dict[str, int]:
+def owned_quantities(state: MarketWorldState) -> dict[str, int]:
     rows = state.db.execute(select(UserMarketItem.item_id, UserMarketItem.quantity)
                             .filter_by(user_id=state.user.id, classroom_id=state.room.id))
     return {**dict.fromkeys(FREE_ITEMS, 1), **dict(rows.all())}
 
 
-def owned_items(state: ChapterWorld) -> set[str]:
+def owned_items(state: MarketWorldState) -> set[str]:
     return set(owned_quantities(state))
 
 
@@ -222,7 +193,7 @@ def _compute_achievements(db: Session, uid: int, cid: int, owned: set[str], clea
     return [i for i, ok in titles.items() if ok], [i for i, ok in trophies.items() if ok]
 
 
-def achievements(state: ChapterWorld, owned: set[str], cleared: bool) -> tuple[list[str], list[str]]:
+def achievements(state: MarketWorldState, owned: set[str], cleared: bool) -> tuple[list[str], list[str]]:
     return _compute_achievements(state.db, state.user.id, state.room.id, owned, cleared)
 
 
@@ -246,7 +217,7 @@ def prune_invalid_titles(db: Session, room: Classroom, user_ids: Sequence[int]) 
             profile.title_id = None
 
 
-def cottage_decor(state: ChapterWorld, trophies: list[str]) -> dict[str, Any]:
+def cottage_decor(state: MarketWorldState, trophies: list[str]) -> dict[str, Any]:
     db, uid, cid = state.db, state.user.id, state.room.id
     placements = dict(db.execute(select(CottagePlacement.slot, CottagePlacement.item_id)
                                  .filter_by(user_id=uid, classroom_id=cid)).all())
@@ -265,7 +236,7 @@ def cottage_decor(state: ChapterWorld, trophies: list[str]) -> dict[str, Any]:
                           for item in CATALOG["trophies"]])
 
 
-def market_state(state: ChapterWorld, *, include_catalog: bool = True, sync_coins: bool = True) -> dict[str, Any]:
+def market_state(state: MarketWorldState, *, include_catalog: bool = True, sync_coins: bool = True) -> dict[str, Any]:
     db, uid, cid = state.db, state.user.id, state.room.id
     should_sync = sync_coins and not getattr(state, "_coins_synced", False)
     funds = wallet(db, uid, cid, sync_coins=should_sync)
@@ -292,7 +263,7 @@ def market_state(state: ChapterWorld, *, include_catalog: bool = True, sync_coin
     return payload
 
 
-def cottage_decor_response(state: ChapterWorld, *, include_wallet: bool = False) -> dict[str, Any]:
+def cottage_decor_response(state: MarketWorldState, *, include_wallet: bool = False) -> dict[str, Any]:
     owned = owned_items(state)
     cleared = first_cleared(state)
     _, trophies = achievements(state, owned, cleared)
@@ -305,7 +276,7 @@ def cottage_decor_response(state: ChapterWorld, *, include_wallet: bool = False)
     return decor
 
 
-def already_charged(state: ChapterWorld, kind: str, key: str, receipt: str) -> bool:
+def already_charged(state: MarketWorldState, kind: str, key: str, receipt: str) -> bool:
     existing = state.db.scalar(select(CurrencyLedger).filter_by(user_id=state.user.id, classroom_id=state.room.id,
                                                                  source_type=kind, source_key=f"req:{key}"))
     if existing:
@@ -315,7 +286,7 @@ def already_charged(state: ChapterWorld, kind: str, key: str, receipt: str) -> b
     return False
 
 
-def charge(state: ChapterWorld, kind: str, key: str, amount: int, receipt: str) -> None:
+def charge(state: MarketWorldState, kind: str, key: str, amount: int, receipt: str) -> None:
     """The caller holds lock_learner and has checked the receipt before changing inventory."""
     db, uid, cid = state.db, state.user.id, state.room.id
     should_sync = not getattr(state, "_coins_synced", False)
@@ -327,11 +298,11 @@ def charge(state: ChapterWorld, kind: str, key: str, amount: int, receipt: str) 
     db.add(CurrencyLedger(user_id=uid, classroom_id=cid, source_type=kind, source_key=f"req:{key}", amount=-amount, note=receipt))
 
 
-def purchase(state: ChapterWorld, item_id: str, key: str) -> None:
+def purchase(state: MarketWorldState, item_id: str, key: str) -> None:
     buy_items(state, {item_id: 1}, key, batch=False)
 
 
-def buy_items(state: ChapterWorld, counts: dict[str, int], key: str, *, batch: bool) -> None:
+def buy_items(state: MarketWorldState, counts: dict[str, int], key: str, *, batch: bool) -> None:
     require_unlocked(state)
     if not counts or any(i not in ITEMS for i in counts):
         raise HTTPException(422, "请选择可购买的商品")
@@ -358,7 +329,7 @@ def buy_items(state: ChapterWorld, counts: dict[str, int], key: str, *, batch: b
                                                set_={"quantity": UserMarketItem.quantity + stmt.excluded.quantity}))
 
 
-def change_appearance(state: ChapterWorld, fields: Mapping[str, Any]) -> None:
+def change_appearance(state: MarketWorldState, fields: Mapping[str, Any]) -> None:
     if set(fields) != {"photo_wall_visible"} or fields["photo_wall_visible"] is not False:
         require_unlocked(state)
     owned = owned_items(state)
@@ -401,14 +372,14 @@ RESERVED_CELLS = {(x, y) for x in (8, 9, 10) for y in (11, 12)} | {(9, 4)}
 WALL_CELLS = {(x, 2) for x in (1, 2, 3, 4, 13, 14, 15, 16)}
 
 
-def layout_summary(state: ChapterWorld) -> dict:
+def layout_summary(state: MarketWorldState) -> dict:
     row = state.db.get(CottageLayout, (state.user.id, state.room.id), populate_existing=True)
     if row is None:
         return dict(version=0, preset_key=None, items=[])
     return dict(version=row.version, preset_key=row.preset_key, items=row.items)
 
 
-def layout_payload(state: ChapterWorld) -> dict:
+def layout_payload(state: MarketWorldState) -> dict:
     inventory = owned_quantities(state)
     furniture_counts = {f["id"]: inventory[f["id"]] for f in FURNITURE if f["id"] in inventory}
     return dict(**layout_summary(state), owned_quantities=furniture_counts,
@@ -470,7 +441,7 @@ def legacy_slot(item: dict) -> str | None:
     return slot if LEGACY_ANCHORS.get(slot) == (item["x"], item["y"]) else None
 
 
-def save_layout(state: ChapterWorld, version: int, preset_key: str | None, items: list[dict]) -> None:
+def save_layout(state: MarketWorldState, version: int, preset_key: str | None, items: list[dict]) -> None:
     require_unlocked(state)
     db, uid, cid = state.db, state.user.id, state.room.id
     # load_chapter_world holds the learner lock through this check, first insert, and commit.
@@ -492,7 +463,7 @@ def save_layout(state: ChapterWorld, version: int, preset_key: str | None, items
     db.flush()
 
 
-def place(state: ChapterWorld, slot: str, item_id: str | None) -> None:
+def place(state: MarketWorldState, slot: str, item_id: str | None) -> None:
     require_unlocked(state)
     if slot not in LEGACY_ANCHORS:
         raise HTTPException(422, "请选择小屋里的家具位置")
@@ -506,7 +477,7 @@ def place(state: ChapterWorld, slot: str, item_id: str | None) -> None:
     save_layout(state, layout["version"], None, items)
 
 
-def frame_code(state: ChapterWorld, slot: str, submission_id: str, title: str, note: str, key: str) -> None:
+def frame_code(state: MarketWorldState, slot: str, submission_id: str, title: str, note: str, key: str) -> None:
     require_unlocked(state)
     uid, cid = state.user.id, state.room.id
     if not state.db.scalar(eligible_codes(uid, cid).with_only_columns(Submission.id).where(Submission.id == submission_id)):
@@ -522,7 +493,7 @@ def frame_code(state: ChapterWorld, slot: str, submission_id: str, title: str, n
     row.submission_id, row.title, row.note = submission_id, title, note
 
 
-def bounties(state: ChapterWorld) -> list[dict[str, Any]]:
+def bounties(state: MarketWorldState) -> list[dict[str, Any]]:
     rewarded_keys = set(
         state.db.scalars(
             select(CurrencyLedger.source_key).filter_by(
@@ -560,7 +531,7 @@ def roster(classroom_id: int) -> Select:
                    ~select(TownPreviewStudent.student_user_id).where(TownPreviewStudent.student_user_id == User.id).exists()))
 
 
-def star_ranking(state: ChapterWorld, *, page: int = 1, page_size: int = 20, q: str = "") -> dict[str, Any]:
+def star_ranking(state: MarketWorldState, *, page: int = 1, page_size: int = 20, q: str = "") -> dict[str, Any]:
     db, cid, viewer_id = state.db, state.room.id, state.user.id
     students = roster(cid)
     matches = User.name.icontains(q, autoescape=True) if q else true()

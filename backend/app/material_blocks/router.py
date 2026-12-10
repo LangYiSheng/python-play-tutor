@@ -84,8 +84,9 @@ def candidates(
 
 
 @teacher.post("/recommend")
-def recommend(cat: Read, body: c.Recommend = c.Recommend()) -> c.Recommendations:
-    return cat.recommendations(body.questions_per_page, randomize=body.randomize)
+def recommend(cat: Read, body: c.Recommend | None = None) -> c.Recommendations:
+    req = body or c.Recommend()
+    return cat.recommendations(req.questions_per_page, randomize=req.randomize)
 
 
 @teacher.post("/apply-recommendations", status_code=201)
@@ -107,8 +108,8 @@ def apply_recommendations(body: c.Apply, cat: Edit, user: Teacher) -> c.Applied:
 
 
 @teacher.post("/ai-draft")
-def draft(cat: Read, body: c.DraftRequest = c.DraftRequest()) -> c.Drafts:
-    return authoring.generate(cat, body)
+def draft(cat: Read, body: c.DraftRequest | None = None) -> c.Drafts:
+    return authoring.generate(cat, body or c.DraftRequest())
 
 
 @teacher.post("/ai-draft-batch")

@@ -291,12 +291,13 @@ def _assets(root, files, limits):
     return len(ids)
 
 
-def validate_package(directory, *, limits=PackageLimits()):
+def validate_package(directory, *, limits: PackageLimits | None = None):
     """Validate a stationary, unpacked private directory; never import or write it.
 
     Content schemas, references, flow semantics, media decoding, licensing and
     classroom authorization are deliberately outside this first preflight step.
     """
+    limits = limits or PackageLimits()
     root = Path(directory).absolute()
     try:
         for part in (root, *root.parents):

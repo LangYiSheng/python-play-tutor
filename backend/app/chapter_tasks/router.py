@@ -15,7 +15,7 @@ from app.chapter_tasks.service import chapter_materials, chapters_state_batch
 from app.course_content.access import authorize_chapter, authorize_classroom
 from app.course_scope import lock_course
 from app.db import get_db
-from app.market import service as market_service
+from app.market import ledger as market_ledger
 from app.models import Chapter, Material, MaterialChapter, MaterialParticipation, PlayerPosition, User, now
 from app.db_locks import lock_learner
 from app.teacher_scope import commit_content, own_course, require_scope
@@ -52,7 +52,7 @@ def tasks(classroom_id: int, db: Db, user: Viewer):
             for chapter in chapters:
                 if chapter.id in state.unlocked:
                     sync_chapter_progress_state(db, user.id, room, chapter, authorized=True)
-        wallet = market_service.wallet(db, user.id, room.id)
+        wallet = market_ledger.wallet(db, user.id, room.id)
         db.commit()
     payload = {
         "demo_pass": state.demo_pass,

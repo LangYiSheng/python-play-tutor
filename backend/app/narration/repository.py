@@ -421,13 +421,17 @@ class CancellationRequested(Exception):
     """The worker has reached the next safe stopping point."""
 
 
+def is_cancel_requested(db: Session, material_id: int, started_at: datetime | None) -> bool:
+    if started_at is None:
+        return False
+    requested = db.scalar(select(NarrationRun.cancel_requested_at).where(
+        NarrationRun.material_id == material_id, NarrationRun.started_at == started_at))
+    return requested is not None
+
+
 def check_cancel(db: Session, material_id: int) -> None:
     lease = db.info.get("narration_leases", {}).get(material_id)
-    if lease is None:
-        return
-    requested = db.scalar(select(NarrationRun.cancel_requested_at).where(
-        NarrationRun.material_id == material_id, NarrationRun.started_at == lease))
-    if requested is not None:
+    if is_cancel_requested(db, material_id, lease):
         raise CancellationRequested
 
 

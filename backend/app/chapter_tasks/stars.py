@@ -78,7 +78,7 @@ def save_best(db, user_id, classroom_id, chapter_id, key, kind, stars, accuracy=
         row.best_stars, row.best_accuracy, row.best_evidence_id = stars, accuracy, evidence
         db.flush()
         if stars > previous:
-            from app.market.service import award_star_coins
+            from app.market.ledger import award_star_coins
             award_star_coins(db, user_id, classroom_id, chapter_id, key, previous, stars)
     return row.best_stars if row else 0
 
