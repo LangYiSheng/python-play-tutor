@@ -1,4 +1,4 @@
-import { BookOpen, ExternalLink } from "lucide-react";
+import { BookOpen, Bot, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,11 +8,16 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { formatRate, mistakeSourceLabels, questionLabel } from "../types";
+import { formatRate, questionLabel } from "../types";
 import { RateBadge } from "../shared/rate-badge";
 import type { MistakeQuestionItem, MistakeSource } from "./types";
 
 const SOURCE_ORDER: readonly MistakeSource[] = ["inline", "practice", "assessment"];
+const SOURCE_LABELS: Record<MistakeSource, string> = {
+  inline: "随堂小测",
+  practice: "闯关练习",
+  assessment: "章末测验",
+};
 
 function formatOption(opt: unknown, index: number): { label: string; text: string } {
   const fallback = String.fromCharCode(65 + index);
@@ -43,6 +48,7 @@ export function QuestionDetailSheet({
   onClose,
   onOpenCoursewarePage,
   onOpenQuestionBank,
+  onOpenAssistant,
 }: {
   question: MistakeQuestionItem | null;
   onClose: () => void;
@@ -51,6 +57,10 @@ export function QuestionDetailSheet({
     questionId?: string | null;
     chapterId?: number | null;
     pointId?: number | null;
+  }) => void;
+  onOpenAssistant?: (opts?: {
+    questionId?: string | null;
+    chapterId?: number | null;
   }) => void;
 }) {
   return (
@@ -176,7 +186,7 @@ export function QuestionDetailSheet({
                         className="rounded-md border bg-muted/15 p-2.5 text-xs tabular-nums"
                       >
                         <p className="font-medium text-foreground">
-                          {mistakeSourceLabels[src]}
+                          {SOURCE_LABELS[src]}
                         </p>
                         {hasPairs && sr ? (
                           <div className="mt-1 space-y-0.5 text-[11px] text-foreground">
@@ -219,6 +229,23 @@ export function QuestionDetailSheet({
                     <BookOpen data-icon="inline-start" />
                     打开对应课件页
                     {question.page_no ? `（第 ${question.page_no} 页）` : ""}
+                  </Button>
+                )}
+                {onOpenAssistant && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      onOpenAssistant({
+                        questionId: question.question_id,
+                        chapterId: question.chapter_id,
+                      });
+                    }}
+                  >
+                    <Bot data-icon="inline-start" />
+                    看学生提问
                   </Button>
                 )}
                 {onOpenQuestionBank &&

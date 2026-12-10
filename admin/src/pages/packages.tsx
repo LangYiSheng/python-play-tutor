@@ -1,7 +1,8 @@
 import { PaginatedRows } from "@/components/paginated-rows";
 import { ManagementTable } from "@/components/management-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, Eye, MoreHorizontal, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, Upload, X } from "lucide-react";
+import { Check, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, Upload, X } from "lucide-react";
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +17,6 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import type { CourseInstance } from "@/lib/types";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ListEmpty, ErrorNotice, PageHeader, TableSearch } from "@/components/common";
 import { HubCardsSkeleton, TableSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
@@ -144,13 +144,17 @@ export function Packages({
   onCreated,
   revision = 0,
   adminMode = false,
+  embedded = false,
+  onCountChange,
 }: {
   revision?: number;
   courses: Pick<CourseInstance, "id" | "name" | "teacher_name">[];
   onCreated: (course?: { id: number; name: string }) => void;
   adminMode?: boolean;
+  embedded?: boolean;
+  onCountChange?: (count: number) => void;
 }) {
-  const [scope, setScope] = useState(adminMode ? "all" : "mine");
+  const [scope, setScope] = useState("all");
   const [action, setAction] = useState<"create" | "update" | null>(null);
   const [selected, setSelected] = useState<PackageItem | null>(null);
   const [courseId, setCourseId] = useState("");
@@ -160,6 +164,11 @@ export function Packages({
   const [deleting, setDeleting] = useState<AvailablePackages["items"][number] | null>(null);
   const [packageSearch, setPackageSearch] = useState("");
   const packages = available.data?.items ?? [];
+  useEffect(() => {
+    if (available.data) {
+      onCountChange?.(available.data.items.length);
+    }
+  }, [available.data, onCountChange]);
   const packageQuery = packageSearch.trim().toLowerCase();
   const visiblePackages = packages.filter((item) => {
     const matchesScope =
@@ -304,20 +313,22 @@ export function Packages({
       </Dialog>
       {adminMode ? (
         <>
-          <PageHeader
-            title="课程包管理"
-            description="管理交换目录中的全部导出包、历史共享包与预置包。"
-          >
-            <Button
-              variant="outline"
-              aria-label="刷新列表"
-              disabled={busy || available.loading}
-              onClick={available.reload}
+          {!embedded && (
+            <PageHeader
+              title="课程包管理"
+              description="管理交换目录中的全部导出包、历史共享包与预置包。"
             >
-              <RefreshCw />
-              刷新
-            </Button>
-          </PageHeader>
+              <Button
+                variant="outline"
+                aria-label="刷新列表"
+                disabled={busy || available.loading}
+                onClick={available.reload}
+              >
+                <RefreshCw />
+                刷新
+              </Button>
+            </PageHeader>
+          )}
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <TableSearch
               label="搜索课程包"
@@ -448,102 +459,108 @@ export function Packages({
         </>
       ) : (
         <>
-          <h1 className="sr-only">课程包管理</h1>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <SelectField aria-label="课程包来源" value={scope} onValueChange={setScope}>
-              <option value="mine">我的导出</option>
-              <option value="shared">共享课程包</option>
-            </SelectField>
-            <Input
-              aria-label="搜索课程包"
-              placeholder="搜索课程名称或文件夹"
-              className="max-w-sm"
-              value={packageSearch}
-              onChange={(e) => setPackageSearch(e.target.value)}
-            />
-            <Button
-              variant="outline"
-              aria-label="刷新列表"
-              disabled={busy}
-              onClick={available.reload}
-            >
-              <RefreshCw />
-              刷新
-            </Button>
-          </div>
-          <ErrorNotice message={available.error} />
+          {available.error && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <ErrorNotice message={available.error} />
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="刷新列表"
+                disabled={busy}
+                onClick={available.reload}
+              >
+                <RefreshCw aria-hidden />
+                重试
+              </Button>
+            </div>
+          )}
           <div className="hub-grid">
             {available.loading && !visiblePackages.length && <HubCardsSkeleton count={3} inline />}
-            {visiblePackages.map((item) => (
-              <article className="surface hub-card" key={item.key}>
-                <div className="hub-card-head">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Package className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    <h2 className="truncate">{item.name}</h2>
-                    {item.protected && <Badge variant="secondary">预置</Badge>}
-                  </div>
-                  {(courses.length > 0 || item.can_delete) && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            disabled={busy || Boolean(preview)}
-                            aria-label={item.name + "的更多操作"}
-                          />
-                        }
+            {visiblePackages.map((item) => {
+              const sourceBadge = item.protected
+                ? { label: "预置", variant: "warning" as const }
+                : item.mine
+                  ? { label: "我的导出", variant: "info" as const }
+                  : { label: "共享课程包", variant: "secondary" as const };
+              return (
+                <Card
+                  key={item.key}
+                  className="hub-card justify-between transition-shadow hover:shadow-sm"
+                >
+                  <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Package className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <h2 className="truncate font-heading text-base font-bold" title={item.name}>
+                        {item.name}
+                      </h2>
+                    </div>
+                    <Badge variant={sourceBadge.variant} className="shrink-0">
+                      {sourceBadge.label}
+                    </Badge>
+                  </CardHeader>
+
+                  <CardContent className="space-y-1.5 pt-0 pb-3">
+                    <p className="font-mono text-xs break-all text-muted-foreground">
+                      {item.directory}
+                    </p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {item.chapter_count} 章 · {item.question_count} 题
+                      {item.exporter_name ? ` · ${item.exporter_name}` : ""}
+                      {item.created_at ? ` · ${formatTimestamp(item.created_at)}` : ""}
+                    </p>
+                  </CardContent>
+
+                  <CardFooter className="flex flex-wrap items-center justify-end gap-1.5 border-t bg-muted/30 py-2.5">
+                    {item.can_delete && (
+                      <Button
+                        size="xs"
+                        variant="destructive"
+                        disabled={busy || Boolean(preview)}
+                        onClick={() => {
+                          setDeleting(item);
+                          setError(null);
+                        }}
                       >
-                        <MoreHorizontal />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {courses.length > 0 && (
-                          <DropdownMenuItem onClick={() => choose(item, "update")}>
-                            更新已有课程
-                          </DropdownMenuItem>
-                        )}
-                        {item.can_delete && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => {
-                              setDeleting(item);
-                              setError(null);
-                            }}
-                          >
-                            <Trash2 />
-                            删除课程包
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </div>
-                <p className="hint">
-                  {item.chapter_count} 章 · {item.question_count} 道题
-                  {item.created_at && <> · {formatTimestamp(item.created_at)}</>}
-                </p>
-                <p className="hint break-all">{item.directory}</p>
-                <div className="hub-card-footer">
-                  <Button size="sm" disabled={busy || Boolean(preview)} onClick={() => choose(item, "create")}>
-                    <Plus aria-hidden />
-                    以此创建课程
-                  </Button>
-                </div>
-              </article>
-            ))}
+                        <Trash2 aria-hidden />
+                        删除
+                      </Button>
+                    )}
+                    {courses.length > 0 && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy || Boolean(preview)}
+                        onClick={() => choose(item, "update")}
+                      >
+                        <RefreshCw aria-hidden />
+                        更新已有课程
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      disabled={busy || Boolean(preview)}
+                      onClick={() => choose(item, "create")}
+                    >
+                      <Plus aria-hidden />
+                      以此建课
+                    </Button>
+                  </CardFooter>
+                </Card>
+              );
+            })}
           </div>
           {!available.loading && !available.error && !visiblePackages.length && (
             <ListEmpty
-              title={scope === "mine" ? "还没有导出的课程包" : "暂无共享课程包"}
-              description={
-                scope === "mine" ? "可在课程卡片的更多操作中选择「导出课程包」。" : undefined
-              }
+              title="暂无可用的课程包"
+              description="可在课程卡片的更多操作中选择「导出课程包」。"
               filtered={Boolean(packageQuery)}
               reset={() => setPackageSearch("")}
             />
           )}
           {available.data?.unavailable ? (
-            <p className="hint">有 {available.data.unavailable} 份课程包暂不可用。</p>
+            <p className="hint mt-3">有 {available.data.unavailable} 份课程包暂不可用。</p>
           ) : null}
         </>
       )}

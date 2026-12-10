@@ -22,11 +22,11 @@ it("schedules, immediately publishes and pauses the same classroom chapter", asy
   await user.click(screen.getByRole("button", { name: "保存安排" }));
   await waitFor(() => expect(put).toHaveBeenCalledWith("/teacher/classrooms/11/releases/7",
     { status: "published", opens_at: expect.stringMatching(/^2099-/) }));
-  await user.click(await screen.findByRole("button", { name: "立即发布" }));
-  const pause = await screen.findByRole("button", { name: "暂停" });
+  await user.click(await screen.findByRole("button", { name: "立即开放" }));
+  const pause = await screen.findByRole("button", { name: "暂停开放" });
   expect(screen.queryByRole("button", { name: "设置定时" })).not.toBeInTheDocument();
   expect(put).toHaveBeenLastCalledWith("/teacher/classrooms/11/releases/7", { status: "published", opens_at: null });
   await user.click(pause);
-  expect(await screen.findByRole("button", { name: "立即发布" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "立即开放" })).toBeVisible();
   expect(put).toHaveBeenLastCalledWith("/teacher/classrooms/11/releases/7", { status: "paused", opens_at: null });
 });

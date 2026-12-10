@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BookOpen,
+  ChevronRight,
   Flame,
   MessageSquareText,
 } from "lucide-react";
@@ -29,11 +30,13 @@ export function InsightsHotspotsRow({
   assistantHotspots,
   canNavigate,
   onGo,
+  onOpenMistakeQuestion,
 }: {
   difficultQuestions: DifficultQuestion[];
   assistantHotspots: AssistantHotspot[];
   canNavigate: boolean;
   onGo: (target: AnalyticsTarget, roomId?: number | null) => void;
+  onOpenMistakeQuestion?: (questionId: string) => void;
 }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -73,11 +76,8 @@ export function InsightsHotspotsRow({
                   q.first_pass_rate !== undefined
                     ? `首次通过率 ${formatRate(q.first_pass_rate)}`
                     : `通过率 ${pct(q.accepted_learners, q.learners)}%`;
-                return (
-                  <li
-                    key={q.question_id}
-                    className="flex items-start justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
-                  >
+                const rowContent = (
+                  <>
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-medium text-muted-foreground">
@@ -98,29 +98,58 @@ export function InsightsHotspotsRow({
                         作答 {q.learners} 人（{passRateText}） · 共 {q.attempts} 次提交
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1 text-right">
-                      {hasDenoised ? (
-                        <Badge
-                          variant="outline"
-                          className={
-                            (q.unresolved_learners ?? 0) > 0
-                              ? "border-destructive/30 text-destructive"
-                              : "text-muted-foreground"
-                          }
-                        >
-                          仍未掌握 {q.unresolved_learners} 人
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="border-destructive/30 text-destructive">
-                          未通过 {q.failed_attempts} 次
-                        </Badge>
-                      )}
-                      {q.appended_count > 0 && (
-                        <span className="text-[11px] text-muted-foreground">
-                          关联补题 {q.appended_count} 人次
-                        </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex flex-col items-end gap-1 text-right">
+                        {hasDenoised ? (
+                          <Badge
+                            variant="outline"
+                            className={
+                              (q.unresolved_learners ?? 0) > 0
+                                ? "border-destructive/30 text-destructive"
+                                : "text-muted-foreground"
+                            }
+                          >
+                            仍未掌握 {q.unresolved_learners} 人
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-destructive/30 text-destructive">
+                            未通过 {q.failed_attempts} 次
+                          </Badge>
+                        )}
+                        {q.appended_count > 0 && (
+                          <span className="text-[11px] text-muted-foreground">
+                            关联补题 {q.appended_count} 人次
+                          </span>
+                        )}
+                      </div>
+                      {canNavigate && (
+                        <ChevronRight
+                          className="size-3.5 text-muted-foreground"
+                          aria-hidden="true"
+                        />
                       )}
                     </div>
+                  </>
+                );
+                return (
+                  <li key={q.question_id} className="py-1 first:pt-0 last:pb-0">
+                    {canNavigate ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenMistakeQuestion
+                            ? onOpenMistakeQuestion(q.question_id)
+                            : onGo("mistakes")
+                        }
+                        className="flex w-full items-start justify-between gap-3 rounded-md px-1.5 py-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {rowContent}
+                      </button>
+                    ) : (
+                      <div className="flex items-start justify-between gap-3 py-1.5">
+                        {rowContent}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -159,45 +188,69 @@ export function InsightsHotspotsRow({
             </div>
           ) : (
             <ul className="divide-y">
-              {assistantHotspots.map((item, idx) => (
-                <li
-                  key={item.key}
-                  className="flex items-start justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-medium text-muted-foreground">
-                        {idx + 1}
-                      </span>
-                      <span
-                        className="line-clamp-2 break-words font-medium text-foreground"
-                        title={item.title}
-                      >
-                        {item.title}
-                      </span>
-                      <Badge variant={item.kind === "practice" ? "secondary" : "outline"}>
-                        {item.kind === "material" ? (
-                          <BookOpen className="mr-0.5 size-3" aria-hidden="true" />
-                        ) : (
-                          <MessageSquareText className="mr-0.5 size-3" aria-hidden="true" />
-                        )}
-                        {item.kind === "material"
-                          ? "课件资料"
-                          : item.kind === "practice"
-                            ? "练习辅导"
-                            : "学习答疑"}
-                      </Badge>
+              {assistantHotspots.map((item, idx) => {
+                const rowContent = (
+                  <>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-medium text-muted-foreground">
+                          {idx + 1}
+                        </span>
+                        <span
+                          className="line-clamp-2 break-words font-medium text-foreground"
+                          title={item.title}
+                        >
+                          {item.title}
+                        </span>
+                        <Badge variant={item.kind === "practice" ? "secondary" : "outline"}>
+                          {item.kind === "material" ? (
+                            <BookOpen className="mr-0.5 size-3" aria-hidden="true" />
+                          ) : (
+                            <MessageSquareText className="mr-0.5 size-3" aria-hidden="true" />
+                          )}
+                          {item.kind === "material"
+                            ? "课件资料"
+                            : item.kind === "practice"
+                              ? "练习辅导"
+                              : "学习答疑"}
+                        </Badge>
+                      </div>
+                      <p className="pl-6 text-xs text-muted-foreground">
+                        {item.chapter_title ? `${item.chapter_title} · ` : ""}
+                        {item.learners} 名学生提问 · {item.sessions} 次会话
+                      </p>
                     </div>
-                    <p className="pl-6 text-xs text-muted-foreground">
-                      {item.chapter_title ? `${item.chapter_title} · ` : ""}
-                      {item.learners} 名学生提问 · {item.sessions} 次会话
-                    </p>
-                  </div>
-                  <Badge variant="outline" className="shrink-0 font-mono tabular-nums">
-                    {item.messages} 条消息
-                  </Badge>
-                </li>
-              ))}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Badge variant="outline" className="font-mono tabular-nums">
+                        {item.messages} 条消息
+                      </Badge>
+                      {canNavigate && (
+                        <ChevronRight
+                          className="size-3.5 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                  </>
+                );
+                return (
+                  <li key={item.key} className="py-1 first:pt-0 last:pb-0">
+                    {canNavigate ? (
+                      <button
+                        type="button"
+                        onClick={() => onGo("assistant-stats")}
+                        className="flex w-full items-start justify-between gap-3 rounded-md px-1.5 py-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {rowContent}
+                      </button>
+                    ) : (
+                      <div className="flex items-start justify-between gap-3 py-1.5">
+                        {rowContent}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>

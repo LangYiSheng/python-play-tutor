@@ -1,17 +1,17 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   FileText,
+  Network,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
 import { ContentDeleteDialog } from "@/components/content-delete-dialog";
@@ -20,16 +20,7 @@ import { TableSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -39,19 +30,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { toast } from "@/components/ui/toast";
+import { AiGenerateDialog } from "@/features/assessments/ai-generate-dialog";
 import { ContentActionDialog } from "@/features/content-workspace/action-dialog";
 import { CurriculumDialog } from "@/features/content-workspace/curriculum-dialog";
 import { pageRanges } from "@/features/content-workspace/graph-layout";
 import { KnowledgeExtractDialog } from "@/features/content-workspace/knowledge-extract-dialog";
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
-import { errorMessage } from "@/lib/api";
-import {
-  courseStudioApi,
-  type CodingExerciseUsage,
-  type ExerciseDifficulty,
-  type KnowledgeChapter,
-  type KnowledgePointItem,
+import type {
+  KnowledgeChapter,
+  KnowledgePointItem,
 } from "@/lib/course-studio-api";
 import type { Chapter } from "@/lib/types";
 
@@ -67,180 +54,14 @@ export interface ChapterKpsViewProps {
   loading: boolean;
   error: string;
   extracting: boolean;
+  initialOnlyZero?: boolean;
   onBack: () => void;
+  onOpenFullGraph?: () => void;
   onJumpDeckPage: (materialId: number, pageNo: number) => void;
   onOpenAssessments?: (extra?: Record<string, string>) => void;
   onOpenInbox?: (tab?: "review" | "jobs") => void;
   onReloadKnowledge: () => void;
   onStudioJobSubmitted: () => void;
-}
-
-function QuickPointAiDialog({
-  courseId,
-  chapterId,
-  point,
-  onClose,
-  onSubmitted,
-}: {
-  courseId: number;
-  chapterId: number;
-  point: KnowledgePointItem;
-  onClose: () => void;
-  onSubmitted: () => void;
-}) {
-  const [single, setSingle] = useState(2);
-  const [multiple, setMultiple] = useState(1);
-  const [trueFalse, setTrueFalse] = useState(1);
-  const [fillBlank, setFillBlank] = useState(1);
-  const [difficulty, setDifficulty] = useState<ExerciseDifficulty>("balanced");
-  const [usage, setUsage] = useState<CodingExerciseUsage>("both");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const totalCount = single + multiple + trueFalse + fillBlank;
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (busy || totalCount <= 0) return;
-    setBusy(true);
-    setError("");
-    try {
-      await courseStudioApi.generateExercises(courseId, chapterId, {
-        point_quotas: [
-          {
-            knowledge_point_id: point.id,
-            single,
-            multiple,
-            true_false: trueFalse,
-            fill_blank: fillBlank,
-          },
-        ],
-        difficulty,
-        usage,
-      });
-      toast.add({
-        title: `已提交「${cleanGraphLabel(point.title)}」AI 出题（共 ${totalCount} 题）`,
-        description: "生成完成后可在题库审核选用。",
-        type: "success",
-      });
-      onSubmitted();
-      onClose();
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next && !busy) onClose();
-      }}
-    >
-      <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>AI 定向出题</DialogTitle>
-          <DialogDescription>
-            针对知识点「{cleanGraphLabel(point.title)}」生成客观题草稿，审核通过后可用于练习或测验。
-          </DialogDescription>
-        </DialogHeader>
-        <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
-          <ErrorNotice message={error} />
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-single">单选题</Label>
-              <Input
-                id="kp-ai-single"
-                type="number"
-                min={0}
-                max={10}
-                disabled={busy}
-                value={single}
-                onChange={(e) => setSingle(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-multiple">多选题</Label>
-              <Input
-                id="kp-ai-multiple"
-                type="number"
-                min={0}
-                max={10}
-                disabled={busy}
-                value={multiple}
-                onChange={(e) => setMultiple(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-tf">判断题</Label>
-              <Input
-                id="kp-ai-tf"
-                type="number"
-                min={0}
-                max={10}
-                disabled={busy}
-                value={trueFalse}
-                onChange={(e) => setTrueFalse(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-fill">填空题</Label>
-              <Input
-                id="kp-ai-fill"
-                type="number"
-                min={0}
-                max={10}
-                disabled={busy}
-                value={fillBlank}
-                onChange={(e) => setFillBlank(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-difficulty">题目难度</Label>
-              <SelectField
-                id="kp-ai-difficulty"
-                value={difficulty}
-                disabled={busy}
-                onValueChange={(v) => setDifficulty(v as ExerciseDifficulty)}
-              >
-                <option value="balanced">均衡分布</option>
-                <option value="foundational">偏重基础</option>
-                <option value="challenging">偏重进阶</option>
-              </SelectField>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="kp-ai-usage">适用范围</Label>
-              <SelectField
-                id="kp-ai-usage"
-                value={usage}
-                disabled={busy}
-                onValueChange={(v) => setUsage(v as CodingExerciseUsage)}
-              >
-                <option value="both">练习与测验通用</option>
-                <option value="practice">仅用于练习</option>
-                <option value="assessment">仅用于测验</option>
-              </SelectField>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              <X /> 取消
-            </Button>
-            <Button type="submit" disabled={busy || totalCount <= 0}>
-              <Sparkles />
-              {busy ? "提交中…" : `生成 ${totalCount} 道草稿`}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export function ChapterKpsView({
@@ -253,7 +74,9 @@ export function ChapterKpsView({
   loading,
   error,
   extracting,
+  initialOnlyZero = false,
   onBack,
+  onOpenFullGraph,
   onJumpDeckPage,
   onOpenAssessments,
   onOpenInbox,
@@ -262,7 +85,7 @@ export function ChapterKpsView({
 }: ChapterKpsViewProps) {
   const [query, setQuery] = useState("");
   const [sectionFilter, setSectionFilter] = useState("all");
-  const [onlyZeroQuestions, setOnlyZeroQuestions] = useState(false);
+  const [onlyZeroQuestions, setOnlyZeroQuestions] = useState(initialOnlyZero);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
 
@@ -271,6 +94,11 @@ export function ChapterKpsView({
   const [editingPointId, setEditingPointId] = useState<number | null>(null);
   const [deletingPoint, setDeletingPoint] = useState<KnowledgePointItem | null>(null);
   const [aiPoint, setAiPoint] = useState<KnowledgePointItem | null>(null);
+
+  useEffect(() => {
+    setOnlyZeroQuestions(initialOnlyZero);
+    setPage(1);
+  }, [initialOnlyZero, chapter.id]);
 
   const sectionOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -372,6 +200,16 @@ export function ChapterKpsView({
               <Sparkles className="animate-pulse" /> 查看任务进度
             </Button>
           )}
+          {onOpenFullGraph && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onOpenFullGraph}
+            >
+              <Network /> 全课知识图谱
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -393,7 +231,7 @@ export function ChapterKpsView({
       <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
         {/* Filter toolbar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-b px-4 py-3">
-          <div className="relative min-w-52 flex-1 max-w-sm">
+          <div className="relative min-w-52 max-w-sm flex-1">
             <Search
               className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -472,7 +310,12 @@ export function ChapterKpsView({
                   </Button>
                 ) : (
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => setExtractOpen(true)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setExtractOpen(true)}
+                    >
                       <Sparkles /> AI 抽取知识点
                     </Button>
                     <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
@@ -525,7 +368,10 @@ export function ChapterKpsView({
                                   title={`跳转到「${src.material_title}」第 ${firstPage} 页`}
                                   className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/35 px-2 py-0.5 text-left text-xs text-foreground/90 transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary"
                                 >
-                                  <FileText className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                                  <FileText
+                                    className="size-3 shrink-0 opacity-75"
+                                    aria-hidden="true"
+                                  />
                                   <span className="truncate">{src.material_title}</span>
                                   {src.pages.length > 0 && (
                                     <span className="shrink-0 text-muted-foreground tabular-nums">
@@ -607,13 +453,13 @@ export function ChapterKpsView({
           )}
         </CardContent>
 
-        {/* Pagination footer (10 / 20 / 50 per page) */}
+        {/* Pagination footer */}
         {filteredPoints.length > 0 && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/15 px-4 py-2.5 text-xs text-muted-foreground">
             <span className="tabular-nums">
               第 {(safePage - 1) * pageSize + 1}–
-              {Math.min(safePage * pageSize, filteredPoints.length)} 条，共 {filteredPoints.length}{" "}
-              条
+              {Math.min(safePage * pageSize, filteredPoints.length)} 条，共{" "}
+              {filteredPoints.length} 条
             </span>
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5">
@@ -693,7 +539,7 @@ export function ChapterKpsView({
         />
       )}
 
-      {/* Edit KP Dialog via ContentActionDialog (reads full Point content safely) */}
+      {/* Edit KP Dialog via ContentActionDialog */}
       {editingPointId !== null && (
         <ContentActionDialog
           courseId={courseId}
@@ -718,16 +564,20 @@ export function ChapterKpsView({
         />
       )}
 
-      {/* Quick per-KP AI Exercise Generate Dialog */}
-      {aiPoint && (
-        <QuickPointAiDialog
-          courseId={courseId}
-          chapterId={chapter.id}
-          point={aiPoint}
-          onClose={() => setAiPoint(null)}
-          onSubmitted={onStudioJobSubmitted}
-        />
-      )}
+      {/* Original Full AiGenerateDialog pre-scoped to chapter + KP */}
+      <AiGenerateDialog
+        open={Boolean(aiPoint)}
+        courseId={courseId}
+        initialChapterId={chapter.id}
+        initialKnowledgePointIds={aiPoint ? [aiPoint.id] : undefined}
+        onOpenChange={(next) => {
+          if (!next) setAiPoint(null);
+        }}
+        onSubmitted={() => {
+          onStudioJobSubmitted();
+          onReloadKnowledge();
+        }}
+      />
     </section>
   );
 }

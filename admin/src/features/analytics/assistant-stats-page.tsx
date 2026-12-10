@@ -35,6 +35,8 @@ export function AssistantStatsPage({
   onScopeChange,
   onOpenCoursewarePage,
   onOpenMistakeQuestion,
+  pendingDrill,
+  onConsumePendingDrill,
   embedded = false,
 }: {
   courseId: number;
@@ -43,6 +45,8 @@ export function AssistantStatsPage({
   onScopeChange?: (next: AnalyticsScope) => void;
   onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenMistakeQuestion?: (questionId: string) => void;
+  pendingDrill?: { questionId?: string | null; chapterId?: number | null } | null;
+  onConsumePendingDrill?: () => void;
   embedded?: boolean;
 }) {
   const scopeKey = analyticsScopeKey(scope);
@@ -72,6 +76,34 @@ export function AssistantStatsPage({
     setPageLabels({});
     setQuestionLabels({});
   }, [courseId]);
+
+  useEffect(() => {
+    if (!pendingDrill) return;
+    if (pendingDrill.questionId) {
+      updateUrl({
+        tab: "messages",
+        mQuestion: pendingDrill.questionId,
+        mQSource: null,
+        mMaterial: null,
+        mPageNo: null,
+        mDateFrom: null,
+        mDateTo: null,
+        mPage: 1,
+      });
+    } else if (pendingDrill.chapterId) {
+      updateUrl({
+        tab: "overview",
+        chapterId: pendingDrill.chapterId,
+        pMaterial: null,
+        pPageNo: null,
+        pPage: 1,
+        qPage: 1,
+        sPage: 1,
+        mPage: 1,
+      });
+    }
+    onConsumePendingDrill?.();
+  }, [pendingDrill, onConsumePendingDrill, updateUrl]);
 
   const view = useAssistantView({
     courseId,
@@ -254,8 +286,6 @@ export function AssistantStatsPage({
         >
           {refreshButton}
         </PageHeader>
-      ) : !d || !summary ? (
-        <div className="flex justify-end">{refreshButton}</div>
       ) : null}
 
       {scopeNotice && (
@@ -267,7 +297,7 @@ export function AssistantStatsPage({
         </div>
       )}
 
-      {isArchivedSelected && (
+      {!embedded && isArchivedSelected && (
         <ArchivedScopeNotice classroomName={selectedClassroom?.name} />
       )}
 
@@ -331,7 +361,6 @@ export function AssistantStatsPage({
                 </option>
               ))}
             </SelectField>
-            {embedded && <div className="ml-auto">{refreshButton}</div>}
           </div>
 
           <Tabs
@@ -340,7 +369,7 @@ export function AssistantStatsPage({
               updateUrl({ tab: v as AssistantTab }, { push: true })
             }
           >
-            <TabsList variant="line" aria-label="AI 助教统计视图">
+            <TabsList variant="default" aria-label="AI 助教统计视图">
               <TabsTrigger value="overview">概览</TabsTrigger>
               <TabsTrigger value="pages" className="gap-1.5">
                 <span>课件页码</span>

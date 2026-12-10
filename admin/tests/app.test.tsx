@@ -60,6 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   setToken(null);
+  localStorage.clear();
   history.replaceState({}, "", "/");
 });
 it("带课程 ID 的审核链接在刷新后仍定位到原资料", async () => {
@@ -85,7 +86,7 @@ it("cancelling draft discard prevents navigation and keeps the current draft", a
   await screen.findByLabelText("未保存资料", undefined, { timeout: 5000 });
   expect(location.pathname + location.search).toBe("/teacher/courseware?course=1");
   expect(screen.queryByRole("button", { name: "创建班级" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("link", { name: "班级与学生" }));
+  await user.click(screen.getByRole("link", { name: /班级与安排/ }));
   expect(window.confirm).toHaveBeenCalled();
   expect(screen.queryByLabelText("当前班级")).not.toBeInTheDocument();
   expect(screen.getByLabelText("未保存资料")).toHaveValue("保留草稿");
@@ -120,11 +121,11 @@ it("opens the administrator workspace before any class exists", async () => {
     ? { id: 1, name: "管理员", role: "admin" } : url.endsWith("/admin/overview") ? {items: []} : [])));
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByRole("heading", { name: "课程选择" });
-  expect(screen.queryByRole("link", { name: "教师管理" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: /欢迎，管理员 老师/ }));
-  await user.click(await screen.findByRole("menuitem", { name: /进入后台/ }));
-  for (const name of ["全局概览", "课程管理", "班级管理", "课程包管理", "教师管理", "学生管理", "任务管理", "评测管理", "全站设置"]) {
+  await screen.findByRole("heading", { name: "欢迎，管理员 老师" });
+  expect(screen.queryByRole("link", { name: "用户账号" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /管理员/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /进入平台管理台/ }));
+  for (const name of ["全站运行概览", "课程与班级", "用户账号", "服务与角色设置", "任务与判题运维"]) {
     expect(screen.getByRole("link", { name })).toBeVisible();
   }
   expect(screen.queryByRole("link", { name: "课程包" })).not.toBeInTheDocument();
@@ -151,9 +152,9 @@ it("distinguishes global and classroom navigation and exposes the sidebar's togg
   await screen.findByRole("heading", { name: "图谱课程 3" });
   expect(screen.queryByLabelText("待审批")).not.toBeInTheDocument();
 
-  const navNames = ["课程概览", "备课与章节", "题库与组卷", "班级与学生", "学期统计"];
+  const navNames = ["课程概览", "备课与章节", "题库与试卷", "班级与安排", "学期统计"];
   const icons = navNames.map(name => {
-    const icon = screen.getByRole("link", { name }).querySelector("svg");
+    const icon = screen.getByRole("link", { name: new RegExp(name) }).querySelector("svg");
     expect(icon).toHaveAttribute("aria-hidden", "true");
     return icon!.innerHTML;
   });
@@ -178,9 +179,9 @@ it("redirects a teacher from an admin deep link without loading site-wide data",
     ? { id: 2, name: "教师", role: "teacher" } : []));
   vi.stubGlobal("fetch", fetch);
   render(<App />);
-  await screen.findByRole("heading", { name: "课程选择" });
+  await screen.findByRole("heading", { name: "欢迎，教师 老师" });
   expect(location.pathname).toBe("/teacher/courses");
-  expect(screen.queryByRole("link", { name: "全局概览" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "全站运行概览" })).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => url.includes("/api/admin/"))).toBe(false);
 });
 
@@ -221,8 +222,8 @@ it("已有班级的课程进入课程概览，洞察汇总两班，成绩页按�
   render(<App/>);
   await user.click(await screen.findByRole("button", {name: "进入课程"}));
   expect(location.pathname).toBe("/teacher/guide");
-  expect(await screen.findByRole("heading", {name: /课程概览/})).toBeVisible();
-  await user.click(screen.getByRole("link", { name: "学期统计" }));
+  expect(await screen.findByRole("heading", {name: "计算思维与人工智能"})).toBeVisible();
+  await user.click(screen.getByRole("link", { name: /学期统计/ }));
   expect(location.pathname).toBe("/teacher/insights");
   expect(await screen.findByText("200")).toBeVisible();
   expect(screen.queryByLabelText("当前班级")).toBeNull();
@@ -251,13 +252,13 @@ it("shows only the signed-in teacher's courses, exports from the card and opens 
   const user = userEvent.setup();
   render(<App/>);
   await screen.findByRole("heading", {name:"循环"});
-  expect(screen.getByText(/教学班 · 周四班/)).toBeVisible();
+  expect(screen.getByText(/在教班：周四班/)).toBeVisible();
   expect(screen.queryByRole("heading", {name:"另一门课"})).toBeNull();
-  expect(screen.queryByRole("link", {name:"进入后台"})).toBeNull();
+  expect(screen.queryByRole("link", {name:"进入平台管理台"})).toBeNull();
   await user.click(screen.getByRole("button", {name:"循环的更多操作"}));
   await user.click(await screen.findByRole("menuitem", {name:"导出课程包"}));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/teacher/courses/31/export", expect.anything()));
-  await user.click(screen.getByRole("button", {name:/欢迎，林老师/}));
+  await user.click(screen.getByRole("button", {name:/林老师/}));
   expect(await screen.findByRole("menuitem", {name:"修改密码"})).toBeVisible();
   expect(screen.getByRole("menuitem", {name:"退出账号"})).toBeVisible();
 });
@@ -297,60 +298,46 @@ it("defaults course name to teacher/package name, respects custom input, and ent
   }));
   const user = userEvent.setup();
   render(<App/>);
-  await user.click(await screen.findByRole("button", {name:"创建新课程"}));
+  const [createBtn] = await screen.findAllByRole("button", {name:/创建新课程/});
+  await user.click(createBtn);
   const nameInput = screen.getByLabelText("课程名称");
   expect(nameInput).toHaveValue("林老师的课程");
-  const submit = screen.getByRole("button", {name:"创建课程"});
-  expect(submit).toBeDisabled();
-  await user.click(screen.getByRole("radio", {name:"导入课程包"}));
+  const submit = screen.getByRole("button", {name:"创建并进入课程"});
+  expect(submit).toBeEnabled();
+  await user.click(screen.getByRole("radio", {name:/导入课程包/}));
   expect(submit).toBeDisabled();
   await user.click(screen.getByRole("combobox", {name:"课程包"}));
   await user.click(await screen.findByRole("option", {name:/长课程名称/}));
   expect(nameInput).toHaveValue("长课程名称");
-  await user.click(screen.getByRole("radio", {name:"创建空课程"}));
+  await user.click(screen.getByRole("radio", {name:/创建空课程/}));
   expect(nameInput).toHaveValue("林老师的课程");
   await user.clear(nameInput);
   await user.type(nameInput, "新课程");
-  await user.click(screen.getByRole("radio", {name:"导入课程包"}));
+  await user.click(screen.getByRole("radio", {name:/导入课程包/}));
   expect(nameInput).toHaveValue("新课程");
   await user.click(submit);
   await waitFor(() => expect(writes[0]).toMatchObject({url:"/api/teacher/course/packages/create-course",body:{name:"新课程",package_key:"sample",request_id:expect.any(String)}}));
   expect(location.pathname + location.search).toBe("/teacher/guide?course=42");
-  expect(await screen.findByRole("heading", {name: "开课引导"})).toBeVisible();
+  expect(await screen.findByRole("heading", {name: "新课程"})).toBeVisible();
+  expect(await screen.findByText(/开课准备 · 已完成 0 \/ 7 步/)).toBeVisible();
 
-  await user.click(screen.getByRole("link", {name: "返回课程选择"}));
-  await user.click(await screen.findByRole("button", {name:"创建新课程"}));
+  await user.click(screen.getByRole("link", {name: /全部课程与资源/}));
+  const [createBtn2] = await screen.findAllByRole("button", {name:/创建新课程/});
+  await user.click(createBtn2);
   expect(screen.getByLabelText("课程名称")).toHaveValue("林老师的课程");
-  await user.click(screen.getByRole("radio", {name:"创建空课程"}));
-  await user.click(screen.getByRole("button", {name:"创建课程"}));
+  await user.click(screen.getByRole("button", {name:"创建并进入课程"}));
   await waitFor(() => expect(writes[1]).toEqual({url:"/api/teacher/courses",body:{name:"林老师的课程"}}));
   expect(location.pathname + location.search).toBe("/teacher/guide?course=43");
-  await user.click(await screen.findByRole("button", {name: "创建第一个班级"}));
+  await user.click(await screen.findByRole("button", {name: /步骤 1.*创建教学班/}));
   expect(screen.getByLabelText("班级名称")).toHaveValue("一班");
   await user.click(within(screen.getByRole("dialog")).getByRole("button", {name: "创建班级"}));
   await waitFor(() => expect(writes[2]).toEqual({url:"/api/teacher/courses/43/classrooms",body:{name:"一班"}}));
 
-  await user.click(screen.getByRole("button", {name: "稍后设置"}));
-  expect(await screen.findByRole("heading", {name: "邀请或导入学生"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "下一步"}));
-  expect(await screen.findByRole("heading", {name: "创建章节并上传课件"})).toBeVisible();
-  expect(screen.getByRole("button", {name: "拖动课件至此或点击选择文件上传"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "上一步"}));
-  await user.click(screen.getByRole("button", {name: "上一步"}));
-  expect(await screen.findByRole("heading", {name: "创建第一个班级"})).toBeVisible();
-  expect(screen.getByText(/已跳过/)).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "全部步骤总览"}));
-  expect(screen.getByRole("list", {name: "开课步骤总览"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: /开放做好的章节/}));
-  expect(await screen.findByRole("heading", {name: "开放做好的章节"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: "完成引导"}));
-  expect(await screen.findByRole("heading", {name: "基础引导已浏览完毕"})).toBeVisible();
-  await user.click(screen.getByRole("button", {name: /第 3 步：创建章节并上传课件/}));
-  const fileInput = document.querySelector<HTMLInputElement>(".setup-dropzone input[type='file']")!;
-  await user.upload(fileInput, new File(["# 讲义"], "第一章讲义.md", {type: "text/markdown"}));
-  const uploadDialog = await screen.findByRole("dialog", {name: "上传资料"});
-  expect(within(uploadDialog).getByLabelText("资料名称")).toHaveValue("第一章讲义");
-  await user.click(within(uploadDialog).getByRole("button", {name: "保存资料"}));
+  // Verify 7-step horizontal onboarding bar collapses and expands cleanly, and step 3 navigates to courseware
+  await user.click(screen.getByRole("button", {name: "收起"}));
+  expect(await screen.findByRole("button", {name: "展开"})).toBeVisible();
+  await user.click(screen.getByRole("button", {name: "展开"}));
+  await user.click(await screen.findByRole("button", {name: /上传课件资料/}));
   await waitFor(() => expect(location.pathname).toBe("/teacher/courseware"));
 });
 
@@ -462,7 +449,7 @@ it("remembers a roster selection per course and normalizes invalid class links",
   render(<App/>);
   expect(await screen.findByRole("heading", { name: "乙班" })).toBeVisible();
   expect(location.search).toBe("?course=30&class=32");
-  expect(screen.getByRole("link",{name:"班级与学生"})).toHaveAttribute("aria-current","location");
+  expect(screen.getByRole("link",{name:/班级与安排/})).toHaveAttribute("aria-current","location");
   await act(async()=>{ history.pushState({},"","/teacher/grades?course=40"); window.dispatchEvent(new PopStateEvent("popstate")); });
   expect(await screen.findByLabelText("当前班级")).toHaveTextContent("丙班");
   expect(screen.queryByRole("button",{name:"当前班级"})).toBeNull();
@@ -556,12 +543,12 @@ it("switches to an archived classroom via the archived submenu, hides town entry
   expect(screen.queryByRole("button", { name: /体验小镇/ })).not.toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("已归档班级");
 
-  await user.click(screen.getByRole("link", { name: "班级与学生" }));
+  await user.click(screen.getByRole("link", { name: /班级与安排/ }));
   await user.click(await screen.findByRole("tab", { name: /章节安排/ }));
   expect(await screen.findByText("第一章")).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("已归档");
   expect(screen.queryByRole("button", { name: /暂停/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /立即发布/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /立即开放/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /设置定时/ })).not.toBeInTheDocument();
 });
 
@@ -628,6 +615,8 @@ it("shows a bottom-right warning toast instead of a global top error banner when
   render(<Toaster><App /></Toaster>);
   const enterBtn = await screen.findByRole("button", { name: /体验小镇/ });
   await user.click(enterBtn);
+  const townDialog = await screen.findByRole("dialog");
+  await user.click(within(townDialog).getByRole("button", { name: /进入体验小镇/ }));
 
   expect(await screen.findByText("浏览器拦截了小镇标签页，请允许打开新标签页后重试")).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1158,12 +1147,12 @@ it("isolates route and floating MyVoicesDialog failures in App while keeping sid
   expect(voicesMountedCount).toBe(0);
 
   // Navigating via sidebar automatically resets RouteErrorBoundary
-  await user.click(screen.getByRole("link", { name: "全局概览" }));
+  await user.click(screen.getByRole("link", { name: "全站运行概览" }));
   expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
   expect(location.pathname).toBe("/teacher/overview");
 
   // Navigating back to system and recovering via "重试"
-  await user.click(screen.getByRole("link", { name: "全站设置" }));
+  await user.click(screen.getByRole("link", { name: "服务与角色设置" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("全站设置渲染失败");
   shouldCrashSystemRoute = false;
   await user.click(screen.getByRole("button", { name: "重试" }));
@@ -1172,15 +1161,15 @@ it("isolates route and floating MyVoicesDialog failures in App while keeping sid
   // Trigger MyVoicesDialog lazy load rejection: workbench stays operable, close dismisses, retry recovers
   expect(voicesMountedCount).toBe(0);
   await user.click(screen.getByRole("button", { name: /管理员/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "我的声音" }));
+  await user.click(await screen.findByRole("menuitem", { name: "我的音色" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
-  await user.click(screen.getByRole("link", { name: "全局概览" }));
+  await user.click(screen.getByRole("link", { name: "全站运行概览" }));
   expect(await screen.findByRole("heading", { name: "全局概览" })).toBeVisible();
   await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "关闭" }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: /管理员/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "我的声音" }));
+  await user.click(await screen.findByRole("menuitem", { name: "我的音色" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("声音分包加载失败");
   shouldRejectVoicesChunk = false;
   await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "重试" }));

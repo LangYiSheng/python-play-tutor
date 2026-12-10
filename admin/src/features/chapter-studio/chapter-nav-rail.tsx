@@ -1,6 +1,8 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { cn } from "cn";
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   CirclePause,
   Clock3,
@@ -9,31 +11,26 @@ import {
   FolderOpen,
   Lock,
   LockOpen,
-  Map as MapIcon,
-  MoreHorizontal,
   Network,
   PanelLeftClose,
-  Pencil,
   Plus,
   Presentation,
-  Trash2,
+  Upload,
 } from "lucide-react";
+import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isStarCoursewareKind } from "@/features/activities/chapter-progression-card";
 import { filterUploadableCourseFiles } from "@/features/courseware/drop-import-overlay";
 import { chapterReleaseState, type ChapterRelease } from "@/lib/chapter-release";
-import { materialStatusLabel } from "@/lib/material-kind";
-import type { Chapter, Material } from "@/lib/types";
+import type { CourseStudioJob, CourseVideoItem } from "@/lib/course-studio-api";
+import type { Chapter, Classroom, Material } from "@/lib/types";
+import {
+  getDeckVideoStatus,
+  type ChapterPrepSummary,
+} from "./chapter-prep-summary";
 import type { ChapterStudioView } from "./chapter-studio-page";
 
 const RELEASE_META = {
@@ -55,7 +52,7 @@ const RELEASE_META = {
   unpublished: {
     icon: Lock,
     label: "未开放",
-    className: "text-muted-foreground/70",
+    className: "text-muted-foreground/75",
   },
 } as const;
 
@@ -65,16 +62,25 @@ export interface ChapterNavRailProps {
   activeView: ChapterStudioView;
   selectedChapterId: number | null;
   selectedMaterialId: number | null;
+  activeClassrooms: Classroom[];
+  refClassroomId: number | null;
+  onSelectRefClassroom: (classroomId: number) => void;
+  prepByChapterId: Map<number, ChapterPrepSummary>;
+  videosByMaterialId?: Map<number, CourseVideoItem>;
+  liveVideoJobsByMaterialId?: Map<number, CourseStudioJob>;
+  totalKnowledgePoints: number;
+  attentionVideosCount: number;
   unassignedCount: number;
   releaseByChapter?: Map<number, ChapterRelease> | null;
   releaseClassroomName?: string | null;
+  reorderingChapter?: boolean;
   onSelectChapter: (chapterId: number) => void;
   onSelectDeck: (material: Material, chapterId: number) => void;
   onSelectView: (view: "graph" | "videos" | "unassigned") => void;
   onAddChapter: () => void;
-  onEditChapter: (chapter: Chapter) => void;
-  onOpenChapterMap: (chapter: Chapter) => void;
-  onDeleteChapter: (chapter: Chapter) => void;
+  onMoveChapter: (chapter: Chapter, direction: -1 | 1) => void;
+  onUploadToChapter: (chapterId: number) => void;
+  onOpenRelease: (chapterId: number) => void;
   onDropFilesToChapter: (chapter: Chapter, files: File[]) => void;
   onCollapse: () => void;
 }
@@ -83,22 +89,44 @@ function hasDraggedFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
 }
 
+function deckNeedsAttention(
+  mat: Material,
+  videoItem: CourseVideoItem | undefined,
+  liveJob: CourseStudioJob | null | undefined,
+): boolean {
+  if (mat.status !== "ready") return true;
+  if (videoItem && videoItem.total_pages > 0 && videoItem.accepted_pages < videoItem.total_pages) {
+    return true;
+  }
+  const vs = getDeckVideoStatus(videoItem, liveJob);
+  return vs.state === "stale" || vs.state === "failed";
+}
+
 export function ChapterNavRail({
   chapters,
   materials,
   activeView,
   selectedChapterId,
   selectedMaterialId,
+  activeClassrooms,
+  refClassroomId,
+  onSelectRefClassroom,
+  prepByChapterId,
+  videosByMaterialId,
+  liveVideoJobsByMaterialId,
+  totalKnowledgePoints,
+  attentionVideosCount,
   unassignedCount,
   releaseByChapter,
   releaseClassroomName,
+  reorderingChapter = false,
   onSelectChapter,
   onSelectDeck,
   onSelectView,
   onAddChapter,
-  onEditChapter,
-  onOpenChapterMap,
-  onDeleteChapter,
+  onMoveChapter,
+  onUploadToChapter,
+  onOpenRelease,
   onDropFilesToChapter,
   onCollapse,
 }: ChapterNavRailProps) {
@@ -129,10 +157,11 @@ export function ChapterNavRail({
         <div className="flex min-w-0 items-center gap-1.5">
           <BookOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate text-sm font-semibold">章节目录</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{chapters.length}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button type="button" size="xs" variant="outline" onClick={onAddChapter}>
-            <Plus /> 新建章
+            <Plus /> 新章
           </Button>
           <Tooltip>
             <TooltipTrigger
@@ -153,17 +182,53 @@ export function ChapterNavRail({
         </div>
       </div>
 
-      {/* Scrollable chapter list — strictly bounded to left rail height */}
+      {/* Reference classroom selector */}
+      <div className="shrink-0 border-b bg-muted/20 px-2.5 py-1.5">
+        {activeClassrooms.length > 0 ? (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="shrink-0 font-medium">开放按</span>
+            <SelectField
+              aria-label="按班级显示开放状态"
+              value={refClassroomId ?? activeClassrooms[0].id}
+              onValueChange={(value) => {
+                const parsed = Number(value);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  onSelectRefClassroom(parsed);
+                }
+              }}
+              className="h-7 min-w-0 flex-1 bg-background text-xs"
+            >
+              {activeClassrooms.map((room) => (
+                <option key={room.id} value={room.id}>
+                  {room.name}
+                </option>
+              ))}
+            </SelectField>
+          </label>
+        ) : (
+          <p className="py-0.5 text-[11px] text-muted-foreground">
+            尚未建班，暂不显示开放状态
+          </p>
+        )}
+      </div>
+
+      {/* Scrollable chapter list */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin]">
         {chapters.length === 0 ? (
           <div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-            还没有章节，点击上方「新建章」开始备课。
+            还没有章节，点击上方「新章」开始备课。
           </div>
         ) : (
-          <ul className="space-y-1">
+          <ul className="space-y-1.5">
             {chapters.map((chapter, idx) => {
               const isSelected = isChapterSectionView && selectedChapterId === chapter.id;
               const decks = decksByChapterId.get(chapter.id) ?? [];
+              const prep = prepByChapterId.get(chapter.id);
+              const percent = prep?.percent ?? 0;
+              const todoCount = prep?.todoCount ?? 0;
+              const practiceCount = prep?.practiceCount ?? 0;
+              const assessmentCount = prep?.assessmentCount ?? 0;
+
               const releaseState = releaseByChapter
                 ? chapterReleaseState(releaseByChapter.get(chapter.id))
                 : null;
@@ -173,7 +238,7 @@ export function ChapterNavRail({
               const chapterNo = chapter.order_index ?? idx + 1;
 
               return (
-                <li key={chapter.id} className="space-y-0.5">
+                <li key={chapter.id}>
                   <div
                     onDragOver={(e) => {
                       if (!hasDraggedFiles(e)) return;
@@ -204,60 +269,57 @@ export function ChapterNavRail({
                       }
                     }}
                     className={cn(
-                      "group flex items-center gap-1 rounded-lg border border-transparent px-1.5 py-1 transition-colors",
+                      "rounded-lg border p-2 transition-colors",
                       isSelected
-                        ? "bg-accent text-accent-foreground"
-                        : "hover:bg-muted/70",
+                        ? "border-primary/40 bg-accent/80 text-accent-foreground shadow-2xs"
+                        : "border-transparent hover:border-border/70 hover:bg-muted/50",
                       isDragTarget &&
                         "border-dashed border-primary bg-primary/10 ring-1 ring-primary/30",
                     )}
                   >
-                    <button
-                      type="button"
-                      aria-current={isSelected ? "page" : undefined}
-                      onClick={() => onSelectChapter(chapter.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span
-                        className={cn(
-                          "inline-flex size-5 shrink-0 items-center justify-center rounded text-[11px] font-semibold tabular-nums",
-                          isSelected
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground",
-                        )}
+                    {/* Top row: chapter title + clickable release icon */}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-current={isSelected ? "page" : undefined}
+                        onClick={() => onSelectChapter(chapter.id)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        {chapterNo}
-                      </span>
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate",
-                          isSelected ? "font-semibold" : "font-medium",
-                        )}
-                        title={chapter.title}
-                      >
-                        {chapter.title}
-                      </span>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {decks.length > 0 && (
                         <span
-                          className="rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums"
-                          title={`共 ${decks.length} 份课件`}
+                          className={cn(
+                            "inline-flex size-4.5 shrink-0 items-center justify-center rounded text-[10px] font-semibold tabular-nums",
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted text-muted-foreground",
+                          )}
                         >
-                          {decks.length}
+                          {chapterNo}
                         </span>
-                      )}
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate text-[13px]",
+                            isSelected ? "font-semibold" : "font-medium",
+                          )}
+                          title={chapter.title}
+                        >
+                          {chapter.title}
+                        </span>
+                      </button>
+
                       {releaseMeta && ReleaseIcon && (
                         <Tooltip>
                           <TooltipTrigger
                             render={
-                              <span
-                                className={cn(
-                                  "inline-flex size-5 items-center justify-center",
-                                  releaseMeta.className,
-                                )}
-                                aria-label={releaseMeta.label}
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                className={cn("size-6 shrink-0", releaseMeta.className)}
+                                aria-label={`${releaseClassroomName ?? "当前班"}「${chapter.title}」：${releaseMeta.label}，点击调整`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenRelease(chapter.id);
+                                }}
                               />
                             }
                           >
@@ -265,88 +327,164 @@ export function ChapterNavRail({
                           </TooltipTrigger>
                           <TooltipContent>
                             {releaseClassroomName
-                              ? `${releaseClassroomName}：${releaseMeta.label}`
-                              : releaseMeta.label}
+                              ? `${releaseClassroomName}：${releaseMeta.label}，点击调整`
+                              : `${releaseMeta.label}，点击调整`}
                           </TooltipContent>
                         </Tooltip>
                       )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
+                    </div>
+
+                    {/* Mini progress bar + % */}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => onSelectChapter(chapter.id)}
+                      className="mt-1.5 flex w-full items-center gap-2 text-left"
+                    >
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all duration-200",
+                            percent === 100
+                              ? "bg-emerald-600 dark:bg-emerald-500"
+                              : "bg-primary/80",
+                          )}
+                          style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                        {percent}%
+                      </span>
+                    </button>
+
+                    {/* Meta row */}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => onSelectChapter(chapter.id)}
+                      className="mt-1 flex w-full items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums"
+                    >
+                      <span className="truncate">
+                        课件 {decks.length} · 练习 {practiceCount} · 测验 {assessmentCount}
+                      </span>
+                      {todoCount > 0 ? (
+                        <span className="shrink-0 font-medium text-amber-600 dark:text-amber-400">
+                          {todoCount} 待办
+                        </span>
+                      ) : (
+                        <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
+                          已就绪
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Selected chapter expanded zone */}
+                    {isSelected && (
+                      <div className="mt-2 space-y-1.5 border-t border-border/70 pt-2">
+                        {decks.length >= 2 && (
+                          <ul className="space-y-0.5">
+                            {decks.map((mat) => {
+                              const deckActive = selectedMaterialId === mat.id;
+                              const isPpt = mat.kind.trim().toLowerCase() === "presentation";
+                              const warn = deckNeedsAttention(
+                                mat,
+                                videosByMaterialId?.get(mat.id),
+                                liveVideoJobsByMaterialId?.get(mat.id),
+                              );
+                              return (
+                                <li key={mat.id}>
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectDeck(mat, chapter.id)}
+                                    title={`进入课件工作台：${mat.title}`}
+                                    className={cn(
+                                      "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                      deckActive
+                                        ? "bg-primary/10 font-medium text-primary"
+                                        : "text-foreground/85 hover:bg-background/80",
+                                    )}
+                                  >
+                                    {isPpt ? (
+                                      <Presentation
+                                        className="size-3.5 shrink-0 text-muted-foreground"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <FileText
+                                        className="size-3.5 shrink-0 text-muted-foreground"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span className="min-w-0 flex-1 truncate">{mat.title}</span>
+                                    <span
+                                      className={cn(
+                                        "size-1.5 shrink-0 rounded-full",
+                                        warn
+                                          ? "bg-amber-500"
+                                          : "bg-emerald-500",
+                                      )}
+                                      aria-label={warn ? "待处理" : "已就绪"}
+                                    />
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+
+                        {/* Bottom tool row */}
+                        <div className="flex items-center gap-1">
+                          {decks.length === 1 && (
                             <Button
                               type="button"
-                              size="icon-xs"
+                              size="xs"
                               variant="ghost"
-                              className="opacity-70 transition-opacity hover:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-                              aria-label={`更多操作：${chapter.title}`}
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                          }
-                        >
-                          <MoreHorizontal />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-36">
-                          <DropdownMenuItem onClick={() => onEditChapter(chapter)}>
-                            <Pencil /> 编辑章名
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => onOpenChapterMap(chapter)}>
-                            <MapIcon /> 章节地图
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => onDeleteChapter(chapter)}
-                          >
-                            <Trash2 /> 删除章节
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
-
-                  {/* Expanded deck list under selected chapter — clean material.title, NO fake numbering */}
-                  {isSelected && decks.length > 0 && (
-                    <ul className="ml-4 space-y-0.5 border-l border-border/80 pl-2 pt-0.5 pb-1">
-                      {decks.map((mat) => {
-                        const deckActive = selectedMaterialId === mat.id;
-                        const isPpt = mat.kind.trim().toLowerCase() === "presentation";
-                        return (
-                          <li key={mat.id}>
-                            <button
-                              type="button"
-                              onClick={() => onSelectDeck(mat, chapter.id)}
-                              title={mat.title}
-                              className={cn(
-                                "flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                deckActive
-                                  ? "bg-primary/10 font-medium text-primary"
-                                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                              )}
+                              className="h-6 px-1.5 text-[11px]"
+                              title={`打开本章课件工作台：${decks[0].title}`}
+                              onClick={() => onSelectDeck(decks[0], chapter.id)}
                             >
-                              {isPpt ? (
-                                <Presentation className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                              ) : (
-                                <FileText className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                              )}
-                              <span className="min-w-0 flex-1 truncate">{mat.title}</span>
-                              {mat.status !== "ready" && (
-                                <Badge
-                                  variant={
-                                    mat.status === "failed" || mat.status === "missing"
-                                      ? "destructive"
-                                      : "secondary"
-                                  }
-                                  className="h-4 shrink-0 px-1 text-[10px]"
-                                >
-                                  {materialStatusLabel(mat.status)}
-                                </Badge>
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                              <BookOpen className="size-3" /> 编辑课件
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            className="h-6 px-1.5 text-[11px]"
+                            title="上传资料到本章"
+                            onClick={() => onUploadToChapter(chapter.id)}
+                          >
+                            <Upload className="size-3" /> 上传
+                          </Button>
+                          <span className="flex-1" />
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            className="size-6"
+                            disabled={idx === 0 || reorderingChapter}
+                            aria-label={`上移章节：${chapter.title}`}
+                            title="上移一章"
+                            onClick={() => onMoveChapter(chapter, -1)}
+                          >
+                            <ArrowUp className="size-3" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            className="size-6"
+                            disabled={idx === chapters.length - 1 || reorderingChapter}
+                            aria-label={`下移章节：${chapter.title}`}
+                            title="下移一章"
+                            onClick={() => onMoveChapter(chapter, 1)}
+                          >
+                            <ArrowDown className="size-3" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </li>
               );
             })}
@@ -354,10 +492,15 @@ export function ChapterNavRail({
         )}
       </div>
 
+      {/* Drop hint */}
+      <div className="shrink-0 border-t bg-muted/15 px-3 py-1.5 text-center text-[11px] text-muted-foreground">
+        支持将课件直接拖至对应章节上传
+      </div>
+
       {/* Bottom fixed 「全课资源」 section */}
       <Separator />
       <div className="shrink-0 space-y-1 bg-muted/20 p-2">
-        <p className="px-2 pt-0.5 pb-1 text-[11px] font-medium text-muted-foreground">
+        <p className="px-2 pt-0.5 pb-0.5 text-[11px] font-medium text-muted-foreground">
           全课资源
         </p>
         <button
@@ -365,14 +508,17 @@ export function ChapterNavRail({
           aria-current={activeView === "graph" ? "page" : undefined}
           onClick={() => onSelectView("graph")}
           className={cn(
-            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
             activeView === "graph"
               ? "bg-accent font-semibold text-accent-foreground"
               : "text-foreground/85 hover:bg-muted/70",
           )}
         >
           <Network className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">知识图谱</span>
+          <span className="min-w-0 flex-1 truncate">全课知识图谱</span>
+          <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px] tabular-nums">
+            {totalKnowledgePoints}
+          </Badge>
         </button>
 
         <button
@@ -380,14 +526,19 @@ export function ChapterNavRail({
           aria-current={activeView === "videos" ? "page" : undefined}
           onClick={() => onSelectView("videos")}
           className={cn(
-            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
             activeView === "videos"
               ? "bg-accent font-semibold text-accent-foreground"
               : "text-foreground/85 hover:bg-muted/70",
           )}
         >
           <Film className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">课程视频管理</span>
+          <span className="min-w-0 flex-1 truncate">视频管理</span>
+          {attentionVideosCount > 0 && (
+            <Badge variant="warning" className="h-4.5 px-1.5 text-[10px] tabular-nums">
+              {attentionVideosCount} 待处理
+            </Badge>
+          )}
         </button>
 
         <button
@@ -395,7 +546,7 @@ export function ChapterNavRail({
           aria-current={activeView === "unassigned" ? "page" : undefined}
           onClick={() => onSelectView("unassigned")}
           className={cn(
-            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
             activeView === "unassigned"
               ? "bg-accent font-semibold text-accent-foreground"
               : "text-foreground/85 hover:bg-muted/70",
@@ -403,11 +554,12 @@ export function ChapterNavRail({
         >
           <FolderOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">未归类资料</span>
-          {unassignedCount > 0 && (
-            <Badge variant="warning" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-              {unassignedCount}
-            </Badge>
-          )}
+          <Badge
+            variant={unassignedCount > 0 ? "warning" : "secondary"}
+            className="h-4.5 px-1.5 text-[10px] tabular-nums"
+          >
+            {unassignedCount}
+          </Badge>
         </button>
       </div>
     </aside>

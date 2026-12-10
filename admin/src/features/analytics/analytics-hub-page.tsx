@@ -1,10 +1,15 @@
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bot,
   ChartNoAxesCombined,
+  ChevronDown,
+  Download,
+  FileSpreadsheet,
+  FileText,
   IdCard,
   ListChecks,
+  LoaderCircle,
   Plus,
   RefreshCw,
   School,
@@ -14,8 +19,17 @@ import { ClassPicker } from "@/components/class-picker";
 import { ErrorNotice, PageHeader } from "@/components/common";
 import { lazyRoute } from "@/components/route-error-boundary";
 import { DashboardSkeleton } from "@/components/skeletons";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyContent,
@@ -27,8 +41,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AnalyticsScope } from "@/lib/analytics-scope";
+import { api, token } from "@/lib/api";
+import { judgeDateQuery, recentJudgeDates } from "@/lib/judge-dates";
 import type { Classroom } from "@/lib/types";
+import { exportActivityReport } from "./export-report";
 import type { AnalyticsTarget } from "./insights-page";
+import { ArchivedScopeNotice } from "./shared/archived-scope-notice";
 
 const InsightsPage = lazyRoute(() =>
   import("./insights-page").then((m) => ({ default: m.InsightsPage })),
@@ -80,6 +98,7 @@ export interface AnalyticsHubPageProps {
     pointId?: number | null;
   }) => void;
   onOpenMistakeQuestion: (questionId: string) => void;
+  onJudgeStatusChange?: (status: { paused: boolean; attentionCount: number }) => void;
 }
 
 const SCOPE_TABS = new Set<AnalyticsHubTab>(["insights", "mistakes", "assistant-stats"]);
@@ -116,10 +135,23 @@ export function AnalyticsHubPage({
   onOpenCoursewarePage,
   onOpenQuestionBank,
   onOpenMistakeQuestion,
+  onJudgeStatusChange,
 }: AnalyticsHubPageProps) {
   const isScopeTab = SCOPE_TABS.has(activeTab);
   const allClasses = [...activeClasses, ...archivedClasses];
   const isSingleOnlyActive = activeClasses.length === 1 && archivedClasses.length === 0;
+  const [exporting, setExporting] = useState(false);
+  const [detailsCanExport, setDetailsCanExport] = useState(true);
+  const [gradesCanExport, setGradesCanExport] = useState(true);
+  const [pendingExamId, setPendingExamId] = useState<string | null>(null);
+  const [pendingAssistantDrill, setPendingAssistantDrill] = useState<{
+    questionId?: string | null;
+    chapterId?: number | null;
+  } | null>(null);
+  const [judgeAlert, setJudgeAlert] = useState<{
+    paused: boolean;
+    attentionCount: number;
+  } | null>(null);
 
   const resolvedRoom =
     (selectedClassroomId !== null
@@ -131,6 +163,46 @@ export function AnalyticsHubPage({
     activeClasses[0] ??
     archivedClasses[0] ??
     null;
+
+  const handleJudgeStatus = useCallback(
+    (next: { paused: boolean; attentionCount: number }) => {
+      setJudgeAlert(next);
+      onJudgeStatusChange?.(next);
+    },
+    [onJudgeStatusChange],
+  );
+
+  const probeRoomId = resolvedRoom?.id ?? null;
+  useEffect(() => {
+    if (!probeRoomId || activeTab === "judge") return;
+    const controller = new AbortController();
+    const captured = token();
+    const dateQuery = judgeDateQuery(recentJudgeDates(7)).slice(1);
+    void api
+      .get<{ paused?: boolean; counts?: Record<string, number> }>(
+        `/teacher/judge/service?classroom_id=${probeRoomId}&${dateQuery}`,
+        controller.signal,
+      )
+      .then((res) => {
+        if (controller.signal.aborted || captured !== token()) return;
+        if (
+          !res ||
+          typeof res !== "object" ||
+          Array.isArray(res) ||
+          typeof res.paused !== "boolean"
+        ) {
+          return;
+        }
+        const counts = res.counts ?? {};
+        const attentionCount =
+          (counts.submission_unknown ?? 0) + (counts.infrastructure_error ?? 0);
+        handleJudgeStatus({ paused: res.paused, attentionCount });
+      })
+      .catch(() => {
+        // Non-blocking background probe: ignore errors or unmocked test endpoints.
+      });
+    return () => controller.abort();
+  }, [probeRoomId, activeTab, handleJudgeStatus]);
 
   function handleNavigateFromInsights(target: AnalyticsTarget, roomId?: number | null) {
     if (target === "details" || target === "grades") {
@@ -144,6 +216,27 @@ export function AnalyticsHubPage({
       onScopeChange({ kind: "room", id: roomId });
     }
     onTabChange(target);
+  }
+
+  async function handleExport(
+    kind: "details" | "grades",
+    fmt: "xlsx" | "csv",
+    exportView?: "matrix" | "summary",
+  ) {
+    if (exporting || !resolvedRoom) return;
+    setExporting(true);
+    try {
+      await exportActivityReport({
+        classroomId: resolvedRoom.id,
+        classroomName: resolvedRoom.name,
+        archived: resolvedRoom.status === "archived",
+        kind,
+        fmt,
+        view: exportView,
+      });
+    } finally {
+      setExporting(false);
+    }
   }
 
   function renderClassroomGuard(renderRoom: (room: Classroom) => ReactNode) {
@@ -192,14 +285,43 @@ export function AnalyticsHubPage({
   const waitingForInitialClasses =
     isScopeTab && classroomsLoading && !classError && allClasses.length === 0;
 
+  const scopeSummary = isScopeTab
+    ? scope.kind === "active"
+      ? isSingleOnlyActive
+        ? activeClasses[0].name
+        : `全部在教班级（${activeClasses.length}）`
+      : scope.kind === "all"
+        ? `全部班级含归档（${allClasses.length}）`
+        : (allClasses.find((room) => room.id === scope.id)?.name ?? "单班视图")
+    : (resolvedRoom?.name ?? "未选班级");
+
+  const archivedRoomForBanner = isScopeTab
+    ? scope.kind === "room"
+      ? (archivedClasses.find((room) => room.id === scope.id) ?? null)
+      : null
+    : resolvedRoom?.status === "archived"
+      ? resolvedRoom
+      : null;
+  const showArchivedBanner =
+    archivedRoomForBanner !== null ||
+    (isScopeTab &&
+      scope.kind === "all" &&
+      activeClasses.length === 0 &&
+      archivedClasses.length > 0);
+
+  const supportsExport =
+    (activeTab === "details" || activeTab === "grades") && Boolean(resolvedRoom);
+  const canExportCurrent =
+    activeTab === "details" ? detailsCanExport : activeTab === "grades" ? gradesCanExport : false;
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="学期统计"
         description={
           courseName
-            ? `${courseName} · 查看进度、成绩、错题与助教数据。`
-            : "查看课程进度、学生成绩、错题分布、AI 助教与判题运行情况。"
+            ? `当前统计范围：${scopeSummary} · ${courseName}`
+            : `当前统计范围：${scopeSummary}`
         }
       >
         {classError ? (
@@ -258,7 +380,92 @@ export function AnalyticsHubPage({
             )}
           </div>
         ) : null}
+
+        {supportsExport && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={exporting || !canExportCurrent}
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={exporting || !canExportCurrent}
+                  aria-busy={exporting}
+                />
+              }
+            >
+              {exporting ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+              ) : (
+                <Download />
+              )}
+              {exporting ? "导出中…" : "导出当前视角"}
+              <ChevronDown data-icon="inline-end" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto min-w-56">
+              {activeTab === "details" ? (
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>导出本班任务明细</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("details", "xlsx")}
+                  >
+                    <FileSpreadsheet />
+                    <div className="flex flex-col">
+                      <span>导出 Excel 明细表 (.xlsx)</span>
+                      <span className="text-xs text-muted-foreground">
+                        含全班学生矩阵与任务汇总
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("details", "csv", "matrix")}
+                  >
+                    <FileText />
+                    <span>导出学生矩阵 (.csv)</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("details", "csv", "summary")}
+                  >
+                    <FileText />
+                    <span>导出任务汇总 (.csv)</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              ) : (
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>导出本班测验成绩</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("grades", "xlsx")}
+                  >
+                    <FileSpreadsheet />
+                    <div className="flex flex-col">
+                      <span>导出 Excel 成绩表 (.xlsx)</span>
+                      <span className="text-xs text-muted-foreground">
+                        含全班成绩单与测验统计汇总
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={exporting}
+                    onClick={() => void handleExport("grades", "csv")}
+                  >
+                    <FileText />
+                    <span>导出 CSV 成绩单 (.csv)</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </PageHeader>
+
+      {showArchivedBanner && (
+        <ArchivedScopeNotice classroomName={archivedRoomForBanner?.name ?? null} />
+      )}
 
       <Tabs
         value={activeTab}
@@ -271,9 +478,19 @@ export function AnalyticsHubPage({
       >
         <TabsList variant="line" aria-label="学期统计视图">
           {HUB_TABS.map(({ key, label, icon: Icon }) => (
-            <TabsTrigger key={key} value={key}>
+            <TabsTrigger key={key} value={key} className="gap-1.5">
               <Icon aria-hidden="true" />
-              {label}
+              <span>{label}</span>
+              {key === "judge" &&
+                judgeAlert &&
+                (judgeAlert.paused || judgeAlert.attentionCount > 0) && (
+                  <Badge
+                    variant="destructive"
+                    className="h-4.5 px-1.5 font-mono text-[11px] tabular-nums"
+                  >
+                    {judgeAlert.paused ? "判题暂停" : judgeAlert.attentionCount}
+                  </Badge>
+                )}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -294,6 +511,11 @@ export function AnalyticsHubPage({
                     handleNavigateFromInsights(target, roomId)
                   }
                   onNavigateAnalytics={handleNavigateFromInsights}
+                  onOpenAssessment={(activityId, roomId) => {
+                    setPendingExamId(activityId);
+                    handleNavigateFromInsights("grades", roomId);
+                  }}
+                  onOpenMistakeQuestion={onOpenMistakeQuestion}
                   embedded
                 />
               </Suspense>
@@ -309,6 +531,7 @@ export function AnalyticsHubPage({
                   classroomId={room.id}
                   classroomName={room.name}
                   archived={room.status === "archived"}
+                  onExportReady={setDetailsCanExport}
                   embedded
                 />
               </Suspense>
@@ -324,6 +547,9 @@ export function AnalyticsHubPage({
                   classroomName={room.name}
                   archived={room.status === "archived"}
                   onOpenJudge={() => onTabChange("judge")}
+                  initialExamId={pendingExamId}
+                  onConsumeInitialExam={() => setPendingExamId(null)}
+                  onExportReady={setGradesCanExport}
                   embedded
                 />
               </Suspense>
@@ -344,6 +570,10 @@ export function AnalyticsHubPage({
                   onScopeChange={onScopeChange}
                   onOpenCoursewarePage={onOpenCoursewarePage}
                   onOpenQuestionBank={onOpenQuestionBank}
+                  onOpenAssistant={(opts) => {
+                    setPendingAssistantDrill(opts ?? null);
+                    onTabChange("assistant-stats");
+                  }}
                   embedded
                 />
               </Suspense>
@@ -364,6 +594,8 @@ export function AnalyticsHubPage({
                   onScopeChange={onScopeChange}
                   onOpenCoursewarePage={onOpenCoursewarePage}
                   onOpenMistakeQuestion={onOpenMistakeQuestion}
+                  pendingDrill={pendingAssistantDrill}
+                  onConsumePendingDrill={() => setPendingAssistantDrill(null)}
                   embedded
                 />
               </Suspense>
@@ -378,6 +610,7 @@ export function AnalyticsHubPage({
                   key={room.id}
                   classroomId={room.id}
                   canManage={false}
+                  onStatusChange={handleJudgeStatus}
                   embedded
                 />
               </Suspense>

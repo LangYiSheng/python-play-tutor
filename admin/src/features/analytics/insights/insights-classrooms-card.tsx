@@ -44,7 +44,7 @@ export function InsightsClassroomsCard({
       <CardContent className="space-y-3 pt-1">
         {ordered.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
-            当前暂无在教班级，可在「班级管理」创建教学班并导入名册。
+            当前暂无在教班级，可在「班级与安排」创建教学班并导入学生名单。
           </div>
         ) : (
           ordered.map((room) => {

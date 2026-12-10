@@ -2,7 +2,8 @@ import { ListEmpty, Pager } from "@/components/common";
 import { ManagementTable } from "@/components/management-table";
 import { SelectField } from "@/components/select-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Archive, CalendarClock, Pause, Send } from "lucide-react";
+import { Archive, CalendarClock, Info, Pause, Unlock, X } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,11 +42,36 @@ export { StudentRecordSheet as RecordViewer } from "@/features/analytics/student
 
 const date = formatTimestamp;
 const releaseLabels = {
-  unpublished: "未发布",
+  unpublished: "未开放",
   paused: "已暂停",
-  scheduled: "等待开放",
-  published: "已发布",
+  scheduled: "定时开放",
+  published: "已开放",
 };
+function formatChapterSummary(chapter: Chapter, course?: Course | null): string {
+  const activities = (course?.activities ?? []).filter(
+    (a) => a.chapter_id === chapter.id && a.published !== false,
+  );
+  const bossCount = activities.filter((a) => a.kind === "assessment").length;
+  const requiredCount = activities.filter(
+    (a) => a.kind !== "assessment" && a.required !== false,
+  ).length;
+  const optionalCount = activities.filter(
+    (a) => a.kind !== "assessment" && a.required === false,
+  ).length;
+  const kpCount = (course?.knowledge_points ?? []).filter(
+    (kp) => kp.chapter_id === chapter.id,
+  ).length;
+
+  const parts: string[] = [];
+  if (requiredCount > 0) parts.push(`必做 ${requiredCount}`);
+  if (optionalCount > 0) parts.push(`选做 ${optionalCount}`);
+  if (chapter.boss_star_threshold != null) {
+    parts.push(`门槛 ${chapter.boss_star_threshold}★`);
+  }
+  if (bossCount > 0) parts.push(`测验 ${bossCount}`);
+  if (parts.length === 0 && kpCount > 0) parts.push(`知识点 ${kpCount}`);
+  return parts.length > 0 ? parts.join(" · ") : "暂未编排活动";
+}
 function parseFocusedChapter() {
   const value = Number(new URLSearchParams(location.search).get("chapter"));
   return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -141,17 +167,21 @@ export function Teaching({
     const state = chapterReleaseState(release);
     return { chapter, release, state } as const;
   }).filter(({ chapter, state }) =>
-    chapter.title.toLowerCase().includes(releaseQuery.trim().toLowerCase()) &&
-    (releaseFilter === "all" || releaseFilter === state),
+    embedded
+      ? true
+      : chapter.title.toLowerCase().includes(releaseQuery.trim().toLowerCase()) &&
+        (releaseFilter === "all" || releaseFilter === state),
   );
-  const isUnfiltered = !releaseQuery.trim() && releaseFilter === "all";
+  const isUnfiltered = embedded || (!releaseQuery.trim() && releaseFilter === "all");
   const focusedIndex = focusedChapterId !== null && isUnfiltered
     ? chapters.findIndex(({ chapter }) => chapter.id === focusedChapterId)
     : -1;
   const totalPages = Math.max(1, Math.ceil(chapters.length / size));
   const autoPage = focusedIndex >= 0 ? Math.floor(focusedIndex / size) + 1 : 1;
   const currentPage = Math.min(manualPage ?? autoPage, totalPages);
-  const visibleChapters = chapters.slice((currentPage - 1) * size, currentPage * size);
+  const visibleChapters = embedded
+    ? chapters
+    : chapters.slice((currentPage - 1) * size, currentPage * size);
   const hasFocusedRow = focusedChapterId !== null && visibleChapters.some(({ chapter }) => chapter.id === focusedChapterId);
   useEffect(() => {
     if (course.loading || releases.loading || !hasFocusedRow || !focusedChapterId) return;
@@ -171,7 +201,7 @@ export function Teaching({
           title="章节安排"
         />
       )}
-      {archived && (
+      {archived && !embedded && (
         <div
           role="status"
           className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
@@ -183,6 +213,13 @@ export function Teaching({
           <span>当前班级已归档，章节开放记录仅供只读查看，不可调整开放状态。</span>
         </div>
       )}
+      <Alert variant="info" role="note" className="mb-4">
+        <Info className="size-4" aria-hidden="true" />
+        <AlertTitle>顺序解锁说明</AlertTitle>
+        <AlertDescription className="text-blue-900/80 dark:text-blue-200/80">
+          首章开放后，学生按章序依次进入已开放章节；达到本章星级门槛解锁测验，测验完成后自动开放进入下一已开放章节。暂停某章会立即拦截新访问，但完整保留历史记录。
+        </AlertDescription>
+      </Alert>
       <ErrorNotice
         message={
           course.error ||
@@ -190,37 +227,39 @@ export function Teaching({
           (!editing ? error : "")
         }
       />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <TableSearch
-          label="搜索章节"
-          placeholder="搜索章节名称"
-          value={releaseQuery}
-          onValueChange={(value) => {
-            setReleaseQuery(value);
-            setManualPage(1);
-          }}
-        />
-        <SelectField
-          aria-label="章节开放状态"
-          value={releaseFilter}
-          onValueChange={(value) => {
-            setReleaseFilter(value);
-            setManualPage(1);
-          }}
-        >
-          <option value="all">全部开放状态</option>
-          {Object.entries(releaseLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </SelectField>
-        <span id="teaching-columns-0" className="ml-auto" />
-      </div>
+      {!embedded && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <TableSearch
+            label="搜索章节"
+            placeholder="搜索章节名称"
+            value={releaseQuery}
+            onValueChange={(value) => {
+              setReleaseQuery(value);
+              setManualPage(1);
+            }}
+          />
+          <SelectField
+            aria-label="章节开放状态"
+            value={releaseFilter}
+            onValueChange={(value) => {
+              setReleaseFilter(value);
+              setManualPage(1);
+            }}
+          >
+            <option value="all">全部开放状态</option>
+            {Object.entries(releaseLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </SelectField>
+          <span id="teaching-columns-0" className="ml-auto" />
+        </div>
+      )}
       {course.loading || releases.loading ? (
         <TableSkeleton rows={4} />
       ) : !chapters.length ? (
         <div className="surface">
           <ListEmpty
             title="还没有章节"
-            description="可在「章节与课件」中添加章节。"
-            filtered={Boolean(releaseQuery.trim()) || releaseFilter !== "all"}
+            description="可在「备课与章节」中添加章节。"
+            filtered={!embedded && (Boolean(releaseQuery.trim()) || releaseFilter !== "all")}
             reset={() => {
               setReleaseQuery("");
               setReleaseFilter("all");
@@ -231,16 +270,21 @@ export function Teaching({
       ) : (
         <>
           <ManagementTable
-            toolsId="teaching-columns-0"
-            key={`${releaseQuery}:${releaseFilter}:${archived ? "archived" : "active"}`}
-            pageSize={{ value: size, total: chapters.length, change: (next) => { setSize(next); setManualPage(1); } }}
+            toolsId={embedded ? undefined : "teaching-columns-0"}
+            columnTools={!embedded}
+            key={`${embedded ? "embedded" : "standalone"}:${releaseQuery}:${releaseFilter}:${archived ? "archived" : "active"}`}
+            pageSize={
+              embedded
+                ? undefined
+                : { value: size, total: chapters.length, change: (next) => { setSize(next); setManualPage(1); } }
+            }
           >
             <TableHeader>
               <TableRow>
                 <TableHead>章节</TableHead>
-                <TableHead>开放状态</TableHead>
-                <TableHead>开放时间</TableHead>
-                {!archived && <TableHead className="text-right">操作</TableHead>}
+                <TableHead>内容摘要</TableHead>
+                <TableHead>本班开放状态</TableHead>
+                <TableHead className="text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -257,56 +301,82 @@ export function Teaching({
                     <TableCell className={isFocused ? "font-medium border-l-2 border-l-primary" : "font-medium"}>
                       <span className="inline-flex flex-wrap items-center gap-2">
                         <span>{c.title}</span>
-                        {isFocused && <Badge variant="outline" className="bg-background">当前定位</Badge>}
+                        {isFocused && <Badge variant="info">当前定位</Badge>}
                       </span>
                     </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          r?.status === "published" ? "outline" : "secondary"
-                        }
-                      >
-                        {releaseLabels[state]}
-                      </Badge>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatChapterSummary(c, course.data)}
                     </TableCell>
                     <TableCell>
-                      {r?.opens_at ? date(r.opens_at) : state === "published" ? "立即开放" : "—"}
+                      {state === "published" ? (
+                        <Badge variant="success">{releaseLabels.published}</Badge>
+                      ) : state === "scheduled" ? (
+                        <Badge variant="info">
+                          {releaseLabels.scheduled}
+                          {r?.opens_at ? ` · ${date(r.opens_at)}` : ""}
+                        </Badge>
+                      ) : state === "paused" ? (
+                        <Badge variant="destructive">{releaseLabels.paused}</Badge>
+                      ) : (
+                        <Badge variant="secondary">{releaseLabels.unpublished}</Badge>
+                      )}
                     </TableCell>
-                    {!archived && (
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap justify-end gap-2">
+                    <TableCell className="text-right">
+                      {archived ? (
+                        <span className="text-xs text-muted-foreground">只读</span>
+                      ) : (
+                        <div className="flex flex-wrap justify-end gap-1.5">
                           {state === "published" ? (
-                            <Button variant="outline" size="sm" disabled={busy} onClick={() => void updateRelease(c, "paused")}>
-                              <Pause /> 暂停
+                            <Button
+                              variant="destructive"
+                              size="xs"
+                              disabled={busy}
+                              onClick={() => void updateRelease(c, "paused")}
+                            >
+                              <Pause />
+                              暂停开放
                             </Button>
                           ) : (
                             <>
-                              <Button size="sm" disabled={busy} onClick={() => void updateRelease(c, "published")}>
-                                <Send /> 立即发布
+                              <Button
+                                size="xs"
+                                disabled={busy}
+                                onClick={() => void updateRelease(c, "published")}
+                              >
+                                <Unlock />
+                                立即开放
                               </Button>
-                              <Button variant="outline" size="sm" disabled={busy} onClick={() => edit(c)}>
-                                <CalendarClock /> 设置定时
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() => edit(c)}
+                              >
+                                <CalendarClock />
+                                设置定时
                               </Button>
                             </>
                           )}
                         </div>
-                      </TableCell>
-                    )}
+                      )}
+                    </TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </ManagementTable>
-          <Pager
-            page={currentPage}
-            size={size}
-            total={chapters.length}
-            onPage={setManualPage}
-            onSize={(next) => {
-              setSize(next);
-              setManualPage(1);
-            }}
-          />
+          {!embedded && (
+            <Pager
+              page={currentPage}
+              size={size}
+              total={chapters.length}
+              onPage={setManualPage}
+              onSize={(next) => {
+                setSize(next);
+                setManualPage(1);
+              }}
+            />
+          )}
         </>
       )}
       {!archived && (
@@ -339,6 +409,18 @@ export function Teaching({
                 />
               </div>
               <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditing(null);
+                    setDirty(false);
+                  }}
+                >
+                  <X />
+                  取消
+                </Button>
                 <Button type="submit" disabled={busy}>
                   <CalendarClock />
                   {busy ? "保存中…" : "保存安排"}

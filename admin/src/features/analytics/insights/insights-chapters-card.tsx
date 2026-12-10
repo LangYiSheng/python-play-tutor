@@ -1,6 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardAction,
@@ -12,7 +10,6 @@ import {
 import { GroupedBarChart, type ChartConfig } from "@/components/ui/chart";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ChapterFunnel } from "../types";
-import type { AnalyticsTarget } from "../insights-page";
 
 const CHAPTER_STAGE_KEYS = ["reading", "objective", "programming", "assessment"] as const;
 const ZERO_CHAPTER_PREVIEW_LIMIT = 10;
@@ -90,16 +87,10 @@ export function InsightsChaptersCard({
   chapters,
   totalClassrooms,
   singleLayout,
-  canNavigate,
-  defaultRoomId,
-  onGo,
 }: {
   chapters: ChapterFunnel[];
   totalClassrooms: number;
   singleLayout: boolean;
-  canNavigate: boolean;
-  defaultRoomId: number | null;
-  onGo: (target: AnalyticsTarget, roomId?: number | null) => void;
 }) {
   const openChapters = chapters.filter((ch) => ch.open_classrooms > 0);
   const progressedChapters = openChapters.filter(hasChapterProgress);
@@ -143,75 +134,22 @@ export function InsightsChaptersCard({
         <CardDescription>
           按课程顺序展示已有进度的开放章节「必读资料 → 客观练习 → 编程练习 → 单元测验」必做完成率。
         </CardDescription>
-        <CardAction>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {chapters.length > 0 && (
-              <Badge variant="outline" className="font-normal">
-                已开放 {openChapters.length} / {chapters.length} 章
-              </Badge>
-            )}
-            {canNavigate &&
-              (singleLayout ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onGo("details", defaultRoomId)}
-                  >
-                    任务明细
-                    <ArrowUpRight data-icon="inline-end" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onGo("grades", defaultRoomId)}
-                  >
-                    成绩册
-                    <ArrowUpRight data-icon="inline-end" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onGo("mistakes", defaultRoomId)}
-                  >
-                    错题
-                    <ArrowUpRight data-icon="inline-end" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onGo("assistant-stats", defaultRoomId)}
-                  >
-                    助教统计
-                    <ArrowUpRight data-icon="inline-end" />
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => onGo("details", defaultRoomId)}
-                >
-                  前往任务点明细图表
-                  <ArrowUpRight data-icon="inline-end" />
-                </Button>
-              ))}
-          </div>
-        </CardAction>
+        {chapters.length > 0 && (
+          <CardAction>
+            <Badge variant="outline" className="font-normal">
+              已开放 {openChapters.length} / {chapters.length} 章
+            </Badge>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent className="pt-1">
         {chapters.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
-            课程尚未创建章节，可在「章节与课件」编排教学内容。
+            课程尚未创建章节，可在「备课与章节」编排教学内容。
           </div>
         ) : openChapters.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
-            当前统计范围尚未开放任何章节，可在「定时开放」开放章节后查看推进情况。
+            当前统计范围尚未开放任何章节，可在「章节安排」开放章节后查看推进情况。
           </div>
         ) : progressedChapters.length === 0 ? (
           <div className="py-1">

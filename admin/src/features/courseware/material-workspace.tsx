@@ -11,6 +11,7 @@ import {
   Pencil,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { NarrationPage } from "@/features/materials/narration/api";
-import { NarrationWorkbench } from "@/features/materials/narration/workbench";
+import {
+  NarrationWorkbench,
+  type FocusInspectorPanel,
+} from "@/features/materials/narration/workbench";
 import { errorMessage } from "@/lib/api";
 import type { KnowledgePointItem } from "@/lib/course-studio-api";
 import { materialBlocksApi, type InsertedPageItem } from "@/lib/material-blocks-api";
@@ -47,8 +51,12 @@ export function MaterialWorkspace({
   busy,
   treeOpen = true,
   focusMode = false,
+  readingRuleLabel,
+  onEditReadingRule,
   requestedTab,
   onConsumeIntent,
+  requestedFocusPanel,
+  onConsumeFocusPanel,
   requestedPage,
   onConsumePageIntent,
   onActiveTabChange,
@@ -56,6 +64,7 @@ export function MaterialWorkspace({
   onOpenTasks,
   onExtractKnowledge,
   onKnowledgeUpdated,
+  onOpenChapterKps,
   taskRevision,
   onPreview,
   onListen,
@@ -74,8 +83,12 @@ export function MaterialWorkspace({
   busy: boolean;
   treeOpen?: boolean;
   focusMode?: boolean;
+  readingRuleLabel?: string | null;
+  onEditReadingRule?: () => void;
   requestedTab?: { tab: CoursewareTourTarget; seq: number } | null;
   onConsumeIntent?: (seq: number) => void;
+  requestedFocusPanel?: { panel: FocusInspectorPanel; seq: number } | null;
+  onConsumeFocusPanel?: (seq: number) => void;
   requestedPage?: { pageNo: number; seq: number } | null;
   onConsumePageIntent?: (seq: number) => void;
   onActiveTabChange?: (tab: string) => void;
@@ -83,6 +96,7 @@ export function MaterialWorkspace({
   onOpenTasks?: () => void;
   onExtractKnowledge?: () => void;
   onKnowledgeUpdated?: () => void;
+  onOpenChapterKps?: () => void;
   taskRevision?: number;
   onPreview: (m: Material) => void;
   onListen: (m: Material) => void;
@@ -92,6 +106,7 @@ export function MaterialWorkspace({
   onRetry?: (m: Material) => void;
 }) {
   const [activeTab, setActiveTab] = useState("source");
+  const [focusPanel, setFocusPanel] = useState<FocusInspectorPanel>("script");
   const [jumpTarget, setJumpTarget] = useState<{ pageNo: number; seq: number } | null>(null);
   const [unavailablePageNotice, setUnavailablePageNotice] = useState("");
   const [expandVoiceToken, setExpandVoiceToken] = useState(0);
@@ -154,8 +169,25 @@ export function MaterialWorkspace({
     [onActiveTabChange],
   );
 
+  const handleFocusPanelChange = useCallback(
+    (nextPanel: FocusInspectorPanel) => {
+      setFocusPanel(nextPanel);
+      onActiveTabChange?.(nextPanel);
+    },
+    [onActiveTabChange],
+  );
+
   const applyTourTarget = useCallback(
     (target: CoursewareTourTarget) => {
+      if (focusMode) {
+        if (target === "voice") {
+          handleFocusPanelChange("script");
+          setExpandVoiceToken((n) => n + 1);
+          return;
+        }
+        handleFocusPanelChange(target);
+        return;
+      }
       if (target === "voice") {
         handleSelectTab("script");
         setExpandVoiceToken((n) => n + 1);
@@ -163,7 +195,7 @@ export function MaterialWorkspace({
       }
       handleSelectTab(target);
     },
-    [handleSelectTab],
+    [focusMode, handleFocusPanelChange, handleSelectTab],
   );
 
   useEffect(() => {
@@ -173,11 +205,19 @@ export function MaterialWorkspace({
   }, [requestedTab, readyNarratable, applyTourTarget, onConsumeIntent]);
 
   useEffect(() => {
+    if (!requestedFocusPanel || !readyNarratable) return;
+    handleFocusPanelChange(requestedFocusPanel.panel);
+    onConsumeFocusPanel?.(requestedFocusPanel.seq);
+  }, [requestedFocusPanel, readyNarratable, handleFocusPanelChange, onConsumeFocusPanel]);
+
+  useEffect(() => {
     if (!requestedPage) return;
     if (readyNarratable) {
       setUnavailablePageNotice("");
       setJumpTarget((prev) => ({ pageNo: requestedPage.pageNo, seq: (prev?.seq ?? 0) + 1 }));
-      setActiveTab("source");
+      if (!focusMode) {
+        setActiveTab("source");
+      }
       onConsumePageIntent?.(requestedPage.seq);
       return;
     }
@@ -187,7 +227,7 @@ export function MaterialWorkspace({
         : `当前资料类型不支持按 PPT 页码定位（原定位第 ${requestedPage.pageNo} 页）。`,
     );
     onConsumePageIntent?.(requestedPage.seq);
-  }, [requestedPage, readyNarratable, narratable, material.status, onConsumePageIntent]);
+  }, [requestedPage, readyNarratable, narratable, material.status, focusMode, onConsumePageIntent]);
 
   function jumpToSlide(pageNo: number) {
     setJumpTarget((prev) => ({ pageNo, seq: (prev?.seq ?? 0) + 1 }));
@@ -197,14 +237,22 @@ export function MaterialWorkspace({
   const handleOpenInsertedPage = useCallback(
     (insertedPageId: number) => {
       setSelectedInsertedId(insertedPageId);
-      handleSelectTab("inserted");
+      if (focusMode) {
+        handleFocusPanelChange("inserted");
+      } else {
+        handleSelectTab("inserted");
+      }
     },
-    [handleSelectTab],
+    [focusMode, handleFocusPanelChange, handleSelectTab],
   );
 
   const handleOpenInsertedTab = useCallback(() => {
-    handleSelectTab("inserted");
-  }, [handleSelectTab]);
+    if (focusMode) {
+      handleFocusPanelChange("inserted");
+    } else {
+      handleSelectTab("inserted");
+    }
+  }, [focusMode, handleFocusPanelChange, handleSelectTab]);
 
   const insertedQuestionCount = insertedPages.reduce(
     (sum, item) => sum + (item.questions?.length ?? item.config?.question_ids?.length ?? 0),
@@ -223,11 +271,18 @@ export function MaterialWorkspace({
           <Headphones /> 试听配音
         </Button>
       )}
-      {onOpenVideo && material.status === "ready" && (readyNarratable || material.kind === "video") && (
-        <Button size="xs" variant="outline" disabled={busy} onClick={() => onOpenVideo(material.id)}>
-          <Film /> 视频与导出
-        </Button>
-      )}
+      {onOpenVideo &&
+        material.status === "ready" &&
+        (readyNarratable || material.kind === "video") && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onOpenVideo(material.id)}
+          >
+            <Film /> 视频与导出
+          </Button>
+        )}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -335,7 +390,12 @@ export function MaterialWorkspace({
             <RefreshCw /> 重新解析
           </Button>
         )}
-        <Button variant="outline" size="sm" disabled={busy || material.status !== "ready"} onClick={() => onPreview(material)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || material.status !== "ready"}
+          onClick={() => onPreview(material)}
+        >
           <Eye /> 预览原件
         </Button>
         <Button variant="outline" size="sm" onClick={() => onEdit(material)}>
@@ -348,6 +408,61 @@ export function MaterialWorkspace({
     </div>
   );
 
+  // =========================================================================
+  // NEW FOCUS MODE: SINGLE-LAYER 4-PANEL WORKSPACE (D6 + D7 + D8)
+  // =========================================================================
+  if (focusMode && readyNarratable) {
+    return (
+      <section
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3 lg:h-full lg:overflow-hidden"
+        aria-label={material.title}
+      >
+        <NarrationWorkbench
+          key={`${courseId}:${material.id}`}
+          courseId={courseId}
+          materialId={material.id}
+          title={material.title}
+          mode="focus"
+          jumpTarget={jumpTarget}
+          materialPoints={materialPoints}
+          insertedPages={insertedPages}
+          insertedSummary={{
+            count: insertedPages.length,
+            questionCount: insertedQuestionCount,
+          }}
+          onPagesLoaded={setSlidePages}
+          expandVoiceSettingsToken={expandVoiceToken}
+          onOpenKnowledgeTab={onOpenChapterKps}
+          onKnowledgeUpdated={onKnowledgeUpdated}
+          taskRevision={taskRevision}
+          focusContext={{
+            activePanel: focusPanel,
+            onPanelChange: handleFocusPanelChange,
+            hasChapters: material.chapter_ids.length > 0,
+            readingRuleLabel,
+            onEditReadingRule,
+            selectedInsertedId,
+            onSelectInsertedId: setSelectedInsertedId,
+            onInsertedItemsChanged: setInsertedPages,
+            onReloadInserted: () => loadInsertedPages(),
+            canRetry,
+            materialStatus: material.status,
+            onPreview: () => onPreview(material),
+            onListen: () => onListen(material),
+            onOpenVideoManager: onOpenVideo ? () => onOpenVideo(material.id) : undefined,
+            onExtractKnowledge,
+            onEditMaterial: () => onEdit(material),
+            onRetryMaterial: onRetry ? () => onRetry(material) : undefined,
+            onDeleteMaterial: () => onDelete(material),
+          }}
+        />
+      </section>
+    );
+  }
+
+  // =========================================================================
+  // LEGACY MODE (focusMode={false} or non-ready material) — BACKWARD COMPATIBLE
+  // =========================================================================
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3 lg:h-full lg:overflow-hidden"
@@ -376,7 +491,11 @@ export function MaterialWorkspace({
               {materialKindLabel(material.kind)}
             </Badge>
             <Badge
-              variant={material.status === "failed" || material.status === "missing" ? "destructive" : "secondary"}
+              variant={
+                material.status === "failed" || material.status === "missing"
+                  ? "destructive"
+                  : "secondary"
+              }
               className="h-5 shrink-0 px-1.5 text-[11px]"
             >
               {statusText(material.status)}
@@ -392,7 +511,7 @@ export function MaterialWorkspace({
           onValueChange={(value) => handleSelectTab(String(value))}
           className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden"
         >
-          <div className={focusMode ? "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b pb-1" : "shrink-0"}>
+          <div className="shrink-0">
             <TabsList variant="line" aria-label="课件工作区" className="shrink-0">
               <TabsTrigger value="source">原文整理</TabsTrigger>
               <TabsTrigger value="script">口播与配音</TabsTrigger>
@@ -420,7 +539,6 @@ export function MaterialWorkspace({
               </TabsTrigger>
               <TabsTrigger value="settings">资料设置</TabsTrigger>
             </TabsList>
-            {focusMode && headerActions}
           </div>
 
           <div
@@ -510,7 +628,7 @@ export function MaterialWorkspace({
                 aria-label="关闭页码提示"
                 onClick={() => setUnavailablePageNotice("")}
               >
-                知道了
+                <X /> 知道了
               </Button>
             </div>
           )}

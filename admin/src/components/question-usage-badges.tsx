@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { QuestionUsageRef } from "@/lib/types";
@@ -20,6 +21,7 @@ export interface QuestionUsageGroup {
   label: string;
   count: number;
   items: string[];
+  refs: QuestionUsageRef[];
   tooltipTitle: string;
   tooltipSummary: string;
 }
@@ -95,12 +97,12 @@ export function normalizeQuestionUsageGroups(
 
   const buckets: Record<
     DisplayKind,
-    { active: boolean; seenKeys: Set<string>; items: string[] }
+    { active: boolean; seenKeys: Set<string>; items: string[]; refs: QuestionUsageRef[] }
   > = {
-    assessment: { active: false, seenKeys: new Set(), items: [] },
-    practice: { active: false, seenKeys: new Set(), items: [] },
-    inserted_page: { active: false, seenKeys: new Set(), items: [] },
-    activity: { active: false, seenKeys: new Set(), items: [] },
+    assessment: { active: false, seenKeys: new Set(), items: [], refs: [] },
+    practice: { active: false, seenKeys: new Set(), items: [], refs: [] },
+    inserted_page: { active: false, seenKeys: new Set(), items: [], refs: [] },
+    activity: { active: false, seenKeys: new Set(), items: [], refs: [] },
   };
 
   if (Array.isArray(source.usages)) {
@@ -115,6 +117,7 @@ export function normalizeQuestionUsageGroups(
       if (!bucket.seenKeys.has(dedupeKey)) {
         bucket.seenKeys.add(dedupeKey);
         bucket.items.push(label);
+        bucket.refs.push(ref);
       }
     }
   }
@@ -130,6 +133,16 @@ export function normalizeQuestionUsageGroups(
       if (!bucket.seenKeys.has(dedupeKey)) {
         bucket.seenKeys.add(dedupeKey);
         bucket.items.push(label);
+        if (typeof act.chapter_id === "number" && act.chapter_id > 0) {
+          bucket.refs.push({
+            kind: act.kind === "assessment" ? "assessment" : "practice",
+            id: act.id,
+            title: label,
+            chapter_id: act.chapter_id,
+            material_id: null,
+            after_page_no: null,
+          });
+        }
       }
     }
   }
@@ -151,11 +164,18 @@ export function normalizeQuestionUsageGroups(
       label: meta.label,
       count: items.length,
       items,
+      refs: bucket.refs,
       tooltipTitle: meta.heading,
       tooltipSummary,
     });
   }
   return groups;
+}
+
+function isJumpableUsageRef(ref?: QuestionUsageRef | null): ref is QuestionUsageRef {
+  if (!ref) return false;
+  if (ref.kind === "inserted_page") return typeof ref.material_id === "number" && ref.material_id > 0;
+  return typeof ref.chapter_id === "number" && ref.chapter_id > 0;
 }
 
 export function QuestionUsageBadges({
@@ -164,12 +184,14 @@ export function QuestionUsageBadges({
   compact = false,
   prefix,
   className,
+  onUsageClick,
 }: {
   source?: QuestionUsageSource | null;
   showEmpty?: boolean;
   compact?: boolean;
   prefix?: string;
   className?: string;
+  onUsageClick?: (ref: QuestionUsageRef) => void;
 }) {
   const groups = useMemo(() => normalizeQuestionUsageGroups(source), [source]);
   if (groups.length === 0) {
@@ -194,11 +216,33 @@ export function QuestionUsageBadges({
       )}
       {groups.map((group) => {
         const meta = KIND_META[group.kind];
+        const primaryRef = onUsageClick ? group.refs.find(isJumpableUsageRef) : undefined;
+        const clickable = Boolean(onUsageClick && primaryRef);
         return (
           <Tooltip key={group.kind}>
             <TooltipTrigger
               tabIndex={0}
               aria-label={group.tooltipSummary}
+              role={clickable ? "button" : undefined}
+              onClick={
+                clickable && primaryRef
+                  ? (event) => {
+                      event.stopPropagation();
+                      onUsageClick?.(primaryRef);
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                clickable && primaryRef
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onUsageClick?.(primaryRef);
+                      }
+                    }
+                  : undefined
+              }
               render={
                 <Badge
                   variant="outline"
@@ -206,10 +250,12 @@ export function QuestionUsageBadges({
                   className={cn(
                     compact ? "h-4.5 px-1.5 text-[10px]" : "h-5 px-1.5 text-[11px]",
                     meta.badgeClassName,
+                    clickable && "cursor-pointer hover:opacity-85",
                   )}
                 />
               }
             >
+              {clickable && <ExternalLink className="size-2.5 opacity-75" aria-hidden="true" />}
               <span>{group.label}</span>
               {group.count > 1 && (
                 <span className="tabular-nums opacity-80">×{group.count}</span>
@@ -227,6 +273,9 @@ export function QuestionUsageBadges({
                 </ul>
               ) : (
                 <p className="text-[11px] opacity-90">{group.tooltipSummary}</p>
+              )}
+              {clickable && (
+                <p className="pt-0.5 text-[10px] opacity-75">点击徽章跳转定位</p>
               )}
             </TooltipContent>
           </Tooltip>

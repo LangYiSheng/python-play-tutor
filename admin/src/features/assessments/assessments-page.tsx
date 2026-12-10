@@ -1,19 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, Download, FileSpreadsheet, Layers, ListTodo, Loader2, Sparkles } from "lucide-react";
+import {
+  Database,
+  Download,
+  FileSpreadsheet,
+  ListTodo,
+  Loader2,
+  Plus,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { Empty, ErrorNotice, PageHeader } from "@/components/common";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { outstandingJob, StudioJobList } from "@/features/content-workspace/studio-job-list";
-import { Questions } from "@/features/questions/questions-page";
+import { Questions, type QuestionsActionsHandle } from "@/features/questions/questions-page";
 import { statuses } from "@/features/questions/types";
+import { api, errorMessage } from "@/lib/api";
 import { useCanLeave } from "@/lib/drafts";
 import {
+  courseStudioApi,
   useCourseStudioJobs,
   type ActivityAssemblyCategory,
   type CourseStudioJob,
 } from "@/lib/course-studio-api";
+import type { QuestionUsageRef } from "@/lib/types";
 import { ActivityAssemblyTab } from "./activity-assembly-tab";
 import { AiGenerateDialog } from "./ai-generate-dialog";
 import { ExamsTab } from "./exams-tab";
@@ -68,18 +81,31 @@ function readParams(search: string = location.search): RouteParams {
 export function AssessmentsPage({
   courseId,
   routeSearch,
+  onOpenCoursewarePage,
+  onOpenChapterActivity,
 }: {
   courseId: number;
   routeSearch?: string;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
+  onOpenChapterActivity?: (chapterId: number, activityId?: string | null) => void;
 }) {
   const [route, setRoute] = useState<RouteParams>(() => readParams(routeSearch ?? location.search));
   const lastRouteSearchRef = useRef<string | undefined>(routeSearch);
   const [aiOpen, setAiOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [examRevision, setExamRevision] = useState(0);
+  const [examCreateSignal, setExamCreateSignal] = useState(0);
+  const [examsInSubView, setExamsInSubView] = useState(false);
   const [jobsVisible, setJobsVisible] = useState(false);
   const [recentQuestionIds, setRecentQuestionIds] = useState<string[]>([]);
+  const [bankTotal, setBankTotal] = useState<number | null>(null);
+  const [draftTotal, setDraftTotal] = useState<number>(0);
+  const [examCount, setExamCount] = useState<number | null>(null);
+  const [summaryTick, setSummaryTick] = useState(0);
+  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
   const reloadBankRef = useRef<(() => void) | null>(null);
+  const questionsActionsRef = useRef<QuestionsActionsHandle | null>(null);
   const canLeave = useCanLeave();
 
   const captureJobQuestionIds = useCallback((job: CourseStudioJob) => {
@@ -99,6 +125,7 @@ export function AssessmentsPage({
       captureJobQuestionIds(job);
       reloadBankRef.current?.();
       setExamRevision((n) => n + 1);
+      setSummaryTick((n) => n + 1);
       const created = typeof job.result?.created === "number" ? job.result.created : null;
       const isCoding = job.kind === "coding_exercises_generate";
       const summary =
@@ -128,6 +155,7 @@ export function AssessmentsPage({
         captureJobQuestionIds(job);
         reloadBankRef.current?.();
         setExamRevision((n) => n + 1);
+        setSummaryTick((n) => n + 1);
       }
     }
   }, [captureJobQuestionIds]);
@@ -158,6 +186,52 @@ export function AssessmentsPage({
   const activeCount = outstanding.filter(
     (j) => j.status === "queued" || j.status === "running",
   ).length;
+  const inlineFailedJobs = useMemo(
+    () =>
+      assessmentJobs.filter(
+        (j) =>
+          !j.retried
+          && (j.status === "failed" || j.status === "interrupted")
+          && !dismissedJobIds.has(j.id),
+      ),
+    [assessmentJobs, dismissedJobIds],
+  );
+
+  // Load draft summary & exam count for tab badges
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.allSettled([
+      api.get<{ question_count?: number }>(
+        `/teacher/courses/${courseId}/content-review/summary`,
+        controller.signal,
+      ),
+      courseStudioApi.listExams(courseId, controller.signal),
+    ]).then(([sumRes, examRes]) => {
+      if (controller.signal.aborted) return;
+      if (
+        sumRes.status === "fulfilled"
+        && sumRes.value
+        && typeof sumRes.value.question_count === "number"
+      ) {
+        setDraftTotal(sumRes.value.question_count);
+      }
+      if (
+        examRes.status === "fulfilled"
+        && examRes.value
+        && Array.isArray(examRes.value.exams)
+      ) {
+        setExamCount(examRes.value.exams.length);
+      }
+    });
+    return () => controller.abort();
+  }, [courseId, summaryTick, examRevision]);
+
+  useEffect(() => {
+    setBankTotal(null);
+    setDraftTotal(0);
+    setExamCount(null);
+    setDismissedJobIds(new Set());
+  }, [courseId]);
 
   useEffect(() => {
     if (routeSearch !== undefined && routeSearch !== lastRouteSearchRef.current) {
@@ -189,6 +263,7 @@ export function AssessmentsPage({
     if (next !== "bank" && next !== "exams" && next !== "assembly") return;
     if (next === route.tab) return;
     if (!canLeave()) return;
+    setExamsInSubView(false);
     updateSearch((params) => {
       params.set("tab", next);
       if (next !== "bank") {
@@ -242,11 +317,74 @@ export function AssessmentsPage({
     });
   }
 
+  const handleBankStatsChange = useCallback(
+    ({ total, filtered }: { total: number; filtered: boolean }) => {
+      if (!filtered) setBankTotal(total);
+      else setBankTotal((prev) => (prev === null ? total : prev));
+    },
+    [],
+  );
+
+  const handleBankMutated = useCallback(() => {
+    setSummaryTick((n) => n + 1);
+  }, []);
+
+  const handleRetryJob = useCallback(
+    async (jobId: string) => {
+      if (retryingJobId) return;
+      setRetryingJobId(jobId);
+      try {
+        await courseStudioApi.retryJob(courseId, jobId);
+        toast.add({ title: "已重新提交失败出题任务", type: "success" });
+        studioJobs.refresh();
+      } catch (e) {
+        toast.add({ title: errorMessage(e), type: "error" });
+      } finally {
+        setRetryingJobId(null);
+      }
+    },
+    [courseId, retryingJobId, studioJobs],
+  );
+
+  const handleDismissJob = useCallback((jobId: string) => {
+    setDismissedJobIds((prev) => {
+      const next = new Set(prev);
+      next.add(jobId);
+      return next;
+    });
+  }, []);
+
+  const handleUsageClick = useCallback(
+    (ref: QuestionUsageRef) => {
+      if (ref.kind === "inserted_page" && ref.material_id) {
+        if (onOpenCoursewarePage) {
+          onOpenCoursewarePage(ref.material_id, ref.after_page_no);
+        } else {
+          const pageQuery = ref.after_page_no ? `&page=${ref.after_page_no}` : "";
+          window.location.assign(
+            `/teacher/courseware?course=${courseId}&material=${ref.material_id}${pageQuery}`,
+          );
+        }
+        return;
+      }
+      if ((ref.kind === "assessment" || ref.kind === "practice") && ref.chapter_id) {
+        if (onOpenChapterActivity) {
+          onOpenChapterActivity(ref.chapter_id, ref.id || null);
+        } else {
+          window.location.assign(
+            `/teacher/courseware?course=${courseId}&chapter=${ref.chapter_id}`,
+          );
+        }
+      }
+    },
+    [courseId, onOpenCoursewarePage, onOpenChapterActivity],
+  );
+
   return (
     <div className="space-y-4">
       <PageHeader
-        title="题库与组卷"
-        description="维护课程题库、编写并导出试卷，或按章节与知识点快速组装练习与测验活动。AI 生成的题目经审核后可用于活动与试卷。"
+        title="题库与试卷"
+        description="统一管理课程六类题型资产，以及用于纸质考试与学习通导出的跨章离线试卷。"
       >
         {(outstanding.length > 0 || studioJobs.error) && (
           <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setJobsVisible(true)}>
@@ -256,6 +394,47 @@ export function AssessmentsPage({
               <ListTodo aria-hidden="true" />
             )}
             AI 出题任务（{activeCount === outstanding.length && activeCount ? `${activeCount} 进行中` : outstanding.length}）
+          </Button>
+        )}
+
+        {route.tab === "bank" && (
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => setExportOpen(true)}>
+              <Download aria-hidden="true" />
+              学习通导出/预检
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => questionsActionsRef.current?.openImportCoding()}
+            >
+              <Upload aria-hidden="true" />
+              导入编程题
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setAiOpen(true)}>
+              <Sparkles aria-hidden="true" />
+              AI 智能出题
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => questionsActionsRef.current?.openNewQuestion()}
+            >
+              <Plus aria-hidden="true" />
+              新建题目
+            </Button>
+          </>
+        )}
+
+        {route.tab === "exams" && !examsInSubView && (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setExamCreateSignal((n) => n + 1)}
+          >
+            <Plus aria-hidden="true" />
+            新建离线试卷
           </Button>
         )}
       </PageHeader>
@@ -279,15 +458,26 @@ export function AssessmentsPage({
         <TabsList variant="line">
           <TabsTrigger value="bank">
             <Database aria-hidden="true" />
-            智能题库
+            <span>智能题库</span>
+            {bankTotal !== null && (
+              <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
+                {bankTotal}
+              </Badge>
+            )}
+            {draftTotal > 0 && (
+              <Badge variant="warning" className="h-4.5 px-1.5 text-[11px] tabular-nums">
+                {draftTotal} 待审
+              </Badge>
+            )}
           </TabsTrigger>
           <TabsTrigger value="exams">
             <FileSpreadsheet aria-hidden="true" />
-            课程组卷
-          </TabsTrigger>
-          <TabsTrigger value="assembly">
-            <Layers aria-hidden="true" />
-            活动组卷
+            <span>离线组卷与导出</span>
+            {examCount !== null && (
+              <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
+                {examCount}
+              </Badge>
+            )}
           </TabsTrigger>
         </TabsList>
 
@@ -303,18 +493,18 @@ export function AssessmentsPage({
             clearPoint={clearPoint}
             status={route.status}
             onStatusChange={changeStatus}
+            hidePrimaryActions
+            actionsRef={questionsActionsRef}
             reloadRef={reloadBankRef}
             recentIds={recentIdSet}
-            toolbarExtra={
-              <>
-                <Button type="button" variant="outline" onClick={() => setAiOpen(true)}>
-                  <Sparkles aria-hidden="true" /> AI 智能出题
-                </Button>
-                <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
-                  <Download aria-hidden="true" /> 导出试题
-                </Button>
-              </>
-            }
+            failedJobs={inlineFailedJobs}
+            retryingJobId={retryingJobId}
+            onRetryJob={(id) => void handleRetryJob(id)}
+            onDismissJob={handleDismissJob}
+            onStatsChange={handleBankStatsChange}
+            onMutated={handleBankMutated}
+            onOpenCoursewarePage={onOpenCoursewarePage}
+            onUsageClick={handleUsageClick}
           />
         </TabsContent>
 
@@ -323,6 +513,10 @@ export function AssessmentsPage({
             key={courseId}
             courseId={courseId}
             revision={examRevision}
+            createSignal={examCreateSignal}
+            hideInlineCreateButton
+            onCountChange={setExamCount}
+            onSubViewChange={setExamsInSubView}
             onJobSubmitted={() => {
               studioJobs.refresh();
               setJobsVisible(true);
@@ -330,44 +524,48 @@ export function AssessmentsPage({
           />
         </TabsContent>
 
-        <TabsContent value="assembly">
-          <ActivityAssemblyTab
-            key={courseId}
-            courseId={courseId}
-            revision={examRevision}
-            initialChapterId={route.chapter}
-            initialCategory={route.category}
-            onJobSubmitted={() => {
-              studioJobs.refresh();
-              setJobsVisible(true);
-            }}
-            onOpenDraftBank={() => {
-              updateSearch((params) => {
-                params.set("tab", "bank");
-                params.set("status", "draft");
-                params.delete("reviewable");
-                params.delete("point");
-                params.delete("pointName");
-                params.delete("chapter");
-                params.delete("category");
-                params.delete("question");
-              }, "push");
-            }}
-            onEditDraftQuestion={(questionId, targetChapterId) => {
-              updateSearch((params) => {
-                params.set("tab", "bank");
-                if (targetChapterId > 0) params.set("chapter", String(targetChapterId));
-                else params.delete("chapter");
-                params.set("question", questionId);
-                params.delete("category");
-                params.delete("point");
-                params.delete("pointName");
-                params.delete("status");
-                params.delete("reviewable");
-              }, "push");
-            }}
-          />
-        </TabsContent>
+        {/* Backward-compatible deep link support for ?tab=assembly */}
+        {route.tab === "assembly" && (
+          <TabsContent value="assembly">
+            <ActivityAssemblyTab
+              key={courseId}
+              courseId={courseId}
+              revision={examRevision}
+              initialChapterId={route.chapter}
+              initialCategory={route.category}
+              onJobSubmitted={() => {
+                studioJobs.refresh();
+                setJobsVisible(true);
+              }}
+              onOpenCoursewarePage={onOpenCoursewarePage}
+              onOpenDraftBank={() => {
+                updateSearch((params) => {
+                  params.set("tab", "bank");
+                  params.set("status", "draft");
+                  params.delete("reviewable");
+                  params.delete("point");
+                  params.delete("pointName");
+                  params.delete("chapter");
+                  params.delete("category");
+                  params.delete("question");
+                }, "push");
+              }}
+              onEditDraftQuestion={(questionId, targetChapterId) => {
+                updateSearch((params) => {
+                  params.set("tab", "bank");
+                  if (targetChapterId > 0) params.set("chapter", String(targetChapterId));
+                  else params.delete("chapter");
+                  params.set("question", questionId);
+                  params.delete("category");
+                  params.delete("point");
+                  params.delete("pointName");
+                  params.delete("status");
+                  params.delete("reviewable");
+                }, "push");
+              }}
+            />
+          </TabsContent>
+        )}
       </Tabs>
 
       <AiGenerateDialog

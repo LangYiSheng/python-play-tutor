@@ -1,19 +1,17 @@
 import {
-  ArrowUpRight,
   Bot,
   CheckCircle2,
   ClipboardCheck,
   Info,
   Users,
 } from "lucide-react";
+import { cn } from "cn";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -27,12 +25,14 @@ export function InsightsKpis({
   isSingleRoom,
   canNavigate,
   defaultRoomId,
+  embedded = false,
   onGo,
 }: {
   data: InsightsOverview;
   isSingleRoom: boolean;
   canNavigate: boolean;
   defaultRoomId: number | null;
+  embedded?: boolean;
   onGo: (target: AnalyticsTarget, roomId?: number | null) => void;
 }) {
   const totals = data.totals ?? {};
@@ -65,9 +65,33 @@ export function InsightsKpis({
   const practiceMessages = assistant.practice?.messages ?? 0;
   const totalMessages = learningMessages + practiceMessages;
 
+  const interactiveCardClass = canNavigate
+    ? "cursor-pointer transition-colors hover:bg-muted/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    : "";
+
+  function cardNavProps(target: AnalyticsTarget, roomId: number | null | undefined, label: string) {
+    if (!canNavigate) return {};
+    return {
+      role: "button" as const,
+      tabIndex: 0,
+      "aria-label": label,
+      onClick: () => onGo(target, roomId),
+      onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onGo(target, roomId);
+        }
+      },
+    };
+  }
+
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Card size="sm" className="flex flex-col">
+      <Card
+        size="sm"
+        className={cn("flex flex-col", interactiveCardClass)}
+        {...cardNavProps("details", defaultRoomId, "查看活跃学生任务点明细")}
+      >
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
             <Users className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -80,6 +104,8 @@ export function InsightsKpis({
                   <button
                     type="button"
                     aria-label="参与人次统计口径"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   />
                 }
@@ -94,7 +120,13 @@ export function InsightsKpis({
           <CardTitle className="flex items-baseline gap-2 font-sans text-2xl font-semibold tabular-nums">
             <span>{totalStudents > 0 ? `${coveragePct}%` : "—"}</span>
             <span className="text-xs font-normal text-muted-foreground">
-              {activeStudents} / {totalStudents} 人已学习
+              {embedded ? (
+                <>
+                  <span>{activeStudents}</span> / <span>{totalStudents}</span> 人已学习
+                </>
+              ) : (
+                `${activeStudents} / ${totalStudents} 人已学习`
+              )}
             </span>
           </CardTitle>
         </CardHeader>
@@ -115,24 +147,13 @@ export function InsightsKpis({
             </div>
           </div>
         </CardContent>
-        {canNavigate && (
-          <CardFooter className="justify-end pt-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-mr-1.5 text-muted-foreground hover:text-foreground"
-              aria-label="查看活跃学生任务点明细"
-              onClick={() => onGo("details", defaultRoomId)}
-            >
-              查看详情
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </CardFooter>
-        )}
       </Card>
 
-      <Card size="sm" className="flex flex-col">
+      <Card
+        size="sm"
+        className={cn("flex flex-col", interactiveCardClass)}
+        {...cardNavProps("details", defaultRoomId, "查看开放必做任务点明细")}
+      >
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
             <CheckCircle2 className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -187,24 +208,13 @@ export function InsightsKpis({
             </span>
           </div>
         </CardContent>
-        {canNavigate && (
-          <CardFooter className="justify-end pt-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-mr-1.5 text-muted-foreground hover:text-foreground"
-              aria-label="查看开放必做任务点明细"
-              onClick={() => onGo("details", defaultRoomId)}
-            >
-              查看详情
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </CardFooter>
-        )}
       </Card>
 
-      <Card size="sm" className="flex flex-col">
+      <Card
+        size="sm"
+        className={cn("flex flex-col", interactiveCardClass)}
+        {...cardNavProps("grades", defaultRoomId, "查看学生成绩详情")}
+      >
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
             <ClipboardCheck className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -246,24 +256,13 @@ export function InsightsKpis({
             </span>
           </div>
         </CardContent>
-        {canNavigate && (
-          <CardFooter className="justify-end pt-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-mr-1.5 text-muted-foreground hover:text-foreground"
-              aria-label="查看学生成绩详情"
-              onClick={() => onGo("grades", defaultRoomId)}
-            >
-              查看详情
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </CardFooter>
-        )}
       </Card>
 
-      <Card size="sm" className="flex flex-col">
+      <Card
+        size="sm"
+        className={cn("flex flex-col", interactiveCardClass)}
+        {...cardNavProps("assistant-stats", undefined, "查看 AI 助教活跃度详情")}
+      >
         <CardHeader>
           <CardDescription className="flex items-center gap-1.5">
             <Bot className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -309,21 +308,6 @@ export function InsightsKpis({
             </span>
           </div>
         </CardContent>
-        {canNavigate && (
-          <CardFooter className="justify-end pt-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-mr-1.5 text-muted-foreground hover:text-foreground"
-              aria-label="查看 AI 助教活跃度详情"
-              onClick={() => onGo("assistant-stats")}
-            >
-              查看详情
-              <ArrowUpRight data-icon="inline-end" />
-            </Button>
-          </CardFooter>
-        )}
       </Card>
     </div>
   );

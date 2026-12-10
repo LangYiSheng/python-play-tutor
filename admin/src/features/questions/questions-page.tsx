@@ -12,7 +12,7 @@ import {
   SelectTableRow,
   useTableDelete,
 } from "@/components/table-delete";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -34,21 +34,28 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { KIND_LABELS } from "@/features/content-workspace/studio-job-list";
 import { api, errorMessage, scoped } from "@/lib/api";
-import type { Course, Material, Point, Question } from "@/lib/types";
+import type { CourseStudioJob } from "@/lib/course-studio-api";
+import type { Course, Material, Point, Question, QuestionUsageRef } from "@/lib/types";
 import { useCatalogPage } from "@/lib/use-catalog-page";
 import { useResource } from "@/lib/use-resource";
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCheck,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Filter,
   LoaderCircle,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -87,6 +94,12 @@ type QuestionRow = Pick<
   coding_type?: string | null;
   usage?: string | null;
   created_at?: string | null;
+  prompt?: string | null;
+  prompt_preview?: string | null;
+  knowledge_point_titles?: string[] | null;
+  source?: Record<string, unknown> | null;
+  material_id?: number | null;
+  page_no?: number | null;
 };
 
 type QuestionPageResponse = {
@@ -95,9 +108,15 @@ type QuestionPageResponse = {
   total: number;
 };
 
+export interface QuestionsActionsHandle {
+  openNewQuestion: () => void;
+  openImportCoding: () => void;
+}
+
 const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 const APPROVE_ALL_PAGE_SIZE = 100;
 const APPROVE_ALL_CONCURRENCY = 4;
+const SELECT_ALL_MAX_PAGES = 5;
 
 function parseCreatedAtMs(value?: string | null): number | null {
   if (!value) return null;
@@ -150,6 +169,16 @@ function difficultyBadgeVariant(
   return "secondary";
 }
 
+function readRowSourcePage(row: QuestionRow): { materialId: number | null; pageNo: number | null } {
+  const rawMat = row.material_id ?? row.source?.material_id;
+  const rawPage = row.page_no ?? row.source?.page_no;
+  const materialId =
+    typeof rawMat === "number" && Number.isSafeInteger(rawMat) && rawMat > 0 ? rawMat : null;
+  const pageNo =
+    typeof rawPage === "number" && Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : null;
+  return { materialId, pageNo };
+}
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -169,8 +198,18 @@ export function Questions({
   status,
   onStatusChange,
   toolbarExtra,
+  hidePrimaryActions = false,
+  actionsRef,
   reloadRef,
   recentIds,
+  failedJobs = [],
+  retryingJobId = null,
+  onRetryJob,
+  onDismissJob,
+  onStatsChange,
+  onMutated,
+  onOpenCoursewarePage,
+  onUsageClick,
 }: {
   courseId: number;
   chapterId?: string;
@@ -182,8 +221,18 @@ export function Questions({
   status: string;
   onStatusChange: (value: string) => void;
   toolbarExtra?: ReactNode;
+  hidePrimaryActions?: boolean;
+  actionsRef?: MutableRefObject<QuestionsActionsHandle | null>;
   reloadRef?: MutableRefObject<(() => void) | null>;
   recentIds?: ReadonlySet<string>;
+  failedJobs?: CourseStudioJob[];
+  retryingJobId?: string | null;
+  onRetryJob?: (jobId: string) => void;
+  onDismissJob?: (jobId: string) => void;
+  onStatsChange?: (stats: { total: number; filtered: boolean }) => void;
+  onMutated?: () => void;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
+  onUsageClick?: (ref: QuestionUsageRef) => void;
 }) {
   const [query, setQuery] = useState(""),
     [localChapterFilter, setLocalChapterFilter] = useState(() => chapterId ?? "all"),
@@ -192,11 +241,15 @@ export function Questions({
     [usageFilter, setUsageFilter] = useState<"all" | QuestionUsage>("all"),
     [kindFilter, setKindFilter] = useState("all"),
     [codingTypeFilter, setCodingTypeFilter] = useState("all"),
+    [moreFiltersOpen, setMoreFiltersOpen] = useState(false),
     [importCodingOpen, setImportCodingOpen] = useState(false),
     [localRecentIds, setLocalRecentIds] = useState<string[]>([]),
     [highlightedQuestionId, setHighlightedQuestionId] = useState<string | null>(
       () => initialQuestionId ?? null,
-    );
+    ),
+    [selectingAllFiltered, setSelectingAllFiltered] = useState(false),
+    [allFilteredSelected, setAllFilteredSelected] = useState(false);
+
   const chapterFilter = onChapterChange ? (chapterId ?? "all") : localChapterFilter;
   const setChapterFilter = useCallback(
     (value: string) => {
@@ -222,6 +275,24 @@ export function Questions({
     return merged;
   }, [localRecentIds, recentIds]);
   const { firstPage: goFirstPage, reload: reloadList } = list;
+
+  const hasScopeFilters =
+    query.trim().length > 0 ||
+    Boolean(pointId) ||
+    chapterFilter !== "all" ||
+    kindFilter !== "all" ||
+    difficultyFilter !== "all" ||
+    usageFilter !== "all" ||
+    sourceFilter !== "all";
+
+  const isAnyFiltered = hasScopeFilters || status !== "all";
+
+  useEffect(() => {
+    if (list.data && typeof list.data.total === "number") {
+      onStatsChange?.({ total: list.data.total, filtered: isAnyFiltered });
+    }
+  }, [list.data, isAnyFiltered, onStatsChange]);
+
   useEffect(() => {
     if (!reloadRef) return;
     reloadRef.current = () => {
@@ -238,7 +309,11 @@ export function Questions({
       ? scoped("/teacher/knowledge-point-labels?ids=" + encodeURIComponent(pointId), courseId)
       : null,
   );
-  const editor = useQuestionEditor(courseId, list.reload);
+  const handleMutatedReload = useCallback(() => {
+    reloadList();
+    onMutated?.();
+  }, [reloadList, onMutated]);
+  const editor = useQuestionEditor(courseId, handleMutatedReload);
   const { open, error, edit: openEditor, setOpen } = editor;
   const chapters = useResource<Pick<Course, "chapters">>(
     scoped("/teacher/catalog?view=chapters", courseId),
@@ -248,6 +323,7 @@ export function Questions({
   );
   const pending = useRef<AbortController | null>(null);
   const approveAllAbortRef = useRef<AbortController | null>(null);
+  const selectAllAbortRef = useRef<AbortController | null>(null);
   const consumedQuestionRef = useRef<string | null>(null);
   const openEditorRef = useRef(openEditor);
   openEditorRef.current = openEditor;
@@ -276,6 +352,7 @@ export function Questions({
     () => () => {
       pending.current?.abort();
       approveAllAbortRef.current?.abort();
+      selectAllAbortRef.current?.abort();
     },
     [courseId],
   );
@@ -341,6 +418,21 @@ export function Questions({
     [courseId, openEditor],
   );
 
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      openNewQuestion: () => {
+        void edit(null);
+      },
+      openImportCoding: () => {
+        setImportCodingOpen(true);
+      },
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, edit]);
+
   const visible = list.rows;
   const draftRows = useMemo(
     () => visible.filter((row) => row.status === "draft"),
@@ -348,11 +440,85 @@ export function Questions({
   );
   const deletion = useTableDelete<QuestionRow>(
     (q) => scoped(`/teacher/questions/${encodeURIComponent(q.id)}`, courseId),
-    list.reload,
+    handleMutatedReload,
     { courseId, kind: () => "question" },
   );
 
+  useEffect(() => {
+    if (deletion.selected.length === 0 && allFilteredSelected) {
+      setAllFilteredSelected(false);
+    }
+  }, [deletion.selected.length, allFilteredSelected]);
+
   const selectedApprovable = deletion.selected.filter((row) => row.status !== "ready");
+  const pageAllSelected = visible.length > 0 && visible.every((row) => deletion.isSelected(row));
+
+  async function selectAllFilteredResults() {
+    if (selectingAllFiltered || list.pager.total <= deletion.selected.length) return;
+    selectAllAbortRef.current?.abort();
+    const controller = new AbortController();
+    selectAllAbortRef.current = controller;
+    setSelectingAllFiltered(true);
+    setDetailError("");
+    try {
+      const collected: QuestionRow[] = [];
+      const seen = new Set<string>();
+      const trimmedQuery = query.trim();
+      let pageNum = 1;
+      let total = list.pager.total;
+      while (pageNum <= SELECT_ALL_MAX_PAGES) {
+        const params = new URLSearchParams({
+          page: String(pageNum),
+          size: String(APPROVE_ALL_PAGE_SIZE),
+        });
+        if (trimmedQuery) params.set("search", trimmedQuery);
+        if (status === "reviewable") {
+          params.set("status", "draft");
+          params.set("reviewable", "true");
+        } else if (status !== "all") {
+          params.set("status", status);
+        }
+        if (sourceFilter !== "all") params.set("source", sourceFilter);
+        if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
+        if (usageFilter !== "all") params.set("usage", usageFilter);
+        if (kindFilter !== "all") params.set("kind", kindFilter);
+        if (kindFilter === "python" && codingTypeFilter !== "all") {
+          params.set("coding_type", codingTypeFilter);
+        }
+        if (chapterFilter !== "all") params.set("chapter_id", chapterFilter);
+        if (pointId) params.set("knowledge_point_id", pointId);
+
+        const res = await api.get<QuestionPageResponse>(
+          scoped(`/teacher/questions?${params.toString()}`, courseId),
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const pageItems = Array.isArray(res.items) ? res.items : [];
+        total = typeof res.total === "number" ? res.total : total;
+        let added = 0;
+        for (const item of pageItems) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            collected.push(item);
+            added += 1;
+          }
+        }
+        if (pageItems.length === 0 || collected.length >= total || added === 0) break;
+        pageNum += 1;
+      }
+      if (!controller.signal.aborted && collected.length > 0) {
+        deletion.togglePage(collected, true);
+        setAllFilteredSelected(true);
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) setDetailError(errorMessage(cause));
+    } finally {
+      if (!controller.signal.aborted && selectAllAbortRef.current === controller) {
+        selectAllAbortRef.current = null;
+        setSelectingAllFiltered(false);
+      }
+    }
+  }
 
   async function quickApprove(row: QuestionRow) {
     if (approvingId || batchApproving) return;
@@ -364,7 +530,7 @@ export function Questions({
         ...(row.status === "draft" ? { expected_status: "draft" } : {}),
       });
       toast.add({ title: `已通过审核：${row.title.slice(0, 24)}`, type: "success" });
-      list.reload();
+      handleMutatedReload();
     } catch (cause) {
       const msg = errorMessage(cause);
       setDetailError(msg);
@@ -394,7 +560,8 @@ export function Questions({
       }
       if (okCount > 0) {
         deletion.clear();
-        list.reload();
+        setAllFilteredSelected(false);
+        handleMutatedReload();
       }
       if (failures.length === 0) {
         toast.add({ title: `已批量通过审核 ${okCount} 道题目`, type: "success" });
@@ -559,13 +726,14 @@ export function Questions({
       if (controller.signal.aborted) return;
 
       deletion.clear();
-      list.reload();
+      setAllFilteredSelected(false);
+      handleMutatedReload();
 
       if (failureEntries.length === 0) {
         setApproveAllOpen(false);
         setApproveAllTargets({ approvable: [], interactiveSkipped: [], truncatedTotal: null });
         setApproveAllProgress({ done: 0, total: 0 });
-        toast.add({ title: `已一键通过 ${okCount} 道待审核题目`, type: "success" });
+        toast.add({ title: `已批量通过 ${okCount} 道待审核题目`, type: "success" });
       } else {
         failureEntries.sort((a, b) => a.index - b.index);
         const failedRows = failureEntries.map((entry) => entry.row);
@@ -638,6 +806,9 @@ export function Questions({
         }
       : undefined;
 
+  const extraFilterCount =
+    (difficultyFilter !== "all" ? 1 : 0) + (sourceFilter !== "all" ? 1 : 0);
+
   const hasActiveFilters =
     chapterFilter !== "all" ||
     kindFilter !== "all" ||
@@ -647,14 +818,11 @@ export function Questions({
     usageFilter !== "all" ||
     sourceFilter !== "all";
 
-  const hasScopeFilters =
-    query.trim().length > 0 ||
-    Boolean(pointId) ||
-    chapterFilter !== "all" ||
-    kindFilter !== "all" ||
-    difficultyFilter !== "all" ||
-    usageFilter !== "all" ||
-    sourceFilter !== "all";
+  function clearSelectionAndFirstPage() {
+    list.firstPage();
+    deletion.clear();
+    setAllFilteredSelected(false);
+  }
 
   function resetFilters() {
     setChapterFilter("all");
@@ -665,12 +833,19 @@ export function Questions({
     setSourceFilter("all");
     setHighlightedQuestionId(null);
     if (status !== "all") onStatusChange("all");
-    list.firstPage();
-    deletion.clear();
+    clearSelectionAndFirstPage();
+  }
+
+  function handleOpenCourseware(materialId: number, pageNo: number) {
+    if (onOpenCoursewarePage) {
+      onOpenCoursewarePage(materialId, pageNo);
+    } else {
+      window.location.assign(`/teacher/courseware?course=${courseId}&material=${materialId}&page=${pageNo}`);
+    }
   }
 
   return (
-    <>
+    <div className="space-y-3">
       <ErrorNotice
         message={
           list.error ||
@@ -681,77 +856,94 @@ export function Questions({
           (!open ? error : "")
         }
       />
+
       {!open && editor.savedWarning && (
-        <Alert variant="warning" role="status" className="mb-3">
+        <Alert variant="warning" role="status">
           <AlertTriangle aria-hidden="true" />
           <AlertDescription>{editor.savedWarning}</AlertDescription>
         </Alert>
       )}
+
+      {/* Inline failed / interrupted AI exercise jobs retry banners */}
+      {failedJobs.map((job) => {
+        const created = typeof job.result?.created === "number" ? job.result.created : 0;
+        const jobLabel = KIND_LABELS[job.kind] ?? "AI 出题";
+        const detailText = job.error || job.progress.message || "部分出题批次未完成";
+        return (
+          <Alert key={job.id} variant="destructive">
+            <AlertTriangle aria-hidden="true" />
+            <div className="col-start-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 space-y-0.5">
+                <AlertTitle>
+                  {job.status === "interrupted" ? "AI 出题任务中断" : "AI 出题部分失败"}：{jobLabel}
+                </AlertTitle>
+                <AlertDescription>
+                  {detailText}
+                  {created > 0 ? `（已保留 ${created} 道待审草稿）` : ""}
+                </AlertDescription>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onRetryJob && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="bg-background text-foreground"
+                    disabled={retryingJobId === job.id}
+                    onClick={() => onRetryJob(job.id)}
+                  >
+                    {retryingJobId === job.id ? (
+                      <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    ) : (
+                      <RotateCcw aria-hidden="true" />
+                    )}
+                    仅重试失败项
+                  </Button>
+                )}
+                {onDismissJob && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => onDismissJob(job.id)}
+                  >
+                    <X aria-hidden="true" />
+                    忽略
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Alert>
+        );
+      })}
+
       <Card className="gap-0 overflow-hidden py-0">
-        {pointId && (
-          <div className="flex items-center gap-2.5 border-b bg-muted/20 px-5 py-2 text-sm">
-            <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <span>
-              知识点 · {point.data?.[0]?.title ?? (point.loading ? "加载中…" : "当前知识点")}
-            </span>
-            <Button type="button" size="xs" variant="ghost" onClick={clearPoint}>
-              <X aria-hidden="true" />
-              清除筛选
-            </Button>
-          </div>
-        )}
-        <div className="toolbar">
-          <div className="search">
-            <Search size={16} aria-hidden="true" />
+        {/* Compact single-row filter bar */}
+        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-4 py-2.5">
+          <div className="relative min-w-44 max-w-60 flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               aria-label="搜索题目"
-              placeholder="搜索题目或题干"
+              placeholder="搜索题名或题干…"
+              className="h-8 bg-background pl-8 text-sm"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                list.firstPage();
-                deletion.clear();
+                clearSelectionAndFirstPage();
               }}
             />
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {draftRows.length > 0 && (
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  title="按 R 打开首道待审题，支持快捷键连续审核"
-                  onClick={startFastReview}
-                >
-                  <CheckCheck aria-hidden="true" /> 快速审题（{draftRows.length}）
-                </Button>
-                <Button
-                  type="button"
-                  className="bg-emerald-600 text-white hover:bg-emerald-700"
-                  disabled={batchApproving}
-                  onClick={() => void openApproveAllDialog()}
-                >
-                  <CheckCircle2 aria-hidden="true" /> 一键通过全部待审
-                </Button>
-              </>
-            )}
-            {toolbarExtra}
-            <Button type="button" variant="outline" onClick={() => setImportCodingOpen(true)}>
-              <Upload aria-hidden="true" /> 导入编程题
-            </Button>
-            <Button type="button" onClick={() => void edit(null)}>
-              <Plus aria-hidden="true" /> 新增题目
-            </Button>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-5 py-2.5">
+
           <SelectField
             aria-label="所属章节"
+            className="h-8 bg-background text-xs"
             value={chapterFilter}
             onValueChange={(value) => {
               setChapterFilter(value);
-              list.firstPage();
-              deletion.clear();
+              clearSelectionAndFirstPage();
             }}
           >
             <option value="all">全部章节</option>
@@ -761,14 +953,15 @@ export function Questions({
               </option>
             ))}
           </SelectField>
+
           <SelectField
             aria-label="题目类型"
+            className="h-8 bg-background text-xs"
             value={kindFilter}
             onValueChange={(value) => {
               setKindFilter(value);
               if (value !== "python") setCodingTypeFilter("all");
-              list.firstPage();
-              deletion.clear();
+              clearSelectionAndFirstPage();
             }}
           >
             <option value="all">全部题型</option>
@@ -778,14 +971,15 @@ export function Questions({
               </option>
             ))}
           </SelectField>
+
           {kindFilter === "python" && (
             <SelectField
               aria-label="编程形式"
+              className="h-8 bg-background text-xs"
               value={codingTypeFilter}
               onValueChange={(value) => {
                 setCodingTypeFilter(value);
-                list.firstPage();
-                deletion.clear();
+                clearSelectionAndFirstPage();
               }}
             >
               <option value="all">全部编程形式</option>
@@ -797,13 +991,14 @@ export function Questions({
               <option value="unset">未细分</option>
             </SelectField>
           )}
+
           <SelectField
             aria-label="题目状态"
+            className="h-8 bg-background text-xs"
             value={status}
             onValueChange={(value) => {
               onStatusChange(value);
-              list.firstPage();
-              deletion.clear();
+              clearSelectionAndFirstPage();
             }}
           >
             <option value="all">全部状态</option>
@@ -814,28 +1009,14 @@ export function Questions({
               </option>
             ))}
           </SelectField>
-          <SelectField
-            aria-label="题目难度"
-            value={difficultyFilter}
-            onValueChange={(value) => {
-              setDifficultyFilter(value);
-              list.firstPage();
-              deletion.clear();
-            }}
-          >
-            <option value="all">全部难度</option>
-            <option value="易">易</option>
-            <option value="中">中</option>
-            <option value="难">难</option>
-            <option value="unset">未标注</option>
-          </SelectField>
+
           <SelectField
             aria-label="教学用途"
+            className="h-8 bg-background text-xs"
             value={usageFilter}
             onValueChange={(value) => {
               setUsageFilter(value as "all" | QuestionUsage);
-              list.firstPage();
-              deletion.clear();
+              clearSelectionAndFirstPage();
             }}
           >
             <option value="all">全部用途</option>
@@ -845,45 +1026,168 @@ export function Questions({
               </option>
             ))}
           </SelectField>
-          <SelectField
-            aria-label="题目来源"
-            value={sourceFilter}
-            onValueChange={(value) => {
-              setSourceFilter(value);
-              list.firstPage();
-              deletion.clear();
-            }}
+
+          {pointId && (
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2.5 text-xs font-medium text-primary">
+              <Filter className="size-3" aria-hidden="true" />
+              <span>
+                知识点 · {point.data?.[0]?.title ?? (point.loading ? "加载中…" : "当前知识点")}
+              </span>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="清除知识点筛选"
+                className="h-5 w-5"
+                onClick={clearPoint}
+              >
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            </span>
+          )}
+
+          <Button
+            type="button"
+            size="sm"
+            variant={moreFiltersOpen || extraFilterCount > 0 ? "secondary" : "outline"}
+            className="h-8 text-xs"
+            aria-expanded={moreFiltersOpen}
+            onClick={() => setMoreFiltersOpen((v) => !v)}
           >
-            <option value="all">全部来源</option>
-            <option value="imported">导入</option>
-            <option value="ai_generated">AI 生成</option>
-          </SelectField>
+            <SlidersHorizontal aria-hidden="true" />
+            更多筛选
+            {extraFilterCount > 0 && (
+              <Badge variant="default" className="h-4 px-1 text-[10px] tabular-nums">
+                {extraFilterCount}
+              </Badge>
+            )}
+            {moreFiltersOpen ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+          </Button>
+
           {hasActiveFilters && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="text-muted-foreground"
+              className="h-8 text-xs text-muted-foreground"
               onClick={resetFilters}
             >
               <RotateCcw aria-hidden="true" />
               重置筛选
             </Button>
           )}
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {draftRows.length > 0 && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 text-xs"
+                  title="按 R 打开首道待审题，支持快捷键连续审核"
+                  onClick={startFastReview}
+                >
+                  <CheckCheck aria-hidden="true" />
+                  快速审题（{draftRows.length}）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 bg-emerald-600 text-xs text-white hover:bg-emerald-700"
+                  disabled={batchApproving}
+                  onClick={() => void openApproveAllDialog()}
+                >
+                  <CheckCircle2 aria-hidden="true" />
+                  批量通过全部待审
+                </Button>
+              </>
+            )}
+            {!hidePrimaryActions && (
+              <>
+                {toolbarExtra}
+                <Button type="button" size="sm" variant="outline" onClick={() => setImportCodingOpen(true)}>
+                  <Upload aria-hidden="true" /> 导入编程题
+                </Button>
+                <Button type="button" size="sm" onClick={() => void edit(null)}>
+                  <Plus aria-hidden="true" /> 新建题目
+                </Button>
+              </>
+            )}
+          </div>
         </div>
-        {draftRows.length > 0 && deletion.selected.length === 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b bg-amber-50/60 px-5 py-2 text-xs text-amber-900 dark:bg-amber-950/25 dark:text-amber-200">
-            <Sparkles className="size-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-            <span>
-              本页有 <strong>{draftRows.length}</strong> 道待审核题目：可直接点行尾「通过」、勾选后批量通过，或按{" "}
-              <kbd className="rounded border bg-background px-1 py-0.5 font-mono text-[11px]">R</kbd>{" "}
-              进入连续审校（弹窗内{" "}
-              <kbd className="rounded border bg-background px-1 py-0.5 font-mono text-[11px]">A</kbd> /{" "}
-              <kbd className="rounded border bg-background px-1 py-0.5 font-mono text-[11px]">Ctrl+Enter</kbd>{" "}
-              通过并下一题）。
-            </span>
+
+        {/* Collapsible secondary filters (difficulty / source) */}
+        {moreFiltersOpen && (
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-4 py-2 text-xs">
+            <span className="text-muted-foreground">扩展筛选：</span>
+            <SelectField
+              aria-label="题目难度"
+              className="h-7 bg-background text-xs"
+              value={difficultyFilter}
+              onValueChange={(value) => {
+                setDifficultyFilter(value);
+                clearSelectionAndFirstPage();
+              }}
+            >
+              <option value="all">全部难度</option>
+              <option value="易">难度：易</option>
+              <option value="中">难度：中</option>
+              <option value="难">难度：难</option>
+              <option value="unset">难度：未标注</option>
+            </SelectField>
+            <SelectField
+              aria-label="题目来源"
+              className="h-7 bg-background text-xs"
+              value={sourceFilter}
+              onValueChange={(value) => {
+                setSourceFilter(value);
+                clearSelectionAndFirstPage();
+              }}
+            >
+              <option value="all">全部来源</option>
+              <option value="imported">来源：导入/手动</option>
+              <option value="ai_generated">来源：AI 生成</option>
+            </SelectField>
           </div>
         )}
+
+        {/* Cross-page select-all filtered results banner */}
+        {pageAllSelected && list.pager.total > visible.length && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-blue-50/70 px-4 py-2 text-xs text-blue-950 dark:bg-blue-950/30 dark:text-blue-100">
+            {allFilteredSelected ? (
+              <span>
+                已选中全部筛选结果中的 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题目
+                {list.pager.total > deletion.selected.length
+                  ? `（单次最多跨页选中前 ${SELECT_ALL_MAX_PAGES * APPROVE_ALL_PAGE_SIZE} 道）`
+                  : ""}
+              </span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  已选本页 <strong className="tabular-nums">{visible.length}</strong> 道，共{" "}
+                  <strong className="tabular-nums">{list.pager.total}</strong> 道筛选结果
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="bg-background text-foreground"
+                  disabled={selectingAllFiltered}
+                  onClick={() => void selectAllFilteredResults()}
+                >
+                  {selectingAllFiltered ? (
+                    <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <CheckSquare aria-hidden="true" />
+                  )}
+                  选中全部筛选结果 ({list.pager.total} 道)
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
         <DeleteSelection
           actions={deletion}
           extraActions={
@@ -907,6 +1211,7 @@ export function Questions({
             ) : null
           }
         />
+
         {list.loading ? (
           <TableSkeleton framed={false} />
         ) : !visible.length ? (
@@ -915,16 +1220,14 @@ export function Questions({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-11">
+                <TableHead className="w-10">
                   <SelectTablePage actions={deletion} rows={visible} />
                 </TableHead>
+                <TableHead>题目与知识点</TableHead>
+                <TableHead className="w-40">题型 / 难度</TableHead>
+                <TableHead className="w-52">用途与占用</TableHead>
                 <TableHead className="w-24">状态</TableHead>
-                <TableHead>题目</TableHead>
-                <TableHead className="w-40">应用位置</TableHead>
-                <TableHead className="w-36">类型</TableHead>
-                <TableHead className="w-20">难度</TableHead>
-                <TableHead className="w-20">来源</TableHead>
-                <TableHead className="w-40 text-right">操作</TableHead>
+                <TableHead className="w-56 text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -932,6 +1235,11 @@ export function Questions({
                 const fresh = isFreshQuestion(q, combinedRecentIds);
                 const focused = highlightedQuestionId === q.id;
                 const createdLabel = formatCreatedAtLabel(q.created_at);
+                const promptSnippet = (q.prompt_preview ?? q.prompt ?? "").trim();
+                const { materialId, pageNo } = readRowSourcePage(q);
+                const kpTitles = Array.isArray(q.knowledge_point_titles)
+                  ? q.knowledge_point_titles.filter(Boolean)
+                  : [];
                 const chapterText =
                   q.chapter_ids
                     .map(
@@ -939,6 +1247,7 @@ export function Questions({
                         chapters.data?.chapters.find((c) => c.id === id)?.title ?? "章节",
                     )
                     .join("、") || "未归类";
+
                 return (
                   <TableRow
                     key={q.id}
@@ -957,11 +1266,8 @@ export function Questions({
                     <TableCell>
                       <SelectTableRow actions={deletion} row={q} />
                     </TableCell>
-                    <TableCell>
-                      <Badge variant={statusBadgeVariant(q.status)}>
-                        {statuses[q.status]}
-                      </Badge>
-                    </TableCell>
+
+                    {/* Column 2: 题目与知识点 */}
                     <TableCell className="max-w-0">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <button
@@ -972,7 +1278,7 @@ export function Questions({
                           {q.title}
                         </button>
                         {focused && (
-                          <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[11px] font-medium">
+                          <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-[11px] font-medium">
                             当前定位
                           </Badge>
                         )}
@@ -981,103 +1287,156 @@ export function Questions({
                             variant="outline"
                             className={
                               q.source_type === "ai_generated"
-                                ? "h-5 shrink-0 border-violet-300 bg-violet-50 px-1.5 text-[11px] font-medium text-violet-700"
-                                : "h-5 shrink-0 border-sky-300 bg-sky-50 px-1.5 text-[11px] font-medium text-sky-700"
+                                ? "h-4.5 shrink-0 border-violet-300 bg-violet-50 px-1.5 text-[11px] font-medium text-violet-700"
+                                : "h-4.5 shrink-0 border-sky-300 bg-sky-50 px-1.5 text-[11px] font-medium text-sky-700"
                             }
                           >
-                            {q.source_type === "ai_generated" && <Sparkles className="size-3" />}
+                            {q.source_type === "ai_generated" && <Sparkles className="size-3" aria-hidden="true" />}
                             {q.source_type === "ai_generated" ? "新生成" : "最新"}
                           </Badge>
                         )}
                       </div>
-                      <p
-                        className="mt-0.5 truncate text-xs text-muted-foreground"
-                        title={q.created_at ? new Date(q.created_at).toLocaleString() : undefined}
-                      >
-                        {chapterText}
-                        {createdLabel
-                          ? ` · ${q.source_type === "ai_generated" ? "生成于" : "创建于"} ${createdLabel}`
-                          : ""}
-                      </p>
+                      {promptSnippet && promptSnippet !== q.title && (
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {promptSnippet}
+                        </p>
+                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {q.source_type === "ai_generated" && (
+                          <Badge variant="info" className="h-4.5 px-1.5 text-[10px]">
+                            <Sparkles className="size-2.5" aria-hidden="true" />
+                            AI 生成
+                          </Badge>
+                        )}
+                        {kpTitles.slice(0, 3).map((kp, idx) => (
+                          <Badge key={`${q.id}-kp-${idx}`} variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                            {kp}
+                          </Badge>
+                        ))}
+                        {materialId && pageNo && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            className="h-4.5 px-1.5 text-[10px]"
+                            onClick={() => handleOpenCourseware(materialId, pageNo)}
+                          >
+                            <BookOpen className="size-2.5" aria-hidden="true" />
+                            参考 P{pageNo}
+                          </Button>
+                        )}
+                        <span
+                          className="truncate text-[11px] text-muted-foreground"
+                          title={q.created_at ? new Date(q.created_at).toLocaleString() : undefined}
+                        >
+                          {chapterText}
+                          {createdLabel
+                            ? ` · ${q.source_type === "ai_generated" ? "生成于" : "创建于"} ${createdLabel}`
+                            : ""}
+                        </span>
+                      </div>
                     </TableCell>
-                    <TableCell>
-                      <QuestionUsageBadges source={q} showEmpty />
-                    </TableCell>
+
+                    {/* Column 3: 题型 / 难度 */}
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">
-                        <span>{kinds[q.kind]}</span>
+                        <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                          {kinds[q.kind]}
+                        </Badge>
                         {q.kind === "python" && q.coding_type && q.coding_type in codingTypeLabels && (
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                          <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
                             {codingTypeLabels[q.coding_type as CodingType]}
                           </Badge>
                         )}
-                        {q.usage === "assessment" && (
+                      </div>
+                      <div className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <span>难度：</span>
+                        {q.difficulty ? (
+                          <Badge variant={difficultyBadgeVariant(q.difficulty)} className="h-4 px-1.5 text-[10px]">
+                            {q.difficulty}
+                          </Badge>
+                        ) : (
+                          <span>未标注</span>
+                        )}
+                      </div>
+                    </TableCell>
+
+                    {/* Column 4: 用途与占用 */}
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {q.usage === "assessment" ? (
                           <Badge
                             variant="outline"
                             className="h-5 border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
                           >
                             测验专用
                           </Badge>
-                        )}
-                        {q.usage === "practice" && (
+                        ) : q.usage === "practice" ? (
                           <Badge variant="info" className="h-5 px-1.5 text-[11px]">
                             练习专用
                           </Badge>
-                        )}
-                        {q.usage === "inserted_page" && (
+                        ) : q.usage === "inserted_page" ? (
                           <Badge variant="warning" className="h-5 px-1.5 text-[11px]">
                             随堂专用
                           </Badge>
+                        ) : (
+                          <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
+                            通用
+                          </Badge>
                         )}
+                        <QuestionUsageBadges source={q} showEmpty onUsageClick={onUsageClick} />
                       </div>
                     </TableCell>
+
+                    {/* Column 5: 状态 */}
                     <TableCell>
-                      {q.difficulty ? (
-                        <Badge variant={difficultyBadgeVariant(q.difficulty)}>
-                          {q.difficulty}
-                        </Badge>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
+                      <Badge variant={statusBadgeVariant(q.status)}>
+                        {statuses[q.status]}
+                      </Badge>
                     </TableCell>
-                    <TableCell>
-                      {q.source_type === "ai_generated" ? "AI 生成" : "导入"}
-                    </TableCell>
+
+                    {/* Column 6: 操作 (clear icon + text buttons) */}
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
                         {q.status !== "ready" && (
                           <Button
                             type="button"
-                            variant="ghost"
-                            size="icon"
+                            variant="outline"
+                            size="xs"
                             title="通过审核"
                             disabled={approvingId === q.id || batchApproving}
                             aria-label={`通过${q.title}`}
-                            className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
+                            className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-300"
                             onClick={() => void quickApprove(q)}
                           >
                             {approvingId === q.id ? (
-                              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                              <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                             ) : (
-                              <Check />
+                              <Check aria-hidden="true" />
                             )}
+                            通过
                           </Button>
                         )}
                         <Button
-                          variant="ghost"
-                          size="icon"
+                          type="button"
+                          variant="outline"
+                          size="xs"
                           aria-label={`编辑${q.title}`}
                           onClick={() => void edit(q)}
                         >
-                          <Pencil />
+                          <Pencil aria-hidden="true" />
+                          编辑
                         </Button>
                         <Button
+                          type="button"
                           variant="ghost"
-                          size="icon"
+                          size="xs"
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                           aria-label={`删除${q.title}`}
                           onClick={() => deletion.ask([q])}
                         >
-                          <Trash2 />
+                          <Trash2 aria-hidden="true" />
+                          删除
                         </Button>
                       </div>
                     </TableCell>
@@ -1089,6 +1448,7 @@ export function Questions({
         )}
         <Pager {...list.pager} />
       </Card>
+
       <QuestionDialog
         editor={editor}
         courseId={courseId}
@@ -1104,7 +1464,7 @@ export function Questions({
         onImported={(ids) => {
           if (ids?.length) setLocalRecentIds(ids);
           list.firstPage();
-          list.reload();
+          handleMutatedReload();
         }}
       />
       <Dialog open={approveAllOpen} onOpenChange={handleApproveAllOpenChange}>
@@ -1228,6 +1588,6 @@ export function Questions({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

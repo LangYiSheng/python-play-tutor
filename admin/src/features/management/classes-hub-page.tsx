@@ -6,7 +6,6 @@ import {
   ChartNoAxesCombined,
   Check,
   Copy,
-  Ellipsis,
   ExternalLink,
   LoaderCircle,
   Pencil,
@@ -21,9 +20,10 @@ import { cn } from "cn";
 import { ErrorNotice, PageHeader } from "@/components/common";
 import { lazyRoute } from "@/components/route-error-boundary";
 import { TableSkeleton } from "@/components/skeletons";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -32,12 +32,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyContent,
@@ -114,12 +108,6 @@ function ClassesHubSkeleton() {
     <div role="status" aria-busy="true" aria-live="polite" className="flex flex-col gap-4 lg:flex-row lg:items-start">
       <span className="sr-only">正在加载教学班级…</span>
       <Card size="sm" className="w-full shrink-0 lg:w-[280px]">
-        <CardHeader className="border-b">
-          <Skeleton className="h-5 w-24" />
-          <CardAction>
-            <Skeleton className="h-7 w-20 rounded-lg" />
-          </CardAction>
-        </CardHeader>
         <CardContent className="space-y-3">
           <Skeleton className="h-8 w-full rounded-lg" />
           <div className="space-y-2">
@@ -134,16 +122,16 @@ function ClassesHubSkeleton() {
       </Card>
       <Card className="min-w-0 flex-1">
         <CardHeader className="border-b">
-          <div className="space-y-2">
-            <Skeleton className="h-6 w-40" />
-            <Skeleton className="h-4 w-48" />
-          </div>
-          <CardAction>
-            <div className="flex gap-2">
-              <Skeleton className="h-7 w-24 rounded-lg" />
-              <Skeleton className="h-7 w-24 rounded-lg" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-6 w-36" />
+              <Skeleton className="h-5 w-16 rounded-full" />
             </div>
-          </CardAction>
+            <div className="flex gap-2">
+              <Skeleton className="h-7 w-20 rounded-lg" />
+              <Skeleton className="h-7 w-20 rounded-lg" />
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex gap-4 border-b pb-2.5">
@@ -285,9 +273,14 @@ export function ClassesHubPage({
   return (
     <div className="space-y-4">
       <PageHeader
-        title="班级与学生"
-        description="管理本课程的教学班级、学生名单与章节开放安排。"
-      />
+        title="班级与教学安排"
+        description="按教学班管理学生名单、密码与进度重置，以及各章节的开放与定时安排。"
+      >
+        <Button type="button" size="sm" onClick={onCreateClass}>
+          <Plus />
+          创建教学班
+        </Button>
+      </PageHeader>
 
       {list.error && !list.data ? (
         <div className="space-y-3">
@@ -326,18 +319,6 @@ export function ClassesHubPage({
           <ErrorNotice message={list.error} />
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
             <Card size="sm" className="w-full shrink-0 lg:sticky lg:top-[84px] lg:w-[280px]">
-              <CardHeader className="border-b">
-                <CardTitle className="flex items-center gap-1.5">
-                  <School className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <span>教学班级</span>
-                </CardTitle>
-                <CardAction>
-                  <Button type="button" size="sm" onClick={onCreateClass}>
-                    <Plus />
-                    创建班级
-                  </Button>
-                </CardAction>
-              </CardHeader>
               <CardContent className="space-y-3">
                 <Tabs value={listFilter} onValueChange={handleFilterTabChange}>
                   <TabsList variant="default" className="w-full" aria-label="班级状态筛选">
@@ -358,7 +339,7 @@ export function ClassesHubPage({
                     {listFilter === "active" && (
                       <Button type="button" variant="outline" size="xs" onClick={onCreateClass}>
                         <Plus />
-                        创建班级
+                        创建教学班
                       </Button>
                     )}
                   </div>
@@ -366,7 +347,7 @@ export function ClassesHubPage({
                   <div
                     role="list"
                     aria-label={listFilter === "archived" ? "已归档班级列表" : "教学中班级列表"}
-                    className="max-h-[calc(100dvh-280px)] space-y-1.5 overflow-y-auto pr-0.5"
+                    className="max-h-[calc(100dvh-260px)] space-y-1.5 overflow-y-auto pr-0.5"
                   >
                     {visibleRooms.map((room) => {
                       const isSelected = selected?.id === room.id;
@@ -376,7 +357,7 @@ export function ClassesHubPage({
                           key={room.id}
                           role="listitem"
                           className={cn(
-                            "flex items-center gap-1 rounded-lg border p-2 transition-colors",
+                            "rounded-lg border transition-colors",
                             isSelected
                               ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20"
                               : "border-transparent hover:border-border hover:bg-muted/50",
@@ -386,88 +367,31 @@ export function ClassesHubPage({
                             type="button"
                             onClick={() => onSelectClassroom(room.id)}
                             aria-current={isSelected ? "true" : undefined}
-                            className="min-w-0 flex-1 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="w-full rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            <span className="block truncate font-medium text-foreground">
-                              {room.name}
-                            </span>
-                            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate font-medium text-foreground">
+                                {room.name}
+                              </span>
                               <Badge
                                 variant={isSelected ? "secondary" : "outline"}
-                                className="h-4.5 px-1.5 font-mono text-[11px] tabular-nums"
+                                className="h-4.5 shrink-0 px-1.5 font-mono text-[11px] tabular-nums"
                               >
                                 {room.student_count} 人
                               </Badge>
-                              {isActive && room.join_code && (
-                                <span className="font-mono text-[11px] text-muted-foreground">
-                                  {room.join_code}
-                                </span>
+                            </div>
+                            <div className="mt-1 text-[11px] text-muted-foreground">
+                              {isActive ? (
+                                room.join_code ? (
+                                  <span className="font-mono">加入码 {room.join_code}</span>
+                                ) : (
+                                  <span>教学中</span>
+                                )
+                              ) : (
+                                <span>已归档（只读）</span>
                               )}
-                            </span>
+                            </div>
                           </button>
-
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            {isActive && room.join_code && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={`复制${room.name}的加入码`}
-                                onClick={() => void copyCode(room.join_code!)}
-                              >
-                                <Copy />
-                              </Button>
-                            )}
-                            <DropdownMenu>
-                              <DropdownMenuTrigger
-                                render={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    aria-label={`管理 ${room.name}`}
-                                  />
-                                }
-                              >
-                                <Ellipsis />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {isActive && (
-                                  <DropdownMenuItem
-                                    onClick={() => setChange({ row: room, action: "rename" })}
-                                  >
-                                    <Pencil />
-                                    改名
-                                  </DropdownMenuItem>
-                                )}
-                                {isActive && (
-                                  <DropdownMenuItem
-                                    onClick={() => setChange({ row: room, action: "archive" })}
-                                  >
-                                    <Archive />
-                                    归档
-                                  </DropdownMenuItem>
-                                )}
-                                {room.status === "archived" && (
-                                  <DropdownMenuItem
-                                    onClick={() => setChange({ row: room, action: "restore" })}
-                                  >
-                                    <ArchiveRestore />
-                                    恢复教学
-                                  </DropdownMenuItem>
-                                )}
-                                {(isAdmin || !room.has_learning_records) && (
-                                  <DropdownMenuItem
-                                    variant="destructive"
-                                    onClick={() => setChange({ row: room, action: "delete" })}
-                                  >
-                                    <Trash2 />
-                                    正式删除
-                                  </DropdownMenuItem>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </div>
                         </div>
                       );
                     })}
@@ -479,47 +403,34 @@ export function ClassesHubPage({
             {selected && (
               <Card className="min-w-0 flex-1">
                 <CardHeader className="border-b">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate text-lg font-bold tracking-tight text-foreground">
-                          {selected.name}
-                        </h2>
-                        <Badge variant={selected.status === "active" ? "success" : "secondary"}>
-                          {selected.status === "active" ? "教学中" : "已归档"}
-                        </Badge>
-                        <Badge variant="outline" className="font-mono tabular-nums">
-                          {selected.student_count} 人
-                        </Badge>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <h2 className="truncate text-lg font-bold tracking-tight text-foreground">
+                        {selected.name}
+                      </h2>
+                      <Badge variant={selected.status === "active" ? "success" : "secondary"}>
+                        {selected.status === "active" ? "教学中" : "已归档 · 只读查阅"}
+                      </Badge>
                       {selected.status === "active" && selected.join_code && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span>加入码</span>
-                          <Badge
-                            variant="outline"
-                            className="select-all font-mono tracking-wider text-foreground"
-                          >
-                            {selected.join_code}
-                          </Badge>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => void copyCode(selected.join_code!)}
-                          >
-                            <Copy />
-                            复制加入码
-                          </Button>
-                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="font-mono"
+                          onClick={() => void copyCode(selected.join_code!)}
+                        >
+                          <Copy />
+                          加入码 {selected.join_code}
+                        </Button>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {selected.status === "active" && (
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
+                          size="xs"
                           disabled={openingTownId !== null}
                           aria-busy={openingTownId === selected.id}
                           onClick={() => void enterTown(selected.id)}
@@ -535,17 +446,68 @@ export function ClassesHubPage({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="xs"
                         onClick={() => onOpenAnalytics(selected.id)}
                       >
                         <ChartNoAxesCombined />
                         学期统计
                       </Button>
+                      {selected.status === "active" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => setChange({ row: selected, action: "rename" })}
+                        >
+                          <Pencil />
+                          改名
+                        </Button>
+                      )}
+                      {selected.status === "active" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => setChange({ row: selected, action: "archive" })}
+                        >
+                          <Archive />
+                          归档班级
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          onClick={() => setChange({ row: selected, action: "restore" })}
+                        >
+                          <ArchiveRestore />
+                          恢复教学
+                        </Button>
+                      )}
+                      {(isAdmin || !selected.has_learning_records) && (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="xs"
+                          onClick={() => setChange({ row: selected, action: "delete" })}
+                        >
+                          <Trash2 />
+                          删除班级
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </CardHeader>
 
                 <CardContent className="space-y-4">
+                  {selected.status === "archived" && (
+                    <Alert variant="warning" role="status">
+                      <Archive className="size-4" aria-hidden="true" />
+                      <AlertDescription className="text-amber-950 dark:text-amber-100">
+                        此班级已归档，当前处于只读模式，可查阅历史学生名单、章节开放记录与成绩报表。
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
                   <Tabs
                     value={activeTab}
                     onValueChange={(value) =>
@@ -553,13 +515,19 @@ export function ClassesHubPage({
                     }
                   >
                     <TabsList variant="line" aria-label="班级详情切换">
-                      <TabsTrigger value="roster">
+                      <TabsTrigger value="roster" className="gap-1.5">
                         <Users aria-hidden="true" />
-                        学生名单
+                        <span>学生名单</span>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 px-1.5 font-mono text-[11px] tabular-nums"
+                        >
+                          {selected.student_count}
+                        </Badge>
                       </TabsTrigger>
-                      <TabsTrigger value="schedule">
+                      <TabsTrigger value="schedule" className="gap-1.5">
                         <CalendarDays aria-hidden="true" />
-                        章节安排
+                        <span>章节安排</span>
                       </TabsTrigger>
                     </TabsList>
 
@@ -569,8 +537,13 @@ export function ClassesHubPage({
                           <Students
                             key={selected.id}
                             classroomId={selected.id}
+                            courseId={courseId}
                             archived={selected.status === "archived"}
                             embedded
+                            onRosterChanged={() => {
+                              list.reload();
+                              onChanged();
+                            }}
                           />
                         </Suspense>
                       )}

@@ -57,6 +57,11 @@ import {
 } from "./activity-assembly-preview-list";
 import { ActivityDraftReviewDialog } from "./activity-draft-review-dialog";
 import { ActivitySwapDialog } from "./activity-swap-dialog";
+import {
+  BatchAiFillPanel,
+  type BatchAiFillPointItem,
+  type BatchAiFillSlotItem,
+} from "./activity-wizard-modal";
 import { AiGenerateDialog } from "./ai-generate-dialog";
 import {
   clearAssemblyDraftStorage,
@@ -199,8 +204,9 @@ export interface ActivityAssemblyTabProps {
   initialChapterId?: number;
   initialCategory?: ActivityAssemblyCategory;
   onJobSubmitted: () => void;
-  onOpenDraftBank: () => void;
+  onOpenDraftBank?: () => void;
   onEditDraftQuestion?: (questionId: string, chapterId: number) => void;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }
 
 export function ActivityAssemblyTab(props: ActivityAssemblyTabProps) {
@@ -213,8 +219,8 @@ function ActivityAssemblyInner({
   initialChapterId,
   initialCategory,
   onJobSubmitted,
-  onOpenDraftBank,
   onEditDraftQuestion,
+  onOpenCoursewarePage,
 }: ActivityAssemblyTabProps) {
   const [initialDraft] = useState(() =>
     loadInitialAssemblyDraft(courseId, initialChapterId, initialCategory),
@@ -273,6 +279,7 @@ function ActivityAssemblyInner({
   const [persistEnabled, setPersistEnabled] = useState(Boolean(initialDraft));
   const [swapTarget, setSwapTarget] = useState<ActivityPreviewQuestion | null>(null);
   const [draftReviewOpen, setDraftReviewOpen] = useState(false);
+  const [batchFillOpen, setBatchFillOpen] = useState(false);
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "preview" | "fill_objective" | "fill_coding" | "save_draft" | "save_publish">("");
   const [error, setError] = useState("");
@@ -416,9 +423,7 @@ function ActivityAssemblyInner({
     return inventory;
   }, [inventory, chapterId, category, effectiveDifficulty]);
 
-  const classId = new URLSearchParams(location.search).get("class");
-  const classParam = classId ? `&class=${encodeURIComponent(classId)}` : "";
-  const activitiesHref = `/teacher/activities?course=${courseId}${classParam}${chapterId ? `&chapter=${chapterId}` : ""}`;
+  const coursewareChapterHref = `/teacher/courseware?course=${courseId}${chapterId ? `&chapter=${chapterId}` : ""}`;
 
   const activeSlots = useMemo(() => visibleSlotsFor(category, splitCoding), [category, splitCoding]);
 
@@ -1049,7 +1054,7 @@ function ActivityAssemblyInner({
       const successTitle = !published
         ? "活动草稿已保存"
         : preview?.ok
-          ? "活动已创建并发布到学习任务"
+          ? "活动已创建并发布到本章任务"
           : mode === "fixed"
             ? `已按现有 ${draftQuestions.length} 题创建并发布活动`
             : goalsReduced
@@ -1144,6 +1149,43 @@ function ActivityAssemblyInner({
               ? "降配并发布活动"
               : "按现有题池发布";
 
+  const batchFillPoints = useMemo<BatchAiFillPointItem[]>(() => {
+    const pts = currentInventory?.points ?? [];
+    const selectedSet = new Set(selectedKpIds);
+    return pts.map((pt) => {
+      const goal = goalsMap[pt.id] ?? { knowledge_point_id: pt.id, total: 2, reserve: 2, by_kind: {} };
+      const byKindSum = Object.values(goal.by_kind).reduce((acc, n) => acc + (n ?? 0), 0);
+      const selected = selectedSet.has(pt.id);
+      const need = selected ? Math.max(goal.total, byKindSum) + (goal.reserve ?? 2) : 0;
+      const previewRow = preview?.mode === "goals"
+        ? preview.goal_rows.find((r) => r.knowledge_point_id === pt.id)
+        : undefined;
+      return {
+        id: pt.id,
+        title: pt.title,
+        available: previewRow?.available_ready ?? pt.ready_total,
+        gap: previewRow ? previewRow.shortage : Math.max(0, need - pt.ready_total),
+        selected,
+      };
+    });
+  }, [currentInventory, selectedKpIds, goalsMap, preview]);
+
+  const batchFillSlots = useMemo<BatchAiFillSlotItem[]>(() => {
+    return activeSlots.map((slot) => {
+      const previewRow = preview?.mode === "fixed"
+        ? preview.slot_rows.find((r) => r.slot === slot)
+        : undefined;
+      const avail = previewRow?.available_ready ?? (slotAvailability.ready[slot] ?? 0);
+      const need = previewRow?.requested ?? Math.max(0, quotas[slot] ?? 0);
+      return {
+        slot,
+        label: SLOT_LABELS[slot] ?? slot,
+        available: avail,
+        gap: previewRow ? previewRow.shortage : Math.max(0, need - avail),
+      };
+    });
+  }, [activeSlots, preview, slotAvailability.ready, quotas]);
+
   if (chaptersLoading) {
     return <TableSkeleton framed={false} rows={4} />;
   }
@@ -1156,7 +1198,7 @@ function ActivityAssemblyInner({
     return (
       <Empty
         title="课程暂无章节"
-        description="请先在「章节与课件」中创建章节并准备题目，再回到此处组装学习活动。"
+        description="请先在「备课与章节」中创建章节并准备题目，再回到此处组装学习活动。"
       />
     );
   }
@@ -1167,39 +1209,6 @@ function ActivityAssemblyInner({
   return (
     <div className="space-y-6">
       <section className="space-y-5" aria-label="活动组卷工作台">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold">快速组装学习活动</h2>
-              <Badge variant="secondary" className="tabular-nums">
-                步骤 {step} / 2
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {step === 1
-                ? "选择章节、活动类型与题量配比"
-                : mode === "fixed"
-                  ? "核对缺口、微调题单顺序并创建活动"
-                  : "核对知识点题库配额并创建活动"}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {currentInventory && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                本章已有{" "}
-                <strong className="font-medium text-foreground">
-                  {currentInventory.existing_activities.length}
-                </strong>{" "}
-                个活动
-              </span>
-            )}
-            <ButtonLink variant="outline" size="sm" href={activitiesHref}>
-              <ExternalLink aria-hidden="true" />
-              前往学习任务
-            </ButtonLink>
-          </div>
-        </header>
-
         <ErrorNotice message={error || inventoryError} />
 
         {createdBanner && (
@@ -1208,12 +1217,12 @@ function ActivityAssemblyInner({
             <div className="col-start-2 flex flex-wrap items-center justify-between gap-3">
               <div className="text-sm">
                 活动「<strong>{createdBanner.title}</strong>」
-                {createdBanner.published ? "已发布到本章学习任务。" : "已保存为草稿。"}
+                {createdBanner.published ? "已发布到本章任务。" : "已保存为草稿。"}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <ButtonLink size="sm" href={activitiesHref}>
+                <ButtonLink size="sm" href={coursewareChapterHref}>
                   <ExternalLink aria-hidden="true" />
-                  前往学习任务查看
+                  前往备课与章节查看
                 </ButtonLink>
                 <Button type="button" size="sm" variant="outline" onClick={resetForNext}>
                   <Plus aria-hidden="true" />
@@ -1228,7 +1237,23 @@ function ActivityAssemblyInner({
           <div className="space-y-4">
             <Card size="sm">
               <CardHeader className="border-b">
-                <CardTitle>基础配置与活动类型</CardTitle>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle>基础配置与活动类型</CardTitle>
+                    <Badge variant="secondary" className="tabular-nums">
+                      步骤 {step} / 2
+                    </Badge>
+                  </div>
+                  {currentInventory && (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      本章已有{" "}
+                      <strong className="font-medium text-foreground">
+                        {currentInventory.existing_activities.length}
+                      </strong>{" "}
+                      个活动
+                    </span>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="space-y-5">
                 {/* Row 1: 目标章节、活动名称、发布选项 */}
@@ -1389,20 +1414,29 @@ function ActivityAssemblyInner({
                     <Button
                       type="button"
                       size="sm"
-                      onClick={() => setAiGenerateOpen(true)}
+                      onClick={() => setBatchFillOpen((v) => !v)}
                     >
                       <Sparkles aria-hidden="true" />
-                      高级 AI 出题（自定义题型与比例）
+                      AI 批量补题
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setAiGenerateOpen(true)}
+                    >
+                      <ExternalLink aria-hidden="true" />
+                      高级 AI 出题
                     </Button>
                     {currentInventory.total_draft > 0 && (
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={onOpenDraftBank}
+                        onClick={() => setDraftReviewOpen(true)}
                       >
                         <ClipboardCheck aria-hidden="true" />
-                        去题库审核草稿（{currentInventory.total_draft}）
+                        审核本章待审草稿（{currentInventory.total_draft}）
                       </Button>
                     )}
                   </div>
@@ -1457,7 +1491,7 @@ function ActivityAssemblyInner({
                       <p className="text-xs text-muted-foreground">
                         本章暂无知识点。
                         {mode === "goals"
-                          ? "知识点练习需要先在「知识图谱」中维护本章知识点，或改用「固定题单」模式。"
+                          ? "知识点练习需要先在「备课与章节」中维护本章知识点，或改用「固定题单」模式。"
                           : "可勾选下方未关联知识点题目直接抽题。"}
                       </p>
                     ) : (
@@ -1563,15 +1597,26 @@ function ActivityAssemblyInner({
                         </label>
                       )}
                       {(!currentInventory || currentInventory.total_ready > 0) && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setAiGenerateOpen(true)}
-                        >
-                          <Sparkles aria-hidden="true" />
-                          高级 AI 出题（自定义题型与比例）
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => setBatchFillOpen((v) => !v)}
+                          >
+                            <Sparkles aria-hidden="true" />
+                            AI 批量补题
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setAiGenerateOpen(true)}
+                          >
+                            <ExternalLink aria-hidden="true" />
+                            高级 AI 出题
+                          </Button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1705,15 +1750,26 @@ function ActivityAssemblyInner({
                         </div>
                       )}
                       {(!currentInventory || currentInventory.total_ready > 0) && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setAiGenerateOpen(true)}
-                        >
-                          <Sparkles aria-hidden="true" />
-                          高级 AI 出题（自定义题型与比例）
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => setBatchFillOpen((v) => !v)}
+                          >
+                            <Sparkles aria-hidden="true" />
+                            AI 批量补题
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setAiGenerateOpen(true)}
+                          >
+                            <ExternalLink aria-hidden="true" />
+                            高级 AI 出题
+                          </Button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1842,6 +1898,22 @@ function ActivityAssemblyInner({
               </Card>
             )}
 
+            {batchFillOpen && chapterId > 0 && (
+              <BatchAiFillPanel
+                courseId={courseId}
+                chapterId={chapterId}
+                category={category}
+                mode={mode}
+                defaultDifficulty={effectiveDifficulty}
+                points={batchFillPoints}
+                slots={batchFillSlots}
+                selectedKpIds={selectedKpIds}
+                onClose={() => setBatchFillOpen(false)}
+                onJobSubmitted={onJobSubmitted}
+                onOpenFullAiDialog={() => setAiGenerateOpen(true)}
+              />
+            )}
+
             <div
               role="region"
               aria-label="活动组卷操作栏"
@@ -1952,16 +2024,6 @@ function ActivityAssemblyInner({
                               <ClipboardCheck aria-hidden="true" />
                               审核本范围待审草稿（{preview.total_draft_available}）
                             </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-muted-foreground"
-                              onClick={onOpenDraftBank}
-                            >
-                              <ExternalLink aria-hidden="true" />
-                              前往智能题库
-                            </Button>
                           </>
                         )}
                         {hasObjectiveAiGap && (
@@ -2001,12 +2063,37 @@ function ActivityAssemblyInner({
                           variant="outline"
                           size="sm"
                           disabled={Boolean(busy)}
-                          onClick={() => setAiGenerateOpen(true)}
+                          onClick={() => setBatchFillOpen((v) => !v)}
                         >
                           <Sparkles aria-hidden="true" />
-                          高级 AI 出题（自定义题型与比例）
+                          AI 批量补题
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={Boolean(busy)}
+                          onClick={() => setAiGenerateOpen(true)}
+                        >
+                          <ExternalLink aria-hidden="true" />
+                          高级 AI 出题
                         </Button>
                       </div>
+                      {batchFillOpen && chapterId > 0 && (
+                        <BatchAiFillPanel
+                          courseId={courseId}
+                          chapterId={chapterId}
+                          category={category}
+                          mode={mode}
+                          defaultDifficulty={effectiveDifficulty}
+                          points={batchFillPoints}
+                          slots={batchFillSlots}
+                          selectedKpIds={selectedKpIds}
+                          onClose={() => setBatchFillOpen(false)}
+                          onJobSubmitted={onJobSubmitted}
+                          onOpenFullAiDialog={() => setAiGenerateOpen(true)}
+                        />
+                      )}
                       {unsupportedShortageLabels.length > 0 && (
                         <p className="text-xs text-muted-foreground">
                           「{unsupportedShortageLabels.join("、")}」不支持 AI 自动补题，请前往「智能题库」手动新增或完善分类。
@@ -2073,6 +2160,22 @@ function ActivityAssemblyInner({
             )}
 
             {/* Step 2 Action Footer (Frozen at bottom) */}
+            {batchFillOpen && chapterId > 0 && (
+              <BatchAiFillPanel
+                courseId={courseId}
+                chapterId={chapterId}
+                category={category}
+                mode={mode}
+                defaultDifficulty={effectiveDifficulty}
+                points={batchFillPoints}
+                slots={batchFillSlots}
+                selectedKpIds={selectedKpIds}
+                onClose={() => setBatchFillOpen(false)}
+                onJobSubmitted={onJobSubmitted}
+                onOpenFullAiDialog={() => setAiGenerateOpen(true)}
+              />
+            )}
+
             <div
               role="region"
               aria-label="活动组卷操作栏"
@@ -2156,6 +2259,7 @@ function ActivityAssemblyInner({
             ? (questionId) => onEditDraftQuestion(questionId, chapterId)
             : undefined
         }
+        onOpenCoursewarePage={onOpenCoursewarePage}
         onOpenChange={setDraftReviewOpen}
       />
 
@@ -2163,6 +2267,7 @@ function ActivityAssemblyInner({
         open={aiGenerateOpen}
         courseId={courseId}
         initialChapterId={chapterId || undefined}
+        initialKnowledgePointIds={selectedKpIds}
         onOpenChange={setAiGenerateOpen}
         onSubmitted={onJobSubmitted}
       />

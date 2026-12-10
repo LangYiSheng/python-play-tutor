@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -9,6 +9,8 @@ import {
   FileText,
   LoaderCircle,
   RefreshCw,
+  ShieldCheck,
+  User,
 } from "lucide-react";
 import {
   ErrorNotice,
@@ -123,12 +125,18 @@ export function GradesPage({
   archived = false,
   onOpenJudge,
   embedded = false,
+  initialExamId,
+  onConsumeInitialExam,
+  onExportReady,
 }: {
   classroomId: number;
   classroomName?: string;
   archived?: boolean;
   onOpenJudge?: () => void;
   embedded?: boolean;
+  initialExamId?: string | null;
+  onConsumeInitialExam?: () => void;
+  onExportReady?: (canExport: boolean) => void;
 }) {
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=true`,
@@ -156,6 +164,18 @@ export function GradesPage({
     () => new Map((d?.activities ?? []).map((a) => [a.id, a])),
     [d],
   );
+
+  useEffect(() => {
+    onExportReady?.(Boolean(d && d.activities.length > 0 && d.students.length > 0));
+  }, [d, onExportReady]);
+
+  useEffect(() => {
+    if (!initialExamId || !d) return;
+    if (d.activities.some((a) => a.id === initialExamId)) {
+      setSelectedExamId(initialExamId);
+    }
+    onConsumeInitialExam?.();
+  }, [initialExamId, d, onConsumeInitialExam]);
 
   const studentStats = useMemo(() => {
     const map = new Map<
@@ -571,13 +591,9 @@ export function GradesPage({
         >
           {headerActions}
         </PageHeader>
-      ) : (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {headerActions}
-        </div>
-      )}
+      ) : null}
 
-      {archived && (
+      {archived && !embedded && (
         <div
           role="status"
           className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
@@ -691,7 +707,8 @@ export function GradesPage({
                   </span>
                   {onOpenJudge && (
                     <Button variant="outline" size="xs" onClick={onOpenJudge}>
-                      前往评测管理
+                      <ShieldCheck />
+                      判题监控
                       <ArrowUpRight data-icon="inline-end" />
                     </Button>
                   )}
@@ -860,9 +877,10 @@ export function GradesPage({
                     <TableCell>
                       <Button
                         variant="link"
-                        className="h-auto p-0 text-left"
+                        className="h-auto gap-1 p-0 text-left"
                         onClick={() => setLearnerId(s.id)}
                       >
+                        <User className="size-3.5 shrink-0" aria-hidden="true" />
                         {s.name} · {s.student_id}
                         {!s.enrolled && "（已离班）"}
                       </Button>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
   BarChart3,
@@ -217,17 +217,19 @@ export function TaskDetailsPage({
   classroomName,
   archived = false,
   embedded = false,
+  onExportReady,
 }: {
   courseId?: number;
   classroomId: number;
   classroomName?: string;
   archived?: boolean;
   embedded?: boolean;
+  onExportReady?: (canExport: boolean) => void;
 }) {
   const report = useResource<ClassroomActivityReport>(
     `/teacher/classrooms/${classroomId}/activity-report?grades=false`,
   );
-  const insights = useCourseInsights(courseId);
+  const insights = useCourseInsights(embedded ? undefined : courseId);
   const [view, setView] = useState<"overview" | "list" | "matrix">("overview");
   const [chartOpen, setChartOpen] = useState(true);
   const [chartMode, setChartMode] = useState<"class" | "compare">("class");
@@ -270,6 +272,10 @@ export function TaskDetailsPage({
     () => (d?.activities ?? []).filter((a) => resolveActivityRole(a) !== "reference"),
     [d],
   );
+
+  useEffect(() => {
+    onExportReady?.(taskActivities.length > 0);
+  }, [onExportReady, taskActivities.length]);
 
   const chapterStarAnalytics = useMemo(
     () =>
@@ -630,19 +636,7 @@ export function TaskDetailsPage({
               刷新
             </Button>
           </PageHeader>
-        ) : (
-          <div className="flex justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={reloadAll}
-              disabled={refreshing}
-            >
-              <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
-              刷新
-            </Button>
-          </div>
-        )}
+        ) : null}
         <ErrorNotice message={report.error || "加载任务点明细失败，请稍后重试。"} />
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" onClick={reloadAll}>
@@ -728,10 +722,10 @@ export function TaskDetailsPage({
         setView(v === "matrix" ? "matrix" : v === "list" ? "list" : "overview");
       }}
     >
-      <TabsList aria-label="明细视图切换">
+      <TabsList variant="default" aria-label="明细视图切换">
         <TabsTrigger value="overview">
           <BarChart3 className="size-3.5" aria-hidden="true" />
-          概览
+          {embedded ? "星级门槛督学" : "概览"}
         </TabsTrigger>
         <TabsTrigger value="list">
           <List className="size-3.5" aria-hidden="true" />
@@ -828,13 +822,12 @@ export function TaskDetailsPage({
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {viewTabs}
-          <div className="flex flex-wrap items-center gap-2">{exportAndRefresh}</div>
         </div>
       )}
 
       <ErrorNotice message={report.error} />
 
-      {archived && (
+      {archived && !embedded && (
         <div
           role="status"
           className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
@@ -849,211 +842,223 @@ export function TaskDetailsPage({
 
       {view === "overview" ? (
         <div className="page-enter space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Card size="sm">
-              <CardHeader>
-                <CardDescription>本班在籍学生</CardDescription>
-                <CardTitle className="font-sans text-xl font-semibold tabular-nums">
-                  {totalStudents} 人
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                已产生学习记录 <strong className="font-mono font-medium text-foreground">{startedStudents}</strong> 人
-              </CardContent>
-            </Card>
+          {!embedded && (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Card size="sm">
+                <CardHeader>
+                  <CardDescription>本班在籍学生</CardDescription>
+                  <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+                    {totalStudents} 人
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  已产生学习记录 <strong className="font-mono font-medium text-foreground">{startedStudents}</strong> 人
+                </CardContent>
+              </Card>
 
-            <Card size="sm">
-              <CardHeader>
-                <CardDescription>章节与任务规模</CardDescription>
-                <CardTitle className="font-sans text-xl font-semibold tabular-nums">
-                  {d.open_chapters !== undefined && d.total_chapters !== undefined
-                    ? `${d.open_chapters} / ${d.total_chapters} 章已开放`
-                    : `${taskActivities.filter((a) => a.opened).length} 项已开放`}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                过程任务 {taskActivities.filter((a) => resolveActivityRole(a) !== "boss").length} 项 · 章节测验{" "}
-                {taskActivities.filter((a) => resolveActivityRole(a) === "boss").length} 项
-              </CardContent>
-            </Card>
+              <Card size="sm">
+                <CardHeader>
+                  <CardDescription>章节与任务规模</CardDescription>
+                  <CardTitle className="font-sans text-xl font-semibold tabular-nums">
+                    {d.open_chapters !== undefined && d.total_chapters !== undefined
+                      ? `${d.open_chapters} / ${d.total_chapters} 章已开放`
+                      : `${taskActivities.filter((a) => a.opened).length} 项已开放`}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  过程任务 {taskActivities.filter((a) => resolveActivityRole(a) !== "boss").length} 项 · 章节测验{" "}
+                  {taskActivities.filter((a) => resolveActivityRole(a) === "boss").length} 项
+                </CardContent>
+              </Card>
 
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>开放必做整体完成率</CardDescription>
-            <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
-              <span>{openReqExpected > 0 ? `${openReqPct}%` : "—"}</span>
-              <span className="text-xs font-normal text-muted-foreground">
-                {openReqExpected > 0
-                  ? `${openReqCompleted}/${openReqExpected} 人次`
-                  : "暂无已开放必做"}
-              </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Progress value={openReqPct} indicatorClassName="bg-(--chart-4)" aria-label="开放必做整体完成率" />
-          </CardContent>
-        </Card>
+              <Card size="sm">
+                <CardHeader>
+                  <CardDescription>开放必做整体完成率</CardDescription>
+                  <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
+                    <span>{openReqExpected > 0 ? `${openReqPct}%` : "—"}</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {openReqExpected > 0
+                        ? `${openReqCompleted}/${openReqExpected} 人次`
+                        : "暂无已开放必做"}
+                    </span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <Progress value={openReqPct} indicatorClassName="bg-(--chart-4)" aria-label="开放必做整体完成率" />
+                </CardContent>
+              </Card>
 
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>学生督学状态</CardDescription>
-            <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
-              <span>{allDoneStudents} 人全通</span>
-              <span className="text-xs font-normal text-muted-foreground">
-                进行中 {inProgressStudents} · 未开始 {notStartedStudents}
-              </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <SegmentedProgress
-              total={totalStudents}
-              aria-label="学生督学三态占比"
-              segments={[
-                { key: "done", label: "全部完成", value: allDoneStudents, colorClassName: "bg-(--chart-4)" },
-                { key: "doing", label: "进行中", value: inProgressStudents, colorClassName: "bg-(--chart-1)" },
-                { key: "idle", label: "未开始", value: notStartedStudents, colorClassName: "bg-muted-foreground/25" },
-              ]}
-            />
-          </CardContent>
-        </Card>
-      </div>
-
-      <ChapterStarsSupervisionCard
-        key={classroomId}
-        analytics={chapterStarAnalytics}
-        totalStudents={totalStudents}
-        onInspectScope={(scope, chapterKey) => {
-          resetFilters();
-          setView("matrix");
-          setStudentScope(scope);
-          setStarChapterKey(chapterKey ?? null);
-          if (chapterKey) {
-            const matched = chapterStarAnalytics.chapters.find((row) => row.key === chapterKey);
-            if (matched) setChapterFilter(matched.chapter);
-          }
-        }}
-      />
-
-      <Collapsible open={chartOpen} onOpenChange={setChartOpen}>
-        <Card size="sm">
-          <CardHeader className={chartOpen ? "border-b" : undefined}>
-            <CardTitle className="flex items-center gap-2">
-              <span>章节流程推进图表</span>
-              {insightsFailed && (
-                <Badge variant="destructive" className="font-normal">
-                  图表加载失败
-                </Badge>
-              )}
-            </CardTitle>
-            <CardDescription>
-              按「必读资料 → 客观练习 → 编程练习 → 单元测验」四阶段展示已开放章节的必做完成率。
-            </CardDescription>
-            <CardAction>
-              <div className="flex flex-wrap items-center gap-2">
-                {!insightsFailed && canCompareClassrooms && chartOpen && (
-                  <Tabs
-                    value={effectiveChartMode}
-                    onValueChange={(v) => setChartMode(v === "compare" ? "compare" : "class")}
-                  >
-                    <TabsList variant="default" aria-label="章节推进图表范围" className="h-7">
-                      <TabsTrigger value="class" className="px-2 text-xs">
-                        本班各章进度
-                      </TabsTrigger>
-                      <TabsTrigger value="compare" className="px-2 text-xs">
-                        全课各班对比
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
-                <CollapsibleTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      aria-label={chartOpen ? "收起章节推进图表" : "展开章节推进图表"}
-                    />
-                  }
-                >
-                  <span>{chartOpen ? "收起图表" : "展开图表"}</span>
-                  <ChevronDown
-                    className={`size-3.5 transition-transform duration-200 motion-reduce:transition-none ${
-                      chartOpen ? "rotate-180" : ""
-                    }`}
+              <Card size="sm">
+                <CardHeader>
+                  <CardDescription>学生督学状态</CardDescription>
+                  <CardTitle className="flex items-baseline gap-2 font-sans text-xl font-semibold tabular-nums">
+                    <span>{allDoneStudents} 人全通</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      进行中 {inProgressStudents} · 未开始 {notStartedStudents}
+                    </span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <SegmentedProgress
+                    total={totalStudents}
+                    aria-label="学生督学三态占比"
+                    segments={[
+                      { key: "done", label: "全部完成", value: allDoneStudents, colorClassName: "bg-(--chart-4)" },
+                      { key: "doing", label: "进行中", value: inProgressStudents, colorClassName: "bg-(--chart-1)" },
+                      { key: "idle", label: "未开始", value: notStartedStudents, colorClassName: "bg-muted-foreground/25" },
+                    ]}
                   />
-                </CollapsibleTrigger>
-              </div>
-            </CardAction>
-          </CardHeader>
-          <CollapsibleContent>
-            <CardContent className="space-y-3 pt-3">
-              {insightsFailed ? (
-                <div className="space-y-3">
-                  <ErrorNotice message={insights.error} />
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3.5 py-2.5 text-xs text-muted-foreground">
-                    <span>章节流程推进与跨班对比数据加载失败，请重试以加载最新图表。</span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={insights.reload}
-                      disabled={insights.loading}
-                    >
-                      <RefreshCw className={insights.loading ? "animate-spin motion-reduce:animate-none" : ""} />
-                      重试
-                    </Button>
-                  </div>
-                </div>
-              ) : effectiveChartMode === "compare" ? (
-                <>
-                  {compareChapterOptions.length > 1 && (
-                    <div className="flex items-center gap-2">
-                      <SelectField
-                        aria-label="对比章节筛选"
-                        title={
-                          compareChapter === "all"
-                            ? "全部已开放章节"
-                            : (() => {
-                                const found = compareChapterOptions.find(
-                                  (ch) => String(ch.id) === compareChapter,
-                                );
-                                return found
-                                  ? `第 ${found.order} 章 · ${found.title}`
-                                  : "对比章节筛选";
-                              })()
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {chapterStarAnalytics.chapters.length > 0 ? (
+            <ChapterStarsSupervisionCard
+              key={classroomId}
+              analytics={chapterStarAnalytics}
+              totalStudents={totalStudents}
+              onInspectScope={(scope, chapterKey) => {
+                resetFilters();
+                setView("matrix");
+                setStudentScope(scope);
+                setStarChapterKey(chapterKey ?? null);
+                if (chapterKey) {
+                  const matched = chapterStarAnalytics.chapters.find((row) => row.key === chapterKey);
+                  if (matched) setChapterFilter(matched.chapter);
+                }
+              }}
+            />
+          ) : embedded ? (
+            <Card>
+              <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                当前班级暂无已开放章节的过程星级数据，可切换至「任务列表」查看全部任务点。
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {!embedded && (
+            <Collapsible open={chartOpen} onOpenChange={setChartOpen}>
+              <Card size="sm">
+                <CardHeader className={chartOpen ? "border-b" : undefined}>
+                  <CardTitle className="flex items-center gap-2">
+                    <span>章节流程推进图表</span>
+                    {insightsFailed && (
+                      <Badge variant="destructive" className="font-normal">
+                        图表加载失败
+                      </Badge>
+                    )}
+                  </CardTitle>
+                  <CardDescription>
+                    按「必读资料 → 客观练习 → 编程练习 → 单元测验」四阶段展示已开放章节的必做完成率。
+                  </CardDescription>
+                  <CardAction>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!insightsFailed && canCompareClassrooms && chartOpen && (
+                        <Tabs
+                          value={effectiveChartMode}
+                          onValueChange={(v) => setChartMode(v === "compare" ? "compare" : "class")}
+                        >
+                          <TabsList variant="default" aria-label="章节推进图表范围" className="h-7">
+                            <TabsTrigger value="class" className="px-2 text-xs">
+                              本班各章进度
+                            </TabsTrigger>
+                            <TabsTrigger value="compare" className="px-2 text-xs">
+                              全课各班对比
+                            </TabsTrigger>
+                          </TabsList>
+                        </Tabs>
+                      )}
+                      <CollapsibleTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            aria-label={chartOpen ? "收起章节推进图表" : "展开章节推进图表"}
+                          />
                         }
-                        value={compareChapter}
-                        onValueChange={setCompareChapter}
-                        className="h-7 max-w-64 text-xs [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
                       >
-                        <option value="all">全部已开放章节</option>
-                        {compareChapterOptions.map((ch) => (
-                          <option key={ch.id} value={String(ch.id)}>
-                            第 {ch.order} 章 · {ch.title}
-                          </option>
-                        ))}
-                      </SelectField>
+                        <span>{chartOpen ? "收起图表" : "展开图表"}</span>
+                        <ChevronDown
+                          className={`size-3.5 transition-transform duration-200 motion-reduce:transition-none ${
+                            chartOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </CollapsibleTrigger>
                     </div>
-                  )}
-                  {compareChartRows.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-muted-foreground">
-                      暂无可对比的在教班级章节推进数据。
-                    </p>
-                  ) : (
-                    <GroupedBarChart config={chapterStageChartConfig} rows={compareChartRows} />
-                  )}
-                </>
-              ) : classChapterChartRows.length === 0 ? (
-                <p className="py-6 text-center text-xs text-muted-foreground">
-                  当前班级尚未开放包含必做任务点的章节，开放章节后将自动呈现四阶段推进图。
-                </p>
-              ) : (
-                <GroupedBarChart config={chapterStageChartConfig} rows={classChapterChartRows} />
-              )}
-            </CardContent>
-          </CollapsibleContent>
-        </Card>
-      </Collapsible>
+                  </CardAction>
+                </CardHeader>
+                <CollapsibleContent>
+                  <CardContent className="space-y-3 pt-3">
+                    {insightsFailed ? (
+                      <div className="space-y-3">
+                        <ErrorNotice message={insights.error} />
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3.5 py-2.5 text-xs text-muted-foreground">
+                          <span>章节流程推进与跨班对比数据加载失败，请重试以加载最新图表。</span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={insights.reload}
+                            disabled={insights.loading}
+                          >
+                            <RefreshCw className={insights.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+                            重试
+                          </Button>
+                        </div>
+                      </div>
+                    ) : effectiveChartMode === "compare" ? (
+                      <>
+                        {compareChapterOptions.length > 1 && (
+                          <div className="flex items-center gap-2">
+                            <SelectField
+                              aria-label="对比章节筛选"
+                              title={
+                                compareChapter === "all"
+                                  ? "全部已开放章节"
+                                  : (() => {
+                                      const found = compareChapterOptions.find(
+                                        (ch) => String(ch.id) === compareChapter,
+                                      );
+                                      return found
+                                        ? `第 ${found.order} 章 · ${found.title}`
+                                        : "对比章节筛选";
+                                    })()
+                              }
+                              value={compareChapter}
+                              onValueChange={setCompareChapter}
+                              className="h-7 max-w-64 text-xs [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate"
+                            >
+                              <option value="all">全部已开放章节</option>
+                              {compareChapterOptions.map((ch) => (
+                                <option key={ch.id} value={String(ch.id)}>
+                                  第 {ch.order} 章 · {ch.title}
+                                </option>
+                              ))}
+                            </SelectField>
+                          </div>
+                        )}
+                        {compareChartRows.length === 0 ? (
+                          <p className="py-6 text-center text-xs text-muted-foreground">
+                            暂无可对比的在教班级章节推进数据。
+                          </p>
+                        ) : (
+                          <GroupedBarChart config={chapterStageChartConfig} rows={compareChartRows} />
+                        )}
+                      </>
+                    ) : classChapterChartRows.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-muted-foreground">
+                        当前班级尚未开放包含必做任务点的章节，开放章节后将自动呈现四阶段推进图。
+                      </p>
+                    ) : (
+                      <GroupedBarChart config={chapterStageChartConfig} rows={classChapterChartRows} />
+                    )}
+                  </CardContent>
+                </CollapsibleContent>
+              </Card>
+            </Collapsible>
+          )}
         </div>
       ) : (
         <>

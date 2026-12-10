@@ -186,8 +186,14 @@ describe("learning analytics pages", () => {
     await user.click(screen.getByRole("button", { name: "查看全部 AI 助教统计" }));
     expect(onNavigate).toHaveBeenCalledWith("assistant-stats", undefined);
 
-    await user.click(screen.getByRole("button", { name: /前往任务点明细图表/ }));
+    await user.click(screen.getByRole("button", { name: "查看活跃学生任务点明细" }));
     expect(onNavigate).toHaveBeenCalledWith("details", 11);
+
+    await user.click(screen.getByRole("button", { name: /第一单元测验/ }));
+    expect(onNavigate).toHaveBeenCalledWith("grades", 11);
+
+    await user.click(screen.getByRole("button", { name: /二进制进位计算/ }));
+    expect(onNavigate).toHaveBeenCalledWith("mistakes", undefined);
   });
 
   it("renders chapter stage progression chart in TaskDetailsPage and supports cross-class comparison tabs", async () => {

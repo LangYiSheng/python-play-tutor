@@ -1,20 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ChevronUp,
   LoaderCircle,
   Pencil,
   RefreshCw,
+  Search,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { Empty, ErrorNotice } from "@/components/common";
+import { ContentDeleteDialog } from "@/components/content-delete-dialog";
 import { QuestionUsageBadges } from "@/components/question-usage-badges";
+import { SelectField } from "@/components/select-field";
 import { DialogSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -27,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { codingTypeLabels, kinds, type CodingType } from "@/features/questions/types";
 import { api, errorMessage, scoped } from "@/lib/api";
@@ -51,12 +59,15 @@ export interface ActivityDraftReviewDialogProps {
   includeUntagged: boolean;
   onApproved: () => void;
   onEditQuestion?: (questionId: string) => void;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
   onOpenChange: (open: boolean) => void;
 }
 
 type DraftPreviewItem = ActivityPreviewQuestion & {
   source_type?: string | null;
 };
+
+const DRAFT_PAGE_SIZES = [5, 10, 20] as const;
 
 function unwrapAnswerValue(raw: unknown): unknown {
   return raw && typeof raw === "object" && !Array.isArray(raw) && "value" in raw
@@ -114,14 +125,30 @@ function extractCorrectOptionSet(options: string[], rawAnswer: unknown): Set<num
   return matched;
 }
 
-function DraftQuestionDetail({
+function readSourcePageRef(source?: Record<string, unknown> | null): {
+  materialId: number | null;
+  pageNo: number | null;
+} {
+  if (!source || typeof source !== "object") return { materialId: null, pageNo: null };
+  const rawMat = source.material_id;
+  const rawPage = source.page_no;
+  const materialId =
+    typeof rawMat === "number" && Number.isSafeInteger(rawMat) && rawMat > 0 ? rawMat : null;
+  const pageNo =
+    typeof rawPage === "number" && Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : null;
+  return { materialId, pageNo };
+}
+
+export function DraftQuestionDetail({
   courseId,
   questionId,
-  hasAiBadgeInHeader,
+  hasAiBadgeInHeader = false,
+  onOpenCoursewarePage,
 }: {
   courseId: number;
   questionId: string;
-  hasAiBadgeInHeader: boolean;
+  hasAiBadgeInHeader?: boolean;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
   const detail = useResource<Question>(
     scoped(`/teacher/questions/${encodeURIComponent(questionId)}`, courseId),
@@ -132,10 +159,19 @@ function DraftQuestionDetail({
   const referenceSolution = q && q.kind === "python" ? readReferenceSolution(q.answer) : "";
   const explanation =
     q && typeof q.source?.explanation === "string" ? q.source.explanation.trim() : "";
+  const { materialId, pageNo } = readSourcePageRef(q?.source);
   const correctIndices = useMemo(
     () => (q?.options?.length ? extractCorrectOptionSet(q.options, q.answer) : new Set<number>()),
     [q],
   );
+
+  function openCoursewareRef(matId: number, pNo: number) {
+    if (onOpenCoursewarePage) {
+      onOpenCoursewarePage(matId, pNo);
+    } else {
+      window.location.assign(`/teacher/courseware?course=${courseId}&material=${matId}&page=${pNo}`);
+    }
+  }
 
   return (
     <div className="space-y-2.5 text-sm">
@@ -148,12 +184,31 @@ function DraftQuestionDetail({
       <ErrorNotice message={detail.error} />
       {q && (
         <>
-          {!hasAiBadgeInHeader && q.source_type === "ai_generated" && (
-            <Badge variant="info">
-              <Sparkles aria-hidden="true" />
-              AI 生成
-            </Badge>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!hasAiBadgeInHeader && q.source_type === "ai_generated" && (
+              <Badge variant="info">
+                <Sparkles aria-hidden="true" />
+                AI 生成
+              </Badge>
+            )}
+            {materialId && pageNo ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-5 px-2 text-[11px]"
+                onClick={() => openCoursewareRef(materialId, pageNo)}
+              >
+                <BookOpen className="size-3" aria-hidden="true" />
+                参考页 P{pageNo}
+              </Button>
+            ) : pageNo ? (
+              <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                <BookOpen className="size-3" aria-hidden="true" />
+                参考页 P{pageNo}
+              </Badge>
+            ) : null}
+          </div>
           <p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
             {q.prompt}
           </p>
@@ -248,7 +303,9 @@ function DraftReviewRow({
   onToggleExpand,
   onToggleSelect,
   onApprove,
+  onDelete,
   onEdit,
+  onOpenCoursewarePage,
 }: {
   courseId: number;
   chapterId: number;
@@ -260,7 +317,9 @@ function DraftReviewRow({
   onToggleExpand: () => void;
   onToggleSelect: (checked: boolean) => void;
   onApprove: () => void;
+  onDelete: () => void;
   onEdit?: () => void;
+  onOpenCoursewarePage?: (materialId: number, pageNo?: number | null) => void;
 }) {
   const canApprove = item.can_approve !== false;
   const isInteractive = item.kind === "interactive";
@@ -347,7 +406,7 @@ function DraftReviewRow({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <Button
             type="button"
             size="xs"
@@ -407,6 +466,20 @@ function DraftReviewRow({
               需管理员审核
             </Badge>
           )}
+          {canApprove && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              aria-label={`删除草稿 ${item.title}`}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={onDelete}
+            >
+              <Trash2 aria-hidden="true" />
+              删除草稿
+            </Button>
+          )}
         </div>
       </div>
 
@@ -416,6 +489,7 @@ function DraftReviewRow({
             courseId={courseId}
             questionId={item.id}
             hasAiBadgeInHeader={isAiGenerated}
+            onOpenCoursewarePage={onOpenCoursewarePage}
           />
         </div>
       )}
@@ -423,25 +497,39 @@ function DraftReviewRow({
   );
 }
 
-function DraftReviewBody({
+export function ActivityDraftReviewPanel({
   courseId,
   chapterId,
   category,
   difficulty,
   knowledgePointIds,
   includeUntagged,
+  reloadSignal = 0,
   onApproved,
   onEditQuestion,
+  onOpenCoursewarePage,
   onBusyChange,
   onClose,
+  toolbarExtra,
+  belowToolbar,
+  embedded = false,
 }: Omit<ActivityDraftReviewDialogProps, "open" | "onOpenChange"> & {
-  onBusyChange: (busy: boolean) => void;
-  onClose: () => void;
+  reloadSignal?: number;
+  onBusyChange?: (busy: boolean) => void;
+  onClose?: () => void;
+  toolbarExtra?: ReactNode;
+  belowToolbar?: ReactNode;
+  embedded?: boolean;
 }) {
   const [items, setItems] = useState<DraftPreviewItem[]>([]);
   const [total, setTotal] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState<string>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(5);
+  const [deletingItem, setDeletingItem] = useState<DraftPreviewItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -465,13 +553,13 @@ function DraftReviewBody({
       busyRef.current = false;
       approveAbortRef.current?.abort();
       approveAbortRef.current = null;
-      onBusyChange(false);
+      onBusyChange?.(false);
     };
   }, [onBusyChange]);
 
   useEffect(() => {
-    onBusyChange(Boolean(approvingId || batchApproving));
-  }, [approvingId, batchApproving, onBusyChange]);
+    onBusyChange?.(Boolean(approvingId || batchApproving || deletingItem));
+  }, [approvingId, batchApproving, deletingItem, onBusyChange]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -495,6 +583,7 @@ function DraftReviewBody({
         setTotal(res.total);
         setSelectedIds([]);
         setExpandedIds(new Set());
+        setPage(1);
         setLoading(false);
       })
       .catch((cause) => {
@@ -503,22 +592,54 @@ function DraftReviewBody({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [courseId, chapterId, category, difficulty, includeUntagged, stableKpIds, reloadTick]);
+  }, [courseId, chapterId, category, difficulty, includeUntagged, stableKpIds, reloadTick, reloadSignal]);
 
   const busy = Boolean(approvingId || batchApproving);
+  const trimmedSearch = search.trim().toLowerCase();
+  const filteredItems = useMemo(
+    () =>
+      items.filter((item) => {
+        if (kindFilter !== "all" && item.kind !== kindFilter) return false;
+        if (!trimmedSearch) return true;
+        return [item.title, item.prompt_preview, ...item.knowledge_point_titles]
+          .join(" ")
+          .toLowerCase()
+          .includes(trimmedSearch);
+      }),
+    [items, kindFilter, trimmedSearch],
+  );
+
+  const availableKinds = useMemo(() => {
+    const present = new Set(items.map((item) => item.kind));
+    return (Object.keys(kinds) as QuestionKind[]).filter((k) => present.has(k));
+  }, [items]);
+
+  const totalFiltered = filteredItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pageItems = useMemo(
+    () => filteredItems.slice(pageStart, pageStart + pageSize),
+    [filteredItems, pageStart, pageSize],
+  );
+
   const approvableItems = useMemo(
-    () => items.filter((item) => item.can_approve !== false && item.kind !== "interactive"),
-    [items],
+    () => filteredItems.filter((item) => item.can_approve !== false && item.kind !== "interactive"),
+    [filteredItems],
   );
   const interactiveDraftCount = useMemo(
-    () => items.filter((item) => item.can_approve !== false && item.kind === "interactive").length,
-    [items],
+    () => filteredItems.filter((item) => item.can_approve !== false && item.kind === "interactive").length,
+    [filteredItems],
   );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedApprovable = useMemo(
+    () => approvableItems.filter((item) => selectedSet.has(item.id)),
+    [approvableItems, selectedSet],
+  );
   const allSelected =
     approvableItems.length > 0 && approvableItems.every((item) => selectedSet.has(item.id));
-  const someSelected = selectedIds.length > 0 && !allSelected;
-  const allExpanded = items.length > 0 && items.every((item) => expandedIds.has(item.id));
+  const someSelected = selectedApprovable.length > 0 && !allSelected;
+  const allExpanded = pageItems.length > 0 && pageItems.every((item) => expandedIds.has(item.id));
 
   function toggleOne(id: string, checked: boolean) {
     setSelectedIds((prev) => {
@@ -541,7 +662,15 @@ function DraftReviewBody({
   }
 
   function toggleExpandAll() {
-    setExpandedIds(allExpanded ? new Set() : new Set(items.map((item) => item.id)));
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (allExpanded) {
+        for (const item of pageItems) next.delete(item.id);
+      } else {
+        for (const item of pageItems) next.add(item.id);
+      }
+      return next;
+    });
   }
 
   async function approveOne(item: DraftPreviewItem) {
@@ -625,7 +754,7 @@ function DraftReviewBody({
         toast.add({
           title: `已批量通过审核 ${succeededIds.length} 道题目`,
           description:
-            interactiveDraftCount > 0 && selectedIds.length === 0
+            interactiveDraftCount > 0 && selectedApprovable.length === 0
               ? `另有 ${interactiveDraftCount} 道需在编辑器中试答校验后通过`
               : undefined,
           type: "success",
@@ -644,88 +773,128 @@ function DraftReviewBody({
     }
   }
 
+  function handleDraftDeleted(deleted: DraftPreviewItem) {
+    setItems((prev) => prev.filter((row) => row.id !== deleted.id));
+    setSelectedIds((prev) => prev.filter((id) => id !== deleted.id));
+    setExpandedIds((prev) => {
+      if (!prev.has(deleted.id)) return prev;
+      const next = new Set(prev);
+      next.delete(deleted.id);
+      return next;
+    });
+    setTotal((prev) => Math.max(0, prev - 1));
+    setDeletingItem(null);
+    toast.add({ title: `已删除草稿：${deleted.title.slice(0, 24)}`, type: "success" });
+    onApproved();
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <ErrorNotice message={error} />
       {loading ? (
         <DialogSkeleton rows={3} />
       ) : items.length === 0 ? (
-        approvedCount > 0 && total === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-8 text-center dark:border-emerald-900/60 dark:bg-emerald-950/20">
-            <CheckCircle2 className="size-8 text-emerald-600" aria-hidden="true" />
-            <p className="text-sm font-medium text-emerald-950 dark:text-emerald-100">
-              本范围待审草稿已全部审核通过
-            </p>
-            <p className="text-xs text-muted-foreground">
-              本次共通过 {approvedCount} 道题目，活动组卷检测结果已自动刷新。
-            </p>
-            <Button type="button" size="sm" onClick={onClose}>
-              <ArrowLeft aria-hidden="true" />
-              返回活动组卷
-            </Button>
-          </div>
-        ) : approvedCount > 0 && total > 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-lg border bg-muted/20 p-8 text-center">
-            <p className="text-sm font-medium">
-              本批待审草稿已处理完毕，范围内还有 {total} 道待审草稿
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setReloadTick((n) => n + 1)}
-              >
-                <RefreshCw aria-hidden="true" />
-                加载下一批待审草稿
-              </Button>
-              <Button type="button" size="sm" onClick={onClose}>
-                <ArrowLeft aria-hidden="true" />
-                返回活动组卷
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <Empty title="当前范围暂无待审草稿" />
-        )
-      ) : (
         <>
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-sm">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-2">
-                <Checkbox
-                  aria-label="全选本批"
-                  checked={allSelected}
-                  indeterminate={someSelected}
-                  disabled={busy || approvableItems.length === 0}
-                  onCheckedChange={(checked: boolean) => toggleAll(checked)}
-                />
-                <span>全选本批（{approvableItems.length}）</span>
-              </label>
-              {total > items.length && (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">
-                    当前显示 {items.length} 道（单批最多 100 道），共 {total} 道
-                  </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setReloadTick((n) => n + 1)}
-                  >
-                    <RefreshCw aria-hidden="true" />
-                    加载更多
-                  </Button>
-                </div>
+          {belowToolbar}
+          {approvedCount > 0 && total === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-8 text-center dark:border-emerald-900/60 dark:bg-emerald-950/20">
+              <CheckCircle2 className="size-8 text-emerald-600" aria-hidden="true" />
+              <p className="text-sm font-medium text-emerald-950 dark:text-emerald-100">
+                本范围待审草稿已全部审核通过
+              </p>
+              <p className="text-xs text-muted-foreground">
+                本次共通过 {approvedCount} 道题目，活动组卷检测结果已自动刷新。
+              </p>
+              {!embedded && onClose && (
+                <Button type="button" size="sm" onClick={onClose}>
+                  <ArrowLeft aria-hidden="true" />
+                  返回活动组卷
+                </Button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+          ) : approvedCount > 0 && total > 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border bg-muted/20 p-8 text-center">
+              <p className="text-sm font-medium">
+                本批待审草稿已处理完毕，范围内还有 {total} 道待审草稿
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setReloadTick((n) => n + 1)}
+                >
+                  <RefreshCw aria-hidden="true" />
+                  加载下一批待审草稿
+                </Button>
+                {!embedded && onClose && (
+                  <Button type="button" size="sm" onClick={onClose}>
+                    <ArrowLeft aria-hidden="true" />
+                    返回活动组卷
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <Empty
+              title="当前范围暂无待审草稿"
+              description={embedded ? "可返回「规则与配额」或点击上方「AI 批量补题」生成新题目。" : undefined}
+            >
+              {toolbarExtra}
+            </Empty>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-sm">
+            <div className="relative min-w-44 flex-1">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                aria-label="搜索待审题目"
+                placeholder="搜索待审题名或题干…"
+                className="h-8 bg-background pl-8 text-xs"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <SelectField
+              aria-label="按题型筛选待审草稿"
+              className="h-8 w-32 bg-background text-xs"
+              value={kindFilter}
+              onValueChange={(value) => {
+                setKindFilter(value);
+                setPage(1);
+              }}
+            >
+              <option value="all">全部题型</option>
+              {(availableKinds.length > 0 ? availableKinds : (Object.keys(kinds) as QuestionKind[])).map((k) => (
+                <option key={k} value={k}>
+                  {kinds[k]}
+                </option>
+              ))}
+            </SelectField>
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox
+                aria-label="全选本批"
+                checked={allSelected}
+                indeterminate={someSelected}
+                disabled={busy || approvableItems.length === 0}
+                onCheckedChange={(checked: boolean) => toggleAll(checked)}
+              />
+              <span>全选本批（{approvableItems.length}）</span>
+            </label>
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 variant="outline"
-                disabled={busy}
+                disabled={busy || pageItems.length === 0}
                 onClick={toggleExpandAll}
               >
                 {allExpanded ? (
@@ -735,27 +904,25 @@ function DraftReviewBody({
                 )}
                 {allExpanded ? "全部收起" : "全部展开"}
               </Button>
-              {selectedIds.length > 0 ? (
+              {selectedApprovable.length > 0 ? (
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   disabled={busy}
                   className="bg-emerald-600 text-white hover:bg-emerald-700"
-                  onClick={() =>
-                    void batchApprove(approvableItems.filter((item) => selectedSet.has(item.id)))
-                  }
+                  onClick={() => void batchApprove(selectedApprovable)}
                 >
                   {batchApproving ? (
                     <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   ) : (
                     <CheckCheck aria-hidden="true" />
                   )}
-                  {batchApproving ? "正在通过…" : `批量通过所选（${selectedIds.length}）`}
+                  {batchApproving ? "正在通过…" : `批量通过所选（${selectedApprovable.length}）`}
                 </Button>
               ) : (
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   disabled={approvableItems.length === 0 || busy}
                   className="bg-emerald-600 text-white hover:bg-emerald-700"
                   onClick={() => void batchApprove(approvableItems)}
@@ -768,43 +935,115 @@ function DraftReviewBody({
                   {batchApproving ? "正在通过…" : "批量全部通过"}
                 </Button>
               )}
+              {toolbarExtra}
             </div>
           </div>
 
-          <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-            {items.map((item) => (
-              <DraftReviewRow
-                key={item.id}
-                courseId={courseId}
-                chapterId={chapterId}
-                item={item}
-                expanded={expandedIds.has(item.id)}
-                selected={selectedSet.has(item.id)}
-                busy={busy}
-                approving={approvingId === item.id}
-                onToggleExpand={() => toggleExpand(item.id)}
-                onToggleSelect={(checked) => toggleOne(item.id, checked)}
-                onApprove={() => void approveOne(item)}
-                onEdit={
-                  onEditQuestion
-                    ? () => {
-                        onClose();
-                        onEditQuestion(item.id);
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </ul>
+          {belowToolbar}
+
+          {pageItems.length === 0 ? (
+            <Empty title="没有匹配的待审草稿" description="请调整搜索关键词或题型筛选条件。" />
+          ) : (
+            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {pageItems.map((item) => (
+                <DraftReviewRow
+                  key={item.id}
+                  courseId={courseId}
+                  chapterId={chapterId}
+                  item={item}
+                  expanded={expandedIds.has(item.id)}
+                  selected={selectedSet.has(item.id)}
+                  busy={busy}
+                  approving={approvingId === item.id}
+                  onToggleExpand={() => toggleExpand(item.id)}
+                  onToggleSelect={(checked) => toggleOne(item.id, checked)}
+                  onApprove={() => void approveOne(item)}
+                  onDelete={() => setDeletingItem(item)}
+                  onOpenCoursewarePage={onOpenCoursewarePage}
+                  onEdit={
+                    onEditQuestion
+                      ? () => {
+                          onClose?.();
+                          onEditQuestion(item.id);
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </ul>
+          )}
+
+          {totalFiltered > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/15 px-3 py-1.5 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                显示第 {pageStart + 1}–{Math.min(pageStart + pageSize, totalFiltered)} 条，共 {totalFiltered} 条
+                {total > items.length ? `（已载入最新 ${items.length} / ${total} 条，审完后自动载入下一批）` : ""}
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span>每页</span>
+                  <SelectField
+                    aria-label="每页条数"
+                    className="h-7 w-16 bg-background text-xs"
+                    value={String(pageSize)}
+                    onValueChange={(val) => {
+                      setPageSize(Number(val));
+                      setPage(1);
+                    }}
+                  >
+                    {DRAFT_PAGE_SIZES.map((s) => (
+                      <option key={s} value={String(s)}>
+                        {s}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <span>条</span>
+                </div>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="上一页"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                </Button>
+                <span className="tabular-nums text-foreground">
+                  {safePage} / {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="下一页"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  <ChevronRight aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       )}
-      {!(items.length === 0 && approvedCount > 0 && total === 0) && (
+
+      {!embedded && onClose && !(items.length === 0 && approvedCount > 0 && total === 0) && (
         <DialogFooter className="shrink-0">
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             <ArrowLeft aria-hidden="true" />
             返回活动组卷
           </Button>
         </DialogFooter>
+      )}
+
+      {deletingItem && (
+        <ContentDeleteDialog
+          courseId={courseId}
+          targets={[{ kind: "question", id: deletingItem.id }]}
+          onClose={() => setDeletingItem(null)}
+          onDone={() => handleDraftDeleted(deletingItem)}
+        />
       )}
     </div>
   );
@@ -829,7 +1068,7 @@ export function ActivityDraftReviewDialog(props: ActivityDraftReviewDialogProps)
           </DialogDescription>
         </DialogHeader>
         {open && (
-          <DraftReviewBody
+          <ActivityDraftReviewPanel
             courseId={props.courseId}
             chapterId={props.chapterId}
             category={props.category}
@@ -838,6 +1077,7 @@ export function ActivityDraftReviewDialog(props: ActivityDraftReviewDialogProps)
             includeUntagged={props.includeUntagged}
             onApproved={props.onApproved}
             onEditQuestion={props.onEditQuestion}
+            onOpenCoursewarePage={props.onOpenCoursewarePage}
             onBusyChange={setBusy}
             onClose={() => {
               if (!busy) onOpenChange(false);
