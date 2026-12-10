@@ -410,6 +410,30 @@ function studioInitialView(page: Page): ChapterStudioView {
   return "chapter";
 }
 
+function suspenseScopeKey(
+  page: Page,
+  courseId: number,
+  classroomId: number | null,
+): string {
+  if (isStudioRoute(page)) return `course:${courseId}:studio`;
+  if (isClassesRoute(page)) return `course:${courseId}:classes`;
+  if (isAnalyticsHubRoute(page)) return `course:${courseId}:analytics`;
+  if (
+    page === "global-courses" ||
+    page === "global-classes" ||
+    page === "global-packages"
+  ) {
+    return "admin:courses";
+  }
+  if (page === "teachers" || page === "accounts") {
+    return "admin:accounts";
+  }
+  if (page === "global-synthesis" || page === "global-judge") {
+    return "admin:ops";
+  }
+  return `${courseId}:${classroomId ?? ""}:${page}`;
+}
+
 function Workbench() {
   const [user, setUser] = useState<User | null>(null),
     [classes, setClasses] = useState<Classroom[] | null>(null),
@@ -2062,7 +2086,7 @@ function Workbench() {
                 onBackToCourses={() => navigate("courses")}
               >
                 <Suspense
-                  key={`${user.id}:${classPage ? classroomId : courseId}:${page}`}
+                  key={`${user.id}:${suspenseScopeKey(page, courseId, classroomId)}`}
                   fallback={pageFallback(page)}
                 >
                   <TablePreferences>

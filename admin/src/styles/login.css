@@ -13,6 +13,11 @@
 }
 .login-intro .brand {
   font-size: 21px;
+  color: #f8f8ef;
+  padding: 0;
+}
+.login-intro .brand:hover {
+  background: transparent;
 }
 .login-brand-icon {
   display: block;

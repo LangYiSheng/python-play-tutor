@@ -194,9 +194,14 @@
 
 .sidebar-collapsed .sidebar .nav-text,
 .sidebar-collapsed .sidebar .nav-badge {
-  opacity: 0;
-  width: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
   overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -210,8 +215,10 @@
 .sidebar-collapsed .sidebar nav a,
 .sidebar-collapsed .sidebar-footer button,
 .sidebar-collapsed .sidebar-footer a {
+  position: relative;
   justify-content: center;
-  padding-inline: 8px;
+  gap: 0;
+  padding-inline: 0;
 }
 
 .workspace {

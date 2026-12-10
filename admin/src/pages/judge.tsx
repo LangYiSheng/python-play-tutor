@@ -129,7 +129,9 @@ type JudgeProps = {
   classroomId?: number;
   canManage: boolean;
   embedded?: boolean;
+  refreshToken?: number;
   onStatusChange?: (status: { paused: boolean; attentionCount: number }) => void;
+  onLiveStatusChange?: (status: { updatedAt: string; refreshing: boolean }) => void;
 };
 
 export function Judge(props: JudgeProps) {
@@ -137,7 +139,14 @@ export function Judge(props: JudgeProps) {
   return <JudgePage key={props.classroomId ?? "global"} {...props} canManage={props.canManage && props.classroomId === undefined} />;
 }
 
-function JudgePage({ classroomId, canManage, embedded = false, onStatusChange }: JudgeProps) {
+function JudgePage({
+  classroomId,
+  canManage,
+  embedded = false,
+  refreshToken = 0,
+  onStatusChange,
+  onLiveStatusChange,
+}: JudgeProps) {
   const [moreFilters, setMoreFilters] = useState(false);
   const [draftDates, setDraftDates] = useState<JudgeDates>(() => recentJudgeDates(7));
   const [dateQuery, setDateQuery] = useState(() => judgeDateQuery(recentJudgeDates(7)));
@@ -222,6 +231,17 @@ function JudgePage({ classroomId, canManage, embedded = false, onStatusChange }:
 
   const updatedAt = service.updatedAt || submissions.updatedAt;
   const isRefreshing = (service.refreshing || submissions.refreshing) && Boolean(state || submissions.data);
+  const lastRefreshToken = useRef(refreshToken);
+  useEffect(() => {
+    if (refreshToken !== lastRefreshToken.current) {
+      lastRefreshToken.current = refreshToken;
+      service.reload();
+      submissions.reload();
+    }
+  }, [refreshToken, service, submissions]);
+  useEffect(() => {
+    onLiveStatusChange?.({ updatedAt, refreshing: isRefreshing });
+  }, [onLiveStatusChange, updatedAt, isRefreshing]);
   const unknownCount = state?.counts.submission_unknown ?? 0;
   const infraCount = state?.counts.infrastructure_error ?? 0;
   const issueTotal = unknownCount + infraCount;

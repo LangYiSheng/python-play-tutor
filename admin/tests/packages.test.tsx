@@ -118,3 +118,67 @@ it("lists all packages including other teachers' exports in adminMode", async ()
   expect(screen.getByText("系统预置课")).toBeVisible();
   expect(screen.getByText("预置")).toBeVisible();
 });
+
+it("lets admin confirm and clean up unavailable exchange directories and refreshes the catalog", async () => {
+  let unavailable = 2;
+  let fail = true;
+  const cleanups: { url: string; method?: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/cleanup-unavailable")) {
+      cleanups.push({ url, method: init?.method });
+      if (fail) {
+        return new Response(JSON.stringify({ detail: "无法读取课程交换目录" }), { status: 422 });
+      }
+      unavailable = 0;
+      return new Response(JSON.stringify({ removed: 2, directories: ["bad-1", "bad-2"], failed: 0 }));
+    }
+    return new Response(JSON.stringify({
+      items: [
+        { key: "preset", mine: false, shared: true, protected: true, name: "系统预置课", directory: "supplied-1", chapter_count: 7, question_count: 48, can_delete: false },
+      ],
+      unavailable,
+    }));
+  }));
+  const user = userEvent.setup();
+  render(<Packages adminMode courses={[]} onCreated={() => {}} />);
+
+  expect(await screen.findByText("另有 2 个交换区目录未通过格式或清单校验，暂不可用。")).toBeVisible();
+  const trigger = screen.getByRole("button", { name: "清理无效目录" });
+  expect(trigger).toBeVisible();
+
+  await user.click(trigger);
+  expect(await screen.findByRole("dialog", { name: "清理无效交换区目录" })).toBeVisible();
+  expect(screen.getByText("仅删除交换区中未通过格式/清单校验的无效目录，不会影响可用课程包与已导入课程。")).toBeVisible();
+  expect(cleanups).toHaveLength(0);
+
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(cleanups).toHaveLength(0);
+
+  await user.click(screen.getByRole("button", { name: "清理无效目录" }));
+  await user.click(screen.getByRole("button", { name: "确认清理" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法读取课程交换目录");
+  expect(screen.getByRole("dialog", { name: "清理无效交换区目录" })).toBeVisible();
+
+  fail = false;
+  await user.click(screen.getByRole("button", { name: "确认清理" }));
+  expect(await screen.findByText("已清理 2 个无效交换区目录")).toBeVisible();
+  expect(cleanups).toEqual([
+    { url: "/api/teacher/course/packages/cleanup-unavailable", method: "POST" },
+    { url: "/api/teacher/course/packages/cleanup-unavailable", method: "POST" },
+  ]);
+  expect(screen.queryByRole("button", { name: "清理无效目录" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/未通过格式或清单校验/)).not.toBeInTheDocument();
+});
+
+it("does not show the unavailable cleanup button in regular teacher mode", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    items: [
+      { key: "preset", mine: false, shared: true, protected: true, name: "系统预置课", directory: "supplied-1", chapter_count: 7, question_count: 48, can_delete: false },
+    ],
+    unavailable: 2,
+  }))));
+  render(<Packages courses={[{ id: 31, name: "目标课" }]} onCreated={() => {}} />);
+
+  expect(await screen.findByText("有 2 份课程包暂不可用。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "清理无效目录" })).not.toBeInTheDocument();
+});

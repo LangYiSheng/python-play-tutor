@@ -60,6 +60,7 @@ function ActivityRow({
   children: ReactNode;
 }) {
   const drag = useSortable({ id: item.id, disabled: disabled || !sortable });
+  const isCustomRow = Boolean(rowClassName);
   return (
     <li
       ref={drag.setNodeRef}
@@ -68,7 +69,10 @@ function ActivityRow({
         transition: drag.transition,
       }}
       data-dragging={drag.isDragging || undefined}
-      className={cn(rowClassName ?? "task-row")}
+      className={cn(
+        rowClassName ?? "task-row",
+        "group/row data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:rounded-md data-[dragging]:bg-accent/80 data-[dragging]:shadow-sm",
+      )}
     >
       {showMoveButtons ? (
         <div className="flex shrink-0 flex-col">
@@ -105,15 +109,16 @@ function ActivityRow({
           type="button"
           size="icon-sm"
           variant="ghost"
-          className="task-row-grip shrink-0 touch-none cursor-grab text-muted-foreground active:cursor-grabbing"
+          className="task-row-grip size-7 shrink-0 touch-none cursor-grab text-muted-foreground/75 transition-opacity hover:text-foreground group-hover/row:opacity-100 active:cursor-grabbing"
           disabled={disabled}
           aria-label={`拖动排序：${item.title}`}
+          title="拖动排序"
         >
           <GripVertical />
         </Button>
-      ) : (
+      ) : !isCustomRow ? (
         <span className="shrink-0" aria-hidden="true" />
-      )}
+      ) : null}
       {children}
     </li>
   );

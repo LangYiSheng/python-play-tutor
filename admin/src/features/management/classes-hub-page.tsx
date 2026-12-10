@@ -23,7 +23,6 @@ import { TableSkeleton } from "@/components/skeletons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -105,46 +104,45 @@ async function copyCode(code: string) {
 
 function ClassesHubSkeleton() {
   return (
-    <div role="status" aria-busy="true" aria-live="polite" className="flex flex-col gap-4 lg:flex-row lg:items-start">
+    <div
+      role="status"
+      aria-busy="true"
+      aria-live="polite"
+      className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-0"
+    >
       <span className="sr-only">正在加载教学班级…</span>
-      <Card size="sm" className="w-full shrink-0 lg:w-[280px]">
-        <CardContent className="space-y-3">
-          <Skeleton className="h-8 w-full rounded-lg" />
-          <div className="space-y-2">
-            {Array.from({ length: 3 }, (_, idx) => (
-              <div key={idx} className="space-y-1.5 rounded-lg border p-2.5">
-                <Skeleton className="h-4 w-3/4" />
-                <Skeleton className="h-3.5 w-1/2" />
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-      <Card className="min-w-0 flex-1">
-        <CardHeader className="border-b">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-6 w-36" />
-              <Skeleton className="h-5 w-16 rounded-full" />
+      <div className="w-full shrink-0 space-y-3 border-b pb-5 lg:w-[260px] lg:border-r lg:border-b-0 lg:pr-5 lg:pb-0">
+        <Skeleton className="h-8 w-full rounded-lg" />
+        <div className="space-y-1.5">
+          {Array.from({ length: 3 }, (_, idx) => (
+            <div key={idx} className="space-y-1.5 rounded-lg px-3 py-2.5">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-3.5 w-1/2" />
             </div>
-            <div className="flex gap-2">
-              <Skeleton className="h-7 w-20 rounded-lg" />
-              <Skeleton className="h-7 w-20 rounded-lg" />
-            </div>
+          ))}
+        </div>
+      </div>
+      <div className="min-w-0 flex-1 space-y-4 lg:pl-7">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-6 w-36" />
+            <Skeleton className="h-5 w-16 rounded-full" />
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex gap-4 border-b pb-2.5">
-            <Skeleton className="h-5 w-20" />
-            <Skeleton className="h-5 w-20" />
+          <div className="flex gap-2">
+            <Skeleton className="h-7 w-20 rounded-lg" />
+            <Skeleton className="h-7 w-20 rounded-lg" />
           </div>
-          <div className="space-y-2 pt-2">
-            {Array.from({ length: 4 }, (_, idx) => (
-              <Skeleton key={idx} className="h-10 w-full rounded-lg" />
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+        </div>
+        <div className="flex gap-4 border-b pb-2.5">
+          <Skeleton className="h-5 w-20" />
+          <Skeleton className="h-5 w-20" />
+        </div>
+        <div className="space-y-2 pt-2">
+          {Array.from({ length: 4 }, (_, idx) => (
+            <Skeleton key={idx} className="h-10 w-full rounded-lg" />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -171,6 +169,15 @@ export function ClassesHubPage({
   const [hasInitializedFilter, setHasInitializedFilter] = useState(false);
   const [openingTownId, setOpeningTownId] = useState<number | null>(null);
   const [change, setChange] = useState<{ row: ManagedClass; action: ClassAction } | null>(null);
+  const [mountedTabs, setMountedTabs] = useState<{
+    scopeKey: string;
+    roster: boolean;
+    schedule: boolean;
+  }>(() => ({
+    scopeKey: "",
+    roster: false,
+    schedule: false,
+  }));
 
   if (syncedCourseId !== courseId) {
     setSyncedCourseId(courseId);
@@ -215,6 +222,31 @@ export function ClassesHubPage({
   }
 
   const visibleRooms = listFilter === "archived" ? archivedRooms : activeRooms;
+
+  const tabScopeKey = selected ? `${courseId}:${selected.id}` : "";
+  const effectiveMountedTabs =
+    mountedTabs.scopeKey === tabScopeKey
+      ? {
+          roster: mountedTabs.roster || activeTab === "roster",
+          schedule: mountedTabs.schedule || activeTab === "schedule",
+        }
+      : {
+          roster: activeTab === "roster",
+          schedule: activeTab === "schedule",
+        };
+
+  if (
+    tabScopeKey &&
+    (mountedTabs.scopeKey !== tabScopeKey ||
+      mountedTabs.roster !== effectiveMountedTabs.roster ||
+      mountedTabs.schedule !== effectiveMountedTabs.schedule)
+  ) {
+    setMountedTabs({
+      scopeKey: tabScopeKey,
+      roster: effectiveMountedTabs.roster,
+      schedule: effectiveMountedTabs.schedule,
+    });
+  }
 
   async function enterTown(id: number) {
     if (openingTownId !== null) return;
@@ -293,278 +325,270 @@ export function ClassesHubPage({
       ) : list.loading && !list.data ? (
         <ClassesHubSkeleton />
       ) : allVisibleRooms.length === 0 ? (
-        <Card>
-          <CardContent className="py-6">
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <School aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>尚未创建教学班级</EmptyTitle>
-                <EmptyDescription>
-                  创建教学班后，即可管理学生名单、分享加入码并按班级节奏开放章节。
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button type="button" onClick={onCreateClass}>
-                  <Plus />
-                  创建第一个教学班
-                </Button>
-              </EmptyContent>
-            </Empty>
-          </CardContent>
-        </Card>
+        <div className="border-t py-10">
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <School aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>尚未创建教学班级</EmptyTitle>
+              <EmptyDescription>
+                创建教学班后，即可管理学生名单、分享加入码并按班级节奏开放章节。
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button type="button" onClick={onCreateClass}>
+                <Plus />
+                创建第一个教学班
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </div>
       ) : (
         <>
           <ErrorNotice message={list.error} />
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-            <Card size="sm" className="w-full shrink-0 lg:sticky lg:top-[84px] lg:w-[280px]">
-              <CardContent className="space-y-3">
-                <Tabs value={listFilter} onValueChange={handleFilterTabChange}>
-                  <TabsList variant="default" className="w-full" aria-label="班级状态筛选">
-                    <TabsTrigger value="active" className="flex-1 text-xs">
-                      教学中 ({activeRooms.length})
-                    </TabsTrigger>
-                    <TabsTrigger value="archived" className="flex-1 text-xs">
-                      已归档 ({archivedRooms.length})
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-0">
+            <aside
+              aria-label="班级列表导航"
+              className="w-full shrink-0 space-y-3 border-b pb-5 lg:sticky lg:top-0 lg:w-[260px] lg:border-r lg:border-b-0 lg:pr-5 lg:pb-0"
+            >
+              <Tabs value={listFilter} onValueChange={handleFilterTabChange}>
+                <TabsList variant="default" className="w-full" aria-label="班级状态筛选">
+                  <TabsTrigger value="active" className="flex-1 text-xs">
+                    教学中 ({activeRooms.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="archived" className="flex-1 text-xs">
+                    已归档 ({archivedRooms.length})
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-                {visibleRooms.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-                    <span>
-                      {listFilter === "archived" ? "暂无已归档班级" : "暂无教学中班级"}
-                    </span>
-                    {listFilter === "active" && (
-                      <Button type="button" variant="outline" size="xs" onClick={onCreateClass}>
-                        <Plus />
-                        创建教学班
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    role="list"
-                    aria-label={listFilter === "archived" ? "已归档班级列表" : "教学中班级列表"}
-                    className="max-h-[calc(100dvh-260px)] space-y-1.5 overflow-y-auto pr-0.5"
-                  >
-                    {visibleRooms.map((room) => {
-                      const isSelected = selected?.id === room.id;
-                      const isActive = room.status === "active";
-                      return (
-                        <div
-                          key={room.id}
-                          role="listitem"
+              {visibleRooms.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg bg-muted/35 px-3 py-6 text-center text-xs text-muted-foreground">
+                  <span>
+                    {listFilter === "archived" ? "暂无已归档班级" : "暂无教学中班级"}
+                  </span>
+                  {listFilter === "active" && (
+                    <Button type="button" variant="outline" size="xs" onClick={onCreateClass}>
+                      <Plus />
+                      创建教学班
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <ul
+                  aria-label={listFilter === "archived" ? "已归档班级列表" : "教学中班级列表"}
+                  className="max-h-[calc(100dvh-220px)] space-y-1 overflow-y-auto"
+                >
+                  {visibleRooms.map((room) => {
+                    const isSelected = selected?.id === room.id;
+                    const isActive = room.status === "active";
+                    return (
+                      <li key={room.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelectClassroom(room.id)}
+                          aria-current={isSelected ? "true" : undefined}
                           className={cn(
-                            "rounded-lg border transition-colors",
+                            "relative w-full rounded-lg px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             isSelected
-                              ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20"
-                              : "border-transparent hover:border-border hover:bg-muted/50",
+                              ? "bg-primary/8 font-medium text-foreground before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-primary"
+                              : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                           )}
                         >
-                          <button
-                            type="button"
-                            onClick={() => onSelectClassroom(room.id)}
-                            aria-current={isSelected ? "true" : undefined}
-                            className="w-full rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="min-w-0 truncate font-medium text-foreground">
-                                {room.name}
-                              </span>
-                              <Badge
-                                variant={isSelected ? "secondary" : "outline"}
-                                className="h-4.5 shrink-0 px-1.5 font-mono text-[11px] tabular-nums"
-                              >
-                                {room.student_count} 人
-                              </Badge>
-                            </div>
-                            <div className="mt-1 text-[11px] text-muted-foreground">
-                              {isActive ? (
-                                room.join_code ? (
-                                  <span className="font-mono">加入码 {room.join_code}</span>
-                                ) : (
-                                  <span>教学中</span>
-                                )
-                              ) : (
-                                <span>已归档（只读）</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "min-w-0 truncate text-sm",
+                                isSelected ? "font-semibold text-foreground" : "font-medium text-foreground/85",
                               )}
-                            </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                            >
+                              {room.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                              {room.student_count} 人
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {isActive ? (
+                              room.join_code ? (
+                                <span className="font-mono">加入码 {room.join_code}</span>
+                              ) : (
+                                <span>教学中</span>
+                              )
+                            ) : (
+                              <span>已归档（只读）</span>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
 
             {selected && (
-              <Card className="min-w-0 flex-1">
-                <CardHeader className="border-b">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <h2 className="truncate text-lg font-bold tracking-tight text-foreground">
-                        {selected.name}
-                      </h2>
-                      <Badge variant={selected.status === "active" ? "success" : "secondary"}>
-                        {selected.status === "active" ? "教学中" : "已归档 · 只读查阅"}
-                      </Badge>
-                      {selected.status === "active" && selected.join_code && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          className="font-mono"
-                          onClick={() => void copyCode(selected.join_code!)}
-                        >
-                          <Copy />
-                          加入码 {selected.join_code}
-                        </Button>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {selected.status === "active" && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          disabled={openingTownId !== null}
-                          aria-busy={openingTownId === selected.id}
-                          onClick={() => void enterTown(selected.id)}
-                        >
-                          {openingTownId === selected.id ? (
-                            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <ExternalLink />
-                          )}
-                          {openingTownId === selected.id ? "正在进入…" : "体验小镇"}
-                        </Button>
-                      )}
+              <section className="min-w-0 flex-1 space-y-4 lg:pl-7">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
+                      {selected.name}
+                    </h2>
+                    <Badge variant={selected.status === "active" ? "success" : "secondary"}>
+                      {selected.status === "active" ? "教学中" : "已归档 · 只读查阅"}
+                    </Badge>
+                    {selected.status === "active" && selected.join_code && (
                       <Button
                         type="button"
                         variant="outline"
                         size="xs"
-                        onClick={() => onOpenAnalytics(selected.id)}
+                        className="font-mono"
+                        onClick={() => void copyCode(selected.join_code!)}
                       >
-                        <ChartNoAxesCombined />
-                        学期统计
+                        <Copy />
+                        加入码 {selected.join_code}
                       </Button>
-                      {selected.status === "active" && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => setChange({ row: selected, action: "rename" })}
-                        >
-                          <Pencil />
-                          改名
-                        </Button>
-                      )}
-                      {selected.status === "active" ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => setChange({ row: selected, action: "archive" })}
-                        >
-                          <Archive />
-                          归档班级
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          size="xs"
-                          onClick={() => setChange({ row: selected, action: "restore" })}
-                        >
-                          <ArchiveRestore />
-                          恢复教学
-                        </Button>
-                      )}
-                      {(isAdmin || !selected.has_learning_records) && (
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="xs"
-                          onClick={() => setChange({ row: selected, action: "delete" })}
-                        >
-                          <Trash2 />
-                          删除班级
-                        </Button>
-                      )}
-                    </div>
+                    )}
                   </div>
-                </CardHeader>
 
-                <CardContent className="space-y-4">
-                  {selected.status === "archived" && (
-                    <Alert variant="warning" role="status">
-                      <Archive className="size-4" aria-hidden="true" />
-                      <AlertDescription className="text-amber-950 dark:text-amber-100">
-                        此班级已归档，当前处于只读模式，可查阅历史学生名单、章节开放记录与成绩报表。
-                      </AlertDescription>
-                    </Alert>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selected.status === "active" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={openingTownId !== null}
+                        aria-busy={openingTownId === selected.id}
+                        onClick={() => void enterTown(selected.id)}
+                      >
+                        {openingTownId === selected.id ? (
+                          <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                        ) : (
+                          <ExternalLink />
+                        )}
+                        {openingTownId === selected.id ? "正在进入…" : "体验小镇"}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => onOpenAnalytics(selected.id)}
+                    >
+                      <ChartNoAxesCombined />
+                      学期统计
+                    </Button>
+                    {selected.status === "active" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setChange({ row: selected, action: "rename" })}
+                      >
+                        <Pencil />
+                        改名
+                      </Button>
+                    )}
+                    {selected.status === "active" ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setChange({ row: selected, action: "archive" })}
+                      >
+                        <Archive />
+                        归档班级
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        onClick={() => setChange({ row: selected, action: "restore" })}
+                      >
+                        <ArchiveRestore />
+                        恢复教学
+                      </Button>
+                    )}
+                    {(isAdmin || !selected.has_learning_records) && (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="xs"
+                        onClick={() => setChange({ row: selected, action: "delete" })}
+                      >
+                        <Trash2 />
+                        删除班级
+                      </Button>
+                    )}
+                  </div>
+                </div>
 
-                  <Tabs
-                    value={activeTab}
-                    onValueChange={(value) =>
-                      onTabChange(value === "schedule" ? "schedule" : "roster")
-                    }
-                  >
-                    <TabsList variant="line" aria-label="班级详情切换">
-                      <TabsTrigger value="roster" className="gap-1.5">
-                        <Users aria-hidden="true" />
-                        <span>学生名单</span>
-                        <Badge
-                          variant="secondary"
-                          className="h-5 px-1.5 font-mono text-[11px] tabular-nums"
-                        >
-                          {selected.student_count}
-                        </Badge>
-                      </TabsTrigger>
-                      <TabsTrigger value="schedule" className="gap-1.5">
-                        <CalendarDays aria-hidden="true" />
-                        <span>章节安排</span>
-                      </TabsTrigger>
-                    </TabsList>
+                {selected.status === "archived" && (
+                  <Alert variant="warning" role="status">
+                    <Archive className="size-4" aria-hidden="true" />
+                    <AlertDescription className="text-amber-950 dark:text-amber-100">
+                      此班级已归档，当前处于只读模式，可查阅历史学生名单、章节开放记录与成绩报表。
+                    </AlertDescription>
+                  </Alert>
+                )}
 
-                    <TabsContent value="roster" className="pt-3">
-                      {activeTab === "roster" && (
-                        <Suspense fallback={<TableSkeleton />}>
-                          <Students
-                            key={selected.id}
-                            classroomId={selected.id}
-                            courseId={courseId}
-                            archived={selected.status === "archived"}
-                            embedded
-                            onRosterChanged={() => {
-                              list.reload();
-                              onChanged();
-                            }}
-                          />
-                        </Suspense>
-                      )}
-                    </TabsContent>
+                <Tabs
+                  value={activeTab}
+                  onValueChange={(value) =>
+                    onTabChange(value === "schedule" ? "schedule" : "roster")
+                  }
+                >
+                  <TabsList variant="line" aria-label="班级详情切换">
+                    <TabsTrigger value="roster" className="gap-1.5">
+                      <Users aria-hidden="true" />
+                      <span>学生名单</span>
+                      <Badge
+                        variant="secondary"
+                        className="h-5 px-1.5 font-mono text-[11px] tabular-nums"
+                      >
+                        {selected.student_count}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="schedule" className="gap-1.5">
+                      <CalendarDays aria-hidden="true" />
+                      <span>章节安排</span>
+                    </TabsTrigger>
+                  </TabsList>
 
-                    <TabsContent value="schedule" className="pt-3">
-                      {activeTab === "schedule" && (
-                        <Suspense fallback={<TableSkeleton />}>
-                          <Teaching
-                            key={`${courseId}:${selected.id}`}
-                            classroomId={selected.id}
-                            courseId={courseId}
-                            archived={selected.status === "archived"}
-                            embedded
-                          />
-                        </Suspense>
-                      )}
-                    </TabsContent>
-                  </Tabs>
-                </CardContent>
-              </Card>
+                  <TabsContent value="roster" keepMounted className="pt-4 animate-none!">
+                    {effectiveMountedTabs.roster && (
+                      <Suspense fallback={<TableSkeleton />}>
+                        <Students
+                          key={selected.id}
+                          classroomId={selected.id}
+                          courseId={courseId}
+                          archived={selected.status === "archived"}
+                          embedded
+                          onRosterChanged={() => {
+                            list.reload();
+                            onChanged();
+                          }}
+                        />
+                      </Suspense>
+                    )}
+                  </TabsContent>
+
+                  <TabsContent value="schedule" keepMounted className="pt-4 animate-none!">
+                    {effectiveMountedTabs.schedule && (
+                      <Suspense fallback={<TableSkeleton />}>
+                        <Teaching
+                          key={`${courseId}:${selected.id}`}
+                          classroomId={selected.id}
+                          courseId={courseId}
+                          archived={selected.status === "archived"}
+                          embedded
+                        />
+                      </Suspense>
+                    )}
+                  </TabsContent>
+                </Tabs>
+              </section>
             )}
           </div>
         </>

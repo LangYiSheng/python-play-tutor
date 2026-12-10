@@ -47,7 +47,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => void }) {
             height={32}
             aria-hidden="true"
           />
-          <span>游戏化Python教学智能体</span>
+          <span>Python游戏化教学智能体</span>
         </div>
         <h1>
           把课程，

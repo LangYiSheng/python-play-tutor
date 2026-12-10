@@ -528,7 +528,10 @@ export function CourseOverview({
         id: 3,
         title: "上传课件资料",
         done: d.chapter_count > 0 && d.ready_material_count > 0,
-        summary: `${d.chapter_count} 章 · ${d.ready_material_count} 份课件`,
+        summary:
+          d.chapter_count === 0 && d.ready_material_count === 0
+            ? "支持批量导入 PPT 自动分章"
+            : `${d.chapter_count} 章 · ${d.ready_material_count} 份课件`,
         onClick: () => onNavigate("courseware"),
       },
       {
@@ -991,10 +994,10 @@ export function CourseOverview({
                         className={cn(
                           "group flex flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           step.done
-                            ? "border-emerald-200 bg-emerald-50/70 hover:border-emerald-400 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/30"
+                            ? "border-transparent bg-emerald-50/80 hover:bg-emerald-100/70 dark:bg-emerald-950/35"
                             : isCurrent
-                              ? "border-primary/60 bg-primary/5 hover:border-primary hover:bg-primary/10"
-                              : "border-border bg-muted/25 hover:border-primary/40 hover:bg-muted/60",
+                              ? "border-primary/50 bg-primary/5 hover:border-primary hover:bg-primary/10"
+                              : "border-transparent bg-muted/40 hover:bg-muted/75",
                         )}
                       >
                         <div className="flex items-center gap-1 text-[11px] font-semibold">
@@ -1256,7 +1259,7 @@ export function CourseOverview({
                 {chapterPreps.length === 0 ? (
                   <div className="space-y-3 px-4 py-8 text-center">
                     <p className="text-sm text-muted-foreground">
-                      还没有章节，先创建第一章并上传教学课件。
+                      还没有章节，可在备课页批量导入多份 PPT 自动分章，或手动创建第一章。
                     </p>
                     <Button
                       size="sm"
@@ -1339,7 +1342,7 @@ export function CourseOverview({
                 {failedJobs.slice(0, 2).map((job) => (
                   <div
                     key={job.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-3 py-2.5 text-sm"
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
                       <AlertTriangle
@@ -1379,7 +1382,7 @@ export function CourseOverview({
                 )}
 
                 {pendingNarrationPages > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-sm dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
                       <FileText
                         className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
@@ -1409,7 +1412,7 @@ export function CourseOverview({
                 )}
 
                 {pendingDraftQuestions > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-sm dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-3 py-2.5 text-sm dark:bg-amber-950/30">
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
                       <FileQuestionMark
                         className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
@@ -1439,7 +1442,7 @@ export function CourseOverview({
                 {!hasTodayUrgentItems && (
                   <div
                     role="status"
-                    className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100"
+                    className="flex items-start gap-2.5 rounded-lg bg-emerald-50/70 px-3.5 py-3 text-sm text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100"
                   >
                     <CheckCircle2
                       className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"

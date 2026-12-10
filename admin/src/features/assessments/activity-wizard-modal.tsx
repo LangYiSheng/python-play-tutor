@@ -37,7 +37,6 @@ import { DialogSkeleton } from "@/components/skeletons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -518,7 +517,7 @@ export function BatchAiFillPanel({
     .join(" · ");
 
   return (
-    <div className="space-y-3 rounded-lg border border-primary/25 bg-primary/[0.03] p-3.5 text-sm">
+    <div className="space-y-3 rounded-lg bg-muted/40 p-3.5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Sparkles className="size-4 text-primary" aria-hidden="true" />
@@ -688,7 +687,7 @@ export function BatchAiFillPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
             <div className="flex items-center gap-2 text-xs">
               <span className="text-muted-foreground">目标难度</span>
               <SelectField
@@ -803,7 +802,7 @@ export function BatchAiFillPanel({
             </p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
             <div className="flex items-center gap-2 text-xs">
               <span className="text-muted-foreground">目标难度</span>
               <SelectField
@@ -1014,7 +1013,7 @@ function CompactPager({
   const end = Math.min(safePage * pageSize, total);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/15 px-3 py-1.5 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
       <span className="tabular-nums">
         {start}–{end} / {total}
       </span>
@@ -1714,7 +1713,7 @@ function ActivityWizardBody({
         )}
 
         {/* 3-step capsule switcher */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border bg-muted/25 p-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b pb-2.5">
           <Button
             type="button"
             size="sm"
@@ -1932,7 +1931,7 @@ function ActivityWizardBody({
             {fillPanelNode}
 
             {mode === "goals" ? (
-              <div className="space-y-2.5">
+              <section className="space-y-3 border-t pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-medium">批量设配额：</span>
@@ -2080,192 +2079,189 @@ function ActivityWizardBody({
                     </TableBody>
                   </Table>
                 </div>
-              </div>
+              </section>
             ) : (
-              <Card size="sm">
-                <CardHeader className="border-b py-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="text-sm">命题范围与难度</CardTitle>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <SelectField
-                        aria-label="命题难度筛选"
-                        className="h-7 w-28 text-xs"
-                        value={difficulty}
-                        onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
-                      >
-                        <option value="all">全部难度</option>
-                        <option value="易">难度：易</option>
-                        <option value="中">难度：中</option>
-                        <option value="难">难度：难</option>
-                      </SelectField>
-                      {(category === "assessment" || category === "programming_practice") && (
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                          <Checkbox
-                            checked={splitCoding}
-                            onCheckedChange={(c: boolean) => setSplitCoding(c)}
-                          />
-                          <span>细分编程子类（填空/改错/设计）</span>
-                        </label>
-                      )}
-                    </div>
+              <section className="space-y-4 border-t pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-foreground">命题范围与难度</h3>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <SelectField
+                      aria-label="命题难度筛选"
+                      className="h-7 w-28 text-xs"
+                      value={difficulty}
+                      onValueChange={(v) => setDifficulty(v as ActivityDifficultyFilter)}
+                    >
+                      <option value="all">全部难度</option>
+                      <option value="易">难度：易</option>
+                      <option value="中">难度：中</option>
+                      <option value="难">难度：难</option>
+                    </SelectField>
+                    {(category === "assessment" || category === "programming_practice") && (
+                      <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+                        <Checkbox
+                          checked={splitCoding}
+                          onCheckedChange={(c: boolean) => setSplitCoding(c)}
+                        />
+                        <span>细分编程子类（填空/改错/设计）</span>
+                      </label>
+                    )}
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-3 pt-3">
-                  {points.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          覆盖知识点（已选 {selectedKpIds.length} / {points.length}）
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {points.length > 6 && (
-                            <div className="relative w-40">
-                              <Search
-                                className="pointer-events-none absolute left-2 top-1.5 size-3 text-muted-foreground"
-                                aria-hidden="true"
-                              />
-                              <Input
-                                aria-label="搜索覆盖知识点"
-                                placeholder="搜知识点…"
-                                className="h-6.5 pl-6.5 text-xs"
-                                value={kpSearch}
-                                onChange={(e) => setKpSearch(e.target.value)}
-                              />
-                            </div>
-                          )}
-                          <Button type="button" size="xs" variant="ghost" onClick={selectAllKps}>
-                            <CheckSquare aria-hidden="true" />
-                            全选
-                          </Button>
-                          <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedKpIds([])}>
-                            <Square aria-hidden="true" />
-                            清空
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto rounded-md border bg-muted/15 p-2">
-                        {filteredGoalRows.map(({ pt }) => {
-                          const checked = selectedKpSet.has(pt.id);
-                          return (
-                            <label
-                              key={pt.id}
-                              className={cn(
-                                "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs transition-colors",
-                                checked
-                                  ? "border-primary bg-primary/10 font-medium text-primary"
-                                  : "border-border bg-background hover:bg-muted/50",
-                              )}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                onCheckedChange={(c: boolean) => toggleGoalKp(pt.id, c)}
-                              />
-                              <span>{pt.title}</span>
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                ({pt.ready_total})
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                </div>
 
-                  {(inventory?.untagged_ready ?? 0) > 0 && (
-                    <label className="flex cursor-pointer items-center gap-2 text-xs">
-                      <Checkbox
-                        checked={includeUntagged}
-                        onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
-                      />
-                      <span>
-                        包含未关联知识点的本章题目（可用 {inventory?.untagged_ready ?? 0} 题）
+                {points.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        覆盖知识点（已选 {selectedKpIds.length} / {points.length}）
                       </span>
-                    </label>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-muted-foreground tabular-nums">
-                      各题型目标题数（合计目标 {totalTargetCount} 题 · 缺口 {totalGap} 题）
+                      <div className="flex items-center gap-1.5">
+                        {points.length > 6 && (
+                          <div className="relative w-40">
+                            <Search
+                              className="pointer-events-none absolute left-2 top-1.5 size-3 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                            <Input
+                              aria-label="搜索覆盖知识点"
+                              placeholder="搜知识点…"
+                              className="h-6.5 pl-6.5 text-xs"
+                              value={kpSearch}
+                              onChange={(e) => setKpSearch(e.target.value)}
+                            />
+                          </div>
+                        )}
+                        <Button type="button" size="xs" variant="ghost" onClick={selectAllKps}>
+                          <CheckSquare aria-hidden="true" />
+                          全选
+                        </Button>
+                        <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedKpIds([])}>
+                          <Square aria-hidden="true" />
+                          清空
+                        </Button>
+                      </div>
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                      {quotaRows.map((r) => {
-                        const cap = category === "assessment" ? 100 : 500;
+                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto py-0.5">
+                      {filteredGoalRows.map(({ pt }) => {
+                        const checked = selectedKpSet.has(pt.id);
                         return (
-                          <div
-                            key={r.slot}
+                          <label
+                            key={pt.id}
                             className={cn(
-                              "space-y-1.5 rounded-md border bg-background p-2.5 text-xs",
-                              r.gap > 0 && "border-destructive/40 bg-destructive/[0.02]",
+                              "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs transition-colors",
+                              checked
+                                ? "border-primary bg-primary/10 font-medium text-primary"
+                                : "border-border bg-background hover:bg-muted/50",
                             )}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <strong className="font-medium text-foreground">{r.label}</strong>
-                              {r.gap > 0 ? (
-                                <Badge variant="destructive" className="h-4.5 px-1.5 text-[10px] tabular-nums">
-                                  缺 {r.gap}
-                                </Badge>
-                              ) : r.need > 0 ? (
-                                <Badge variant="success" className="h-4.5 px-1.5 text-[10px]">
-                                  充足
-                                </Badge>
-                              ) : (
-                                <span className="text-[11px] text-muted-foreground">不抽</span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <Input
-                                type="number"
-                                min={0}
-                                max={cap}
-                                aria-label={`${r.label}目标题数`}
-                                className="h-7 w-16 px-1.5 text-center text-xs tabular-nums"
-                                value={r.need}
-                                onChange={(e) =>
-                                  setQuotas((prev) => ({
-                                    ...prev,
-                                    [r.slot]: Math.max(0, Math.min(cap, Math.floor(Number(e.target.value) || 0))),
-                                  }))
-                                }
-                              />
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                可用 {r.avail}
-                                {r.draft > 0 ? ` +${r.draft}审` : ""}
-                              </span>
-                            </div>
-                          </div>
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(c: boolean) => toggleGoalKp(pt.id, c)}
+                            />
+                            <span>{pt.title}</span>
+                            <span className="text-[11px] text-muted-foreground tabular-nums">
+                              ({pt.ready_total})
+                            </span>
+                          </label>
                         );
                       })}
                     </div>
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-xs text-muted-foreground">
-                      {totalGap > 0
-                        ? "题库不足时可先点上方「AI 批量补题」，或按当前库存降配抽卷。"
-                        : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
+                {(inventory?.untagged_ready ?? 0) > 0 && (
+                  <label className="flex cursor-pointer items-center gap-2 text-xs">
+                    <Checkbox
+                      checked={includeUntagged}
+                      onCheckedChange={(c: boolean) => setIncludeUntagged(c)}
+                    />
+                    <span>
+                      包含未关联知识点的本章题目（可用 {inventory?.untagged_ready ?? 0} 题）
                     </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
-                        <ListChecks aria-hidden="true" />
-                        手动选题 ({selectedQuestionIds.length})
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        disabled={assembling}
-                        onClick={() => void handleAutoAssemble(false)}
-                      >
-                        {assembling ? (
-                          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                        ) : (
-                          <Wand2 aria-hidden="true" />
-                        )}
-                        {totalGap > 0 ? "按现有库存降配抽卷" : "按配额自动抽卷并预览"}
-                      </Button>
-                    </div>
+                  </label>
+                )}
+
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-muted-foreground tabular-nums">
+                    各题型目标题数（合计目标 {totalTargetCount} 题 · 缺口 {totalGap} 题）
                   </div>
-                </CardContent>
-              </Card>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {quotaRows.map((r) => {
+                      const cap = category === "assessment" ? 100 : 500;
+                      return (
+                        <div
+                          key={r.slot}
+                          className={cn(
+                            "space-y-1.5 rounded-md border bg-background p-2.5 text-xs",
+                            r.gap > 0 && "border-destructive/40 bg-destructive/[0.02]",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <strong className="font-medium text-foreground">{r.label}</strong>
+                            {r.gap > 0 ? (
+                              <Badge variant="destructive" className="h-4.5 px-1.5 text-[10px] tabular-nums">
+                                缺 {r.gap}
+                              </Badge>
+                            ) : r.need > 0 ? (
+                              <Badge variant="success" className="h-4.5 px-1.5 text-[10px]">
+                                充足
+                              </Badge>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">不抽</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              type="number"
+                              min={0}
+                              max={cap}
+                              aria-label={`${r.label}目标题数`}
+                              className="h-7 w-16 px-1.5 text-center text-xs tabular-nums"
+                              value={r.need}
+                              onChange={(e) =>
+                                setQuotas((prev) => ({
+                                  ...prev,
+                                  [r.slot]: Math.max(0, Math.min(cap, Math.floor(Number(e.target.value) || 0))),
+                                }))
+                              }
+                            />
+                            <span className="text-[11px] text-muted-foreground tabular-nums">
+                              可用 {r.avail}
+                              {r.draft > 0 ? ` +${r.draft}审` : ""}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                  <span className="text-xs text-muted-foreground">
+                    {totalGap > 0
+                      ? "题库不足时可先点上方「AI 批量补题」，或按当前库存降配抽卷。"
+                      : "库存满足配额，点击即可按题型与知识点均衡抽卷。"}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button type="button" size="xs" variant="outline" onClick={() => setSubView("paper")}>
+                      <ListChecks aria-hidden="true" />
+                      手动选题 ({selectedQuestionIds.length})
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={assembling}
+                      onClick={() => void handleAutoAssemble(false)}
+                    >
+                      {assembling ? (
+                        <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      ) : (
+                        <Wand2 aria-hidden="true" />
+                      )}
+                      {totalGap > 0 ? "按现有库存降配抽卷" : "按配额自动抽卷并预览"}
+                    </Button>
+                  </div>
+                </div>
+              </section>
             )}
           </div>
         ) : mode === "goals" ? (
@@ -2347,14 +2343,14 @@ function ActivityWizardBody({
             </div>
           </div>
         ) : (
-          /* Step 2 Fixed mode: Demo Dual-Pane Layout */
-          <div className="grid items-start gap-4 lg:grid-cols-[1.15fr_1fr]">
+          /* Step 2 Fixed mode: Frameless Dual-Pane Layout */
+          <div className="grid items-start gap-5 pt-1 lg:grid-cols-[1.15fr_1fr] lg:gap-0">
             {/* Left Pane: Selected Paper */}
-            <Card size="sm" className="gap-0 overflow-hidden py-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-2">
-                <strong className="text-xs font-semibold">
+            <section className="min-w-0 lg:border-r lg:pr-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                <h3 className="text-sm font-semibold text-foreground">
                   已选题单与顺序 ({selectedQuestionIds.length} 题)
-                </strong>
+                </h3>
                 <div className="flex items-center gap-1.5">
                   <Button
                     type="button"
@@ -2383,7 +2379,7 @@ function ActivityWizardBody({
               </div>
 
               {selSlice.length === 0 ? (
-                <div className="p-6 text-center text-xs text-muted-foreground">
+                <div className="py-8 text-center text-xs text-muted-foreground">
                   还没有选入题目。可点击上方「重抽」或从右侧题库逐题加入。
                 </div>
               ) : (
@@ -2395,7 +2391,7 @@ function ActivityWizardBody({
                     const isSwapping = swapIndex === realIdx;
                     const kindLabel = q ? kinds[q.kind as QuestionKind] ?? q.kind : "题目";
                     return (
-                      <div key={`${qid}-${realIdx}`} className="px-3 py-2.5 text-xs">
+                      <div key={`${qid}-${realIdx}`} className="py-2.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <span className="mr-1 font-semibold tabular-nums">{realIdx + 1}.</span>
@@ -2471,7 +2467,7 @@ function ActivityWizardBody({
                         </div>
 
                         {isExp && (
-                          <div className="mt-2 rounded-md border bg-muted/20 p-2.5">
+                          <div className="mt-2 rounded-md bg-muted/30 p-2.5">
                             <DraftQuestionDetail
                               courseId={courseId}
                               questionId={qid}
@@ -2481,7 +2477,7 @@ function ActivityWizardBody({
                         )}
 
                         {isSwapping && (
-                          <div className="mt-2 space-y-1.5 rounded-md border border-primary/30 bg-primary/[0.04] p-2.5">
+                          <div className="mt-2 space-y-1.5 rounded-md border border-primary/25 bg-primary/[0.03] p-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <strong className="text-xs font-semibold">
                                 选择替换候选（优先同知识点/同题型）
@@ -2546,14 +2542,14 @@ function ActivityWizardBody({
                 onPage={setSelPage}
                 onPageSize={setSelPageSize}
               />
-            </Card>
+            </section>
 
             {/* Right Pane: Chapter Candidate Pool */}
-            <Card size="sm" className="gap-0 overflow-hidden py-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-2">
-                <strong className="text-xs font-semibold">
+            <section className="min-w-0 border-t pt-4 lg:border-t-0 lg:pt-0 lg:pl-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                <h3 className="text-sm font-semibold text-foreground">
                   本章可选题库 ({poolFiltered.length})
-                </strong>
+                </h3>
                 <div className="flex flex-1 items-center justify-end gap-1.5">
                   <div className="relative w-32">
                     <Search
@@ -2591,7 +2587,7 @@ function ActivityWizardBody({
               </div>
 
               {poolSlice.length === 0 ? (
-                <div className="p-6">
+                <div className="py-6">
                   <Empty title="暂无匹配的可用题目" />
                 </div>
               ) : (
@@ -2601,7 +2597,7 @@ function ActivityWizardBody({
                     return (
                       <div
                         key={q.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 py-2.5 text-xs"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1">
@@ -2639,7 +2635,7 @@ function ActivityWizardBody({
               )}
 
               {excludedList.length > 0 && (
-                <details className="border-t bg-muted/25 px-3 py-2 text-xs">
+                <details className="border-t py-2 text-xs">
                   <summary className="cursor-pointer select-none text-muted-foreground">
                     查看已自动排除的 {excludedList.length} 道互斥/不符题
                   </summary>
@@ -2660,7 +2656,7 @@ function ActivityWizardBody({
                 onPage={setPoolPage}
                 onPageSize={setPoolPageSize}
               />
-            </Card>
+            </section>
           </div>
         )}
       </div>

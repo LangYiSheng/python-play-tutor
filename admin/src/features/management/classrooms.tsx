@@ -41,9 +41,10 @@ async function copyCode(code: string) {
 }
 const states = { active: "教学中", archived: "已归档", deleted: "已删除" };
 
-export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenAnalytics, onOpenCourse, onCreate, onChanged }: {
+export function ClassroomManagement({ courseId, isAdmin, embedded = false, onOpen, onOpenAnalytics, onOpenCourse, onCreate, onChanged }: {
   courseId?: number;
   isAdmin: boolean;
+  embedded?: boolean;
   onOpen: (id: number) => void;
   onOpenAnalytics?: (id: number) => void;
   onOpenCourse?: (courseId: number) => void;
@@ -97,12 +98,14 @@ export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenAnalytics
   const isFiltered = Boolean(needle) || status !== "active" || teacherFilter !== "all";
 
   return <>
-    <PageHeader
-      title="班级管理"
-      description={globalMode ? "查看与管理全站所有课程下的教学班、加入码及班级状态。" : undefined}
-    >
-      {onCreate && <Button onClick={onCreate}><Plus />创建班级</Button>}
-    </PageHeader>
+    {!embedded && (
+      <PageHeader
+        title="班级管理"
+        description={globalMode ? "查看与管理全站所有课程下的教学班、加入码及班级状态。" : undefined}
+      >
+        {onCreate && <Button onClick={onCreate}><Plus />创建班级</Button>}
+      </PageHeader>
+    )}
     <div className="mb-4 flex flex-wrap items-center gap-3">
       <TableSearch
         label={globalMode ? "搜索班级、课程或教师" : "搜索班级名称"}
@@ -119,7 +122,11 @@ export function ClassroomManagement({ courseId, isAdmin, onOpen, onOpenAnalytics
       <SelectField aria-label="班级状态" value={status} onValueChange={v => setStatus(v as ManagedClass["status"])}>
         {Object.entries(states).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </SelectField>
-    <span id="classrooms-columns-0" className="ml-auto" /></div>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <span id="classrooms-columns-0" />
+        {embedded && onCreate && <Button onClick={onCreate}><Plus />创建班级</Button>}
+      </div>
+    </div>
     <ErrorNotice message={list.error} />
     {list.loading && <TableSkeleton />}
     {rows && (rows.length > 0 ? <ManagementTable toolsId="classrooms-columns-0" paginate key={`${query}:${status}:${teacherFilter}`}><TableHeader><TableRow>

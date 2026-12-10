@@ -1,9 +1,10 @@
-import { Suspense } from "react";
+import { Suspense, useCallback, useState } from "react";
 import {
   BookOpen,
   ListTodo,
   Package,
   Presentation,
+  RefreshCw,
   School,
   ShieldCheck,
   Users,
@@ -11,6 +12,7 @@ import {
 import { PageHeader } from "@/components/common";
 import { lazyRoute } from "@/components/route-error-boundary";
 import { TableSkeleton } from "@/components/skeletons";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Classroom, CourseInstance } from "@/lib/types";
 import type { useResource } from "@/lib/use-resource";
@@ -88,10 +90,11 @@ export function AdminCoursesHub({
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="global-courses" className="pt-4">
+        <TabsContent value="global-courses" className="animate-none! pt-4">
           {activeTab === "global-courses" && (
             <Suspense fallback={<TableSkeleton />}>
               <GlobalCourses
+                embedded
                 courses={courses}
                 classes={classes}
                 exporting={exporting}
@@ -102,10 +105,11 @@ export function AdminCoursesHub({
           )}
         </TabsContent>
 
-        <TabsContent value="global-classes" className="pt-4">
+        <TabsContent value="global-classes" className="animate-none! pt-4">
           {activeTab === "global-classes" && (
             <Suspense fallback={<TableSkeleton />}>
               <ClassroomManagement
+                embedded
                 isAdmin
                 onOpen={onOpenClass}
                 onOpenAnalytics={onOpenAnalytics}
@@ -116,7 +120,7 @@ export function AdminCoursesHub({
           )}
         </TabsContent>
 
-        <TabsContent value="global-packages" className="pt-4">
+        <TabsContent value="global-packages" className="animate-none! pt-4">
           {activeTab === "global-packages" && (
             <Suspense fallback={<TableSkeleton />}>
               <Packages
@@ -166,18 +170,18 @@ export function AdminAccountsHub({
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="teachers" className="pt-4">
+        <TabsContent value="teachers" className="animate-none! pt-4">
           {activeTab === "teachers" && (
             <Suspense fallback={<TableSkeleton />}>
-              <Accounts role="teacher" onChanged={onChanged} />
+              <Accounts embedded role="teacher" onChanged={onChanged} />
             </Suspense>
           )}
         </TabsContent>
 
-        <TabsContent value="accounts" className="pt-4">
+        <TabsContent value="accounts" className="animate-none! pt-4">
           {activeTab === "accounts" && (
             <Suspense fallback={<TableSkeleton />}>
-              <Accounts role="student" onChanged={onChanged} />
+              <Accounts embedded role="student" onChanged={onChanged} />
             </Suspense>
           )}
         </TabsContent>
@@ -199,6 +203,23 @@ export function AdminOpsHub({
   onOpenCourse: (courseId: number) => void;
   onOpenSettings: () => void;
 }) {
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [liveStatus, setLiveStatus] = useState<{
+    updatedAt: string;
+    refreshing: boolean;
+  }>({ updatedAt: "", refreshing: false });
+
+  const handleLiveStatus = useCallback(
+    (next: { updatedAt: string; refreshing: boolean }) => {
+      setLiveStatus((prev) =>
+        prev.updatedAt === next.updatedAt && prev.refreshing === next.refreshing
+          ? prev
+          : next,
+      );
+    },
+    [],
+  );
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -207,23 +228,61 @@ export function AdminOpsHub({
       />
       <Tabs
         value={activeTab}
-        onValueChange={(v) => onTabChange(v as AdminOpsTab)}
+        onValueChange={(v) => {
+          setLiveStatus({ updatedAt: "", refreshing: false });
+          onTabChange(v as AdminOpsTab);
+        }}
       >
-        <TabsList variant="line" aria-label="运维分类">
-          <TabsTrigger value="global-synthesis">
-            <ListTodo aria-hidden />
-            后台任务队列
-          </TabsTrigger>
-          <TabsTrigger value="global-judge">
-            <ShieldCheck aria-hidden />
-            判题服务与提交
-          </TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border">
+          <TabsList
+            variant="line"
+            aria-label="运维分类"
+            className="w-auto border-b-0"
+          >
+            <TabsTrigger value="global-synthesis">
+              <ListTodo aria-hidden />
+              后台任务队列
+            </TabsTrigger>
+            <TabsTrigger value="global-judge">
+              <ShieldCheck aria-hidden />
+              判题服务与提交
+            </TabsTrigger>
+          </TabsList>
+          <div className="flex items-center gap-2.5 pb-1.5">
+            {liveStatus.updatedAt && (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
+                aria-live="polite"
+              >
+                <span
+                  className="size-1.5 rounded-full bg-emerald-600"
+                  aria-hidden="true"
+                />
+                上次更新 {liveStatus.updatedAt}
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRefreshToken((n) => n + 1)}
+            >
+              <RefreshCw
+                className={liveStatus.refreshing ? "animate-spin" : ""}
+                aria-hidden="true"
+              />
+              刷新
+            </Button>
+          </div>
+        </div>
 
-        <TabsContent value="global-synthesis" className="pt-4">
+        <TabsContent value="global-synthesis" className="animate-none! pt-4">
           {activeTab === "global-synthesis" && (
             <Suspense fallback={<TableSkeleton />}>
               <Synthesis
+                embedded
+                refreshToken={refreshToken}
+                onLiveStatusChange={handleLiveStatus}
                 onOpenCourse={onOpenCourse}
                 onOpenSettings={onOpenSettings}
               />
@@ -231,10 +290,15 @@ export function AdminOpsHub({
           )}
         </TabsContent>
 
-        <TabsContent value="global-judge" className="pt-4">
+        <TabsContent value="global-judge" className="animate-none! pt-4">
           {activeTab === "global-judge" && (
             <Suspense fallback={<TableSkeleton />}>
-              <Judge canManage />
+              <Judge
+                embedded
+                canManage
+                refreshToken={refreshToken}
+                onLiveStatusChange={handleLiveStatus}
+              />
             </Suspense>
           )}
         </TabsContent>

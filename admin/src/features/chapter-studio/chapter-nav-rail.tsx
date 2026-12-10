@@ -9,6 +9,7 @@ import {
   FileText,
   Film,
   FolderOpen,
+  FolderUp,
   Lock,
   LockOpen,
   Network,
@@ -20,7 +21,6 @@ import {
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isStarCoursewareKind } from "@/features/activities/chapter-progression-card";
 import { filterUploadableCourseFiles } from "@/features/courseware/drop-import-overlay";
@@ -78,6 +78,7 @@ export interface ChapterNavRailProps {
   onSelectDeck: (material: Material, chapterId: number) => void;
   onSelectView: (view: "graph" | "videos" | "unassigned") => void;
   onAddChapter: () => void;
+  onBatchImport?: () => void;
   onMoveChapter: (chapter: Chapter, direction: -1 | 1) => void;
   onUploadToChapter: (chapterId: number) => void;
   onOpenRelease: (chapterId: number) => void;
@@ -124,6 +125,7 @@ export function ChapterNavRail({
   onSelectDeck,
   onSelectView,
   onAddChapter,
+  onBatchImport,
   onMoveChapter,
   onUploadToChapter,
   onOpenRelease,
@@ -150,7 +152,7 @@ export function ChapterNavRail({
   return (
     <aside
       aria-label="章节目录"
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border bg-card"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 border-b bg-muted/15 lg:border-r lg:border-b-0"
     >
       {/* Top header */}
       <div className="flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-2.5">
@@ -182,8 +184,28 @@ export function ChapterNavRail({
         </div>
       </div>
 
+      {/* Prominent batch import entry (auto-detect & create chapters) */}
+      {onBatchImport && (
+        <div className="shrink-0 border-b px-2.5 py-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 w-full justify-start gap-2 bg-background text-xs font-medium shadow-none hover:border-primary/40 hover:bg-accent/50"
+            title="一次选多个 PPT/PDF，自动识别章节并入库"
+            onClick={onBatchImport}
+          >
+            <FolderUp className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate">批量导入课件</span>
+            <span className="ml-auto shrink-0 text-[10px] font-normal text-muted-foreground">
+              自动分章
+            </span>
+          </Button>
+        </div>
+      )}
+
       {/* Reference classroom selector */}
-      <div className="shrink-0 border-b bg-muted/20 px-2.5 py-1.5">
+      <div className="shrink-0 border-b px-2.5 py-1.5">
         {activeClassrooms.length > 0 ? (
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="shrink-0 font-medium">开放按</span>
@@ -216,10 +238,10 @@ export function ChapterNavRail({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin]">
         {chapters.length === 0 ? (
           <div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-            还没有章节，点击上方「新章」开始备课。
+            还没有章节，可点上方「批量导入课件」自动分章，或点「新章」手动创建。
           </div>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="space-y-1">
             {chapters.map((chapter, idx) => {
               const isSelected = isChapterSectionView && selectedChapterId === chapter.id;
               const decks = decksByChapterId.get(chapter.id) ?? [];
@@ -271,8 +293,8 @@ export function ChapterNavRail({
                     className={cn(
                       "rounded-lg border p-2 transition-colors",
                       isSelected
-                        ? "border-primary/40 bg-accent/80 text-accent-foreground shadow-2xs"
-                        : "border-transparent hover:border-border/70 hover:bg-muted/50",
+                        ? "border-transparent bg-accent text-accent-foreground"
+                        : "border-transparent hover:bg-muted/60",
                       isDragTarget &&
                         "border-dashed border-primary bg-primary/10 ring-1 ring-primary/30",
                     )}
@@ -493,13 +515,12 @@ export function ChapterNavRail({
       </div>
 
       {/* Drop hint */}
-      <div className="shrink-0 border-t bg-muted/15 px-3 py-1.5 text-center text-[11px] text-muted-foreground">
+      <div className="shrink-0 border-t px-3 py-1.5 text-center text-[11px] text-muted-foreground">
         支持将课件直接拖至对应章节上传
       </div>
 
       {/* Bottom fixed 「全课资源」 section */}
-      <Separator />
-      <div className="shrink-0 space-y-1 bg-muted/20 p-2">
+      <div className="shrink-0 space-y-1 border-t bg-muted/20 p-2">
         <p className="px-2 pt-0.5 pb-0.5 text-[11px] font-medium text-muted-foreground">
           全课资源
         </p>

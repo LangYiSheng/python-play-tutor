@@ -19,7 +19,6 @@ import { DialogSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -1527,21 +1526,23 @@ export function MyVoicesDialog({
 
   if (inline) {
     return (
-      <Card>
-        <CardHeader className="border-b">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Mic className="size-4 text-primary" aria-hidden />
-            {titleText}
-          </CardTitle>
-          <CardDescription>{descText}</CardDescription>
-        </CardHeader>
-        <CardContent className="pt-4">{bodyContent}</CardContent>
-        {footerActions && (
-          <CardFooter className="justify-end gap-2 border-t bg-muted/20 py-3">
-            {footerActions}
-          </CardFooter>
+      <div className="space-y-4">
+        {view !== "list" && (
+          <div className="border-b pb-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <Mic className="size-4 text-primary" aria-hidden />
+              {titleText}
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">{descText}</p>
+          </div>
         )}
-      </Card>
+        {bodyContent}
+        {footerActions && (
+          <div className="flex items-center justify-end gap-2 border-t pt-3">
+            {footerActions}
+          </div>
+        )}
+      </div>
     );
   }
 

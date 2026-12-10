@@ -1,7 +1,7 @@
 import { PaginatedRows } from "@/components/paginated-rows";
 import { ManagementTable } from "@/components/management-table";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, Upload, X } from "lucide-react";
+import { Check, Eye, Package, Plus, RefreshCw, Search, LoaderCircle, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -80,6 +80,7 @@ const phaseLabels = {
   creating: "正在从课程包创建课程",
   downloading: "正在下载课程包",
   deleting: "正在删除导出的课程包",
+  cleaning: "正在清理无效交换区目录",
 };
 type Phase = keyof typeof phaseLabels;
 type Operation = { phase: Phase; bytes?: TransferBytes };
@@ -138,6 +139,11 @@ function OperationProgress({ operation }: { operation: Operation | null }) {
 }
 
 type PackageItem = AvailablePackages["items"][number];
+interface CleanupUnavailableResult {
+  removed: number;
+  directories: string[];
+  failed: number;
+}
 
 export function Packages({
   courses,
@@ -162,6 +168,7 @@ export function Packages({
   const base = `/teacher/courses/${courseId}`;
   const available = useResource<AvailablePackages>("/teacher/course/packages", revision);
   const [deleting, setDeleting] = useState<AvailablePackages["items"][number] | null>(null);
+  const [confirmingCleanup, setConfirmingCleanup] = useState(false);
   const [packageSearch, setPackageSearch] = useState("");
   const packages = available.data?.items ?? [];
   useEffect(() => {
@@ -228,6 +235,42 @@ export function Packages({
       toast.add({ title: "课程包已删除", type: "success" });
       available.reload();
     });
+  }
+
+  function cleanupUnavailable() {
+    return operate(
+      "cleaning",
+      (signal) =>
+        request<CleanupUnavailableResult>("/teacher/course/packages/cleanup-unavailable", {
+          method: "POST",
+          signal,
+        }),
+      (result) => {
+        setConfirmingCleanup(false);
+        if (result.failed > 0 && result.removed > 0) {
+          toast.add({
+            title: `已清理 ${result.removed} 个无效交换区目录，另有 ${result.failed} 个清理失败`,
+            type: "warning",
+          });
+        } else if (result.failed > 0) {
+          toast.add({
+            title: `有 ${result.failed} 个无效交换区目录清理失败，请检查文件占用或链接`,
+            type: "error",
+          });
+        } else if (result.removed > 0) {
+          toast.add({
+            title: `已清理 ${result.removed} 个无效交换区目录`,
+            type: "success",
+          });
+        } else {
+          toast.add({
+            title: "当前没有需要清理的无效交换区目录",
+            type: "info",
+          });
+        }
+        available.reload();
+      },
+    );
   }
 
   function inspectAvailable(packageKey: string) {
@@ -311,6 +354,36 @@ export function Packages({
           <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setDeleting(null)}>取消</Button><Button variant="destructive" disabled={busy} onClick={() => void deletePackage()}><Trash2 />{busy ? "正在删除…" : "确认删除"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+      {adminMode && (
+        <Dialog open={confirmingCleanup} onOpenChange={(open) => { if (!open && !busy) setConfirmingCleanup(false); }}>
+          <DialogContent showCloseButton={!busy}>
+            <DialogHeader>
+              <DialogTitle>清理无效交换区目录</DialogTitle>
+              <DialogDescription>
+                仅删除交换区中未通过格式/清单校验的无效目录，不会影响可用课程包与已导入课程。
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground tabular-nums">
+              当前检测到 {available.data?.unavailable ?? 0} 个无效交换区目录，清理后不可恢复。
+            </p>
+            <ErrorNotice message={error?.phase === "cleaning" ? error.message : ""} />
+            <DialogFooter>
+              <Button variant="outline" disabled={busy} onClick={() => setConfirmingCleanup(false)}>
+                <X aria-hidden="true" />
+                取消
+              </Button>
+              <Button variant="destructive" disabled={busy} onClick={() => void cleanupUnavailable()}>
+                {busy && operation?.phase === "cleaning" ? (
+                  <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <Trash2 aria-hidden="true" />
+                )}
+                {busy && operation?.phase === "cleaning" ? "正在清理…" : "确认清理"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {adminMode ? (
         <>
           {!embedded && (
@@ -451,10 +524,26 @@ export function Packages({
               )}
             </div>
           )}
-          {available.data?.unavailable ? (
-            <p className="hint mt-3">
-              另有 {available.data.unavailable} 个交换区目录未通过格式或清单校验，暂不可用。
-            </p>
+          {available.data && available.data.unavailable > 0 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm text-muted-foreground">
+              <p className="flex items-center gap-2 tabular-nums">
+                <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>另有 {available.data.unavailable} 个交换区目录未通过格式或清单校验，暂不可用。</span>
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                disabled={busy || Boolean(preview)}
+                onClick={() => {
+                  setError(null);
+                  setConfirmingCleanup(true);
+                }}
+              >
+                <Trash2 aria-hidden="true" />
+                清理无效目录
+              </Button>
+            </div>
           ) : null}
         </>
       ) : (

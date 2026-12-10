@@ -919,7 +919,7 @@ export function Questions({
 
       <Card className="gap-0 overflow-hidden py-0">
         {/* Compact single-row filter bar */}
-        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-5 py-2.5">
           <div className="relative min-w-44 max-w-60 flex-1">
             <Search
               className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground"
@@ -1119,7 +1119,7 @@ export function Questions({
 
         {/* Collapsible secondary filters (difficulty / source) */}
         {moreFiltersOpen && (
-          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/10 px-5 py-2 text-xs">
             <span className="text-muted-foreground">扩展筛选：</span>
             <SelectField
               aria-label="题目难度"
@@ -1154,7 +1154,7 @@ export function Questions({
 
         {/* Cross-page select-all filtered results banner */}
         {pageAllSelected && list.pager.total > visible.length && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-blue-50/70 px-4 py-2 text-xs text-blue-950 dark:bg-blue-950/30 dark:text-blue-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-blue-50/70 px-5 py-2 text-xs text-blue-950 dark:bg-blue-950/30 dark:text-blue-100">
             {allFilteredSelected ? (
               <span>
                 已选中全部筛选结果中的 <strong className="tabular-nums">{deletion.selected.length}</strong> 道题目
@@ -1446,7 +1446,9 @@ export function Questions({
             </TableBody>
           </Table>
         )}
-        <Pager {...list.pager} />
+        <div className="[&>.pager]:border-t! [&>.pager]:border-t-border! [&>.pager]:px-5!">
+          <Pager {...list.pager} />
+        </div>
       </Card>
 
       <QuestionDialog
