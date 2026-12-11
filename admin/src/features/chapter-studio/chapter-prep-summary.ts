@@ -207,12 +207,30 @@ export interface ChapterPrepStage {
   done: boolean;
 }
 
+export type ChapterPrepCheckKey =
+  | "deck"
+  | "script"
+  | "audio"
+  | "inserted"
+  | "practice"
+  | "assessment";
+
+export interface ChapterPrepCheckItem {
+  key: ChapterPrepCheckKey;
+  label: string;
+  done: boolean;
+  detail: string;
+  stage: 1 | 2;
+  todo?: ChapterPrepTodoItem | null;
+}
+
 export interface ChapterPrepSummary {
   percent: number;
   doneCount: number;
   totalCount: number;
   todoCount: number;
   warningCount: number;
+  checks: ChapterPrepCheckItem[];
   todos: ChapterPrepTodoItem[];
   stages: ChapterPrepStage[];
   releaseReady: boolean;
@@ -346,8 +364,9 @@ export function computeChapterPrepSummary({
   // Check 1: 导入至少 1 份 PPT / PDF 课件且就绪
   const check1DecksReady =
     decks.length > 0 && problemDecks.length === 0 && convertingDecks.length === 0;
+  let deckCheckTodo: ChapterPrepTodoItem | null = null;
   if (decks.length === 0) {
-    todos.push({
+    deckCheckTodo = {
       key: "decks-missing",
       stage: 1,
       level: "warn",
@@ -355,9 +374,10 @@ export function computeChapterPrepSummary({
       sub: "导入课件后即可开始一键梳理、生成配音与配置随堂测试",
       actionKind: "upload_deck",
       actionLabel: "导入课件",
-    });
+    };
+    todos.push(deckCheckTodo);
   } else if (problemDecks.length > 0) {
-    todos.push({
+    deckCheckTodo = {
       key: "decks-problem",
       stage: 1,
       level: "danger",
@@ -366,21 +386,30 @@ export function computeChapterPrepSummary({
       actionKind: "open_deck_script",
       actionLabel: "查看课件",
       materialId: problemDecks[0].id,
-    });
+    };
+    todos.push(deckCheckTodo);
   } else if (convertingDecks.length > 0) {
-    todos.push({
+    deckCheckTodo = {
       key: "decks-converting",
       stage: 1,
       level: "warn",
       text: `${readyDecks.length} / ${decks.length} 份课件已就绪，其余转换中`,
       sub: "转换完成后即可开始一键梳理、配音与随堂测试",
-    });
+    };
+    todos.push(deckCheckTodo);
   }
 
   // Checks 2, 3, 4: 一键梳理、生成配音、随堂测试（有就绪课件后开始逐项提示）
   let check2ScriptsReady = false;
   let check3AudioReady = false;
   let check4InsertedReady = false;
+  let scriptCheckTodo: ChapterPrepTodoItem | null = null;
+  let audioCheckTodo: ChapterPrepTodoItem | null = null;
+  let insertedCheckTodo: ChapterPrepTodoItem | null = null;
+  let chapterTotalPages = 0;
+  let chapterAcceptedPages = 0;
+  let chapterPlayablePages = 0;
+  let chapterInsertedCount = 0;
 
   const materialTaskById = new Map<number, ChapterMaterialTask>();
   if (Array.isArray(materialTasks)) {
@@ -392,8 +421,6 @@ export function computeChapterPrepSummary({
   if (readyDecks.length > 0) {
     check2ScriptsReady = true;
     check3AudioReady = true;
-
-    let chapterInsertedCount = 0;
 
     for (const deck of readyDecks) {
       const rawInfo = videosByMaterialId?.get(deck.id);
@@ -407,48 +434,52 @@ export function computeChapterPrepSummary({
         : resolveDeckPageCount(deck, materialTaskById.get(deck.id));
       const acceptedPages = hasValidVideoStats ? (rawInfo!.accepted_pages ?? 0) : 0;
       const playablePages = hasValidVideoStats ? (rawInfo!.playable_pages ?? 0) : 0;
+      chapterTotalPages += totalPages;
+      chapterAcceptedPages += acceptedPages;
+      chapterPlayablePages += playablePages;
       chapterInsertedCount += hasValidVideoStats ? (rawInfo!.inserted_exercise_count ?? 0) : 0;
 
       if (!hasValidVideoStats || acceptedPages < totalPages) {
         check2ScriptsReady = false;
         const unaccepted = Math.max(0, totalPages - acceptedPages);
-        if (acceptedPages === 0) {
-          todos.push({
-            key: `script-empty-${deck.id}`,
-            stage: 1,
-            level: "warn",
-            text: `「${name}」尚未一键梳理`,
-            shortText: "尚未一键梳理",
-            sub:
-              totalPages > 0
-                ? `共 ${totalPages} 页，一键梳理将同步产出整理稿、逐页讲稿与知识点`
-                : "进入课件工作台执行一键梳理",
-            actionKind: "open_deck_script",
-            actionLabel: "去一键梳理",
-            materialId: deck.id,
-            materialTitle: deck.title,
-            materialKind: deck.kind,
-          });
-        } else {
-          todos.push({
-            key: `script-pending-${deck.id}`,
-            stage: 1,
-            level: "warn",
-            text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
-            shortText: `有 ${unaccepted} 页讲稿待审校`,
-            sub: `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
-            actionKind: "open_deck_script",
-            actionLabel: "去审校讲稿",
-            materialId: deck.id,
-            materialTitle: deck.title,
-            materialKind: deck.kind,
-          });
-        }
+        const scriptTodo: ChapterPrepTodoItem =
+          acceptedPages === 0
+            ? {
+                key: `script-empty-${deck.id}`,
+                stage: 1,
+                level: "warn",
+                text: `「${name}」尚未一键梳理`,
+                shortText: "尚未一键梳理",
+                sub:
+                  totalPages > 0
+                    ? `共 ${totalPages} 页，一键梳理将同步产出整理稿、逐页讲稿与知识点`
+                    : "进入课件工作台执行一键梳理",
+                actionKind: "open_deck_script",
+                actionLabel: "去一键梳理",
+                materialId: deck.id,
+                materialTitle: deck.title,
+                materialKind: deck.kind,
+              }
+            : {
+                key: `script-pending-${deck.id}`,
+                stage: 1,
+                level: "warn",
+                text: `「${name}」有 ${unaccepted} 页讲稿待审校`,
+                shortText: `有 ${unaccepted} 页讲稿待审校`,
+                sub: `已接受 ${acceptedPages}/${totalPages} 页，全部接受后即完成梳理`,
+                actionKind: "open_deck_script",
+                actionLabel: "去审校讲稿",
+                materialId: deck.id,
+                materialTitle: deck.title,
+                materialKind: deck.kind,
+              };
+        if (!scriptCheckTodo) scriptCheckTodo = scriptTodo;
+        todos.push(scriptTodo);
       }
 
       if (!hasValidVideoStats || playablePages < totalPages) {
         check3AudioReady = false;
-        todos.push({
+        const audioTodo: ChapterPrepTodoItem = {
           key: `audio-pending-${deck.id}`,
           stage: 1,
           level: "warn",
@@ -469,14 +500,16 @@ export function computeChapterPrepSummary({
           materialId: deck.id,
           materialTitle: deck.title,
           materialKind: deck.kind,
-        });
+        };
+        if (!audioCheckTodo) audioCheckTodo = audioTodo;
+        todos.push(audioTodo);
       }
     }
 
     check4InsertedReady = chapterInsertedCount > 0;
     if (!check4InsertedReady) {
       const targetDeck = readyDecks[0];
-      todos.push({
+      insertedCheckTodo = {
         key: `inserted-empty-${chapter.id}`,
         stage: 1,
         level: "warn",
@@ -491,7 +524,8 @@ export function computeChapterPrepSummary({
         materialId: targetDeck.id,
         materialTitle: targetDeck.title,
         materialKind: targetDeck.kind,
-      });
+      };
+      todos.push(insertedCheckTodo);
     }
   } else {
     const noDeckYet = decks.length === 0;
@@ -502,35 +536,34 @@ export function computeChapterPrepSummary({
         : problemDecks.length > 0
           ? "待课件修复就绪"
           : "待课件就绪";
-    todos.push(
-      {
-        key: "script-waiting-deck",
-        stage: 1,
-        level: "warn",
-        text: `尚未一键梳理讲稿（${waitingHint}）`,
-        shortText: "尚未一键梳理讲稿",
-        sub: "课件就绪后即可一键梳理产出整理稿、逐页讲稿与知识点",
-        requiresDeck: noDeckYet,
-      },
-      {
-        key: "audio-waiting-deck",
-        stage: 1,
-        level: "warn",
-        text: `尚未生成逐页配音（${waitingHint}）`,
-        shortText: "尚未生成逐页配音",
-        sub: "完成讲稿梳理与审校接受后，即可批量生成逐页配音",
-        requiresDeck: noDeckYet,
-      },
-      {
-        key: "inserted-waiting-deck",
-        stage: 1,
-        level: "warn",
-        text: `尚未配置随堂测试（${waitingHint}）`,
-        shortText: "尚未配置随堂测试",
-        sub: "课件就绪后，可按知识点在页面间插入随堂小测",
-        requiresDeck: noDeckYet,
-      },
-    );
+    scriptCheckTodo = {
+      key: "script-waiting-deck",
+      stage: 1,
+      level: "warn",
+      text: `尚未一键梳理讲稿（${waitingHint}）`,
+      shortText: "尚未一键梳理讲稿",
+      sub: "课件就绪后即可一键梳理产出整理稿、逐页讲稿与知识点",
+      requiresDeck: noDeckYet,
+    };
+    audioCheckTodo = {
+      key: "audio-waiting-deck",
+      stage: 1,
+      level: "warn",
+      text: `尚未生成逐页配音（${waitingHint}）`,
+      shortText: "尚未生成逐页配音",
+      sub: "完成讲稿梳理与审校接受后，即可批量生成逐页配音",
+      requiresDeck: noDeckYet,
+    };
+    insertedCheckTodo = {
+      key: "inserted-waiting-deck",
+      stage: 1,
+      level: "warn",
+      text: `尚未配置随堂测试（${waitingHint}）`,
+      shortText: "尚未配置随堂测试",
+      sub: "课件就绪后，可按知识点在页面间插入随堂小测",
+      requiresDeck: noDeckYet,
+    };
+    todos.push(scriptCheckTodo, audioCheckTodo, insertedCheckTodo);
   }
 
   // Stage 2: 练习与测验 (2 checks)
@@ -543,10 +576,11 @@ export function computeChapterPrepSummary({
 
   // Check 5: 至少 1 个已发布练习
   const check5PracticeReady = publishedPractices.length > 0;
+  let practiceCheckTodo: ChapterPrepTodoItem | null = null;
   if (!check5PracticeReady) {
     if (draftPractices.length > 0) {
       const draft = draftPractices[0];
-      todos.push({
+      practiceCheckTodo = {
         key: `practice-draft-${draft.id}`,
         stage: 2,
         level: "warn",
@@ -555,9 +589,9 @@ export function computeChapterPrepSummary({
         actionKind: "publish_activity",
         actionLabel: "立即发布",
         activityId: draft.id,
-      });
+      };
     } else {
-      todos.push({
+      practiceCheckTodo = {
         key: "practices-empty",
         stage: 2,
         level: "warn",
@@ -565,16 +599,18 @@ export function computeChapterPrepSummary({
         sub: "创建并发布至少 1 个练习",
         actionKind: "create_practice",
         actionLabel: "新建练习",
-      });
+      };
     }
+    todos.push(practiceCheckTodo);
   }
 
   // Check 6: 至少 1 个已发布测验
   const check6AssessmentReady = publishedAssessments.length > 0;
+  let assessmentCheckTodo: ChapterPrepTodoItem | null = null;
   if (!check6AssessmentReady) {
     if (draftAssessments.length > 0) {
       const draft = draftAssessments[0];
-      todos.push({
+      assessmentCheckTodo = {
         key: `assessment-draft-${draft.id}`,
         stage: 2,
         level: "warn",
@@ -583,9 +619,9 @@ export function computeChapterPrepSummary({
         actionKind: "publish_activity",
         actionLabel: "立即发布",
         activityId: draft.id,
-      });
+      };
     } else {
-      todos.push({
+      assessmentCheckTodo = {
         key: "assessment-empty",
         stage: 2,
         level: "warn",
@@ -593,8 +629,9 @@ export function computeChapterPrepSummary({
         sub: "创建并发布至少 1 个章末测验",
         actionKind: "create_assessment",
         actionLabel: "新建测验",
-      });
+      };
     }
+    todos.push(assessmentCheckTodo);
   }
 
   // Computed star threshold metrics (kept for Star Threshold card display only; NOT a prep blocker)
@@ -727,9 +764,108 @@ export function computeChapterPrepSummary({
     },
   ];
 
-  const prepChecks = prepStageDefs.flatMap((s) => s.checks);
-  const doneCount = prepChecks.filter(Boolean).length;
-  const totalCount = prepChecks.length;
+  const waitingDeckDetail =
+    decks.length === 0
+      ? "待导入课件"
+      : problemDecks.length > 0
+        ? "待课件修复就绪"
+        : "待课件转换就绪";
+
+  const checks: ChapterPrepCheckItem[] = [
+    {
+      key: "deck",
+      label: "课件就绪",
+      done: check1DecksReady,
+      stage: 1,
+      detail: check1DecksReady
+        ? `已就绪 ${readyDecks.length} 份课件`
+        : decks.length === 0
+          ? "尚未导入 PPT / PDF 课件"
+          : problemDecks.length > 0
+            ? `${problemDecks.length} 份课件解析异常`
+            : `已就绪 ${readyDecks.length}/${decks.length} 份，转换中`,
+      todo: check1DecksReady ? null : deckCheckTodo,
+    },
+    {
+      key: "script",
+      label: "讲稿梳理",
+      done: check2ScriptsReady,
+      stage: 1,
+      detail: check2ScriptsReady
+        ? chapterTotalPages > 0
+          ? `已审 ${chapterAcceptedPages}/${chapterTotalPages} 页`
+          : "讲稿已全部审校"
+        : readyDecks.length === 0
+          ? waitingDeckDetail
+          : chapterTotalPages > 0
+            ? chapterAcceptedPages === 0
+              ? `共 ${chapterTotalPages} 页待梳理`
+              : `已审 ${chapterAcceptedPages}/${chapterTotalPages} 页`
+            : "尚未一键梳理",
+      todo: check2ScriptsReady ? null : scriptCheckTodo,
+    },
+    {
+      key: "audio",
+      label: "语音配音",
+      done: check3AudioReady,
+      stage: 1,
+      detail: check3AudioReady
+        ? chapterTotalPages > 0
+          ? `已配音 ${chapterPlayablePages}/${chapterTotalPages} 页`
+          : "配音已全部就绪"
+        : readyDecks.length === 0
+          ? waitingDeckDetail
+          : chapterTotalPages > 0
+            ? chapterPlayablePages === 0
+              ? `共 ${chapterTotalPages} 页待配音`
+              : `已配音 ${chapterPlayablePages}/${chapterTotalPages} 页`
+            : "尚未生成配音",
+      todo: check3AudioReady ? null : audioCheckTodo,
+    },
+    {
+      key: "inserted",
+      label: "随堂测试",
+      done: check4InsertedReady,
+      stage: 1,
+      detail: check4InsertedReady
+        ? `已配置 ${chapterInsertedCount} 处随堂小测`
+        : readyDecks.length === 0
+          ? waitingDeckDetail
+          : "尚未配置随堂小测",
+      todo: check4InsertedReady ? null : insertedCheckTodo,
+    },
+    {
+      key: "practice",
+      label: "闯关练习",
+      done: check5PracticeReady,
+      stage: 2,
+      detail: check5PracticeReady
+        ? draftPractices.length > 0
+          ? `已发布 ${publishedPractices.length} 项（另 ${draftPractices.length} 草稿）`
+          : `已发布 ${publishedPractices.length} 项`
+        : draftPractices.length > 0
+          ? `${draftPractices.length} 项草稿待发布`
+          : "尚未创建闯关练习",
+      todo: check5PracticeReady ? null : practiceCheckTodo,
+    },
+    {
+      key: "assessment",
+      label: "章末测验",
+      done: check6AssessmentReady,
+      stage: 2,
+      detail: check6AssessmentReady
+        ? draftAssessments.length > 0
+          ? `已发布 ${publishedAssessments.length} 场（另 ${draftAssessments.length} 草稿）`
+          : `已发布 ${publishedAssessments.length} 场`
+        : draftAssessments.length > 0
+          ? `${draftAssessments.length} 场草稿待发布`
+          : "尚未创建章末测验",
+      todo: check6AssessmentReady ? null : assessmentCheckTodo,
+    },
+  ];
+
+  const doneCount = checks.filter((c) => c.done).length;
+  const totalCount = checks.length;
   const percent =
     totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
   const todoCount = todos.filter((t) => t.level !== "info").length;
@@ -740,6 +876,7 @@ export function computeChapterPrepSummary({
     totalCount,
     todoCount,
     warningCount: todoCount,
+    checks,
     todos,
     stages,
     releaseReady,

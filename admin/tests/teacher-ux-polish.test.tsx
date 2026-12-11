@@ -159,13 +159,13 @@ describe("Teacher UX polish — ChapterStudioPage hierarchy, dedup, completed pi
     const heading = await screen.findByRole("heading", { level: 2, name: "第一章：Python 简介" });
     expect(within(heading).queryByText("第 1 章")).not.toBeInTheDocument();
 
-    // Script 35/35 completed pill must render calm neutral completed state, never amber or bright emerald
+    // Script 35/35 completed meta button must render calm neutral completed state, never amber or bright emerald
     const scriptPill = await screen.findByRole("button", { name: /讲稿 35\/35/ });
     expect(scriptPill).toHaveAttribute("data-script-status", "done");
-    expect(scriptPill.className).toContain("bg-muted/50");
-    expect(scriptPill.className).toContain("text-foreground/75");
+    expect(scriptPill.className).toContain("text-muted-foreground");
     expect(scriptPill.className).not.toContain("emerald");
     expect(scriptPill.className).not.toContain("amber");
+    expect(scriptPill.className).not.toContain("#B4691F");
 
     // Only primary CTA actions (上传课件 / 资料 & 精编课件) use standard bg-primary theme styling
     const canvas = screen.getByRole("region", { name: "第一章：Python 简介" });
@@ -893,12 +893,12 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
       />,
     );
 
-    // 1. Release status icon sits INSIDE the status Badge capsule (zero stray icon outside)
-    const releaseBtn = await screen.findByRole("button", { name: /计科 1 班 · 已开放/ });
-    const badge = releaseBtn.querySelector('[data-slot="badge"]')!;
-    expect(badge).not.toBeNull();
-    expect(badge.querySelector("svg")).not.toBeNull();
-    expect(releaseBtn.querySelectorAll(":scope > svg")).toHaveLength(0);
+    // 1. Inline reference classroom bar renders synced classroom selector + low-saturation neutral dot status button
+    const headerRefSelect = await screen.findByRole("combobox", { name: "切换参考班级" });
+    expect(headerRefSelect).toHaveTextContent("计科 1 班");
+    const releaseBtn = await screen.findByRole("button", { name: "计科 1 班 · 已开放" });
+    expect(releaseBtn).toHaveTextContent("已开放");
+    expect(releaseBtn.className).not.toContain("emerald");
 
     // 2. Multi-deck prep todo groups use Presentation for PPTX and FileText for PDF
     const groups = await screen.findAllByRole("listitem");
@@ -909,11 +909,11 @@ describe("Teacher UX polish Round 5 — chapter studio badges/icons/threshold & 
     expect(pptGroup.querySelector('[data-deck-icon="presentation"]')).not.toBeNull();
     expect(pdfGroup.querySelector('[data-deck-icon="pdf"]')).not.toBeNull();
 
-    // 3. 星级门槛 card keeps 测验 N 场 with whitespace-nowrap & threshold dialog Cancel has no X icon
-    const examCountSpan = screen.getByText("测验 1 场");
-    expect(examCountSpan.className).toContain("whitespace-nowrap");
+    // 3. 达标解锁线 shows unlock target & threshold dialog Cancel has no X icon
+    const unlockGate = screen.getByRole("region", { name: "达标解锁线" });
+    expect(within(unlockGate).getByText(/解锁章末测验/)).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: /调整门槛/ }));
+    await user.click(within(unlockGate).getByRole("button", { name: "调整门槛" }));
     const thresholdDialog = await screen.findByRole("dialog");
     const cancelBtn = within(thresholdDialog).getByRole("button", { name: "取消" });
     expect(cancelBtn.querySelector("svg")).toBeNull();
@@ -1126,18 +1126,20 @@ describe("Teacher UX polish Round 6 — chapter studio annotations, visual star 
     expect(within(deckGroup).getByText("尚未配置随堂测试")).toBeVisible();
     expect(within(prepStrip).queryByText("本章尚未配置随堂测试")).not.toBeInTheDocument();
 
-    // #5 - #10: Updated concise copy
+    // #5 - #10: Updated concise copy across Carbon V2 3-stage learning timeline
     expect(screen.queryByText(/按学生的学习路径编排/)).not.toBeInTheDocument();
     expect(screen.getByText("PPT / PDF 课件")).toBeVisible();
     expect(screen.queryByText("PPT / PDF 课件计 0–3★")).not.toBeInTheDocument();
-    expect(screen.getByText("客观题、编程 与 章末测验")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "闯关练习" })).toBeVisible();
     expect(screen.queryByText(/练习计 0–3★/)).not.toBeInTheDocument();
-    expect(screen.getByText("章末测验 · 0")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 3, name: "章末测验" })).toBeVisible();
+    expect(screen.getByText("0 项（均必做）")).toBeVisible();
     expect(screen.queryByText(/章末测验（Boss）/)).not.toBeInTheDocument();
     expect(
       screen.getByText("还没有章末测验。学生完成一定量的练习和阅读后即可直接通关本章。"),
     ).toBeVisible();
-    expect(screen.getByText("章节完成要求、学生游玩的环境、章节发布的安排")).toBeVisible();
+    expect(screen.getByRole("region", { name: "达标解锁线" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "章节地图与各班安排" })).toBeVisible();
     expect(screen.queryByText(/攒多少星进考场/)).not.toBeInTheDocument();
 
     // #11: No 关联已有资料 button in header or empty chapter state
@@ -1464,13 +1466,14 @@ describe("Teacher UX polish Round 7 — schedule overflow guard, preview dialog 
     expect(
       await within(prepStrip).findByText("本章备课内容已全部就绪，当前参考班已配置开放安排。"),
     ).toBeVisible();
+    expect(within(prepStrip).getByText("6/6 就绪")).toBeVisible();
+    expect(within(prepStrip).getByText("全部就绪")).toBeVisible();
     expect(within(prepStrip).queryByText(/已完成 6\/6 类准备/)).not.toBeInTheDocument();
-    expect(prepStrip.innerHTML).toContain("bg-foreground/10");
     expect(prepStrip.innerHTML).toContain("bg-muted/45");
     expect(prepStrip.innerHTML).not.toContain("emerald");
 
     // 2. 各班章节安排 card prevents horizontal overflow & badge clipping on long names + scheduled timestamps
-    const stage3 = screen.getByRole("region", { name: "门槛、地图与章节安排" });
+    const stage3 = screen.getByRole("region", { name: "章节地图与各班安排" });
     const longRoomEl = await within(stage3).findByText(longRoomName);
     expect(longRoomEl).toHaveAttribute("title", longRoomName);
     expect(longRoomEl.className).toContain("block");
@@ -1898,18 +1901,20 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
       />,
     );
 
-    const stage2 = await screen.findByRole("region", { name: "练习与测验" });
+    const practiceStage = await screen.findByRole("region", { name: "闯关练习" });
+    const assessmentStage = screen.getByRole("region", { name: "章末测验" });
 
-    // 1. No inline publish switch rendered anywhere in Stage 2
-    expect(within(stage2).queryByRole("switch")).not.toBeInTheDocument();
+    // 1. No inline publish switch rendered anywhere in practices or assessments
+    expect(within(practiceStage).queryByRole("switch")).not.toBeInTheDocument();
+    expect(within(assessmentStage).queryByRole("switch")).not.toBeInTheDocument();
 
     // 2. Concise edit button copy: strictly 「编辑」, never 「编辑 / 组题」 or 「编辑 / 换题」
-    const editButtons = within(stage2).getAllByRole("button", { name: "编辑" });
-    expect(editButtons).toHaveLength(4);
-    expect(within(stage2).queryByRole("button", { name: /编辑 \/ 组题|编辑 \/ 换题/ })).not.toBeInTheDocument();
+    expect(within(practiceStage).getAllByRole("button", { name: "编辑" })).toHaveLength(3);
+    expect(within(assessmentStage).getAllByRole("button", { name: "编辑" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /编辑 \/ 组题|编辑 \/ 换题/ })).not.toBeInTheDocument();
 
     // 3. Published fixed objective practice: badge = 客观, meta = 2 题 · 固定题单, overflow menu has 转为草稿
-    const fixedRow = within(stage2).getByText("基础选择固定卷").closest("li") as HTMLElement;
+    const fixedRow = within(practiceStage).getByText("基础选择固定卷").closest("li") as HTMLElement;
     const fixedBadge = fixedRow.querySelector('[data-slot="badge"]') as HTMLElement;
     expect(fixedBadge).toHaveTextContent(/^客观$/);
     expect(within(fixedRow).getByText("2 题 · 固定题单")).toBeVisible();
@@ -1930,12 +1935,12 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     );
 
     // 4. Published goal objective practice: badge = 客观, meta = 按知识点抽题 · 1 个知识点 · 每轮 3 题
-    const goalRow = within(stage2).getByText("知识点抽题巩固").closest("li") as HTMLElement;
+    const goalRow = within(practiceStage).getByText("知识点抽题巩固").closest("li") as HTMLElement;
     expect(goalRow.querySelector('[data-slot="badge"]')).toHaveTextContent(/^客观$/);
     expect(within(goalRow).getByText("按知识点抽题 · 1 个知识点 · 每轮 3 题")).toBeVisible();
 
     // 5. Draft programming practice: badge = 编程, meta = 1 题, shows 草稿 warning badge + one-click 发布 button; overflow menu omits 转为草稿
-    const draftRow = within(stage2).getByText("变量编程草稿").closest("li") as HTMLElement;
+    const draftRow = within(practiceStage).getByText("变量编程草稿").closest("li") as HTMLElement;
     const draftBadges = draftRow.querySelectorAll('[data-slot="badge"]');
     expect(draftBadges[0]).toHaveTextContent(/^编程$/);
     expect(within(draftRow).getByText("1 题")).toBeVisible();
@@ -1960,7 +1965,7 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     );
 
     // 6. Published assessment: badge = 测验, meta = 2 题, preview dialog footer uses concise 编辑
-    const bossRow = within(stage2).getByText("章末综合测验").closest("li") as HTMLElement;
+    const bossRow = within(assessmentStage).getByText("章末综合测验").closest("li") as HTMLElement;
     expect(bossRow.querySelector('[data-slot="badge"]')).toHaveTextContent(/^测验$/);
     expect(within(bossRow).getByText("2 题")).toBeVisible();
 
@@ -1968,6 +1973,231 @@ describe("Teacher UX polish Round 8 — concise activity rows, overflow unpublis
     const previewDialog = await screen.findByRole("dialog", { name: /预览题目 · 章末综合测验/ });
     expect(within(previewDialog).getByRole("button", { name: "编辑" })).toBeVisible();
     expect(within(previewDialog).queryByRole("button", { name: /编辑 \/ 换题/ })).not.toBeInTheDocument();
+  });
+
+  it("fuses Opus V2 6-segment nav rail, Opus V1 checklist & amber single-todo callout, and Carbon V2 timeline with unlock gate & practice filters", async () => {
+    const classrooms = [
+      { id: 100, course_id: 1, name: "计科 1 班", teacher_id: 1, join_code: "J1", status: "active" as const },
+      { id: 101, course_id: 1, name: "软工 2 班", teacher_id: 1, join_code: "J2", status: "active" as const },
+    ];
+
+    vi.stubGlobal("fetch", async (path: string) => {
+      const url = new URL(path, location.origin);
+      if (url.pathname.endsWith("/catalog")) {
+        return json({
+          id: 1,
+          name: "Python 程序设计",
+          chapters: [
+            { id: 10, title: "第 1 章 初入代码小镇", order_index: 1, owner_id: 1, boss_star_threshold: null },
+          ],
+          activities: [
+            {
+              id: "p-req",
+              chapter_id: 10,
+              title: "客观必做题单",
+              kind: "practice",
+              practice_kind: "objective",
+              practice_rules: null,
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [],
+              question_ids: ["q1", "q2"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "p-opt",
+              chapter_id: 10,
+              title: "课外巩固选做",
+              kind: "practice",
+              practice_kind: "objective",
+              practice_rules: null,
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [],
+              question_ids: ["q3"],
+              required: false,
+              published: true,
+              owner_id: 1,
+            },
+            {
+              id: "p-draft",
+              chapter_id: 10,
+              title: "概念速测草稿",
+              kind: "practice",
+              practice_kind: "programming",
+              practice_rules: null,
+              npc_key: null,
+              assistant_allowed: true,
+              knowledge_point_ids: [],
+              question_ids: ["q4"],
+              required: false,
+              published: false,
+              owner_id: 1,
+            },
+            {
+              id: "a-boss",
+              chapter_id: 10,
+              title: "第一章章末测验",
+              kind: "assessment",
+              npc_key: null,
+              assistant_allowed: false,
+              knowledge_point_ids: [],
+              question_ids: ["q1", "q2", "q3"],
+              required: true,
+              published: true,
+              owner_id: 1,
+            },
+          ],
+          npcs: [],
+          knowledge_points: [],
+        });
+      }
+      if (url.pathname.endsWith("/materials")) {
+        return json([
+          { id: 50, title: "第一章讲义.pdf", kind: "pdf", status: "ready", owner_id: 1, chapter_ids: [10] },
+        ]);
+      }
+      if (url.pathname.endsWith("/material-tasks")) {
+        return json({
+          items: [
+            {
+              material_id: 50,
+              title: "第一章讲义.pdf",
+              kind: "pdf",
+              task_role: "required",
+              rule: { scope: "all" },
+              inline_question_count: 0,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/course-studio/videos")) {
+        return json({
+          ffmpeg_available: true,
+          chapters: [],
+          items: [
+            {
+              material_id: 50,
+              title: "第一章讲义.pdf",
+              kind: "pdf",
+              source_type: "narrated_deck",
+              status: "ready",
+              chapter_ids: [10],
+              total_pages: 4,
+              accepted_pages: 4,
+              playable_pages: 4,
+              inserted_exercise_count: 0,
+              estimated_seconds: 80,
+              size_bytes: 0,
+              export: null,
+              active_job: null,
+              media_url: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/classrooms/100/releases")) {
+        return json([{ chapter_id: 10, status: "published", opens_at: null }]);
+      }
+      if (url.pathname.endsWith("/classrooms/101/releases")) {
+        return json([]);
+      }
+      if (url.pathname.endsWith("/course-studio/knowledge")) return json({ chapters: [] });
+      if (url.pathname.endsWith("/course-graph/tasks")) return json([]);
+      if (url.pathname.endsWith("/course-studio/jobs")) return json({ jobs: [] });
+      if (url.pathname.endsWith("/content-review/summary")) return json({ material_count: 0, question_count: 0 });
+      return json({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChapterStudioPage
+        courseId={1}
+        classrooms={classrooms}
+        defaultClassroomId={100}
+      />,
+    );
+
+    // 1. Left nav rail renders 6-segment capsule progress bar and completely omits 课件 X · 练习 Y · 测验 Z
+    const navRail = await screen.findByRole("complementary", { name: "章节目录" });
+    const railBar = within(navRail).getByRole("progressbar");
+    expect(railBar.querySelectorAll("[data-prep-segment]")).toHaveLength(6);
+    expect(railBar.querySelectorAll('[data-segment-done="true"]')).toHaveLength(5);
+    expect(railBar.querySelector('[data-prep-segment="inserted"]')).toHaveAttribute(
+      "data-segment-done",
+      "false",
+    );
+    expect(within(navRail).queryByText(/课件 \d+ · 练习 \d+ · 测验 \d+/)).not.toBeInTheDocument();
+    expect(within(navRail).queryByText(/\d+ 待办/)).not.toBeInTheDocument();
+
+    // 2. Opus V1 Header: breadcrumb + inline classroom selector synced with left rail
+    const breadcrumb = screen.getByRole("navigation", { name: "面包屑" });
+    expect(breadcrumb).toHaveTextContent("课程内容/备课与章节/第 1 章");
+
+    const headerClassSelect = screen.getByRole("combobox", { name: "切换参考班级" });
+    await user.click(headerClassSelect);
+    await user.click(await screen.findByRole("option", { name: "软工 2 班" }));
+    expect(within(navRail).getByRole("combobox", { name: "按班级显示开放状态" })).toHaveTextContent(
+      "软工 2 班",
+    );
+    expect(await screen.findByRole("button", { name: "软工 2 班 · 未开放" })).toBeVisible();
+
+    // 3. Opus V1 Readiness Strip: 5/6 就绪 · 83% · 还差 1 项, 查看 6 项检查 expandable checklist, single amber callout
+    const prepStrip = screen.getByRole("region", { name: "本章备课度" });
+    expect(within(prepStrip).getByText("5/6 就绪")).toBeVisible();
+    expect(within(prepStrip).getByText("83%")).toBeVisible();
+    expect(within(prepStrip).getByText("还差 1 项")).toBeVisible();
+    const singleCallout = prepStrip.querySelector('[data-prep-todo-callout="single"]') as HTMLElement;
+    expect(singleCallout).not.toBeNull();
+    expect(within(singleCallout).getByText("本章尚未配置随堂测试")).toBeVisible();
+    expect(within(singleCallout).getByRole("button", { name: "去配置随堂" })).toBeVisible();
+
+    const checklistBtn = within(prepStrip).getByRole("button", { name: "查看 6 项检查" });
+    expect(checklistBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(checklistBtn);
+    expect(checklistBtn).toHaveAttribute("aria-expanded", "true");
+    const checklist = within(prepStrip).getByRole("list", { name: "6 项备课检查清单" });
+    expect(within(checklist).getByText("已审 4/4 页")).toBeVisible();
+    expect(within(checklist).getByText("尚未配置随堂小测")).toBeVisible();
+
+    // 4. Carbon V2 4-node spine DOM order: stage-1 -> stage-2 -> stage-unlock-gate -> stage-3
+    const spineSections = Array.from(
+      document.querySelectorAll('[data-learning-spine="true"] > section'),
+    ).map((el) => el.id);
+    expect(spineSections).toEqual(["stage-1", "stage-2", "stage-unlock-gate", "stage-3"]);
+
+    // Unlock gate displays 4 / 6 ★（标准）解锁章末测验 (2 required items: 1 PDF + 1 required published practice)
+    const unlockGate = screen.getByRole("region", { name: "达标解锁线" });
+    expect(unlockGate).toHaveTextContent("4 / 6 ★");
+    expect(unlockGate).toHaveTextContent("解锁章末测验");
+
+    // 5. Practice quick filter pills: 全部 3 / 必做 1 / 选做 2 / 草稿 1
+    const practiceStage = screen.getByRole("region", { name: "闯关练习" });
+    const filterGroup = within(practiceStage).getByRole("group", { name: "筛选闯关练习" });
+    expect(within(filterGroup).getByRole("button", { name: "全部 3" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Drag handles exist on "全部"
+    expect(within(practiceStage).getAllByRole("button", { name: /拖动排序/ })).toHaveLength(3);
+
+    // Filter by 必做 1 -> only 客观必做题单 visible, drag handles hidden
+    await user.click(within(filterGroup).getByRole("button", { name: "必做 1" }));
+    expect(within(practiceStage).getByText("客观必做题单")).toBeVisible();
+    expect(within(practiceStage).queryByText("课外巩固选做")).not.toBeInTheDocument();
+    expect(within(practiceStage).queryByText("概念速测草稿")).not.toBeInTheDocument();
+    expect(within(practiceStage).queryByRole("button", { name: /拖动排序/ })).not.toBeInTheDocument();
+
+    // Filter by 草稿 1 -> only 概念速测草稿 visible
+    await user.click(within(filterGroup).getByRole("button", { name: "草稿 1" }));
+    expect(within(practiceStage).getByText("概念速测草稿")).toBeVisible();
+    expect(within(practiceStage).queryByText("客观必做题单")).not.toBeInTheDocument();
+
+    // Restore 全部 3 -> all 3 visible and drag handles restored
+    await user.click(within(filterGroup).getByRole("button", { name: "全部 3" }));
+    expect(within(practiceStage).getAllByRole("button", { name: /拖动排序/ })).toHaveLength(3);
   });
 
   it("renders low-saturation neutral styling for completed states in ChapterStudioPage, ChapterNavRail, and Focus NarrationWorkbench", async () => {

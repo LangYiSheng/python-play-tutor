@@ -31,6 +31,7 @@ import {
   getDeckVideoStatus,
   type ChapterPrepSummary,
 } from "./chapter-prep-summary";
+import { ChapterPrepSegments } from "./chapter-prep-segments";
 import { formatChapterLabel, hasChapterPrefix } from "./chapter-title";
 import type { ChapterStudioView } from "./chapter-studio-page";
 
@@ -43,12 +44,12 @@ const RELEASE_META = {
   scheduled: {
     icon: Clock3,
     label: "定时开放",
-    className: "text-blue-600 dark:text-blue-400",
+    className: "text-muted-foreground",
   },
   paused: {
     icon: CirclePause,
     label: "已暂停",
-    className: "text-amber-600 dark:text-amber-400",
+    className: "text-[#B4691F] dark:text-amber-400",
   },
   unpublished: {
     icon: Lock,
@@ -248,10 +249,6 @@ export function ChapterNavRail({
               const isSelected = isChapterSectionView && selectedChapterId === chapter.id;
               const decks = decksByChapterId.get(chapter.id) ?? [];
               const prep = prepByChapterId.get(chapter.id);
-              const percent = prep?.percent ?? 0;
-              const todoCount = prep?.todoCount ?? 0;
-              const practiceCount = prep?.practiceCount ?? 0;
-              const assessmentCount = prep?.assessmentCount ?? 0;
 
               const releaseState = releaseByChapter
                 ? chapterReleaseState(releaseByChapter.get(chapter.id))
@@ -364,38 +361,14 @@ export function ChapterNavRail({
                       )}
                     </div>
 
-                    {/* Mini progress bar + % */}
-                    <div className="mt-1.5 flex w-full items-center gap-2 text-left">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all duration-200",
-                            percent === 100
-                              ? "bg-foreground/45"
-                              : "bg-primary/75",
-                          )}
-                          style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-                        />
-                      </div>
-                      <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
-                        {percent}%
-                      </span>
-                    </div>
-
-                    {/* Meta row */}
-                    <div className="mt-1 flex w-full items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
-                      <span className="truncate">
-                        课件 {decks.length} · 练习 {practiceCount} · 测验 {assessmentCount}
-                      </span>
-                      {todoCount > 0 ? (
-                        <span className="shrink-0 font-medium text-amber-600 dark:text-amber-400">
-                          {todoCount} 待办
-                        </span>
-                      ) : (
-                        <span className="shrink-0 font-medium text-muted-foreground">
-                          已就绪
-                        </span>
-                      )}
+                    {/* 6-segment rounded capsule readiness bar (Opus × Neon V2) */}
+                    <div className="mt-2 w-full">
+                      <ChapterPrepSegments
+                        variant="rail"
+                        checks={prep?.checks}
+                        doneCount={prep?.doneCount}
+                        percent={prep?.percent}
+                      />
                     </div>
 
                     {/* Selected chapter expanded zone */}
@@ -446,7 +419,7 @@ export function ChapterNavRail({
                                       className={cn(
                                         "size-1.5 shrink-0 rounded-full",
                                         warn
-                                          ? "bg-amber-500"
+                                          ? "bg-[#BE5A32] dark:bg-[#d97752]"
                                           : "bg-foreground/35 dark:bg-foreground/45",
                                       )}
                                       aria-label={warn ? "待处理" : "已就绪"}

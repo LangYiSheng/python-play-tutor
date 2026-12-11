@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Columns3,
   Download,
   Eye,
   Film,
+  GalleryHorizontalEnd,
   Headphones,
   Mic,
   MoreHorizontal,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScrollText,
   SlidersHorizontal,
   Sparkles,
   Timer,
@@ -64,7 +67,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cleanGraphLabel } from "@/features/content-workspace/studio-graph-layout";
 import {
   DeckVideoPanel,
-  DeckVideoStage,
   useDeckVideo,
 } from "@/features/courseware/deck-video-panel";
 import {
@@ -97,6 +99,18 @@ import {
   type NarrationPage,
 } from "./api";
 import { CalibrationPanel } from "./calibration-panel";
+import { FocusScriptScrollView } from "./focus-layout-script-scroll";
+import { FocusStoryboardView } from "./focus-layout-storyboard";
+import { FocusStudioView } from "./focus-layout-studio";
+import {
+  FOCUS_LAYOUT_OPTIONS,
+  readStoredFocusLayout,
+  writeStoredFocusLayout,
+  type FocusLayoutSharedProps,
+  type FocusPanelTabMeta,
+  type FocusPipelineSummary,
+  type FocusWorkbenchLayoutMode,
+} from "./focus-layout-types";
 import { JobProgressBar } from "./job-progress-bar";
 import { getNarrationVisibilityHint, NarrationPageEditor } from "./page-editor";
 import { NarrationPagePreview, NarrationSourceInspector } from "./page-preview";
@@ -692,7 +706,7 @@ function FocusSourcePanel({
                 <div className="mt-1 font-mono text-[11px] break-all">
                   <span className="text-destructive line-through">{f.before}</span>
                   {" → "}
-                  <span className="text-emerald-700 dark:text-emerald-400">{f.after}</span>
+                  <span className="font-semibold text-foreground">{f.after}</span>
                 </div>
               </div>
             ))}
@@ -809,6 +823,8 @@ function FocusInsertedPanel({
   onOpenPageScript,
   recommendRequest,
   onConsumeRecommendRequest,
+  createForPageRequest,
+  onConsumeCreateForPageRequest,
 }: {
   courseId: number;
   materialId: number;
@@ -825,6 +841,8 @@ function FocusInsertedPanel({
   onOpenPageScript: (pageNo: number) => void;
   recommendRequest: { seq: number } | null;
   onConsumeRecommendRequest: (seq: number) => void;
+  createForPageRequest?: { seq: number; afterPageNo: number } | null;
+  onConsumeCreateForPageRequest?: (seq: number) => void;
 }) {
   const sortedItems = useMemo(
     () =>
@@ -948,31 +966,44 @@ function FocusInsertedPanel({
     0,
   );
 
+  const startCreateAfterPage = useCallback(
+    (targetPageNo: number) => {
+      if (!hasAvailablePages) return;
+      const validAfter = availablePageNos.includes(targetPageNo)
+        ? targetPageNo
+        : availablePageNos[0];
+      const matchedKp =
+        materialPoints.find((pt) =>
+          pt.sources.some((s) => s.material_id === materialId && s.pages.includes(validAfter)),
+        ) ?? null;
+      const kpPages = (
+        matchedKp?.sources.find((s) => s.material_id === materialId)?.pages ?? []
+      ).filter((p) => availablePageNos.includes(p));
+      setActionError("");
+      onSelectId(null);
+      setDraft({
+        mode: "create",
+        id: null,
+        title: matchedKp
+          ? `${cleanGraphLabel(matchedKp.title)} · 随堂练习`
+          : `第 ${validAfter} 页随堂练习`,
+        afterPageNo: validAfter,
+        knowledgePointId: matchedKp?.id ?? null,
+        reviewPageNo: kpPages.length > 0 ? Math.min(...kpPages) : validAfter,
+        questions: [],
+      });
+    },
+    [availablePageNos, hasAvailablePages, materialId, materialPoints, onSelectId],
+  );
+
+  useEffect(() => {
+    if (!createForPageRequest) return;
+    startCreateAfterPage(createForPageRequest.afterPageNo);
+    onConsumeCreateForPageRequest?.(createForPageRequest.seq);
+  }, [createForPageRequest, onConsumeCreateForPageRequest, startCreateAfterPage]);
+
   function startCreateAfterCurrentPage() {
-    if (!hasAvailablePages) return;
-    const validAfter = availablePageNos.includes(currentPageNo)
-      ? currentPageNo
-      : availablePageNos[0];
-    const matchedKp =
-      materialPoints.find((pt) =>
-        pt.sources.some((s) => s.material_id === materialId && s.pages.includes(validAfter)),
-      ) ?? null;
-    const kpPages = (
-      matchedKp?.sources.find((s) => s.material_id === materialId)?.pages ?? []
-    ).filter((p) => availablePageNos.includes(p));
-    setActionError("");
-    onSelectId(null);
-    setDraft({
-      mode: "create",
-      id: null,
-      title: matchedKp
-        ? `${cleanGraphLabel(matchedKp.title)} · 随堂练习`
-        : `第 ${validAfter} 页随堂练习`,
-      afterPageNo: validAfter,
-      knowledgePointId: matchedKp?.id ?? null,
-      reviewPageNo: kpPages.length > 0 ? Math.min(...kpPages) : validAfter,
-      questions: [],
-    });
+    startCreateAfterPage(currentPageNo);
   }
 
   async function handleSave() {
@@ -1539,8 +1570,6 @@ export function NarrationWorkbench({
     job,
     page,
     saved,
-    previous,
-    next,
     runPipeline,
     acceptAllDrafts,
     synthesizeAllAudio,
@@ -1574,6 +1603,13 @@ export function NarrationWorkbench({
   });
 
   const [tab, setTab] = useState("review");
+  const [layoutMode, setLayoutMode] = useState<FocusWorkbenchLayoutMode>(() =>
+    readStoredFocusLayout(),
+  );
+  const handleLayoutModeChange = useCallback((nextMode: FocusWorkbenchLayoutMode) => {
+    setLayoutMode(nextMode);
+    writeStoredFocusLayout(nextMode);
+  }, []);
   const [railMode, setRailMode] = useState<SlideRailMode>("knowledge");
   const [exporting, setExporting] = useState(false);
   const [pacingInfo, setPacingInfo] = useState<PacingPreview | null>(null);
@@ -1587,6 +1623,14 @@ export function NarrationWorkbench({
   const [recommendRequest, setRecommendRequest] = useState<{ seq: number } | null>(null);
   const consumeRecommendRequest = useCallback((seq: number) => {
     setRecommendRequest((prev) => (prev && prev.seq === seq ? null : prev));
+  }, []);
+  const createInsertedSeqRef = useRef(0);
+  const [createInsertedRequest, setCreateInsertedRequest] = useState<{
+    seq: number;
+    afterPageNo: number;
+  } | null>(null);
+  const consumeCreateInsertedRequest = useCallback((seq: number) => {
+    setCreateInsertedRequest((prev) => (prev && prev.seq === seq ? null : prev));
   }, []);
 
   useEffect(() => {
@@ -1757,24 +1801,187 @@ export function NarrationWorkbench({
     [data?.pages, materialPoints, materialId],
   );
   const currentPagePoints = page ? (pointsByPage.get(page.page_no) ?? []) : [];
-  const insertedPagesByAfterPage = useMemo(() => {
-    const map = new Map<number, SlideInsertedPageEntry[]>();
+  const insertedItemsByAfterPage = useMemo(() => {
+    const map = new Map<number, InsertedPageItem[]>();
     const sorted = [...insertedPages].sort(
       (a, b) => a.after_page_no - b.after_page_no || a.sort_order - b.sort_order || a.id - b.id,
     );
     for (const item of sorted) {
-      const qCount = item.questions?.length ?? item.config?.question_ids?.length ?? 0;
       const list = map.get(item.after_page_no) ?? [];
-      list.push({
-        id: item.id,
-        title: item.title,
-        afterPageNo: item.after_page_no,
-        questionCount: qCount,
-      });
+      list.push(item);
       map.set(item.after_page_no, list);
     }
     return map;
   }, [insertedPages]);
+
+  const insertedPagesByAfterPage = useMemo(() => {
+    const map = new Map<number, SlideInsertedPageEntry[]>();
+    for (const [afterPageNo, items] of insertedItemsByAfterPage) {
+      map.set(
+        afterPageNo,
+        items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          afterPageNo: item.after_page_no,
+          questionCount: item.questions?.length ?? item.config?.question_ids?.length ?? 0,
+        })),
+      );
+    }
+    return map;
+  }, [insertedItemsByAfterPage]);
+
+  const handleTriggerRecommendInserted = useCallback(
+    (targetPageNo?: number) => {
+      if (!focusContext) return;
+      if (
+        targetPageNo !== undefined &&
+        data?.pages.some((p) => p.page_no === targetPageNo)
+      ) {
+        setPageNo(targetPageNo);
+      }
+      focusContext.onPanelChange("inserted");
+      recommendSeqRef.current += 1;
+      setRecommendRequest({ seq: recommendSeqRef.current });
+    },
+    [data?.pages, focusContext, setPageNo],
+  );
+
+  const handleOpenInsertedForPage = useCallback(
+    (afterPageNo: number, insertedId?: number) => {
+      if (!focusContext) return;
+      if (data?.pages.some((p) => p.page_no === afterPageNo)) {
+        setPageNo(afterPageNo);
+      }
+      focusContext.onPanelChange("inserted");
+      if (insertedId !== undefined) {
+        focusContext.onSelectInsertedId(insertedId);
+        return;
+      }
+      const existingAtPage = insertedItemsByAfterPage.get(afterPageNo)?.[0];
+      if (existingAtPage) {
+        focusContext.onSelectInsertedId(existingAtPage.id);
+        return;
+      }
+      focusContext.onSelectInsertedId(null);
+      createInsertedSeqRef.current += 1;
+      setCreateInsertedRequest({
+        seq: createInsertedSeqRef.current,
+        afterPageNo,
+      });
+    },
+    [data?.pages, focusContext, insertedItemsByAfterPage, setPageNo],
+  );
+
+  const handleSavePageScript = useCallback(
+    async (targetPageNo: number, nextText: string): Promise<boolean> => {
+      if (!nextText.trim()) return false;
+      const submittedVersion = review.getPageDraftVersion(targetPageNo);
+      let succeeded = false;
+      await review.run(
+        "save",
+        async (epoch) => {
+          await narrationApi.save(courseId, materialId, targetPageNo, nextText);
+          if (review.isCurrentEpoch(epoch) && review.pageNo === targetPageNo) {
+            media.invalidateAudio();
+          }
+          succeeded = true;
+        },
+        `已保存第 ${targetPageNo} 页讲稿草稿`,
+        (epoch) => review.clearPageDraft(targetPageNo, submittedVersion, epoch),
+        targetPageNo,
+      );
+      return succeeded;
+    },
+    [courseId, materialId, media, review],
+  );
+
+  const handleAcceptPageScript = useCallback(
+    async (targetPageNo: number, textOverride?: string): Promise<boolean> => {
+      const targetPage = review.data?.pages.find((p) => p.page_no === targetPageNo);
+      const savedText = targetPage?.narration?.text ?? "";
+      const hasLocal = Object.prototype.hasOwnProperty.call(
+        review.draftsByPage,
+        targetPageNo,
+      );
+      const localDraft = hasLocal ? review.draftsByPage[targetPageNo] : undefined;
+      const effectiveText = textOverride ?? localDraft ?? savedText;
+      if (!effectiveText.trim() && targetPage?.narration?.status !== "accepted") {
+        return false;
+      }
+      const needsSave =
+        textOverride !== undefined
+          ? textOverride !== savedText
+          : hasLocal && localDraft !== savedText;
+      const submittedVersion = review.getPageDraftVersion(targetPageNo);
+      let succeeded = false;
+      await review.run(
+        "accept",
+        async (epoch) => {
+          if (needsSave) {
+            await narrationApi.save(courseId, materialId, targetPageNo, effectiveText);
+            if (!review.isCurrentEpoch(epoch)) return;
+            if (review.pageNo === targetPageNo) {
+              media.invalidateAudio();
+            }
+          }
+          await narrationApi.accept(courseId, materialId, targetPageNo);
+          if (!review.isCurrentEpoch(epoch)) return;
+          succeeded = true;
+        },
+        `第 ${targetPageNo} 页讲稿已接受`,
+        (epoch) => review.clearPageDraft(targetPageNo, submittedVersion, epoch),
+        targetPageNo,
+      );
+      return succeeded;
+    },
+    [courseId, materialId, media, review],
+  );
+
+  const handleSynthesizeSinglePageAudio = useCallback(
+    async (targetPageNo: number): Promise<void> => {
+      const targetAudio = review.audioState?.pages.find(
+        (p) => p.page_no === targetPageNo,
+      );
+      const hadReadyAudio = Boolean(targetAudio?.ready);
+      await review.run(
+        "audio",
+        async (epoch) => {
+          await narrationApi.synthesizeAudio(
+            courseId,
+            materialId,
+            targetPageNo,
+            hadReadyAudio,
+          );
+          if (review.isCurrentEpoch(epoch) && review.pageNo === targetPageNo) {
+            media.invalidateAudio();
+          }
+        },
+        `第 ${targetPageNo} 页配音已合成`,
+      );
+    },
+    [courseId, materialId, media, review],
+  );
+
+  const handleRewritePageScript = useCallback(
+    async (targetPageNo: number): Promise<void> => {
+      const submittedVersion = review.getPageDraftVersion(targetPageNo);
+      await review.run(
+        "generate",
+        () =>
+          narrationApi.generatePage(
+            courseId,
+            materialId,
+            targetPageNo,
+            undefined,
+            review.scriptOptions(),
+          ),
+        `已重写第 ${targetPageNo} 页讲稿草稿`,
+        (epoch) => review.clearPageDraft(targetPageNo, submittedVersion, epoch),
+        targetPageNo,
+      );
+    },
+    [courseId, materialId, review],
+  );
 
   const handleExport = useCallback(
     async (kind: "source" | "script", fmt: "docx" | "md") => {
@@ -2175,10 +2382,9 @@ export function NarrationWorkbench({
   );
 
   // =========================================================================
-  // NEW SINGLE-LAYER DEMO FOCUS MODE (D6 + D7 + D8)
+  // CARBON FOCUS MODE: COMPACT SINGLE-ROW PIPELINE + 3-LAYOUT WORKSPACE
   // =========================================================================
   if (isFocus && focusContext) {
-    const activePanel = focusContext.activePanel;
     const videoChipTone =
       deckVideo.videoState === "ready"
         ? "border-border/80 bg-muted/55 text-foreground/75 hover:bg-muted/80"
@@ -2188,7 +2394,7 @@ export function NarrationWorkbench({
             ? "border-amber-300/80 bg-amber-50/70 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300"
             : deckVideo.videoState === "running"
               ? "border-blue-300/80 bg-blue-50/70 text-blue-800 dark:border-blue-700/60 dark:bg-blue-950/30 dark:text-blue-300"
-              : "border-border bg-background text-muted-foreground hover:text-foreground";
+              : "border-border/80 bg-background text-muted-foreground hover:text-foreground";
     const videoChipLabel =
       deckVideo.videoState === "ready"
         ? "视频已就绪"
@@ -2200,12 +2406,7 @@ export function NarrationWorkbench({
               ? "视频合成中…"
               : "未合成视频";
 
-    const panelTabs: {
-      key: FocusInspectorPanel;
-      label: string;
-      badge: string;
-      warn?: boolean;
-    }[] = [
+    const panelTabs: FocusPanelTabMeta[] = [
       {
         key: "script",
         label: "讲稿",
@@ -2245,6 +2446,134 @@ export function NarrationWorkbench({
           ? "inserted"
           : null;
 
+    const handleRunPipelineClick = () => {
+      const confirmText = pipelineCompleted
+        ? `当前全部 ${totalPages} 页讲稿均已审校接受。确认重新梳理并检查未完成阶段？（已完成的阶段和页不会重复计费）`
+        : `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`;
+      if (!window.confirm(confirmText)) return;
+      void runPipeline();
+    };
+
+    const scriptPanelNode = page ? (
+      <FocusScriptPanel
+        review={review}
+        media={media}
+        courseId={courseId}
+        materialId={materialId}
+      />
+    ) : null;
+
+    const sourcePanelNode = page ? (
+      <FocusSourcePanel
+        review={review}
+        report={report}
+        courseId={courseId}
+        materialId={materialId}
+        onSelectPage={setPageNo}
+      />
+    ) : null;
+
+    const insertedPanelNode = page ? (
+      <FocusInsertedPanel
+        courseId={courseId}
+        materialId={materialId}
+        hasChapters={focusContext.hasChapters}
+        currentPageNo={page.page_no}
+        pages={data.pages}
+        materialPoints={materialPoints}
+        items={insertedPages}
+        selectedId={focusContext.selectedInsertedId}
+        onSelectId={focusContext.onSelectInsertedId}
+        onItemsChanged={focusContext.onInsertedItemsChanged}
+        onReload={focusContext.onReloadInserted}
+        onJumpSlidePage={(targetNo) => setPageNo(targetNo)}
+        onOpenPageScript={(targetNo) => {
+          setPageNo(targetNo);
+          focusContext.onPanelChange("script");
+        }}
+        recommendRequest={recommendRequest}
+        onConsumeRecommendRequest={consumeRecommendRequest}
+        createForPageRequest={createInsertedRequest}
+        onConsumeCreateForPageRequest={consumeCreateInsertedRequest}
+      />
+    ) : null;
+
+    const videoPanelNode = (
+      <DeckVideoPanel
+        video={deckVideo}
+        currentPageNo={pageNo}
+        onSelectPage={setPageNo}
+        onOpenVideoManager={focusContext.onOpenVideoManager}
+      />
+    );
+
+    const pipelineSummary: FocusPipelineSummary = {
+      totalPages,
+      acceptedCount,
+      pendingCount,
+      pendingOrStaleCount,
+      untouchedCount,
+      pipelineCompleted,
+      pipelineUntouched,
+      readyAudioCount,
+      playableAudioCount,
+      unvoicedAccepted,
+      mismatchedCount,
+      speechStyleDirty,
+      audioCompleted,
+      audioUntouched,
+      activeVoiceLabel,
+      insertedCount,
+      insertedQuestionCount,
+      insertedConfigured,
+      insertedActionDisabled,
+      primaryCoreStep,
+      videoState: deckVideo.videoState,
+      videoChipLabel,
+      videoChipTone,
+    };
+
+    const sharedProps: FocusLayoutSharedProps = {
+      courseId,
+      materialId,
+      materialTitle: title,
+      review,
+      media,
+      deckVideo,
+      focusContext,
+      report,
+      materialPoints,
+      pointsByPage,
+      currentPagePoints,
+      slideGroups,
+      hasKnowledgeGroups,
+      railMode,
+      onRailModeChange: setRailMode,
+      insertedPages,
+      insertedPagesByAfterPage: insertedItemsByAfterPage,
+      panelTabs,
+      pipeline: pipelineSummary,
+      voiceSettingsOpen,
+      onToggleVoiceSettings: () => setVoiceSettingsOpen((prev) => !prev),
+      voiceSettingsControls,
+      pageListNode: pageList,
+      scriptPanelNode,
+      sourcePanelNode,
+      insertedPanelNode,
+      videoPanelNode,
+      onOpenKnowledgeTab,
+      onTriggerRecommendInserted: handleTriggerRecommendInserted,
+      onOpenInsertedForPage: handleOpenInsertedForPage,
+      onSynthesizeAll: handleSynthesizeAllClick,
+      onRunPipeline: handleRunPipelineClick,
+      onAcceptAllDrafts: () => void acceptAllDrafts(),
+      onSavePageScript: handleSavePageScript,
+      onAcceptPageScript: handleAcceptPageScript,
+      onSynthesizeSinglePageAudio: handleSynthesizeSinglePageAudio,
+      onRewritePageScript: handleRewritePageScript,
+      pages: data.pages,
+    };
+
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
         <ErrorNotice message={error} />
@@ -2267,285 +2596,280 @@ export function NarrationWorkbench({
           </div>
         )}
 
-        {/* 3-State Core Operation Card + Compact Footer */}
+        {/* Single-Row Compact Focus Control Bar (~48–52px) */}
         <div
           role="region"
           aria-label="课件核心操作"
-          className="shrink-0 overflow-hidden rounded-xl border bg-card"
+          className="shrink-0 overflow-hidden rounded-xl border border-border/80 bg-card"
         >
-          <div className="grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0">
-            {/* 1. 一键梳理 */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="text-xs font-semibold text-foreground">一键梳理</span>
-                  <Badge
-                    variant={pipelineCompleted ? "secondary" : "warning"}
-                    className={cn(
-                      "h-4.5 px-1.5 text-[10px]",
-                      pipelineCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
-                    )}
-                  >
-                    {pipelineCompleted ? "已完成" : "未完成"}
-                  </Badge>
-                </div>
-                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                  {pipelineCompleted
-                    ? `讲稿已审 ${acceptedCount}/${totalPages} 页`
-                    : pipelineUntouched
-                      ? `尚未梳理（共 ${totalPages} 页）`
-                      : `已审 ${acceptedCount}/${totalPages}${untouchedCount > 0 ? ` · 缺 ${untouchedCount} 页` : ""}${pendingOrStaleCount > 0 ? ` · ${pendingOrStaleCount} 页待审` : ""}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {pendingCount > 0 && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={
-                      primaryCoreStep === "script" && untouchedCount === 0
-                        ? "default"
-                        : "outline"
-                    }
-                    disabled={busyNow}
-                    title="一键接受全部待审讲稿"
-                    onClick={() => void acceptAllDrafts()}
-                  >
-                    <CheckCircle2 />
-                    <span>{busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}</span>
-                  </Button>
-                )}
+          <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+            {/* Left: 3-Step Production Pipeline Capsules + Reading Rule + Video Status */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border/75 bg-muted/25 p-0.5">
+                {/* 1. 梳理 */}
                 {pipelineCompleted && busy !== "pipeline" ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       disabled={!quota?.available || busyNow}
                       render={
-                        <Button
+                        <button
                           type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
                           aria-label="更多一键梳理操作"
-                          title="已全部审完，展开更多操作"
+                          title={`讲稿已审 ${acceptedCount}/${totalPages} 页，点击可重新生成`}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                         />
                       }
                     >
-                      <MoreHorizontal />
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70">
+                        <Check className="size-2.5 stroke-[2.75]" aria-hidden="true" />
+                      </span>
+                      <span className="font-medium text-foreground/80">梳理</span>
+                      <span className="tabular-nums">
+                        {acceptedCount}/{totalPages}
+                      </span>
+                      <Badge
+                        variant="secondary"
+                        className="h-4 border-border/75 bg-muted/60 px-1.5 text-[10px] font-normal text-muted-foreground"
+                      >
+                        已完成
+                      </Badge>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuContent align="start" className="w-48">
                       <DropdownMenuItem
                         disabled={!quota?.available || busyNow}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `当前全部 ${totalPages} 页讲稿均已审校接受。确认重新梳理并检查未完成阶段？（已完成的阶段和页不会重复计费）`,
-                            )
-                          )
-                            return;
-                          void runPipeline();
-                        }}
+                        onClick={handleRunPipelineClick}
                       >
                         <RefreshCw /> 重新生成全册讲稿
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={
-                      primaryCoreStep === "script" &&
-                      (pipelineUntouched || (!pipelineCompleted && untouchedCount > 0))
-                        ? "default"
-                        : "outline"
-                    }
-                    aria-label="一键梳理文本"
-                    disabled={!quota?.available || busyNow}
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `将依次整理原文、校准、生成全部 ${totalPages} 页讲解并抽取知识点；已完成的阶段和页不会重复计费。继续？`,
-                        )
-                      )
-                        return;
-                      void runPipeline();
-                    }}
-                  >
-                    {busy === "pipeline" ? (
-                      <>
-                        <RefreshCw className="animate-spin" /> 梳理中…
-                      </>
-                    ) : pipelineUntouched ? (
-                      <>
-                        <Sparkles /> 去完成
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles /> {partialScriptLabel}
-                      </>
-                    )}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* 2. 生成配音 */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5">
-                  <Mic className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="text-xs font-semibold text-foreground">生成配音</span>
-                  <Badge
-                    variant={audioCompleted ? "secondary" : "warning"}
+                  <div
                     className={cn(
-                      "h-4.5 px-1.5 text-[10px]",
-                      audioCompleted && "border-border/75 bg-muted/60 text-muted-foreground",
+                      "inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 py-0.5 text-xs",
+                      primaryCoreStep === "script"
+                        ? "border border-amber-300/85 bg-amber-50/80 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+                        : "text-muted-foreground",
                     )}
                   >
-                    {audioCompleted ? "已完成" : "未完成"}
-                  </Badge>
-                </div>
-                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                  {audioCompleted
-                    ? `已配音 ${readyAudioCount}/${totalPages} 页 · ${activeVoiceLabel}`
-                    : audioUntouched
-                      ? acceptedCount > 0
-                        ? `可配音 ${acceptedCount}/${totalPages} 页`
-                        : "请先完成并接受讲稿"
-                      : `已配音 ${readyAudioCount}/${totalPages} 页${
-                          unvoicedAccepted > 0
-                            ? ` · 待补 ${unvoicedAccepted} 页`
-                            : mismatchedCount > 0
-                              ? ` · ${mismatchedCount} 页旧音色`
-                              : " · 待先审讲稿"
-                        }`}
-                </p>
-              </div>
-              {audioCompleted && busy !== "audio-all" ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    disabled={busyNow || audioState?.available === false || acceptedCount === 0}
-                    render={
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-foreground">梳理</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {acceptedCount}/{totalPages}
+                    </span>
+                    {pendingCount > 0 && (
                       <Button
                         type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label="更多配音操作"
-                        title="配音已全部就绪，展开更多操作"
-                      />
-                    }
+                        size="xs"
+                        variant={
+                          primaryCoreStep === "script" && untouchedCount === 0
+                            ? "default"
+                            : "outline"
+                        }
+                        className="h-6 px-2 text-[11px]"
+                        disabled={busyNow}
+                        title="一键接受全部待审讲稿"
+                        onClick={() => void acceptAllDrafts()}
+                      >
+                        <CheckCircle2 />
+                        <span>
+                          {busy === "accept-all" ? "接受中…" : `接受待审 (${pendingCount})`}
+                        </span>
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={
+                        primaryCoreStep === "script" &&
+                        (pipelineUntouched || (!pipelineCompleted && untouchedCount > 0))
+                          ? "default"
+                          : "outline"
+                      }
+                      className="h-6 px-2 text-[11px]"
+                      aria-label="一键梳理文本"
+                      disabled={!quota?.available || busyNow}
+                      onClick={handleRunPipelineClick}
+                    >
+                      {busy === "pipeline" ? (
+                        <>
+                          <RefreshCw className="animate-spin" /> 梳理中…
+                        </>
+                      ) : pipelineUntouched ? (
+                        <>
+                          <Sparkles /> 去完成
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles /> {partialScriptLabel}
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                )}
+
+                <span className="h-3.5 w-px bg-border/70" aria-hidden="true" />
+
+                {/* 2. 配音 */}
+                {audioCompleted && busy !== "audio-all" ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                      render={
+                        <button
+                          type="button"
+                          aria-label="更多配音操作"
+                          title={`已配音 ${readyAudioCount}/${totalPages} 页 · ${activeVoiceLabel}，点击可重新生成`}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                        />
+                      }
+                    >
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70">
+                        <Check className="size-2.5 stroke-[2.75]" aria-hidden="true" />
+                      </span>
+                      <span className="font-medium text-foreground/80">配音</span>
+                      <span className="max-w-44 truncate tabular-nums">
+                        {readyAudioCount}/{totalPages} · {activeVoiceLabel}
+                      </span>
+                      <Badge
+                        variant="secondary"
+                        className="h-4 border-border/75 bg-muted/60 px-1.5 text-[10px] font-normal text-muted-foreground"
+                      >
+                        已完成
+                      </Badge>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-48">
+                      <DropdownMenuItem
+                        disabled={busyNow || audioState?.available === false || acceptedCount === 0}
+                        onClick={handleSynthesizeAllClick}
+                      >
+                        <RefreshCw /> 重新生成全文配音
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <div
+                    className={cn(
+                      "inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 py-0.5 text-xs",
+                      primaryCoreStep === "audio"
+                        ? "border border-amber-300/85 bg-amber-50/80 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+                        : "text-muted-foreground",
+                    )}
                   >
-                    <MoreHorizontal />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48">
-                    <DropdownMenuItem
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        acceptedCount > 0 ? "bg-amber-500" : "bg-muted-foreground/35",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-foreground">配音</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {readyAudioCount}/{totalPages}
+                      {mismatchedCount > 0 ? ` · ${mismatchedCount}旧` : ""}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={primaryCoreStep === "audio" ? "default" : "outline"}
+                      className="h-6 px-2 text-[11px]"
+                      aria-label="生成全文配音"
                       disabled={busyNow || audioState?.available === false || acceptedCount === 0}
                       onClick={handleSynthesizeAllClick}
                     >
-                      <RefreshCw /> 重新生成全文配音
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={primaryCoreStep === "audio" ? "default" : "outline"}
-                  aria-label="生成全文配音"
-                  disabled={busyNow || audioState?.available === false || acceptedCount === 0}
-                  onClick={handleSynthesizeAllClick}
-                >
-                  {busy === "audio-all" ? (
-                    <>
-                      <RefreshCw className="animate-spin" /> 生成中…
-                    </>
-                  ) : audioUntouched ? (
-                    <>
-                      <Mic /> 去完成
-                    </>
-                  ) : (
-                    <>
-                      <Mic /> {partialAudioLabel}
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
+                      {busy === "audio-all" ? (
+                        <>
+                          <RefreshCw className="animate-spin" /> 生成中…
+                        </>
+                      ) : audioUntouched ? (
+                        <>
+                          <Mic /> 去完成
+                        </>
+                      ) : (
+                        <>
+                          <Mic /> {partialAudioLabel}
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                )}
 
-            {/* 3. 随堂测试 */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5">
-                  <Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="text-xs font-semibold text-foreground">随堂测试</span>
-                  <Badge
-                    variant={insertedConfigured ? "secondary" : "outline"}
-                    className={cn(
-                      "h-4.5 px-1.5 text-[10px]",
-                      insertedConfigured && "border-border/75 bg-muted/60 text-muted-foreground",
-                    )}
+                <span className="h-3.5 w-px bg-border/70" aria-hidden="true" />
+
+                {/* 3. 随堂 */}
+                {insertedConfigured ? (
+                  <button
+                    type="button"
+                    disabled={insertedActionDisabled}
+                    title={
+                      insertedActionDisabled
+                        ? "课件页面就绪后即可配置随堂小测"
+                        : `已配置 ${insertedCount} 处随堂（共 ${insertedQuestionCount} 题），点击管理`
+                    }
+                    onClick={() => focusContext.onPanelChange("inserted")}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
                   >
-                    {insertedConfigured ? "已配置" : "未配置"}
-                  </Badge>
-                </div>
-                <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                  {insertedConfigured
-                    ? `${insertedCount} 处 · 共 ${insertedQuestionCount} 题`
-                    : "按知识点在对应页后插入小测"}
-                </p>
+                    <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/70">
+                      <Check className="size-2.5 stroke-[2.75]" aria-hidden="true" />
+                    </span>
+                    <span className="font-medium text-foreground/80">随堂</span>
+                    <span className="tabular-nums">{insertedCount} 处</span>
+                    <Badge
+                      variant="secondary"
+                      className="h-4 border-border/75 bg-muted/60 px-1.5 text-[10px] font-normal text-muted-foreground"
+                    >
+                      已配置
+                    </Badge>
+                  </button>
+                ) : (
+                  <div className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-amber-300/85 bg-amber-50/80 py-0.5 pr-1 pl-2 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100">
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-amber-500 shadow-[0_0_0_3px_rgba(217,119,6,0.16)]"
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium">随堂</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={primaryCoreStep === "inserted" ? "default" : "outline"}
+                      className="h-6 px-2 text-[11px]"
+                      disabled={insertedActionDisabled}
+                      title={insertedActionDisabled ? "课件页面就绪后即可配置随堂小测" : undefined}
+                      onClick={() => handleTriggerRecommendInserted()}
+                    >
+                      <Wand2 /> 去配置
+                    </Button>
+                  </div>
+                )}
               </div>
-              <Button
-                type="button"
-                size="xs"
-                variant={
-                  primaryCoreStep === "inserted"
-                    ? "default"
-                    : insertedConfigured
-                      ? "outline"
-                      : "secondary"
-                }
-                disabled={insertedActionDisabled}
-                title={insertedActionDisabled ? "课件页面就绪后即可配置随堂小测" : undefined}
-                onClick={() => {
-                  focusContext.onPanelChange("inserted");
-                  if (!insertedConfigured) {
-                    recommendSeqRef.current += 1;
-                    setRecommendRequest({ seq: recommendSeqRef.current });
-                  }
-                }}
-              >
-                <Wand2 /> {insertedConfigured ? "推荐 / 管理" : "去配置"}
-              </Button>
-            </div>
-          </div>
 
-          {/* Compact footer strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3 py-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
               {focusContext.readingRuleLabel && focusContext.onEditReadingRule && (
                 <button
                   type="button"
                   onClick={focusContext.onEditReadingRule}
                   title="修改阅读要求"
-                  className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-border/80 bg-muted/35 px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted/70 hover:text-foreground"
                 >
-                  <Clock className="size-3" aria-hidden="true" />
+                  <Clock className="size-3 shrink-0" aria-hidden="true" />
                   <span>{focusContext.readingRuleLabel}</span>
                 </button>
               )}
+
               <button
                 type="button"
                 onClick={() => focusContext.onPanelChange("video")}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors",
                   videoChipTone,
                 )}
               >
-                <Film className="size-3" aria-hidden="true" />
+                <Film className="size-3 shrink-0" aria-hidden="true" />
                 <span>{videoChipLabel}</span>
               </button>
+
               {quota && !quota.available && (
                 <span className="text-[11px] text-amber-700 dark:text-amber-300">
                   作者期模型未配置
@@ -2553,16 +2877,52 @@ export function NarrationWorkbench({
               )}
             </div>
 
+            {/* Right: 3-View Switcher + High-Frequency Tools */}
             <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="切换精编视图"
+                className="inline-flex items-center rounded-lg border border-border/80 bg-muted/45 p-0.5"
+              >
+                {FOCUS_LAYOUT_OPTIONS.map((opt) => {
+                  const selected = layoutMode === opt.key;
+                  const Icon =
+                    opt.key === "studio"
+                      ? Columns3
+                      : opt.key === "storyboard"
+                        ? GalleryHorizontalEnd
+                        : ScrollText;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={selected}
+                      title={opt.description}
+                      onClick={() => handleLayoutModeChange(opt.key)}
+                      className={cn(
+                        "inline-flex h-6.5 items-center gap-1 rounded-md px-2.5 text-xs transition-all motion-reduce:transition-none",
+                        selected
+                          ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-border/85"
+                          : "font-medium text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <Button
                 type="button"
                 size="xs"
-                variant={voiceSettingsOpen ? "default" : "outline"}
+                variant={voiceSettingsOpen ? "secondary" : "outline"}
                 aria-expanded={voiceSettingsOpen}
                 onClick={() => setVoiceSettingsOpen((prev) => !prev)}
               >
                 <SlidersHorizontal /> 配音设置
               </Button>
+
               {focusContext.onListen &&
                 (playableAudioCount === 0 ? (
                   <Tooltip>
@@ -2593,6 +2953,7 @@ export function NarrationWorkbench({
                     <Headphones /> 试听连播
                   </Button>
                 ))}
+
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -2678,7 +3039,7 @@ export function NarrationWorkbench({
 
           {/* Collapsible voice settings drawer — DEFAULT CLOSED */}
           {voiceSettingsOpen && (
-            <div className="border-t bg-muted/10">{voiceSettingsControls}</div>
+            <div className="border-t border-border/75 bg-muted/10">{voiceSettingsControls}</div>
           )}
         </div>
 
@@ -2688,149 +3049,13 @@ export function NarrationWorkbench({
           retrying={busy === "retry"}
         />
 
-        {/* 3-Column Bounded Editor Grid */}
-        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[204px_minmax(0,1fr)_360px] xl:grid-cols-[216px_minmax(0,1fr)_400px]">
-          {/* Left: Slide Page Outline */}
-          <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-background px-2.5 py-2">
-            {pageList}
-          </div>
-
-          {/* Center: Slide Stage OR Video Player Stage */}
-          {page ? (
-            activePanel === "video" ? (
-              <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background p-2.5">
-                <DeckVideoStage
-                  video={deckVideo}
-                  page={page}
-                  totalPages={totalPages}
-                  previousPage={previous}
-                  nextPage={next}
-                  pageImage={media.pageImage}
-                  imageFailed={media.imageFailed}
-                  onImageError={() => media.setImageFailed(true)}
-                  onSelectPage={setPageNo}
-                  onListenAll={() => focusContext.onListen?.(pageNo)}
-                />
-              </div>
-            ) : (
-              <div className="flex min-h-0 min-w-0 flex-col gap-1.5 overflow-hidden rounded-xl border bg-background p-2.5">
-                <div className="min-h-0 flex-1">
-                  <NarrationPagePreview
-                    review={review}
-                    media={media}
-                    courseId={courseId}
-                    materialId={materialId}
-                    layout="canvas"
-                    pagePoints={currentPagePoints}
-                    totalMaterialPoints={materialPoints.length}
-                    onOpenKnowledgeTab={onOpenKnowledgeTab}
-                  />
-                </div>
-              </div>
-            )
-          ) : (
-            <div className="flex items-center justify-center rounded-xl border bg-background p-6 text-sm text-muted-foreground lg:col-span-2">
-              这份资料还没有解析出页面，可先点击上方「一键梳理」或在「预览原件」确认文件。
-            </div>
-          )}
-
-          {/* Right: Single-Layer 4-Panel Inspector */}
-          {page && (
-            <aside
-              aria-label="课件属性面板"
-              className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card"
-            >
-              <div
-                role="tablist"
-                aria-label="课件编辑面板"
-                className="grid shrink-0 grid-cols-4 gap-1 border-b bg-muted/20 p-1.5"
-              >
-                {panelTabs.map((t) => {
-                  const selected = activePanel === t.key;
-                  return (
-                    <button
-                      key={t.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => focusContext.onPanelChange(t.key)}
-                      className={cn(
-                        "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-                        selected
-                          ? "bg-background text-foreground shadow-2xs ring-1 ring-border"
-                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                      )}
-                    >
-                      <span>{t.label}</span>
-                      {t.badge && (
-                        <span
-                          className={cn(
-                            "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
-                            t.warn
-                              ? "bg-amber-500/20 text-amber-800 dark:text-amber-200"
-                              : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {t.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 [scrollbar-width:thin]">
-                {activePanel === "script" && (
-                  <FocusScriptPanel
-                    review={review}
-                    media={media}
-                    courseId={courseId}
-                    materialId={materialId}
-                  />
-                )}
-                {activePanel === "source" && (
-                  <FocusSourcePanel
-                    review={review}
-                    report={report}
-                    courseId={courseId}
-                    materialId={materialId}
-                    onSelectPage={setPageNo}
-                  />
-                )}
-                {activePanel === "inserted" && (
-                  <FocusInsertedPanel
-                    courseId={courseId}
-                    materialId={materialId}
-                    hasChapters={focusContext.hasChapters}
-                    currentPageNo={page.page_no}
-                    pages={data.pages}
-                    materialPoints={materialPoints}
-                    items={insertedPages}
-                    selectedId={focusContext.selectedInsertedId}
-                    onSelectId={focusContext.onSelectInsertedId}
-                    onItemsChanged={focusContext.onInsertedItemsChanged}
-                    onReload={focusContext.onReloadInserted}
-                    onJumpSlidePage={(targetNo) => setPageNo(targetNo)}
-                    onOpenPageScript={(targetNo) => {
-                      setPageNo(targetNo);
-                      focusContext.onPanelChange("script");
-                    }}
-                    recommendRequest={recommendRequest}
-                    onConsumeRecommendRequest={consumeRecommendRequest}
-                  />
-                )}
-                {activePanel === "video" && (
-                  <DeckVideoPanel
-                    video={deckVideo}
-                    currentPageNo={pageNo}
-                    onSelectPage={setPageNo}
-                    onOpenVideoManager={focusContext.onOpenVideoManager}
-                  />
-                )}
-              </div>
-            </aside>
-          )}
-        </div>
+        {layoutMode === "storyboard" ? (
+          <FocusStoryboardView {...sharedProps} />
+        ) : layoutMode === "scroll" ? (
+          <FocusScriptScrollView {...sharedProps} />
+        ) : (
+          <FocusStudioView {...sharedProps} />
+        )}
 
         {sharedDialogs}
       </div>

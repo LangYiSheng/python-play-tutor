@@ -1,10 +1,19 @@
+import { useState } from "react";
 import { it, expect, vi, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { FOCUS_LAYOUT_STORAGE_KEY } from "../src/features/materials/narration/focus-layout-types";
 import { NarrationReview } from "../src/features/materials/narration/review";
-import { NarrationWorkbench } from "../src/features/materials/narration/workbench";
+import {
+  NarrationWorkbench,
+  type FocusInspectorPanel,
+} from "../src/features/materials/narration/workbench";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  window.localStorage.removeItem(FOCUS_LAYOUT_STORAGE_KEY);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const report = {
   id: 1,
@@ -1755,4 +1764,411 @@ it("shows 补齐 N 页讲稿 / fallback 补齐讲稿 & 补齐配音 and preserve
   // Switch to Page 3 (draft) -> pre-acceptance hint shown
   await user.click(screen.getByRole("button", { name: /第 3 页/ }));
   expect(await screen.findByText("接受后学生才能看到本页讲稿，并支持配音与视频收录。")).toBeVisible();
+});
+
+it("renders 3 focus layout switcher buttons, switches to 胶片故事板 with localStorage persistence, and preserves current page & unsaved draft", async () => {
+  const fourPageDeck = {
+    material_id: 14,
+    title: "第一章讲义：欢迎来到代码小镇",
+    coverage: { pages: 4, covered: 4, missing: 0, draft: 1, accepted: 3, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [
+      {
+        page_no: 1,
+        title: "欢迎与 print 输出",
+        has_text: true,
+        source_chars: 24,
+        source_text: "print('欢迎来到青松学镇')",
+        raw_text: "print('欢迎来到青松学镇')",
+        digest: {
+          title: "欢迎与 print 输出",
+          topic: "认识 print 输出语句",
+          tags: ["print"],
+          text: "使用 print 向控制台输出欢迎词。",
+          status: "accepted",
+          source: "ai",
+          image_state: "sent",
+          model: "deepseek-flash",
+        },
+        narration: {
+          text: "第一页口播讲稿：认识 print 输出函数。",
+          target_seconds: 18,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: ["print 函数", "英文引号"],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 2,
+        title: "f-string 格式化",
+        has_text: true,
+        source_chars: 28,
+        source_text: "print(f'{town}')",
+        raw_text: "print(f'{town}')",
+        digest: null,
+        narration: {
+          text: "第二页口播讲稿：使用 f-string 拼接变量。",
+          target_seconds: 20,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: ["f-string"],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 3,
+        title: "变量命名规则",
+        has_text: true,
+        source_chars: 22,
+        source_text: "score = 10",
+        raw_text: "score = 10",
+        digest: null,
+        narration: {
+          text: "第三页待审讲稿：变量只能由字母数字下划线组成。",
+          target_seconds: 19,
+          status: "draft" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: ["字母数字下划线", "单等号赋值"],
+          edited_by_teacher: false,
+          reviewed_at: null,
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 4,
+        title: "input 互动输入",
+        has_text: true,
+        source_chars: 26,
+        source_text: "age = int(input())",
+        raw_text: "age = int(input())",
+        digest: null,
+        narration: {
+          text: "第四页口播讲稿：input 返回字符串，需用 int 转换。",
+          target_seconds: 21,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: ["input 返回 str"],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+    ],
+  };
+
+  const kps = [
+    {
+      id: 101,
+      stable_id: "kp-101",
+      chapter_id: 1,
+      section: "1.1",
+      title: "print 输出与 f-string",
+      brief: "",
+      question_count: 1,
+      sources: [{ material_id: 14, material_title: fourPageDeck.title, pages: [1, 2] }],
+    },
+    {
+      id: 102,
+      stable_id: "kp-102",
+      chapter_id: 1,
+      section: "1.2",
+      title: "变量命名与 input",
+      brief: "",
+      question_count: 1,
+      sources: [{ material_id: 14, material_title: fourPageDeck.title, pages: [3, 4] }],
+    },
+  ];
+
+  const savedCalls: { url: string; method: string; body?: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (method !== "GET") {
+        savedCalls.push({
+          url,
+          method,
+          body: init.body ? JSON.parse(String(init.body)) : undefined,
+        });
+      }
+      if (url.endsWith("/narrations") && method === "GET") return Promise.resolve(json(fourPageDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 2, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [1, 2, 3, 4].map((n) => ({
+              page_no: n,
+              status: n === 3 ? "draft" : "accepted",
+              ready: n !== 3,
+              seconds: n !== 3 ? 17 : null,
+            })),
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "pipeline", status: "done", done: 4, total: 4, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({ ok: true }));
+    }),
+  );
+
+  function FocusLayoutHarness() {
+    const [activePanel, setActivePanel] = useState<FocusInspectorPanel>("script");
+    const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
+    return (
+      <NarrationWorkbench
+        courseId={3}
+        materialId={14}
+        title={fourPageDeck.title}
+        mode="focus"
+        materialPoints={kps}
+        insertedPages={[]}
+        focusContext={{
+          activePanel,
+          onPanelChange: setActivePanel,
+          hasChapters: true,
+          selectedInsertedId,
+          onSelectInsertedId: setSelectedInsertedId,
+          onInsertedItemsChanged: () => undefined,
+          onReloadInserted: async () => undefined,
+        }}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  const view = render(<FocusLayoutHarness />);
+
+  const switcher = await screen.findByRole("group", { name: "切换精编视图" });
+  const studioBtn = within(switcher).getByRole("button", { name: "三栏创作室" });
+  const storyboardBtn = within(switcher).getByRole("button", { name: "胶片故事板" });
+  const scrollBtn = within(switcher).getByRole("button", { name: "讲稿长卷" });
+  expect(studioBtn).toHaveAttribute("aria-pressed", "true");
+  expect(storyboardBtn).toHaveAttribute("aria-pressed", "false");
+  expect(scrollBtn).toHaveAttribute("aria-pressed", "false");
+  expect(document.querySelector('[data-focus-layout="studio"]')).not.toBeNull();
+
+  // Switch to Page 3 in Studio View and edit draft without saving yet
+  await user.click(screen.getByRole("button", { name: /第 3 页/ }));
+  expect(await screen.findByText("第 3 / 4 页")).toBeVisible();
+  const studioEditor = screen.getByLabelText("第 3 页口播讲稿") as HTMLTextAreaElement;
+  await user.type(studioEditor, "（跨视图保留的手改草稿）");
+  expect(studioEditor.value).toContain("（跨视图保留的手改草稿）");
+
+  // Switch to 胶片故事板 -> renders horizontal filmstrip + sunken teleprompter, persists to localStorage, keeps Page 3 & draft!
+  await user.click(storyboardBtn);
+  expect(window.localStorage.getItem(FOCUS_LAYOUT_STORAGE_KEY)).toBe("storyboard");
+  expect(storyboardBtn).toHaveAttribute("aria-pressed", "true");
+  expect(document.querySelector('[data-focus-layout="storyboard"]')).not.toBeNull();
+  expect(screen.queryByLabelText("幻灯片页码概览")).not.toBeInTheDocument();
+
+  const timeline = screen.getByRole("region", { name: "胶片故事板时间轴" });
+  expect(within(timeline).getByText("1.1 · print 输出与 f-string")).toBeVisible();
+  expect(within(timeline).getByText("1.2 · 变量命名与 input")).toBeVisible();
+  expect(within(timeline).getByRole("button", { name: /第 3 页/ })).toHaveAttribute("aria-current", "true");
+
+  const teleprompter = screen.getByRole("region", { name: "下沉宽屏提词台" });
+  expect(within(teleprompter).getByRole("tab", { name: /讲稿（提词台）/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(teleprompter).getByText("P3 / 4")).toBeVisible();
+  expect(within(teleprompter).getByText("字母数字下划线")).toBeVisible();
+
+  const storyboardEditor = within(teleprompter).getByLabelText("第 3 页口播讲稿") as HTMLTextAreaElement;
+  expect(storyboardEditor.value).toContain("（跨视图保留的手改草稿）");
+
+  // Save draft directly from Storyboard sunken teleprompter via onSavePageScript
+  await user.click(within(teleprompter).getByRole("button", { name: /保存草稿/ }));
+  await waitFor(() =>
+    expect(savedCalls.some((c) => c.method === "PUT" && c.url.endsWith("/narrations/3"))).toBe(true),
+  );
+
+  // Clicking + 插小测 slot at KP1 tail (Page 2) jumps to Page 2 and opens 随堂 create form in sunken deck
+  await user.click(within(timeline).getByRole("button", { name: "在第 2 页后插入随堂小测" }));
+  expect(await screen.findByText("第 2 / 4 页")).toBeVisible();
+  expect(within(teleprompter).getByRole("tab", { name: /随堂/ })).toHaveAttribute("aria-selected", "true");
+  expect(await within(teleprompter).findByDisplayValue("print 输出与 f-string · 随堂练习")).toBeVisible();
+
+  // Remounting restores "storyboard" directly from localStorage
+  view.unmount();
+  render(<FocusLayoutHarness />);
+  expect(await screen.findByRole("region", { name: "胶片故事板时间轴" })).toBeVisible();
+});
+
+it("operates single-row 3-step pipeline controls (一键梳理, 配音, 去配置随堂), 配音设置 drawer, and 更多菜单导出 in focus mode", async () => {
+  const calls: { url: string; method: string }[] = [];
+  let exportedUrl = "";
+
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() {
+      return "blob:export-doc";
+    }
+    static revokeObjectURL() {}
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+  const partialDeck = {
+    material_id: 15,
+    title: "第二章讲义：条件分支",
+    coverage: { pages: 2, covered: 1, missing: 1, draft: 0, accepted: 1, rejected: 0, unavailable: 0, stale: 0 },
+    pages: [
+      {
+        page_no: 1,
+        title: "if 分支",
+        has_text: true,
+        source_chars: 18,
+        source_text: "if score >= 60:",
+        raw_text: "if score >= 60:",
+        digest: null,
+        narration: {
+          text: "第一页已接受口播稿。",
+          target_seconds: 15,
+          status: "accepted" as const,
+          source: "ai_generated",
+          model: "deepseek-flash",
+          image_used: true,
+          anchors: [],
+          edited_by_teacher: false,
+          reviewed_at: "2026-12-01T00:00:00Z",
+          stale_reason: null,
+        },
+      },
+      {
+        page_no: 2,
+        title: "if-else 双分支",
+        has_text: true,
+        source_chars: 20,
+        source_text: "else: print('继续加油')",
+        raw_text: "else: print('继续加油')",
+        digest: null,
+        narration: null,
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (method !== "GET") calls.push({ url, method });
+      if (url.includes("/export?")) {
+        exportedUrl = url;
+        return Promise.resolve(new Response("# 讲稿导出", { status: 200, headers: { "Content-Type": "text/markdown" } }));
+      }
+      if (url.endsWith("/recommend") && method === "POST") {
+        return Promise.resolve(
+          json({ material_id: 15, has_knowledge_points: false, recommendations: [] }),
+        );
+      }
+      if (url.endsWith("/narrations")) return Promise.resolve(json(partialDeck));
+      if (url.endsWith("/quota")) return Promise.resolve(json({ used_today: 1, daily_limit: 300, available: true }));
+      if (url.endsWith("/audio")) {
+        return Promise.resolve(
+          json({
+            available: true,
+            voice: "longanhuan_v3.1",
+            voice_name: "longanhuan_v3.1",
+            system_voice: "longanhuan_v3.1",
+            model: "cosyvoice-v3",
+            mismatched_count: 0,
+            pages: [
+              { page_no: 1, status: "accepted", ready: false, seconds: null },
+              { page_no: 2, status: "missing", ready: false, seconds: null },
+            ],
+          }),
+        );
+      }
+      if (url.endsWith("/job")) {
+        return Promise.resolve(
+          json({ running: false, queued: false, kind: "pipeline", status: "done", done: 2, total: 2, message: "", failed: [] }),
+        );
+      }
+      if (url.includes("/calibrate")) return Promise.resolve(json({ report: null }));
+      if (url.endsWith("/voices")) return Promise.resolve(json({ voices: [] }));
+      if (url.endsWith("/course-studio/videos")) return Promise.resolve(json({ ffmpeg_available: true, chapters: [], items: [] }));
+      if (url.includes("/page-image")) return Promise.resolve(new Response(new Blob(["img"], { type: "image/png" })));
+      return Promise.resolve(json({ ok: true }));
+    }),
+  );
+
+  function PipelineHarness() {
+    const [activePanel, setActivePanel] = useState<FocusInspectorPanel>("script");
+    const [selectedInsertedId, setSelectedInsertedId] = useState<number | null>(null);
+    return (
+      <NarrationWorkbench
+        courseId={3}
+        materialId={15}
+        title={partialDeck.title}
+        mode="focus"
+        insertedPages={[]}
+        focusContext={{
+          activePanel,
+          onPanelChange: setActivePanel,
+          hasChapters: true,
+          readingRuleLabel: "必读 · 整份课件",
+          onEditReadingRule: () => undefined,
+          selectedInsertedId,
+          onSelectInsertedId: setSelectedInsertedId,
+          onInsertedItemsChanged: () => undefined,
+          onReloadInserted: async () => undefined,
+          onPreview: () => undefined,
+        }}
+      />
+    );
+  }
+
+  const user = userEvent.setup();
+  render(<PipelineHarness />);
+
+  const coreOps = await screen.findByRole("region", { name: "课件核心操作" });
+
+  // 1) 一键梳理 triggers POST /pipeline
+  await user.click(within(coreOps).getByRole("button", { name: "一键梳理文本" }));
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/pipeline") && c.method === "POST")).toBe(true));
+
+  // 2) 生成全文配音 triggers POST /audio-batch
+  await user.click(within(coreOps).getByRole("button", { name: "生成全文配音" }));
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/audio-batch") && c.method === "POST")).toBe(true));
+
+  // 3) 配音设置 toggles collapsible drawer
+  const voiceSettingsBtn = within(coreOps).getByRole("button", { name: /配音设置/ });
+  expect(voiceSettingsBtn).toHaveAttribute("aria-expanded", "false");
+  await user.click(voiceSettingsBtn);
+  expect(voiceSettingsBtn).toHaveAttribute("aria-expanded", "true");
+  expect(within(coreOps).getByLabelText("配音音色")).toBeVisible();
+
+  // 4) 更多课件操作 menu exports script Markdown
+  await user.click(within(coreOps).getByRole("button", { name: "更多课件操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: /导出讲稿 \(\.md\)/ }));
+  await waitFor(() => expect(exportedUrl).toContain("/materials/15/export?kind=script&fmt=md"));
+
+  // 5) 随堂「去配置」 switches panel to 随堂 and opens the recommendation modal dialog
+  await user.click(within(coreOps).getByRole("button", { name: /去配置/ }));
+  expect(await screen.findByRole("dialog", { name: "按知识点一键推荐随堂练习页" })).toBeVisible();
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/recommend") && c.method === "POST")).toBe(true));
+  await user.keyboard("{Escape}");
+  expect(await screen.findByRole("tab", { name: /随堂/ })).toHaveAttribute("aria-selected", "true");
 });

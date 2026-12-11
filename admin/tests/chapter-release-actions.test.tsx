@@ -211,17 +211,24 @@ it("displays identical prep percentages and missing items across 备课与章节
     return jsonResp({});
   });
 
-  // 1) 备课与章节: Chapter 1 -> 83% (without redundant summary subtext); Chapter 2 -> 17%
+  // 1) 备课与章节: Chapter 1 -> 5/6 就绪 · 83%; Chapter 2 -> 1/6 就绪 · 17% (6-segment capsule bar in nav rail)
   const studioView = render(
     <ChapterStudioPage courseId={10} classrooms={classrooms} defaultClassroomId={11} />,
   );
   const prepStrip = await screen.findByRole("region", { name: "本章备课度" });
+  expect(within(prepStrip).getByText("5/6 就绪")).toBeVisible();
   expect(within(prepStrip).getByText("83%")).toBeVisible();
+  expect(within(prepStrip).getByText("还差 1 项")).toBeVisible();
   expect(within(prepStrip).queryByText(/已完成 5\/6 类准备/)).not.toBeInTheDocument();
   expect(within(prepStrip).getByText("本章尚未创建测验")).toBeVisible();
   const navRail = screen.getByRole("complementary", { name: "章节目录" });
-  expect(within(navRail).getByText("83%")).toBeVisible();
-  expect(within(navRail).getByText("17%")).toBeVisible();
+  const railBars = within(navRail).getAllByRole("progressbar");
+  expect(railBars).toHaveLength(2);
+  expect(railBars[0]).toHaveAttribute("aria-valuenow", "5");
+  expect(railBars[0]).toHaveAttribute("aria-label", expect.stringContaining("5/6 就绪（83%）"));
+  expect(railBars[1]).toHaveAttribute("aria-valuenow", "1");
+  expect(railBars[1]).toHaveAttribute("aria-label", expect.stringContaining("1/6 就绪（17%）"));
+  expect(within(navRail).queryByText(/课件 \d+ · 练习 \d+ · 测验 \d+/)).not.toBeInTheDocument();
   studioView.unmount();
 
   // 2) 章节安排 rows & 开放确认弹窗: exact same 83% (5/6) & 17% (1/6) and identical missing items
@@ -306,9 +313,10 @@ it("clarifies units on multi-deck (50% = 3/6 类准备 · 5 项待办) & no-deck
     <ChapterStudioPage courseId={9} classrooms={classrooms} defaultClassroomId={11} />,
   );
   const studioPrep = await screen.findByRole("region", { name: "本章备课度" });
+  expect(within(studioPrep).getByText("3/6 就绪")).toBeVisible();
   expect(within(studioPrep).getByText("50%")).toBeVisible();
+  expect(within(studioPrep).getByText("还差 3 项")).toBeVisible();
   expect(within(studioPrep).queryByText(/已完成 3\/6 类准备/)).not.toBeInTheDocument();
-  expect(within(studioPrep).getByText("1/4 类 · 5 项待办")).toBeVisible();
   const studioDeckGroups = studioPrep.querySelectorAll('[data-prep-group="deck"]');
   expect(studioDeckGroups).toHaveLength(2);
   expect(within(studioDeckGroups[0] as HTMLElement).getByText("2-1列表.pptx")).toBeVisible();

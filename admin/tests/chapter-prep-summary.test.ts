@@ -481,4 +481,67 @@ describe("computeChapterPrepSummary (unified 6-step content readiness + independ
     }
     expect(grouped[2]).toMatchObject({ kind: "item", key: "assessment-empty" });
   });
+
+  it("populates 6 structured checks in fixed order matching doneCount, detail strings, and primary todo actions", () => {
+    const partialRes = computeChapterPrepSummary({
+      chapter: BASE_CHAPTER,
+      chapterMaterials: [READY_DECK],
+      activities: [
+        PUBLISHED_PRACTICE,
+        { ...PUBLISHED_ASSESSMENT, id: "act-a-draft", published: false },
+      ],
+      videosByMaterialId: new Map([
+        [
+          501,
+          makeVideo({
+            total_pages: 4,
+            accepted_pages: 4,
+            playable_pages: 4,
+            inserted_exercise_count: 0,
+          }),
+        ],
+      ]),
+      activeClassrooms: [BASE_CLASSROOM],
+      refClassroom: BASE_CLASSROOM,
+      releasesByClassroom: new Map([[100, []]]),
+      releasesLoaded: true,
+    });
+
+    expect(partialRes.checks.map((c) => c.key)).toEqual([
+      "deck",
+      "script",
+      "audio",
+      "inserted",
+      "practice",
+      "assessment",
+    ]);
+    expect(partialRes.checks.map((c) => c.label)).toEqual([
+      "课件就绪",
+      "讲稿梳理",
+      "语音配音",
+      "随堂测试",
+      "闯关练习",
+      "章末测验",
+    ]);
+    expect(partialRes.checks.map((c) => c.done)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(partialRes.doneCount).toBe(partialRes.checks.filter((c) => c.done).length);
+    expect(partialRes.totalCount).toBe(6);
+    expect(partialRes.percent).toBe(67);
+    expect(partialRes.checks[1].detail).toBe("已审 4/4 页");
+    expect(partialRes.checks[2].detail).toBe("已配音 4/4 页");
+    expect(partialRes.checks[3].detail).toBe("尚未配置随堂小测");
+    expect(partialRes.checks[3].todo?.actionKind).toBe("open_deck_inserted");
+    expect(partialRes.checks[3].todo?.actionLabel).toBe("去配置随堂");
+    expect(partialRes.checks[4].detail).toBe("已发布 1 项");
+    expect(partialRes.checks[4].todo).toBeNull();
+    expect(partialRes.checks[5].detail).toBe("1 场草稿待发布");
+    expect(partialRes.checks[5].todo?.actionKind).toBe("publish_activity");
+  });
 });
